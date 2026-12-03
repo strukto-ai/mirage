@@ -52,6 +52,8 @@ class MachineScope:
             the host last.
         picked (bool): the line named one, with ``--machine`` or by its
             placement.
+        named (bool): the line named it with ``--machine``, which reads
+            a machine even asleep (``asleep_in``).
         workspace (bool): the workspace answers too, ahead of them.
         engines (tuple[str, ...]): the ``in_process`` machines of the
             engines the line routes programs to, which run in the
@@ -62,6 +64,7 @@ class MachineScope:
     picked: bool = False
     workspace: bool = False
     engines: tuple[str, ...] = ()
+    named: bool = False
 
     @property
     def several(self) -> bool:
@@ -239,7 +242,7 @@ def machine_scope(
             return MachineScope((), True, True)
         named = [machine for machine in every if names_machine(machine, name)]
         if named:
-            return MachineScope((named[0],), True)
+            return MachineScope((named[0],), True, named=True)
         engine = [m for m in engines if names_machine(m, name)]
         return MachineScope((), True, engines=(engine[0],)) if engine else None
     told = _told_machine(routing, every) if about else None
@@ -351,6 +354,40 @@ async def read_machines(
         logger.debug("%s: %s not read: %s", name, machine, answer)
         errors.append(f"{name}: {machine}: machine did not answer\n")
     return rows, "".join(errors)
+
+
+async def asleep_in(
+    processes: ProcessTable, scope: MachineScope
+) -> frozenset[str]:
+    """The machines of a scope that are asleep, each asked at once and
+    none reached; none when the line named its machine with
+    ``--machine``, which reads it as it is.
+
+    Args:
+        processes (ProcessTable): the workspace's processes.
+        scope (MachineScope): the machines.
+    """
+    ask = processes.machine_asleep
+    if scope.named or ask is None:
+        return frozenset()
+    found = await asyncio.gather(*(ask(machine) for machine in scope.ids))
+    return frozenset(
+        machine
+        for machine, asleep in zip(scope.ids, found, strict=True)
+        if asleep
+    )
+
+
+def asleep_note(name: str, machine: str) -> str:
+    """What a command that read nothing of an asleep machine says: that
+    it is asleep, and the option that reads it.
+
+    Args:
+        name (str): the command.
+        machine (str): the machine, by id as ``ps`` shows it.
+    """
+    short = machine.rpartition(":")[2]
+    return f"{name}: {machine}: asleep ({name} --machine {short} reads it)\n"
 
 
 async def tell_once(io: IOResult, node: ExecutionNode, errors: str) -> None:

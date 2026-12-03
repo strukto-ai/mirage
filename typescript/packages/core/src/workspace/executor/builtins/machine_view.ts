@@ -49,6 +49,8 @@ export interface MachineScope {
    * which run in the workspace and answer as it does, after it.
    */
   readonly engines: readonly string[]
+  /** The line named it with `--machine`, which reads a machine even asleep (`asleepIn`). */
+  readonly named?: boolean
 }
 
 /**
@@ -169,7 +171,14 @@ export function machineScope(
       return { ids: [], picked: true, several: false, workspace: true, engines: [] }
     const named = every.find((machine) => namesMachine(machine, name))
     if (named !== undefined)
-      return { ids: [named], picked: true, several: false, workspace: false, engines: [] }
+      return {
+        ids: [named],
+        picked: true,
+        several: false,
+        workspace: false,
+        engines: [],
+        named: true,
+      }
     const engine = engines.find((machine) => namesMachine(machine, name))
     return engine === undefined
       ? null
@@ -258,6 +267,30 @@ export async function readMachines(
     errors.push(`${name}: ${scope.ids[at] ?? ''}: machine did not answer\n`)
   })
   return [rows, errors.join('')]
+}
+
+/**
+ * The machines of a scope that are asleep, each asked at once and none
+ * reached; none when the line named its machine with `--machine`, which reads
+ * it as it is. Mirrors Python's `asleep_in`.
+ */
+export async function asleepIn(
+  processes: ProcessTable,
+  scope: MachineScope,
+): Promise<ReadonlySet<string>> {
+  const ask = processes.machineAsleep
+  if (scope.named === true || ask === null) return new Set()
+  const found = await Promise.all(scope.ids.map((machine) => ask(machine)))
+  return new Set(scope.ids.filter((_, at) => found[at] === true))
+}
+
+/**
+ * What a command that read nothing of an asleep machine says: that it is
+ * asleep, and the option that reads it. Mirrors Python's `asleep_note`.
+ */
+export function asleepNote(name: string, machine: string): string {
+  const short = machine.slice(machine.lastIndexOf(':') + 1)
+  return `${name}: ${machine}: asleep (${name} --machine ${short} reads it)\n`
 }
 
 /**

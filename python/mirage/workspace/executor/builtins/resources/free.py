@@ -33,6 +33,8 @@ from mirage.workspace.executor.builtins.jobspec import job_result
 from mirage.workspace.executor.builtins.machine_view import (
     MACHINE_HEADER,
     MachineScope,
+    asleep_in,
+    asleep_note,
     machine_scope,
     option_refusal,
     read_machines,
@@ -294,45 +296,72 @@ def _answering(scope: MachineScope) -> MachineScope:
     return MachineScope(scope.ids)
 
 
-def _shown(row: MachineResources, options: FreeOptions) -> FreeOptions:
-    """How one machine's figures print: the workspace's as ``-`` when it
-    has no ``max_memory``.
+def _shown(
+    row: MachineResources, options: FreeOptions, asleep: frozenset[str]
+) -> FreeOptions:
+    """How one machine's figures print: an asleep machine's as ``-``, as
+    are the workspace's when it has no ``max_memory``.
 
     Args:
         row (MachineResources): what it holds.
         options (FreeOptions): how to print.
+        asleep (frozenset[str]): the machines left asleep, unread.
     """
     inside = (
         row.machine == WORKSPACE_MACHINE
         or row.machine.partition(":")[0] in WORKSPACE_PROVIDERS
     )
     uncapped = inside and row.mem_total == 0
-    return replace(options, blank=True) if uncapped else options
+    blank = uncapped or row.machine in asleep
+    return replace(options, blank=True) if blank else options
 
 
 async def _read(
     processes: ProcessTable, scope: MachineScope, memory: MemoryBudget | None
-) -> tuple[list[MachineResources], str]:
-    """What the scope holds now, the workspace first where it answers.
+) -> tuple[list[MachineResources], str, frozenset[str]]:
+    """What the scope holds now, the workspace first where it answers;
+    an asleep machine (``asleep_in``) is left asleep, a row of nothing in
+    its place.
 
     Args:
         processes (ProcessTable): the workspace's processes.
         scope (MachineScope): the machines.
         memory (MemoryBudget | None): the workspace's budget.
+
+    Returns:
+        tuple[list[MachineResources], str, frozenset[str]]: the rows, the
+        diagnostics, and the machines left asleep.
     """
-    rows, errors = await read_machines(processes, scope, "free")
+    asleep = await asleep_in(processes, scope)
+    awake = tuple(m for m in scope.ids if m not in asleep)
+    rows, errors = await read_machines(
+        processes, replace(scope, ids=awake), "free"
+    )
+    read = {row.machine: row for row in rows}
     own = [WORKSPACE_MACHINE] if scope.workspace else []
-    return [
-        *(
-            _workspace_row(memory, machine)
-            for machine in (*own, *scope.engines)
-        ),
-        *rows,
-    ], errors
+    machines = [
+        _workspace_row(None, machine) if machine in asleep else read[machine]
+        for machine in scope.ids
+        if machine in asleep or machine in read
+    ]
+    return (
+        [
+            *(
+                _workspace_row(memory, machine)
+                for machine in (*own, *scope.engines)
+            ),
+            *machines,
+        ],
+        errors,
+        asleep,
+    )
 
 
 def _render(
-    rows: list[MachineResources], options: FreeOptions, several: bool
+    rows: list[MachineResources],
+    options: FreeOptions,
+    several: bool,
+    asleep: frozenset[str],
 ) -> str:
     """One pass of output.
 
@@ -340,12 +369,15 @@ def _render(
         rows (list[MachineResources]): what the machines hold.
         options (FreeOptions): how to print.
         several (bool): say which machine each row is about.
+        asleep (frozenset[str]): the machines left asleep, unread.
     """
     if options.line:
         lines = [
-            with_machine(_one_line(row, _shown(row, options)), row.machine)
+            with_machine(
+                _one_line(row, _shown(row, options, asleep)), row.machine
+            )
             if several
-            else _one_line(row, _shown(row, options))
+            else _one_line(row, _shown(row, options, asleep))
             for row in rows
         ]
         return "".join(f"{line}\n" for line in lines)
@@ -353,7 +385,7 @@ def _render(
     width = len(header)
     lines = [f"{header}  {MACHINE_HEADER}" if several else header]
     for row in rows:
-        for line in _table(row, _shown(row, options)):
+        for line in _table(row, _shown(row, options, asleep)):
             lines.append(
                 with_machine(line, row.machine, width) if several else line
             )
@@ -391,10 +423,12 @@ async def _passes(
         done = 1
         while count is None or done < count:
             await asyncio.sleep(delay)
-            rows, errors = await _read(processes, scope, memory)
+            rows, errors, asleep = await _read(processes, scope, memory)
             if errors:
                 await tell_once(io, node, errors)
-            yield encode_text("\n" + _render(rows, options, scope.several))
+            yield encode_text(
+                "\n" + _render(rows, options, scope.several, asleep)
+            )
             done += 1
     finally:
         if io.output is not None:
@@ -522,10 +556,11 @@ async def handle_free(
     scope = _answering(found)
     options = _free_options(units, parse.flags)
     memory = memory_budget()
-    rows, errors = await _read(processes, scope, memory)
-    text = _render(rows, options, scope.several) if rows else ""
+    rows, errors, asleep = await _read(processes, scope, memory)
+    text = _render(rows, options, scope.several, asleep) if rows else ""
     code = 1 if errors else 0
-    err = encode_text(errors) or None
+    notes = "".join(asleep_note("free", m) for m in scope.ids if m in asleep)
+    err = encode_text(notes + errors) or None
     io = IOResult(exit_code=code, stderr=err)
     node = ExecutionNode(command=cmd_str, exit_code=code, stderr=err or b"")
     if count == 1:

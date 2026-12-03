@@ -461,6 +461,15 @@ class _Dozer(_Leaver):
         self.scanned.set()
         return await super().status(workspace, roots)
 
+    async def has_program(self, name: str) -> bool:
+        return name == "train"
+
+    async def exec_line(self, line, stdin, env, cwd, *, bounded=False):
+        if line.startswith("df -Pk"):
+            said = b"Filesystem 1024-blocks Used Available\nbox 100 40 60\n"
+            return RunAnswer(0, said, b"")
+        return await super().exec_line(line, stdin, env, cwd, bounded=bounded)
+
 
 async def _dozed(box: _Dozer) -> None:
     async with asyncio.timeout(5):
@@ -548,6 +557,56 @@ async def test_kill_wakes_the_asleep_machine_it_names():
         assert (await ws.shell("kill -m a 413")).exit_code == 0
         assert box.scans == 1
         assert box.sent[-1][1] == 15
+    finally:
+        await ws.close()
+
+
+_DF_NOTES = (
+    b"df: box:a: asleep (df /dev/shm reads it)\n"
+    b"df: box:a: asleep (df /tmp reads it)\n"
+)
+
+
+def _df_rows(said) -> dict[str, list[str]]:
+    rows = [line.split() for line in said.stdout.decode().splitlines()[1:]]
+    return {row[-1]: row[1:-1] for row in rows}
+
+
+@pytest.mark.asyncio
+async def test_df_leaves_an_asleep_machines_mounts_unread():
+    box = _Dozer("a")
+    ws = _sleepers(a=box)
+    try:
+        said = await ws.shell("df")
+        assert _df_rows(said)["/tmp"] == ["-", "-", "-", "-"]
+        assert (said.stderr, said.exit_code) == (_DF_NOTES, 0)
+        assert box.connects == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_df_on_an_asleep_machines_path_reads_it():
+    box = _Dozer("a")
+    ws = _sleepers(a=box)
+    try:
+        said = await ws.shell("df /tmp")
+        assert _df_rows(said) == {"/tmp": ["100", "40", "60", "40%"]}
+        assert (said.stderr, said.exit_code) == (None, 0)
+        assert box.connects == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_df_reads_an_awake_machines_mounts_as_before():
+    box = _Dozer("a")
+    ws = _sleepers(a=box)
+    try:
+        assert (await ws.shell("train 1")).exit_code == 0
+        said = await ws.shell("df")
+        assert _df_rows(said)["/tmp"] == ["100", "40", "60", "40%"]
+        assert (said.stderr, box.connects) == (None, 1)
     finally:
         await ws.close()
 

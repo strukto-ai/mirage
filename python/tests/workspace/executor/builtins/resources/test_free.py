@@ -277,3 +277,32 @@ async def test_unknown_option_prints_the_usage_page():
     _, err, code = await free_of("-x")
     assert err.startswith("free: invalid option -- 'x'\n\n")
     assert code == 1
+
+
+@pytest.mark.asyncio
+async def test_an_asleep_machine_prints_dashes_and_is_left_asleep():
+    reads: list[str] = []
+    table = table_of(
+        resources("e2b:b"), asleep=frozenset({"e2b:b"}), reads=reads
+    )
+    out, err, code = await free_of(table=table)
+    rows = out.splitlines()
+    assert rows[0] == HEADER
+    assert [row.split()[1:] for row in rows[1:]] == [["-"] * 6, ["-"] * 3]
+    assert err == "free: e2b:b: asleep (free --machine b reads it)\n"
+    assert (code, reads) == (0, [])
+
+
+@pytest.mark.asyncio
+async def test_free_naming_an_asleep_machine_reads_it():
+    reads: list[str] = []
+    table = table_of(
+        resources("e2b:b"), asleep=frozenset({"e2b:b"}), reads=reads
+    )
+    out, err, code = await free_of("--machine", "b", table=table)
+    assert (out, err, code, reads) == (
+        f"{HEADER}\n{MEM}\n{SWAP}\n",
+        "",
+        0,
+        ["e2b:b"],
+    )

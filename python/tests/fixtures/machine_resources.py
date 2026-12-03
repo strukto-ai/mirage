@@ -46,16 +46,25 @@ def resources(machine: str = "docker:a", **fields) -> MachineResources:
 
 
 def table_of(
-    *rows: MachineResources, ids: list[str] | None = None
+    *rows: MachineResources,
+    ids: list[str] | None = None,
+    asleep: frozenset[str] = frozenset(),
+    reads: list[str] | None = None,
 ) -> JobTable:
     table = JobTable()
     by_id = {row.machine: row for row in rows}
 
     async def read(machine: str, cpu: bool) -> MachineResources:
+        if reads is not None:
+            reads.append(machine)
         if machine not in by_id:
             raise OSError("down")
         return by_id[machine]
 
+    async def dozing(machine: str) -> bool:
+        return machine in asleep
+
     table.processes.machine_names = lambda: ids or list(by_id)
     table.processes.machine_resources = read
+    table.processes.machine_asleep = dozing
     return table

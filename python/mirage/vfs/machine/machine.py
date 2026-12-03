@@ -55,6 +55,7 @@ from mirage.errors.fs import (
     exdev,
 )
 from mirage.execution.machine.table import MachineTable
+from mirage.execution.machine.types import SleepState
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource
 from mirage.types import (
@@ -518,6 +519,16 @@ class MachineVFS(BaseVFS):
             self.call_machine() or self.accessor.default_machine,
             PathSpec.from_str_path(self.config.root),
         )
+
+    async def asleep_machine(self) -> str | None:
+        if not self.accessor.bound:
+            return None
+        handle = self.accessor.handle(
+            self.call_machine() or self.accessor.default_machine
+        )
+        if await handle.sleep_state() is SleepState.ASLEEP:
+            return str(handle.machine)
+        return None
 
     def storage_location(self) -> str:
         # The machines and the root pin the files, so two mounts of one

@@ -14,6 +14,11 @@
 
 import pytest
 
+from mirage.context.session_context import (
+    bind_caller,
+    current_caller,
+    reset_caller,
+)
 from mirage.workspace.executor.builtins.resources.uptime import (
     handle_uptime,
     pretty,
@@ -101,3 +106,54 @@ async def test_since_outranks_pretty():
         table_of(resources()), ["uptime", "-p", "-s"]
     )
     assert out.decode().startswith("2025-")
+
+
+@pytest.mark.asyncio
+async def test_an_asleep_machine_prints_a_dash_and_is_left_asleep():
+    reads: list[str] = []
+    table = table_of(
+        resources("docker:a"),
+        resources("e2b:b"),
+        asleep=frozenset({"e2b:b"}),
+        reads=reads,
+    )
+    out, io, _ = await handle_uptime(table, ["uptime", "-p"])
+    assert out.decode() == "up 0 minutes  docker:a\n-  e2b:b\n"
+    assert (
+        io.stderr == b"uptime: e2b:b: asleep (uptime --machine b reads it)\n"
+    )
+    assert (io.exit_code, reads) == (0, ["docker:a"])
+
+
+@pytest.mark.asyncio
+async def test_naming_an_asleep_machine_reads_it():
+    reads: list[str] = []
+    table = table_of(
+        resources("docker:a"),
+        resources("e2b:b"),
+        asleep=frozenset({"e2b:b"}),
+        reads=reads,
+    )
+    out, io, _ = await handle_uptime(table, ["uptime", "-p", "--machine", "b"])
+    assert (out.decode(), io.stderr, reads) == (
+        "up 0 minutes\n",
+        None,
+        ["e2b:b"],
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_machine_a_line_is_about_is_left_asleep():
+    reads: list[str] = []
+    table = table_of(
+        resources("docker:a"),
+        resources("e2b:b"),
+        asleep=frozenset({"e2b:b"}),
+        reads=reads,
+    )
+    token = bind_caller(current_caller().changed({"preferred_machine": "b"}))
+    try:
+        out, io, _ = await handle_uptime(table, ["uptime"])
+    finally:
+        reset_caller(token)
+    assert (out.decode(), io.exit_code, reads) == ("-\n", 0, [])

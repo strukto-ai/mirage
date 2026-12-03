@@ -1001,6 +1001,7 @@ export class Workspace {
       ...this.hostEntries().map((machine) => machine.toString()),
     ]
     this.processTable.machineResources = (machine, cpu) => this.machineTable.resources(machine, cpu)
+    this.processTable.machineAsleep = (machine) => this.machineTable.asleep(machine)
     this.processTable.machineInstance = (machine) => this.machineTable.instance(machine)
   }
 

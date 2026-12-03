@@ -126,6 +126,8 @@ class ProcessTable:
         self.machine_resources: (
             Callable[[str, bool], Awaitable[MachineResources]] | None
         ) = None
+        # Whether a machine is asleep, told without reaching it.
+        self.machine_asleep: Callable[[str], Awaitable[bool]] | None = None
         # What a machine's provider calls it, kept on each process that
         # starts there. The workspace sets it.
         self.machine_instance: Callable[[MachineName], str] | None = None

@@ -160,13 +160,15 @@ function pctCell(cap: CapacityResult, inodes: boolean): string {
 // profile leaves visible; a path operand reports the mount containing it, and
 // one inside a hidden mount is absent. GNU df maps each FILE to its
 // filesystem; one it cannot reach is reported in its own words and the rest
-// still print, exit 1. Mirrors Python's _target_mounts.
+// still print, exit 1. Also answers the prefixes of the mounts a path named
+// (for `/`, the mount holding it), which df reads even when their machine is
+// asleep. Mirrors Python's _target_mounts.
 async function targetMounts(
   registry: MountRegistry,
   dispatch: DispatchFn,
   session: SessionState,
   operands: (string | PathSpec)[],
-): Promise<[MountEntry[], string[]]> {
+): Promise<[MountEntry[], string[], Set<string>]> {
   const ordered = [...registry.visibleMounts()]
     .filter(
       (m) =>
@@ -174,8 +176,9 @@ async function targetMounts(
         pathVisible(session.visibility, rstripSlash(m.prefix) || '/'),
     )
     .sort((a, b) => compareCodePoints(a.prefix, b.prefix))
-  if (operands.length === 0) return [ordered, []]
+  if (operands.length === 0) return [ordered, [], new Set()]
   const seen = new Set<string>()
+  const named = new Set<string>()
   const out: MountEntry[] = []
   const errors: string[] = []
   for (const op of operands) {
@@ -189,6 +192,8 @@ async function targetMounts(
     }
     const virtual = spec.virtual
     if (virtual === '' || virtual === '/') {
+      const top = registry.tryMountFor('/')
+      if (top !== null) named.add(top.prefix)
       for (const m of ordered) {
         if (!seen.has(m.prefix)) {
           seen.add(m.prefix)
@@ -214,12 +219,13 @@ async function targetMounts(
         continue
       }
     }
+    named.add(mount.prefix)
     if (!seen.has(mount.prefix)) {
       seen.add(mount.prefix)
       out.push(mount)
     }
   }
-  return [out, errors]
+  return [out, errors, named]
 }
 
 // GNU df column layout: Filesystem left-justified (min width 14), Type (when
@@ -289,7 +295,7 @@ export async function handleDf(
   const inodes = fl.asBool('inodes')
   const showType = fl.asBool('print_type')
 
-  const [mounts, errors] = await targetMounts(registry, dispatch, session, operands)
+  const [mounts, errors, named] = await targetMounts(registry, dispatch, session, operands)
 
   let numHeaders: string[]
   let pctHeader: string
@@ -309,19 +315,27 @@ export async function handleDf(
   header.push(...numHeaders, pctHeader, 'Mounted on')
 
   const data: string[][] = []
+  const notes: string[] = []
   for (const mount of mounts) {
-    const cap = await mount.use(() => mount.vfs.capacity())
+    const root = rstripSlash(mount.prefix) || '/'
+    const [asleep, cap] = await mount.use(async (): Promise<[string | null, CapacityResult]> => {
+      const machine = named.has(mount.prefix) ? null : await mount.vfs.asleepMachine()
+      if (machine !== null) return [machine, { state: CapacityState.UNKNOWN }]
+      return [null, await mount.vfs.capacity()]
+    })
+    if (asleep !== null) notes.push(`df: ${asleep}: asleep (df ${root} reads it)\n`)
     const cells = [mount.vfs.filesystem()]
     if (showType) cells.push(mount.vfs.name)
     for (const item of numCells(cap, human, si, block, inodes)) cells.push(item)
     cells.push(pctCell(cap, inodes))
-    cells.push(rstripSlash(mount.prefix) || '/')
+    cells.push(root)
     data.push(cells)
   }
 
   const table = data.length > 0 ? encodeText(renderTable(header, data, showType)) : null
   if (errors.length > 0) {
-    return result('df', { out: table, exitCode: 1, stderr: errors.join('') })
+    return result('df', { out: table, exitCode: 1, stderr: [...notes, ...errors].join('') })
   }
+  if (notes.length > 0) return result('df', { out: table, exitCode: 0, stderr: notes.join('') })
   return ok('df', table)
 }

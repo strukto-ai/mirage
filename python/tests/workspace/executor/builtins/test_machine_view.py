@@ -55,8 +55,12 @@ def test_every_machine_without_a_name():
 
 def test_a_name_or_an_id_picks_one():
     processes = table("docker:a", "e2b:b")
-    assert machine_scope(processes, "b") == MachineScope(("e2b:b",), True)
-    assert machine_scope(processes, "e2b:b") == MachineScope(("e2b:b",), True)
+    assert machine_scope(processes, "b") == MachineScope(
+        ("e2b:b",), True, named=True
+    )
+    assert machine_scope(processes, "e2b:b") == MachineScope(
+        ("e2b:b",), True, named=True
+    )
 
 
 def test_a_command_reporting_facts_answers_for_the_machine_it_is_about():
@@ -71,7 +75,7 @@ def test_a_command_reporting_facts_answers_for_the_machine_it_is_about():
     finally:
         reset_caller(token)
     assert told == MachineScope(("e2b:b",), True)
-    assert named == MachineScope(("docker:a",), True)
+    assert named == MachineScope(("docker:a",), True, named=True)
     assert listed == every
 
 
@@ -108,7 +112,9 @@ def test_mirage_names_the_workspace_only_where_it_answers():
 def test_a_process_search_takes_mirage_as_mirages_own():
     processes = table("docker:a")
     assert process_scope(processes, "mirage") == MachineScope((), True, True)
-    assert process_scope(processes, "a") == MachineScope(("docker:a",), True)
+    assert process_scope(processes, "a") == MachineScope(
+        ("docker:a",), True, named=True
+    )
     assert process_scope(processes, "nosuch") is None
 
 

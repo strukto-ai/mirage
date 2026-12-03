@@ -24,6 +24,8 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { jobResult } from '../jobspec.ts'
 import {
+  asleepIn,
+  asleepNote,
   machineScope,
   optionRefusal,
   readMachines,
@@ -85,7 +87,8 @@ export function since(row: MachineResources): string {
 /**
  * Say how long the machines a line can use have been up and how loaded they
  * are; several print a line each with the machine at its end. `-s` outranks
- * `-p`. Mirrors Python's `handle_uptime`.
+ * `-p`. An asleep machine (`asleepIn`) prints `-` and is left asleep, with a
+ * note naming the option that reads it. Mirrors Python's `handle_uptime`.
  */
 export async function handleUptime(
   jobTable: JobTable,
@@ -111,18 +114,27 @@ export async function handleUptime(
   const processes = jobTable.processes
   const scope = machineScope(processes, named, false, true)
   if (scope === null) return jobResult(cmdStr, `uptime: ${named ?? ''}: no such machine\n`, 1)
-  const [rows, errors] = await readMachines(processes, scope, 'uptime')
-  const lines = rows.map((row) => {
-    const text =
-      parse.flags.s === true
-        ? since(row)
-        : parse.flags.p === true
-          ? pretty(row.upSeconds)
-          : ` ${summary(row)}`
-    return scope.several ? withMachine(text, row.machine) : text
-  })
+  const asleep = await asleepIn(processes, scope)
+  const awake = scope.ids.filter((machine) => !asleep.has(machine))
+  const [rows, errors] = await readMachines(processes, { ...scope, ids: awake }, 'uptime')
+  const read = new Map(rows.map((row) => [row.machine, row]))
+  const lines: string[] = []
+  for (const machine of scope.ids) {
+    const row = read.get(machine)
+    let text: string
+    if (asleep.has(machine)) text = constants.NO_FIGURE
+    else if (row === undefined) continue
+    else if (parse.flags.s === true) text = since(row)
+    else if (parse.flags.p === true) text = pretty(row.upSeconds)
+    else text = ` ${summary(row)}`
+    lines.push(scope.several ? withMachine(text, machine) : text)
+  }
   const code = errors === '' ? 0 : 1
-  const err = errors === '' ? null : encodeText(errors)
+  const notes = scope.ids
+    .filter((machine) => asleep.has(machine))
+    .map((machine) => asleepNote('uptime', machine))
+    .join('')
+  const err = notes + errors === '' ? null : encodeText(notes + errors)
   return [
     encodeText(lines.map((line) => `${line}\n`).join('')),
     new IOResult({ exitCode: code, stderr: err }),

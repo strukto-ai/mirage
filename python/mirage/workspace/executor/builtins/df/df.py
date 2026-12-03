@@ -218,7 +218,7 @@ async def _target_mounts(
     dispatch: DispatchFn,
     session: SessionState,
     operands: list[str | PathSpec],
-) -> tuple[list[MountEntry], list[str]]:
+) -> tuple[list[MountEntry], list[str], set[str]]:
     """Resolve df operands to the mounts to report, deduped and ordered.
 
     No operand (or the workspace root ``/``) reports every mount the
@@ -234,8 +234,10 @@ async def _target_mounts(
         operands (list[str | PathSpec]): path operands.
 
     Returns:
-        tuple[list[MountEntry], list[str]]: the mounts, then one stderr
-        line per operand that could not be reached.
+        tuple[list[MountEntry], list[str], set[str]]: the mounts, one
+        stderr line per operand that could not be reached, and the
+        prefixes of the mounts a path named (for ``/``, the mount
+        holding it), which df reads even when their machine is asleep.
     """
     ordered = sorted(
         (
@@ -247,8 +249,9 @@ async def _target_mounts(
         key=lambda m: m.prefix,
     )
     if not operands:
-        return ordered, []
+        return ordered, [], set()
     seen: set[str] = set()
+    named: set[str] = set()
     out: list[MountEntry] = []
     errors: list[str] = []
     for op in operands:
@@ -261,6 +264,9 @@ async def _target_mounts(
             continue
         virtual = spec.virtual
         if virtual in ("", "/"):
+            top = registry.try_mount_for("/")
+            if top is not None:
+                named.add(top.prefix)
             for m in ordered:
                 if m.prefix not in seen:
                     seen.add(m.prefix)
@@ -280,10 +286,11 @@ async def _target_mounts(
             if failure is not None:
                 errors.append(fs_error_line("df", spec, failure))
                 continue
+        named.add(mount.prefix)
         if mount.prefix not in seen:
             seen.add(mount.prefix)
             out.append(mount)
-    return out, errors
+    return out, errors, named
 
 
 def _render_table(
@@ -375,7 +382,7 @@ async def handle_df(
     inodes = fl.as_bool("inodes")
     show_type = fl.as_bool("print_type")
 
-    mounts, errors = await _target_mounts(
+    mounts, errors, named = await _target_mounts(
         registry, dispatch, session, operands
     )
 
@@ -395,22 +402,39 @@ async def handle_df(
     header += num_headers + [pct_header, "Mounted on"]
 
     data: list[list[str]] = []
+    notes: list[str] = []
     for mount in mounts:
+        root = mount.prefix.rstrip("/") or "/"
         async with mount.use():
-            cap = await mount.vfs.capacity()
+            asleep = (
+                None
+                if mount.prefix in named
+                else await mount.vfs.asleep_machine()
+            )
+            cap = (
+                CapacityResult(state=CapacityState.UNKNOWN)
+                if asleep is not None
+                else await mount.vfs.capacity()
+            )
+        if asleep is not None:
+            notes.append(f"df: {asleep}: asleep (df {root} reads it)\n")
         cells = [mount.vfs.filesystem()]
         if show_type:
             cells.append(mount.vfs.name)
         cells += _num_cells(cap, human, si, block, inodes)
         cells.append(_pct_cell(cap, inodes))
-        cells.append(mount.prefix.rstrip("/") or "/")
+        cells.append(root)
         data.append(cells)
 
     table = (
         encode_text(_render_table(header, data, show_type)) if data else None
     )
     if errors:
-        return result("df", out=table, exit_code=1, stderr="".join(errors))
+        return result(
+            "df", out=table, exit_code=1, stderr="".join(notes + errors)
+        )
+    if notes:
+        return result("df", out=table, exit_code=0, stderr="".join(notes))
     return ok("df", table)
 
 

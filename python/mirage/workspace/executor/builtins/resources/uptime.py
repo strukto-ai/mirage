@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from mirage.commands.spec.shell import SHELL_SPECS, parse_shell_options
@@ -24,6 +25,8 @@ from mirage.shell.bytes import encode_text
 from mirage.view.types import SessionView
 from mirage.workspace.executor.builtins.jobspec import job_result
 from mirage.workspace.executor.builtins.machine_view import (
+    asleep_in,
+    asleep_note,
     machine_scope,
     option_refusal,
     read_machines,
@@ -118,7 +121,9 @@ async def handle_uptime(
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Say how long the machines a line can use have been up and how
     loaded they are, ``machine_scope`` choosing which; several print a
-    line each with the machine at its end. ``-s`` outranks ``-p``.
+    line each with the machine at its end. ``-s`` outranks ``-p``. An
+    asleep machine (``asleep_in``) prints ``-`` and is left asleep, with
+    a note naming the option that reads it.
 
     Args:
         job_table (JobTable): the workspace's jobs.
@@ -151,20 +156,29 @@ async def handle_uptime(
     scope = machine_scope(processes, named, about=True)
     if scope is None:
         return job_result(cmd_str, f"uptime: {named}: no such machine\n", 1)
-    rows, errors = await read_machines(processes, scope, "uptime")
+    asleep = await asleep_in(processes, scope)
+    awake = tuple(m for m in scope.ids if m not in asleep)
+    rows, errors = await read_machines(
+        processes, replace(scope, ids=awake), "uptime"
+    )
+    read = {row.machine: row for row in rows}
     lines: list[str] = []
-    for row in rows:
-        if parse.flags.get("s") is True:
+    for machine in scope.ids:
+        row = read.get(machine)
+        if machine in asleep:
+            text = constants.NO_FIGURE
+        elif row is None:
+            continue
+        elif parse.flags.get("s") is True:
             text = since(row)
         elif parse.flags.get("p") is True:
             text = pretty(row.up_seconds)
         else:
             text = f" {summary(row)}"
-        lines.append(
-            with_machine(text, row.machine) if scope.several else text
-        )
+        lines.append(with_machine(text, machine) if scope.several else text)
     code = 1 if errors else 0
-    err = encode_text(errors) or None
+    notes = "".join(asleep_note("uptime", m) for m in scope.ids if m in asleep)
+    err = encode_text(notes + errors) or None
     return (
         encode_text("".join(f"{line}\n" for line in lines)),
         IOResult(exit_code=code, stderr=err),

@@ -153,6 +153,15 @@ export class MachineTable {
     return this.hostResources(machine, cpu)
   }
 
+  /**
+   * Whether one machine is asleep (`MachineHandle.sleepState`), told without
+   * reaching it; the host never is. Mirrors Python's `MachineTable.asleep`.
+   */
+  async asleep(machine: string): Promise<boolean> {
+    const handle = this.byId(machine)
+    return handle !== null && (await handle.sleepState()) === 'asleep'
+  }
+
   byId(machine: string): MachineHandle | null {
     return this.handles().find((h) => h.machine.toString() === machine) ?? null
   }

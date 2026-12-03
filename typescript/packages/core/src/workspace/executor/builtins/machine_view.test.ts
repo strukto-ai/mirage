@@ -27,6 +27,7 @@ import { MountMode } from '../../../types.ts'
 import { Workspace } from '../../workspace/workspace.ts'
 import {
   inScope,
+  type MachineScope,
   machineScope,
   optionRefusal,
   permutedOptions,
@@ -61,6 +62,7 @@ describe('machine view', () => {
       several: false,
       workspace: false,
       engines: [],
+      named: true,
     })
     expect(machineScope(processes, 'e2b:b')).toEqual({
       ids: ['e2b:b'],
@@ -68,6 +70,7 @@ describe('machine view', () => {
       several: false,
       workspace: false,
       engines: [],
+      named: true,
     })
   })
 
@@ -80,7 +83,7 @@ describe('machine view', () => {
       workspace: false,
       engines: [],
     }
-    const one = (id: string): unknown => ({
+    const one = (id: string): MachineScope => ({
       ids: [id],
       picked: true,
       several: false,
@@ -97,7 +100,11 @@ describe('machine view', () => {
           machineScope(processes, null),
         ]),
     )
-    expect([told, named, listed]).toEqual([one('e2b:b'), one('docker:a'), every])
+    expect([told, named, listed]).toEqual([
+      one('e2b:b'),
+      { ...one('docker:a'), named: true },
+      every,
+    ])
   })
 
   it('picks none for an unknown name', () => {

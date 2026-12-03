@@ -68,6 +68,8 @@ export class ProcessTable {
   machineNames: (() => string[]) | null = null
   /** What one of those machines holds now. */
   machineResources: ((machine: string, cpu: boolean) => Promise<MachineResources>) | null = null
+  /** Whether a machine is asleep, told without reaching it. */
+  machineAsleep: ((machine: string) => Promise<boolean>) | null = null
   /**
    * What a machine's provider calls it, kept on each process that starts
    * there. The workspace sets it. Mirrors Python's `machine_instance`.

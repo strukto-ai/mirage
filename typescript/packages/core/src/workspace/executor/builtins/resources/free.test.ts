@@ -227,4 +227,29 @@ describe('free', () => {
     expect(err.startsWith("free: invalid option -- 'x'\n\n")).toBe(true)
     expect(code).toBe(1)
   })
+
+  it('prints dashes for an asleep machine and leaves it asleep', async () => {
+    const reads: string[] = []
+    const table = tableOf([resources('e2b:b')], undefined, new Set(['e2b:b']), reads)
+    const [out, err, code] = await freeOf([], table)
+    const rows = out.split('\n').filter((row) => row !== '')
+    expect(rows[0]).toBe(HEADER)
+    expect(rows.slice(1).map((row) => row.trim().split(/\s+/).slice(1))).toEqual([
+      Array(6).fill('-'),
+      Array(3).fill('-'),
+    ])
+    expect(err).toBe('free: e2b:b: asleep (free --machine b reads it)\n')
+    expect([code, reads]).toEqual([0, []])
+  })
+
+  it('reads an asleep machine the line names', async () => {
+    const reads: string[] = []
+    const table = tableOf([resources('e2b:b')], undefined, new Set(['e2b:b']), reads)
+    expect([...(await freeOf(['--machine', 'b'], table)), reads]).toEqual([
+      `${HEADER}\n${MEM}\n${SWAP}\n`,
+      '',
+      0,
+      ['e2b:b'],
+    ])
+  })
 })

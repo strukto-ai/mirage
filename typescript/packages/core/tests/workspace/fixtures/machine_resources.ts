@@ -51,14 +51,21 @@ export function resources(
   }
 }
 
-export function tableOf(rows: readonly MachineResources[], ids?: readonly string[]): JobTable {
+export function tableOf(
+  rows: readonly MachineResources[],
+  ids?: readonly string[],
+  asleep: ReadonlySet<string> = new Set(),
+  reads?: string[],
+): JobTable {
   const table = new JobTable()
   const byId = new Map(rows.map((row) => [row.machine, row]))
   table.processes.machineNames = () => [...(ids ?? byId.keys())]
   table.processes.machineResources = (machine) => {
+    reads?.push(machine)
     const row = byId.get(machine)
     return row === undefined ? Promise.reject(new Error('down')) : Promise.resolve(row)
   }
+  table.processes.machineAsleep = (machine) => Promise.resolve(asleep.has(machine))
   return table
 }
 

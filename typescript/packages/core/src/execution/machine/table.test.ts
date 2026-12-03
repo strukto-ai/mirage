@@ -362,6 +362,29 @@ class Dozer extends Leaver {
     this.markScanned()
     return super.status(workspace)
   }
+
+  override hasProgram(name: string): Promise<boolean> {
+    return Promise.resolve(name === 'train')
+  }
+
+  override execLine(
+    line: string,
+    stdin: ByteSource | null,
+    env: Record<string, string>,
+    cwd: string,
+    signal?: AbortSignal,
+    bounded = false,
+  ): Promise<RunAnswer> {
+    if (line.startsWith('df -Pk')) {
+      const said = 'Filesystem 1024-blocks Used Available\nbox 100 40 60\n'
+      return Promise.resolve({
+        exitCode: 0,
+        stdout: new TextEncoder().encode(said),
+        stderr: new Uint8Array(),
+      })
+    }
+    return super.execLine(line, stdin, env, cwd, signal, bounded)
+  }
 }
 
 async function dozed(box: Dozer): Promise<void> {
@@ -378,6 +401,58 @@ function psRows(said: { stdout: Uint8Array }): string[][] {
     .split('\n')
     .map((line) => line.trim().split(/\s+/))
 }
+
+const DF_NOTES =
+  'df: box:a: asleep (df /dev/shm reads it)\n' + 'df: box:a: asleep (df /tmp reads it)\n'
+
+function dfRows(said: { stdout: Uint8Array }): Record<string, string[]> {
+  const rows = DEC.decode(said.stdout)
+    .split('\n')
+    .slice(1)
+    .filter((line) => line !== '')
+    .map((line) => line.trim().split(/\s+/))
+  return Object.fromEntries(rows.map((row) => [row.at(-1) ?? '', row.slice(1, -1)]))
+}
+
+describe('df on an asleep machine', () => {
+  it("leaves an asleep machine's mounts unread", async () => {
+    const box = new Dozer('a')
+    const ws = sleepers({ a: box })
+    try {
+      const said = await ws.shell('df')
+      expect(dfRows(said)['/tmp']).toEqual(['-', '-', '-', '-'])
+      expect([DEC.decode(said.stderr), said.exitCode]).toEqual([DF_NOTES, 0])
+      expect(box.connects).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it("reads an asleep machine's path it names", async () => {
+    const box = new Dozer('a')
+    const ws = sleepers({ a: box })
+    try {
+      const said = await ws.shell('df /tmp')
+      expect(dfRows(said)).toEqual({ '/tmp': ['100', '40', '60', '40%'] })
+      expect([DEC.decode(said.stderr), said.exitCode, box.connects]).toEqual(['', 0, 1])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it("reads an awake machine's mounts as before", async () => {
+    const box = new Dozer('a')
+    const ws = sleepers({ a: box })
+    try {
+      expect((await ws.shell('train 1')).exitCode).toBe(0)
+      const said = await ws.shell('df')
+      expect(dfRows(said)['/tmp']).toEqual(['100', '40', '60', '40%'])
+      expect([DEC.decode(said.stderr), box.connects]).toEqual(['', 1])
+    } finally {
+      await ws.close()
+    }
+  })
+})
 
 describe('MachineTable scan of an asleep machine', () => {
   it("shows an asleep machine's last rows without waking it", async () => {

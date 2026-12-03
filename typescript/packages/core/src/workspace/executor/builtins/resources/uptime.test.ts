@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { bindCaller, currentCaller } from '../../../../context/session_context.ts'
 import {
   decoded,
   resources,
@@ -81,5 +82,33 @@ describe('uptime', () => {
   it('lets -s outrank -p', async () => {
     const [out] = await handleUptime(tableOf([resources()]), ['uptime', '-p', '-s'])
     expect(decoded(out).startsWith('2025-')).toBe(true)
+  })
+
+  it('prints a dash for an asleep machine and leaves it asleep', async () => {
+    const reads: string[] = []
+    const rows = [resources('docker:a'), resources('e2b:b')]
+    const table = tableOf(rows, undefined, new Set(['e2b:b']), reads)
+    const [out, io] = await handleUptime(table, ['uptime', '-p'])
+    expect(decoded(out)).toBe('up 0 minutes  docker:a\n-  e2b:b\n')
+    expect(decoded(io.stderr)).toBe('uptime: e2b:b: asleep (uptime --machine b reads it)\n')
+    expect([io.exitCode, reads]).toEqual([0, ['docker:a']])
+  })
+
+  it('reads an asleep machine the line names', async () => {
+    const reads: string[] = []
+    const rows = [resources('docker:a'), resources('e2b:b')]
+    const table = tableOf(rows, undefined, new Set(['e2b:b']), reads)
+    const [out, io] = await handleUptime(table, ['uptime', '-p', '--machine', 'b'])
+    expect([decoded(out), io.stderr, reads]).toEqual(['up 0 minutes\n', null, ['e2b:b']])
+  })
+
+  it('leaves asleep the machine a line is about', async () => {
+    const reads: string[] = []
+    const rows = [resources('docker:a'), resources('e2b:b')]
+    const table = tableOf(rows, undefined, new Set(['e2b:b']), reads)
+    const [out, io] = await bindCaller({ ...currentCaller(), preferredMachine: 'b' }, () =>
+      handleUptime(table, ['uptime']),
+    )
+    expect([decoded(out), io.exitCode, reads]).toEqual(['-\n', 0, []])
   })
 })

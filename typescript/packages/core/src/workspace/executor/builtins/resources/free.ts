@@ -30,6 +30,8 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { jobResult } from '../jobspec.ts'
 import {
+  asleepIn,
+  asleepNote,
   MACHINE_HEADER,
   machineScope,
   type MachineScope,
@@ -204,42 +206,66 @@ function workspaceRow(
 }
 
 /**
- * How one machine's figures print: the workspace's as `-` when it has no
- * `max_memory`. Mirrors Python's `_shown`.
+ * How one machine's figures print: an asleep machine's as `-`, as are the
+ * workspace's when it has no `max_memory`. Mirrors Python's `_shown`.
  */
-function shown(res: MachineResources, options: FreeOptions): FreeOptions {
+function shown(
+  res: MachineResources,
+  options: FreeOptions,
+  asleep: ReadonlySet<string>,
+): FreeOptions {
   const inside =
     res.machine === WORKSPACE_MACHINE ||
     WORKSPACE_PROVIDERS.includes(res.machine.split(':', 1)[0] ?? '')
-  return inside && res.memTotal === 0 ? { ...options, blank: true } : options
+  const blank = (inside && res.memTotal === 0) || asleep.has(res.machine)
+  return blank ? { ...options, blank: true } : options
 }
 
-/** What the scope holds now, the workspace first where it answers. Mirrors Python's `_read`. */
+/**
+ * What the scope holds now, the workspace first where it answers; an asleep
+ * machine (`asleepIn`) is left asleep, a row of nothing in its place. Answers
+ * the rows, the diagnostics, and the machines left asleep. Mirrors Python's
+ * `_read`.
+ */
 async function read(
   processes: ProcessTable,
   scope: MachineScope,
   memory: MemoryBudget | null,
-): Promise<[MachineResources[], string]> {
-  const [rows, errors] = await readMachines(processes, scope, 'free')
+): Promise<[MachineResources[], string, ReadonlySet<string>]> {
+  const asleep = await asleepIn(processes, scope)
+  const awake = scope.ids.filter((machine) => !asleep.has(machine))
+  const [rows, errors] = await readMachines(processes, { ...scope, ids: awake }, 'free')
+  const answered = new Map(rows.map((row) => [row.machine, row]))
+  const machines = scope.ids.flatMap((machine) => {
+    if (asleep.has(machine)) return [workspaceRow(null, machine)]
+    const row = answered.get(machine)
+    return row === undefined ? [] : [row]
+  })
   const own = scope.workspace ? [WORKSPACE_MACHINE] : []
   return [
-    [...[...own, ...scope.engines].map((machine) => workspaceRow(memory, machine)), ...rows],
+    [...[...own, ...scope.engines].map((machine) => workspaceRow(memory, machine)), ...machines],
     errors,
+    asleep,
   ]
 }
 
-function render(rows: readonly MachineResources[], options: FreeOptions, many: boolean): string {
+function render(
+  rows: readonly MachineResources[],
+  options: FreeOptions,
+  many: boolean,
+  asleep: ReadonlySet<string>,
+): string {
   if (options.line)
     return rows
       .map(
         (res) =>
-          `${many ? withMachine(oneLine(res, shown(res, options)), res.machine) : oneLine(res, shown(res, options))}\n`,
+          `${many ? withMachine(oneLine(res, shown(res, options, asleep)), res.machine) : oneLine(res, shown(res, options, asleep))}\n`,
       )
       .join('')
   const top = header(options)
   const lines = [many ? `${top}  ${MACHINE_HEADER}` : top]
   for (const res of rows)
-    for (const line of table(res, shown(res, options)))
+    for (const line of table(res, shown(res, options, asleep)))
       lines.push(many ? withMachine(line, res.machine, top.length) : line)
   return lines.map((line) => `${line}\n`).join('')
 }
@@ -261,9 +287,9 @@ async function* passes(
     let done = 1
     while (count === null || done < count) {
       await sleep(delay * 1000, signal)
-      const [rows, errors] = await read(processes, scope, memory)
+      const [rows, errors, asleep] = await read(processes, scope, memory)
       if (errors !== '') await tellOnce(io, node, errors)
-      yield encodeText(`\n${render(rows, options, scope.several)}`)
+      yield encodeText(`\n${render(rows, options, scope.several, asleep)}`)
       done += 1
     }
   } finally {
@@ -366,10 +392,14 @@ export async function handleFree(
   const scope = answering(found)
   const options = freeOptions(units, parse.flags)
   const memory = memoryBudget()
-  const [rows, errors] = await read(processes, scope, memory)
-  const text = rows.length > 0 ? render(rows, options, scope.several) : ''
+  const [rows, errors, asleep] = await read(processes, scope, memory)
+  const text = rows.length > 0 ? render(rows, options, scope.several, asleep) : ''
   const code = errors === '' ? 0 : 1
-  const err = errors === '' ? null : encodeText(errors)
+  const notes = scope.ids
+    .filter((machine) => asleep.has(machine))
+    .map((machine) => asleepNote('free', machine))
+    .join('')
+  const err = notes + errors === '' ? null : encodeText(notes + errors)
   const io = new IOResult({ exitCode: code, stderr: err })
   const node = new ExecutionNode({
     command: cmdStr,

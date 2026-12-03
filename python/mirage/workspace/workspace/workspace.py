@@ -965,6 +965,7 @@ class Workspace:
             *(str(machine) for machine in self._host_entries()),
         ]
         self.process_table.machine_resources = self.machine_table.resources
+        self.process_table.machine_asleep = self.machine_table.asleep
         self.process_table.machine_instance = self.machine_table.instance
 
     def _start_installs(

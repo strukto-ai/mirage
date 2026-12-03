@@ -865,6 +865,16 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /**
+   * The machine `capacity` would ask, by id, when it is asleep
+   * (`MachineHandle.sleepState`), so asking would wake it; null for a backend
+   * on no machine, or one awake. `df` leaves such a mount unread unless a
+   * path names it. Mirrors Python's `asleep_machine`.
+   */
+  asleepMachine(): Promise<string | null> {
+    return Promise.resolve(null)
+  }
+
+  /**
    * What a snapshot records for this driver: its type and `needs_override`,
    * since the base cannot know a subclass's constructor, so both loaders
    * then require the mount to be handed back live (`load`'s overrides;

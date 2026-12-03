@@ -218,6 +218,19 @@ class MachineTable:
             raise ValueError(f"unknown machine: {machine!r}")
         return await self._host_resources(machine, cpu)
 
+    async def asleep(self, machine: str) -> bool:
+        """Whether one machine is asleep (``MachineHandle.sleep_state``),
+        told without reaching it; the host never is.
+
+        Args:
+            machine (str): its id as ``ps`` shows it.
+        """
+        handle = self.by_id(machine)
+        return (
+            handle is not None
+            and await handle.sleep_state() is SleepState.ASLEEP
+        )
+
     async def check(
         self, now: Callable[[], float], machine: str | None = None
     ) -> list[Machine]:

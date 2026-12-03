@@ -932,6 +932,14 @@ class BaseVFS:
         """
         return CapacityResult(state=CapacityState.UNKNOWN)
 
+    async def asleep_machine(self) -> str | None:
+        """The machine ``capacity`` would ask, by id, when it is asleep
+        (``MachineHandle.sleep_state``), so asking would wake it; None for
+        a backend on no machine, or one awake. ``df`` leaves such a mount
+        unread unless a path names it.
+        """
+        return None
+
     def delta_hook(self) -> DeltaHook | None:
         """Hook a consumer calls when the backend pings it, or None.
 

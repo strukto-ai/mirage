@@ -494,6 +494,12 @@ export class MachineVFS extends BaseVFS {
     )
   }
 
+  override async asleepMachine(): Promise<string | null> {
+    if (!this.accessor.bound) return null
+    const handle = this.accessor.handle(this.callMachine() ?? this.accessor.defaultMachine)
+    return (await handle.sleepState()) === 'asleep' ? handle.machine.toString() : null
+  }
+
   override storageLocation(): string {
     // The machines and the root pin the files, so two mounts of one tree
     // are known to share them.
