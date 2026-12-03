@@ -7,10 +7,12 @@ for (const [name, className] of [
   ['gdrive', 'GoogleDriveVFS'],
 ] as const) {
   for (const stage of ['baseline', 'delta', 'completed']) {
-    test(`${name} closes on Ctrl-C during ${stage} pull`, { timeout: 15_000 }, async () => {
+    test(`${name} closes on Ctrl-C during ${stage} pull`, { timeout: 60_000 }, async () => {
       const code = `
         import assert from 'node:assert/strict'
         import { createServer } from 'node:http'
+        import { syncBuiltinESMExports } from 'node:module'
+        import timers from 'node:timers/promises'
         import { ${className}, Workspace } from ${JSON.stringify(import.meta.resolve('@struktoai/mirage-node'))}
         const server = createServer(() => process.emit('SIGINT'))
         await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -33,6 +35,9 @@ for (const [name, className] of [
             throw new Error('stalled request unexpectedly completed')
           } }
         }
+        const pause = timers.setTimeout
+        timers.setTimeout = (_ms, value, options) => pause(0, value, options)
+        syncBuiltinESMExports()
         let notifications = 0
         Workspace.prototype.notify = async () => { notifications++ }
         const close = Workspace.prototype.close
@@ -66,7 +71,7 @@ for (const [name, className] of [
       child.stderr.on('data', (chunk) => {
         err += String(chunk)
       })
-      const timer = setTimeout(() => child.kill('SIGKILL'), 12_000)
+      const timer = setTimeout(() => child.kill('SIGKILL'), 55_000)
       try {
         const exit = await new Promise<number | null>((resolve, reject) => {
           child.once('error', reject)

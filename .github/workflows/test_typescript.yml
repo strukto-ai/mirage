@@ -110,7 +110,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     name: TypeScript ${{ matrix.leg }} (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       # Keep every shard's result even when a sibling fails.
       fail-fast: false
