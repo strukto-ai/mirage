@@ -101,16 +101,26 @@ runs:
     # deadline: on 2026-12-03 one stalled for sixteen minutes and ended a
     # unit-test leg on ECONNRESET, as others did on 2026-11-16 and
     # 2026-12-02. Prisma takes an engine from its own cache, checked by its
-    # hash, before it asks the network. The entry moves with the lockfile and
-    # starts from the newest, so only a new Prisma version is fetched; a job
-    # that runs no prisma leaves the directory absent and saves nothing.
+    # hash, before it asks the network. The entry is named by the Prisma
+    # version the lockfile resolves and starts from nothing, so a job that
+    # runs no prisma has no directory and saves nothing. Named by the
+    # lockfile's hash and started from the newest entry, such a job (the
+    # build bootstrap ends first) could save the old engines under the new
+    # name after a Prisma upgrade, and every later run would hit that entry
+    # and download again.
+    - name: Name Prisma's engine cache
+      id: prisma
+      shell: bash
+      run: |
+        versions=$(sed -n "s/^  '@prisma\/engines@\(.*\)':$/\1/p" typescript/pnpm-lock.yaml | sort -u | paste -sd+ -)
+        [ -n "$versions" ] || { echo "typescript/pnpm-lock.yaml names no @prisma/engines" >&2; exit 1; }
+        echo "key=prisma-engines-${{ runner.os }}-${{ runner.arch }}-$versions" >> "$GITHUB_OUTPUT"
+
     - name: Cache Prisma's engines
       uses: actions/cache@v6
       with:
         path: ~/.cache/prisma
-        key: prisma-engines-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('typescript/pnpm-lock.yaml') }}
-        restore-keys: |
-          prisma-engines-${{ runner.os }}-${{ runner.arch }}-
+        key: ${{ steps.prisma.outputs.key }}
 
     # Compiling the three wasm modules was four and a half of the five minutes
     # a full `pnpm install` took, in each of some twenty jobs a run. Rust
