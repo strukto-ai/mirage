@@ -2275,6 +2275,9 @@ impl Input {
                     self.reads.push_front(std::mem::take(&mut self.gathered));
                     continue;
                 }
+                if self.size.is_none() && !self.finishing {
+                    return true;
+                }
                 let total = self.reads.iter().map(Vec::len).sum::<usize>();
                 if let Some(size) = self.size.take() {
                     if self.gathered.try_reserve_exact(size.max(total)).is_ok() {
