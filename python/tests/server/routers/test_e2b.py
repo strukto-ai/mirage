@@ -589,7 +589,7 @@ async def test_process_enforces_connect_deadline(tmp_path):
                 }
             },
         )
-        await asyncio.sleep(0.4)
+        await asyncio.sleep(1)
         response = await client.post(
             PROCESS, content=start_body("test ! -e late"), headers=headers
         )
