@@ -25,7 +25,7 @@ import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { MirageFS } from '@struktoai/mirage-node/fuse/fs'
 import { classify } from '@struktoai/mirage-core/errors/index'
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
@@ -88,6 +88,16 @@ const HOST = 'typescript'
 const SUITE_DIR = dirname(fileURLToPath(import.meta.url))
 const DB = 'mirage_integ_runtime'
 const BUCKET = 'mirage-integ-runtime-ts'
+// CI runs several drivers over one list of suites (parallel.sh). They share
+// this folder, and a case runs in the driver that makes its directory there.
+const CLAIMS = process.env.INTEG_RUNTIME_CLAIMS ?? ''
+// A driver started beside one already under way, to take cases off it.
+const HELPER = process.env.INTEG_RUNTIME_HELPER === '1'
+// The stores a mount has to itself, each under a name its run makes up. An
+// S3 mount is one only under a prefix of its own (`scoped`); MongoDB's
+// database and a machine's files are every case's. Mirrors run.py
+// OWN_STORES.
+const OWN_STORES = new Set(['ram', 'shortcuts', 'sizeless', 'disk', 'ssh', 'redis', 'gdrive'])
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -1901,6 +1911,55 @@ function backendVariants(testCase: Case): Case[] {
 }
 
 /**
+ * Whether the step reaches what every case reaches: a machine it adds, the
+ * box's own bash, the bucket's root. Mirrors run.py `_shares`.
+ */
+function shares(step: Step): boolean {
+  return (
+    step.add_machine !== undefined ||
+    step.same_as_bash === true ||
+    step.s3_put !== undefined ||
+    (step.parallel ?? []).some(shares)
+  )
+}
+
+/**
+ * Whether the case shares nothing with another: each machine runs in this
+ * process, each mount is a store of the run's own, and no step reaches
+ * further. Only such a case runs beside the other cases of its host.
+ * Mirrors run.py `_stands_alone`.
+ */
+function standsAlone(testCase: Case): boolean {
+  const world = testCase.world ?? {}
+  return (
+    Object.values(world.machines ?? {}).every((machine) => machine.provider === 'in_process') &&
+    Object.values(world.mounts ?? {}).every(
+      (spec) => OWN_STORES.has(spec.vfs) || (spec.vfs === 's3' && spec.scoped === true),
+    ) &&
+    !(testCase.steps ?? []).some(shares)
+  )
+}
+
+/**
+ * Whether this driver runs the case. Alone, it runs every case. Beside
+ * others, the first to make the case's directory in the folder they share
+ * does, and a helper asks only for a case that stands alone, which leaves
+ * the rest to the driver it helps, one at a time as before. Mirrors run.py
+ * `_claim`.
+ */
+function claim(suite: string, testCase: Case): boolean {
+  if (CLAIMS === '') return true
+  if (HELPER && !standsAlone(testCase)) return false
+  try {
+    mkdirSync(join(CLAIMS, encodeURIComponent(`${suite}/${testCase.id}`)))
+    return true
+  } catch (err) {
+    if ((err as { code?: string }).code === 'EEXIST') return false
+    throw err
+  }
+}
+
+/**
  * The `expect_on` keys a backend variant answers to, weakest first: a cached
  * one answers as its backend does, then as itself. Mirrors Python's
  * `_backend_keys`.
@@ -2026,6 +2085,8 @@ async function main(): Promise<number> {
     const hostRequires = Array.isArray(requires) ? requires : (requires[HOST] ?? [])
     const unmet = hostRequires.filter((r) => !requirementMet(r))
     if (unmet.length > 0) {
+      // The driver a helper works beside says so once.
+      if (HELPER) continue
       if (strict && suite.optional !== true) {
         failures.push(`${name}: unmet requirements ${unmet.join(', ')} (INTEG_RUNTIME_STRICT=1)`)
         failed += 1
@@ -2039,6 +2100,7 @@ async function main(): Promise<number> {
       const hosts = listed.hosts ?? ['python', 'typescript']
       if (!hosts.includes(HOST)) continue
       for (const testCase of variants(listed)) {
+        if (!claim(name, testCase)) continue
         const unmetCase = (testCase.requires ?? []).filter((r) => !requirementMet(r))
         if (unmetCase.length > 0) {
           if (strict && testCase.optional !== true) {

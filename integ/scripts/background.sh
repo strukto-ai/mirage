@@ -52,8 +52,13 @@ case "${1:-}" in
     show_new "$log"
     exit "$(cat "$dir/$name.exit")"
     ;;
+  # Succeeds while a started worker has yet to leave its status.
+  running)
+    name="${2:?running needs a name}"
+    [ -f "$dir/$name.pid" ] && [ ! -f "$dir/$name.exit" ]
+    ;;
   *)
-    echo "usage: background.sh start NAME SCRIPT | wait NAME" >&2
+    echo "usage: background.sh start NAME SCRIPT | running NAME | wait NAME" >&2
     exit 2
     ;;
 esac

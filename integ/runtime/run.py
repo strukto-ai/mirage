@@ -40,6 +40,7 @@ import traceback  # noqa: E402
 import uuid  # noqa: E402
 import weakref  # noqa: E402
 from typing import Any, TextIO  # noqa: E402
+from urllib.parse import quote  # noqa: E402
 
 from mirage import (  # noqa: E402
     EXTERNAL_COMMANDS,
@@ -98,6 +99,18 @@ HOST = "python"
 SUITE_DIR = Path(__file__).parent
 DB = "mirage_integ_runtime"
 BUCKET = "mirage-integ-runtime"
+# CI runs several drivers over one list of suites (parallel.sh). They share
+# this folder, and a case runs in the driver that makes its directory there.
+CLAIMS = os.environ.get("INTEG_RUNTIME_CLAIMS", "")
+# A driver started beside one already under way, to take cases off it.
+HELPER = os.environ.get("INTEG_RUNTIME_HELPER") == "1"
+# The stores a mount has to itself, each under a name its run makes up. An
+# S3 mount is one only under a prefix of its own (`scoped`); MongoDB's
+# database and a machine's files are every case's. Mirrors run.ts
+# OWN_STORES.
+OWN_STORES = frozenset(
+    {"ram", "shortcuts", "sizeless", "disk", "ssh", "redis", "gdrive"}
+)
 # What a case's `backends` entry needs on this host before it can run.
 BACKEND_REQUIRES: dict[str, list[str]] = {
     "ram": [],
@@ -1859,6 +1872,68 @@ def _backend_variants(case: dict[str, Any]) -> list[dict[str, Any]]:
     return variants
 
 
+def _shares(step: dict[str, Any]) -> bool:
+    """Whether the step reaches what every case reaches: a machine it
+    adds, the box's own bash, the bucket's root.
+
+    Args:
+        step (dict[str, Any]): one step of a case.
+    """
+    return (
+        "add_machine" in step
+        or step.get("same_as_bash") is True
+        or "s3_put" in step
+        or any(_shares(branch) for branch in step.get("parallel", []))
+    )
+
+
+def _stands_alone(case: dict[str, Any]) -> bool:
+    """Whether the case shares nothing with another: each machine runs
+    in this process, each mount is a store of the run's own, and no step
+    reaches further. Only such a case runs beside the other cases of its
+    host.
+
+    Args:
+        case (dict[str, Any]): one variant of a case.
+    """
+    world = case.get("world", {})
+    return (
+        all(
+            machine.get("provider") == "in_process"
+            for machine in world.get("machines", {}).values()
+        )
+        and all(
+            spec.get("vfs") in OWN_STORES
+            or (spec.get("vfs") == "s3" and spec.get("scoped") is True)
+            for spec in world.get("mounts", {}).values()
+        )
+        and not any(_shares(step) for step in case.get("steps", []))
+    )
+
+
+def _claim(suite: str, case: dict[str, Any]) -> bool:
+    """Whether this driver runs the case.
+
+    Alone, it runs every case. Beside others, the first to make the
+    case's directory in the folder they share does, and a helper asks
+    only for a case that stands alone, which leaves the rest to the
+    driver it helps, one at a time as before.
+
+    Args:
+        suite (str): the suite's name.
+        case (dict[str, Any]): one variant of a case.
+    """
+    if not CLAIMS:
+        return True
+    if HELPER and not _stands_alone(case):
+        return False
+    try:
+        os.mkdir(Path(CLAIMS) / quote(f"{suite}/{case['id']}", safe=""))
+    except FileExistsError:
+        return False
+    return True
+
+
 def _backend_keys(backend: str | None, runtime: str | None) -> list[str]:
     """The ``expect_on`` keys a backend variant answers to, weakest first:
     a cached one answers as its backend does, then as itself.
@@ -2097,6 +2172,9 @@ async def main() -> int:
             host_requires = requires.get(HOST, [])
         unmet = [r for r in host_requires if not _requirement_met(r)]
         if unmet:
+            # The driver a helper works beside says so once.
+            if HELPER:
+                continue
             if strict and not suite.get("optional", False):
                 failures.append(
                     f"{name}: unmet requirements {unmet} "
@@ -2111,6 +2189,8 @@ async def main() -> int:
             if HOST not in listed.get("hosts", ["python", "typescript"]):
                 continue
             for case in _variants(listed):
+                if not _claim(name, case):
+                    continue
                 unmet = [
                     r
                     for r in case.get("requires", [])
