@@ -34,11 +34,12 @@ async function served(): Promise<FakeAPI> {
 
 describe('OpenAPIAccessor', () => {
   it.each([
-    [{ type: 'bearer', token: 't' }, { authorization: 'Bearer t' }, []],
-    [{ type: 'header', name: 'x-api-key', token: 't' }, { 'x-api-key': 't' }, []],
-    [{ type: 'query', name: 'key', token: 't' }, {}, [['key', 't']]],
-    [{ type: 'basic', username: 'u', token: 'p' }, { authorization: 'Basic dTpw' }, []],
-    [null, {}, []],
+    [{ type: 'bearer', token: 't' }, { authorization: 'Bearer t' }, ''],
+    [{ type: 'header', name: 'x-api-key', token: 't' }, { 'x-api-key': 't' }, ''],
+    [{ type: 'query', name: 'key', token: 't' }, {}, 'key=t'],
+    [{ type: 'query', name: 'k y', token: 'a&b=c d' }, {}, 'k%20y=a%26b%3Dc%20d'],
+    [{ type: 'basic', username: 'u', token: 'p' }, { authorization: 'Basic dTpw' }, ''],
+    [null, {}, ''],
   ])('puts %j where its type says', async (auth, headers, query) => {
     const fake = await served()
     const config = parseOpenAPIConfig({ spec: fake.specUrl, base_url: `${fake.url}/`, auth })
@@ -48,6 +49,33 @@ describe('OpenAPIAccessor', () => {
     const [body] = await accessor.send(listItems, requestOf(listItems, {}))
     const seen = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>
     expect([seen.path, seen.headers, seen.query]).toEqual(['/items', headers, query])
+  })
+
+  it('sends the query encoded item by item', async () => {
+    const fake = await served()
+    const spec = {
+      openapi: '3.0.0',
+      paths: {
+        '/q': {
+          get: {
+            description: 'Search.',
+            parameters: [
+              { name: 'csv', in: 'query', explode: false },
+              { name: 'q', in: 'query' },
+            ],
+          },
+        },
+      },
+    }
+    const op = buildSource(spec).operations[0]
+    if (op === undefined) throw new Error('no operation')
+    const accessor = new OpenAPIAccessor(
+      parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
+    )
+    const [body] = await accessor.send(op, requestOf(op, { csv: ['a,b', 'c'], q: 'a b' }))
+    expect((JSON.parse(new TextDecoder().decode(body)) as { query: string }).query).toBe(
+      'csv=a%2Cb,c&q=a%20b',
+    )
   })
 
   it.each([
@@ -82,9 +110,9 @@ describe('OpenAPIAccessor', () => {
   })
 
   it.each([
-    ['application/vnd.api+json', '{"data":"x"}'],
-    ['application/x-www-form-urlencoded', 'data=x'],
-    ['application/x-www-form-urlencoded; charset=utf-8', 'data=x'],
+    ['application/vnd.api+json', '{"data":"x y"}'],
+    ['application/x-www-form-urlencoded', 'data=x%20y'],
+    ['application/x-www-form-urlencoded; charset=utf-8', 'data=x%20y'],
   ])('sends exactly the media type the spec names: %s', async (media, sent) => {
     const fake = await served()
     const spec = {
@@ -105,7 +133,7 @@ describe('OpenAPIAccessor', () => {
     const accessor = new OpenAPIAccessor(
       parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
     )
-    const [body] = await accessor.send(op, requestOf(op, { data: 'x' }))
+    const [body] = await accessor.send(op, requestOf(op, { data: 'x y' }))
     const seen = JSON.parse(new TextDecoder().decode(body)) as {
       headers: Record<string, string>
       body: string

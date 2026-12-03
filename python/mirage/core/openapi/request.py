@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from urllib.parse import quote
 
 from mirage.core.openapi.form import form_pairs, is_form, scalar
@@ -33,7 +33,9 @@ def request_of(
     whole body is sent as null; each param, and each form field, is written in its
     style (a list repeats a ``form`` key, joins with commas in the path
     or a header); a path value is percent-encoded whole and may not be
-    empty, ``.`` or ``..``, so it cannot leave its segment; an empty form
+    empty, ``.`` or ``..``, so it cannot leave its segment; the query and
+    form pairs come percent-encoded, each list item before it is joined,
+    so an item's own comma stays apart from the delimiter; an empty form
     sends no body.
 
     Args:
@@ -69,7 +71,7 @@ def request_of(
             if segment in ("", ".", ".."):
                 raise ValueError(f"{binding.key!r} cannot be {segment!r}")
             path = path.replace(
-                "{" + binding.name + "}", quote(segment, safe="")
+                "{" + binding.name + "}", percent_encoded(segment)
             )
         elif value is None:
             continue
@@ -109,34 +111,60 @@ def request_of(
     )
 
 
-def _flat(value: JsonValue, sep: str, explode: bool) -> str:
-    """A list or object written as one value: items joined by ``sep``; an
-    object's keys and values alternate, or with ``explode`` read ``k=v``.
+def percent_encoded(text: str) -> str:
+    """Percent-encode every byte but letters, digits and ``-._~``, RFC
+    3986's unreserved characters.
+
+    Args:
+        text (str): the text.
+    """
+    return quote(text, safe="")
+
+
+def _flat(
+    value: JsonValue,
+    sep: str,
+    explode: bool,
+    encode: Callable[[str], str] = str,
+) -> str:
+    """A list or object written as one value: items, each passed through
+    ``encode``, joined by ``sep``; an object's keys and values alternate,
+    or with ``explode`` read ``k=v``.
     """
     if isinstance(value, list):
-        return sep.join(scalar(item) for item in value)
+        return sep.join(encode(scalar(item)) for item in value)
     if isinstance(value, dict):
         if explode:
-            return sep.join(f"{k}={scalar(v)}" for k, v in value.items())
+            return sep.join(
+                f"{encode(k)}={encode(scalar(v))}" for k, v in value.items()
+            )
         return sep.join(
-            part for k, v in value.items() for part in (k, scalar(v))
+            encode(part) for k, v in value.items() for part in (k, scalar(v))
         )
-    return scalar(value)
+    return encode(scalar(value))
 
 
 def _query_pairs(
     binding: OpenAPIBinding, value: JsonValue
 ) -> list[tuple[str, str]]:
-    """A query param's pairs in its style."""
+    """A query param's pairs in its style, percent-encoded."""
     if binding.style == "deepObject" and isinstance(value, dict):
-        return form_pairs({binding.name: value})
-    if binding.style == "form" and binding.explode:
+        pairs = form_pairs({binding.name: value})
+    elif binding.style == "form" and binding.explode:
         if isinstance(value, list):
-            return [(binding.name, scalar(item)) for item in value]
-        if isinstance(value, dict):
-            return [(k, scalar(v)) for k, v in value.items()]
-        return [(binding.name, scalar(value))]
-    sep = {"spaceDelimited": " ", "pipeDelimited": "|"}.get(
-        str(binding.style), ","
-    )
-    return [(binding.name, _flat(value, sep, False))]
+            pairs = [(binding.name, scalar(item)) for item in value]
+        elif isinstance(value, dict):
+            pairs = [(k, scalar(v)) for k, v in value.items()]
+        else:
+            pairs = [(binding.name, scalar(value))]
+    else:
+        sep = {"spaceDelimited": "%20", "pipeDelimited": "%7C"}.get(
+            str(binding.style), ","
+        )
+        return [
+            (
+                percent_encoded(binding.name),
+                _flat(value, sep, False, percent_encoded),
+            )
+        ]
+    return [(percent_encoded(k), percent_encoded(v)) for k, v in pairs]

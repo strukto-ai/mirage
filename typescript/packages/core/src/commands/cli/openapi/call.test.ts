@@ -54,11 +54,7 @@ describe('an OpenAPI operation call', () => {
     const [code, out, err] = await run(`items list-items '{"limit": 2, "X-Trace": "t1"}'`)
     expect([code, err]).toEqual([0, ''])
     const seen = JSON.parse(out) as Seen
-    expect([seen.method, seen.query, seen.headers]).toEqual([
-      'GET',
-      [['limit', '2']],
-      { 'x-trace': 't1' },
-    ])
+    expect([seen.method, seen.query, seen.headers]).toEqual(['GET', 'limit=2', { 'x-trace': 't1' }])
     expect(out.endsWith('\n')).toBe(true)
   })
 

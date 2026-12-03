@@ -157,7 +157,7 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
         seen = {
             "method": request.method,
             "path": request.raw_path.split("?", 1)[0],
-            "query": [list(pair) for pair in request.query.items()],
+            "query": request.rel_url.raw_query_string,
             "headers": {
                 name: request.headers[name]
                 for name in ECHOED

@@ -94,11 +94,12 @@ class OpenAPIRequest:
 
     Args:
         path (str): the path with its values filled in and encoded.
-        query (tuple[tuple[str, str], ...]): query pairs, in order.
+        query (tuple[tuple[str, str], ...]): query pairs, in order, each
+            name and value percent-encoded.
         headers (Mapping[str, str]): header params.
         json_body (JsonValue): the JSON body, sent when ``has_body``.
-        form (tuple[tuple[str, str], ...] | None): the form body's pairs;
-            None to send none.
+        form (tuple[tuple[str, str], ...] | None): the form body's pairs,
+            percent-encoded; None to send none.
         has_body (bool): whether a JSON body is sent, even a null one.
     """
 

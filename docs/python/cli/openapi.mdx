@@ -266,6 +266,14 @@ sent as `null`, so a PATCH can clear a field; `{"body": null}` sends a
 object spreads its keys; `deepObject` writes brackets
 (`metadata[plan]=pro`, as Stripe declares).
 
+The query and a form body are percent-encoded byte for byte the same on
+both hosts: everything but letters, digits and `-._~` is escaped, so a space
+goes out as `%20` and the brackets as `metadata%5Bplan%5D=pro`. A list
+joined into one value (`explode: false`) encodes each item before joining,
+so `["a,b", "c"]` goes out as `ids=a%2Cb,c` and the API can tell the item's
+comma from the delimiter. A `pipeDelimited` list joins with `%7C`, the same
+as a `|` inside an item, so an item holding `|` reads as two.
+
 ## Flags instead of a JSON string
 
 With `flags: true` in its config, each subcommand takes one flag per
