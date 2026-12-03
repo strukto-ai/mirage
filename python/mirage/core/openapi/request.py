@@ -44,7 +44,8 @@ def request_of(
 
     Raises:
         ValueError: a key no binding takes, a path value missing, empty,
-            ``.`` or ``..``, or a form body that is not an object.
+            ``.`` or ``..``, a header value holding a line break or NUL,
+            or a form body that is not an object.
     """
     keys = {binding.key for binding in operation.bindings}
     for key in arguments:
@@ -78,7 +79,12 @@ def request_of(
         elif binding.location == "query":
             query.extend(_query_pairs(binding, value))
         else:
-            headers[binding.name] = _flat(value, ",", binding.explode)
+            header = _flat(value, ",", binding.explode)
+            if any(char in header for char in "\r\n\x00"):
+                raise ValueError(
+                    f"{binding.key!r} cannot hold a line break or NUL"
+                )
+            headers[binding.name] = header
     whole_body = any(b.location == "body_whole" for b in operation.bindings)
     payload: JsonValue = (
         (whole if whole_given else None) if whole_body else fields

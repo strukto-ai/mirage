@@ -216,6 +216,21 @@ describe('requestOf', () => {
     )
   })
 
+  it.each([['a\nb'], ['a\rb'], ['a\u0000b'], [['ok', 'a\nb']]])(
+    'refuses a header value %j holding a line break or NUL',
+    (value) => {
+      expect(() => requestOf(operation('list-items'), { 'X-Trace': value })).toThrow(
+        new Error("'X-Trace' cannot hold a line break or NUL"),
+      )
+    },
+  )
+
+  it.each(['', ' a ', 'a\tb'])('sends any other header value %j as it is', (value) => {
+    expect(requestOf(operation('list-items'), { 'X-Trace': value }).headers).toEqual({
+      'X-Trace': value,
+    })
+  })
+
   it('writes each param in its style', () => {
     const styled = {
       openapi: '3.0.0',

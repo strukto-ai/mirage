@@ -33,8 +33,8 @@ export function percentEncoded(value: string): string {
  * `..`, so it cannot leave its segment; the query and form pairs come
  * percent-encoded, each list item before it is joined, so an item's own comma
  * stays apart from the delimiter; an empty form sends no body. Throws an
- * Error for a key no binding takes, a missing or such path value, or a form
- * body that is not an object.
+ * Error for a key no binding takes, a missing or such path value, a header
+ * value holding a line break or NUL, or a form body that is not an object.
  */
 export function requestOf(
   operation: OpenAPIOperation,
@@ -70,7 +70,10 @@ export function requestOf(
     } else if (binding.location === 'query') {
       query.push(...queryPairs(binding, value))
     } else {
-      headers[binding.name] = flat(value, ',', binding.explode)
+      const header = flat(value, ',', binding.explode)
+      if (/[\r\n\0]/.test(header))
+        throw new Error(`'${binding.key}' cannot hold a line break or NUL`)
+      headers[binding.name] = header
     }
   }
   const wholeBody = operation.bindings.some((binding) => binding.location === 'body_whole')

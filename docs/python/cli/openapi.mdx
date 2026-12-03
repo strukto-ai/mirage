@@ -257,6 +257,7 @@ A config's `network:` also holds fetching the spec.
 | the operand is not one JSON object | `invalid JSON`, `JSON must be an object` or `takes one JSON object`, exit 2, nothing sent |
 | a key no parameter or property takes, or a path value missing, empty, `.` or `..` | `unknown argument 'k'`, `missing 'k'` or `'k' cannot be '..'`, exit 2, nothing sent |
 | a non-object value for a form body | `a form body must be an object`, exit 2, nothing sent |
+| a header parameter value holding a line break (`\r`, `\n`) or NUL | `'k' cannot hold a line break or NUL`, exit 2, nothing sent |
 
 A path value is percent-encoded whole, a list repeats its query parameter,
 a `null` query or header value is left out, and a `null` body property is
