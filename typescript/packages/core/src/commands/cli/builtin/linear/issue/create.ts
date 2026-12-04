@@ -21,7 +21,7 @@ import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { stringOf } from '../../../../../utils/records.ts'
-import { textOrStdin } from '../util.ts'
+import { issueFields, textOrStdin } from '../util.ts'
 
 export async function create(
   accessor: LinearAccessor,
@@ -35,10 +35,12 @@ export async function create(
   if (fl.asStr('description') !== undefined || ctx.stdin !== null) {
     description = await textOrStdin(fl.asStr('description'), ctx.stdin, 'description is required')
   }
+  const teamId = stringOf(team, 'id')
   const issue = await issueCreate(accessor.transport, {
-    teamId: stringOf(team, 'id'),
+    teamId,
     title: fl.asStr('title', ''),
     description,
+    fields: await issueFields(accessor, fl, teamId),
   })
   return [jsonBytes(normalizeIssue(issue)), new IOResult()]
 }

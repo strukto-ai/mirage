@@ -28,6 +28,7 @@ import {
   filesIn,
   historyOf,
   messageAt,
+  repliesIn,
   pinsIn,
   threadOf,
   userById,
@@ -62,8 +63,8 @@ export function fileBytes(f: {
 // A page size as Slack reads one: unset or not a positive number means the
 // method's default, which no ceiling cuts, and an asked size past the
 // ceiling is the ceiling.
-function pageSize(ctx: Ctx<C>, fallback: number, ceiling: number): number {
-  const raw = argsOf(ctx).get('limit')
+export function pageSize(args: URLSearchParams, fallback: number, ceiling: number): number {
+  const raw = args.get('limit')
   const asked = raw === null ? Number.NaN : Number.parseInt(raw, 10)
   return Number.isNaN(asked) || asked <= 0 ? fallback : Math.min(asked, ceiling)
 }
@@ -71,12 +72,12 @@ function pageSize(ctx: Ctx<C>, fallback: number, ceiling: number): number {
 // Slack's cursors are opaque base64 of what the next page starts at; these are
 // the two spellings its own documentation shows, `team:<channel id>` for a
 // conversation list and `next_ts:<ts without its dot>` for a thread.
-function cursorFor(prefix: string, key: string): string {
+export function cursorFor(prefix: string, key: string): string {
   return Buffer.from(`${prefix}:${key}`, 'utf8').toString('base64')
 }
 
-function cursorStart(ctx: Ctx<C>, prefix: string, keys: string[]): number | null {
-  const raw = argsOf(ctx).get('cursor') ?? ''
+export function cursorStart(args: URLSearchParams, prefix: string, keys: string[]): number | null {
+  const raw = args.get('cursor') ?? ''
   if (raw === '') return 0
   const decoded = Buffer.from(raw, 'base64').toString('utf8')
   if (!decoded.startsWith(`${prefix}:`)) return null
@@ -101,12 +102,12 @@ export async function conversationsList(ctx: Ctx<C>): Promise<Reply> {
     await channelsMatching(ctx.sql, ctx.tenant, filters, args.get('exclude_archived') === 'true')
   ).filter((row) => seenBy(holder, row))
   const start = cursorStart(
-    ctx,
+    args,
     'team',
     rows.map((row) => row.id),
   )
   if (start === null) return fail('invalid_cursor')
-  const size = pageSize(ctx, 100, 1000)
+  const size = pageSize(args, 100, 1000)
   const next = rows[start + size]
   return {
     status: 200,
@@ -126,11 +127,66 @@ export async function conversationsInfo(ctx: Ctx<C>): Promise<Reply> {
   return { status: 200, body: { ok: true, channel: channelJson(row) } }
 }
 
-// A thread oldest first: the parent, then its replies. `ts` may name the
-// parent or any reply in it, and an unthreaded message answers alone.
-// `oldest` / `latest` bound it, exclusive unless `inclusive` is set. The bounds
-// pick which messages come back, never what the parent counts or whom a reply
-// names as its parent's author.
+// What a parent says of its thread, in a thread and in a channel's history.
+function threadSummary(root: string, replies: MessageRow[]): Record<string, JsonValue> {
+  const last = replies.at(-1)
+  if (last === undefined) return {}
+  const people = [...new Set(replies.map((r) => r.userId))]
+  return {
+    thread_ts: root,
+    reply_count: replies.length,
+    reply_users_count: people.length,
+    latest_reply: last.ts,
+    reply_users: people,
+    is_locked: false,
+    subscribed: false,
+  }
+}
+
+// How a channel's messages read, in its history and in a thread: a parent says
+// what its thread holds, a reply names its parent's author, and one also sent
+// to the channel holds the parent itself.
+async function renderer(
+  ctx: Ctx<C>,
+  channel: string,
+): Promise<(m: MessageRow) => Promise<JsonValue>> {
+  const files = await filesIn(ctx.sql, ctx.tenant, channel)
+  const replies = await repliesIn(ctx.sql, ctx.tenant, channel)
+  const plain = (m: MessageRow): Record<string, JsonValue> => ({
+    ...(messageJson(
+      m,
+      files.filter((f) => f.messageTs === m.ts),
+      `${ctx.url.origin}${ctx.runPrefix}`,
+    ) as Record<string, JsonValue>),
+    ...threadSummary(
+      m.ts,
+      replies.filter((r) => r.threadTs === m.ts),
+    ),
+  })
+  return async (m) => {
+    if (!isReply(m)) return plain(m)
+    const parent = await messageAt(ctx.sql, ctx.tenant, channel, m.threadTs ?? '')
+    if (parent === null) return plain(m)
+    return m.subtype === 'thread_broadcast'
+      ? { ...plain(m), root: plain(parent) }
+      : { ...plain(m), parent_user_id: parent.userId }
+  }
+}
+
+function isReply(m: MessageRow): boolean {
+  return m.threadTs !== null && m.threadTs !== '' && m.threadTs !== m.ts
+}
+
+// Whether a read starts at its oldest message: with `oldest` alone, as on Slack.
+function readsForward(args: URLSearchParams): boolean {
+  return args.get('latest') === null && Number(args.get('oldest') ?? 0) > 0
+}
+
+// A thread's parent, then a page of its replies, oldest first; a reply's own
+// `ts` answers that reply alone. The bounds, exclusive unless `inclusive` is
+// set, and `limit` read the replies, newest page first, and never the parent.
+// Reading forward, the reply a cursor names is in neither page. Each rule is
+// what Slack answers.
 export async function conversationsReplies(ctx: Ctx<C>): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? ''
@@ -139,51 +195,36 @@ export async function conversationsReplies(ctx: Ctx<C>): Promise<Reply> {
   if (!row.isMember) return fail('not_in_channel')
   const asked = await messageAt(ctx.sql, ctx.tenant, channel, args.get('ts') ?? '')
   if (asked === null) return fail('thread_not_found')
-  const root = asked.threadTs !== null && asked.threadTs !== '' ? asked.threadTs : asked.ts
   const inclusive = ['true', '1'].includes(args.get('inclusive') ?? '')
-  const oldest = args.get('oldest')
-  const latest = args.get('latest')
-  const whole = await threadOf(ctx.sql, ctx.tenant, channel, root)
-  const parent = whole.find((m) => m.ts === root)
-  const replies = whole.filter((m) => m.ts !== root)
-  const thread = whole.filter((m) => {
+  const oldest = Number(args.get('oldest') ?? 0)
+  const latest = Number(args.get('latest') ?? Infinity)
+  const replies = (
+    isReply(asked) ? [] : await threadOf(ctx.sql, ctx.tenant, channel, asked.ts)
+  ).filter((m) => {
     const ts = Number(m.ts)
-    if (oldest !== null && (inclusive ? ts < Number(oldest) : ts <= Number(oldest))) return false
-    if (latest !== null && (inclusive ? ts > Number(latest) : ts >= Number(latest))) return false
-    return true
+    return (
+      m.ts !== asked.ts && (inclusive ? ts >= oldest && ts <= latest : ts > oldest && ts < latest)
+    )
   })
-  const start = cursorStart(
-    ctx,
+  const forward = readsForward(args)
+  if (!forward) replies.reverse()
+  const named = cursorStart(
+    args,
     'next_ts',
-    thread.map((m) => m.ts.replace('.', '')),
+    replies.map((m) => m.ts.replace('.', '')),
   )
-  if (start === null) return fail('invalid_cursor')
-  const size = pageSize(ctx, 1000, 1000)
-  const next = thread[start + size]
-  const files = await filesIn(ctx.sql, ctx.tenant, channel)
-  const messages = thread.slice(start, start + size).map((m) => {
-    const out = messageJson(
-      m,
-      files.filter((f) => f.messageTs === m.ts),
-      `${ctx.url.origin}${ctx.runPrefix}`,
-    ) as Record<string, JsonValue>
-    if (m.ts !== root) return { ...out, parent_user_id: parent?.userId ?? '' }
-    if (replies.length === 0) return out
-    const people = [...new Set(replies.map((r) => r.userId))]
-    return {
-      ...out,
-      thread_ts: root,
-      reply_count: replies.length,
-      reply_users_count: people.length,
-      latest_reply: replies[replies.length - 1]!.ts,
-      reply_users: people,
-    }
-  })
+  if (named === null) return fail('invalid_cursor')
+  const start = forward && (args.get('cursor') ?? '') !== '' ? named + 1 : named
+  const size = pageSize(args, 1000, 1000)
+  const page = replies.slice(start, start + size)
+  if (!forward) page.reverse()
+  const next = replies[start + size]
+  const render = await renderer(ctx, channel)
   return {
     status: 200,
     body: {
       ok: true,
-      messages,
+      messages: await Promise.all([asked, ...page].map(render)),
       has_more: next !== undefined,
       response_metadata: {
         next_cursor: next === undefined ? '' : cursorFor('next_ts', next.ts.replace('.', '')),
@@ -267,23 +308,19 @@ export async function conversationsHistory(ctx: Ctx<C>): Promise<Reply> {
   if (latest !== null) ts[inclusive ? 'lte' : 'lt'] = historyTimestamp(latest)
   const from = cursor === '' ? '' : cursorTs(cursor)
   if (from === null) return fail('invalid_cursor')
-  const size = pageSize(ctx, 100, 1000)
-  const rows: MessageRow[] = await historyOf(ctx.sql, ctx.tenant, channel, ts, from, size + 1)
+  const size = pageSize(args, 100, 1000)
+  const forward = readsForward(args)
+  const rows = await historyOf(ctx.sql, ctx.tenant, channel, ts, from, size + 1, forward)
   if (from !== '' && rows[0]?.ts !== from) return fail('invalid_cursor')
   const next = rows[size]
-  const files = await filesIn(ctx.sql, ctx.tenant, channel)
-  const messages = rows.slice(0, size).map((m) =>
-    messageJson(
-      m,
-      files.filter((f) => f.messageTs === m.ts),
-      `${ctx.url.origin}${ctx.runPrefix}`,
-    ),
-  )
+  const page = rows.slice(0, size)
+  if (forward) page.reverse()
+  const render = await renderer(ctx, channel)
   return {
     status: 200,
     body: {
       ok: true,
-      messages,
+      messages: await Promise.all(page.map(render)),
       has_more: next !== undefined,
       response_metadata: {
         next_cursor: next === undefined ? '' : cursorFor('next_ts', next.ts.replace('.', '')),
@@ -295,14 +332,15 @@ export async function conversationsHistory(ctx: Ctx<C>): Promise<Reply> {
 // Pages by `limit` (at most 1000) and a cursor naming the next user, as
 // conversations.list does; without a limit Slack answers every user at once.
 export async function usersList(ctx: Ctx<C>): Promise<Reply> {
+  const args = argsOf(ctx)
   const rows = await users(ctx.sql, ctx.tenant)
   const start = cursorStart(
-    ctx,
+    args,
     'user',
     rows.map((row) => row.id),
   )
   if (start === null) return fail('invalid_cursor')
-  const size = pageSize(ctx, rows.length, 1000)
+  const size = pageSize(args, rows.length, 1000)
   const next = rows[start + size]
   return {
     status: 200,

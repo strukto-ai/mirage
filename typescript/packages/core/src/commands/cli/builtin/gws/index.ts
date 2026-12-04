@@ -34,6 +34,19 @@ export function googleApiAccessor(config: unknown): GoogleApiAccessor {
   return new GoogleApiAccessor({ tokenManager: new TokenManager(config as GoogleConfig) })
 }
 
+// What every Gmail sending verb takes besides its message, as upstream
+// spells it.
+const EXTRAS = [
+  new Argument('--cc', { help: 'CC addresses, comma-separated' }),
+  new Argument('--bcc', { help: 'BCC addresses, comma-separated' }),
+  new Argument(['-a', '--attach'], {
+    type: 'path',
+    action: 'append',
+    help: 'Attach a file, repeatable',
+  }),
+]
+const MORE_TO = new Argument('--to', { help: 'More To addresses, comma-separated' })
+
 // The gws program tree, mirroring the official Google Workspace CLI:
 // one passthrough leaf per Discovery method (`gws drive files list`,
 // speaking --params/--json like the raw API) plus hand-written helper
@@ -121,6 +134,11 @@ export const GWS = new CLI({
         subcommands: apiGroups('forms'),
       }),
       new CommandSpec({
+        name: 'people',
+        description: 'Google people API commands',
+        subcommands: apiGroups('people'),
+      }),
+      new CommandSpec({
         name: 'gmail',
         description: 'Google gmail API commands',
         subcommands: [
@@ -133,6 +151,7 @@ export const GWS = new CLI({
               new Argument('--to', { required: true }),
               new Argument('--subject', { required: true }),
               new Argument('--body', { required: true }),
+              ...EXTRAS,
             ],
           }),
           new CommandSpec({
@@ -149,6 +168,8 @@ export const GWS = new CLI({
             arguments: [
               new Argument('--message-id', { required: true }),
               new Argument('--body', { required: true }),
+              MORE_TO,
+              ...EXTRAS,
             ],
           }),
           new CommandSpec({
@@ -158,6 +179,8 @@ export const GWS = new CLI({
             arguments: [
               new Argument('--message-id', { required: true }),
               new Argument('--body', { required: true }),
+              MORE_TO,
+              ...EXTRAS,
             ],
           }),
           new CommandSpec({
@@ -167,6 +190,8 @@ export const GWS = new CLI({
             arguments: [
               new Argument('--message-id', { required: true }),
               new Argument('--to', { required: true }),
+              new Argument('--body', { help: 'Note above the forwarded message' }),
+              ...EXTRAS,
             ],
           }),
           new CommandSpec({

@@ -29,6 +29,7 @@ import type {
   GmailChangeKind,
   GmailMessage,
   Permission,
+  PersonSource,
   Presentation,
   Revision,
   SheetTab,
@@ -156,6 +157,8 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
   const forms = rowsOf<Model.Form>(db, 'Form', tenant, false)
   const formItems = rowsOf<Model.FormItem>(db, 'FormItem', tenant, true)
   const formResponses = rowsOf<Model.FormResponse>(db, 'FormResponse', tenant, true)
+  const people = rowsOf<Model.Person>(db, 'Person', tenant, true)
+  const contactGroups = rowsOf<Model.ContactGroup>(db, 'ContactGroup', tenant, true)
 
   // A tenant with no Meta row has never been seeded, so there is nothing to
   // resume: the epoch is now and the tick count is zero, which is what the
@@ -354,6 +357,17 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       responses: (responsesOf.get(row.id) ?? []).map((r) => obj(r.body)),
       revision: row.revision,
     })
+  }
+  for (const row of people) {
+    st.people.set(row.id, {
+      id: row.id,
+      source: row.source as PersonSource,
+      fields: obj(row.fields),
+      updated: row.updated,
+    })
+  }
+  for (const row of contactGroups) {
+    st.contactGroups.set(row.id, { name: row.name, updated: row.updated })
   }
   return st
 }

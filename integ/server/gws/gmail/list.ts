@@ -17,73 +17,74 @@ import type { GwsState } from '../store/state.ts'
 import type { GmailMessage } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { googleError, ok } from '../wire/reply.ts'
-import { matchGmailQuery } from './query.ts'
+import { asksForTrash, gmailQuery } from './query.ts'
 
 const DEFAULT_MAX_RESULTS = 100
-const MAX_DRAFT_RESULTS = 500
+const MAX_RESULTS = 500
 
-function newestFirst(a: GmailMessage, b: GmailMessage): number {
+export function newestFirst(a: GmailMessage, b: GmailMessage): number {
   return a.internalDate === b.internalDate
     ? b.id.localeCompare(a.id)
     : b.internalDate - a.internalDate
 }
 
-export function listGmailMessages(st: GwsState, query: URLSearchParams): Reply {
-  const q = query.get('q')
-  const labelParam = query.get('labelIds')
-  const maxResults = parseInt(query.get('maxResults') ?? String(DEFAULT_MAX_RESULTS), 10)
-  let items = [...st.messages.values()]
-  if (labelParam !== null) {
-    items = items.filter((msg) => msg.labelIds.includes(labelParam))
-  } else if (q === null || !q.includes('label:TRASH')) {
-    // Real messages.list hides TRASH unless it is asked for explicitly.
-    items = items.filter((msg) => !msg.labelIds.includes('TRASH'))
-  }
-  if (q !== null && q.trim() !== '') {
-    items = items.filter((msg) => matchGmailQuery(st, msg, q))
-  }
-  items.sort(newestFirst)
-  items = items.slice(0, maxResults)
-  const out: JsonObj = { resultSizeEstimate: items.length }
-  if (items.length > 0) {
-    out.messages = items.map((msg): JsonValue => ({ id: msg.id, threadId: msg.threadId }))
-  }
-  return ok(out)
+// The messages a list names, newest first. Trash and spam are left out unless
+// the query or a label asks for them.
+export function messagesFor(st: GwsState, query: URLSearchParams): GmailMessage[] {
+  const q = query.get('q') ?? ''
+  const labels = query.getAll('labelIds')
+  const matches = gmailQuery(st, q)
+  const hidden =
+    query.get('includeSpamTrash') === 'true' || asksForTrash(q)
+      ? []
+      : ['TRASH', 'SPAM'].filter((id) => !labels.includes(id))
+  return [...st.messages.values()]
+    .filter((msg) => labels.every((id) => msg.labelIds.includes(id)))
+    .filter((msg) => !hidden.some((id) => msg.labelIds.includes(id)))
+    .filter(matches)
+    .sort(newestFirst)
 }
 
-// drafts.list: each draft with its message's ids, newest message first,
-// `q` matched against the message as messages.list matches it, paged on an
-// offset token as files.list pages: a page size below 1 is the default one.
-export function listGmailDrafts(st: GwsState, query: URLSearchParams): Reply {
-  const q = query.get('q')
+// One page of a list under `name`, on an offset token: a page size below 1 is
+// the default one, and an empty page has no list.
+export function listPage<T>(
+  query: URLSearchParams,
+  name: string,
+  items: T[],
+  render: (item: T) => JsonValue,
+): Reply {
   const parsedMax = parseInt(query.get('maxResults') ?? '', 10)
   const maxResults =
     Number.isNaN(parsedMax) || parsedMax < 1
       ? DEFAULT_MAX_RESULTS
-      : Math.min(parsedMax, MAX_DRAFT_RESULTS)
+      : Math.min(parsedMax, MAX_RESULTS)
   const rawToken = query.get('pageToken')
   const start = rawToken === null ? 0 : parseInt(rawToken, 10)
   if (Number.isNaN(start) || start < 0) {
     return googleError(400, `Invalid page token: ${rawToken ?? ''}`, 'INVALID_ARGUMENT')
   }
-  const held = new Map<string, string>()
-  for (const draft of st.drafts.values()) held.set(draft.messageId, draft.id)
-  let items = [...held.keys()].flatMap((id) => {
-    const msg = st.messages.get(id)
-    return msg === undefined ? [] : [msg]
-  })
-  if (q !== null && q.trim() !== '') {
-    items = items.filter((msg) => matchGmailQuery(st, msg, q))
-  }
-  items.sort(newestFirst)
   const page = items.slice(start, start + maxResults)
   const out: JsonObj = { resultSizeEstimate: items.length }
-  if (page.length > 0) {
-    out.drafts = page.map((msg): JsonValue => ({
-      id: held.get(msg.id) ?? '',
-      message: { id: msg.id, threadId: msg.threadId },
-    }))
-  }
+  if (page.length > 0) out[name] = page.map(render)
   if (start + maxResults < items.length) out.nextPageToken = String(start + maxResults)
   return ok(out)
+}
+
+export function listGmailMessages(st: GwsState, query: URLSearchParams): Reply {
+  return listPage(query, 'messages', messagesFor(st, query), (msg) => ({
+    id: msg.id,
+    threadId: msg.threadId,
+  }))
+}
+
+// drafts.list: each draft with its message's ids, newest message first, `q`
+// matched against the message as messages.list matches it.
+export function listGmailDrafts(st: GwsState, query: URLSearchParams): Reply {
+  const held = new Map<string, string>()
+  for (const draft of st.drafts.values()) held.set(draft.messageId, draft.id)
+  const items = messagesFor(st, query).filter((msg) => held.has(msg.id))
+  return listPage(query, 'drafts', items, (msg) => ({
+    id: held.get(msg.id) ?? '',
+    message: { id: msg.id, threadId: msg.threadId },
+  }))
 }

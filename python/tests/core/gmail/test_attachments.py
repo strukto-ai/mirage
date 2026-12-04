@@ -56,13 +56,21 @@ def test_extract_attachments_nested():
                         "filename": "image.png",
                         "body": {"attachmentId": "att2", "size": 2048},
                     },
+                    {
+                        "mimeType": "multipart/related",
+                        "parts": [
+                            {
+                                "filename": "deep.png",
+                                "body": {"attachmentId": "att3", "size": 1},
+                            }
+                        ],
+                    },
                 ],
             }
         ],
     }
     result = _extract_attachments(payload)
-    assert len(result) == 1
-    assert result[0]["filename"] == "image.png"
+    assert [found["filename"] for found in result] == ["image.png", "deep.png"]
 
 
 @pytest.mark.asyncio

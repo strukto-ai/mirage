@@ -353,3 +353,21 @@ async def test_every_request_paces_under_its_base(
     await create_comment(accessor, ROADMAP, FEATURES, "rec00000000000002", "x")
     await list_comments(accessor, ROADMAP, FEATURES, "rec00000000000002")
     assert keys == [ROADMAP] * 7
+
+
+@pytest.mark.asyncio
+async def test_fields_and_sort_ride_the_wire(airtable_account):
+    records = await list_records(
+        airtable_account.accessor(),
+        ROADMAP,
+        FEATURES,
+        fields=["Priority"],
+        sort=["Priority:desc", "Name"],
+    )
+    assert [r["fields"]["Priority"] for r in records] == [7, 6, 5, 4, 3, 2, 1]
+    assert all(list(r["fields"]) == ["Priority"] for r in records)
+    for sort, field in (("Name:asc:desc", "Name:asc"), ("desc", "desc")):
+        with pytest.raises(AirtableAPIError, match=f'field name: "{field}"'):
+            await list_records(
+                airtable_account.accessor(), ROADMAP, FEATURES, sort=[sort]
+            )

@@ -748,6 +748,9 @@ class GwsService:
         forms = cls._manifest(target.get("forms"))
         if forms:
             extras["forms"] = forms
+        people = cls._manifest(target.get("people"))
+        if people:
+            extras["people"] = people
         # A multi-tab document is the third such state: the Docs API has
         # no request that creates a tab, so one cannot be seeded through
         # the editor APIs the way the single-tab `apps` docs are.

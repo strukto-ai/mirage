@@ -25,6 +25,7 @@ import {
   GMAIL_API_BASE,
   MAX_BACKOFF,
   MAX_RETRIES,
+  PEOPLE_API_BASE,
   RATE_LIMIT_REASONS,
   RETRY_STATUSES,
   SHEETS_API_BASE,
@@ -115,6 +116,11 @@ export function calendarBase(tokenManager: TokenManager): string {
 export function formsBase(tokenManager: TokenManager): string {
   const base = tokenManager.config.apiBase
   return base !== undefined ? `${base}/v1` : FORMS_API_BASE
+}
+
+export function peopleBase(tokenManager: TokenManager): string {
+  const base = tokenManager.config.apiBase
+  return base !== undefined ? `${base}/v1` : PEOPLE_API_BASE
 }
 
 /**

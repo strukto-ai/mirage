@@ -16,6 +16,7 @@ from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
     resolve_issue,
     resolve_state_id,
+    team_id_of,
 )
 from mirage.commands.cli.operand import first_text
 from mirage.commands.config import Context
@@ -35,9 +36,13 @@ async def transition(
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     issue_id = await resolve_issue(accessor, first_text(texts, "issue key"))
-    state_id = await resolve_state_id(
-        accessor, fl.as_str("state_id"), fl.as_str("state_name")
-    )
+    state_id = fl.as_str("state_id")
+    state_name = fl.as_str("state_name")
+    if not state_id:
+        if not state_name:
+            raise ValueError("--state-id or --state-name is required")
+        team_id = await team_id_of(accessor, issue_id)
+        state_id = await resolve_state_id(accessor, team_id, state_name)
     issue = await issue_update(
         accessor,
         issue_id=issue_id,

@@ -14,15 +14,26 @@
 
 from mirage.accessor.slack import SlackAccessor
 from mirage.commands.cli.builtin.slack.delete_message import delete_message
+from mirage.commands.cli.builtin.slack.delete_scheduled_message import (
+    delete_scheduled_message,
+)
 from mirage.commands.cli.builtin.slack.edit_message import edit_message
 from mirage.commands.cli.builtin.slack.emoji_list import emoji_list
+from mirage.commands.cli.builtin.slack.list_channels import list_channels
 from mirage.commands.cli.builtin.slack.list_members import list_members
 from mirage.commands.cli.builtin.slack.list_pins import list_pins
+from mirage.commands.cli.builtin.slack.list_scheduled_messages import (
+    list_scheduled_messages,
+)
 from mirage.commands.cli.builtin.slack.member_info import member_info
+from mirage.commands.cli.builtin.slack.open_conversation import (
+    open_conversation,
+)
 from mirage.commands.cli.builtin.slack.pin_message import pin_message
 from mirage.commands.cli.builtin.slack.react import react
 from mirage.commands.cli.builtin.slack.reactions import reactions
 from mirage.commands.cli.builtin.slack.read_messages import read_messages
+from mirage.commands.cli.builtin.slack.schedule_message import schedule_message
 from mirage.commands.cli.builtin.slack.search import search
 from mirage.commands.cli.builtin.slack.send_message import send_message
 from mirage.commands.cli.builtin.slack.unpin_message import unpin_message
@@ -33,9 +44,9 @@ from mirage.core.slack.config import SlackConfig
 
 # The slack program, spelled with the OpenClaw Slack action vocabulary
 # (kebab verbs: send-message, edit-message, delete-message, upload-file,
-# read-messages, pin-message, list-pins, member-info, emoji-list). search
-# and list-members are mirage
-# extensions carrying over the old mount commands' capabilities.
+# read-messages, open-conversation, pin-message, list-pins, member-info,
+# emoji-list). search, list-members, list-channels and the scheduled-message
+# verbs are mirage extensions.
 # Install with a SlackConfig; two installs are two workspaces.
 SLACK = CLI(
     spec=CommandSpec(
@@ -49,6 +60,11 @@ SLACK = CLI(
                     Argument("--channel", required=True),
                     Argument("--text", required=True),
                     Argument("--thread-ts", help="Reply in this thread"),
+                    Argument(
+                        "--reply-broadcast",
+                        action="store_true",
+                        help="Also show the thread reply in the channel",
+                    ),
                 ),
             ),
             CommandSpec(
@@ -88,13 +104,76 @@ SLACK = CLI(
             ),
             CommandSpec(
                 name="read-messages",
-                description="Read the most recent messages of a channel",
+                description="Read the most recent messages of a channel, DM "
+                "or thread",
                 arguments=(
-                    Argument("--channel", required=True),
+                    Argument(
+                        "--channel",
+                        required=True,
+                        help="Channel or DM ID, or a user ID for their DM",
+                    ),
+                    Argument("--thread-ts", help="Read this thread"),
+                    Argument("--after", help="Only messages after this ts"),
+                    Argument("--before", help="Only messages before this ts"),
                     Argument(
                         "--limit",
                         type="int",
                         help="Max messages (default: 20)",
+                    ),
+                ),
+            ),
+            CommandSpec(
+                name="open-conversation",
+                description="Open a DM or group DM",
+                arguments=(
+                    Argument(
+                        "--users",
+                        required=True,
+                        help="User IDs, comma-separated",
+                    ),
+                ),
+            ),
+            CommandSpec(
+                name="list-channels",
+                description="List channels, optionally filtered",
+                arguments=(
+                    Argument("--query", help="Name filter"),
+                    Argument(
+                        "--types",
+                        help="Slack conversation types (default: "
+                        "public_channel,private_channel)",
+                    ),
+                ),
+            ),
+            CommandSpec(
+                name="schedule-message",
+                description="Post a message later",
+                arguments=(
+                    Argument("--channel", required=True),
+                    Argument("--text", required=True),
+                    Argument(
+                        "--post-at",
+                        type="int",
+                        required=True,
+                        help="When to post, in Unix seconds",
+                    ),
+                    Argument("--thread-ts", help="Reply in this thread"),
+                ),
+            ),
+            CommandSpec(
+                name="list-scheduled-messages",
+                description="List messages waiting to be posted",
+                arguments=(
+                    Argument("--channel", help="Only in this channel"),
+                ),
+            ),
+            CommandSpec(
+                name="delete-scheduled-message",
+                description="Cancel a message waiting to be posted",
+                arguments=(
+                    Argument("--channel", required=True),
+                    Argument(
+                        "--id", required=True, help="Scheduled message ID"
                     ),
                 ),
             ),
@@ -184,6 +263,13 @@ SLACK = CLI(
         "delete-message": CLIHandler(fn=delete_message, write=True),
         "upload-file": CLIHandler(fn=upload_file, write=True),
         "read-messages": CLIHandler(fn=read_messages),
+        "open-conversation": CLIHandler(fn=open_conversation, write=True),
+        "list-channels": CLIHandler(fn=list_channels),
+        "schedule-message": CLIHandler(fn=schedule_message, write=True),
+        "list-scheduled-messages": CLIHandler(fn=list_scheduled_messages),
+        "delete-scheduled-message": CLIHandler(
+            fn=delete_scheduled_message, write=True
+        ),
         "react": CLIHandler(fn=react, write=True),
         "reactions": CLIHandler(fn=reactions),
         "pin-message": CLIHandler(fn=pin_message, write=True),

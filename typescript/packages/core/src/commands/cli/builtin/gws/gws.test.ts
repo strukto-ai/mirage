@@ -71,6 +71,7 @@ describe('gws tree', () => {
       'slides',
       'calendar',
       'forms',
+      'people',
       'gmail',
     ])
     expect(cliSpecFor('gws')).toBe(GWS)
@@ -102,7 +103,17 @@ describe('gws tree', () => {
       'get',
       'send',
       'trash',
+      'batchModify',
+      'modify',
+      'untrash',
       'attachments',
+    ])
+    expect(leaf('gmail', 'users', 'threads').subcommands.map((v) => v.name)).toEqual([
+      'get',
+      'list',
+      'modify',
+      'trash',
+      'untrash',
     ])
     expect(
       GWS.handlers[['gmail', 'users', 'messages', 'attachments', 'get'].join(' ')]?.fn,
@@ -154,6 +165,17 @@ describe('gws tree', () => {
     expect(GWS.handlers[['calendar', 'freebusy', 'query'].join(' ')]?.write).toBe(true)
   })
 
+  it('nests people passthroughs by discovery resource', () => {
+    expect(leaf('people').subcommands.map((v) => v.name)).toEqual([
+      'people',
+      'otherContacts',
+      'contactGroups',
+    ])
+    expect(leaf('people', 'people', 'connections').subcommands.map((v) => v.name)).toEqual(['list'])
+    expect(GWS.handlers['people people searchContacts']?.write).toBe(false)
+    expect(GWS.handlers['people people updateContact']?.write).toBe(true)
+  })
+
   it('nests forms passthroughs by discovery resource', () => {
     expect(leaf('forms').subcommands.map((v) => v.name)).toEqual(['forms'])
     expect(leaf('forms', 'forms').subcommands.map((v) => v.name)).toEqual([
@@ -191,6 +213,34 @@ describe('gws api passthrough', () => {
     expect(path).toBe('/calendars/en.usa%23holiday%40group.v.calendar.google.com/events')
     expect(query).toEqual({})
     expect(fillPath('/files/{fileId}', { fileId: '1AbC-_dEf' })[0]).toBe('/files/1AbC-_dEf')
+  })
+
+  it('fillPath keeps the slashes of a resource name', () => {
+    expect(fillPath('/{+resourceName}/connections', { resourceName: 'people/me' })[0]).toBe(
+      '/people/me/connections',
+    )
+    expect(fillPath('/{+resourceName}', { resourceName: 'people/c#1' })[0]).toBe('/people/c%231')
+    expect(() => fillPath('/{+resourceName}', { resourceName: 'people/../files' })).toThrow(
+      "Resource name must not contain path traversal ('..') segments: people/../files",
+    )
+  })
+
+  it('sends an array parameter once per value', async () => {
+    vi.mocked(client.googleGet).mockReset().mockResolvedValue({ responses: [] })
+    await runGwsMethod(
+      method('people.people.getBatchGet'),
+      ACCESSOR,
+      [],
+      [],
+      context({
+        flags: { params: '{"resourceNames": ["people/c1", "people/c2"], "personFields": "names"}' },
+      }),
+    )
+    const call = vi.mocked(client.googleGet).mock.calls.at(-1)
+    expect(call?.[1]).toMatch(
+      /\/v1\/people:batchGet\?resourceNames=people%2Fc1&resourceNames=people%2Fc2$/,
+    )
+    expect(call?.[2]).toEqual({ personFields: 'names' })
   })
 
   it('fillPath substitutes and leaves query params', () => {

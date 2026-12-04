@@ -19,6 +19,7 @@ import { calendarRoutes } from './calendar/routes.ts'
 import { docsRoutes } from './docs/routes.ts'
 import { driveRoutes } from './drive/routes.ts'
 import { formsRoutes } from './forms/routes.ts'
+import { peopleRoutes } from './people/routes.ts'
 import { gmailRoutes } from './gmail/routes.ts'
 import { sheetsRoutes } from './sheets/routes.ts'
 import { slidesRoutes } from './slides/routes.ts'
@@ -139,14 +140,15 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): KitRoute<C>[
 //     Locale-aware date/currency input and array formulas are not modeled.
 //   - files.list paginates on pageSize/pageToken; the token is the next
 //     item's index, so pages are stable for a fixed query
-//   - Gmail search matches case-insensitive substrings, not word stems
+//   - Gmail search matches whole words, not their stems, and knows no AROUND,
+//     size or list operators
 //
 // Known-absent surface, listed so a 404 here reads as "not built yet" rather
 // than "mirage sent the wrong request":
 //   - Gmail beyond labels list/get/create/patch/update/delete, the profile,
-//     history.list, messages list/get/insert/send/trash/modify/delete and
-//     drafts list/get/create/update/delete/send: no
-//     messages.untrash/batchModify, and no threads resource at all
+//     history.list, threads list/get/modify/trash/untrash, messages
+//     list/get/insert/send/trash/untrash/modify/batchModify/delete and drafts
+//     list/get/create/update/delete/send
 //   - Sheets requests that need a cell format or style model (repeatCell,
 //     copyPaste, conditional formats) and spreadsheets.getByDataFilter;
 //     updateCells is served, but only for userEnteredValue, so a format-only
@@ -156,6 +158,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): KitRoute<C>[
 //   - Slides presentations.pages.getThumbnail, and the shape/table/image
 //     geometry requests
 //   - Page has no pageType and Sheets no defaultFormat/spreadsheetTheme
+//   - People sync tokens, photos, batch writes and domain contacts; a search
+//     needs no warmup request
 //
 // Faithful behaviours that matter to the backends, so they are not
 // simplifications to "fix": Drive allows duplicate sibling names, folder
@@ -184,6 +188,7 @@ export function gwsRoutes(runTokenPattern = gwsConfig.runTokenPattern): KitRoute
     ...gmailRoutes(),
     ...calendarRoutes(),
     ...formsRoutes(),
+    ...peopleRoutes(),
     ...driveRoutes(),
     ...docsRoutes(),
     ...sheetsRoutes(),

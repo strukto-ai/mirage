@@ -14,7 +14,9 @@
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
+    issue_fields,
     resolve_issue,
+    team_id_of,
     text_or_stdin,
 )
 from mirage.commands.cli.operand import first_text
@@ -40,10 +42,19 @@ async def update(
         description = await text_or_stdin(
             fl.as_str("description"), ctx.stdin, "description is required"
         )
+    team_id = ""
+    if fl.as_str("state") or fl.as_list("label"):
+        team_id = await team_id_of(accessor, issue_id)
+    fields = await issue_fields(accessor, fl, team_id)
+    if fl.as_bool("clear_due_date"):
+        fields["dueDate"] = None
+    if fl.as_bool("clear_parent"):
+        fields["parentId"] = None
     issue = await issue_update(
         accessor,
         issue_id=issue_id,
         title=fl.as_str("title"),
         description=description,
+        fields=fields,
     )
     return json_bytes(normalize_issue(issue)), IOResult()

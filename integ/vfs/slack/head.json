@@ -9,7 +9,7 @@
       "command": "head -1 /slack/channels/engineering__C3/2026-01-19/chat.jsonl",
       "expect": {
         "exit": 0,
-        "stdout": "{\"type\":\"message\",\"user\":\"U8\",\"text\":\"PR #326 is up for the cache refactor, can someone review\",\"ts\":\"1768819073.000650\"}\n",
+        "stdout": "{\"type\":\"message\",\"user\":\"U8\",\"text\":\"PR #326 is up for the cache refactor, can someone review\",\"ts\":\"1768819073.000650\",\"thread_ts\":\"1768819073.000650\",\"reply_count\":1,\"reply_users_count\":1,\"latest_reply\":\"1768819111.000651\",\"reply_users\":[\"U4\"],\"is_locked\":false,\"subscribed\":false}\n",
         "stderr": ""
       }
     }

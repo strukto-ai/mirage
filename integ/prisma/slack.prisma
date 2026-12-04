@@ -72,6 +72,10 @@ model Message {
   subtype       String?
   threadTs      String?
   reactionsJson String?
+  // Set on a message chat.scheduleMessage made, unseen until `postAt`.
+  scheduledId   String?
+  postAt        Int?
+  created       Int?
   seq           Int
 
   @@id([tenant, channelId, ts])

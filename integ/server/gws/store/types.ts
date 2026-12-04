@@ -198,3 +198,19 @@ export interface FormDoc {
   responses: JsonObj[]
   revision: number
 }
+
+export type PersonSource = 'CONTACT' | 'OTHER_CONTACT' | 'DOMAIN_PROFILE' | 'PROFILE'
+
+// `fields` is the person as a caller writes one: each field's list of entries,
+// without the metadata and the read-only parts an answer adds.
+export interface Person {
+  id: string
+  source: PersonSource
+  fields: JsonObj
+  updated: string
+}
+
+export interface ContactGroup {
+  name: string
+  updated: string
+}

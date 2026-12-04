@@ -26,8 +26,17 @@
 // substring against the stored text/name/title/content -- data-driven, so the
 // same fake answers any query, not just the fixture's exact wording. Names
 // (#channel / @user) are resolved to ids server-side, like real Slack.
+import { DatabaseSync } from 'node:sqlite'
+
+import { holdsWords } from '../kit/typescript/index.ts'
+
 export interface ParsedQuery {
-  literal: string
+  // Words or quoted phrases a match holds, and ones it must not.
+  wanted: { text: string; quoted: boolean }[]
+  unwanted: string[]
+  // The channels and people left out, by name or by mention.
+  notIn: string[]
+  notFrom: string[]
   channelName?: string
   dmName?: string
   fromName?: string
@@ -40,7 +49,9 @@ export interface ParsedQuery {
 
 const TOKEN_RE = /"([^"]*)"|(\S+)/g
 
-const PREFIXES: [string, keyof ParsedQuery][] = [
+type Single = 'channelName' | 'dmName' | 'fromName' | 'after' | 'before' | 'on'
+
+const PREFIXES: [string, Single][] = [
   ['in:#', 'channelName'],
   ['in:@', 'dmName'],
   ['in:', 'channelName'],
@@ -64,9 +75,14 @@ function tokenize(query: string): { value: string; quoted: boolean }[] {
 }
 
 export function parseQuery(query: string): ParsedQuery {
-  const terms: string[] = []
-  const out: ParsedQuery = { literal: '' }
+  const out: ParsedQuery = { wanted: [], unwanted: [], notIn: [], notFrom: [] }
   for (const { value, quoted } of tokenize(query)) {
+    const not = quoted ? null : /^-(?:(in|from):)?([^\s-].*)$/.exec(value)
+    if (not !== null) {
+      const list = not[1] === 'in' ? out.notIn : not[1] === 'from' ? out.notFrom : out.unwanted
+      list.push(not[1] === undefined ? not[2]! : not[2]!.replace(/^[<#@]+|>$/g, ''))
+      continue
+    }
     const mention = quoted ? null : /^from:<@([A-Z0-9]+)>$/.exec(value)
     if (mention !== null) {
       delete out.fromName
@@ -88,10 +104,57 @@ export function parseQuery(query: string): ParsedQuery {
       if (key === 'fromName') delete out.fromId
       continue
     }
-    terms.push(value)
+    if (quoted || !IGNORED.has(value.toLowerCase())) out.wanted.push({ text: value, quoted })
   }
-  out.literal = terms.join(' ')
   return out
+}
+
+// The words Slack's search passes over, `OR` among them: each was tried on real
+// Slack. Every other word must match.
+const IGNORED = new Set(
+  (
+    'a an and are as at be but by for if in into is it no not of on or such that the their ' +
+    'then there these they this to was with'
+  ).split(' '),
+)
+
+const STEMS = new Map<string, string>()
+let stemmer: DatabaseSync | undefined
+
+// A word's English stem, as SQLite's Porter tokenizer writes it: Slack finds
+// `reply` by `replied`, and `parent` by `parental`.
+function stem(word: string): string {
+  const known = STEMS.get(word)
+  if (known !== undefined) return known
+  if (stemmer === undefined) {
+    stemmer = new DatabaseSync(':memory:')
+    stemmer.exec("CREATE VIRTUAL TABLE Word USING fts5(text, tokenize = 'porter unicode61')")
+    stemmer.exec("CREATE VIRTUAL TABLE Stem USING fts5vocab(Word, 'row')")
+  }
+  stemmer.prepare('INSERT INTO Word (text) VALUES (?)').run(word)
+  const found = stemmer.prepare('SELECT term FROM Stem').get()?.term
+  stemmer.exec('DELETE FROM Word')
+  const out = typeof found === 'string' ? found : word
+  STEMS.set(word, out)
+  return out
+}
+
+// Slack looks for each word on its own, in any of `texts`, for a quoted phrase
+// as it is written, and for words that start as `rep*` does.
+export function matchesWords(texts: string[], parsed: ParsedQuery): boolean {
+  const found = (phrase: string, quoted: boolean): boolean =>
+    texts.some((text) => {
+      if (quoted) {
+        return holdsWords(text, phrase) && text.toLowerCase().includes(phrase.toLowerCase())
+      }
+      if (!phrase.endsWith('*')) return holdsWords(text, phrase, stem)
+      const start = phrase.slice(0, -1).toLowerCase()
+      return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((w) => w.startsWith(start))
+    })
+  return (
+    parsed.wanted.every((term) => found(term.text, term.quoted)) &&
+    !parsed.unwanted.some((word) => found(word, false))
+  )
 }
 
 function dayStartEpoch(date: string): number {

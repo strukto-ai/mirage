@@ -14,7 +14,12 @@
 
 import pytest
 
-from mirage.core.slack.channels import list_channels, list_dms
+from mirage.core.slack.channels import (
+    conversation_id,
+    list_channels,
+    list_dms,
+    open_conversation,
+)
 from tests.fixtures.slack_workspace import LISTING
 
 
@@ -47,3 +52,22 @@ async def test_list_dms(slack_workspace):
     assert [(c["id"], c["user"]) for c in result] == [("D1", "U1")]
     [params] = await slack_workspace.run.params("GET", LISTING)
     assert params["types"] == "im,mpim"
+
+
+@pytest.mark.asyncio
+async def test_a_person_names_their_dm(slack_workspace):
+    accessor = slack_workspace.accessor()
+    assert await conversation_id(accessor, "C1") == "C1"
+    assert await conversation_id(accessor, "U1") == "D1"
+    with pytest.raises(ValueError, match="no direct message with U404"):
+        await conversation_id(accessor, "U404")
+
+
+@pytest.mark.asyncio
+async def test_opening_a_conversation_reuses_the_one_held(slack_workspace):
+    accessor = slack_workspace.accessor()
+    opened = await open_conversation(accessor, "U1")
+    assert opened["channel"]["id"] == "D1"
+    group = await open_conversation(accessor, "U1,U2")
+    again = await open_conversation(accessor, "U2,U1")
+    assert group["channel"]["id"] == again["channel"]["id"] != "D1"

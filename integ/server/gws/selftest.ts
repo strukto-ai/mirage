@@ -30,7 +30,7 @@ import { TABLES, buildRows, saveState } from './store/save.ts'
 
 import { parseDriveQuery, matchQuery } from './drive/query.ts'
 import { createDriveItem } from './drive/item.ts'
-import { GwsState } from './store/state.ts'
+import { GwsState, SYSTEM_LABELS } from './store/state.ts'
 import { newTab, rangeValues, wholeTab, writeValues } from './sheets/grid.ts'
 import { gridData } from './sheets/spreadsheet.ts'
 import { sheetsBatchUpdate } from './sheets/batch.ts'
@@ -1707,13 +1707,7 @@ async function main(): Promise<void> {
     // ---- the base world is fixture rows, not constructor state
     check('a bare /reset seeds', (await reset(at, { tenants: ['t1'], epoch: EPOCH })) === 200)
     const labels = await api(`${at}/gmail/v1/users/me/labels`, 't1')
-    eq('the five system labels are fixture rows', field(obj(labels.body).labels, 'id'), [
-      'INBOX',
-      'SENT',
-      'DRAFT',
-      'UNREAD',
-      'TRASH',
-    ])
+    eq('the system labels are fixture rows', field(obj(labels.body).labels, 'id'), SYSTEM_LABELS)
     const cals = await api(`${at}/calendar/v3/users/me/calendarList`, 't1')
     eq('the primary calendar is a fixture row', field(obj(cals.body).items, 'id'), [
       'integ@example.com',

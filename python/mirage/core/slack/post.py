@@ -37,7 +37,11 @@ async def post_message(
 
 
 async def reply_to_thread(
-    accessor: SlackAccessor, channel_id: str, thread_ts: str, text: str
+    accessor: SlackAccessor,
+    channel_id: str,
+    thread_ts: str,
+    text: str,
+    broadcast: bool = False,
 ) -> dict[str, Any]:
     """Reply to a thread.
 
@@ -46,15 +50,19 @@ async def reply_to_thread(
         channel_id (str): channel ID.
         thread_ts (str): parent message ts.
         text (str): reply text.
+        broadcast (bool): also show the reply in the channel.
 
     Returns:
         dict: API response.
     """
-    return await slack_post(
-        accessor,
-        "chat.postMessage",
-        {"channel": channel_id, "thread_ts": thread_ts, "text": text},
-    )
+    body: dict[str, Any] = {
+        "channel": channel_id,
+        "thread_ts": thread_ts,
+        "text": text,
+    }
+    if broadcast:
+        body["reply_broadcast"] = True
+    return await slack_post(accessor, "chat.postMessage", body)
 
 
 async def edit_message(

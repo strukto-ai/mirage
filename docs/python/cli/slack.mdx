@@ -8,7 +8,7 @@ icon: /images/slack-logo.svg
 import Reference from '/snippets/cli/slack.mdx'
 import License from '/snippets/cli/license/slack.mdx'
 
-Read and send Slack messages, share files, manage reactions and pins, and look up members or search messages. The action names follow [OpenClaw](https://github.com/openclaw/openclaw); `search` and `list-members` are Mirage extensions.
+Read and send Slack messages, share files, manage reactions and pins, and look up members or search messages. The action names follow [OpenClaw](https://github.com/openclaw/openclaw); `search`, `list-members`, `list-channels` and the scheduled message commands are Mirage extensions.
 
 ## Setup
 
@@ -42,25 +42,30 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `slack` installed.
     **`slack`**
 
     ```text
-    usage: slack [-h] {send-message,edit-message,delete-message,upload-file,read-messages,react,reactions,pin-message,unpin-message,list-pins,member-info,list-members,emoji-list,search} ...
+    usage: slack [-h] {send-message,edit-message,delete-message,upload-file,read-messages,open-conversation,list-channels,schedule-message,list-scheduled-messages,delete-scheduled-message,react,reactions,pin-message,unpin-message,list-pins,member-info,list-members,emoji-list,search} ...
 
     Slack Web API client
 
     commands:
-      send-message    Post a message to a channel or thread
-      edit-message    Replace the text of a message
-      delete-message  Delete a message
-      upload-file     Share a workspace file in a channel or thread
-      read-messages   Read the most recent messages of a channel
-      react           Add an emoji reaction to a message
-      reactions       List the reactions on a message
-      pin-message     Pin a message to its channel
-      unpin-message   Remove a pin from a message
-      list-pins       List the pinned items of a channel
-      member-info     Fetch one user's profile
-      list-members    List workspace members, optionally filtered
-      emoji-list      List the workspace's custom emoji
-      search          Search messages with Slack query operators
+      send-message              Post a message to a channel or thread
+      edit-message              Replace the text of a message
+      delete-message            Delete a message
+      upload-file               Share a workspace file in a channel or thread
+      read-messages             Read the most recent messages of a channel, DM or thread
+      open-conversation         Open a DM or group DM
+      list-channels             List channels, optionally filtered
+      schedule-message          Post a message later
+      list-scheduled-messages   List messages waiting to be posted
+      delete-scheduled-message  Cancel a message waiting to be posted
+      react                     Add an emoji reaction to a message
+      reactions                 List the reactions on a message
+      pin-message               Pin a message to its channel
+      unpin-message             Remove a pin from a message
+      list-pins                 List the pinned items of a channel
+      member-info               Fetch one user's profile
+      list-members              List workspace members, optionally filtered
+      emoji-list                List the workspace's custom emoji
+      search                    Search messages with Slack query operators
 
     options:
       -h, --help  Show this help and exit
@@ -80,25 +85,30 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `slack` installed.
     ## `slack`
 
     ```text
-    usage: slack [-h] {send-message,edit-message,delete-message,upload-file,read-messages,react,reactions,pin-message,unpin-message,list-pins,member-info,list-members,emoji-list,search} ...
+    usage: slack [-h] {send-message,edit-message,delete-message,upload-file,read-messages,open-conversation,list-channels,schedule-message,list-scheduled-messages,delete-scheduled-message,react,reactions,pin-message,unpin-message,list-pins,member-info,list-members,emoji-list,search} ...
 
     Slack Web API client
 
     commands:
-      send-message    Post a message to a channel or thread
-      edit-message    Replace the text of a message
-      delete-message  Delete a message
-      upload-file     Share a workspace file in a channel or thread
-      read-messages   Read the most recent messages of a channel
-      react           Add an emoji reaction to a message
-      reactions       List the reactions on a message
-      pin-message     Pin a message to its channel
-      unpin-message   Remove a pin from a message
-      list-pins       List the pinned items of a channel
-      member-info     Fetch one user's profile
-      list-members    List workspace members, optionally filtered
-      emoji-list      List the workspace's custom emoji
-      search          Search messages with Slack query operators
+      send-message              Post a message to a channel or thread
+      edit-message              Replace the text of a message
+      delete-message            Delete a message
+      upload-file               Share a workspace file in a channel or thread
+      read-messages             Read the most recent messages of a channel, DM or thread
+      open-conversation         Open a DM or group DM
+      list-channels             List channels, optionally filtered
+      schedule-message          Post a message later
+      list-scheduled-messages   List messages waiting to be posted
+      delete-scheduled-message  Cancel a message waiting to be posted
+      react                     Add an emoji reaction to a message
+      reactions                 List the reactions on a message
+      pin-message               Pin a message to its channel
+      unpin-message             Remove a pin from a message
+      list-pins                 List the pinned items of a channel
+      member-info               Fetch one user's profile
+      list-members              List workspace members, optionally filtered
+      emoji-list                List the workspace's custom emoji
+      search                    Search messages with Slack query operators
 
     options:
       -h, --help  Show this help and exit

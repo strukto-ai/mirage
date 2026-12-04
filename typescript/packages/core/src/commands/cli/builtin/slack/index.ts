@@ -17,6 +17,11 @@ import { SlackConfig } from '../../../../core/slack/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { CLI, CLIHandler } from '../../types.ts'
 import { emojiList } from './emoji_list.ts'
+import { openConversation } from './open_conversation.ts'
+import { listChannels } from './list_channels.ts'
+import { scheduleMessage } from './schedule_message.ts'
+import { listScheduledMessages } from './list_scheduled_messages.ts'
+import { deleteScheduledMessage } from './delete_scheduled_message.ts'
 import { listMembers } from './list_members.ts'
 import { listPins } from './list_pins.ts'
 import { memberInfo } from './member_info.ts'
@@ -33,9 +38,9 @@ import { uploadFile } from './upload_file.ts'
 
 // The slack program, spelled with the OpenClaw Slack action vocabulary
 // (kebab verbs: send-message, edit-message, delete-message, upload-file,
-// read-messages, pin-message, list-pins, member-info, emoji-list). search
-// and list-members are mirage
-// extensions carrying over the old mount commands' capabilities.
+// read-messages, open-conversation, pin-message, list-pins, member-info,
+// emoji-list). search, list-members, list-channels and the scheduled-message
+// verbs are mirage extensions.
 // Install with a SlackConfig; two installs are two workspaces.
 export const SLACK = new CLI({
   spec: new CommandSpec({
@@ -49,6 +54,10 @@ export const SLACK = new CLI({
           new Argument('--channel', { required: true }),
           new Argument('--text', { required: true }),
           new Argument('--thread-ts', { help: 'Reply in this thread' }),
+          new Argument('--reply-broadcast', {
+            action: 'store_true',
+            help: 'Also show the thread reply in the channel',
+          }),
         ],
       }),
       new CommandSpec({
@@ -84,10 +93,58 @@ export const SLACK = new CLI({
       }),
       new CommandSpec({
         name: 'read-messages',
-        description: 'Read the most recent messages of a channel',
+        description: 'Read the most recent messages of a channel, DM or thread',
+        arguments: [
+          new Argument('--channel', {
+            required: true,
+            help: 'Channel or DM ID, or a user ID for their DM',
+          }),
+          new Argument('--thread-ts', { help: 'Read this thread' }),
+          new Argument('--after', { help: 'Only messages after this ts' }),
+          new Argument('--before', { help: 'Only messages before this ts' }),
+          new Argument('--limit', { type: 'int', help: 'Max messages (default: 20)' }),
+        ],
+      }),
+      new CommandSpec({
+        name: 'open-conversation',
+        description: 'Open a DM or group DM',
+        arguments: [new Argument('--users', { required: true, help: 'User IDs, comma-separated' })],
+      }),
+      new CommandSpec({
+        name: 'list-channels',
+        description: 'List channels, optionally filtered',
+        arguments: [
+          new Argument('--query', { help: 'Name filter' }),
+          new Argument('--types', {
+            help: 'Slack conversation types (default: public_channel,private_channel)',
+          }),
+        ],
+      }),
+      new CommandSpec({
+        name: 'schedule-message',
+        description: 'Post a message later',
         arguments: [
           new Argument('--channel', { required: true }),
-          new Argument('--limit', { type: 'int', help: 'Max messages (default: 20)' }),
+          new Argument('--text', { required: true }),
+          new Argument('--post-at', {
+            type: 'int',
+            required: true,
+            help: 'When to post, in Unix seconds',
+          }),
+          new Argument('--thread-ts', { help: 'Reply in this thread' }),
+        ],
+      }),
+      new CommandSpec({
+        name: 'list-scheduled-messages',
+        description: 'List messages waiting to be posted',
+        arguments: [new Argument('--channel', { help: 'Only in this channel' })],
+      }),
+      new CommandSpec({
+        name: 'delete-scheduled-message',
+        description: 'Cancel a message waiting to be posted',
+        arguments: [
+          new Argument('--channel', { required: true }),
+          new Argument('--id', { required: true, help: 'Scheduled message ID' }),
         ],
       }),
       new CommandSpec({
@@ -159,6 +216,11 @@ export const SLACK = new CLI({
     'delete-message': new CLIHandler({ fn: deleteMessage, write: true }),
     'upload-file': new CLIHandler({ fn: uploadFile, write: true }),
     'read-messages': new CLIHandler({ fn: readMessages }),
+    'open-conversation': new CLIHandler({ fn: openConversation, write: true }),
+    'list-channels': new CLIHandler({ fn: listChannels }),
+    'schedule-message': new CLIHandler({ fn: scheduleMessage, write: true }),
+    'list-scheduled-messages': new CLIHandler({ fn: listScheduledMessages }),
+    'delete-scheduled-message': new CLIHandler({ fn: deleteScheduledMessage, write: true }),
     react: new CLIHandler({ fn: react, write: true }),
     reactions: new CLIHandler({ fn: reactions }),
     'pin-message': new CLIHandler({ fn: pinMessage, write: true }),

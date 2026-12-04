@@ -89,6 +89,10 @@ def normalize_issue(issue: dict[str, Any]) -> dict[str, Any]:
         "creator_email": pick_string(creator, "email"),
         "creator_name": pick_string(creator, "name"),
         "priority": pick_number_or_none(issue, "priority"),
+        "due_date": pick_string(issue, "dueDate"),
+        "parent_key": pick_string(
+            as_object(issue.get("parent")), "identifier"
+        ),
         "label_ids": [pick_string(label, "id") for label in labels],
         "label_names": [pick_string(label, "name") for label in labels],
         "created_at": pick_string(issue, "createdAt"),

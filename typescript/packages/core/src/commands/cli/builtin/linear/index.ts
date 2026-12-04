@@ -34,6 +34,17 @@ const TEAM_OPTION = new Argument('--team', { required: true, help: 'Team key, na
 
 const ARG = new Argument('text', { metavar: '', nargs: '*' })
 
+// The fields `issue create` and `issue update` both set, as linear-cli
+// spells them.
+const FIELDS = [
+  new Argument('--assignee', { help: 'Assignee, by email or user ID' }),
+  new Argument('--state', { help: "Workflow state name on the issue's team" }),
+  new Argument('--priority', { type: 'int', help: '0=none, 1=urgent, 2=high, 3=medium, 4=low' }),
+  new Argument('--label', { action: 'append', help: 'Label name, repeatable' }),
+  new Argument('--due-date', { help: 'Due date (YYYY-MM-DD)' }),
+  new Argument('--parent', { help: 'Parent issue key or ID' }),
+]
+
 // The linear program tree, keeping the noun/verb grammar the mount
 // commands already spoke (`linear issue create`, `linear team list`).
 // Issues are addressed by positional key or ID (`linear issue get
@@ -82,14 +93,24 @@ export const LINEAR = new CLI({
               TEAM_OPTION,
               new Argument('--title', { required: true }),
               new Argument('--description', { help: 'Body text (or pipe via stdin)' }),
+              ...FIELDS,
             ],
           }),
           new CommandSpec({
             name: 'update',
-            description: "Update an issue's title or description",
+            description: 'Update an issue',
             arguments: [
               new Argument('--title'),
               new Argument('--description', { help: 'Body text (or pipe via stdin)' }),
+              ...FIELDS,
+              new Argument('--clear-due-date', {
+                action: 'store_true',
+                help: 'Remove the due date',
+              }),
+              new Argument('--clear-parent', {
+                action: 'store_true',
+                help: 'Remove the parent issue',
+              }),
               ARG,
             ],
           }),

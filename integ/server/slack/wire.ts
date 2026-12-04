@@ -202,3 +202,19 @@ export const CUSTOM_EMOJI: Record<string, JsonValue> = {
   shipit: 'https://emoji.example/shipit.png',
   partyparrot: 'alias:parrot',
 }
+
+export function obj(v: JsonValue | undefined): Record<string, JsonValue> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}
+}
+
+export function str(v: JsonValue | undefined): string {
+  return typeof v === 'string' ? v : ''
+}
+
+// Every write refuses an anonymous caller, which is what the vendor does and
+// what makes the mount's token configuration load-bearing.
+export function authed(ctx: Ctx<C>): boolean {
+  const raw = ctx.headers.authorization
+  const one = Array.isArray(raw) ? raw[0] : raw
+  return one !== undefined && one.startsWith('Bearer ') && one.slice(7) !== ''
+}

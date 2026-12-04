@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from typing import cast
 
 from mirage.accessor.slack import SlackAccessor
@@ -21,6 +22,10 @@ from mirage.core.slack.client import slack_get
 from mirage.core.slack.paginate import cursor_pages
 from mirage.core.slack.types import SlackMessage
 from mirage.core.time_range import TimeRange
+
+# The most replies asked for at once, and a ts after every message.
+MAX_REPLIES = 200
+END_OF_TIME = "9999999999"
 
 
 async def stream_messages_for_day(
@@ -120,8 +125,70 @@ async def get_history_jsonl(
     return jsonl_bytes(messages)
 
 
+def _bounds(after: str | None, before: str | None) -> dict[str, str]:
+    """The bounds of a read that starts from its newest message.
+
+    With ``oldest`` alone Slack starts from the oldest instead, and a thread
+    then loses a reply at each page's end, so ``latest`` always goes with it.
+    """
+    out = {"latest": before} if before else {}
+    return {"latest": END_OF_TIME, **out, "oldest": after} if after else out
+
+
+async def fetch_thread_messages(
+    accessor: SlackAccessor,
+    channel_id: str,
+    thread_ts: str,
+    limit: int = 20,
+    after: str | None = None,
+    before: str | None = None,
+) -> list[SlackMessage]:
+    """Fetch the most recent messages of a thread, its parent among them.
+
+    Slack opens every page with the parent, whatever the bounds.
+
+    Args:
+        accessor (SlackAccessor): Slack accessor.
+        channel_id (str): channel ID.
+        thread_ts (str): parent message ts.
+        limit (int): maximum number of messages.
+        after (str | None): only messages after this ts.
+        before (str | None): only messages before this ts.
+
+    Returns:
+        list[dict]: messages sorted by ts ascending.
+    """
+    within = _bounds(after, before)
+    found: dict[str, SlackMessage] = {}
+    pages = cursor_pages(
+        accessor,
+        "conversations.replies",
+        base_params={
+            "channel": channel_id,
+            "ts": thread_ts,
+            "limit": min(max(limit, 1), MAX_REPLIES),
+            **within,
+        },
+        items_key="messages",
+    )
+    async with aclosing(pages):
+        async for page in pages:
+            found.update({message["ts"]: message for message in page})
+            if len(found) > limit:
+                break
+    first = float(within.get("oldest", 0))
+    last = float(within.get("latest", END_OF_TIME))
+    messages = [m for m in found.values() if first < float(m["ts"]) < last]
+    messages.sort(key=lambda m: float(m["ts"]))
+    return messages[max(len(messages) - limit, 0) :]
+
+
 async def fetch_recent_messages(
-    accessor: SlackAccessor, channel_id: str, limit: int = 20
+    accessor: SlackAccessor,
+    channel_id: str,
+    limit: int = 20,
+    after: str | None = None,
+    before: str | None = None,
 ) -> list[SlackMessage]:
     """Fetch the most recent messages of a channel (one API page).
 
@@ -129,6 +196,8 @@ async def fetch_recent_messages(
         accessor (SlackAccessor): Slack accessor.
         channel_id (str): channel ID.
         limit (int): maximum number of messages.
+        after (str | None): only messages after this ts.
+        before (str | None): only messages before this ts.
 
     Returns:
         list[dict]: messages sorted by ts ascending.
@@ -136,7 +205,7 @@ async def fetch_recent_messages(
     data = await slack_get(
         accessor,
         "conversations.history",
-        {"channel": channel_id, "limit": limit},
+        {"channel": channel_id, "limit": limit, **_bounds(after, before)},
     )
     messages = data.get("messages")
     items: list[SlackMessage] = (

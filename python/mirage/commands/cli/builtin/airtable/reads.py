@@ -103,6 +103,8 @@ async def _record_list_body(
         view=fl.as_str("view"),
         formula=fl.as_str("formula"),
         max_records=cap + 1 if asked is None else asked,
+        fields=fl.as_list("field"),
+        sort=fl.as_list("sort"),
     )
     if asked is None and len(records) > cap:
         raise ValueError(

@@ -195,6 +195,8 @@ export async function seedGwsWorld(
   if (target.epoch !== undefined) reset.epoch = target.epoch
   if (calendar?.calendars !== undefined) extras.calendars = calendar.calendars
   if (forms !== undefined) extras.forms = forms
+  const people = gwsManifest<unknown[]>(target.people)
+  if (people !== undefined) extras.people = people
   // A multi-tab document is the third such state: the Docs API has no
   // request that creates a tab, so one cannot be seeded through the editor
   // APIs the way the single-tab `apps` docs are.

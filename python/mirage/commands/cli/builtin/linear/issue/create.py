@@ -13,7 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.linear import LinearAccessor
-from mirage.commands.cli.builtin.linear.util import text_or_stdin
+from mirage.commands.cli.builtin.linear.util import (
+    issue_fields,
+    text_or_stdin,
+)
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.linear.client import issue_create, resolve_team
@@ -41,5 +44,6 @@ async def create(
         team_id=team["id"],
         title=fl.as_str("title", ""),
         description=description,
+        fields=await issue_fields(accessor, fl, team["id"]),
     )
     return json_bytes(normalize_issue(issue)), IOResult()

@@ -286,10 +286,21 @@ export async function resolveUserId(
   return id
 }
 
+/** The fields a create and an update both set, as Linear's inputs name them. */
+export interface IssueFields {
+  stateId?: string
+  assigneeId?: string
+  priority?: number
+  labelIds?: string[]
+  dueDate?: string | null
+  parentId?: string | null
+}
+
 export interface IssueCreateInput {
   teamId: string
   title: string
   description?: string | null
+  fields?: IssueFields
 }
 
 export async function issueCreate(
@@ -299,7 +310,11 @@ export async function issueCreate(
   if (input.teamId === '') {
     throw new Error('teamId is required')
   }
-  const payload: Record<string, unknown> = { title: input.title, teamId: input.teamId }
+  const payload: Record<string, unknown> = {
+    ...input.fields,
+    title: input.title,
+    teamId: input.teamId,
+  }
   if (input.description !== undefined && input.description !== null && input.description !== '') {
     payload.description = input.description
   }
@@ -319,13 +334,14 @@ export interface IssueUpdateInput {
   priority?: number | null
   projectId?: string | null
   labelIds?: readonly string[] | null
+  fields?: IssueFields
 }
 
 export async function issueUpdate(
   transport: LinearTransport,
   input: IssueUpdateInput,
 ): Promise<Record<string, unknown>> {
-  const payload: Record<string, unknown> = {}
+  const payload: Record<string, unknown> = { ...input.fields }
   if (input.title !== undefined && input.title !== null) payload.title = input.title
   if (input.description !== undefined && input.description !== null) {
     payload.description = input.description

@@ -2571,6 +2571,7 @@
       "mail": "gmail/v1",
       "calendar": "calendar/v1",
       "forms": "forms/v1",
+      "people": "people/v1",
       "clis": [
         "gws"
       ],

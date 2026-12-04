@@ -14,9 +14,9 @@
 
 import type { Ctx, JsonValue, Reply } from '../kit/typescript/index.ts'
 import type { C } from './config.ts'
-import { parseQuery, withinDates } from './query.ts'
+import { matchesWords, parseQuery, withinDates } from './query.ts'
 import type { ParsedQuery } from './query.ts'
-import { channels, filesContaining, messagesContaining, sharesOf, users } from './store.ts'
+import { channels, filesSharedIn, messagesBy, sharesOf, users } from './store.ts'
 import type { MessageRow } from './store.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
 import { argsOf, fail, holderOf, reactionsOf, requestToken, seenBy } from './wire.ts'
@@ -30,6 +30,8 @@ interface Scope {
   count: number
   display: (id: string) => string
   isPrivate: (id: string) => boolean
+  // Whether the query leaves the conversation out, with `-in:`.
+  leftOut: (id: string) => boolean
   // Whether the token's holder sees the conversation, so search may name it.
   seen: (id: string) => boolean
   userName: Map<string, string>
@@ -101,6 +103,7 @@ async function scopeOf(ctx: Ctx<C>): Promise<Scope> {
       const ch = byId.get(id)
       return ch === undefined || ch.isPrivate || ch.kind !== 'channel'
     },
+    leftOut: (id) => parsed.notIn.some((name) => name === id || name === display(id)),
     seen: (id) => {
       const ch = byId.get(id)
       return ch !== undefined && seenBy(holder, ch)
@@ -130,11 +133,14 @@ export async function searchMessages(ctx: Ctx<C>): Promise<Reply> {
   const rows: MessageRow[] =
     s.fromMissing || s.channelMissing
       ? []
-      : await messagesContaining(ctx.sql, ctx.tenant, s.parsed.literal, s.channelId, s.fromUserId)
+      : await messagesBy(ctx.sql, ctx.tenant, s.channelId, s.fromUserId)
   const matches = rows
     .filter(
       (m) =>
         s.seen(m.channelId) &&
+        matchesWords([m.text], s.parsed) &&
+        !s.parsed.notFrom.some((who) => who === m.userId || who === s.userName.get(m.userId)) &&
+        !s.leftOut(m.channelId) &&
         m.text !== '' &&
         m.subtype !== 'channel_join' &&
         m.subtype !== 'channel_leave' &&
@@ -174,10 +180,14 @@ export async function searchFiles(ctx: Ctx<C>): Promise<Reply> {
     s.parsed.fromId !== undefined ||
     s.parsed.reaction !== undefined
       ? []
-      : await filesContaining(ctx.sql, ctx.tenant, s.parsed.literal, s.channelId)
+      : await filesSharedIn(ctx.sql, ctx.tenant, s.channelId)
   const later = await sharesOf(ctx.sql, ctx.tenant)
   const matches: JsonValue[] = []
-  for (const f of rows.filter((row) => withinDates(row.timestamp, s.parsed))) {
+  for (const f of rows.filter(
+    (row) =>
+      withinDates(row.timestamp, s.parsed) &&
+      matchesWords([row.name, row.title, row.content], s.parsed),
+  )) {
     // Every message that shares the file and the holder sees: its upload,
     // then each later share, grouped by channel under public or private.
     const posts = [
@@ -188,7 +198,14 @@ export async function searchFiles(ctx: Ctx<C>): Promise<Reply> {
     ].filter((post) => s.seen(post.channelId))
     // A scoped search finds the file only through a post the holder sees in
     // that channel, never through its posts elsewhere.
-    if (!posts.some((post) => s.channelId === undefined || post.channelId === s.channelId)) continue
+    if (
+      !posts.some(
+        ({ channelId }) =>
+          (s.channelId === undefined || channelId === s.channelId) && !s.leftOut(channelId),
+      )
+    ) {
+      continue
+    }
     const shares: Record<string, Record<string, JsonValue[]>> = {}
     for (const post of posts) {
       const kind = s.isPrivate(post.channelId) ? 'private' : 'public'

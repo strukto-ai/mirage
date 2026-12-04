@@ -416,7 +416,7 @@
       "command": "gws --help | grep -c 'API commands'",
       "expect": {
         "exit": 0,
-        "stdout": "8\n",
+        "stdout": "9\n",
         "stderr": ""
       }
     },

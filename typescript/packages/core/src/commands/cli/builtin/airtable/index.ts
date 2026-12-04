@@ -95,6 +95,11 @@ export const AIRTABLE = new CLI({
               new Argument('--formula', {
                 help: 'Only the records this formula is true for (filterByFormula)',
               }),
+              new Argument('--field', { action: 'append', help: 'Only this field, repeatable' }),
+              new Argument('--sort', {
+                action: 'append',
+                help: 'Field to sort by, or FIELD:desc, repeatable',
+              }),
               new Argument('--max-records', { type: 'int', help: 'Stop after N records' }),
             ],
           }),
@@ -139,6 +144,7 @@ export const AIRTABLE = new CLI({
               BASE_OPTION,
               TABLE_OPTION,
               new Argument('--text', { help: 'Comment text (or pipe via stdin)' }),
+              new Argument('--parent', { help: 'Reply to this comment ID' }),
               RECORD,
             ],
           }),

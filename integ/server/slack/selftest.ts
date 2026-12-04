@@ -213,32 +213,21 @@ async function main(): Promise<void> {
       [THREAD, 'U3'],
     )
     eq(
-      'a reply ts reaches the same thread',
+      'a reply ts answers that reply alone',
       ((await call('conversations.replies', { channel: 'C4', ts: REPLY })).messages as Json[]).map(
         (m) => m.ts!,
       ),
-      [THREAD, REPLY],
-    )
-    const paged = await call('conversations.replies', { channel: 'C4', ts: THREAD, limit: '1' })
-    eq('a thread pages', [(paged.messages as Json[]).length, paged.has_more!], [1, true])
-    eq(
-      'the thread cursor names the next reply',
-      decoded((paged.response_metadata as Json).next_cursor),
-      `next_ts:${REPLY.replace('.', '')}`,
+      [REPLY],
     )
     const after = (
       await call('conversations.replies', { channel: 'C4', ts: THREAD, oldest: THREAD })
     ).messages as Json[]
     eq(
-      'oldest bounds a thread, exclusive by default',
+      'oldest bounds the replies and never the parent',
       after.map((m) => m.ts!),
-      [REPLY],
+      [THREAD, REPLY],
     )
-    eq(
-      'a reply bounded away from its parent still names its author',
-      after[0]!.parent_user_id!,
-      'U3',
-    )
+    eq('a bounded reply still names its parent author', after[1]!.parent_user_id!, 'U3')
     const before = (
       await call('conversations.replies', { channel: 'C4', ts: THREAD, latest: REPLY })
     ).messages as Json[]
@@ -265,18 +254,18 @@ async function main(): Promise<void> {
     )
 
     for (const [query, total] of [
-      ['deploying from:@marcus', 2],
-      ['deploying from:<@U8>', 2],
-      ['deploying in:#engineering', 4],
-      ['deploying in:engineering', 4],
-      ['deploying in:engineering from:<@U8>', 2],
-      ['deploying in:absent', 0],
+      ['"deploying" from:@marcus', 2],
+      ['"deploying" from:<@U8>', 2],
+      ['"deploying" in:#engineering', 4],
+      ['"deploying" in:engineering', 4],
+      ['"deploying" in:engineering from:<@U8>', 2],
+      ['"deploying" in:absent', 0],
       ['"in:engineering"', 0],
-      ['deploying in:##engineering', 4],
-      ['deploying in:##engineering from:<@U8>', 2],
+      ['"deploying" in:##engineering', 4],
+      ['"deploying" in:##engineering from:<@U8>', 2],
       ['has::rocket:', 13],
       ['in:#engineering has::rocket:', 2],
-      ['deploying in:#engineering has::rocket:', 0],
+      ['"deploying" in:#engineering has::rocket:', 0],
       ['"has::rocket:"', 0],
     ] as const) {
       const response = await fetch(`${fake.endpoint}/api/search.messages`, {
@@ -505,6 +494,7 @@ async function main(): Promise<void> {
       ((await unit(`xoxp-${UNIT}.U2`, 'search.files', { query })).files as Json).total!
     eq('a holder finds no file in a channel they do not see', await scoped('Launch in:#random'), 0)
     eq('a holder finds a file in a channel they see', await scoped('Launch in:#general'), 1)
+    eq('a file search leaves out a channel', await scoped('Launch -in:#general'), 0)
     const db = fake.runtime.pool.sql(UNIT)
     const people = async (form: Record<string, string>): Promise<Json> =>
       await unit(`xoxb-${UNIT}`, 'users.list', form)
@@ -541,6 +531,136 @@ async function main(): Promise<void> {
       ).map((f) => f.shares!),
       [{ public: { C1: [{ ts: '1762300860.000001', channel_name: 'general' }] } }],
     )
+    const posted = async (method: string, body: Json): Promise<Json> => {
+      const response = await fetch(`${fake.endpoint}/_run/${UNIT}/api/${method}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer xoxb-${UNIT}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      return (await response.json()) as Json
+    }
+    const refused = async (method: string, body: Json): Promise<JsonValue> =>
+      (await posted(method, body)).error!
+    const now = Math.floor(Date.now() / 1000)
+    const later = { channel: 'C1', text: 'later' }
+    const schedule = async (after: number): Promise<JsonValue> =>
+      (await posted('chat.scheduleMessage', { ...later, post_at: now + after }))
+        .scheduled_message_id!
+    eq(
+      'a message is scheduled at most 120 days ahead, and never in the past',
+      [
+        await refused('chat.scheduleMessage', { ...later, post_at: now - 1 }),
+        await refused('chat.scheduleMessage', { ...later, post_at: now + 121 * 86_400 }),
+        await refused('chat.scheduleMessage', { ...later, text: '', post_at: now + 600 }),
+      ],
+      ['time_in_past', 'time_too_far', 'no_text'],
+    )
+    const soon = await schedule(30)
+    const tenth = await schedule(600)
+    const eleventh = await schedule(700)
+    const waiting = await posted('chat.scheduledMessages.list', { channel: 'C1', limit: 2 })
+    const rest = await posted('chat.scheduledMessages.list', {
+      channel: 'C1',
+      limit: 2,
+      cursor: (waiting.response_metadata as Json).next_cursor!,
+    })
+    eq(
+      'scheduled messages page',
+      [waiting, rest].map((page) => (page.scheduled_messages as Json[]).map((m) => m.id!)),
+      [[soon, tenth], [eleventh]],
+    )
+    eq(
+      'a scheduled message is cancelled by its channel, until a minute before it posts',
+      [
+        await refused('chat.deleteScheduledMessage', {
+          channel: 'C404',
+          scheduled_message_id: tenth,
+        }),
+        await refused('chat.deleteScheduledMessage', {
+          channel: 'C2',
+          scheduled_message_id: tenth,
+        }),
+        await refused('chat.deleteScheduledMessage', { channel: 'C1', scheduled_message_id: soon }),
+        (
+          await posted('chat.deleteScheduledMessage', {
+            channel: 'C1',
+            scheduled_message_id: tenth,
+          })
+        ).ok!,
+        await refused('chat.scheduledMessages.list', { channel: 'C404' }),
+      ],
+      [
+        'channel_not_found',
+        'invalid_scheduled_message_id',
+        'invalid_scheduled_message_id',
+        true,
+        'invalid_channel',
+      ],
+    )
+    eq(
+      'a conversation opens with one to eight people of the workspace',
+      [
+        await refused('conversations.open', {}),
+        await refused('conversations.open', { users: 'U404' }),
+        await refused('conversations.open', { users: 'U1,U2,U3,U4,U5,U6,U7,U8,U9' }),
+      ],
+      ['channel_not_found', 'user_not_found', 'too_many_users'],
+    )
+    // Each page as real Slack answered it on 2026-12-03, `+` where more follow.
+    const say = async (text: string, thread?: JsonValue): Promise<string> =>
+      String(
+        (
+          await posted('chat.postMessage', {
+            channel: 'C1',
+            text,
+            ...(thread === undefined ? {} : { thread_ts: thread }),
+          })
+        ).ts,
+      )
+    const walk = async (method: string, form: Record<string, string>): Promise<string[]> => {
+      const pages: string[] = []
+      let cursor = ''
+      do {
+        const page = await unit(`xoxb-${UNIT}`, method, {
+          channel: 'C1',
+          limit: '3',
+          ...form,
+          ...(cursor === '' ? {} : { cursor }),
+        })
+        const texts = (page.messages as Json[]).map((m) => String(m.text)).join('')
+        pages.push(texts + (page.has_more === true ? '+' : ''))
+        cursor = String((page.response_metadata as Json).next_cursor ?? '')
+      } while (cursor !== '')
+      return pages
+    }
+    const parent = await say('P')
+    const at: string[] = [parent]
+    for (const n of '1234567') at.push(await say(n, parent))
+    const threads: [Record<string, string>, string[]][] = [
+      [{}, ['P567+', 'P234+', 'P1']],
+      [{ latest: at[6]! }, ['P345+', 'P12']],
+      [{ oldest: parent }, ['P123+', 'P567']],
+      [{ oldest: at[2]! }, ['P345+', 'P7']],
+      [{ oldest: at[1]!, latest: at[7]! }, ['P456+', 'P23']],
+      [{ oldest: '0' }, ['P567+', 'P234+', 'P1']],
+    ]
+    for (const [form, pages] of threads) {
+      const name = `a thread pages with ${Object.keys(form).join(' and ') || 'no bounds'}`
+      eq(name, await walk('conversations.replies', { ts: parent, ...form }), pages)
+    }
+    const top: string[] = []
+    for (const letter of 'ABCDEFGHIJ') top.push(await say(letter))
+    const histories: [Record<string, string>, string[]][] = [
+      [{ oldest: top[0]! }, ['DCB+', 'GFE+', 'JIH']],
+      [{ oldest: top[0]!, inclusive: 'true' }, ['CBA+', 'FED+', 'IHG+', 'J']],
+      [{ oldest: top[0]!, latest: top[7]! }, ['GFE+', 'DCB']],
+      [{ oldest: top[0]!, latest: top[7]!, inclusive: 'true' }, ['HGF+', 'EDC+', 'BA']],
+    ]
+    for (const [form, pages] of histories) {
+      const name = `a channel pages with ${Object.keys(form).join(' and ')}`
+      eq(name, await walk('conversations.history', form), pages)
+    }
+    eq('a message needs text', await refused('chat.postMessage', { channel: 'C1' }), 'no_text')
     process.stdout.write(`slack selftest: ${String(checks)} checks passed\n`)
   } finally {
     await fake.close()

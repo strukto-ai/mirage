@@ -63,10 +63,13 @@ async def test_send_message_threads_when_thread_ts_given(slack_workspace):
         LUNCH,
     )
     posted = (await _json(out))["ts"]
-    assert any(
-        m["ts"] == posted and m.get("thread_ts") == LUNCH
-        for m in await slack_workspace.history("C1")
+    thread, _ = await read_messages(
+        slack_workspace.accessor(),
+        [],
+        [],
+        _ctx("read-messages", channel="C1", thread_ts=LUNCH),
     )
+    assert [m["ts"] for m in await _json(thread)] == [LUNCH, posted]
 
 
 @pytest.mark.asyncio
