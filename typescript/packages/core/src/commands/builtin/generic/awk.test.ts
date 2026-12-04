@@ -170,7 +170,7 @@ describe('awk under the memory room', () => {
   })
 
   it('runs an ordinary program', async () => {
-    const stdin = Array.from({ length: 20000 }, (_, i) => `${i % 50} x\n`).join('')
+    const stdin = Array.from({ length: 20000 }, (_, i) => `${String(i % 50)} x\n`).join('')
     const ran = await runWithMemory(budget, () =>
       runIo('{ c[$1]++ } END { print length(c), c[7] }', stdin),
     )
