@@ -315,13 +315,15 @@ Commands for structured data, encodings, checksums and archives, beside the
 {/* BEGIN GENERATED COMMANDS: Archives and compression */}
 <ResponseField name="tar">
   Create, extract, or list archives.
-  <Expandable title="39 flags">
+  <Expandable title="43 flags">
     <ResponseField name="-c, --create" />
     <ResponseField name="-x, --extract" />
     <ResponseField name="-t, --list" />
     <ResponseField name="-r, --append" />
     <ResponseField name="-u, --update" />
     <ResponseField name="--delete" />
+    <ResponseField name="-d, --diff" />
+    <ResponseField name="-A, --catenate" />
     <ResponseField name="-z, --gzip" />
     <ResponseField name="-j, --bzip2" />
     <ResponseField name="-J, --xz" />
@@ -355,6 +357,8 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="--one-top-level[=<text>]" />
     <ResponseField name="--exclude <text>" />
     <ResponseField name="--one-file-system" />
+    <ResponseField name="--recursion" />
+    <ResponseField name="--no-recursion" />
   </Expandable>
 </ResponseField>
 <ResponseField name="zip">
@@ -526,7 +530,7 @@ Commands for structured data, encodings, checksums and archives, beside the
 </ResponseField>
 <ResponseField name="zdiff">
   Compare compressed files.
-  <Expandable title="40 flags">
+  <Expandable title="54 flags">
     <ResponseField name="-i, --ignore-case" />
     <ResponseField name="-w, --ignore-all-space" />
     <ResponseField name="-b, --ignore-space-change" />
@@ -537,6 +541,7 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="--strip-trailing-cr" />
     <ResponseField name="--speed-large-files" />
     <ResponseField name="--horizon-lines <text>" />
+    <ResponseField name="-d, --minimal" />
     <ResponseField name="-a, --text" />
     <ResponseField name="--normal" />
     <ResponseField name="-e, --ed" />
@@ -548,6 +553,15 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="-U <text>" />
     <ResponseField name="--unified[=<text>]" />
     <ResponseField name="-y, --side-by-side" />
+    <ResponseField name="-D, --ifdef <text>" />
+    <ResponseField name="--line-format <text>" />
+    <ResponseField name="--old-line-format <text>" />
+    <ResponseField name="--new-line-format <text>" />
+    <ResponseField name="--unchanged-line-format <text>" />
+    <ResponseField name="--old-group-format <text>" />
+    <ResponseField name="--new-group-format <text>" />
+    <ResponseField name="--unchanged-group-format <text>" />
+    <ResponseField name="--changed-group-format <text>" />
     <ResponseField name="-W, --width <text>" />
     <ResponseField name="--left-column" />
     <ResponseField name="--suppress-common-lines" />
@@ -555,6 +569,7 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="-F, --show-function-line <text>" />
     <ResponseField name="-t, --expand-tabs" />
     <ResponseField name="-T, --initial-tab" />
+    <ResponseField name="--tabsize <text>" />
     <ResponseField name="-L, --label <text>" />
     <ResponseField name="--color[=<text>]" />
     <ResponseField name="-q, --brief" />
@@ -564,6 +579,9 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="--no-dereference" />
     <ResponseField name="-x, --exclude <text>" />
     <ResponseField name="-X, --exclude-from <path>" />
+    <ResponseField name="-S, --starting-file <text>" />
+    <ResponseField name="--ignore-file-name-case" />
+    <ResponseField name="--no-ignore-file-name-case" />
     <ResponseField name="--from-file <path>" />
     <ResponseField name="--to-file <path>" />
     <ResponseField name="-s, --report-identical-files" />
@@ -571,7 +589,7 @@ Commands for structured data, encodings, checksums and archives, beside the
 </ResponseField>
 <ResponseField name="xz">
   Compress, decompress, or test `.xz` data.
-  <Expandable title="31 flags">
+  <Expandable title="55 flags">
     <ResponseField name="-z, --compress" />
     <ResponseField name="-d, --decompress, --uncompress" />
     <ResponseField name="-t, --test" />
@@ -600,6 +618,30 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="--single-stream" />
     <ResponseField name="--ignore-check" />
     <ResponseField name="--robot" />
+    <ResponseField name="--block-size <text>" />
+    <ResponseField name="--block-list <text>" />
+    <ResponseField name="--filters <text>" />
+    <ResponseField name="--filters1 <text>" />
+    <ResponseField name="--filters2 <text>" />
+    <ResponseField name="--filters3 <text>" />
+    <ResponseField name="--filters4 <text>" />
+    <ResponseField name="--filters5 <text>" />
+    <ResponseField name="--filters6 <text>" />
+    <ResponseField name="--filters7 <text>" />
+    <ResponseField name="--filters8 <text>" />
+    <ResponseField name="--filters9 <text>" />
+    <ResponseField name="--filters-help" />
+    <ResponseField name="--lzma1[=<text>]" />
+    <ResponseField name="--lzma2[=<text>]" />
+    <ResponseField name="--x86[=<text>]" />
+    <ResponseField name="--powerpc[=<text>]" />
+    <ResponseField name="--ia64[=<text>]" />
+    <ResponseField name="--arm[=<text>]" />
+    <ResponseField name="--armthumb[=<text>]" />
+    <ResponseField name="--arm64[=<text>]" />
+    <ResponseField name="--sparc[=<text>]" />
+    <ResponseField name="--riscv[=<text>]" />
+    <ResponseField name="--delta[=<text>]" />
     <ResponseField name="-h" />
     <ResponseField name="-H, --long-help" />
     <ResponseField name="-V" />
@@ -607,7 +649,7 @@ Commands for structured data, encodings, checksums and archives, beside the
 </ResponseField>
 <ResponseField name="unxz">
   Compress, decompress, or test `.xz` data.
-  <Expandable title="31 flags">
+  <Expandable title="55 flags">
     <ResponseField name="-z, --compress" />
     <ResponseField name="-d, --decompress, --uncompress" />
     <ResponseField name="-t, --test" />
@@ -636,6 +678,30 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="--single-stream" />
     <ResponseField name="--ignore-check" />
     <ResponseField name="--robot" />
+    <ResponseField name="--block-size <text>" />
+    <ResponseField name="--block-list <text>" />
+    <ResponseField name="--filters <text>" />
+    <ResponseField name="--filters1 <text>" />
+    <ResponseField name="--filters2 <text>" />
+    <ResponseField name="--filters3 <text>" />
+    <ResponseField name="--filters4 <text>" />
+    <ResponseField name="--filters5 <text>" />
+    <ResponseField name="--filters6 <text>" />
+    <ResponseField name="--filters7 <text>" />
+    <ResponseField name="--filters8 <text>" />
+    <ResponseField name="--filters9 <text>" />
+    <ResponseField name="--filters-help" />
+    <ResponseField name="--lzma1[=<text>]" />
+    <ResponseField name="--lzma2[=<text>]" />
+    <ResponseField name="--x86[=<text>]" />
+    <ResponseField name="--powerpc[=<text>]" />
+    <ResponseField name="--ia64[=<text>]" />
+    <ResponseField name="--arm[=<text>]" />
+    <ResponseField name="--armthumb[=<text>]" />
+    <ResponseField name="--arm64[=<text>]" />
+    <ResponseField name="--sparc[=<text>]" />
+    <ResponseField name="--riscv[=<text>]" />
+    <ResponseField name="--delta[=<text>]" />
     <ResponseField name="-h" />
     <ResponseField name="-H, --long-help" />
     <ResponseField name="-V" />

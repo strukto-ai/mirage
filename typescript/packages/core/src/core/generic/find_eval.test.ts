@@ -33,7 +33,7 @@ import {
 import { type Effects, type FindEntry, type PredNode } from './types.ts'
 
 function effects(): Effects {
-  return { acted: false, pruned: false, deferred: [] }
+  return { reached: [], pruned: false, deferred: [] }
 }
 
 function entry(over: Partial<FindEntry> = {}): FindEntry {
@@ -227,7 +227,7 @@ describe('actions and -prune', () => {
             op: 'and',
             kids: [
               { op: 'type', kind: 'f' },
-              { op: 'action', kind: 'print' },
+              { op: 'action', kind: 'print', index: 0 },
             ],
           },
         ],
@@ -268,7 +268,7 @@ describe('actions and -prune', () => {
             op: 'and',
             kids: [{ op: 'name', pattern: 'skip', icase: false }, { op: 'prune' }],
           },
-          { op: 'action', kind: 'print' },
+          { op: 'action', kind: 'print', index: 0 },
         ],
       },
       '',
@@ -315,7 +315,7 @@ describe('actions and -prune', () => {
             op: 'and',
             kids: [{ op: 'name', pattern: 'skip', icase: false }, { op: 'prune' }],
           },
-          { op: 'action', kind: 'print' },
+          { op: 'action', kind: 'print', index: 0 },
         ],
       },
       '',
@@ -334,7 +334,7 @@ describe('actions and -prune', () => {
           op: 'and',
           kids: [{ op: 'path', pattern: './skip' }, { op: 'prune' }],
         },
-        { op: 'not', kid: { op: 'action', kind: 'print' } },
+        { op: 'not', kid: { op: 'action', kind: 'print', index: 0 } },
       ],
     }
     expect(treeHasPrune(tree)).toBe(true)
@@ -343,7 +343,7 @@ describe('actions and -prune', () => {
       op: 'or',
       kids: [
         { op: 'and', kids: [{ op: 'path', pattern: './skip' }, { op: 'true' }] },
-        { op: 'not', kid: { op: 'action', kind: 'print' } },
+        { op: 'not', kid: { op: 'action', kind: 'print', index: 0 } },
       ],
     })
     expect(treeHasPrune(withoutPrune(tree))).toBe(false)

@@ -308,7 +308,13 @@ describe('StreamHost', () => {
       calls.push(`${op} ${p.virtual}`)
       if (op === 'stat') {
         const modified = '2001-09-09T01:46:40+00:00'
-        const row = new FileStat({ name: 'f', type: FileType.FILE, modified, mode: 0o750 })
+        const row = new FileStat({
+          name: 'f',
+          type: FileType.FILE,
+          modified,
+          mode: 0o750,
+          size: p.virtual === '/unsized' ? null : 7,
+        })
         return [row, new IOResult()]
       }
       if (op === 'setattr') modes.set(p.virtual, kwargs.mode as number)
@@ -325,9 +331,12 @@ describe('StreamHost', () => {
     expect(stat.reply).toEqual({
       kind: 'file',
       mode: 0o750,
+      length: 7,
       mtime: 1_000_000_000,
       wall: 1_000_000_000,
     })
+    const unsized = await h.serve({ op: 'stat', path: '/unsized' }, new Uint8Array())
+    expect(unsized.reply).not.toHaveProperty('length')
     const chmod = await h.serve({ op: 'chmod', path: '/f', mode: 416 }, new Uint8Array())
     expect(chmod.reply).toEqual({})
     expect(modes.get('/f')).toBe(416)

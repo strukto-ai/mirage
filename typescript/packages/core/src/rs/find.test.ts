@@ -82,14 +82,14 @@ describe('parseFindExpression', () => {
       evaluate(
         e.tree,
         { key: '/x', name: 'x', kind: 'f', depth: 1 },
-        { acted: false, pruned: false, deferred: [] },
+        { reached: [], pruned: false, deferred: [] },
       ),
     ).toBe(true)
     expect(
       evaluate(
         e.tree,
         { key: '/y', name: 'y', kind: 'f', depth: 1 },
-        { acted: false, pruned: false, deferred: [] },
+        { reached: [], pruned: false, deferred: [] },
       ),
     ).toBe(false)
   })
@@ -247,26 +247,24 @@ describe('parseFindExpression', () => {
       op: 'or',
       kids: [
         { op: 'name', pattern: 'a', icase: false },
-        { op: 'action', kind: 'exec' },
+        { op: 'action', kind: 'exec', index: 0 },
       ],
     })
     expect(parseFindExpression(['(', '-exec', 'false', ';', ')']).tree).toEqual({
       op: 'action',
       kind: 'exec',
+      index: 0,
     })
     const cases: [string[], string][] = [
       [['!', '-exec', 'false', ';'], 'find: -exec is not supported under !'],
+      [['!', '(', '-name', 'a', '-exec', 'true', ';', ')'], 'find: -exec is not supported under !'],
       [
         ['-exec', 'false', '{}', ';', '-o', '-print'],
-        'find: -exec and -print cannot be combined under -o, ! or parentheses',
+        'find: -exec must end the expression under -o, ! or parentheses',
       ],
       [
         ['-name', 'a', '-exec', 'true', ';', '-o', '-exec', 'false', ';'],
-        'find: -exec may run only one command under -o, ! or parentheses',
-      ],
-      [
-        ['-name', 'a', '-o', '-exec', 'echo', '{}', ';', '-name', 'b'],
-        'find: -exec must end its -a chain under -o, ! or parentheses',
+        'find: -exec must end the expression under -o, ! or parentheses',
       ],
       [
         ['-type', 'd', '-exec', 'false', '{}', ';', '-o', '-prune'],
@@ -279,6 +277,10 @@ describe('parseFindExpression', () => {
       [
         ['(', '-name', 'a', '-exec', 'echo', '{}', ';', ')', '-o', '-name', 'b'],
         'find: -exec must end the expression under -o, ! or parentheses',
+      ],
+      [
+        ['-exec', 'true', ';', '-prune'],
+        'find: -prune is not supported after an -exec that runs per entry',
       ],
     ]
     for (const [tokens, message] of cases) {
@@ -293,6 +295,7 @@ describe('parseFindExpression', () => {
       op: 'action',
       kind: 'exec',
       batch: true,
+      index: 0,
     })
     expect(
       parseFindExpression(['-type', 'd', '-exec', 'echo', '{}', '+', '-o', '-prune']).tree,
@@ -303,7 +306,7 @@ describe('parseFindExpression', () => {
           op: 'and',
           kids: [
             { op: 'type', kind: 'd' },
-            { op: 'action', kind: 'exec', batch: true },
+            { op: 'action', kind: 'exec', batch: true, index: 0 },
           ],
         },
         { op: 'prune' },
@@ -418,6 +421,8 @@ describe('-newermt GNU dates', () => {
 })
 
 describe('tests after actions', () => {
+  // A row that reached the action is kept whatever the later test says, so
+  // that test narrows neither the size window nor the time window.
   for (const action of [
     ['-exec', 'echo', '{}', ';'],
     ['-exec', 'echo', '{}', '+'],
@@ -433,20 +438,42 @@ describe('tests after actions', () => {
         ['-newermt', 'yesterday'],
         ['-newer', 'ref'],
         ['-empty'],
-        ['-prune'],
       ].map((test) => [test]),
-    )(`refuses a later test after ${action.join(' ')}`, (test) => {
-      expect(() => parseFindExpression([...action, ...test])).toThrow(
-        'tests after actions are not supported',
-      )
+    )(`keeps a later test in the tree after ${action.join(' ')}`, (test) => {
+      const expr = parseFindExpression([...action, ...test])
+      expect(expr.tree.op).toBe('and')
+      const kids = expr.tree.op === 'and' ? expr.tree.kids : []
+      expect(kids).toHaveLength(2)
+      expect(kids[0]?.op).toBe('action')
+      expect([expr.minSize, expr.maxSize, expr.mtimeMin, expr.mtimeMax]).toEqual([
+        null,
+        null,
+        null,
+        null,
+      ])
     })
   }
+
+  it('lets a test before the first action still bound every row', () => {
+    const before = parseFindExpression([
+      '-size',
+      '+1c',
+      '-newermt',
+      '@100',
+      '-print',
+      '-size',
+      '-9c',
+    ])
+    expect([before.minSize, before.maxSize]).toEqual([2, null])
+    expect(before.mtimeMin).not.toBeNull()
+    const nested = parseFindExpression(['(', '-name', 'a', '-print', ')', '-size', '+1c'])
+    expect(nested.minSize).toBeNull()
+  })
 })
 
 describe('action placement', () => {
-  // The tree decides per entry which arm reaches the action; the executor
-  // then runs that one action on every row kept, so the arms must agree on
-  // it and nothing may follow it.
+  // The tree decides per entry which actions it reaches; the executor then
+  // runs those on the row, each named by its place in the list.
   for (const action of [['-print'], ['-print0'], ['-ls'], ['-delete']]) {
     it.each([
       [...action, '-o', '-name', 'keep'],
@@ -464,7 +491,7 @@ describe('action placement', () => {
     })
   }
 
-  it('keeps one action across arms and refuses the rest', () => {
+  it('gives each action its place where it was typed', () => {
     const expr = parseFindExpression(['-name', 'a', '-print', '-o', '-name', 'b', '-print'])
     expect(expr.tree).toEqual({
       op: 'or',
@@ -473,45 +500,39 @@ describe('action placement', () => {
           op: 'and',
           kids: [
             { op: 'name', pattern: 'a', icase: false },
-            { op: 'action', kind: 'print' },
+            { op: 'action', kind: 'print', index: 0 },
           ],
         },
         {
           op: 'and',
           kids: [
             { op: 'name', pattern: 'b', icase: false },
-            { op: 'action', kind: 'print' },
+            { op: 'action', kind: 'print', index: 1 },
           ],
         },
       ],
     })
-    expect(expr.actions).toEqual([{ kind: 'print' }])
-    const cases: [string[], string][] = [
+    expect(expr.actions).toEqual([{ kind: 'print' }, { kind: 'print' }])
+    const cases: [string[], string[]][] = [
       [
         ['-name', 'a', '-print', '-o', '-name', 'b', '-print0'],
-        'find: -print and -print0 cannot be combined under -o, ! or parentheses',
+        ['print', 'print0'],
       ],
       [
         ['(', '-name', 'a', '-print', ')', '-print'],
-        'find: -print must end its -a chain under -o, ! or parentheses',
+        ['print', 'print'],
       ],
-      [['!', '-print'], 'find: -print is not supported under !'],
-      [['!', '(', '-name', 'a', '-print', ')'], 'find: -print is not supported under !'],
-      [
-        ['-name', 'a', '-o', '-print', '-name', 'b'],
-        'find: -print must end its -a chain under -o, ! or parentheses',
-      ],
-      [
-        ['-name', 'a', '-o', '-print', '-prune'],
-        'find: -print must end its -a chain under -o, ! or parentheses',
-      ],
+      [['!', '-print'], ['print']],
+      [['!', '(', '-name', 'a', '-print', ')'], ['print']],
+      [['-name', 'a', '-o', '-print', '-name', 'b'], ['print']],
+      [['-name', 'a', '-o', '-print', '-prune'], ['print']],
       [
         ['-print', '-o', '-delete'],
-        'find: -print and -delete cannot be combined under -o, ! or parentheses',
+        ['print', 'delete'],
       ],
     ]
-    for (const [tokens, message] of cases) {
-      expect(() => parseFindExpression(tokens)).toThrow(message)
+    for (const [tokens, kinds] of cases) {
+      expect(parseFindExpression(tokens).actions.map((action) => action.kind)).toEqual(kinds)
     }
   })
 })
@@ -570,7 +591,7 @@ describe('-prune', () => {
           op: 'and',
           kids: [
             { op: 'type', kind: 'f' },
-            { op: 'action', kind: 'print' },
+            { op: 'action', kind: 'print', index: 0 },
           ],
         },
       ],
@@ -598,7 +619,7 @@ describe('-prune', () => {
           op: 'and',
           kids: [
             { op: 'type', kind: 'f' },
-            { op: 'action', kind: 'print' },
+            { op: 'action', kind: 'print', index: 0 },
           ],
         },
       ],

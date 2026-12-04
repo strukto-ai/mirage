@@ -1,9 +1,11 @@
 import json
 import logging
+from collections import deque
 from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Iterator,
     Mapping,
     Sequence,
 )
@@ -95,13 +97,28 @@ class DiffFlags:
     new_file: bool = False
     new_first: bool = False
     identical: bool = False
-    exclude: tuple[str, ...] = ()
-    exclude_from: tuple[PathSpec, ...] = ()
+    # Each -x pattern and each -X file, with whether it was typed where
+    # --ignore-file-name-case held: such a pattern matches without case.
+    exclude: tuple[tuple[str, bool], ...] = ()
+    exclude_from: tuple[tuple[PathSpec, bool], ...] = ()
+    # -S starts a comparison of two directories at this name.
+    starting_file: str | None = None
+    # --ignore-file-name-case pairs names that differ only by case.
+    ignore_name_case: bool = False
     # --no-dereference compares a link as itself: by the path it holds.
     no_dereference: bool = False
     # --from-file compares it with each operand, --to-file each with it.
     from_file: PathSpec | None = None
     to_file: PathSpec | None = None
+
+
+class _Fatal(Exception):
+    """What diff says as it gives up on a comparison and on every one
+    after it."""
+
+    def __init__(self, stderr: bytes) -> None:
+        super().__init__(stderr)
+        self.stderr = stderr
 
 
 @dataclass(slots=True)
@@ -110,7 +127,7 @@ class _Walk:
     readdir_fn: Callable[..., Awaitable[list[str]]]
     stat_fn: Callable[..., Awaitable[FileStat]]
     flags: DiffFlags
-    excluded: tuple[str, ...]
+    excluded: tuple[tuple[str, bool], ...]
     switches: str
     computer: DiffComputer
     stat_path: StatPath | None = None
@@ -124,6 +141,8 @@ class _Walk:
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None
     # The namespace's links, which --no-dereference reads as themselves.
     links: LinkView | None = None
+    # What standard input held, read once, when it is named on both sides.
+    held: bytes | None = None
 
 
 Absent = tuple[bool, bool]
@@ -327,7 +346,29 @@ def switch_words(argv: Sequence[str]) -> list[str]:
 
 
 async def _side(walk: _Walk, path: PathSpec, absent: bool) -> ByteSource:
-    return b"" if absent else walk.stream(path)
+    if absent:
+        return b""
+    if walk.held is not None and is_stdin(path):
+        return walk.held
+    return walk.stream(path)
+
+
+def _shows_common(options: DiffOptions) -> bool:
+    """Whether the style may write the lines two files share, so that GNU
+    reads even one file named twice, -q or not, which it otherwise never
+    opens: side by side unless the common lines are suppressed, and a
+    merged output unless its unchanged group format is empty, or is
+    ``%=`` over an empty unchanged line format.
+
+    Args:
+        options (DiffOptions): the comparison's options.
+    """
+    if options.mode == "sides":
+        return not options.suppress_common
+    if options.mode != "merged":
+        return False
+    group, line = options.group_formats[2], options.line_formats[2]
+    return group != "" and (group != "%=" or line != "")
 
 
 async def _sizes_differ(
@@ -422,7 +463,11 @@ async def _diff_pair(
         old_header=headers[0],
         new_header=headers[1],
     )
-    if not any(absent) and _same_file(walk, path1, path2):
+    if (
+        not any(absent)
+        and _same_file(walk, path1, path2)
+        and not _shows_common(flags.options)
+    ):
         # Two names for one file are one file, which GNU never reads.
         result = PairResult("equal", (), 0, ())
     elif flags.options.brief and await _sizes_differ(
@@ -455,15 +500,114 @@ async def _diff_pair(
     return result
 
 
-async def _entries(walk: _Walk, path: PathSpec, absent: bool) -> set[str]:
+def _fold(name: str) -> str:
+    """A name as --ignore-file-name-case compares it: its ASCII letters in
+    lower case, the only ones the pinned diff folds in any locale.
+
+    Args:
+        name (str): the name.
+    """
+    return "".join(ch.lower() if "A" <= ch <= "Z" else ch for ch in name)
+
+
+async def _entries(
+    walk: _Walk, path: PathSpec, absent: bool, start: str | None = None
+) -> set[str]:
+    """A directory's names that no pattern excludes, from ``start`` on.
+
+    Args:
+        walk (_Walk): the reads and the patterns.
+        path (PathSpec): the directory.
+        absent (bool): whether -N reads it as empty.
+        start (str | None): the -S name, which every name before it in
+            diff's order is left out for.
+    """
     if absent:
         return set()
-    names = {gnu_basename(entry) for entry in await walk.readdir_fn(path)}
+    fold = walk.flags.ignore_name_case
     return {
         name
-        for name in names
-        if not any(fnmatch(name, pattern) for pattern in walk.excluded)
+        for name in {
+            gnu_basename(entry) for entry in await walk.readdir_fn(path)
+        }
+        if not any(
+            fnmatch(name, pattern, nocase=nocase)
+            for pattern, nocase in walk.excluded
+        )
+        and (
+            start is None
+            or (_fold(name) >= _fold(start) if fold else name >= start)
+        )
     }
+
+
+def _paired(
+    names_a: set[str], names_b: set[str], fold: bool
+) -> Iterator[tuple[str | None, str | None]]:
+    """Each name of two directories beside the one it is compared with,
+    in diff's order; None where the other directory has no such name.
+
+    Names are ordered by code point. Under --ignore-file-name-case two
+    names that differ only by the case of their ASCII letters are one
+    name, ordered among themselves by code point; and when the next name
+    of each side match that way without being spelled alike, a name
+    further down the lesser side that spells the other exactly comes
+    forward to meet it.
+
+    Args:
+        names_a (set[str]): the first directory's names.
+        names_b (set[str]): the second directory's names.
+        fold (bool): whether names differing only by case are one name.
+    """
+
+    def order(name: str) -> tuple[str, str]:
+        return (_fold(name) if fold else name, name)
+
+    left = deque(sorted(names_a, key=order))
+    right = deque(sorted(names_b, key=order))
+    while left or right:
+        if not right:
+            side = -1
+        elif not left:
+            side = 1
+        else:
+            one, two = order(left[0])[0], order(right[0])[0]
+            side = (one > two) - (one < two)
+        if side == 0 and left[0] != right[0]:
+            lesser, greater = (
+                (left, right) if left[0] < right[0] else (right, left)
+            )
+            wanted = greater[0]
+            for at in range(1, len(lesser)):
+                if _fold(lesser[at]) != _fold(wanted):
+                    break
+                if lesser[at] == wanted:
+                    del lesser[at]
+                    lesser.appendleft(wanted)
+                    break
+        yield (
+            left.popleft() if side <= 0 else None,
+            right.popleft() if side >= 0 else None,
+        )
+
+
+async def _same_but_case(
+    walk: _Walk, folder: PathSpec, wanted: str
+) -> str | None:
+    """The first name of a directory, in code point order, that differs
+    from ``wanted`` only by the case of its ASCII letters; None when it
+    holds none. The pinned diff takes whichever its directory read comes
+    to first.
+
+    Args:
+        walk (_Walk): the reads.
+        folder (PathSpec): the directory.
+        wanted (str): the name looked for.
+    """
+    names = sorted(
+        gnu_basename(entry) for entry in await walk.readdir_fn(folder)
+    )
+    return next((name for name in names if _fold(name) == _fold(wanted)), None)
 
 
 def _link_text(walk: _Walk, path: PathSpec) -> str | None:
@@ -592,6 +736,7 @@ async def _diff_dirs(
     parts: list[ByteSource],
     absent: Absent = PRESENT,
     above: tuple[tuple[str, ...], tuple[str, ...]] = ((), ()),
+    start: str | None = None,
 ) -> bool:
     """Compare two directories, one of which -N may read as empty.
 
@@ -611,6 +756,8 @@ async def _diff_dirs(
         above (tuple[tuple[str, ...], tuple[str, ...]]): each side's
             directories open above this pair, as the paths they resolve
             to.
+        start (str | None): the -S name the operands' own entries start
+            at; the directories below them are compared whole.
 
     Returns:
         bool: whether any pair differed.
@@ -625,24 +772,24 @@ async def _diff_dirs(
             above[1] if absent[1] else (*above[1], real(dir_b.virtual)),
         )
     )
-    names_a = await _entries(walk, dir_a, absent[0])
-    names_b = await _entries(walk, dir_b, absent[1])
+    names_a = await _entries(walk, dir_a, absent[0], start)
+    names_b = await _entries(walk, dir_b, absent[1], start)
     left = _name(dir_a).rstrip("/")
     right = _name(dir_b).rstrip("/")
     differ = False
-    for name in sorted(names_a | names_b):
-        in_a = name in names_a
-        in_b = name in names_b
-        if not in_b and not flags.new_file:
-            parts.append(f"Only in {left}: {name}\n".encode())
+    for name_a, name_b in _paired(names_a, names_b, flags.ignore_name_case):
+        in_a = name_a is not None
+        in_b = name_b is not None
+        if name_b is None and not flags.new_file:
+            parts.append(f"Only in {left}: {name_a}\n".encode())
             differ = True
             continue
-        if not in_a and not flags.new_first:
-            parts.append(f"Only in {right}: {name}\n".encode())
+        if name_a is None and not flags.new_first:
+            parts.append(f"Only in {right}: {name_b}\n".encode())
             differ = True
             continue
-        child_a = _child_spec(dir_a, name)
-        child_b = _child_spec(dir_b, name)
+        child_a = _child_spec(dir_a, name_a or name_b or "")
+        child_b = _child_spec(dir_b, name_b or name_a or "")
         texts = (
             _link_text(walk, child_a) if in_a else None,
             _link_text(walk, child_b) if in_b else None,
@@ -762,11 +909,11 @@ async def _operand_row(
 
 async def _excluded_patterns(
     flags: DiffFlags, stream: ReadStreamFn
-) -> tuple[str, ...]:
+) -> tuple[tuple[str, bool], ...]:
     patterns = list(flags.exclude)
-    for path in flags.exclude_from:
+    for path, nocase in flags.exclude_from:
         text = (await materialize(stream(path))).decode(errors="replace")
-        patterns.extend(line for line in text.split("\n") if line)
+        patterns.extend((line, nocase) for line in text.split("\n") if line)
     return tuple(patterns)
 
 
@@ -822,7 +969,10 @@ async def diff(
         size_of=size_of,
     )
     if flags.from_file is None and flags.to_file is None:
-        return await compare(paths)
+        try:
+            return await compare(paths)
+        except _Fatal as fatal:
+            return None, IOResult(exit_code=2, stderr=fatal.stderr)
     if stdin is not None:
         # One cursor for -X and every comparison, so none replays stdin.
         stdin = ensure_stream(stdin)
@@ -835,7 +985,9 @@ async def diff(
         except FS_ERRORS as exc:
             return None, IOResult(
                 exit_code=2,
-                stderr=format_fs_error("diff", exc, list(flags.exclude_from)),
+                stderr=format_fs_error(
+                    "diff", exc, [path for path, _ in flags.exclude_from]
+                ),
             )
         compare = partial(
             compare, flags=replace(flags, exclude=excluded, exclude_from=())
@@ -864,7 +1016,12 @@ async def diff(
                 continue
             # Two stdin sides are one file, which diff never reads.
             read_stdin = read_stdin or len(dashes) == 1
-            output, io = await compare(sides)
+            try:
+                output, io = await compare(sides)
+            except _Fatal as fatal:
+                errors.append(fatal.stderr)
+                status = 2
+                break
             if output is not None:
                 parts.append(output)
             errors.append(await io.materialize_stderr())
@@ -897,7 +1054,8 @@ async def _compare(
         raise missing_operand_error(
             CommandName.DIFF, _name(paths[-1]) if paths else None, argv
         )
-    if is_stdin(paths[0]) and is_stdin(paths[1]):
+    both = is_stdin(paths[0]) and is_stdin(paths[1])
+    if both and not _shows_common(flags.options):
         # Both name the one stdin, which GNU sees as the same file.
         return None, IOResult()
     paths = [_stdin_directory(path, stdin) for path in paths]
@@ -925,6 +1083,8 @@ async def _compare(
             zone=zone,
             size_of=size_of,
         )
+        if both:
+            walk.held = await materialize(stream(paths[0]))
         # GNU stats both operands before it reads either: a missing one
         # is named at once, and a directory beside anything else stands
         # for its entry of that one's name.
@@ -976,11 +1136,17 @@ async def _compare(
         entry_side: int | None = None
         if None not in kinds and dirs[0] != dirs[1]:
             entry_side = 0 if dirs[0] else 1
-            entry = _child_spec(
-                paths[entry_side], gnu_basename(_name(paths[1 - entry_side]))
-            )
+            folder = paths[entry_side]
+            wanted = gnu_basename(_name(paths[1 - entry_side]))
+            entry = _child_spec(folder, wanted)
+            row, error = await _operand_row(walk, stat_fn, entry)
+            if row is None and not error and flags.ignore_name_case:
+                twin = await _same_but_case(walk, folder, wanted)
+                if twin is not None:
+                    entry = _child_spec(folder, twin)
+                    row, error = await _operand_row(walk, stat_fn, entry)
             paths = [entry, paths[1]] if entry_side == 0 else [paths[0], entry]
-            rows[entry_side], error = await _operand_row(walk, stat_fn, entry)
+            rows[entry_side] = row
             if error:
                 return None, IOResult(exit_code=2, stderr=error)
         texts = (_link_text(walk, paths[0]), _link_text(walk, paths[1]))
@@ -1017,7 +1183,13 @@ async def _compare(
                     (_kind_name(row_a), _kind_name(row_b)),
                 )
                 return _output([said]), IOResult(exit_code=1)
-        if all(dirs) and _same_file(walk, paths[0], paths[1]):
+        if all(dirs) and flags.options.mode == "merged":
+            raise _Fatal(b"diff: -D option not supported with directories\n")
+        if (
+            all(dirs)
+            and _same_file(walk, paths[0], paths[1])
+            and not _shows_common(flags.options)
+        ):
             # One directory under two names holds what it holds: GNU
             # neither lists nor reads it.
             return None, IOResult()
@@ -1026,7 +1198,13 @@ async def _compare(
                 await before_full_walk(dispatch, path, "diff", exit_code=2)
             output: list[ByteSource] = []
             try:
-                differ = await _diff_dirs(paths[0], paths[1], walk, output)
+                differ = await _diff_dirs(
+                    paths[0],
+                    paths[1],
+                    walk,
+                    output,
+                    start=flags.starting_file,
+                )
             except BaseException:
                 await settle(owned_task(_close_parts(output)))
                 raise
@@ -1047,7 +1225,11 @@ async def _compare(
         # or unreadable operand) is exit 2.
         return None, IOResult(
             exit_code=2,
-            stderr=format_fs_error("diff", exc, [*paths, *flags.exclude_from]),
+            stderr=format_fs_error(
+                "diff",
+                exc,
+                [*paths, *(path for path, _ in flags.exclude_from)],
+            ),
         )
     finally:
         if owned is not None:
@@ -1078,17 +1260,54 @@ def _output(parts: Sequence[ByteSource]) -> OutputStream:
 __all__ = ["diff"]
 
 
-# Each output style and the options that ask for it.
-_STYLES: dict[DiffMode, tuple[str, ...]] = {
-    "normal": ("normal",),
-    "context": ("c", "C", "context"),
-    "unified": ("u", "U", "unified"),
-    "ed": ("ed",),
-    "rcs": ("rcs",),
-    "sides": ("side_by_side",),
-}
-_HINT = "diff: Try 'diff --help' for more information.\n"
-_WHEN = ("always", "never", "auto")
+# The options diff checks where each was typed, by spec name: the engine
+# reads them in that order and refuses the first that breaks a rule.
+_TYPED = (
+    "normal",
+    "ed",
+    "rcs",
+    "side_by_side",
+    "c",
+    "C",
+    "context",
+    "u",
+    "U",
+    "unified",
+    "show_c_function",
+    "width",
+    "tabsize",
+    "horizon_lines",
+    "color",
+    "label",
+    "ignore_matching_lines",
+    "show_function_line",
+    "starting_file",
+    "from_file",
+    "to_file",
+    "ifdef",
+    "line_format",
+    "old_line_format",
+    "new_line_format",
+    "unchanged_line_format",
+    "old_group_format",
+    "new_group_format",
+    "unchanged_group_format",
+    "changed_group_format",
+)
+# The options naming a file, whose word the engine compares as typed.
+_WORDS = ("from_file", "to_file")
+
+
+@dataclass(frozen=True, slots=True)
+class _Settled:
+    """What the typed options settle: the output style, the context, the
+    tab stops, and a merged output's line and group formats."""
+
+    mode: DiffMode
+    context: int
+    tab_size: int
+    line_formats: tuple[str, str, str]
+    group_formats: tuple[str, str, str, str]
 
 
 def _typed(fl: FlagView, *names: str) -> list[str | None]:
@@ -1106,46 +1325,102 @@ def _typed(fl: FlagView, *names: str) -> list[str | None]:
     ]
 
 
-def _engine_checks(
-    lengths: list[str | None],
-    widths: list[str],
-    ignore_lines: list[str],
-    function_lines: list[str],
-) -> int | IOResult:
-    """The context the context and unified options give, with every
-    length, width and pattern checked by the diff engine before any
-    operand is read.
+def _typed_options(fl: FlagView) -> list[JsonValue]:
+    """diff's checked options in the order typed, ``[name, value]`` each:
+    a bare option's value None, a file's the word typed, and any other
+    one character per byte.
 
     Args:
-        lengths (list[str | None]): each context length as typed, None
-            for a bare long option.
-        widths (list[str]): each -W as typed.
-        ignore_lines (list[str]): each -I.
-        function_lines (list[str]): each -F.
+        fl (FlagView): the parsed flags.
     """
-    config: dict[str, JsonValue] = {
-        "lengths": [
-            None if text is None else byte_view(text) for text in lengths
-        ],
-        "widths": [byte_view(text) for text in widths],
-        "ignore_lines": [byte_view(text) for text in ignore_lines],
-        "function_lines": [byte_view(text) for text in function_lines],
+    words = {
+        option: iter(_name(path) for path in fl.as_paths(option))
+        for option in _WORDS
     }
+    typed: list[JsonValue] = []
+    for name, value in fl.occurrences(*_TYPED):
+        if value in (None, False):
+            continue
+        if name in words:
+            typed.append([name, byte_view(next(words[name]))])
+        elif value is True:
+            typed.append([name, None])
+        else:
+            typed.append([name, byte_view(str(value))])
+    return typed
+
+
+def _settle(typed: list[JsonValue]) -> _Settled | IOResult:
+    """What the options settle, each checked by the diff engine where it
+    was typed and before any operand is read.
+
+    Args:
+        typed (list[JsonValue]): the options in the order typed.
+
+    Returns:
+        _Settled | IOResult: what they settle, or diff's refusal of the
+            first that breaks a rule, exit 2.
+    """
     try:
-        engine = open_stream("diff", config)
+        engine = open_stream("diff", {"typed": typed})
     except StreamRefusal as refusal:
         return refused(refusal)
-    context = json.loads(engine.metadata())["context"]
-    return int(context)
+    settled = json.loads(engine.metadata())
+    old_line, new_line, same_line = settled["line_formats"]
+    old, new, same, changed = settled["group_formats"]
+    return _Settled(
+        mode=settled["mode"],
+        context=int(settled["context"]),
+        tab_size=int(settled["tab_size"]),
+        line_formats=(old_line, new_line, same_line),
+        group_formats=(old, new, same, changed),
+    )
+
+
+def _excludes(
+    fl: FlagView,
+) -> tuple[
+    tuple[tuple[str, bool], ...], tuple[tuple[PathSpec, bool], ...], bool
+]:
+    """The -x patterns and the -X files, each with whether
+    --ignore-file-name-case held where it was typed, and whether it holds
+    at the line's end.
+
+    Args:
+        fl (FlagView): the parsed flags.
+    """
+    fold = False
+    patterns: list[tuple[str, bool]] = []
+    files: list[bool] = []
+    for name, value in fl.occurrences(
+        "exclude",
+        "exclude_from",
+        "ignore_file_name_case",
+        "no_ignore_file_name_case",
+    ):
+        if value in (None, False):
+            continue
+        if name == "exclude":
+            patterns.append((str(value), fold))
+        elif name == "exclude_from":
+            files.append(fold)
+        else:
+            fold = name == "ignore_file_name_case"
+    return (
+        tuple(patterns),
+        tuple(zip(fl.as_paths("exclude_from"), files, strict=True)),
+        fold,
+    )
 
 
 def parse_flags(
     flags: Mapping[str, FlagValue], utf8: bool = False
 ) -> DiffFlags | IOResult:
     """diff's options, the ones diffutils refuses before any operand
-    refused here: two output styles, a third --label, an unknown
-    --color, and a length, width or pattern the diff engine refuses.
-    A valid --color changes nothing: output is never colored.
+    refused here, in the order typed: two output styles, a third --label,
+    an unknown --color, a format given twice, and a length, width, tab
+    size or pattern the diff engine refuses. A valid --color changes
+    nothing: output is never colored.
 
     Args:
         flags (Mapping[str, FlagValue]): the parsed flags.
@@ -1155,69 +1430,25 @@ def parse_flags(
         DiffFlags | IOResult: the flags, or diff's refusal, exit 2.
     """
     fl = FlagView(flags, spec=SPECS["diff"])
-    styles = [
-        style
-        for style, names in _STYLES.items()
-        if any(
-            value not in (None, False) for _, value in fl.occurrences(*names)
-        )
-    ]
-    if len(styles) > 1:
-        return IOResult(
-            exit_code=2,
-            stderr=f"diff: conflicting output style options\n{_HINT}".encode(),
-        )
-    for horizon in fl.as_list("horizon_lines"):
-        if not (horizon.isascii() and horizon.isdigit()):
-            return IOResult(
-                exit_code=2,
-                stderr=f"diff: invalid horizon length '{horizon}'\n"
-                f"{_HINT}".encode(),
-            )
-    labels = tuple(fl.as_list("label"))
-    if len(labels) > 2:
-        return IOResult(
-            exit_code=2, stderr=b"diff: too many file label options\n"
-        )
-    for value in _typed(fl, "color"):
-        if value is not None and value not in _WHEN:
-            return IOResult(
-                exit_code=2,
-                stderr=f"diff: invalid color '{value}'\n{_HINT}".encode(),
-            )
-    show_c_function = fl.as_bool("show_c_function")
-    mode: DiffMode = (
-        styles[0] if styles else "context" if show_c_function else "normal"
-    )
+    settled = _settle(_typed_options(fl))
+    if isinstance(settled, IOResult):
+        return settled
     ignore_lines = fl.as_list("ignore_matching_lines")
     function_lines = fl.as_list("show_function_line")
     widths = [text for text in _typed(fl, "width") if text is not None]
-    lengths = _typed(fl, "C", "context", "U", "unified")
-    context = _engine_checks(lengths, widths, ignore_lines, function_lines)
-    if isinstance(context, IOResult):
-        return context
     new_file = fl.as_bool("new_file")
-    fixed: dict[str, PathSpec | None] = {}
-    for option in ("from_file", "to_file"):
-        given = fl.as_paths(option)
-        spelled = [p.raw_path or p.virtual for p in given]
-        other = next((s for s in spelled if s != spelled[0]), None)
-        if other is not None:
-            name = option.replace("_", "-")
-            return IOResult(
-                exit_code=2,
-                stderr=f"diff: conflicting --{name} option value '{other}'\n"
-                f"{_HINT}".encode(),
-            )
-        fixed[option] = given[0] if given else None
-    if fixed["from_file"] is not None and fixed["to_file"] is not None:
+    from_file = next(iter(fl.as_paths("from_file")), None)
+    to_file = next(iter(fl.as_paths("to_file")), None)
+    if from_file is not None and to_file is not None:
         return IOResult(
             exit_code=2,
             stderr=b"diff: --from-file and --to-file both specified\n",
         )
+    exclude, exclude_from, ignore_name_case = _excludes(fl)
+    starting = fl.as_list("starting_file")
     return DiffFlags(
         options=DiffOptions(
-            mode=mode,
+            mode=settled.mode,
             ignore_case=fl.as_bool("ignore_case"),
             ignore_all_space=fl.as_bool("ignore_all_space"),
             ignore_space_change=fl.as_bool("ignore_space_change"),
@@ -1227,7 +1458,7 @@ def parse_flags(
             ignore_blank_lines=fl.as_bool("ignore_blank_lines"),
             ignore_lines=tuple(byte_view(text) for text in ignore_lines),
             function_lines=tuple(byte_view(text) for text in function_lines),
-            show_c_function=show_c_function,
+            show_c_function=fl.as_bool("show_c_function"),
             expand_tabs=fl.as_bool("expand_tabs"),
             initial_tab=fl.as_bool("initial_tab"),
             widths=tuple(byte_view(text) for text in widths),
@@ -1235,19 +1466,24 @@ def parse_flags(
             left_column=fl.as_bool("left_column"),
             text=fl.as_bool("text"),
             utf8=utf8,
-            context=context,
+            context=settled.context,
             brief=fl.as_bool("brief"),
+            tab_size=settled.tab_size,
+            line_formats=settled.line_formats,
+            group_formats=settled.group_formats,
         ),
-        labels=labels,
+        labels=tuple(fl.as_list("label")),
         recursive=fl.as_bool("recursive"),
         new_file=new_file,
         new_first=new_file or fl.as_bool("unidirectional_new_file"),
         identical=fl.as_bool("report_identical_files"),
-        exclude=tuple(fl.as_list("exclude")),
-        exclude_from=tuple(fl.as_paths("exclude_from")),
+        exclude=exclude,
+        exclude_from=exclude_from,
+        starting_file=starting[0] if starting else None,
+        ignore_name_case=ignore_name_case,
         no_dereference=fl.as_bool("no_dereference"),
-        from_file=fixed["from_file"],
-        to_file=fixed["to_file"],
+        from_file=from_file,
+        to_file=to_file,
     )
 
 

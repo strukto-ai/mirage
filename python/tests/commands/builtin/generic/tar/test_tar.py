@@ -19,6 +19,9 @@ import tarfile
 
 import pytest
 
+from mirage.commands.builtin.generic.tar.tar import facts
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -77,6 +80,23 @@ async def test_stdout_archive_needs_no_writable_root_and_does_not_create_dash():
     assert await result.materialize_stderr() == b"a\n"
     assert (await ws.shell("test ! -e /-")).exit_code == 0
     await ws.close()
+
+
+@pytest.mark.parametrize(
+    ("flags", "writes"),
+    [
+        ({"catenate": True}, True),
+        ({"diff": True}, False),
+        ({"list": True}, False),
+        ({"append": True}, True),
+        ({"extract": True}, True),
+        ({"extract": True, "to_stdout": True}, False),
+    ],
+)
+def test_a_line_that_adds_archives_writes_and_one_that_compares_does_not(
+    flags, writes
+):
+    assert facts(FlagView(flags, spec=SPECS["tar"]), []).writes is writes
 
 
 SEEDED = "cd /data && printf '1\\n' > a; printf '2\\n' > b; "
@@ -1358,6 +1378,1019 @@ GNU_TAR = [
         "h\n/data/g\nrc=0\n",
         "tar: Removing leading `/' from member names\n"
         "tar: Removing leading `/' from hard link targets\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar --no-recursion -cf t.ta"
+        "r d; tar -tf t.tar; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/f; tar --no-recursion -cf"
+        " t.tar d d/f; tar -tf t.tar; echo rc=$?",
+        "d/\nd/f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/f; tar -cf t.tar --no-rec"
+        "ursion d --recursion d/e; tar -tf t.tar; echo rc=$?",
+        "d/\nd/e/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar --no-r"
+        "ecursion d --recursion d/e; tar -tf t.tar; echo rc=$?",
+        "d/\nd/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/f; tar -cvf t.tar --no-re"
+        "cursion d; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " --no-recursion -tf t.tar d; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " -tf t.tar d; echo rc=$?",
+        "d/\nd/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; mkd"
+        "ir o; tar --no-recursion -xf t.tar -C o d; find o | sort; echo rc=$?",
+        "o\no/d\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " --no-recursion --delete -f t.tar d; tar -tf t.tar; echo rc=$?",
+        "d/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " --delete -f t.tar d; tar -tf t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar --no-rec -cf t.tar d; t"
+        "ar -tf t.tar; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -rf t.tar --no-recursio"
+        "n d; tar -tf t.tar; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/f; printf 'd\\n' > list; t"
+        "ar -cf t.tar --no-recursion -T list; tar -tf t.tar; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/f; printf 'd/e\\n' > list;"
+        " tar -cf t.tar --no-recursion d --recursion -T lis"
+        "t; tar -tf t.tar; echo rc=$?",
+        "d/\nd/e/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/f; printf 'd/e\\n' > list;"
+        " tar -cf t.tar d/f --no-recursion -T list d; tar -"
+        "tf t.tar; echo rc=$?",
+        "d/f\nd/e/\nd/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " -tf t.tar --no-recursion d d/e; echo rc=$?",
+        "d/\nd/e/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " -tf t.tar --no-recursion d --recursion d/e; echo rc=$?",
+        "d/\nd/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " -tf t.tar --no-recursion d/e/g; echo rc=$?",
+        "d/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " -tf t.tar --no-recursion e; echo rc=$?",
+        "rc=2\n",
+        "tar: e: Not found in archive\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " -tf t.tar --no-recursion d/; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " -tf t.tar --no-recursion --wildcards 'd*'; echo rc=$?",
+        "d/\nd/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " -tf t.tar --wildcards 'd*'; echo rc=$?",
+        "d/\nd/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; pri"
+        "ntf 'd\\n' > list; tar -tf t.tar --no-recursion -T list; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cvf t.tar --no-"
+        "recursion d --recursion d; echo rc=$?",
+        "d/\nd/\nd/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar --recu"
+        "rsion d; tar -tf t.tar; echo rc=$?",
+        "d/\nd/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar --no-r"
+        "ecursion --no-recursion d; tar -tf t.tar; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar --no-recursion -"
+        "cf t.tar d/e/g d; tar -tf t.tar; echo rc=$?",
+        "d/e/g\nd/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; ln -s d l; tar --no-"
+        "recursion -chf t.tar l; tar -tf t.tar; echo rc=$?",
+        "l/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar cf t.tar --no-re"
+        "cursion d; tar tf t.tar; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; mkd"
+        "ir o; tar -xf t.tar -C o --no-recursion d/e; find "
+        "o | sort; echo rc=$?",
+        "o\no/d\no/d/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar d --recursion"
+        "; echo rc=$?; tar -tf t.tar",
+        "rc=2\nd/\nd/f\n",
+        "tar: The following options were used after non-opt"
+        "ion arguments.  These options are positional and a"
+        "ffect only arguments that follow them.  Please, re"
+        "arrange them properly.\n"
+        "tar: --recursion has no effect\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar d --exclude=x"
+        "; echo rc=$?; tar -tf t.tar",
+        "rc=2\nd/\nd/f\n",
+        "tar: The following options were used after non-opt"
+        "ion arguments.  These options are positional and a"
+        "ffect only arguments that follow them.  Please, re"
+        "arrange them properly.\n"
+        "tar: --exclude 'x' has no effect\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d e; echo x > d/f; tar -cf t.tar d -C e; ech"
+        "o rc=$?; tar -tf t.tar",
+        "rc=2\nd/\nd/f\n",
+        "tar: The following options were used after non-opt"
+        "ion arguments.  These options are positional and a"
+        "ffect only arguments that follow them.  Please, re"
+        "arrange them properly.\n"
+        "tar: -C 'e' has no effect\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar --no-recursio"
+        "n d --recursion; echo rc=$?; tar -tf t.tar",
+        "rc=2\nd/\n",
+        "tar: The following options were used after non-opt"
+        "ion arguments.  These options are positional and a"
+        "ffect only arguments that follow them.  Please, re"
+        "arrange them properly.\n"
+        "tar: --recursion has no effect\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar d; mkdir o; t"
+        "ar -xf t.tar -C o d --no-recursion; echo rc=$?; find o | sort",
+        "rc=0\no\no/d\no/d/f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar --no-recursion; echo rc=$?",
+        "rc=2\n",
+        "tar: Cowardly refusing to create an empty archive\n"
+        "Try 'tar --help' or 'tar --usage' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar d; tar -tf t."
+        "tar --no-recursion; echo rc=$?",
+        "d/\nd/f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; printf 'd\\n' > list; tar -c"
+        "f t.tar -T list --recursion; echo rc=$?; tar -tf t.tar",
+        "rc=2\nd/\nd/f\n",
+        "tar: The following options were used after non-opt"
+        "ion arguments.  These options are positional and a"
+        "ffect only arguments that follow them.  Please, re"
+        "arrange them properly.\n"
+        "tar: --recursion has no effect\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar d --exclude=x"
+        " --no-recursion; echo rc=$?",
+        "rc=2\n",
+        "tar: The following options were used after non-opt"
+        "ion arguments.  These options are positional and a"
+        "ffect only arguments that follow them.  Please, re"
+        "arrange them properly.\n"
+        "tar: --exclude 'x' has no effect\n"
+        "tar: --no-recursion has no effect\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar d --no-rec; echo rc=$?",
+        "rc=2\n",
+        "tar: The following options were used after non-opt"
+        "ion arguments.  These options are positional and a"
+        "ffect only arguments that follow them.  Please, re"
+        "arrange them properly.\n"
+        "tar: --no-recursion has no effect\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar --no-recursion -cf t.ta"
+        "r d; tar -tf t.tar; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/f; tar --no-recursion -cf"
+        " t.tar d d/f; tar -tf t.tar; echo rc=$?",
+        "d/\nd/f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/f; tar -cf t.tar --no-rec"
+        "ursion d --recursion d/e; tar -tf t.tar; echo rc=$?",
+        "d/\nd/e/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar --no-r"
+        "ecursion d --recursion d/e; tar -tf t.tar; echo rc=$?",
+        "d/\nd/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/f; tar -cvf t.tar --no-re"
+        "cursion d; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " --no-recursion -tf t.tar d; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " -tf t.tar d; echo rc=$?",
+        "d/\nd/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; mkd"
+        "ir o; tar --no-recursion -xf t.tar -C o d; find o | sort; echo rc=$?",
+        "o\no/d\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " --no-recursion --delete -f t.tar d; tar -tf t.tar; echo rc=$?",
+        "d/e/\nd/e/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/g; tar -cf t.tar d; tar"
+        " --delete -f t.tar d; tar -tf t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar --no-rec -cf t.tar d; t"
+        "ar -tf t.tar; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -rf t.tar --no-recursio"
+        "n d; tar -tf t.tar; echo rc=$?",
+        "d/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; tar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; rm f; tar -df t.tar; echo rc=$?",
+        "rc=1\n",
+        "tar: f: Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; touch -d '2001-01-01'"
+        " f; tar -df t.tar; echo rc=$?",
+        "f: Mod time differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; chmod 600 f; tar -df t.tar; echo rc=$?",
+        "f: Mode differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; rm f; mkdir f; tar -d"
+        "f t.tar; echo rc=$?",
+        "f: File type differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar d; echo y > d"
+        "/g; tar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar d; rm d/f; ta"
+        "r -df t.tar; echo rc=$?",
+        "rc=1\n",
+        "tar: d/f: Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf t.tar f g; echo zz"
+        " > g; tar -df t.tar f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; tar -df t.tar missing; echo rc=$?",
+        "rc=2\n",
+        "tar: missing: Not found in archive\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; tar --diff -f t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; tar --compare -f t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; ln -s f l; tar -cf t.tar l; rm l; ln -"
+        "s g l; tar -df t.tar; echo rc=$?",
+        "l: Symlink differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; ln -s f l; tar -cf t.tar l; rm l; echo"
+        " x > l; tar -df t.tar; echo rc=$?",
+        "rc=2\n",
+        "tar: l: Cannot readlink: Invalid argument\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; tar -dcf t.tar f; echo rc=$?",
+        "rc=2\n",
+        "tar: You may not specify more than one '-Acdtrux',"
+        " '--delete' or  '--test-label' option\n"
+        "Try 'tar --help' or 'tar --usage' for more information.\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -Af a.tar b.tar; tar -tf a.tar; echo rc=$?",
+        "f\ng\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; echo z > h; tar -cf a.tar "
+        "f; tar -cf b.tar g; tar -cf c.tar h; tar -Af a.tar"
+        " b.tar c.tar; tar -tf a.tar; echo rc=$?",
+        "f\ng\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; tar -Af a.tar; tar -t"
+        "f a.tar; echo rc=$?",
+        "f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; tar -Af a.tar missing"
+        ".tar; echo rc=$?; tar -tf a.tar",
+        "rc=2\nf\n",
+        "tar: missing.tar: Cannot open: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; tar -Af a.tar f; echo"
+        " rc=$?; tar -tf a.tar",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf b.tar g; tar -Af a"
+        ".tar b.tar; echo rc=$?; tar -tf a.tar",
+        "rc=0\ng\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar --catenate -f a.tar b.tar; tar -tf a.tar; echo rc=$?",
+        "f\ng\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar --concatenate -f a.tar b.tar; tar -tf a.tar; echo rc=$?",
+        "f\ng\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -Avf a.tar b.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -czf "
+        "b.tgz g; tar -Af a.tar b.tgz; echo rc=$?; tar -tf a.tar",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -czf a.tgz f; tar -cf "
+        "b.tar g; tar -Azf a.tgz b.tar; echo rc=$?",
+        "rc=2\n",
+        "tar: Cannot concatenate compressed archives\n"
+        "Try 'tar --help' or 'tar --usage' for more information.\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -A b.tar > /dev/null; echo rc=$?",
+        "rc=2\n",
+        "tar: Options '-Aru' are incompatible with '-f -'\n"
+        "Try 'tar --help' or 'tar --usage' for more information.\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; tar -Af a.tar a.tar; "
+        "echo rc=$?; tar -tf a.tar",
+        "rc=0\nf\nf\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -Af a.tar b.tar; wc -c < a.tar; echo rc=$?",
+        "20480\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; tar -Acf a.tar a.tar; echo rc=$?",
+        "rc=2\n",
+        "tar: You may not specify more than one '-Acdtrux',"
+        " '--delete' or  '--test-label' option\n"
+        "Try 'tar --help' or 'tar --usage' for more information.\n",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; echo yy > f; chmod 600 f; touch -d 2002-02-02 f;"
+        " tar -df t.tar; echo rc=$?",
+        "f: Mode differs\nf: Mod time differs\nf: Size differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; echo yy > f; touch -d 2001-01-01 f; tar -df t.tar; echo rc=$?",
+        "f: Size differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; echo y > f; touch -d 2001-01-01 f; tar -df t.tar; echo rc=$?",
+        "f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; echo y > f; chmod 600 f; touch -d 2001-01-01 f; "
+        "tar -df t.tar; echo rc=$?",
+        "f: Mode differs\nf: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; touch -d 2001-01-01 f; tar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d '2001-01-01 00:00:00' f; tar "
+        "-cf t.tar f; touch -d '2001-01-01 00:00:00.5' f; t"
+        "ar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch -d 2001-01-01 d; tar -cf t.tar d; c"
+        "hmod 700 d; touch -d 2001-01-01 d; tar -df t.tar; echo rc=$?",
+        "d: Mode differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch -d 2001-01-01 d; tar -cf t.tar d; t"
+        "ouch -d 2002-01-01 d; tar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; tar -cf t.tar d; rmdir d; echo x > d; tar"
+        " -df t.tar; echo rc=$?",
+        "d: File type differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; tar -cf t.tar d; rmdir d; tar -df t.tar; echo rc=$?",
+        "rc=1\n",
+        "tar: d: Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; ln -s f l; tar -cf t.tar l; rm l; tar "
+        "-df t.tar; echo rc=$?",
+        "rc=1\n",
+        "tar: l: Warning: Cannot readlink: No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; rm f; echo x > g; ln -s g f; tar -df t.tar; echo rc=$?",
+        "f: File type differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf t.tar d; tar -dvf t.tar; echo rc=$?",
+        "d/\nd/f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; touch -d 2001-01-01 f g; t"
+        "ar -cf t.tar f g; rm f; echo zz > g; touch -d 2001"
+        "-01-01 g; tar -df t.tar; echo rc=$?",
+        "g: Size differs\nrc=1\n",
+        "tar: f: Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; ln -s f l; touch -d 2001-01-01 f; tar "
+        "-cf t.tar l f; rm l; echo x > l; echo yy > f; touc"
+        "h -d 2001-01-01 f; tar -df t.tar; echo rc=$?",
+        "f: Size differs\nrc=2\n",
+        "tar: l: Cannot readlink: Invalid argument\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; ln -s f l; tar -cf t.tar l; tar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        ": > f; touch -d 2001-01-01 f; tar -cf t.tar f; tou"
+        "ch -d 2001-01-01 f; tar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "tar -cf t.tar -T /dev/null; tar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; mkdir o; echo yy > o/f; touch -d 2001-01-01 o/f;"
+        " tar -C o -df t.tar; echo rc=$?",
+        "f: Size differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; echo yy > f; touch -d 2001-01-01 f; tar --compar"
+        "e --file=t.tar f; echo rc=$?",
+        "f: Size differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; echo yy > f; touch -d 2001-01-01 f; tar -dvf t.tar; echo rc=$?",
+        "f\nf: Size differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/f; touch -d 2001-01-01 "
+        "d/e/f; tar -cf t.tar d; echo yy > d/e/f; touch -d "
+        "2001-01-01 d/e/f; tar -df t.tar d/e; echo rc=$?",
+        "d/e/f: Size differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/f; touch -d 2001-01-01 "
+        "d/e/f; tar -cf t.tar d; echo yy > d/e/f; touch -d "
+        "2001-01-01 d/e/f; tar -df t.tar --strip-components=1; echo rc=$?",
+        "rc=1\n",
+        "tar: : Warning: Cannot stat: No such file or directory\n"
+        "tar: e: Warning: Cannot stat: No such file or directory\n"
+        "tar: e/f: Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; echo yy > f; touch -d 2001-01-01 f; tar -d -O -f t.tar; echo rc=$?",
+        "rc=1\n",
+        "f: Size differs\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; tar -df t.tar -x; echo rc=$?",
+        "rc=2\n",
+        "tar: You may not specify more than one '-Acdtrux',"
+        " '--delete' or  '--test-label' option\n"
+        "Try 'tar --help' or 'tar --usage' for more information.\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; tar -d; echo rc=$?",
+        "rc=2\n",
+        "tar: This does not look like a tar archive\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; tar -Af a.tar a.tar; "
+        "wc -c < a.tar; echo rc=$?",
+        "20480\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf b.tar g; tar -Af a"
+        ".tar b.tar; wc -c < a.tar; echo rc=$?",
+        "20480\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -Af a.tar b.tar missing.tar; echo rc=$?; tar -tf a.tar",
+        "rc=2\nf\ng\n",
+        "tar: missing.tar: Cannot open: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -Af a.tar missing.tar b.tar; echo rc=$?; tar -tf a.tar",
+        "rc=2\nf\ng\n",
+        "tar: missing.tar: Cannot open: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; head -c 600 /dev/zero"
+        " | tr '\\0' 'x' > junk; tar -Af a.tar junk; echo rc"
+        "=$?; tar -tf a.tar; echo rc=$?; wc -c < a.tar",
+        "rc=0\nf\nrc=2\n10240\n",
+        "tar: Skipping to next header\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; mkdir d; tar -Af a.ta"
+        "r d; echo rc=$?; tar -tf a.tar",
+        "rc=2\nf\n",
+        "tar: d: Cannot read: Is a directory\n"
+        "tar: Error is not recoverable: exiting now\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -Af a.tar b.tar; tar -tvf a.tar | wc -l; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -A -f a.tar -- b.tar; tar -tf a.tar; echo rc=$?",
+        "f\ng\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; mkdir s; "
+        "tar -cf s/b.tar g; tar -Af a.tar -C s b.tar; echo "
+        "rc=$?; tar -tf a.tar",
+        "rc=0\nf\ng\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -Af a.tar b.tar g; echo rc=$?; tar -tf a.tar",
+        "rc=0\nf\ng\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; tar -Af a.tar ''; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; head -c 100 /dev/zero"
+        " > z; tar -Af a.tar z; echo rc=$?; wc -c < a.tar",
+        "rc=0\n10240\n",
+        "",
+        0,
+    ),
+    (
+        "printf junkjunk > a.tar; echo y > g; tar -cf b.tar"
+        " g; tar -Af a.tar b.tar; echo rc=$?; wc -c < a.tar",
+        "rc=0\n20488\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -czf t.tgz "
+        "f; echo yy > f; touch -d 2001-01-01 f; tar -dzf t.tgz; echo rc=$?",
+        "f: Size differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; echo yy > f; touch -d 2001-01-01 f; tar -d < t.tar; echo rc=$?",
+        "f: Size differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cjf t.tbz "
+        "f; echo y > f; touch -d 2001-01-01 f; tar -df t.tbz; echo rc=$?",
+        "f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; touch -d 2001-01-01 f g; t"
+        "ar -cf t.tar f g; echo zz > g; touch -d 2001-01-01"
+        " g; tar -df t.tar g; echo rc=$?",
+        "g: Size differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; touch -d 2001-01-01 f g; t"
+        "ar -cf t.tar f g; echo zz > g; touch -d 2001-01-01"
+        " g; tar -df t.tar f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; mkdir o; echo y > o/f; touch -d 2001-01-01 o/f; "
+        "tar -df t.tar -C o; echo rc=$?",
+        "f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; echo yy > f; touch -d 2001-01-01 f; tar -df t.ta"
+        "r --exclude f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; touch -d 2001-01-01 f; tar -cf t.tar f"
+        "; echo yy > f; touch -d 2001-01-01 f; tar -df t.ta"
+        "r --wildcards 'f*'; echo rc=$?",
+        "f: Size differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "head -c 3000 /dev/zero | tr '\\0' 'a' > f; touch -d"
+        " 2001-01-01 f; tar -cf t.tar f; head -c 3000 /dev/"
+        "zero | tr '\\0' 'a' > f; printf b >> f; truncate -s"
+        " 3000 f; touch -d 2001-01-01 f; tar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "head -c 3000 /dev/zero | tr '\\0' 'a' > f; touch -d"
+        " 2001-01-01 f; tar -cf t.tar f; head -c 2999 /dev/"
+        "zero | tr '\\0' 'a' > f; printf b >> f; touch -d 20"
+        "01-01-01 f; tar -df t.tar; echo rc=$?",
+        "f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/f; touch -d 2001-01-01 "
+        "d/e/f; tar -cf t.tar d; rm -r d; tar -df t.tar; echo rc=$?",
+        "rc=1\n",
+        "tar: d: Warning: Cannot stat: No such file or directory\n"
+        "tar: d/e: Warning: Cannot stat: No such file or directory\n"
+        "tar: d/e/f: Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf t.tar f; tar -df t.tar g h; echo rc=$?",
+        "rc=2\n",
+        "tar: g: Not found in archive\n"
+        "tar: h: Not found in archive\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; tar -Af a.tar a.tar; "
+        "tar -tf a.tar; echo rc=$?",
+        "f\nf\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -Af a.tar b.tar; tar -xOf a.tar g; echo rc=$?",
+        "y\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; tar -rf a.tar g; tar -Af a.tar b.tar; tar "
+        "-tf a.tar; echo rc=$?",
+        "f\ng\ng\nrc=0\n",
+        "",
         0,
     ),
 ]

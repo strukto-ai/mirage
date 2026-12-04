@@ -56,7 +56,7 @@ SPECS: dict[str, CommandSpec] = {
     ),
     "head": CommandSpec(
         arguments=(
-            Argument("-n", "--lines", numeric_shorthand=True),
+            Argument("-n", "--lines"),
             Argument("-c", "--bytes"),
             Argument("-q", "--quiet", action="store_true"),
             Argument("--silent", action="store_true"),
@@ -67,7 +67,7 @@ SPECS: dict[str, CommandSpec] = {
     ),
     "tail": CommandSpec(
         arguments=(
-            Argument("-n", "--lines", numeric_shorthand=True),
+            Argument("-n", "--lines"),
             Argument("-c", "--bytes"),
             Argument("-q", "--quiet", action="store_true"),
             Argument("--silent", action="store_true"),

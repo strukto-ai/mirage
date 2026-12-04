@@ -86,6 +86,7 @@ function startPointResults(
   usesEmpty: boolean,
   mtimeMin: number | null,
   mtimeMax: number | null,
+  reached?: number[],
 ): string[] {
   const results: string[] = []
   let ts: number | null = null
@@ -110,6 +111,7 @@ function startPointResults(
     maxSize: options.maxSize ?? null,
     mtime: ts,
     stat: start,
+    reached,
   })
   return results
 }
@@ -215,6 +217,9 @@ export function findGeneric(
   stopped?: () => string[],
   // Whether the walk reached a -quit, which ends the line.
   quitted?: () => boolean,
+  // The places of the actions a row the walk just yielded reached, by its
+  // key; undefined for one that reached none.
+  reached?: (key: string) => readonly number[] | undefined,
 ): Promise<CommandFnResult> {
   const parsed = parseFlags(ctx.flags)
   const followsOperands = startFollow(new FlagView(ctx.flags, specOf('find'))) !== Follow.NONE
@@ -406,6 +411,7 @@ export function findGeneric(
         }
         known = start
         if (start.type !== FileType.DIRECTORY) {
+          const found: number[] = []
           const rows = startPointResults(
             root,
             start,
@@ -414,6 +420,7 @@ export function findGeneric(
             expr !== null ? expr.usesEmpty : emptyFlag,
             effMtimeMin,
             effMtimeMax,
+            found,
           )
           // The only row possible is the start point itself, so its display
           // path is the operand, not a key that needs rebasing.
@@ -421,7 +428,13 @@ export function findGeneric(
             const display = root.virtual === '/' ? '/' : rstripSlash(root.virtual)
             const added = respellRaw([display], root.virtual, root.rawPath)
             yield ENC.encode(added.join('\n') + '\n')
-            for (const r of added) records.push({ path: matchedPath(r, root), run })
+            for (const r of added) {
+              records.push({
+                path: matchedPath(r, root),
+                run,
+                ...(found.length > 0 ? { actions: found } : {}),
+              })
+            }
           }
           // A -quit reached on the start point itself ends the line.
           if (quitFired(tree)) break
@@ -433,7 +446,7 @@ export function findGeneric(
       const reader = ctx.vfs === undefined ? null : readerOf(ctx.vfs)
       try {
         for await (const keys of find(root, rootOptions, known)) {
-          const rows: string[] = []
+          const rows: [string, readonly number[] | undefined][] = []
           for (const key of keys) {
             const display =
               root.virtual === '/'
@@ -442,10 +455,16 @@ export function findGeneric(
                   ? rstripSlash(root.virtual)
                   : rstripSlash(root.virtual) + key.slice(rootKey === '/' ? 0 : rootKey.length)
             if (reader !== null && !reader.visible(display)) continue
-            rows.push(respellOne(display, root.virtual, root.rawPath))
+            rows.push([respellOne(display, root.virtual, root.rawPath), reached?.(key)])
           }
-          if (rows.length > 0) yield ENC.encode(rows.join('\n') + '\n')
-          for (const row of rows) records.push({ path: matchedPath(row, root), run })
+          if (rows.length > 0) yield ENC.encode(rows.map(([row]) => row).join('\n') + '\n')
+          for (const [row, actions] of rows) {
+            records.push({
+              path: matchedPath(row, root),
+              run,
+              ...(actions !== undefined ? { actions } : {}),
+            })
+          }
           met(root)
         }
       } catch (err) {

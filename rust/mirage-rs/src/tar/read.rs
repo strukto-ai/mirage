@@ -23,6 +23,8 @@ use crate::task::{File, Host};
 
 /// The archive's input.
 const ARCHIVE: u32 = 1;
+/// The input of the file `-d` reads beside a member.
+const COMPARED: u32 = 2;
 const NOT_TAR: &str = "tar: This does not look like a tar archive";
 const SKIPPING: &str = "tar: Skipping to next header";
 const UNEXPECTED_EOF: &str = "tar: Unexpected EOF in archive";
@@ -77,6 +79,7 @@ impl Failure {
 /// The archive's bytes as the host sends them.
 pub(super) struct Raw<'h> {
     host: &'h Host,
+    fd: u32,
     open: Option<(Vec<u8>, Opening)>,
     data: Vec<u8>,
     used: usize,
@@ -89,12 +92,27 @@ impl<'h> Raw<'h> {
     pub(super) fn new(host: &'h Host, open: (Vec<u8>, Opening)) -> Raw<'h> {
         Raw {
             host,
+            fd: ARCHIVE,
             open: Some(open),
             data: Vec::new(),
             used: 0,
             ended: false,
             error: None,
         }
+    }
+
+    /// Another of the host's operands, read on an input of its own: the
+    /// one at `place` among them, the archive being the first.
+    pub(super) fn operand(host: &'h Host, name: &[u8], place: usize) -> Raw<'h> {
+        Raw {
+            fd: place as u32,
+            ..Raw::new(host, (name.to_vec(), Opening::Operand(place)))
+        }
+    }
+
+    /// Let go of the input.
+    pub(super) async fn close(&self) {
+        self.host.ask(Request::Close { fd: self.fd }).await;
     }
 
     /// The archive `config` names, its first blocks read. A backend that
@@ -131,7 +149,7 @@ impl<'h> Raw<'h> {
             self.used = 0;
         }
         while !self.ended && self.unused().len() < want {
-            match read(self.host, ARCHIVE, self.open.take()).await {
+            match read(self.host, self.fd, self.open.take()).await {
                 Ok((data, end)) => {
                     if self.data.is_empty() {
                         self.data = data;
@@ -472,12 +490,78 @@ impl Holes {
     }
 }
 
+/// A member's data against a file of the host's, read beside it.
+struct Compared {
+    open: Option<(Vec<u8>, Opening)>,
+    held: Vec<u8>,
+    ended: bool,
+    /// The file ended before the member's data did, or went on past it.
+    uneven: bool,
+    /// The two hold a different byte somewhere.
+    differs: bool,
+    /// Why the file could not be read.
+    error: Option<Reply>,
+}
+
+impl Compared {
+    fn new(path: &[u8]) -> Compared {
+        Compared {
+            open: Some((path.to_vec(), Opening::File)),
+            held: Vec::new(),
+            ended: false,
+            uneven: false,
+            differs: false,
+            error: None,
+        }
+    }
+
+    async fn more(&mut self, host: &Host) {
+        match read(host, COMPARED, self.open.take()).await {
+            Ok((data, end)) => {
+                self.held = data;
+                self.ended = end;
+            }
+            Err(reply) => {
+                self.error = Some(*reply);
+                self.ended = true;
+            }
+        }
+    }
+
+    async fn take(&mut self, host: &Host, mut data: &[u8]) {
+        while !data.is_empty() && !self.uneven {
+            while self.held.is_empty() && !self.ended {
+                self.more(host).await;
+            }
+            if self.held.is_empty() {
+                self.uneven = true;
+                return;
+            }
+            let n = data.len().min(self.held.len());
+            self.differs |= self.held[..n] != data[..n];
+            self.held.drain(..n);
+            data = &data[n..];
+        }
+    }
+
+    /// See whether the file goes on past the member's data, and let go of
+    /// it.
+    async fn finish(&mut self, host: &Host) {
+        while self.held.is_empty() && !self.ended {
+            self.more(host).await;
+        }
+        self.uneven |= !self.held.is_empty();
+        host.ask(Request::Close { fd: COMPARED }).await;
+    }
+}
+
 /// Where a member's data goes.
 enum Sink<'a> {
     Skip,
     Keep(&'a mut Vec<u8>),
     Print,
     File(&'a mut File),
+    Compare(&'a mut Compared),
 }
 
 impl Sink<'_> {
@@ -494,6 +578,7 @@ impl Sink<'_> {
                     *self = Sink::Skip;
                 }
             }
+            Sink::Compare(compared) => compared.take(host, data).await,
         }
     }
 }
@@ -519,6 +604,7 @@ fn prefix(name: &[u8]) -> &[u8] {
 /// The operands that select members, and which of them have.
 pub(super) struct Selection {
     selectors: Vec<Vec<u8>>,
+    exact: Vec<bool>,
     globs: Vec<CompiledGlob>,
     wildcards: Option<bool>,
     unanchored: bool,
@@ -544,6 +630,7 @@ impl Selection {
         Selection {
             found: vec![false; selectors.len()],
             selectors,
+            exact: config.exact.clone(),
             globs,
             wildcards: config.wildcards,
             unanchored: config.unanchored,
@@ -595,15 +682,17 @@ impl Selection {
     }
 
     /// Whether selector `index` names `name` or a directory above it,
-    /// from its start or, unanchored, from after any slash.
+    /// from its start or, unanchored, from after any slash. One typed
+    /// after `--no-recursion` names `name` alone.
     fn names(&self, index: usize, name: &[u8]) -> bool {
+        let alone = self.exact.get(index).copied().unwrap_or(false);
         let mut start = 0;
         loop {
             let tail = &name[start..];
             let ends = tail
                 .iter()
                 .enumerate()
-                .filter(|(_, byte)| **byte == b'/')
+                .filter(|(_, byte)| **byte == b'/' && !alone)
                 .map(|(at, _)| at)
                 .chain([tail.len()]);
             if ends.into_iter().any(|end| self.same(index, &tail[..end])) {
@@ -671,6 +760,8 @@ struct Run<'c, 'h> {
     removed: HashSet<Vec<u8>>,
     selection: Selection,
     failed: bool,
+    /// `-d` found a member that differs or is not there: tar's exit 1.
+    differs: bool,
     rows: Rows,
     made: HashSet<Vec<u8>>,
     /// Each directory member, its mode and time given once the run ends
@@ -758,6 +849,136 @@ impl Run<'_, '_> {
             self.say([b"tar: ", shown, b": Cannot utime: ", &text].concat());
             self.failed = true;
         }
+    }
+
+    /// Say one way a member differs from what stands in its place, on
+    /// standard output, or on standard error when -O holds the output for
+    /// the members' data.
+    fn differ(&mut self, shown: &[u8], what: &str) {
+        let line = [shown, b": ", what.as_bytes()].concat();
+        if self.config.to_stdout {
+            self.say(line);
+        } else {
+            self.host.print(&[&line[..], b"\n"].concat());
+        }
+        self.differs = true;
+    }
+
+    /// Warn that a member has nothing in its place.
+    fn absent(&mut self, shown: &[u8], call: &str) {
+        let tail = format!(": Warning: Cannot {call}: No such file or directory");
+        self.say([b"tar: ", shown, tail.as_bytes()].concat());
+        self.differs = true;
+    }
+
+    /// One member against what stands where it would be extracted, as
+    /// `--compare` reports it: its name under -v, then a line for each way
+    /// the two differ, the mode, the time and the size before the contents,
+    /// which are read only when the sizes agree. A directory is held to its
+    /// type and mode, a link to what it holds. Owners are not compared: no
+    /// backend numbers them. False when the input ended inside the member.
+    async fn compare(
+        &mut self,
+        input: &mut Input<'_>,
+        member: &Member,
+        path: &[u8],
+        shown: &[u8],
+    ) -> bool {
+        let (config, host) = (self.config, self.host);
+        if config.verbose {
+            let mut row = if config.long {
+                self.rows.row(member)
+            } else {
+                escaped(&member.name)
+            };
+            row.push(b'\n');
+            host.print(&row);
+        }
+        if shown.is_empty() {
+            self.absent(shown, "stat");
+            return input.skip(member.size).await;
+        }
+        if member.kind == Kind::Link {
+            let (reply, _) = host
+                .ask(Request::Readlink {
+                    path: path.to_vec(),
+                })
+                .await;
+            match reply.target {
+                Some(target) if target != crate::byte_text(&member.target) => {
+                    self.differ(shown, "Symlink differs");
+                }
+                Some(_) => {}
+                None if host.stat(path).await.is_some() => {
+                    self.say([b"tar: ", shown, b": Cannot readlink: Invalid argument"].concat());
+                    self.failed = true;
+                }
+                None => self.absent(shown, "readlink"),
+            }
+            return input.skip(member.size).await;
+        }
+        if !matches!(member.kind, Kind::File | Kind::Dir | Kind::Other(_)) {
+            return input.skip(member.size).await;
+        }
+        let (found, _) = host
+            .ask(Request::Stat {
+                path: path.to_vec(),
+            })
+            .await;
+        let Some(kind) = found.kind.as_deref() else {
+            self.absent(shown, "stat");
+            return input.skip(member.size).await;
+        };
+        let wanted = if member.kind == Kind::Dir {
+            "dir"
+        } else {
+            "file"
+        };
+        let (link, _) = host
+            .ask(Request::Readlink {
+                path: path.to_vec(),
+            })
+            .await;
+        if kind != wanted || link.target.is_some() {
+            self.differ(shown, "File type differs");
+            return input.skip(member.size).await;
+        }
+        if found
+            .mode
+            .is_some_and(|mode| mode & 0o7777 != member.mode & 0o7777)
+        {
+            self.differ(shown, "Mode differs");
+        }
+        if member.kind == Kind::Dir {
+            return input.skip(member.size).await;
+        }
+        if found.mtime.is_some_and(|mtime| mtime != member.mtime) {
+            self.differ(shown, "Mod time differs");
+        }
+        let size = member
+            .sparse
+            .as_ref()
+            .map_or(member.size, |sparse| sparse.real);
+        if found.length.is_some_and(|length| length != size) {
+            self.differ(shown, "Size differs");
+            return input.skip(member.size).await;
+        }
+        let mut compared = Compared::new(path);
+        let whole = input.data(member, &mut Sink::Compare(&mut compared)).await;
+        compared.finish(host).await;
+        if let Some(reply) = &compared.error {
+            let text = crate::request::failure_text(reply);
+            self.say([b"tar: ", shown, b": Cannot open: ", &text].concat());
+            self.failed = true;
+        } else if compared.uneven {
+            self.differ(shown, "Size differs");
+        } else if compared.differs {
+            self.differ(shown, "Contents differ");
+        }
+        if !whole {
+            self.say(UNEXPECTED_EOF);
+        }
+        whole
     }
 
     /// Whether anything stands at a path, a link to nothing included.
@@ -856,6 +1077,9 @@ impl Run<'_, '_> {
         };
         let shown = parts.join(&b'/');
         let path = [&base[..], b"/", &shown].concat();
+        if config.mode == Mode::Diff {
+            return self.compare(input, member, &path, &shown).await;
+        }
         match member.kind {
             Kind::Dir if !config.to_stdout && !parts.is_empty() => {
                 match host.ensure(&mut self.made, &path).await {
@@ -1041,6 +1265,7 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
         removed: HashSet::new(),
         selection: Selection::new(config),
         failed: false,
+        differs: false,
         rows: Rows {
             numeric: config.numeric,
             ..Rows::default()
@@ -1216,5 +1441,9 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
         run.say(TRAILER);
     }
     host.warn(&lines(&run.notices));
-    if failed { FAILED } else { 0 }
+    if failed {
+        FAILED
+    } else {
+        i32::from(run.differs)
+    }
 }

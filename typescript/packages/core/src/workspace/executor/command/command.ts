@@ -86,7 +86,7 @@ import { ExecutionNode } from '../../types.ts'
 import { operandFollow } from '../builtins/links/links.ts'
 import { fanOutTraversal, runWithFanout, shouldFanOut } from '../fanout.ts'
 import { applyFindActions, openFindFiles, runListedFind } from '../find_action_dispatch.ts'
-import { resolveNewerRefs } from '../find_refs.ts'
+import { entryPaths, resolveNewerRefs, resolveSameFiles } from '../find_refs.ts'
 import { handleDisown } from '../builtins/disown/disown.ts'
 import { handleJobs } from '../builtins/jobs/jobs.ts'
 import { handleKill } from '../builtins/kill/kill.ts'
@@ -344,8 +344,27 @@ async function boundFind(
     // once, before the expression is bound; a date GNU refuses stops the
     // stats at the references typed before it.
     const badDate = parsedFind.dateRefusal()
-    const refs = badDate === null ? parsedFind.newer : parsedFind.newer.slice(0, badDate[0])
+    let refs = badDate === null ? parsedFind.newer : parsedFind.newer.slice(0, badDate[0])
     let newerTimes: number[] = []
+    const followsRefs = lineFacts('find', parts, session.cwd).follows !== Follow.NONE
+    // A -samefile reference is read where it was typed among the -newer
+    // ones, so the first of either that is missing is the one named: the
+    // -newer references typed before it are statted first.
+    const same = parsedFind.samefile
+    let sameFiles: string[] = []
+    let missed: [number, Uint8Array] | null = null
+    if (same.length > 0) {
+      ;[sameFiles, missed] = await resolveSameFiles(
+        same.map(([ref]) => ref),
+        registry,
+        session.cwd,
+        (path) => pathStat(dispatch, path),
+        namespace ?? null,
+        followsRefs,
+        utf8,
+      )
+    }
+    if (missed !== null) refs = refs.slice(0, same[missed[0]]?.[1] ?? 0)
     if (refs.length > 0) {
       let refErr: Uint8Array | null
       ;[newerTimes, refErr] = await resolveNewerRefs(
@@ -354,14 +373,23 @@ async function boundFind(
         session.cwd,
         (path) => pathStat(dispatch, path),
         namespace ?? null,
-        lineFacts('find', parts, session.cwd).follows !== Follow.NONE,
+        followsRefs,
         utf8,
       )
       if (refErr !== null) {
         return failed(cmdStr, 1, refErr)
       }
     }
+    if (missed !== null) return failed(cmdStr, 1, missed[1])
     if (badDate !== null) throw badDate[1]
+    // Only -L, the last of the leading options, or -follow has the walk
+    // follow the links it meets; any other reads a link's own name.
+    const leading = spelledWords(parts.slice(1))
+      .slice(0, parsedFind.start)
+      .filter((word) => word === '-P' || word === '-H' || word === '-L')
+    const links = namespace === undefined ? null : namespace.sessionLinks()
+    const real =
+      links === null ? null : entryPaths(links, parsedFind.follow || leading.at(-1) === '-L')
     const starts = parts.slice(1).flatMap((p) => (typeof p === 'string' ? [] : [p.virtual]))
     findExpr = parsedFind.bind(
       newerTimes,
@@ -369,6 +397,8 @@ async function boundFind(
       envSnapshot(session),
       findIds(identityFrom(view)),
       registry.tryMountFor(starts[0] ?? session.cwd)?.vfs.name ?? null,
+      sameFiles,
+      real,
     )
   } catch (err) {
     if (err instanceof UsageError) {

@@ -37,6 +37,7 @@ from mirage.commands.spec.usage import (
     unexpected_value_error,
     unknown_option_error,
 )
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.path import dotted_spelling, resolve_path
 from mirage.workspace.executor.command.types import ParsedCommand
@@ -275,6 +276,7 @@ def parse_flags(
             parsed.typed_dests,
             parsed.builtin,
             parsed.env_dests,
+            parsed.old_option_refusal,
         )
 
     # No spec: separate by type
@@ -327,6 +329,10 @@ def option_error(
         return old_option_error(
             cmd_name, parsed.old_option_needs_value, builtin
         )
+    # head and tail read their first word as an obsolete count before
+    # getopt runs, so what they refuse there outranks the scan too.
+    if parsed.old_option_refusal is not None:
+        return encode_text(parsed.old_option_refusal + "\n"), 1
     # The first refusal on the line, whichever check made it: GNU stops
     # at the first offending token, so `grep --c --bogus` reports the
     # ambiguity, the reversed line reports --bogus, and `numfmt

@@ -901,10 +901,11 @@ async def _apply_find_actions(
     """Apply find's actions (-exec / -delete / -print0 / -ls / -printf)
     to its rows.
 
-    Per-VFS find handlers only emit matched paths. This dispatcher
-    layer re-reads the actions off the expression and applies them per
-    match, in the order they were written, the way GNU's implicit ``-a``
-    chain runs: each per-match ``-exec`` runs in turn and the first that
+    Per-VFS find handlers only emit matched paths, each with the
+    places of the actions its evaluation reached. This dispatcher layer
+    reads the actions off the expression and applies to each match the
+    ones it reached, in the order it reached them, the way GNU's
+    evaluation runs: each per-match ``-exec`` runs in turn and the first that
     fails ends the chain for that match, so a later ``-print`` (or
     ``-ls``, ``-print0``, ``-printf``, ``-delete``) sees only the
     matches every earlier ``-exec`` accepted (``-exec grep -q x {} ";"
@@ -1023,6 +1024,7 @@ async def _apply_find_actions(
             starts[record.run]
             if starts and record.run < len(starts)
             else cwd_start,
+            record.actions,
         )
         for record in (
             sorted(
@@ -1122,8 +1124,20 @@ async def _apply_find_actions(
     async def walk() -> AsyncGenerator[bytes, None]:
         nonlocal failed, walked
         walked = True
-        for match, start in matches:
+        for match, start, places in matches:
             path = match.raw_path or match.virtual
+            # A row runs the actions its evaluation reached; one that
+            # names none (the implicit print, a row from outside a walk)
+            # runs them all.
+            chain = (
+                list(enumerate(actions))
+                if places is None
+                else [
+                    (place, actions[place])
+                    for place in places
+                    if place < len(actions)
+                ]
+            )
             # The stat -ls and -printf render is the one find already holds,
             # taken before any action of the chain can remove the row; a row
             # it never statted is looked up by the first action that reads
@@ -1133,7 +1147,7 @@ async def _apply_find_actions(
                 if stats and (statted or match.virtual in start_virtuals)
                 else None
             )
-            for position, action in enumerate(actions):
+            for position, action in chain:
                 if isinstance(action, ExecAction):
                     where, arg = (
                         exec_dir(path) if action.in_dir else (None, path)

@@ -101,7 +101,7 @@ export const SPECS: Record<string, CommandSpec> = {
   }),
   head: new CommandSpec({
     arguments: [
-      new Argument(['-n', '--lines'], { numericShorthand: true }),
+      new Argument(['-n', '--lines']),
       new Argument(['-c', '--bytes']),
       new Argument(['-q', '--quiet'], { action: 'store_true' }),
       new Argument('--silent', { action: 'store_true' }),
@@ -179,7 +179,7 @@ export const SPECS: Record<string, CommandSpec> = {
   }),
   tail: new CommandSpec({
     arguments: [
-      new Argument(['-n', '--lines'], { numericShorthand: true }),
+      new Argument(['-n', '--lines']),
       new Argument(['-c', '--bytes']),
       new Argument(['-q', '--quiet'], { action: 'store_true' }),
       new Argument('--silent', { action: 'store_true' }),

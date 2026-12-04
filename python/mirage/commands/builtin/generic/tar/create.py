@@ -249,6 +249,7 @@ async def plan_create(
     leading_status: int = 0,
     compressed: bool = False,
     make_archive: Callable[[], Awaitable[None]] | None = None,
+    recursion: Sequence[bool] = (),
 ) -> CreateResult:
     """Decide every member of a new archive, before writing any of it.
 
@@ -289,6 +290,9 @@ async def plan_create(
         make_archive (Callable[[], Awaitable[None]] | None): opens the
             archive empty before the walk, as GNU does, so the walk meets
             it; None for one that already stands.
+        recursion (Sequence[bool]): for each operand, whether its subtree
+            goes in with it; one typed after ``--no-recursion`` goes in
+            alone. An operand past the end takes its subtree.
     """
     if not paths and not allow_empty:
         return _refusal([constants.EMPTY_ARCHIVE, constants.USAGE_HINT])
@@ -317,7 +321,7 @@ async def plan_create(
             dropped.append(prefix)
             say(removing_leading(prefix))
 
-    for path in paths:
+    for index, path in enumerate(paths):
         if path.walk_error is not None:
             # The walk refused the operand before tar ran (the empty
             # name, a link loop), so nothing is there to scan; the prefix
@@ -342,7 +346,7 @@ async def plan_create(
             links=links,
             mounts=mounts,
             dereference=dereference,
-            recurse=True,
+            recurse=index >= len(recursion) or recursion[index],
         )
         # GNU announces the prefix it refuses to store before it reports
         # what it could not read, and keeps both in operand order -- a

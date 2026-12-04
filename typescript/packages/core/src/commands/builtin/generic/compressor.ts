@@ -49,6 +49,7 @@ import {
 // words it apart from OPEN.
 export const OPEN = 'open'
 export const OPEN_TESTED = 'open_tested'
+export const UNNAMED = 'unnamed'
 export const DIRECTORY = 'directory'
 export const LINK = 'link'
 export const HAS_SUFFIX = 'has_suffix'
@@ -67,7 +68,10 @@ const WARNING_STATUS = 2
 // file, before it writes them out.
 const STDIO_BLOCK = 4096
 
-/** What a decoder's failure comes to; `output` is what the program wrote
+/** What a decoder's failure comes to; `fatal` says the run ends here, and
+ * `leavesOutput` that the output written before it ends stays where it
+ * was begun, beside its input, as xz leaves what it had written when it
+ * exits mid-file. `output` is what the program wrote
  * to standard output first, and `stands` says the output decoded stands,
  * as after xz's warning: written, and the input removed, as on success.
  * `returnsEarly` says the program left the input with its output still
@@ -82,6 +86,7 @@ export interface Refused {
   lines: string
   code: number
   fatal?: boolean
+  leavesOutput?: boolean
   output?: Uint8Array
   stands?: boolean
   returnsEarly?: boolean
@@ -534,6 +539,10 @@ export async function compressFiles(
   }
   async function* inputs(): AsyncGenerator<Uint8Array> {
     for (const p of operands) {
+      if (p.rawPath === '' && tool.words[UNNAMED] !== undefined) {
+        say(UNNAMED, {})
+        continue
+      }
       const onStdin = p.rawPath === '-'
       const name = onStdin ? STDIN_NAME : p.rawPath
       const inPlace = !(flags.toStdout || flags.test || onStdin)
@@ -673,6 +682,7 @@ export async function compressFiles(
           throw new Error('in-place compression requires write and unlink')
         const spool = new ByteSpool()
         let returnedEarly = false
+        let abandoned = false
         try {
           try {
             await spool.fill(coded)
@@ -689,8 +699,9 @@ export async function compressFiles(
               size,
             })
             refuse(refused)
-            if (refused.fatal === true) return
-            if (refused.stands !== true) continue
+            abandoned = refused.fatal === true
+            if (abandoned && refused.leavesOutput !== true) return
+            if (refused.stands !== true && !abandoned) continue
             returnedEarly = refused.returnsEarly === true
           }
           try {
@@ -698,11 +709,13 @@ export async function compressFiles(
           } catch (error) {
             if (!isFsError(error)) throw error
             say(CREATE, { out: wanted, why: String(fsStrerror(error)) })
+            if (abandoned) return
             continue
           }
         } finally {
           await spool.close()
         }
+        if (abandoned) return
         await keepAttributes(files.setAttrs, out, info)
         if (!returnedEarly) {
           openTraced(name, heard)

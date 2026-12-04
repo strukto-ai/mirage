@@ -33,7 +33,7 @@ from mirage.errors.render import ZERO_LENGTH_NAME
 from mirage.errors.types import BadDescriptorError, FileTooLargeError
 from mirage.io.cooperative import chunks
 from mirage.io.spool import IO_BUFFER_SIZE, MEMORY_LIMIT, ByteSpool
-from mirage.io.stream import OutputStream, rechunk
+from mirage.io.stream import OutputStream, close_quietly, rechunk
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs import StreamRefusal, open_stream, run_stream
@@ -44,7 +44,7 @@ from mirage.rs.stream import (
     close_stream,
     merge_output,
 )
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import encode_text, from_byte_view
 from mirage.types import JsonValue, LineFacts, PathSpec, PolymorphicReadFn
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.quote import shell_quote, shell_quote_always
@@ -72,17 +72,27 @@ GRAMMAR = (
     "check",
     "random_sort",
     "random_source",
+    "sort",
+    "buffer_size",
+    "parallel",
+    "batch_size",
+    "compress_program",
+    "debug",
 )
 
 # The options naming a file whose word the scan compares as typed.
 _WORDS = ("output", "random_source")
+
+# The variable that names the locale of every category, and the prefix of
+# those that name one category's; ``--debug`` says which collation they set.
+_LOCALE_DEFAULT = "LANG"
+_LOCALE_PREFIX = "LC_"
 
 # The steps GNU sort names when a file fails it. GNU checks that every
 # input is readable before it reads any (`cannot read`), opens the
 # output and the one input -c reads (`open failed`), stats every input
 # it is about to sort (`stat failed`), and only then reads (`read
 # failed`).
-MIN_BATCH_SIZE = 2
 CANNOT_READ = "cannot read"
 OPEN_FAILED = "open failed"
 STAT_FAILED = "stat failed"
@@ -162,6 +172,21 @@ def _earliest(
 
 
 @dataclass(frozen=True, slots=True)
+class SortDebug:
+    """What ``--debug`` adds to a sort.
+
+    Args:
+        warnings (bytes): the lines it warns with before any input is
+            read.
+        config (dict[str, JsonValue]): the engine that marks, beneath
+            each record written, what every key reads of it.
+    """
+
+    warnings: bytes
+    config: dict[str, JsonValue]
+
+
+@dataclass(frozen=True, slots=True)
 class SortFlags:
     config: dict[str, JsonValue]
     check: bool = False
@@ -170,10 +195,11 @@ class SortFlags:
     output: PathSpec | None = None
     zero_terminated: bool = False
     random: bool = False
+    debug: SortDebug | None = None
 
 
 def _typed_options(
-    fl: FlagView, paths: list[PathSpec]
+    fl: FlagView, paths: list[PathSpec], env: Mapping[str, str] | None
 ) -> list[tuple[str, str]]:
     """sort's options in the order typed, then its operands.
 
@@ -182,15 +208,26 @@ def _typed_options(
     one file, and a bare ``--check`` is ``-c``, apart from
     ``--check=``'s empty word. The tape holds each such file resolved,
     so its word comes from the path the line typed in the same place.
+    Under ``--debug`` the locale variables come first, by name, for the
+    collation mirage-rs names.
 
     Args:
         fl (FlagView): sort's flags.
         paths (list[PathSpec]): the operands.
+        env (Mapping[str, str] | None): the command's environment.
 
     Raises:
         ValueError: the tape holds other words than the paths.
     """
     tape = fl.occurrences(*GRAMMAR)
+    typed: list[tuple[str, str]] = []
+    if fl.as_bool("debug"):
+        typed.extend(
+            (name, value)
+            for name, value in (env or {}).items()
+            if value
+            and (name == _LOCALE_DEFAULT or name.startswith(_LOCALE_PREFIX))
+        )
     words: dict[str, Iterator[str]] = {}
     for option in _WORDS:
         named = fl.as_paths(option)
@@ -203,7 +240,6 @@ def _typed_options(
             path.raw_path if path.raw_path is not None else path.virtual
             for path in named
         )
-    typed: list[tuple[str, str]] = []
     for name, value in tape:
         if name in words:
             typed.append((name, next(words[name])))
@@ -232,36 +268,63 @@ def engine_config(values: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
     raise ValueError(f"sort's scan read no config: {values!r}")
 
 
+def _debug(
+    values: Mapping[str, JsonValue], config: dict[str, JsonValue]
+) -> SortDebug | None:
+    """What a sort scan read of ``--debug``, None for a line without it.
+
+    Args:
+        values (Mapping[str, JsonValue]): what ``scan("sort", ...)`` read.
+        config (dict[str, JsonValue]): the engine's configuration.
+
+    Raises:
+        ValueError: the scan read no warnings.
+    """
+    marks = values.get("debug")
+    if marks is None:
+        return None
+    warnings = marks.get("warnings") if isinstance(marks, dict) else None
+    if (
+        not isinstance(marks, dict)
+        or not isinstance(warnings, list)
+        or not all(isinstance(line, str) for line in warnings)
+    ):
+        raise ValueError(f"sort's scan read no warnings: {values!r}")
+    return SortDebug(
+        warnings=b"".join(from_byte_view(f"{line}\n") for line in warnings),
+        config={
+            **config,
+            "mode": "debug",
+            "keyed": marks.get("keyed"),
+            "utf8": marks.get("utf8"),
+        },
+    )
+
+
 def parse_flags(
-    flags: Mapping[str, FlagValue], paths: list[PathSpec]
+    flags: Mapping[str, FlagValue],
+    paths: list[PathSpec],
+    env: Mapping[str, str] | None = None,
 ) -> SortFlags | IOResult:
     """Read sort's options and operands in mirage-rs, before any input.
 
     Args:
         flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
         paths (list[PathSpec]): the operands.
+        env (Mapping[str, str] | None): the command's environment.
 
     Returns:
         SortFlags | IOResult: what the options decide, or what GNU sort
-            refuses first, exit 1 for a refused ``--check`` word and 2
-            for the rest.
+            refuses first, exit 1 for a refused ``--check`` or ``--sort``
+            word and 2 for the rest.
 
     Raises:
-        ValueError: the scan read no configuration or check mode.
+        ValueError: the scan read no configuration, check mode or
+            ``--debug`` warnings.
     """
     fl = FlagView(flags, spec=SPECS["sort"])
-    for batch in fl.as_list("batch_size"):
-        if not batch.isascii() or not batch.isdigit():
-            return _refusal(f"sort: invalid --batch-size argument '{batch}'")
-        if int(batch) < MIN_BATCH_SIZE:
-            return _refusal(
-                f"sort: invalid --batch-size argument '{batch}'\n"
-                f"sort: minimum --batch-size argument is '{MIN_BATCH_SIZE}'"
-            )
-    if len(set(fl.as_list("compress_program"))) > 1:
-        return _refusal("sort: multiple compress programs specified")
     try:
-        values = scan("sort", _typed_options(fl, paths))
+        values = scan("sort", _typed_options(fl, paths, env))
     except StreamRefusal as refusal:
         return refused(refusal)
     config = engine_config(values)
@@ -277,6 +340,7 @@ def parse_flags(
         output=outputs[-1] if outputs else None,
         zero_terminated=config["zero_terminated"] is True,
         random=values.get("random") is True,
+        debug=_debug(values, config),
     )
 
 
@@ -672,6 +736,7 @@ async def sort_generic(
     flags: Mapping[str, FlagValue],
     cwd: PathSpec = ROOT_CWD,
     ids: IdSource | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """GNU sort over the given inputs.
 
@@ -683,6 +748,8 @@ async def sort_generic(
     output first and leaves a new one behind empty, and this reports the
     input and writes nothing. An output is named by the word typed, as
     GNU echoes it.
+    ``--debug`` warns once the operands are read, ahead of whatever an
+    input then fails with, and marks each record written.
 
     Args:
         paths (list[PathSpec]): the operands; none reads standard input.
@@ -694,8 +761,10 @@ async def sort_generic(
         cwd (PathSpec): where a ``--files0-from`` name is resolved.
         ids (IdSource | None): the randomness ``-R`` salts keys with
             when no ``--random-source`` names a file.
+        env (Mapping[str, str] | None): the command's environment, whose
+            locale ``--debug`` names.
     """
-    parsed = parse_flags(flags, paths)
+    parsed = parse_flags(flags, paths, env)
     if isinstance(parsed, IOResult):
         return b"", parsed
     fl = FlagView(flags, spec=SPECS["sort"])
@@ -705,9 +774,75 @@ async def sort_generic(
         if isinstance(named, IOResult):
             return b"", named
         paths = named
-        parsed = parse_flags(flags, paths)
+        parsed = parse_flags(flags, paths, env)
         if isinstance(parsed, IOResult):
             return b"", parsed
+    ordered, io = await _sorted(
+        paths, parsed, fl, read, write_bytes, stdin, ids
+    )
+    debug = parsed.debug
+    if debug is None:
+        return ordered, io
+    if io.stderr is not None:
+        return ordered, await IOResult(stderr=debug.warnings).merge(io)
+    return _marked(ordered or b"", debug, io), io
+
+
+def _marked(
+    ordered: ByteSource, debug: SortDebug, io: IOResult
+) -> OutputStream:
+    """The sorted records as ``--debug`` writes them, each with a line
+    beneath it for every key. Its warnings are said as the first record
+    is asked for, so they come ahead of the records for a reader of both.
+    Closing it unread says them and releases the records.
+
+    Args:
+        ordered (ByteSource): the records, in order.
+        debug (SortDebug): the warnings, and the engine that marks.
+        io (IOResult): takes the warnings.
+    """
+    started = False
+
+    async def output() -> AsyncIterator[bytes]:
+        nonlocal started
+        started = True
+        io.add_stderr(debug.warnings)
+        marked = run_stream("sort", debug.config, ordered)
+        async with aclosing(marked) as parts:
+            async for part in parts:
+                yield part
+
+    async def close() -> None:
+        if not started:
+            io.add_stderr(debug.warnings)
+            await close_quietly(ordered)
+
+    return OutputStream(output(), close)
+
+
+async def _sorted(
+    paths: list[PathSpec],
+    parsed: SortFlags,
+    fl: FlagView,
+    read: PolymorphicReadFn,
+    write_bytes: Callable[..., Awaitable[None]] | None,
+    stdin: ByteSource | None,
+    ids: IdSource | None,
+) -> tuple[ByteSource | None, IOResult]:
+    """The sort itself, once the options and the operands are read: the
+    records in order, checked, or written to ``-o``'s file.
+
+    Args:
+        paths (list[PathSpec]): the inputs; none reads standard input.
+        parsed (SortFlags): what the options decide.
+        fl (FlagView): sort's flags.
+        read (PolymorphicReadFn): reads one input's bytes.
+        write_bytes (Callable[..., Awaitable[None]] | None): writes
+            ``-o``'s file, or None where the backend cannot write.
+        stdin (ByteSource | None): standard input.
+        ids (IdSource | None): the randomness ``-R`` salts keys with
+            when no ``--random-source`` names a file.
+    """
     if parsed.random:
         sources = fl.as_paths("random_source")
         salted = await _salted(

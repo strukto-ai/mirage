@@ -318,6 +318,16 @@ interface Binding {
   readonly ids: Ids
   window: Bounds | null
   readonly fsType: string | null
+  readonly same: readonly string[]
+  readonly real: ((virtual: string) => readonly string[]) | null
+}
+
+// Whether a parsed node holds an action. Mirrors Python's `_acts`.
+function acts(raw: Obj): boolean {
+  const op = str(raw.op)
+  if (op === 'not') return acts(object(raw.kid))
+  if (op === 'and' || op === 'or') return array(raw.kids).some((kid) => acts(object(kid)))
+  return op === 'action'
 }
 
 function permBits(bits: string): 'exact' | 'all' | 'any' {
@@ -438,14 +448,32 @@ function node(raw: Obj, binding: Binding, top = true): PredNode {
       return { op: 'quit', fired: [] }
     case 'not':
       return { op: 'not', kid: node(object(raw.kid), binding, false) }
-    // Only a test every match must pass is in the top-level -a chain.
-    case 'and':
-      return { op: 'and', kids: array(raw.kids).map((kid) => node(object(kid), binding, top)) }
+    // Only a test every match must pass is in the top-level -a chain, ahead
+    // of its first action: a row that reached one is a match whatever a
+    // later test answers.
+    case 'and': {
+      let leading = top
+      const kids: PredNode[] = []
+      for (const kid of array(raw.kids)) {
+        leading = leading && !acts(object(kid))
+        kids.push(node(object(kid), binding, leading))
+      }
+      return { op: 'and', kids }
+    }
     case 'or':
       return { op: 'or', kids: array(raw.kids).map((kid) => node(object(kid), binding, false)) }
     case 'action': {
       const kind = actionKind(str(raw.kind))
-      return flag(raw.batch) ? { op: 'action', kind, batch: true } : { op: 'action', kind }
+      const index = int(raw.index)
+      return flag(raw.batch)
+        ? { op: 'action', kind, batch: true, index }
+        : { op: 'action', kind, index }
+    }
+    case 'samefile': {
+      const path = binding.same[int(raw.index)]
+      return path === undefined
+        ? { op: 'not', kid: { op: 'true' } }
+        : { op: 'samefile', path, real: binding.real }
     }
     default:
       return timeNode(op, raw, binding, top)
@@ -498,6 +526,20 @@ export class FindParse {
     return array(this.values.newer).map((ref) => textView(str(ref)))
   }
 
+  /** The `-samefile` references, as typed, in expression order, each with
+   * how many `-newer` references precede it. */
+  get samefile(): [string, number][] {
+    return array(this.values.samefile).map((entry) => {
+      const [ref, before] = array(entry)
+      return [textView(str(ref)), int(before)]
+    })
+  }
+
+  /** Whether the expression holds `-follow`. */
+  get follow(): boolean {
+    return flag(this.values.follow)
+  }
+
   /**
    * The first `-newermt` text that is no date, in expression order, with
    * how many `-newer` references precede it; null when every date reads.
@@ -527,8 +569,11 @@ export class FindParse {
    * `-daystart`'s midnight and whose locale reads a `-regex` subject;
    * `ids` the session's user database, which `-user` and `-group` look a
    * name up in and whose ids an entry that reports no owner has, root's by
-   * default. Throws UsageError for a `-newermt` text that is no date, or a
-   * `-user` or `-group` name the database lacks.
+   * default. `sameFiles` is where each `-samefile` reference leads, in
+   * order; empty leaves every `-samefile` a test that never holds. `real`
+   * answers the paths an entry is, as `-samefile` compares it; null
+   * compares its own path. Throws UsageError for a `-newermt` text that is
+   * no date, or a `-user` or `-group` name the database lacks.
    */
   bind(
     newerTimes: readonly number[] = [],
@@ -536,6 +581,8 @@ export class FindParse {
     env: Readonly<Record<string, string>> | null = null,
     ids: Ids | null = null,
     fsType: string | null = null,
+    sameFiles: readonly string[] = [],
+    real: ((virtual: string) => readonly string[]) | null = null,
   ): FindExpr {
     const binding: Binding = {
       refs: newerTimes,
@@ -545,6 +592,8 @@ export class FindParse {
       ids: ids ?? { users: { root: 0 }, groups: { root: 0 }, uid: 0, gid: 0 },
       window: null,
       fsType,
+      same: sameFiles,
+      real,
     }
     const tree = node(object(this.values.tree), binding)
     const [mtimeMin, mtimeMax] = binding.window ?? [null, null]

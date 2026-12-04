@@ -1236,6 +1236,621 @@
       "rc=1\n",
       "cp: cannot make both hard and symbolic links\nTry 'cp --help' for more information.\n",
       0
+    ],
+    ["echo x > a; cp --sparse=always a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    ["echo x > a; cp --sparse=auto a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    ["echo x > a; cp --sparse=never a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --sparse a b; echo rc=$?",
+      "rc=1\n",
+      "cp: ambiguous argument 'a' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse= a b; echo rc=$?",
+      "rc=1\n",
+      "cp: ambiguous argument '' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --sparse=al a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --sparse=a a b; echo rc=$?",
+      "rc=1\n",
+      "cp: ambiguous argument 'a' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --sparse always a b; echo rc=$?", "rc=0\n", "", 0],
+    ["echo x > a; cp --spar=always a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --reflink a b; cat b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\ncat: b: No such file or directory\n",
+      0
+    ],
+    ["echo x > a; cp --reflink=auto a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --reflink=always a b; cat b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\ncat: b: No such file or directory\n",
+      0
+    ],
+    ["echo x > a; cp --reflink=never a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --reflink=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink= a b; echo rc=$?",
+      "rc=1\n",
+      "cp: ambiguous argument '' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=always --sparse=always a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=always --sparse=auto a b; cat b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\ncat: b: No such file or directory\n",
+      0
+    ],
+    ["echo x > a; cp --reflink=auto --sparse=always a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --reflink --sparse=never a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --ref=never a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "mkdir s; echo x > s/f; mkdir t; ln -s t d; cp -r --keep-directory-symlink s/. d; ls -ld d | cut -c1; cat t/f; echo rc=$?",
+      "l\nx\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s/sub; echo x > s/sub/f; mkdir -p real; mkdir dst; ln -s ../real dst/sub; cp -r --keep-directory-symlink s/. dst; ls -ld dst/sub | cut -c1; cat real/f; echo rc=$?",
+      "l\nrc=1\n",
+      "cp: cannot overwrite non-directory 'dst/./sub' with directory 's/./sub'\ncat: real/f: No such file or directory\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub; echo x > s/sub/f; mkdir -p real; mkdir dst; ln -s ../real dst/sub; cp -r s/. dst; echo rc=$?; ls -ld dst/sub | cut -c1",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/./sub' with directory 's/./sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub; echo x > s/sub/f; mkdir dst; echo file > other; ln -s ../other dst/sub; cp -r --keep-directory-symlink s/. dst; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'dst/./sub' with directory 's/./sub'\n",
+      0
+    ],
+    ["echo x > a; cp --keep-directory-symlink a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    ["echo x > a; cp --keep-dir a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    ["echo x > a; cp -Z a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    ["echo x > a; cp --context a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --context=foo a b; echo rc=$?; cat b",
+      "rc=0\nx\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp -Z --preserve=context a b; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot preserve security context without an SELinux-enabled kernel\n",
+      0
+    ],
+    ["echo x > a; cp -a -Z a b; echo rc=$?", "rc=0\n", "", 0],
+    [
+      "echo x > a; cp --preserve=context a b; echo rc=$?; cat b",
+      "rc=1\n",
+      "cp: cannot preserve security context without an SELinux-enabled kernel\ncat: b: No such file or directory\n",
+      1
+    ],
+    ["echo x > a; cp --no-preserve=context a b; echo rc=$?; cat b", "rc=0\nx\n", "", 0],
+    ["echo x > a; cp -aZ a b; echo rc=$?", "rc=0\n", "", 0],
+    [
+      "echo x > a; cp -Zfoo a b; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: invalid option -- 'o'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo --preserve=context a b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: cannot preserve security context without an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse=always --reflink=always -Z a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --sparse=always a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: unsupported, sparse detection: zeros\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=never a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: yes, reflink: unsupported, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; ln -s ../real dst/sub; cp -r --keep-directory-symlink s/sub dst; echo rc=$?; ls -ld dst/sub | cut -c1; ls real",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; ln -s ../real dst/sub; cp -r s/sub dst; echo rc=$?; ls -ld dst/sub | cut -c1; ls real",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; ln -s ../real dst/sub; cp -a --keep-directory-symlink s/. dst/; echo rc=$?; ls -ld dst/sub | cut -c1; ls real",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/./sub' with directory 's/./sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; ln -s \"$PWD/real\" dst/sub; cp -r --keep-directory-symlink s/. dst; echo rc=$?; ls -ld dst/sub | cut -c1; ls real",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/./sub' with directory 's/./sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; ln -s ../real dst/sub; cp -rv --keep-directory-symlink s/sub dst; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub dst; echo x > s/sub/f; ln -s missing dst/sub; cp -r --keep-directory-symlink s/sub dst; echo rc=$?; ls -ld dst/sub | cut -c1",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub dst; echo x > s/sub/f; echo file > other; ln -s ../other dst/sub; cp -r --keep-directory-symlink s/sub dst; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; echo old > real/f; ln -s ../real dst/sub; cp -r --keep-directory-symlink s/sub dst; echo rc=$?; cat real/f",
+      "rc=1\nold\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub/deep real/deep2 dst; echo x > s/sub/deep/f; ln -s ../real dst/sub; mkdir real/x; ln -s x real/deep; cp -r --keep-directory-symlink s/sub dst; echo rc=$?; ls real/x",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s real; echo x > s/f; ln -s real dst; cp -r --keep-directory-symlink s dst; echo rc=$?; ls -ld dst | cut -c1; find real | sort",
+      "rc=0\nl\nreal\nreal/s\nreal/s/f\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s real; echo x > s/f; ln -s real dst; cp -r s dst; echo rc=$?; ls -ld dst | cut -c1; find real | sort",
+      "rc=0\nl\nreal\nreal/s\nreal/s/f\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --sparse=never a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --sparse=auto a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: yes, reflink: unsupported, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=auto a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: yes, reflink: unsupported, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=never --sparse=always a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: zeros\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=never --sparse=never a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=auto --sparse=always a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: unsupported, sparse detection: zeros\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=auto --sparse=never a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=always a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: unknown, reflink: unsupported, sparse detection: unknown\nrc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      ": > a; cp --debug a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: unknown, reflink: unsupported, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      ": > a; cp --debug --sparse=always a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: unsupported, sparse detection: zeros\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      ": > a; cp --debug --reflink=never a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      ": > a; cp --reflink=always a b; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; cp --reflink=always a b; echo rc=$?; cat b",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; mkdir d; cp --reflink=always a d; echo rc=$?; ls d",
+      "rc=1\n",
+      "cp: failed to clone 'd/a' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s; echo x > s/f; echo y > s/g; cp -r --reflink=always s t; echo rc=$?; find t | sort",
+      "rc=1\nt\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\ncp: failed to clone 't/g' from 's/g': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; ln -s a l; cp --reflink=always -P l m; echo rc=$?; ls -l m | cut -c1",
+      "rc=0\nl\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=always --attributes-only a b; echo rc=$?; ls",
+      "rc=0\na\nb\n",
+      "",
+      0
+    ],
+    ["echo x > a; cp --reflink=always -l a b; echo rc=$?; ls", "rc=0\na\nb\n", "", 0],
+    ["echo x > a; cp --reflink=always -s a b; echo rc=$?; ls", "rc=0\na\nb\n", "", 0],
+    [
+      "echo x > a; cp -v --reflink=always a b; echo rc=$?",
+      "'a' -> 'b'\nrc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; echo x > c; cp --reflink=always a c d 2>&1; echo rc=$?",
+      "cp: target 'd': No such file or directory\nrc=1\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; echo x > c; mkdir d; cp --reflink=always a c d; echo rc=$?; ls d",
+      "rc=1\n",
+      "cp: failed to clone 'd/a' from 'a': Operation not supported\ncp: failed to clone 'd/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=always -n a b; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    ["echo x > a; echo y > b; cp --reflink=always -n a b; echo rc=$?; cat b", "rc=0\ny\n", "", 0],
+    [
+      "echo x > a; echo y > b; cp --reflink=always --backup a b; echo rc=$?; ls; cat b",
+      "rc=1\na\nb\ny\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    ["echo x > a; cp --sparse=always --reflink=never a b; echo rc=$?; cat b", "rc=0\nx\n", "", 0],
+    [
+      "echo x > a; cp --reflink=never --reflink=always a b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    ["echo x > a; cp --reflink=always --reflink=never a b; echo rc=$?; cat b", "rc=0\nx\n", "", 0],
+    [
+      "echo x > a; cp --sparse=never --sparse=auto --reflink a b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never --sparse=auto a b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo -v a b; echo rc=$?",
+      "'a' -> 'b'\nrc=0\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo --context=bar a b; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp -Z --context=foo a b; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context= a b; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; mkdir d; cp --context=foo a a d 2>&1; echo rc=$?",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: warning: source file 'a' specified more than once\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo missing b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: cannot stat 'missing': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse=bogus --context=foo a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: missing file operand\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --contex=foo a b; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context foo a; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: cannot stat 'foo': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink always a; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: cannot stat 'always': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=al a b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=a a b; echo rc=$?",
+      "rc=1\n",
+      "cp: ambiguous argument 'a' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --reflink=n a b; echo rc=$?; cat b", "rc=0\nx\n", "", 0],
+    ["echo x > a; cp --sparse=n a b; echo rc=$?; cat b", "rc=0\nx\n", "", 0],
+    [
+      "echo x > a; cp --sparse=auto --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=bogus --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse=bogus --reflink=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --update=bogus --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--update'\nValid arguments are:\n  - 'all'\n  - 'none'\n  - 'none-fail'\n  - 'older'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse=bogus --update=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp -l -s --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never -l -s a b; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot make both hard and symbolic links\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never a; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never --backup=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --backup=bogus --reflink --sparse=never a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never -t d -T a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never --preserve=context a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --preserve=context --reflink --sparse=never a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never -b -n a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --backup is mutually exclusive with -n or --update=none-fail\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --co a b; echo rc=$?",
+      "rc=1\n",
+      "cp: option '--co' is ambiguous; possibilities: '--copy-contents' '--context'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --con a b; echo rc=$?; ls", "rc=0\na\nb\n", "", 0],
+    [
+      "echo x > a; cp --c a b; echo rc=$?",
+      "rc=1\n",
+      "cp: option '--c' is ambiguous; possibilities: '--copy-contents' '--context'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --s=always a b; echo rc=$?",
+      "rc=1\n",
+      "cp: option '--s=always' is ambiguous; possibilities: '--sparse' '--strip-trailing-slashes' '--suffix' '--symbolic-link'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --sp=always a b; echo rc=$?; ls", "rc=0\na\nb\n", "", 0],
+    [
+      "echo x > a; cp --re a b; echo rc=$?",
+      "rc=1\n",
+      "cp: option '--re' is ambiguous; possibilities: '--recursive' '--remove-destination' '--reflink'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --ref a b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    ["echo x > a; cp --k a b; echo rc=$?; ls", "rc=0\na\nb\n", "", 0],
+    [
+      "echo x > a; cp --context=foo a; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: missing destination file operand after 'a'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo -t nodir a; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target directory 'nodir': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo -l -s a b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: cannot make both hard and symbolic links\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo --reflink --sparse=never a b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
     ]
   ],
   "cross_mount": [

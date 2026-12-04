@@ -17,7 +17,7 @@ import { byteView } from '../../shell/bytes.ts'
 import { FileType, LINK_TARGET_KEY, type FileStat } from '../../types.ts'
 import { inMtimeWindow, isoTimestamp } from '../../utils/dates.ts'
 import { fnmatch } from '../../utils/fnmatch.ts'
-import { respellOne } from '../../utils/path.ts'
+import { CycleError, respellOne } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { DIR_SIZE, TYPE_CHARS, idNumber, linkCount, posixMode } from '../../utils/stat_view.ts'
 import type {
@@ -160,6 +160,15 @@ function test(node: PredNode, entry: FindEntry): boolean | null {
     }
     case 'empty':
       return entry.isEmpty === true
+    case 'samefile':
+      if (node.real === null) return entry.key === node.path
+      try {
+        return node.real(entry.key).includes(node.path)
+      } catch (err) {
+        if (!(err instanceof CycleError)) throw err
+        console.debug(`find: ${entry.key} leads nowhere: ${String(err)}`)
+        return false
+      }
     default:
       return null
   }
@@ -211,7 +220,7 @@ export function evaluate(node: PredNode, entry: FindEntry, effects: Effects): bo
     case 'true':
       return true
     case 'action':
-      effects.acted = true
+      effects.reached.push(node.index)
       return true
     case 'prune':
       // Only a directory has contents to skip; a file key that is also a
@@ -409,19 +418,22 @@ export function treeHasEmpty(node: PredNode): boolean {
 // strength of a time test it carried no time for (`-mtime 1 -o -prune`),
 // since that time may send it into one: the most a walk without it can say.
 // `acts` is whether the tree holds an action, for a walk that works it out
-// once for every entry.
+// once for every entry; `reached` receives the places of the actions the
+// entry reached, in order.
 export function verdict(
   entry: FindEntry,
   tree: PredNode,
   minDepth: number | null | undefined,
   acts = treeHasAction(tree),
+  reached?: number[],
 ): [boolean, boolean] {
   if (minDepth !== null && minDepth !== undefined && entry.depth < minDepth) return [false, false]
-  const effects: Effects = { acted: false, pruned: false, deferred: [] }
+  const effects: Effects = { reached: [], pruned: false, deferred: [] }
   const matched = evaluate(tree, entry, effects)
+  reached?.push(...effects.reached)
   const pruned =
     effects.pruned || (entry.kind === 'd' && effects.deferred.length > 0 && treeHasPrune(tree))
-  return [acts ? effects.acted : matched, pruned]
+  return [acts ? effects.reached.length > 0 : matched, pruned]
 }
 
 // Whether `find` reports the entry (`verdict`).
@@ -430,8 +442,9 @@ export function keep(
   tree: PredNode,
   minDepth: number | null | undefined,
   acts = treeHasAction(tree),
+  reached?: number[],
 ): boolean {
-  return verdict(entry, tree, minDepth, acts)[0]
+  return verdict(entry, tree, minDepth, acts, reached)[0]
 }
 
 // Basename of a find start path, as GNU prints and matches it. Single source
@@ -456,6 +469,8 @@ interface EmitStartPathOptions {
   mtime?: number | null | undefined
   // The start path's stat, for the tests that read one.
   stat?: FileStat | null | undefined
+  // Receives the places of the actions the start path reached, in order.
+  reached?: number[] | undefined
 }
 
 // Append the search start path to results when it matches. Shared by every
@@ -482,7 +497,8 @@ export function emitStartPath(
     mtime: opts.mtime ?? null,
     stat: opts.stat ?? null,
   }
-  if (!keep(entry, opts.tree, opts.minDepth)) return
+  const found: number[] = []
+  if (!keep(entry, opts.tree, opts.minDepth, undefined, found)) return
   if (
     (opts.minSize !== null && opts.minSize !== undefined) ||
     (opts.maxSize !== null && opts.maxSize !== undefined)
@@ -493,6 +509,7 @@ export function emitStartPath(
     if (opts.maxSize !== null && opts.maxSize !== undefined && effective > opts.maxSize) return
   }
   results.push(startKey)
+  opts.reached?.push(...found)
 }
 
 interface BuildTreeOptions {

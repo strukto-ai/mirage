@@ -218,6 +218,9 @@ export async function planCreate(
     // Opens the archive empty before the walk, as GNU does, so the walk
     // meets it; absent for one that already stands.
     makeArchive?: () => Promise<void>
+    // For each operand, whether its subtree goes in with it; one typed
+    // after --no-recursion goes in alone, one past the end with its subtree.
+    recursion?: readonly boolean[]
   },
 ): Promise<CreateResult> {
   if (paths.length === 0 && deps.allowEmpty !== true) return refusal([EMPTY_ARCHIVE, USAGE_HINT])
@@ -244,7 +247,7 @@ export async function planCreate(
     dropped.push(prefix)
     say(removingLeading(prefix))
   }
-  for (const path of paths) {
+  for (const [index, path] of paths.entries()) {
     if (path.walkError !== null) {
       // The walk refused the operand before tar ran (the empty name, a
       // link loop), so nothing is there to scan; the prefix it would strip
@@ -269,7 +272,7 @@ export async function planCreate(
       links: deps.links ?? null,
       mounts: deps.mounts ?? null,
       dereference: deps.dereference,
-      recurse: true,
+      recurse: deps.recursion?.[index] ?? true,
     })
     // GNU announces the prefix it refuses to store before it reports what
     // it could not read, and keeps both in operand order — a later

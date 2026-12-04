@@ -228,21 +228,36 @@ export interface TrueNode {
 
 /**
  * An action the expression reached (-print, -print0, -ls, -delete,
- * -exec, -printf): true, like GNU's, and it marks the entry as acted on.
- * A tree that holds one keeps the entries an action reached rather than
- * the ones the whole expression held for, which is how `-o`
+ * -exec, -printf): true, like GNU's, and the entry is noted as having
+ * reached it. A tree that holds one keeps the entries an action reached
+ * rather than the ones the whole expression held for, which is how `-o`
  * short-circuits past a `-print` (`-path ./skip -prune -o -type f
- * -print` never reaches the print for `./skip`). The executor still runs
- * the action itself, once per kept row, so the parser admits one
- * distinct action to a tree holding any. GNU's `-exec ... ;` alone is
+ * -print` never reaches the print for `./skip`). The executor runs for
+ * each kept row the actions that row reached, in order: `index` is the
+ * action's place in the expression's list. GNU's `-exec ... ;` alone is
  * false when its command fails, which the executor learns only after the
- * walk, so the parser lets it stand only where nothing follows it;
- * `batch` marks `-exec ... {} +`, true whatever the command exits.
+ * walk, so the parser lets it stand only where a failure ends the entry's
+ * evaluation; `batch` marks `-exec ... {} +`, true whatever the command
+ * exits.
  */
 export interface Action {
   op: 'action'
   kind: ActionKind
   batch?: boolean
+  index: number
+}
+
+/**
+ * `-samefile`: the entry is the file the reference names. No backend
+ * numbers its files, so one file is one path: `path` is where the
+ * reference leads, and `real` answers the paths an entry is, the one with
+ * every link above its name followed and, where the walk follows links, the
+ * one its name leads to. Null compares the entry's own path.
+ */
+export interface SameFile {
+  op: 'samefile'
+  path: string
+  real: ((virtual: string) => readonly string[]) | null
 }
 
 /**
@@ -277,14 +292,16 @@ export type PredNode =
   | Prune
   | Quit
   | Mtime
+  | SameFile
 
-// What evaluating an expression on one entry did besides answer: whether an
-// action was reached, whether a -prune was reached on a directory, whether
-// a -quit ended the evaluation, and the time tests the
-// entry carried no mtime for on the path that decided the answer so far; a
-// branch whose outcome they could not have changed drops them again.
+// What evaluating an expression on one entry did besides answer: the
+// actions it reached, by their place in the expression's list and in the
+// order reached, whether a -prune was reached on a directory, whether a
+// -quit ended the evaluation, and the time tests the entry carried no mtime
+// for on the path that decided the answer so far; a branch whose outcome
+// they could not have changed drops them again.
 export interface Effects {
-  acted: boolean
+  reached: number[]
   pruned: boolean
   quit?: boolean
   deferred: Mtime[]

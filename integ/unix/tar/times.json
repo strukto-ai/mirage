@@ -22,6 +22,21 @@
         "C"
       ],
       "note": "tar -x restores each member's mtime, a directory's included, and -m leaves the extraction time."
+    },
+    {
+      "id": "tar_compares_members_with_files_and_catenates_archives",
+      "seq": 615009,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_td/d; printf 'one\\n' > /data/mo_td/d/a; printf 'two\\n' > /data/mo_td/d/b; touch -d '2001-02-03 04:05:06' /data/mo_td/d/a /data/mo_td/d/b; cd /data/mo_td; tar -cf t.tar d/a d/b; tar -df t.tar; echo rc=$?; printf 'ONE\\n' > d/a; touch -d '2001-02-03 04:05:06' d/a; printf 'longer\\n' > d/b; touch -d '2002-02-03 04:05:06' d/b; tar -df t.tar; echo rc=$?; rm d/b; tar -dvf t.tar; echo rc=$?; tar -cf u.tar d/a; tar -Af t.tar u.tar; tar -tf t.tar; echo rc=$?; tar -Af t.tar missing.tar; echo rc=$?; cd /; rm -r /data/mo_td",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\nd/a: Contents differ\nd/b: Mod time differs\nd/b: Size differs\nrc=1\nd/a\nd/a: Contents differ\nd/b\nrc=1\nd/a\nd/b\nd/a\nrc=0\nrc=2\n",
+        "stderr": "tar: d/b: Warning: Cannot stat: No such file or directory\ntar: missing.tar: Cannot open: No such file or directory\ntar: Exiting with failure status due to previous errors\n"
+      }
     }
   ]
 }

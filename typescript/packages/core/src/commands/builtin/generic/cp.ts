@@ -53,6 +53,7 @@ import {
 import { posixPhrase } from '../../../errors/posix.ts'
 import {
   enoent,
+  fsError,
   fsStrerror,
   isDotWalkError,
   isEacces,
@@ -88,6 +89,10 @@ import { DEFAULT_DIR_MODE, DEFAULT_FILE_MODE } from '../../../utils/mode.ts'
 const ENC = new TextEncoder()
 
 const UPDATE_MODES = ['all', 'none', 'none-fail', 'older'] as const
+// What --sparse and --reflink take, in the order cp lists each.
+const SPARSE_MODES = ['never', 'auto', 'always'] as const
+const REFLINK_MODES = ['auto', 'always', 'never'] as const
+const CONTEXT_IGNORED = 'cp: warning: ignoring --context; it requires an SELinux-enabled kernel'
 // What --preserve and --no-preserve name, in the order cp lists them.
 const PRESERVE_ATTRS = [
   'mode',
@@ -115,8 +120,12 @@ const SPECIAL_FILE_NOUNS: ReadonlyMap<FileType, string> = new Map([
  * source landing under the destination at the name it was typed as; `link`,
  * `hard` for -l and `symbolic` for -s; --remove-destination, a file at the
  * destination removed before the copy, a link standing there replaced rather
- * than written through; --attributes-only, no bytes moving; and -f, which
- * under -s replaces a file at the destination with the link.
+ * than written through; --attributes-only, no bytes moving; -f, which
+ * under -s replaces a file at the destination with the link; --sparse's
+ * word, which only changes what --debug reports, since no mount keeps
+ * holes; --reflink's word, `always` refusing every file it would copy, since
+ * no mount clones one; and what the options earned before any file was
+ * looked at, in the order typed.
  */
 export interface CpFlags {
   recursive: boolean
@@ -139,6 +148,9 @@ export interface CpFlags {
   removeDestination: boolean
   attributesOnly: boolean
   force: boolean
+  sparse: string
+  reflink: string
+  warnings: readonly string[]
 }
 
 /**
@@ -192,6 +204,9 @@ export function cpFlags(init: Partial<CpFlags> = {}): CpFlags {
     removeDestination: init.removeDestination ?? false,
     attributesOnly: init.attributesOnly ?? false,
     force: init.force ?? false,
+    sparse: init.sparse ?? 'auto',
+    reflink: init.reflink ?? 'auto',
+    warnings: init.warnings ?? [],
   }
 }
 
@@ -371,6 +386,70 @@ async function emptyCopy(
 // A primitive write under --attributes-only.
 async function emptyWrite(stat: StatFn, dispatch: DispatchFn, dst: PathSpec): Promise<void> {
   await madeEmpty(stat, dispatch, dst)
+}
+
+/** A copy --reflink=always wants made as a clone, which no mount makes. */
+export interface CloneRefused extends Error {
+  clone: true
+}
+
+// A copy under --reflink=always: a file standing at the destination is left
+// empty, as cp's open leaves it before the clone is tried, and the copy is
+// refused. Mirrors Python's `_refused_clone`.
+async function refusedClone(
+  stat: StatFn,
+  dispatch: DispatchFn | undefined,
+  _src: PathSpec,
+  dst: PathSpec,
+): Promise<void> {
+  if (dispatch !== undefined && (await pathExists(stat, dst))) {
+    await dispatch('write', dst, [new Uint8Array()])
+  }
+  throw Object.assign(fsError(dst, 'ENOTSUP', 'Operation not supported'), { clone: true })
+}
+
+// A primitive write under --reflink=always.
+async function refusedWrite(
+  stat: StatFn,
+  dispatch: DispatchFn | undefined,
+  dst: PathSpec,
+): Promise<void> {
+  await refusedClone(stat, dispatch, dst, dst)
+}
+
+/**
+ * The copy --reflink=always makes: every file is refused, since no mount
+ * clones one, while directories are made as any copy makes them. Mirrors
+ * Python's `clone_only`.
+ */
+export function cloneOnly(
+  strategy: PrimitiveCopy,
+  stat: StatFn,
+  dispatch: DispatchFn | undefined,
+): PrimitiveCopy
+export function cloneOnly(
+  strategy: CopyStrategy,
+  stat: StatFn,
+  dispatch: DispatchFn | undefined,
+): CopyStrategy
+export function cloneOnly(
+  strategy: CopyStrategy,
+  stat: StatFn,
+  dispatch: DispatchFn | undefined,
+): CopyStrategy {
+  if (isPrimitiveCopy(strategy)) {
+    return {
+      read: nothing,
+      write: (dst: PathSpec) => refusedWrite(stat, dispatch, dst),
+      mkdir: strategy.mkdir,
+      readdir: strategy.readdir,
+    }
+  }
+  return {
+    copy: (src: PathSpec, dst: PathSpec) => refusedClone(stat, dispatch, src, dst),
+    find: strategy.find,
+    ...(strategy.mkdir === undefined ? {} : { mkdir: strategy.mkdir }),
+  }
 }
 
 /**
@@ -850,13 +929,94 @@ export function modeDropped(fl: FlagView): boolean {
     )
 }
 
+/**
+ * `--update`, `--sparse` and `--reflink` read in the order typed, with the
+ * warning each `--context=CTX` earns on the way: the update mode, the sparse
+ * and reflink words, and the warnings.
+ *
+ * cp refuses a word as it reads it, so the first one typed is the one
+ * reported, after the warnings typed before it. A bare `--reflink` is
+ * `always`; `-Z` and a bare `--context` ask for the default context, which
+ * changes nothing without SELinux. Mirrors Python's `_typed_modes`.
+ */
+function typedModes(fl: FlagView): [string | null, string, string, string[]] {
+  let update: string | null = null
+  const words = { sparse: 'auto', reflink: 'auto' }
+  const choices = { sparse: SPARSE_MODES, reflink: REFLINK_MODES }
+  const warnings: string[] = []
+  for (const [name, value] of fl.occurrences('update', 'sparse', 'reflink', 'context')) {
+    if (value === false) continue
+    if (name === 'context') {
+      if (typeof value === 'string') warnings.push(CONTEXT_IGNORED)
+    } else if (name === 'update') {
+      if (typeof value !== 'string') {
+        update = 'older'
+        continue
+      }
+      const match = matchWord(value, UPDATE_MODES)
+      if (!match.matched) {
+        throw after(
+          warnings,
+          wordRefusalError('cp', '--update', value, UPDATE_MODES, 1, match.kind),
+        )
+      }
+      update = match.word
+    } else if (name === 'sparse' || name === 'reflink') {
+      if (typeof value !== 'string') {
+        words[name] = 'always'
+        continue
+      }
+      const allowed = choices[name]
+      const match = matchWord(value, allowed)
+      if (!match.matched) {
+        throw after(warnings, wordRefusalError('cp', `--${name}`, value, allowed, 1, match.kind))
+      }
+      words[name] = match.word
+    }
+  }
+  return [update, words.sparse, words.reflink, warnings]
+}
+
+// A refusal with the warnings the options earned ahead of it. Mirrors
+// Python's `_after`.
+function after(warnings: readonly string[], refused: UsageError): UsageError {
+  if (warnings.length === 0) return refused
+  return new UsageError([...warnings, refused.message].join('\n'), refused.exitCode)
+}
+
 export function parseFlags(fl: FlagView): CpFlags {
+  const [update, sparse, reflink, warnings] = typedModes(fl)
+  try {
+    return checkedFlags(fl, update, sparse, reflink, warnings)
+  } catch (refused) {
+    if (!(refused instanceof UsageError)) throw refused
+    throw after(warnings, refused)
+  }
+}
+
+// The flags once every word is read: what cp refuses of the options
+// together, in its order, then the struct. Mirrors Python's `_checked_flags`.
+function checkedFlags(
+  fl: FlagView,
+  update: string | null,
+  sparse: string,
+  reflink: string,
+  warnings: readonly string[],
+): CpFlags {
   if (fl.asBool('link') && fl.asBool('symbolic_link')) {
     throw new UsageError(`cp: cannot make both hard and symbolic links\n${usageHint('cp')}`, 1)
   }
-  const update = updateMode('cp', fl)
   const suffix = suffixFlag(fl)
-  const control = backupControl('cp', backupRaw(fl), suffix)
+  // A backup type cp cannot read is refused after the options that cannot
+  // go together, so its refusal waits for those.
+  let badBackup: UsageError | null = null
+  let control: string | null = null
+  try {
+    control = backupControl('cp', backupRaw(fl), suffix)
+  } catch (refused) {
+    if (!(refused instanceof UsageError)) throw refused
+    badBackup = refused
+  }
   // -i and -n set one answer, so the later of the two wins.
   const asking = fl.typedOrder('interactive', 'no_clobber').at(-1)
   const noClobber = asking === 'no_clobber'
@@ -866,6 +1026,10 @@ export function parseFlags(fl: FlagView): CpFlags {
       1,
     )
   }
+  if (reflink === 'always' && sparse !== 'auto') {
+    throw new UsageError(`cp: --reflink can be used only with --sparse=auto\n${usageHint('cp')}`, 1)
+  }
+  if (badBackup !== null) throw badBackup
   const [targetDir, noTargetDir] = targetFlags('cp', fl)
   const recursive = fl.asBool('recursive') || fl.asBool('archive')
   const last = fl.typedOrder(...Object.keys(DEREF_OPTIONS)).at(-1)
@@ -892,6 +1056,9 @@ export function parseFlags(fl: FlagView): CpFlags {
     removeDestination: fl.asBool('remove_destination'),
     attributesOnly: fl.asBool('attributes_only'),
     force: fl.asBool('force'),
+    sparse,
+    reflink,
+    warnings,
   })
 }
 
@@ -1676,7 +1843,9 @@ export async function makeBackup(
 /** What --debug says of one file it copied, pinned on the reference image's
  * files: nothing for a copy that moved no bytes, `unsupported` for bytes read
  * and written here, as across filesystems, and `yes` or, for an empty file,
- * `unknown` for a copy the backend made. */
+ * `unknown` for a copy the backend made. A --sparse or --reflink word other
+ * than `auto` says how the copy was to be made instead, and --reflink=always
+ * that nothing is known of a clone that was refused. */
 async function debugLine(
   flags: CpFlags,
   copier: CopyStrategy,
@@ -1684,6 +1853,16 @@ async function debugLine(
   src: PathSpec,
 ): Promise<string[]> {
   if (!flags.debug || flags.attributesOnly || flags.link !== null) return []
+  if (flags.reflink === 'always') {
+    return ['copy offload: unknown, reflink: unsupported, sparse detection: unknown']
+  }
+  if (flags.sparse === 'always') {
+    const cloned = flags.reflink === 'never' ? 'no' : 'unsupported'
+    return [`copy offload: avoided, reflink: ${cloned}, sparse detection: zeros`]
+  }
+  if (flags.sparse === 'never' || flags.reflink === 'never') {
+    return ['copy offload: avoided, reflink: no, sparse detection: no']
+  }
   let offload = 'unsupported'
   if (!isPrimitiveCopy(copier)) {
     offload = 'yes'
@@ -2154,12 +2333,19 @@ export async function copyEntries(
   return copiedAll
 }
 
+// cp's line for a file --reflink=always could not clone. Mirrors Python's
+// clone_failed.
+function cloneFailed(src: PathSpec, dst: PathSpec): string {
+  return `cp: failed to clone '${dst.rawPath}' from '${src.rawPath}': Operation not supported`
+}
+
 /**
  * GNU's line for a file copy that failed: the source's open when the error
  * names the source, else the destination's create. Mirrors Python's
  * copy_failed.
  */
 function copyFailed(cmdName: string, src: PathSpec, dst: PathSpec, err: unknown): string {
+  if ((err as Partial<CloneRefused>).clone === true) return cloneFailed(src, dst)
   if ((err as { virtualPath?: unknown }).virtualPath === src.virtual) {
     return `${cmdName}: cannot open '${src.rawPath}' for reading: ${String(fsStrerror(err))}`
   }
@@ -2297,7 +2483,7 @@ async function transferOnce(
       errors.push(
         reading.failed
           ? `${cmdName}: error reading '${src.rawPath}': ${String(fsStrerror(err))}`
-          : `${cmdName}: cannot create regular file '${dst.rawPath}': ${String(fsStrerror(err))}`,
+          : copyFailed(cmdName, src, dst, err),
       )
       return [false, reading.failed ? null : err]
     } finally {
@@ -2356,7 +2542,14 @@ export async function cpGeneric(
   deviceOf?: (path: string) => string,
 ): Promise<[ByteSource | null, IOResult]> {
   const keyOf = backendKey ?? backendKeyDefault
-  const [sources, dst] = splitOperands('cp', paths, flags.targetDir, flags.noTargetDir)
+  let sources: PathSpec[]
+  let dst: PathSpec
+  try {
+    ;[sources, dst] = splitOperands('cp', paths, flags.targetDir, flags.noTargetDir)
+  } catch (refused) {
+    if (!(refused instanceof UsageError)) throw refused
+    throw after(flags.warnings, refused)
+  }
   if (
     isPrimitiveCopy(strategy) &&
     flags.dereference !== 'never' &&
@@ -2381,7 +2574,7 @@ export async function cpGeneric(
   if (flags.targetDir !== null) {
     const err = await targetDirError('cp', toDest, dst)
     if (err !== null) {
-      return [null, new IOResult({ stderr: ENC.encode(`${err}\n`), exitCode: 1 })]
+      return [null, new IOResult({ stderr: stderrOf([...flags.warnings, err]), exitCode: 1 })]
     }
     dstIsDir = true
     dstExists = true
@@ -2398,9 +2591,11 @@ export async function cpGeneric(
     return [
       null,
       new IOResult({
-        stderr: ENC.encode(
-          `cp: with --parents, the destination must be a directory\n${usageHint('cp')}\n`,
-        ),
+        stderr: stderrOf([
+          ...flags.warnings,
+          'cp: with --parents, the destination must be a directory',
+          usageHint('cp'),
+        ]),
         exitCode: 1,
       }),
     ]
@@ -2418,6 +2613,13 @@ export async function cpGeneric(
     dispatch !== undefined
       ? new Keeper(kept, stat, dispatch, umask ?? sessionUmask(), flags.defaultMode)
       : null
+  const cloning = flags.reflink === 'always' && !flags.attributesOnly && flags.link === null
+  if (cloning) {
+    strategy = cloneOnly(strategy, stat, dispatch)
+    if (copies !== undefined) {
+      copies = { ...copies, content: cloneOnly(copies.relay, copies.relayStat, dispatch) }
+    }
+  }
   if (flags.attributesOnly && dispatch !== undefined) {
     strategy = attributesOnly(strategy, stat, dispatch)
     // What the relay copies where a link leads off the copy's mount moves no
@@ -2442,7 +2644,7 @@ export async function cpGeneric(
       : null
   const removeRefused =
     flags.force && dispatch !== undefined ? (path: PathSpec) => unlinked(dispatch, path) : null
-  const errors: string[] = []
+  const errors: string[] = [...flags.warnings]
   const accepted: string[] = []
   const policy: TransferPolicy = {
     cmdName: 'cp',
@@ -2476,7 +2678,7 @@ export async function cpGeneric(
             dst,
           )
       : null
-  let warned = 0
+  let warned = flags.warnings.length
   // Where each source's first copy went, by source and by link name.
   const firstCopy = new Map<string, PathSpec>()
   const firstLink = new Map<string, PathSpec>()
@@ -2963,6 +3165,17 @@ export async function cpGeneric(
       }
     }
     if (refuseLink !== null && (await refuseLink(src, target))) continue
+    if (cloning) {
+      // cp restores a backup it made once the clone fails, so the refusal
+      // comes before one is made and the file stays.
+      if (flags.verbose) lines.push(transferLine(src, target, null))
+      lines.push(...(await debugLine(flags, copier, stat, src)))
+      errors.push(cloneFailed(src, target))
+      if (policy.backup === null && dispatch !== undefined && (await pathExists(stat, target))) {
+        await dispatch('write', target, [new Uint8Array()])
+      }
+      continue
+    }
     const made = await makeBackup(policy, mover, stat, versionReaddir, target, errors, copies, src)
     if (!made.ok) continue
     if (

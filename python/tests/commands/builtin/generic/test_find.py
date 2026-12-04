@@ -1470,6 +1470,681 @@ GNU_FIND = [
         "",
         0,
     ),
+    (
+        "echo x > a; ln -s a l; find . -samefile a | sort; echo rc=$?",
+        "./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; ln -s a l; find -L . -samefile a | sort; echo rc=$?",
+        "./a\n./l\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; ln -s a l; find . -samefile l | sort; echo rc=$?",
+        "./l\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -samefile missing; echo rc=$?",
+        "rc=1\n",
+        "find: 'missing': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > a; find . -samefile; echo rc=$?",
+        "rc=1\n",
+        "find: missing argument to `-samefile'\n",
+        0,
+    ),
+    (
+        "mkdir d; find . -samefile d | sort; echo rc=$?",
+        "./d\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; cp a c; find . -samefile a | sort; echo rc=$?",
+        "./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -fprint out -name a; sort out; echo rc=$?",
+        ".\n./a\n./out\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -name a -fprint out; sort out; echo rc=$?",
+        "./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -print -name a | sort; echo rc=$?",
+        ".\n./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; echo y > b; find . -print -name a -pri"
+        "nt | sort; echo rc=$?",
+        ".\n./a\n./a\n./b\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -fprint out -type f -print | so"
+        "rt; sort out; echo rc=$?",
+        "./a\n./out\n.\n./a\n./out\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -name a -fprint o1 -o -fprint o"
+        "2; sort o1; echo --; sort o2; echo rc=$?",
+        "./a\n--\n.\n./o1\n./o2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -fprint out; sort out; echo rc=$?",
+        ".\n./a\n./out\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -fprint; echo rc=$?",
+        "rc=1\n",
+        "find: missing argument to `-fprint'\n",
+        0,
+    ),
+    (
+        "echo x > a; find . -fprint /nonexistent/out; echo rc=$?",
+        "rc=1\n",
+        "find: '/nonexistent/out': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > a; find . -fprint out -fprint out2; sort "
+        "out; echo --; sort out2; echo rc=$?",
+        ".\n./a\n./out\n./out2\n--\n.\n./a\n./out\n./out2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -print0 -name a | tr '\\0' '\\n' "
+        "| sort; echo rc=$?",
+        ".\n./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -fprint0 out -name a; tr '\\0' '"
+        "\\n' < out | sort; echo rc=$?",
+        ".\n./a\n./out\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -fprintf out '%f\\n' -name a; so"
+        "rt out; echo rc=$?",
+        ".\na\nout\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -fls out -name a; wc -l < out; echo rc=$?",
+        "3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -ls -name a | wc -l; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -exec echo {} \\; -name a | sort; echo rc=$?",
+        ".\n./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; echo y > b; find . -type f -fprint out"
+        " -name a -print | sort; sort out; echo rc=$?",
+        "./a\n./a\n./b\n./out\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -printf '%f\\n' -name a | sort; echo rc=$?",
+        ".\na\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -quit -name a; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -prune -name a; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -name a -print -name b; echo rc=$?",
+        "./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -print -name e -printf 'E:%p\\n'; echo rc=$?",
+        "d\nd/e\nE:d/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -name e -print -o -printf 'O:%p\\n'; echo rc=$?",
+        "O:d\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d ! -print; echo rc=$?",
+        "d\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d ! -name e -print -o -printf '"
+        "X:%p\\n'; echo rc=$?",
+        "d\nX:d/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d \\( -name d -print \\) -printf "
+        "'P:%p\\n'; echo rc=$?",
+        "d\nP:d\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d \\( -name d -o -print \\) -prin"
+        "tf 'P:%p\\n'; echo rc=$?",
+        "P:d\nd/e\nP:d/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -print -quit -print; echo rc=$?",
+        "d\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -name e -print -quit -o -prin"
+        "tf 'O:%p\\n'; echo rc=$?",
+        "O:d\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -print -prune -print; echo rc=$?",
+        "d\nd\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -print -false -print; echo rc=$?",
+        "d\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -false -print -o -print -name"
+        " e -print; echo rc=$?",
+        "d\nd/e\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -exec echo X {} \\; -name e -print; echo rc=$?",
+        "X d\nX d/e\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -exec false \\; -name e -print; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -exec echo B {} + -name e -print; echo rc=$?",
+        "d/e\nB d d/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -print0 -name e -print | tr '"
+        "\\0' '\\n'; echo rc=$?",
+        "d\nd/e\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -fprint out -name e -fprint o"
+        "ut2; cat out; echo --; cat out2; echo rc=$?",
+        "d\nd/e\n--\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -depth -print -name e -print; echo rc=$?",
+        "d/e\nd/e\nd\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -mindepth 1 -print -name e -print; echo rc=$?",
+        "d/e\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -maxdepth 0 -print -name d -print; echo rc=$?",
+        "d\nd\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -name e -print -name e -print"
+        " -name x -print; echo rc=$?",
+        "d/e\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -print -print; echo rc=$?",
+        "d\nd\nd/e\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d \\( -print -name e \\) -print; echo rc=$?",
+        "d\nd/e\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d \\( -print -o -print \\) -name "
+        "e -print; echo rc=$?",
+        "d\nd/e\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -name d -print -o -name e -pr"
+        "int0 | tr '\\0' '\\n'; echo; echo rc=$?",
+        "d\nd/e\n\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -name d -printf 'A:%p\\n' -o -"
+        "name e -printf 'B:%p\\n'; echo rc=$?",
+        "A:d\nB:d/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -name d -fprint o1 -o -fprint"
+        " o2; cat o1; echo --; cat o2; echo rc=$?",
+        "d\n--\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d ! \\( -name e -print \\) -print"
+        "f 'N:%p\\n'; echo rc=$?",
+        "N:d\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -name e -delete -print; ls d; echo rc=$?",
+        "d/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -delete -prune; echo rc=$?",
+        "rc=1\n",
+        "find: The -delete action automatically turns on -d"
+        "epth, but -prune does nothing when -depth is in ef"
+        "fect.  If you want to carry on anyway, just explic"
+        "itly use the -depth option.\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -print -name e -quit; echo rc=$?",
+        "d\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -type d -print -name e -ls | wc -l; echo rc=$?",
+        "3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; find f -print -size +1k; echo rc=$?",
+        "f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; find f -size +1k -print -o -print; echo rc=$?",
+        "f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; find f -size -1k -print -size +1k -print; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; mkdir g; printf abcdef > g/h; find"
+        " f g -type f -print -size +4c -printf 'big %p\\n'; echo rc=$?",
+        "f\ng/h\nbig g/h\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "touch -d '2001-01-01' old; find old -print -newerm"
+        "t '2020-01-01'; echo rc=$?",
+        "old\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "touch -d '2001-01-01' old; find old -newermt '2020"
+        "-01-01' -print; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "touch -d '2001-01-01' old; find old -print -mtime "
+        "-1 -print; echo rc=$?",
+        "old\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "touch -d '2001-01-01' old; touch new; find old new"
+        " -print -newer old -printf 'N:%p\\n'; echo rc=$?",
+        "old\nnew\nN:new\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "touch -d '2001-01-01' old; touch new; find old new"
+        " -print -mtime +1 -printf 'O:%p\\n'; echo rc=$?",
+        "old\nO:old\nnew\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "touch -d '2001-01-01' old; find old -print -newer "
+        "missing; echo rc=$?",
+        "rc=1\n",
+        "find: 'missing': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > a; ln -s a l; find -H . -samefile l | sort; echo rc=$?",
+        "./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; ln -s a l; find -P . -samefile l | sort; echo rc=$?",
+        "./l\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; ln -s a l; find . -follow -samefile a | sort; echo rc=$?",
+        "./a\n./l\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/a; ln -s d dl; find . -samefil"
+        "e dl/a | sort; echo rc=$?",
+        "./d/a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/a; ln -s d dl; find -L . -same"
+        "file d/a | sort; echo rc=$?",
+        "./d/a\n./dl/a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/a; ln -s d dl; find dl/ -samef"
+        "ile d/a | sort; echo rc=$?",
+        "dl/a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; ln -s a l; ln -s l l2; find -L . -same"
+        "file l2 | sort; echo rc=$?",
+        "./a\n./l\n./l2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; ln -s nope dangling; find -L . -samefi"
+        "le dangling | sort; echo rc=$?",
+        "./dangling\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; ln -s nope dangling; find . -samefile "
+        "dangling | sort; echo rc=$?",
+        "./dangling\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -samefile a -samefile a; echo rc=$?",
+        "./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -samefile ./a; echo rc=$?",
+        "./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        'echo x > a; find . -samefile "$PWD/a"; echo rc=$?',
+        "./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; ln -s a l; find . -samefile a -o -same"
+        "file l | sort; echo rc=$?",
+        "./a\n./l\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find -L . -samefile missing; echo rc=$?",
+        "rc=1\n",
+        "find: 'missing': No such file or directory\n",
+        0,
+    ),
+    (
+        "ln -s loop loop; find -L . -samefile loop; echo rc=$?",
+        "rc=1\n",
+        "find: 'loop': Too many levels of symbolic links\n",
+        0,
+    ),
+    (
+        "ln -s loop loop; find . -samefile loop; echo rc=$?",
+        "./loop\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find a -samefile a; echo rc=$?",
+        "a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; find d -maxdepth 0 -samefile d; echo rc=$?",
+        "d\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; find . -samefile . ; echo rc=$?",
+        ".\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -newer missing1 -samefile missing2; echo rc=$?",
+        "rc=1\n",
+        "find: 'missing1': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > a; find . -samefile missing2 -newer missing1; echo rc=$?",
+        "rc=1\n",
+        "find: 'missing2': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > a; find . -samefile a -print -name b; echo rc=$?",
+        "./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -print -samefile a -printf 'S:%"
+        "p\\n' | sort; echo rc=$?",
+        ".\n./a\nS:./a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -samefile ''; echo rc=$?",
+        "rc=1\n",
+        "find: '': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > a; find . -type f ! -samefile a; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; find . -newer ''; echo rc=$?",
+        "rc=1\n",
+        "find: '': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > a; find . -samefile a -newer '' ; echo rc=$?",
+        "rc=1\n",
+        "find: '': No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -name e -o -exec echo last {} \\; ; echo rc=$?",
+        "last d\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -name e -o -exec echo last {}"
+        " \\; -print; echo rc=$?",
+        "last d\nd\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d -name d -print -o -name e -ex"
+        "ec echo two {} \\; ; echo rc=$?",
+        "d\ntwo d/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d \\( -name d -o -name e \\) -exe"
+        "c echo got {} \\; -printf 'P:%p\\n'; echo rc=$?",
+        "got d\nP:d\ngot d/e\nP:d/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/f; find d -type f -dele"
+        "te -print -o -type d -printf 'D:%p\\n'; ls d/e; echo rc=$?",
+        "d/e/f\nD:d/e\nD:d\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; find d d -print -name e -printf 'E:%p\\n'; echo rc=$?",
+        "d\nd/e\nE:d/e\nd\nd/e\nE:d/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > f; find f d -print -name f "
+        "-printf 'F:%p\\n'; echo rc=$?",
+        "f\nF:f\nd\nd/e\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; ln -s nope dangling; find -H . -samefi"
+        "le dangling | sort; echo rc=$?",
+        "./dangling\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > a; ln -s a l; find -H . -samefile a | sort; echo rc=$?",
+        "./a\nrc=0\n",
+        "",
+        0,
+    ),
 ]
 
 

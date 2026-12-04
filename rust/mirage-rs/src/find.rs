@@ -10,7 +10,10 @@
 //! back as its operands (`-mtime +N` as a sign and a count, `-newermt` as
 //! the date text, `-newer` as an index into the reference list) with the
 //! way it folds into the expression's flat window, since only the host has
-//! a clock, a date library and the dispatcher that stats a reference.
+//! a clock, a date library and the dispatcher that stats a reference;
+//! `-samefile` names its reference the same way. An action is a node of the
+//! tree where it was typed and the index of what it does, so a host that
+//! evaluates the tree for an entry learns which actions that entry reaches.
 //!
 //! `layout` answers the same words without parsing the expression: where it
 //! begins and which words an `-exec` owns, for a host classifying a line
@@ -66,6 +69,7 @@ const VALUE_PREDICATES: &[&[u8]] = &[
     b"-fstype",
     b"-fls",
     b"-files0-from",
+    b"-samefile",
 ];
 const BARE_PREDICATES: &[&[u8]] = &[
     b"-empty",
@@ -93,52 +97,6 @@ const BARE_PREDICATES: &[&[u8]] = &[
     b"-ignore_readdir_race",
     b"-noignore_readdir_race",
 ];
-/// The words that test an entry, which a top-level `-a` chain may not
-/// hold after an action: the host applies every action to the rows the
-/// tests kept, so a later test could not undo one.
-const TESTS: &[&[u8]] = &[
-    b"-anewer",
-    b"-cnewer",
-    b"-inum",
-    b"-used",
-    b"-fstype",
-    b"-name",
-    b"-iname",
-    b"-path",
-    b"-ipath",
-    b"-wholename",
-    b"-iwholename",
-    b"-regex",
-    b"-iregex",
-    b"-lname",
-    b"-ilname",
-    b"-type",
-    b"-xtype",
-    b"-size",
-    b"-perm",
-    b"-links",
-    b"-mtime",
-    b"-atime",
-    b"-ctime",
-    b"-mmin",
-    b"-amin",
-    b"-cmin",
-    b"-user",
-    b"-group",
-    b"-uid",
-    b"-gid",
-    b"-newer",
-    b"-newermt",
-    b"-empty",
-    b"-prune",
-    b"-true",
-    b"-false",
-    b"-readable",
-    b"-writable",
-    b"-executable",
-    b"-nouser",
-    b"-nogroup",
-];
 const OPERATORS: &[&[u8]] = &[b"-not", b"!", b"-o", b"-or", b"-a", b"-and", b"(", b")"];
 const EXEC: &[u8] = b"-exec";
 const EXECDIR: &[u8] = b"-execdir";
@@ -162,6 +120,11 @@ const DIRECTIVES: &[u8] = b"pPfhdsyYuUgGmMnbk";
 const PLACEHOLDER: &[u8] = b"{}";
 const MAX_NESTING: usize = 100;
 const POSITIONAL: &str = "under -o, ! or parentheses";
+/// The exit status of a command run once per entry decides what follows it,
+/// and the host learns it only after the walk, so it may sit only where a
+/// failure ends the entry's evaluation.
+const EXEC_UNDER_NOT: &str = "find: -exec is not supported under !";
+const EXEC_BEFORE_PRUNE: &str = "find: -prune is not supported after an -exec that runs per entry";
 const DELETE_PRUNE: &str = "find: The -delete action automatically turns on -depth, but -prune \
      does nothing when -depth is in effect.  If you want to carry on anyway, just explicitly \
      use the -depth option.";
@@ -285,14 +248,12 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     Ok(values)
 }
 
-#[derive(PartialEq)]
 enum Part {
     Lit(Vec<u8>),
     Dir(u8),
     Time(u8),
 }
 
-#[derive(PartialEq)]
 enum Action {
     Exec {
         argv: Vec<Vec<u8>>,
@@ -312,38 +273,6 @@ enum Action {
 }
 
 impl Action {
-    fn word(&self) -> String {
-        match self {
-            Action::Exec {
-                dir: false,
-                ask: false,
-                ..
-            } => "-exec".to_owned(),
-            Action::Exec {
-                dir: true,
-                ask: false,
-                ..
-            } => "-execdir".to_owned(),
-            Action::Exec {
-                dir: false,
-                ask: true,
-                ..
-            } => "-ok".to_owned(),
-            Action::Exec {
-                dir: true,
-                ask: true,
-                ..
-            } => "-okdir".to_owned(),
-            Action::Printf { file: None, .. } => "-printf".to_owned(),
-            Action::Printf { file: Some(_), .. } => "-fprintf".to_owned(),
-            Action::Row { kind, file: None } => format!("-{kind}"),
-            Action::Row {
-                kind,
-                file: Some(_),
-            } => format!("-f{kind}"),
-        }
-    }
-
     fn json(&self) -> Json {
         let file = |file: &Option<Vec<u8>>| file.as_deref().map(byte_text);
         match self {
@@ -481,12 +410,16 @@ enum Node {
     Not(Box<Node>),
     And(Vec<Node>),
     Or(Vec<Node>),
+    /// An action where it was typed: what it does is `actions[index]`.
     Act {
         kind: &'static str,
         batch: bool,
+        index: usize,
     },
     Time(Time, Fold),
     FsType(Vec<u8>),
+    /// `-samefile`: the reference's place in the list the host resolves.
+    SameFile(usize),
 }
 
 fn is_quit(node: &Node) -> bool {
@@ -522,21 +455,18 @@ impl Node {
         }
     }
 
-    fn first_action(&self) -> String {
+    fn actions(&self) -> usize {
         match self {
-            Node::Act { kind, .. } => format!("-{kind}"),
-            Node::Not(kid) => kid.first_action(),
-            Node::And(kids) | Node::Or(kids) => kids
-                .iter()
-                .find(|kid| kid.has_action())
-                .map_or_else(String::new, Node::first_action),
-            _ => String::new(),
+            Node::Act { .. } => 1,
+            Node::Not(kid) => kid.actions(),
+            Node::And(kids) | Node::Or(kids) => kids.iter().map(Node::actions).sum(),
+            _ => 0,
         }
     }
 
     fn holds_exec_result(&self) -> bool {
         match self {
-            Node::Act { kind, batch } => *kind == "exec" && !batch,
+            Node::Act { kind, batch, .. } => *kind == "exec" && !batch,
             Node::Not(kid) => kid.holds_exec_result(),
             Node::And(kids) | Node::Or(kids) => kids.iter().any(Node::holds_exec_result),
             _ => false,
@@ -605,7 +535,10 @@ impl Node {
             Node::Or(kids) => {
                 json!({"op": "or", "kids": kids.iter().map(Node::json).collect::<Vec<_>>()})
             }
-            Node::Act { kind, batch } => json!({"op": "action", "kind": kind, "batch": batch}),
+            Node::Act { kind, batch, index } => {
+                json!({"op": "action", "kind": kind, "batch": batch, "index": index})
+            }
+            Node::SameFile(index) => json!({"op": "samefile", "index": index}),
             Node::Time(test, fold) => {
                 let fold = match fold {
                     Fold::All => "all",
@@ -653,6 +586,7 @@ struct Parsed {
     uses_empty: bool,
     actions: Vec<Action>,
     newer: Vec<Vec<u8>>,
+    same: Vec<(Vec<u8>, usize)>,
     dates: Vec<(Vec<u8>, usize)>,
     depth_first: bool,
     follow: bool,
@@ -689,6 +623,15 @@ impl Parsed {
         values.insert(
             "newer".to_owned(),
             Json::Array(self.newer.iter().map(|w| json!(byte_text(w))).collect()),
+        );
+        values.insert(
+            "samefile".to_owned(),
+            Json::Array(
+                self.same
+                    .iter()
+                    .map(|(name, after)| json!([byte_text(name), after]))
+                    .collect(),
+            ),
         );
         values.insert(
             "dates".to_owned(),
@@ -730,9 +673,7 @@ struct Parser<'a> {
     pos: usize,
     depth: usize,
     nested: usize,
-    chain_action: bool,
     in_or: bool,
-    positional: bool,
     depth_option: bool,
     newer_token: Option<&'a [u8]>,
     regex_type: (Dialect, bool),
@@ -742,6 +683,7 @@ struct Parser<'a> {
     uses_empty: bool,
     actions: Vec<Action>,
     newer: Vec<Vec<u8>>,
+    same: Vec<(Vec<u8>, usize)>,
     dates: Vec<(Vec<u8>, usize)>,
     depth_first: bool,
     follow: bool,
@@ -759,9 +701,7 @@ impl<'a> Parser<'a> {
             pos: 0,
             depth: 0,
             nested: 0,
-            chain_action: false,
             in_or: false,
-            positional: false,
             depth_option: false,
             newer_token: None,
             regex_type: (Dialect::Emacs, false),
@@ -771,6 +711,7 @@ impl<'a> Parser<'a> {
             uses_empty: false,
             actions: Vec::new(),
             newer: Vec::new(),
+            same: Vec::new(),
             dates: Vec::new(),
             depth_first: false,
             follow: false,
@@ -784,11 +725,7 @@ impl<'a> Parser<'a> {
     fn run(mut self) -> Result<Parsed, StreamError> {
         match self.parse() {
             Ok(tree) => Ok(Parsed {
-                reached: if self.positional {
-                    self.actions.len()
-                } else {
-                    reached(&tree, self.actions.len())
-                },
+                reached: reached(&tree, self.actions.len()),
                 size: size_window(&tree),
                 tree,
                 maxdepth: self.maxdepth,
@@ -796,6 +733,7 @@ impl<'a> Parser<'a> {
                 uses_empty: self.uses_empty,
                 actions: self.actions,
                 newer: self.newer,
+                same: self.same,
                 dates: self.dates,
                 depth_first: self.depth_first,
                 follow: self.follow,
@@ -824,9 +762,7 @@ impl<'a> Parser<'a> {
         if self.peek().is_some() {
             return Err(text("find: you have too many ')'"));
         }
-        if self.positional {
-            self.settle_actions(&tree)?;
-        }
+        check_exec_result(&tree)?;
         if tree.has_prune() && self.depth_first {
             if !self.depth_option {
                 return Err(text(DELETE_PRUNE));
@@ -860,13 +796,13 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn action_node(&mut self, kind: &'static str, batch: bool) -> Node {
-        if self.nested > 0 {
-            self.positional = true;
-        } else {
-            self.chain_action = true;
+    /// The node of the action just read, the last of `actions`.
+    fn action_node(&self, kind: &'static str, batch: bool) -> Node {
+        Node::Act {
+            kind,
+            batch,
+            index: self.actions.len() - 1,
         }
-        Node::Act { kind, batch }
     }
 
     fn fold(&self) -> Fold {
@@ -904,11 +840,7 @@ impl<'a> Parser<'a> {
         if terms.len() == 1 {
             return Ok(terms.remove(0));
         }
-        let node = Node::Or(terms);
-        if node.has_action() {
-            self.positional = true;
-        }
-        Ok(node)
+        Ok(Node::Or(terms))
     }
 
     fn and_expr(&mut self) -> Result<Node, Fail> {
@@ -984,25 +916,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn is_test_after_action(&self, tok: &[u8]) -> bool {
-        TESTS.contains(&tok)
-    }
-
     fn primary(&mut self) -> Result<Node, Fail> {
         let Some(tok) = self.advance() else {
             return Err(text("find: invalid expression"));
         };
-        if !self.actions.is_empty()
-            && (self.nested == 0 || self.chain_action)
-            && !self.in_or
-            && self.is_test_after_action(tok)
-        {
-            return Err(say(&[
-                b"find: ",
-                tok,
-                b": tests after actions are not supported",
-            ]));
-        }
         if VALUE_PREDICATES.contains(&tok) {
             self.predicates.push(tok.to_vec());
             let Some(value) = self.advance() else {
@@ -1135,6 +1052,10 @@ impl<'a> Parser<'a> {
                 })
             }
             b"-fstype" => Ok(Node::FsType(value.to_vec())),
+            b"-samefile" => {
+                self.same.push((value.to_vec(), self.newer.len()));
+                Ok(Node::SameFile(self.same.len() - 1))
+            }
             b"-links" | b"-uid" | b"-gid" | b"-inum" => {
                 let (cmp, count) = count(tok, value, self.utf8)?;
                 Ok(Node::Count {
@@ -1327,46 +1248,19 @@ impl<'a> Parser<'a> {
             ask,
         })
     }
-
-    fn settle_actions(&mut self, tree: &Node) -> Result<(), Fail> {
-        check_positional(tree)?;
-        let mut distinct: Vec<Action> = Vec::new();
-        for action in self.actions.drain(..) {
-            if !distinct.contains(&action) {
-                distinct.push(action);
-            }
-        }
-        if let [first, second, ..] = distinct.as_slice() {
-            let message = match (first, second) {
-                (Action::Exec { .. }, Action::Exec { .. }) => {
-                    format!("find: -exec may run only one command {POSITIONAL}")
-                }
-                (Action::Printf { .. }, Action::Printf { .. }) => {
-                    format!("find: -printf may print only one format {POSITIONAL}")
-                }
-                _ => format!(
-                    "find: {} and {} cannot be combined {POSITIONAL}",
-                    first.word(),
-                    second.word()
-                ),
-            };
-            return Err(text(&message));
-        }
-        check_exec_result(tree)?;
-        self.actions = distinct;
-        Ok(())
-    }
 }
 
 /// The bounds every row must meet: those of each `-size` the top-level
-/// `-a` chain holds, which a host can narrow a listing by. A `-size`
-/// under `-o`, `!` or parentheses only the tree decides.
+/// `-a` chain holds before its first action, which a host can narrow a
+/// listing by. A `-size` under `-o`, `!` or parentheses, or one an action
+/// comes before, only the tree decides.
 fn size_window(tree: &Node) -> (Option<i128>, Option<i128>) {
     let kids = match tree {
         Node::And(kids) => kids.as_slice(),
         other => std::slice::from_ref(other),
     };
     kids.iter()
+        .take_while(|kid| !kid.has_action())
         .fold((None, None), |(low, high), kid| match kid {
             Node::Size { min, max } => (
                 low.max(*min),
@@ -1387,42 +1281,14 @@ fn reached(tree: &Node, actions: usize) -> usize {
         return actions;
     };
     match kids.iter().position(is_quit) {
-        Some(quit) => kids[..quit]
-            .iter()
-            .filter(|kid| matches!(kid, Node::Act { .. }))
-            .count(),
+        Some(quit) => kids[..quit].iter().map(Node::actions).sum(),
         None => actions,
     }
 }
 
-fn check_positional(node: &Node) -> Result<(), Fail> {
-    match node {
-        Node::Not(kid) => {
-            if kid.has_action() {
-                return Err(text(&format!(
-                    "find: {} is not supported under !",
-                    kid.first_action()
-                )));
-            }
-            check_positional(kid)
-        }
-        Node::And(kids) => {
-            // An action may end its chain, or be followed by -quit alone.
-            for (at, kid) in kids.iter().enumerate() {
-                if kid.has_action() && !kids[at + 1..].iter().all(is_quit) {
-                    return Err(text(&format!(
-                        "find: {} must end its -a chain {POSITIONAL}",
-                        kid.first_action()
-                    )));
-                }
-            }
-            kids.iter().try_for_each(check_positional)
-        }
-        Node::Or(kids) => kids.iter().try_for_each(check_positional),
-        _ => Ok(()),
-    }
-}
-
+/// Refuse a per-entry `-exec` where its exit status would decide more than
+/// whether the entry's evaluation goes on: under `!`, in an `-o` term that
+/// is not the last, or before a `-prune` of its own chain.
 fn check_exec_result(node: &Node) -> Result<(), Fail> {
     match node {
         Node::Or(kids) => {
@@ -1435,8 +1301,20 @@ fn check_exec_result(node: &Node) -> Result<(), Fail> {
             }
             kids.iter().try_for_each(check_exec_result)
         }
-        Node::Not(kid) => check_exec_result(kid),
-        Node::And(kids) => kids.iter().try_for_each(check_exec_result),
+        Node::Not(kid) => {
+            if kid.holds_exec_result() {
+                return Err(text(EXEC_UNDER_NOT));
+            }
+            check_exec_result(kid)
+        }
+        Node::And(kids) => {
+            for (at, kid) in kids.iter().enumerate() {
+                if kid.holds_exec_result() && kids[at + 1..].iter().any(Node::has_prune) {
+                    return Err(text(EXEC_BEFORE_PRUNE));
+                }
+            }
+            kids.iter().try_for_each(check_exec_result)
+        }
         _ => Ok(()),
     }
 }
@@ -2213,7 +2091,7 @@ mod tests {
         );
         assert_eq!(
             read["tree"],
-            json!({"op": "and", "kids": [name("*.txt"), {"op": "action", "kind": "exec", "batch": false}]})
+            json!({"op": "and", "kids": [name("*.txt"), {"op": "action", "kind": "exec", "batch": false, "index": 0}]})
         );
         assert_eq!(
             parse(&["-exec", "echo", "{}", "+"])["actions"][0]["batch"],
@@ -2274,10 +2152,7 @@ mod tests {
     #[test]
     fn a_prune_beside_delete_needs_depth_spelled_out() {
         let shown = "find: The -delete action automatically turns on -depth, but -prune does nothing when -depth is in effect.  If you want to carry on anyway, just explicitly use the -depth option.";
-        assert_eq!(
-            refuse(&["-delete", "-prune"]),
-            "find: -prune: tests after actions are not supported"
-        );
+        assert_eq!(refuse(&["-delete", "-prune"]), shown);
         assert_eq!(refuse(&["-prune", "-delete"]), shown);
         assert_eq!(
             parse(&["-depth", "-prune", "-delete"])["tree"]["kids"][1],
@@ -2286,50 +2161,159 @@ mod tests {
     }
 
     #[test]
-    fn a_test_after_an_action_is_refused() {
+    fn an_action_is_a_node_where_it_was_typed() {
+        let action = |kind: &str, index: usize| json!({"op": "action", "kind": kind, "batch": false, "index": index});
+        let name = |pattern: &str| json!({"op": "name", "pattern": pattern, "icase": false});
+        let after = parse(&["-print", "-name", "a"]);
         assert_eq!(
-            refuse(&["-print", "-name", "a"]),
-            "find: -name: tests after actions are not supported"
+            after["tree"],
+            json!({"op": "and", "kids": [action("print", 0), name("a")]})
         );
-        assert!(run("find", &["-print", "-maxdepth", "1"]).is_ok());
+        let between = parse(&["-type", "f", "-fprint", "out", "-name", "a", "-print"]);
+        assert_eq!(between["tree"]["kids"][1], action("print", 0));
+        assert_eq!(between["tree"]["kids"][3], action("print", 1));
+        assert_eq!(
+            between["actions"],
+            json!([{"kind": "print", "file": "out"}, {"kind": "print", "file": null}])
+        );
+        let either = parse(&["-name", "a", "-fprint", "o1", "-o", "-fprint", "o2"]);
+        assert_eq!(
+            either["tree"],
+            json!({"op": "or", "kids": [
+                {"op": "and", "kids": [name("a"), action("print", 0)]},
+                action("print", 1),
+            ]})
+        );
+        let twice = parse(&["-name", "a", "-print", "-o", "-name", "b", "-print"]);
+        assert_eq!(twice["actions"].as_array().map(Vec::len), Some(2));
+        assert_eq!(
+            parse(&["!", "-print"])["tree"],
+            json!({"op": "not", "kid": action("print", 0)})
+        );
+        let nested = parse(&["(", "-name", "a", "-print", ")", "-printf", "x"]);
+        assert_eq!(nested["tree"]["kids"][1], action("printf", 1));
+        for tokens in [
+            vec!["-print", "-regex", "x"],
+            vec!["-print", "-perm", "644"],
+            vec!["-print", "-true"],
+            vec!["-print", "-readable"],
+            vec!["-print", "-quit"],
+            vec!["-print", "-maxdepth", "1"],
+            vec!["-print", "-regextype", "sed"],
+            vec![
+                "-name", "a", "-printf", "A", "-o", "-name", "b", "-printf", "B",
+            ],
+            vec!["-name", "a", "-print", "-o", "-name", "b", "-print0"],
+            vec!["-exec", "true", "{}", ";", "-name", "a", "-print"],
+            vec!["-name", "a", "-o", "-exec", "true", ";", "-print"],
+        ] {
+            assert!(run("find", &tokens).is_ok(), "{tokens:?}");
+        }
     }
 
     #[test]
-    fn an_action_under_a_connective_must_be_the_one_the_tree_reaches() {
-        let one = parse(&["-name", "a", "-print", "-o", "-name", "b", "-print"]);
-        assert_eq!(one["actions"], json!([{"kind": "print", "file": null}]));
+    fn a_per_entry_exec_may_sit_only_where_a_failure_ends_the_entry() {
         for (tokens, shown) in [
             (
-                vec!["-name", "a", "-print", "-o", "-name", "b", "-print0"],
-                "find: -print and -print0 cannot be combined under -o, ! or parentheses",
-            ),
-            (
-                vec!["(", "-name", "a", "-print", ")", "-print"],
-                "find: -print must end its -a chain under -o, ! or parentheses",
-            ),
-            (vec!["!", "-print"], "find: -print is not supported under !"),
-            (
-                vec![
-                    "-name", "a", "-printf", "A", "-o", "-name", "b", "-printf", "B",
-                ],
-                "find: -printf may print only one format under -o, ! or parentheses",
+                vec!["-type", "d", "-exec", "false", "{}", ";", "-o", "-prune"],
+                "find: -exec must end the expression under -o, ! or parentheses",
             ),
             (
                 vec![
                     "-name", "a", "-exec", "true", ";", "-o", "-exec", "false", ";",
                 ],
-                "find: -exec may run only one command under -o, ! or parentheses",
+                "find: -exec must end the expression under -o, ! or parentheses",
             ),
             (
-                vec!["-type", "d", "-exec", "false", "{}", ";", "-o", "-prune"],
+                vec!["(", "-exec", "true", ";", "-print", ")", "-o", "-ls"],
                 "find: -exec must end the expression under -o, ! or parentheses",
+            ),
+            (
+                vec!["!", "-exec", "true", ";"],
+                "find: -exec is not supported under !",
+            ),
+            (
+                vec!["!", "(", "-name", "a", "-exec", "true", ";", ")"],
+                "find: -exec is not supported under !",
+            ),
+            (
+                vec!["-exec", "true", ";", "-prune"],
+                "find: -prune is not supported after an -exec that runs per entry",
+            ),
+            (
+                vec!["-exec", "true", ";", "(", "-name", "a", "-o", "-prune", ")"],
+                "find: -prune is not supported after an -exec that runs per entry",
             ),
         ] {
             assert_eq!(refuse(&tokens), shown, "{tokens:?}");
         }
+        for tokens in [
+            vec!["-type", "d", "-exec", "echo", "{}", "+", "-o", "-prune"],
+            vec!["!", "-exec", "echo", "{}", "+"],
+            vec!["-exec", "echo", "{}", "+", "-prune"],
+            vec!["-prune", "-exec", "true", ";"],
+            vec!["-name", "a", "-o", "-exec", "true", ";"],
+        ] {
+            assert!(run("find", &tokens).is_ok(), "{tokens:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_tests_before_the_first_action_bound_every_row() {
+        let bounds = |tokens: &[&str]| {
+            let read = parse(tokens);
+            (read["min_size"].clone(), read["max_size"].clone())
+        };
         assert_eq!(
-            parse(&["-type", "d", "-exec", "echo", "{}", "+", "-o", "-prune"])["tree"]["kind"],
-            Json::Null
+            bounds(&["-size", "+1c", "-size", "-9c", "-print"]),
+            (json!("2"), json!("8"))
+        );
+        assert_eq!(
+            bounds(&["-size", "+1c", "-print", "-size", "-9c"]),
+            (json!("2"), Json::Null)
+        );
+        assert_eq!(
+            bounds(&["-print", "-size", "+1c"]),
+            (Json::Null, Json::Null)
+        );
+        assert_eq!(
+            bounds(&["(", "-name", "a", "-print", ")", "-size", "+1c"]),
+            (Json::Null, Json::Null)
+        );
+    }
+
+    #[test]
+    fn a_top_level_quit_ends_the_actions_a_row_can_reach() {
+        for (tokens, reached) in [
+            (vec!["-print", "-quit", "-print"], 1),
+            (
+                vec!["-print", "(", "-name", "a", "-print", ")", "-quit", "-ls"],
+                2,
+            ),
+            (vec!["-print", "-print"], 2),
+            (vec!["-name", "a", "-quit", "-o", "-print"], 1),
+            (vec!["-quit", "-print"], 0),
+        ] {
+            assert_eq!(parse(&tokens)["reached"], json!(reached), "{tokens:?}");
+        }
+    }
+
+    #[test]
+    fn samefile_names_a_reference_the_host_resolves() {
+        let read = parse(&["-samefile", "a", "-newer", "n", "-samefile", "d/b"]);
+        assert_eq!(read["samefile"], json!([["a", 0], ["d/b", 1]]));
+        assert_eq!(
+            read["tree"]["kids"][0],
+            json!({"op": "samefile", "index": 0})
+        );
+        assert_eq!(
+            read["tree"]["kids"][2],
+            json!({"op": "samefile", "index": 1})
+        );
+        assert_eq!(parse(&["-print"])["samefile"], json!([]));
+        assert_eq!(
+            refuse(&["-samefile"]),
+            "find: missing argument to `-samefile'"
         );
     }
 
@@ -2682,112 +2666,6 @@ mod tests {
     }
 
     #[test]
-    fn the_new_tests_are_refused_after_an_action() {
-        for tokens in [
-            vec!["-print", "-regex", "x"],
-            vec!["-print", "-perm", "644"],
-            vec!["-print", "-true"],
-            vec!["-print", "-readable"],
-        ] {
-            assert_eq!(
-                refuse(&tokens),
-                format!("find: {}: tests after actions are not supported", tokens[1])
-            );
-        }
-        assert!(run("find", &["-print", "-quit"]).is_ok());
-        assert!(run("find", &["-print", "-regextype", "sed"]).is_ok());
-    }
-
-    #[test]
-    fn quit_is_a_node_and_may_follow_an_action_under_a_connective() {
-        assert_eq!(
-            parse(&["-print", "-quit"])["tree"],
-            json!({"op": "and", "kids": [{"op": "action", "kind": "print", "batch": false}, {"op": "quit"}]})
-        );
-        assert_eq!(parse(&["-quit"])["actions"], json!([]));
-        assert!(run("find", &["-name", "a", "-print", "-quit", "-o", "-print"]).is_ok());
-        assert_eq!(
-            refuse(&["(", "-print", "-name", "a", ")", "-o", "-print"]),
-            "find: -print must end its -a chain under -o, ! or parentheses"
-        );
-        let access = parse(&["-readable", "-writable", "-executable"]);
-        assert_eq!(
-            access["tree"]["kids"],
-            json!([
-                {"op": "access", "mode": "r"},
-                {"op": "access", "mode": "w"},
-                {"op": "access", "mode": "x"},
-            ])
-        );
-    }
-
-    #[test]
-    fn execdir_runs_like_exec_and_words_its_refusals_as_its_own() {
-        let read = parse(&["-execdir", "echo", "{}", "+"]);
-        assert_eq!(
-            read["actions"],
-            json!([{"kind": "exec", "argv": ["echo", "{}"], "batch": true, "dir": true, "ask": false}])
-        );
-        for (tokens, shown) in [
-            (vec!["-execdir"], "find: missing argument to `-execdir'"),
-            (
-                vec!["-execdir", ";"],
-                "find: invalid argument `;' to `-execdir'",
-            ),
-            (
-                vec!["-execdir", "echo", "{}", "{}", "+"],
-                "find: Only one instance of {} is supported with -execdir ... +",
-            ),
-            (
-                vec!["-execdir", "echo", "x{}", "+"],
-                "find: In '-execdir ... {} +' the '{}' must appear by itself, but you specified 'x{}'",
-            ),
-        ] {
-            assert_eq!(refuse(&tokens), shown, "{tokens:?}");
-        }
-        let laid = run(
-            "find_layout",
-            &["d", "-execdir", "echo", "{}", ";", "-print"],
-        )
-        .expect("laid");
-        assert_eq!(laid["spans"], json!([[1, 4]]));
-    }
-
-    #[test]
-    fn ok_asks_before_each_run_and_takes_no_batch() {
-        let read = parse(&["-ok", "echo", "{}", ";", "-okdir", "pwd", ";"]);
-        assert_eq!(
-            read["actions"],
-            json!([
-                {"kind": "exec", "argv": ["echo", "{}"], "batch": false, "dir": false, "ask": true},
-                {"kind": "exec", "argv": ["pwd"], "batch": false, "dir": true, "ask": true},
-            ])
-        );
-        for (tokens, shown) in [
-            (vec!["-ok"], "find: missing argument to `-ok'"),
-            (vec!["-okdir"], "find: missing argument to `-okdir'"),
-            (vec!["-ok", ";"], "find: invalid argument `;' to `-ok'"),
-            (vec!["-ok", "echo"], "find: missing argument to `-ok'"),
-            (
-                vec!["-ok", "echo", "{}", "+"],
-                "find: missing argument to `-ok'",
-            ),
-            (
-                vec!["-okdir", "echo", "{}", "+"],
-                "find: missing argument to `-okdir'",
-            ),
-        ] {
-            assert_eq!(refuse(&tokens), shown, "{tokens:?}");
-        }
-        let laid = run(
-            "find_layout",
-            &["d", "-ok", "echo", "{}", "+", "x", ";", "-print"],
-        )
-        .expect("laid");
-        assert_eq!(laid["spans"], json!([[1, 6]]));
-    }
-
-    #[test]
     fn an_fprint_writes_its_rows_to_a_file() {
         let read = parse(&[
             "-fprint", "out", "-fprint0", "zero", "-fprintf", "f", "%p\\n",
@@ -2807,9 +2685,10 @@ mod tests {
             refuse(&["-fprintf", "x"]),
             "find: invalid argument `x' to `-fprintf'"
         );
+        let either = parse(&["-name", "a", "-fprint", "x", "-o", "-print"]);
         assert_eq!(
-            refuse(&["-name", "a", "-fprint", "x", "-o", "-print"]),
-            "find: -fprint and -print cannot be combined under -o, ! or parentheses"
+            either["actions"],
+            json!([{"kind": "print", "file": "x"}, {"kind": "print", "file": null}])
         );
     }
 
@@ -2852,7 +2731,7 @@ mod tests {
         assert_eq!(parse(&["-print", "-fprint", "out"])["reached"], json!(2));
         assert_eq!(
             parse(&["-name", "a", "-print", "-quit", "-o", "-print"])["reached"],
-            json!(1)
+            json!(2)
         );
         assert_eq!(
             parse(&["(", "-name", "a", "-print", ")", "-quit"])["reached"],

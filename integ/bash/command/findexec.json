@@ -527,7 +527,7 @@
       "expect": {
         "exit": 0,
         "stdout": "rc=1\n",
-        "stderr": "find: -exec and -print cannot be combined under -o, ! or parentheses\n"
+        "stderr": "find: -exec must end the expression under -o, ! or parentheses\n"
       }
     },
     {
@@ -567,7 +567,7 @@
       "note": "The mutating program is an `sh -c` line: GNU's -exec sees no shell function."
     },
     {
-      "id": "find_test_after_exec_refused",
+      "id": "find_test_after_exec_runs",
       "seq": 980101,
       "targets": [
         "ram",
@@ -594,11 +594,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "find /data -exec echo seen {} \\; -name \"*.txt\" -print; echo rc=$?",
+      "command": "mkdir -p /data/mo_find_exec/d; echo x > /data/mo_find_exec/d/a.txt; find /data/mo_find_exec -exec echo seen {} \\; -name \"*.txt\" -print; echo rc=$?; rm -r /data/mo_find_exec",
       "expect": {
         "exit": 0,
-        "stdout": "rc=1\n",
-        "stderr": "find: -name: tests after actions are not supported\n"
+        "stdout": "seen /data/mo_find_exec\nseen /data/mo_find_exec/d\nseen /data/mo_find_exec/d/a.txt\n/data/mo_find_exec/d/a.txt\nrc=0\n",
+        "stderr": ""
       }
     },
     {

@@ -12,9 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import pytest
+
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.compile import compile_spec
-from mirage.commands.spec.oldstyle import expand_old_style
+from mirage.commands.spec.oldstyle import (
+    expand_obsolete_count,
+    expand_old_style,
+)
 
 TAR = compile_spec(SPECS["tar"])
 
@@ -96,3 +101,139 @@ def test_empty_first_word_is_an_empty_cluster():
     old = expand_old_style(TAR, ["", "one.txt"])
     assert old.argv == ["one.txt"]
     assert old.origins == [1]
+
+
+@pytest.mark.parametrize(
+    ("argv", "words"),
+    [
+        (["+2"], ["-n", "+2"]),
+        (["+2", "f"], ["-n", "+2", "f"]),
+        (["-2", "f"], ["-n", "2", "f"]),
+        (["-2", "-"], ["-n", "2", "-"]),
+        (["+2", "--", "f"], ["-n", "+2", "--", "f"]),
+        (["-2", "--"], ["-n", "2", "--"]),
+        (["+3c", "f"], ["-c", "+3", "f"]),
+        (["-2l", "f"], ["-n", "2", "f"]),
+        (["+2b"], ["-c", "+1024"]),
+        (["-2f", "f"], ["-n", "2", "-f", "f"]),
+        (["+2lf", "f"], ["-n", "+2", "-f", "f"]),
+        (["+", "f"], ["-n", "+10", "f"]),
+        (["-b"], ["-c", "5120"]),
+        (["-cf", "f"], ["-c", "10", "-f", "f"]),
+        (["-02", "f"], ["-n", "2", "f"]),
+        (["-18446744073709551615"], ["-n", "18446744073709551615"]),
+    ],
+)
+def test_tail_reads_an_obsolete_count_in_its_first_word(argv, words):
+    old = expand_obsolete_count("tail", argv)
+    assert (old.argv, old.refusal) == (words, None)
+    assert old.origins[: len(words) - len(argv) + 1] == [0] * (
+        len(words) - len(argv) + 1
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["-"],
+        ["-c", "f"],
+        ["-q", "f"],
+        ["--", "+2"],
+        ["+2", "f", "g"],
+        ["+2", "-q"],
+        ["-2", "-q", "f"],
+        ["+2", "f", "--"],
+        ["+2x", "f"],
+        ["-2fl", "f"],
+        ["-2cl", "f"],
+        ["+-2", "f"],
+        ["f"],
+    ],
+)
+def test_tail_leaves_any_other_line_as_typed(argv):
+    old = expand_obsolete_count("tail", argv)
+    assert (old.argv, old.origins, old.refusal) == (
+        argv,
+        list(range(len(argv))),
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "refusal"),
+    [
+        (
+            ["+99999999999999999999", "f"],
+            "tail: invalid number: '+99999999999999999999': "
+            "Numerical result out of range",
+        ),
+        (
+            ["-18446744073709551616"],
+            "tail: invalid number: '-18446744073709551616': "
+            "Numerical result out of range",
+        ),
+        (
+            ["-36028797018963968b", "f"],
+            "tail: invalid number: '-36028797018963968b'",
+        ),
+    ],
+)
+def test_tail_refuses_a_count_it_cannot_hold(argv, refusal):
+    old = expand_obsolete_count("tail", argv)
+    assert (old.argv, old.origins, old.refusal) == (
+        argv[1:],
+        list(range(1, len(argv))),
+        refusal,
+    )
+
+
+@pytest.mark.parametrize(
+    ("word", "words"),
+    [
+        ("-2", ["-n", "2"]),
+        ("-02", ["-n", "2"]),
+        ("-2l", ["-n", "2"]),
+        ("-2c", ["-c", "2"]),
+        ("-2b", ["-c", "1024"]),
+        ("-2k", ["-c", "2048"]),
+        ("-1m", ["-c", "1048576"]),
+        ("-2bc", ["-c", "2"]),
+        ("-2cb", ["-c", "1024"]),
+        ("-2bk", ["-c", "2048"]),
+        ("-2cl", ["-n", "2"]),
+        ("-2lc", ["-c", "2"]),
+        ("-2q", ["-n", "2", "-q"]),
+        ("-2vq", ["-n", "2", "-v", "-q"]),
+        ("-2cqz", ["-c", "2", "-q", "-z"]),
+        ("-18446744073709551616", ["-n", "18446744073709551615"]),
+        ("-99999999999999999999b", ["-c", "18446744073709551615"]),
+    ],
+)
+def test_head_reads_an_obsolete_count_in_its_first_word(word, words):
+    old = expand_obsolete_count("head", [word, "f", "-q"])
+    assert (old.argv, old.refusal) == (words + ["f", "-q"], None)
+    assert old.origins == [0] * len(words) + [1, 2]
+
+
+@pytest.mark.parametrize("letter", ["x", "n", "3", "K", "M", "-", "."])
+def test_head_refuses_a_letter_its_obsolete_count_does_not_take(letter):
+    old = expand_obsolete_count("head", [f"-2c{letter}", "f"])
+    assert (old.argv, old.origins, old.refusal) == (
+        ["f"],
+        [1],
+        f"head: invalid trailing option -- {letter}\n"
+        "Try 'head --help' for more information.",
+    )
+
+
+@pytest.mark.parametrize(
+    "argv", [[], ["-q", "-2"], ["f", "-2"], ["-"], ["+2"]]
+)
+def test_head_leaves_any_other_first_word_as_typed(argv):
+    old = expand_obsolete_count("head", argv)
+    assert (old.argv, old.origins, old.refusal) == (
+        argv,
+        list(range(len(argv))),
+        None,
+    )

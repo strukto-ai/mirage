@@ -551,8 +551,9 @@ class StreamHost:
 
     async def _path_op(self, op: str, name: str) -> Served:
         """Unlink, make (one level) or stat a path; a stat answers what
-        stands there, ``dir`` or ``file``, with its permission bits and
-        time, or why it found nothing."""
+        stands there, ``dir`` or ``file``, with its permission bits, its
+        time and its length where one is known, or why it found
+        nothing."""
         if self.dispatch is None:
             return Served({"fatal": "file output requires a workspace"})
         path = PathSpec.from_str_path(text_view(name), cwd=self.cwd.virtual)
@@ -567,6 +568,11 @@ class StreamHost:
             {
                 "kind": kind,
                 "mode": posix_mode(found) & 0o7777,
+                **(
+                    {"length": found.size}
+                    if kind == "file" and found.size is not None
+                    else {}
+                ),
                 **self._stamp(found.modified),
             }
         )

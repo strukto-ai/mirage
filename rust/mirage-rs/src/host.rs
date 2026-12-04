@@ -28,6 +28,9 @@ pub(crate) struct Host {
     pub(crate) directories: Vec<String>,
     /// The permission bits a `chmod` request set.
     pub(crate) modes: HashMap<String, u32>,
+    /// Whether a `stat` reports a file's length, as a host that knows it
+    /// does.
+    pub(crate) sized: bool,
     /// The modification times a `stat` request reports and a `utime`
     /// request sets, in seconds.
     pub(crate) mtimes: HashMap<String, i64>,
@@ -306,14 +309,18 @@ impl Host {
                 let path = text(&request["path"]);
                 let mut kind = if self.directories.contains(&path) {
                     json!({"kind": "dir"})
-                } else if self.files.contains_key(&path) {
-                    match self.modes.get(&path) {
-                        Some(mode) => json!({"kind": "file", "mode": mode}),
-                        None => json!({"kind": "file"}),
+                } else if let Some(file) = self.files.get(&path) {
+                    if self.sized {
+                        json!({"kind": "file", "length": file.len()})
+                    } else {
+                        json!({"kind": "file"})
                     }
                 } else {
                     json!({})
                 };
+                if let (Some(mode), true) = (self.modes.get(&path), kind.get("kind").is_some()) {
+                    kind["mode"] = json!(mode);
+                }
                 if let Some(mtime) = self.mtimes.get(&path) {
                     kind["mtime"] = json!(mtime);
                     kind["wall"] = json!(mtime + self.offset);

@@ -834,11 +834,11 @@ export async function applyFindActions(
             depthFirstOrder(a.path.rawPath || a.path.virtual, b.path.rawPath || b.path.virtual),
         )
       : records
-  ).map((record): [PathSpec, string] => {
+  ).map((record): [PathSpec, string, readonly number[] | undefined] => {
     // %P and %d measure from the start point's spelling; with no operand,
     // the working directory find walked, which prints as `.`.
     const start = starts[record.run]
-    return [record.path, start === undefined ? '.' : start.rawPath || start.virtual]
+    return [record.path, start === undefined ? '.' : start.rawPath || start.virtual, record.actions]
   })
   // An expression with no action of its own prints, which is the one
   // implicit action -depth reorders.
@@ -906,9 +906,18 @@ export async function applyFindActions(
   }
   async function* walk(): AsyncGenerator<Uint8Array> {
     walked = true
-    for (const [match, base] of matches) {
+    for (const [match, base, places] of matches) {
       signal?.throwIfAborted()
       const path = match.rawPath || match.virtual
+      // A row runs the actions its evaluation reached; one that names none
+      // (the implicit print, a row from outside a walk) runs them all.
+      const chain: [number, FindAction][] =
+        places === undefined
+          ? [...actions.entries()]
+          : places.flatMap((place): [number, FindAction][] => {
+              const action = actions[place]
+              return action === undefined ? [] : [[place, action]]
+            })
       // The stat -ls and -printf render is the one find already holds,
       // taken before any action of the chain can remove the row; a row it
       // never statted is looked up by the first action that reads it, and
@@ -917,7 +926,7 @@ export async function applyFindActions(
         stats && (statted || startVirtuals.has(match.virtual))
           ? await rowStat(match, vfs, statPath, [], expr.utf8)
           : null
-      for (const [position, action] of actions.entries()) {
+      for (const [position, action] of chain) {
         const formatter = formatters.get(position)
         if (action.kind === 'exec') {
           const [where, arg] = action.inDir === true ? execDir(path) : [null, path]

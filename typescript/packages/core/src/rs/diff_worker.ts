@@ -3,7 +3,7 @@ import { StreamRefusal } from './errors.ts'
 import { z } from 'zod'
 
 const Options = z.object({
-  mode: z.enum(['normal', 'unified', 'ed', 'context', 'rcs', 'sides']),
+  mode: z.enum(['normal', 'unified', 'ed', 'context', 'rcs', 'sides', 'merged']),
   context: z.number().int().nonnegative(),
   ignore_case: z.boolean(),
   ignore_all_space: z.boolean(),
@@ -27,6 +27,9 @@ const Options = z.object({
   new_label: z.string(),
   old_header: z.string(),
   new_header: z.string(),
+  tab_size: z.number().int().positive(),
+  line_formats: z.tuple([z.string(), z.string(), z.string()]),
+  group_formats: z.tuple([z.string(), z.string(), z.string(), z.string()]),
 })
 
 const Bytes = z.custom<Uint8Array>((value) => value instanceof Uint8Array)

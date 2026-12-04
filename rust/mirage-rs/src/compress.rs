@@ -1,7 +1,7 @@
 use flate2::{Compress, Compression, Crc, Decompress, FlushCompress, FlushDecompress, Status};
 use serde::{Deserialize, Serialize};
 
-use crate::{Stream, StreamError, constants::OUTPUT, parse_config};
+use crate::{Stream, StreamError, constants::OUTPUT, latin1_bytes, parse_config};
 
 pub(crate) mod bz2;
 mod codec;
@@ -26,6 +26,11 @@ enum Format {
     Auto,
 }
 
+/// xz's presets and filter options in the order typed, `[name, value]`
+/// each: `preset` with its digit, `extreme`, and a filter with what
+/// follows its `=`, one character per byte.
+type Typed = Vec<(String, String)>;
+
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum Config {
@@ -38,7 +43,7 @@ enum Config {
         #[serde(default)]
         mtime: u32,
         #[serde(default)]
-        extreme: bool,
+        typed: Option<Typed>,
         #[serde(default = "default_check")]
         check: xz::Check,
         #[serde(default = "default_threaded")]
@@ -51,10 +56,19 @@ enum Config {
         #[serde(default = "default_level")]
         level: i32,
         #[serde(default)]
-        extreme: bool,
+        typed: Option<Typed>,
         threads: u32,
         #[serde(default = "default_threaded")]
         threaded: bool,
+        #[serde(default)]
+        decode: bool,
+    },
+    Settle {
+        format: Format,
+        typed: Typed,
+        #[serde(default = "default_threaded")]
+        threaded: bool,
+        used: bool,
     },
     List {
         #[serde(flatten)]
@@ -70,6 +84,8 @@ enum Config {
         list: bool,
         #[serde(default = "default_level")]
         level: i32,
+        #[serde(default)]
+        typed: Option<Typed>,
         #[serde(default)]
         single_stream: bool,
         #[serde(default)]
@@ -91,6 +107,57 @@ fn default_threaded() -> bool {
     true
 }
 
+/// How xz lays `format` out, None for a format that is not xz's to
+/// write.
+fn container(format: Format, check: xz::Check, threaded: bool) -> Option<xz::Container> {
+    match format {
+        Format::Xz | Format::Auto => Some(xz::Container::Xz { check, threaded }),
+        Format::Lzma => Some(xz::Container::Lzma),
+        Format::Raw => Some(xz::Container::Raw),
+        Format::Gzip | Format::Bzip2 | Format::Lzip => None,
+    }
+}
+
+/// The rules a chain in `format` is held to; a format xz only reads has
+/// those of the .xz it would otherwise write.
+fn layout(format: Format, threaded: bool) -> xz::Layout {
+    match format {
+        Format::Lzma => xz::Layout::Lzma,
+        Format::Raw => xz::Layout::Raw,
+        _ => xz::Layout::Xz { threaded },
+    }
+}
+
+/// The options tape a host sent, each value back as the bytes typed.
+fn tape(typed: Typed) -> Result<Vec<(String, Vec<u8>)>, StreamError> {
+    typed
+        .into_iter()
+        .map(|(name, value)| {
+            latin1_bytes(&value)
+                .map(|bytes| (name, bytes))
+                .ok_or_else(|| StreamError::new("an xz option holds a character past U+00FF"))
+        })
+        .collect()
+}
+
+/// What xz's options settle for chains that code data in `layout`: the
+/// tape's when the host sent one, else `level`'s preset. The host has
+/// had xz's refusal by now, so one here is the host's mistake.
+fn settled(
+    layout: xz::Layout,
+    level: i32,
+    typed: Option<Typed>,
+) -> Result<xz::Settled, StreamError> {
+    if !(-1..=9).contains(&level) {
+        return Err(StreamError::new("invalid compression level"));
+    }
+    let Some(typed) = typed else {
+        let preset = if level < 0 { 6 } else { level as u32 };
+        return Ok(xz::Settled::preset(preset, false, layout));
+    };
+    xz::settle(&tape(typed)?, layout, true).map_err(|lines| StreamError::new(lines.join("\n")))
+}
+
 pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     match parse_config(config)? {
         Config::Encode {
@@ -98,7 +165,7 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             level,
             name,
             mtime,
-            extreme,
+            typed,
             check,
             threaded,
             verbosity,
@@ -106,44 +173,54 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             if !(-1..=9).contains(&level) {
                 return Err(StreamError::new("invalid compression level"));
             }
-            let xz = |container| -> Box<dyn Stream> {
-                Box::new(Packer::new(xz::Encoder::new(level, extreme, container)))
-            };
             Ok(match format {
                 Format::Bzip2 => Box::new(Packer::new(bz2::Encoder::new(level, verbosity))),
-                Format::Xz | Format::Auto => xz(xz::Container::Xz { check, threaded }),
-                Format::Lzma => xz(xz::Container::Lzma),
-                Format::Raw => xz(xz::Container::Raw),
                 Format::Lzip => return Err(StreamError::new("lzip is decoded only")),
                 Format::Gzip => Box::new(Encoder::new(level, name, mtime)),
+                Format::Xz | Format::Auto | Format::Lzma | Format::Raw => {
+                    let chain = settled(layout(format, threaded), level, typed)?;
+                    let container = container(format, check, threaded)
+                        .ok_or_else(|| StreamError::new("xz writes .xz, .lzma and raw"))?;
+                    Box::new(Packer::new(xz::Encoder::new(&chain, container)?))
+                }
             })
         }
         Config::Describe {
             format,
             level,
-            extreme,
+            typed,
             threads,
             threaded,
+            decode,
         } => {
-            if !(-1..=9).contains(&level) {
-                return Err(StreamError::new("invalid compression level"));
-            }
-            let container = match format {
-                Format::Xz | Format::Auto => xz::Container::Xz {
-                    check: default_check(),
-                    threaded,
-                },
-                Format::Lzma => xz::Container::Lzma,
-                Format::Raw => xz::Container::Raw,
-                Format::Gzip | Format::Bzip2 | Format::Lzip => {
-                    return Err(StreamError::new("only xz describes its encoder"));
-                }
-            };
-            let mut text = xz::describe(level, extreme, container, threads).join("\n");
+            let container = container(format, default_check(), threaded)
+                .ok_or_else(|| StreamError::new("only xz describes its chain"))?;
+            let chain = settled(layout(format, threaded), level, typed)?;
+            let mut text = xz::describe(&chain, container, threads, decode).join("\n");
             text.push('\n');
             Ok(Box::new(Said {
                 text: text.into_bytes(),
                 said: false,
+            }))
+        }
+        Config::Settle {
+            format,
+            typed,
+            threaded,
+            used,
+        } => {
+            let layout = layout(format, threaded);
+            let told = match xz::read(&tape(typed)?, layout, used) {
+                Err(lines) => serde_json::json!({ "refusal": lines }),
+                Ok(chain) if chain.help => serde_json::json!({ "help": xz::listing() }),
+                Ok(chain) => serde_json::json!({
+                    "custom": chain.custom,
+                    "warnings": chain.warnings(),
+                    "unfit": used.then(|| chain.check(layout).err()).flatten(),
+                }),
+            };
+            Ok(Box::new(Settling {
+                told: told.to_string().into_bytes(),
             }))
         }
         Config::List { mode } => Ok(Box::new(XzListing {
@@ -156,6 +233,7 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             passthrough,
             list,
             level,
+            typed,
             single_stream,
             ignore_check,
             verbosity,
@@ -176,12 +254,7 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
                 Format::Xz => xz(xz::Accept::Xz),
                 Format::Lzma => xz(xz::Accept::Lzma),
                 Format::Lzip => xz(xz::Accept::Lzip),
-                Format::Raw => {
-                    let preset = if level < 0 { 6 } else { level as u32 };
-                    xz(xz::Accept::Raw(
-                        lzma::Options::preset(preset, false).dict_size,
-                    ))
-                }
+                Format::Raw => xz(xz::Accept::raw(&settled(xz::Layout::Raw, level, typed)?)),
                 Format::Gzip if list => Box::new(Decoder::listing()),
                 Format::Gzip => Box::new(Decoder::new(test, passthrough)),
             })
@@ -212,6 +285,34 @@ impl Stream for Said {
     }
     fn done(&self) -> bool {
         self.said
+    }
+}
+
+/// What xz's options settle, told as metadata before any input: the
+/// lines it refuses a value with where the value was typed (`refusal`);
+/// what `--filters-help` lists (`help`); or whether the default chain was
+/// typed (`custom`), what xz warns of (`warnings`) and the lines it
+/// refuses the chains with once every option is read (`unfit`).
+struct Settling {
+    told: Vec<u8>,
+}
+
+impl Stream for Settling {
+    fn feed(&mut self, input: &[u8], _out: &mut Vec<u8>) -> Result<(), StreamError> {
+        if input.is_empty() {
+            Ok(())
+        } else {
+            Err(StreamError::new("settling options reads no input"))
+        }
+    }
+    fn finish(&mut self, _out: &mut Vec<u8>) -> Result<(), StreamError> {
+        Ok(())
+    }
+    fn done(&self) -> bool {
+        true
+    }
+    fn metadata(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.told);
     }
 }
 
@@ -378,7 +479,8 @@ impl<U: Unpack> Stream for Unpacker<U> {
     }
 }
 
-/// The bounded stream over a `Pack`, a window of output per call.
+/// The bounded stream over a `Pack`, a window of output per call; a
+/// file the encoder refuses is reported as a decoder's failure is.
 struct Packer<P> {
     codec: P,
     input: Vec<u8>,
@@ -386,6 +488,8 @@ struct Packer<P> {
     eof: bool,
     again: bool,
     ended: bool,
+    failure: Option<Failure>,
+    reported: bool,
 }
 
 impl<P: Pack> Packer<P> {
@@ -397,6 +501,8 @@ impl<P: Pack> Packer<P> {
             eof: false,
             again: false,
             ended: false,
+            failure: None,
+            reported: false,
         }
     }
 
@@ -412,7 +518,8 @@ impl<P: Pack> Packer<P> {
         out.extend_from_slice(&output[..step.produced]);
         self.again = step.produced == INPUT;
         self.ended = step.ended;
-        if self.at == self.input.len() {
+        self.failure = step.failure;
+        if self.at == self.input.len() || self.failure.is_some() {
             self.input.clear();
             self.at = 0;
         }
@@ -427,8 +534,17 @@ impl<P: Pack> Stream for Packer<P> {
                 "compression input must be bounded and drained",
             ));
         }
+        if self.ended {
+            return Ok(());
+        }
         self.input.extend_from_slice(input);
         self.step(out)
+    }
+    fn done(&self) -> bool {
+        self.failure.is_some()
+    }
+    fn status(&self) -> i32 {
+        self.failure.as_ref().map_or(0, |f| f.exit_code)
     }
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         self.eof = true;
@@ -442,16 +558,12 @@ impl<P: Pack> Stream for Packer<P> {
     }
     fn take_stderr(&mut self, out: &mut Vec<u8>) {
         let notes = self.codec.take_notes();
-        if !notes.is_empty() {
-            serde_json::to_writer(
-                out,
-                &Report {
-                    failure: None,
-                    notes,
-                },
-            )
-            .expect("codec report serializes");
+        let failure = self.failure.as_ref().filter(|_| !self.reported);
+        if failure.is_none() && notes.is_empty() {
+            return;
         }
+        self.reported |= failure.is_some();
+        serde_json::to_writer(out, &Report { failure, notes }).expect("codec report serializes");
     }
 }
 
@@ -1471,5 +1583,237 @@ mod tests {
                 Some(xz::TRUNCATED)
             );
         }
+    }
+
+    /// What a stream makes of `data`: its output, what it reports of a
+    /// failure, and its exit status.
+    fn run(config: &serde_json::Value, data: &[u8]) -> (Vec<u8>, serde_json::Value, i32) {
+        let mut stream = open(config.to_string().as_bytes()).unwrap();
+        let mut out = Vec::new();
+        for input in data.chunks(INPUT) {
+            if stream.done() {
+                break;
+            }
+            stream.feed(input, &mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+        }
+        stream.finish(&mut out).unwrap();
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        let mut record = Vec::new();
+        stream.take_stderr(&mut record);
+        let report = if record.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&record).unwrap()
+        };
+        (out, report, stream.status())
+    }
+
+    fn settled(format: &str, typed: serde_json::Value, used: bool) -> serde_json::Value {
+        let config = serde_json::json!({
+            "operation": "settle",
+            "format": format,
+            "typed": typed,
+            "used": used,
+        });
+        let stream = open(config.to_string().as_bytes()).unwrap();
+        let mut record = Vec::new();
+        stream.metadata(&mut record);
+        serde_json::from_slice(&record).unwrap()
+    }
+
+    #[test]
+    fn settling_tells_a_refusal_a_listing_or_what_the_chains_come_to() {
+        use serde_json::json;
+        assert_eq!(
+            settled("xz", json!([["lzma2", "dict=1"]]), true),
+            json!({"refusal": [
+                "Value of the option 'dict' must be in the range [4096, 1610612736]"
+            ]})
+        );
+        assert_eq!(
+            settled("xz", json!([["filters", "lzma2 \u{e9}"]]), false),
+            json!({"refusal": [
+                "Error in --filters=FILTERS option:",
+                "lzma2 \u{e9}",
+                "      ^",
+                "Unknown filter name"
+            ]})
+        );
+        let twice = json!([["lzma2", ""], ["lzma2", ""]]);
+        assert_eq!(
+            settled("xz", twice.clone(), true),
+            json!({
+                "custom": true,
+                "warnings": [],
+                "unfit": ["Unsupported filter chain or filter options"]
+            })
+        );
+        assert_eq!(
+            settled("xz", twice, false),
+            json!({"custom": true, "warnings": [], "unfit": null})
+        );
+        assert_eq!(
+            settled("lzma", json!([["block_list", "30000"]]), true),
+            json!({
+                "custom": false,
+                "warnings": ["--block-list is ignored unless compressing to the .xz format"],
+                "unfit": null
+            })
+        );
+        assert_eq!(
+            settled("raw", json!([["preset", "9"], ["extreme", ""]]), true),
+            json!({"custom": false, "warnings": [], "unfit": null})
+        );
+        let help = settled(
+            "xz",
+            json!([["filters_help", ""], ["lzma2", "bogus"]]),
+            true,
+        );
+        assert!(
+            help["help"]
+                .as_str()
+                .unwrap()
+                .ends_with("delta:dist=<1-256>\n")
+        );
+        let alone = |threaded: bool| {
+            let config = json!({
+                "operation": "settle",
+                "format": "xz",
+                "typed": [["x86", ""]],
+                "threaded": threaded,
+                "used": true,
+            });
+            let stream = open(config.to_string().as_bytes()).unwrap();
+            let mut record = Vec::new();
+            stream.metadata(&mut record);
+            serde_json::from_slice::<serde_json::Value>(&record).unwrap()["unfit"][0].clone()
+        };
+        assert_eq!(alone(true), "Unsupported options in filter chain 0");
+        assert_eq!(alone(false), "Unsupported filter chain or filter options");
+        let wide = json!({
+            "operation": "settle",
+            "format": "xz",
+            "typed": [["lzma2", "\u{4e2d}"]],
+            "used": true,
+        });
+        assert!(open(wide.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_tape_settles_what_is_written_described_and_read_back() {
+        use serde_json::json;
+        let plain: Vec<u8> = (0..30000u32)
+            .flat_map(|i| i.to_string().into_bytes())
+            .collect();
+        let encode = |format: &str, typed: serde_json::Value| json!({"operation": "encode", "format": format, "typed": typed});
+        let nine = run(
+            &json!({"operation": "encode", "format": "xz", "level": 9}),
+            &plain,
+        );
+        assert_eq!(run(&encode("xz", json!([["preset", "9"]])), &plain), nine);
+        assert_eq!(
+            run(
+                &encode("xz", json!([["lzma2", ""], ["preset", "9"]])),
+                &plain
+            ),
+            nine
+        );
+        assert_ne!(
+            run(
+                &encode("xz", json!([["preset", "9"], ["lzma2", ""]])),
+                &plain
+            )
+            .0,
+            nine.0
+        );
+        let chain = json!([["x86", ""], ["lzma1", "dict=64KiB"]]);
+        let (raw, report, status) = run(&encode("raw", chain.clone()), &plain);
+        assert_eq!((report, status), (serde_json::Value::Null, 0));
+        let decode = |typed: serde_json::Value| {
+            run(
+                &json!({"operation": "decode", "format": "raw", "typed": typed}),
+                &raw,
+            )
+        };
+        assert_eq!(decode(chain).0, plain);
+        let (_, report, status) = decode(json!([["lzma2", ""]]));
+        assert_eq!(report["failure"]["reasons"][0], xz::CORRUPT);
+        assert_eq!(status, 1);
+        let described = json!({
+            "operation": "describe",
+            "format": "raw",
+            "typed": [["delta", ""], ["lzma2", ""]],
+            "threads": 1,
+            "decode": true,
+        });
+        assert_eq!(
+            String::from_utf8(run(&described, b"").0).unwrap(),
+            "Filter chain: --delta=dist=1 \
+             --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\n\
+             9 MiB of memory is required. The limiter is disabled.\n"
+        );
+        let unfit = encode("xz", json!([["lzma2", ""], ["lzma2", ""]]));
+        assert!(open(unfit.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_file_the_encoder_refuses_is_reported_as_a_decoders_failure_is() {
+        use serde_json::json;
+        let plain: Vec<u8> = (0..30000u32)
+            .flat_map(|i| i.to_string().into_bytes())
+            .collect();
+        let refused = json!({
+            "operation": "encode",
+            "format": "xz",
+            "typed": [["arm", "start=3"], ["lzma2", ""]],
+        });
+        let (out, report, status) = run(&refused, &plain);
+        assert_eq!(out, b"\xfd7zXZ\0\0\x04\xe6\xd6\xb4\x46");
+        assert_eq!(
+            report["failure"],
+            json!({
+                "reasons": [xz::UNSUPPORTED],
+                "fatal": false,
+                "exit_code": 1,
+                "keeps_output": false,
+                "first_header": false,
+                "progress": [null],
+            })
+        );
+        assert_eq!(status, 1);
+        let mut stream = open(refused.to_string().as_bytes()).unwrap();
+        let mut out = Vec::new();
+        stream.feed(&plain[..INPUT], &mut out).unwrap();
+        assert!(stream.done());
+        stream.feed(&plain[..INPUT], &mut out).unwrap();
+        stream.finish(&mut out).unwrap();
+        assert_eq!(out.len(), 12);
+        let mut record = Vec::new();
+        stream.take_stderr(&mut record);
+        assert!(!record.is_empty());
+        record.clear();
+        stream.take_stderr(&mut record);
+        assert!(record.is_empty());
+        let changing = json!({
+            "operation": "encode",
+            "format": "xz",
+            "threaded": false,
+            "typed": [
+                ["filters1", "arm:start=3 lzma2"],
+                ["block_list", "30000,1:30000"],
+            ],
+        });
+        let (out, report, status) = run(&changing, &plain);
+        assert_eq!((out.len(), status), (0, 1));
+        assert_eq!(report["failure"]["fatal"], true);
+        assert_eq!(
+            report["failure"]["reasons"],
+            json!(["xz: Error changing to filter chain 1: Unsupported options"])
+        );
     }
 }

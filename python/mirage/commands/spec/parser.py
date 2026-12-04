@@ -40,7 +40,10 @@ from mirage.commands.spec.constants import (
     flag_kwarg_name,
 )
 from mirage.commands.spec.flag_view import FlagBag
-from mirage.commands.spec.oldstyle import expand_old_style
+from mirage.commands.spec.oldstyle import (
+    expand_obsolete_count,
+    expand_old_style,
+)
 from mirage.commands.spec.types import (
     Argument,
     Attached,
@@ -196,6 +199,10 @@ class ParsedArgs:
     # cluster's argument needs before argp ever validates a letter, so
     # `tar Qf` and `tar fQ` both name f, not Q.
     old_option_needs_value: str | None = None
+    # What head or tail says of an obsolete count it cannot take
+    # (`head -2x`, a count tail cannot hold), exit 1. It outranks every
+    # scan refusal: the program reads its first word before getopt runs.
+    old_option_refusal: str | None = None
     # Whether ``spec`` is the builtin's own grammar (is_builtin_grammar).
     builtin: bool = False
     # What a line of this parse does (``line_facts``), kept beside the
@@ -634,7 +641,14 @@ def parse_command(
     # line, so classification, routing and dispatch all scan the same
     # dashed words; scan_origins maps each of them back to the caller's
     # argv slot (every synthesized token to the cluster's own slot).
-    old = expand_old_style(cs, argv) if spec.old_option_style else None
+    builtin = is_builtin_grammar(cmd_name, spec)
+    old = (
+        expand_old_style(cs, argv)
+        if spec.old_option_style
+        else expand_obsolete_count(cmd_name, argv)
+        if builtin and cmd_name in constants.OBSOLETE_COUNTS
+        else None
+    )
     scan_argv = old.argv if old is not None else argv
     scan_origins = old.origins if old is not None else list(range(len(argv)))
 
@@ -674,7 +688,6 @@ def parse_command(
     option_error_kinds: list[str] = []
     refusals = _Refusals(kinds=option_error_kinds)
     needs_value_options: list[str] = []
-    builtin = is_builtin_grammar(cmd_name, spec)
     # Who owns a dashed word the spec does not declare. The caller
     # already answered that by which reader it called.
     if unknown_is_operand:
@@ -698,6 +711,7 @@ def parse_command(
         digit_options = False
         equals_values = False
         in_order_operands = False
+        taped_operands = False
         spelled_words: frozenset[str] = frozenset()
         letter_options = False
         negative_numbers = False
@@ -735,6 +749,7 @@ def parse_command(
         digit_options = builtin and cmd_name in constants.DIGIT_OPTIONS
         equals_values = builtin and cmd_name in constants.EQUALS_SHORT_VALUES
         in_order_operands = builtin and cmd_name in constants.IN_ORDER_OPERANDS
+        taped_operands = builtin and cmd_name in constants.TAPED_OPERANDS
         spelled_words = (
             constants.SPELLED_WORDS.get(cmd_name, frozenset())
             if builtin
@@ -770,7 +785,7 @@ def parse_command(
         raw_args.append(word)
         raw_indices.append(scan_origins[i])
         raw_bases.append(base)
-        if in_order_operands or own_loop:
+        if in_order_operands or own_loop or taped_operands:
             flags.occurrences.append((constants.OPERAND, word))
 
     def record_values(
@@ -1552,6 +1567,7 @@ def parse_command(
         typed_dests=typed_dests,
         env_dests=env_dests,
         old_option_needs_value=old.needs_value if old is not None else None,
+        old_option_refusal=old.refusal if old is not None else None,
         builtin=builtin,
     )
     if parses is not None:

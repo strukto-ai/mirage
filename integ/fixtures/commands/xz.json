@@ -412,5 +412,1892 @@
         0
       ]
     ]
+  },
+  {
+    "name": "Filter chains",
+    "description": "Pinned on xz 5.8.1.",
+    "cases": [
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=1M f | sha256sum; echo rc=$?",
+        "db013a064c53800c74e45b149d5b267499442939e10c621be7aa1a97f38a90da  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=0x10000 f; echo rc=$?",
+        "rc=1\n",
+        "xz: x10000: Invalid multiplier suffix\nxz: Valid suffixes are 'KiB' (2^10), 'MiB' (2^20), and 'GiB' (2^30).\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=4095 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'dict' must be in the range [4096, 1610612736]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=1610612737 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'dict' must be in the range [4096, 1610612736]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=2GiB f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'dict' must be in the range [4096, 1610612736]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=99999999999999999999 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'dict' must be in the range [4096, 1610612736]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=64x f; echo rc=$?",
+        "rc=1\n",
+        "xz: x: Invalid multiplier suffix\nxz: Valid suffixes are 'KiB' (2^10), 'MiB' (2^20), and 'GiB' (2^30).\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=-1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: -1: Value is not a non-negative decimal integer\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=,,dict=64KiB,, f | sha256sum; echo rc=$?",
+        "51253a473c4030c670f440ff8f6567ec9db5f9f0953005acfd080220515fc493  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=preset=e f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported LZMA1/LZMA2 preset: e\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=preset=10 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported LZMA1/LZMA2 preset: 10\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=preset=6x f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported LZMA1/LZMA2 preset: 6x\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=preset=6ee f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported LZMA1/LZMA2 preset: 6ee\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=preset= f; echo rc=$?",
+        "rc=1\n",
+        "xz: preset=: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=preset=-1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported LZMA1/LZMA2 preset: -1\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=64KiB,preset=1 f | sha256sum; xz -c -1 f | sha256sum; echo rc=$?",
+        "4bff11546f03dd3a1df9b2bbf7b78f44ee556b2464f658a55c9de7ebbb8edb07  -\n4bff11546f03dd3a1df9b2bbf7b78f44ee556b2464f658a55c9de7ebbb8edb07  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=mode=fast,mf=bt2 f | sha256sum; echo rc=$?",
+        "9d1b5eb6ebaa21d0bdbdddca22f26d6d5688e0481cea2035536bee3356657e93  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=depth=4294967296 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'depth' must be in the range [0, 4294967295]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=lp=4,lc=0 f | sha256sum; echo rc=$?",
+        "edcdb0c5ef7c06dc0ac1b80953daeff8ea95cc63e9cf45356d92fb88cca505a7  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=lp=2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: The sum of lc and lp must not exceed 4\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=lp=5 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'lp' must be in the range [0, 4]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=pb=5 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'pb' must be in the range [0, 4]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=lc=x f; echo rc=$?",
+        "rc=1\n",
+        "xz: x: Value is not a non-negative decimal integer\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=lc= f; echo rc=$?",
+        "rc=1\n",
+        "xz: lc=: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=lc=1k f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'lc' must be in the range [0, 4]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=mode= f; echo rc=$?",
+        "rc=1\n",
+        "xz: mode=: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=mode=FAST f; echo rc=$?",
+        "rc=1\n",
+        "xz: FAST: Invalid option value\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=mf= f; echo rc=$?",
+        "rc=1\n",
+        "xz: mf=: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2==6 f; echo rc=$?",
+        "rc=1\n",
+        "xz: : Invalid option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=64KiB=1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: KiB=1: Invalid multiplier suffix\nxz: Valid suffixes are 'KiB' (2^10), 'MiB' (2^20), and 'GiB' (2^30).\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=DICT=64KiB f; echo rc=$?",
+        "rc=1\n",
+        "xz: DICT: Invalid option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=d=64KiB f; echo rc=$?",
+        "rc=1\n",
+        "xz: d: Invalid option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=nice=64,bogus=1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: bogus: Invalid option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=bogus=1,nice=1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: bogus: Invalid option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=nice=1,bogus=1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'nice' must be in the range [2, 273]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2 -9 f | sha256sum; xz -c -9 --lzma2 f | sha256sum; xz -c -9 f | sha256sum; echo rc=$?",
+        "8ea518404ee64650afb24248d89456c325d4b5616b17d133c9147e3ec21562e9  -\n9d0a8fa826db45726dbe111d57998fdf8bad6bd6fe7f92b9cb9cd01c7427cf11  -\n8ea518404ee64650afb24248d89456c325d4b5616b17d133c9147e3ec21562e9  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=64KiB --lzma2=dict=1MiB f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzma --lzma1=lc=0,lp=4,pb=4,mf=bt2 f | sha256sum; echo rc=$?",
+        "928b381702f33a9f41f52e776d07591ef0dca3a8a08ff1ff783ed83908fbdc03  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; lzma -c --lzma1=dict=64KiB f | sha256sum; echo rc=$?",
+        "ec6d62e539b83e785241f29bde3a8b4371fa3d0e22a24b19ce0c420ee7def3dc  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; lzma -c --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "lzma: The .lzma format supports only the LZMA1 filter\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzma --lzma1 --lzma1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: The .lzma format supports only the LZMA1 filter\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzma --lzma1=dict=1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'dict' must be in the range [4096, 1610612736]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma1=dict=64KiB --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: LZMA1 cannot be used with the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -dc --lzma2=bogus f; echo rc=$?",
+        "rc=1\n",
+        "xz: bogus: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --lzma2=dict=64KiB f; ls; xz -d f.xz; ls; echo rc=$?",
+        "f.xz\nf\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma f; echo rc=$?",
+        "rc=1\n",
+        "xz: option '--lzma' is ambiguous; possibilities: '--lzma1' '--lzma2'\nxz: Try 'xz --help' for more information.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=dict=64KiB,x f; echo rc=$?",
+        "rc=1\n",
+        "xz: dict=64KiB,x: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --lzma2=dict=1 f.xz; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'dict' must be in the range [4096, 1610612736]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2=bogus=1 -9 f; echo rc=$?",
+        "rc=1\n",
+        "xz: bogus: Invalid option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw f | sha256sum; echo rc=$?",
+        "d5dbd6a474eeba15db0550cfafe06ffb8d07c02face0e1114f0d3752c93badfd  -\nrc=0\n",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma2=dict=64KiB f > r; xz -dc -F raw r | cmp - f; echo rc=$?",
+        "rc=0\n",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma1=dict=64KiB f > r; xz -dc -F raw --lzma1=dict=64KiB r | cmp - f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma1=dict=64KiB f > r; xz -dc -F raw r | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\nxz: r: Compressed data is corrupt\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma2 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma1 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cq --lzma2=dict=1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'dict' must be in the range [4096, 1610612736]\n",
+        0
+      ],
+      ["cd /d; seq 1 20000 > f; xz -cqq --lzma2=dict=1 f; echo rc=$?", "rc=1\n", "", 0],
+      [
+        "cd /d; seq 1 20000 > f; xz --lzma2=dict=1 f; ls; echo rc=$?",
+        "f\nrc=0\n",
+        "xz: Value of the option 'dict' must be in the range [4096, 1610612736]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -9 --lzma2 -e f | sha256sum; xz -c -9e f | sha256sum; echo rc=$?",
+        "18d18051655a7925de2df9cf6feda67737c1f4c6f16da8fe3250c43083f4257c  -\nf93dd32000cdae5e2fdbb394cae35bbaba0e5823fd9a8067c584a0ef12d86dc7  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -e --lzma2 -9 f | sha256sum; xz -c -9e f | sha256sum; echo rc=$?",
+        "8ea518404ee64650afb24248d89456c325d4b5616b17d133c9147e3ec21562e9  -\nf93dd32000cdae5e2fdbb394cae35bbaba0e5823fd9a8067c584a0ef12d86dc7  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --x86 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --delta f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --lzma2 --x86 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --lzma1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: LZMA1 cannot be used with the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --x86 --lzma1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: LZMA1 cannot be used with the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma1 --x86 f; echo rc=$?",
+        "rc=1\n",
+        "xz: LZMA1 cannot be used with the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --delta --delta --delta --x86 --lzma2 f.xz | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: Maximum number of filters is four\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --delta --delta --delta --delta --lzma2 f.xz | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: Maximum number of filters is four\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --delta=dist=0 f.xz | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'dist' must be in the range [1, 256]\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --x86=start=x f.xz | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: x: Value is not a non-negative decimal integer\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --delta --delta --delta --delta --delta f; echo rc=$?",
+        "rc=1\n",
+        "xz: Maximum number of filters is four\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --x86 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --delta f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma2 --x86 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --delta=dist=3 --lzma2=dict=64KiB f | sha256sum; echo rc=$?",
+        "7673c01779e640b8f168088df09b845321f004374a48ad300a81ac86384a3582  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzma --x86 --lzma1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: The .lzma format supports only the LZMA1 filter\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzma --x86 f; echo rc=$?",
+        "rc=1\n",
+        "xz: The .lzma format supports only the LZMA1 filter\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzma --delta --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: The .lzma format supports only the LZMA1 filter\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --ia64=start=16 --lzma2 f | sha256sum; echo rc=$?",
+        "2ad4d9b84122c01badf25d6d29ed0df29ee7f31c9797242a20dfd1491410d3bd  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --x86=start=4294967296 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'start' must be in the range [0, 4294967295]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --x86=bogus=1 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: bogus: Invalid option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --x86=start --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: start: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --x86=start= --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: start=: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --x86=start=1,start=0 --lzma2 f | sha256sum; xz -c --x86 --lzma2 f | sha256sum; echo rc=$?",
+        "0a6f90888f275a341f73dd3389ce17709b3f4641059d1d3e0bfc1ab5f05b5cd6  -\n0a6f90888f275a341f73dd3389ce17709b3f4641059d1d3e0bfc1ab5f05b5cd6  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --delta=dist=256 --lzma2 f | sha256sum; echo rc=$?",
+        "a4cad7c07e128a082c91cf94c50dbabe1f3668cd4521c7ae5c9bb532ace1499b  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --delta=bogus=1 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: bogus: Invalid option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --delta=dist --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: dist: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --delta=dist=x --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: x: Value is not a non-negative decimal integer\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --delta=dist=1k --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'dist' must be in the range [1, 256]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T1 --delta=dist=256 --lzma2=dict=64KiB f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --delta=dist=256 --lzma2=dict=64KiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: 2 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 1 MiB of memory.\nf: 11.0 KiB / 106.3 KiB = 0.104\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -F raw --delta --lzma1=dict=64KiB f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --delta=dist=1 --lzma1=dict=64KiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: 2 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 1 MiB of memory.\nf: 7454 B / 106.3 KiB = 0.068\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -F lzma --lzma1=dict=64KiB,mf=bt2 f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --lzma1=dict=64KiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt2,depth=0\nxz: 2 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 1 MiB of memory.\nf: 4901 B / 106.3 KiB = 0.045\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --delta --lzma2 f > r; xz -dcvv -F raw --delta --lzma2 r 2>&1 >/dev/null | head -6; echo rc=$?",
+        "xz: Filter chain: --delta=dist=1 --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: 9 MiB of memory is required. The limiter is disabled.\nr: 7470 B / 106.3 KiB = 0.069\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --x86 --lzma1=dict=64KiB f > r; xz -dc -F raw --x86 --lzma1=dict=64KiB r | cmp - f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --x86 --lzma2 f > r; xz -dc -F raw --lzma2 --x86 r | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --x86 --lzma2 f > r; xz -dc -F raw --x86 r | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --x86 --lzma2 f > r; xz -dc -F raw --lzma1 r | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: r: Compressed data is corrupt\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma2 f > r; xz -dc -F raw --lzma2=dict=4KiB r | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: r: Compressed data is corrupt\ncmp: EOF on - after byte 49430, in line 10090\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma2 f > r; xz -t -F raw --lzma2 --lzma2 r; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma1=lc=0,lp=2,pb=1 f > r; xz -dc -F raw --lzma1=lc=0,lp=2,pb=1 r | cmp - f; xz -dc -F raw --lzma1 r | cmp - f; echo rc=$?",
+        "- f differ: char 3, line 2\nrc=1\n",
+        "xz: r: Compressed data is corrupt\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma1 f | sha256sum; xz -c -F lzma f | tail -c +14 | sha256sum; echo rc=$?",
+        "c7e1be4ba9fa6a28c966af10eafeff56aca660375b0c9fdebb197f7730b6d72b  -\nc7e1be4ba9fa6a28c966af10eafeff56aca660375b0c9fdebb197f7730b6d72b  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --delta --delta --delta --delta --delta=dist=0 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'dist' must be in the range [1, 256]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzip --lzma2 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Compression of lzip files (.lz) is not supported\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzip --lzma2=bogus f; echo rc=$?",
+        "rc=1\n",
+        "xz: bogus: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzip --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Compression of lzip files (.lz) is not supported\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -F raw --lzma2 --lzma2 f; echo rc=$?; ls",
+        "rc=1\nf\n",
+        "xz: With --format=raw, --suffix=.SUF is required unless writing to stdout\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -F raw --lzma2=bogus f; echo rc=$?; ls",
+        "rc=1\nf\n",
+        "xz: bogus: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -F raw --lzma2 f; echo rc=$?; ls",
+        "rc=1\nf\n",
+        "xz: With --format=raw, --suffix=.SUF is required unless writing to stdout\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw f > r; xz -dcvv -F raw r 2>&1 >/dev/null; echo rc=$?",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\nxz: Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: 9 MiB of memory is required. The limiter is disabled.\nr: 4889 B / 106.3 KiB = 0.045\nrc=0\n",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw f > r; xz -dcvv -F raw -9 r 2>&1 >/dev/null; echo rc=$?",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\nxz: Filter chain: --lzma2=dict=64MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: 65 MiB of memory is required. The limiter is disabled.\nr: 4889 B / 106.3 KiB = 0.045\nrc=0\n",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --x86 --lzma1=dict=64KiB f > r; xz -tvv -F raw --x86 --lzma1=dict=64KiB r; echo rc=$?",
+        "rc=0\n",
+        "xz: Filter chain: --x86 --lzma1=dict=64KiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: 1 MiB of memory is required. The limiter is disabled.\nr: 4888 B / 106.3 KiB = 0.045\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --arm=start=3 --lzma2 f > out; echo rc=$?; wc -c < out",
+        "rc=1\n0\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --arm=start=3 --lzma2 f > out; echo rc=$?; wc -c < out",
+        "rc=1\n12\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --arm=start=3 --lzma2 f > out; echo rc=$?; wc -c < out",
+        "rc=1\n0\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --arm=start=3 --lzma2 f; echo rc=$?; ls",
+        "rc=1\nf\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -T1 --arm=start=3 --lzma2 f; echo rc=$?; ls",
+        "rc=1\nf\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; cp f g; xz --arm=start=3 --lzma2 f g; echo rc=$?; ls",
+        "rc=1\nf\ng\n",
+        "xz: f: Unsupported options\nxz: g: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; cp f g; xz -c --arm=start=3 --lzma2 f g | wc -c; echo rc=$?",
+        "24\nrc=0\n",
+        "xz: f: Unsupported options\nxz: g: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; cp f g; xz -c -T1 --arm=start=3 --lzma2 f g | wc -c; echo rc=$?",
+        "0\nrc=0\n",
+        "xz: f: Unsupported options\nxz: g: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -v --arm=start=3 --lzma2 f; echo rc=$?; ls",
+        "rc=1\nf\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cv -T1 --arm=start=3 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cq --arm=start=3 --lzma2 f | wc -c; echo rc=$?",
+        "12\nrc=0\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; : > e; xz -c -T1 --arm=start=3 --lzma2 e | wc -c; echo rc=$?",
+        "0\nrc=0\n",
+        "xz: e: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; : > e; xz -c -F raw --arm=start=3 --lzma2 e | wc -c; echo rc=$?",
+        "0\nrc=0\n",
+        "xz: e: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --arm=start=3 --lzma2 f > r; echo rc=$?; xz -c -F raw --arm --lzma2 f > r; xz -dc -F raw --arm=start=3 --lzma2 r | wc -c; echo rc=$?",
+        "rc=1\n0\nrc=0\n",
+        "xz: f: Unsupported options\nxz: r: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; lzma -c --lzma1=bogus f; echo rc=$?",
+        "rc=1\n",
+        "lzma: bogus: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; lzma -c --x86 --lzma1 f; echo rc=$?",
+        "rc=1\n",
+        "lzma: The .lzma format supports only the LZMA1 filter\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; unxz -c --lzma2=dict=1 f.xz | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "unxz: Value of the option 'dict' must be in the range [4096, 1610612736]\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --extreme --lzma2 --best f | sha256sum; xz -c -9 f | sha256sum; echo rc=$?",
+        "8ea518404ee64650afb24248d89456c325d4b5616b17d133c9147e3ec21562e9  -\n8ea518404ee64650afb24248d89456c325d4b5616b17d133c9147e3ec21562e9  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma2=dict=64KiB -9 f | sha256sum; echo rc=$?",
+        "d5dbd6a474eeba15db0550cfafe06ffb8d07c02face0e1114f0d3752c93badfd  -\nrc=0\n",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma2=dict=64KiB -e f | sha256sum; echo rc=$?",
+        "097fbe271a578d11ee08e682a0e454f0db563e6ae9eacaacbf81598248a05db1  -\nrc=0\n",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw -Q f | sha256sum; echo rc=$?",
+        "d5dbd6a474eeba15db0550cfafe06ffb8d07c02face0e1114f0d3752c93badfd  -\nrc=0\n",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw f >/dev/null; echo rc=$?",
+        "rc=0\n",
+        "xz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='--delta=dist=2 --lzma2=dict=64KiB' f | sha256sum; xz -c --delta=dist=2 --lzma2=dict=64KiB f | sha256sum; echo rc=$?",
+        "9f187150d3b7d7fbf45eec030ee216e1c2359b5840c9a1983fd79b7e9f801d19  -\n9f187150d3b7d7fbf45eec030ee216e1c2359b5840c9a1983fd79b7e9f801d19  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='x86 arm64:start=4096 delta lzma2:preset=3e' f | sha256sum; echo rc=$?",
+        "cb257eba2dc4bed082ead723bce8d42f5131c8878fea335a874780d206566093  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters=' -0e  ' f | sha256sum; xz -c -0e f | sha256sum; echo rc=$?",
+        "4028a13c6252ea05674e41690369e37e286e1caf8a58c4a14ff903793594690e  -\n4028a13c6252ea05674e41690369e37e286e1caf8a58c4a14ff903793594690e  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --filters='lzma1:dict=64KiB' f | sha256sum; xz -c -F raw --lzma1=dict=64KiB f | sha256sum; echo rc=$?",
+        "c7e1be4ba9fa6a28c966af10eafeff56aca660375b0c9fdebb197f7730b6d72b  -\nc7e1be4ba9fa6a28c966af10eafeff56aca660375b0c9fdebb197f7730b6d72b  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzma --filters=6 f; echo rc=$?",
+        "rc=1\n",
+        "xz: The .lzma format supports only the LZMA1 filter\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma1' f; echo rc=$?",
+        "rc=1\n",
+        "xz: LZMA1 cannot be used with the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2 lzma2' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2 lzma2\nxz:            ^\nxz: Invalid filter chain ('lzma2' missing at the end?)\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='delta' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: delta\nxz:      ^\nxz: Invalid filter chain ('lzma2' missing at the end?)\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='delta delta delta delta lzma2' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: delta delta delta delta lzma2\nxz:                         ^\nxz: The maximum number of filters is four\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='delta delta delta lzma2' --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Maximum number of filters is four\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='delta lzma2' --lzma2=dict=64KiB f | sha256sum; xz -c --lzma2=dict=64KiB f | sha256sum; echo rc=$?",
+        "51253a473c4030c670f440ff8f6567ec9db5f9f0953005acfd080220515fc493  -\n51253a473c4030c670f440ff8f6567ec9db5f9f0953005acfd080220515fc493  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='delta lzma2' --x86 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported options in filter chain 0\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -9 --filters='lzma2' -e f | sha256sum; xz -c -e f | sha256sum; echo rc=$?",
+        "18d18051655a7925de2df9cf6feda67737c1f4c6f16da8fe3250c43083f4257c  -\n18d18051655a7925de2df9cf6feda67737c1f4c6f16da8fe3250c43083f4257c  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=64KiB' -9 f | sha256sum; xz -c -9 f | sha256sum; echo rc=$?",
+        "8ea518404ee64650afb24248d89456c325d4b5616b17d133c9147e3ec21562e9  -\n8ea518404ee64650afb24248d89456c325d4b5616b17d133c9147e3ec21562e9  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters= f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: \nxz: ^\nxz: Empty string is not allowed, try '6' if a default value is needed\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='   ' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz:    \nxz:    ^\nxz: Empty string is not allowed, try '6' if a default value is needed\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='-' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: -\nxz: ^\nxz: Unknown filter name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='--' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: --\nxz:   ^\nxz: Filter name is missing\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2--' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2--\nxz:        ^\nxz: Filter name is missing\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2 -- x86' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2 -- x86\nxz:         ^\nxz: Filter name is missing\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='6x' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: 6x\nxz:  ^\nxz: Unsupported flag in the preset\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='6 x' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: 6 x\nxz: ^\nxz: Unsupported preset\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='66' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: 66\nxz:  ^\nxz: Unsupported flag in the preset\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='-6-' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: -6-\nxz:   ^\nxz: Unsupported flag in the preset\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='bogus' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: bogus\nxz: ^\nxz: Unknown filter name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='delta bogus lzma2' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: delta bogus lzma2\nxz:       ^\nxz: Unknown filter name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='averyveryverylongname' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: averyveryverylongname\nxz: ^\nxz: Unknown filter name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters=':dict=1MiB' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: :dict=1MiB\nxz: ^\nxz: Unknown filter name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='LZMA2' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: LZMA2\nxz: ^\nxz: Unknown filter name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict\nxz:       ^\nxz: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=\nxz:            ^\nxz: Option value cannot be empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:=1' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:=1\nxz:       ^\nxz: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:bogus=1' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:bogus=1\nxz:       ^\nxz: Unknown option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:averyveryverylongname=1' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:averyveryverylongname=1\nxz:       ^\nxz: Unknown option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=1' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=1\nxz:            ^\nxz: Value out of range\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=x' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=x\nxz:            ^\nxz: Value is not a non-negative decimal integer\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=64Kb' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=64Kb\nxz:              ^\nxz: Invalid multiplier suffix (KiB, MiB, or GiB)\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=64KiBx' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=64KiBx\nxz:              ^\nxz: Invalid multiplier suffix (KiB, MiB, or GiB)\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=64x' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=64x\nxz:              ^\nxz: Invalid multiplier suffix (KiB, MiB, or GiB)\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=4GiB' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=4GiB\nxz:            ^\nxz: Value out of range\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=99999999999' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=99999999999\nxz:            ^\nxz: Value out of range\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=4294967296' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=4294967296\nxz:            ^\nxz: Value out of range\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=4294967295' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=4294967295\nxz:            ^\nxz: Value out of range\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:dict=2GiB' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:dict=2GiB\nxz:            ^\nxz: Value out of range\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:lc=1k' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:lc=1k\nxz:           ^\nxz: This option does not support any multiplier suffixes\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:lc=5' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:lc=5\nxz:          ^\nxz: Value out of range\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:lc=3,lp=2' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:lc=3,lp=2\nxz:                ^\nxz: The sum of lc and lp must not exceed 4\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:lp=2 ' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:lp=2 \nxz:           ^\nxz: The sum of lc and lp must not exceed 4\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='delta lzma2:lp=2 x86' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: delta lzma2:lp=2 x86\nxz:                 ^\nxz: The sum of lc and lp must not exceed 4\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:mode=slow' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:mode=slow\nxz:            ^\nxz: Invalid option value\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:mode=averyveryverylong' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:mode=averyveryverylong\nxz:            ^\nxz: Invalid option value\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:mf=bt9,dict=1' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:mf=bt9,dict=1\nxz:          ^\nxz: Invalid option value\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:preset=x' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:preset=x\nxz:              ^\nxz: Unsupported preset\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='lzma2:preset=6x' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2:preset=6x\nxz:               ^\nxz: Unsupported flag in the preset\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='delta:dist=0 lzma2' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: delta:dist=0 lzma2\nxz:            ^\nxz: Value out of range\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='delta:dist=257 lzma2' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: delta:dist=257 lzma2\nxz:            ^\nxz: Value out of range\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='delta:dist=1k lzma2' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: delta:dist=1k lzma2\nxz:             ^\nxz: This option does not support any multiplier suffixes\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='x86:bogus=1 lzma2' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: x86:bogus=1 lzma2\nxz:     ^\nxz: Unknown option name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters='arm:start=3 lzma2' f | wc -c; echo rc=$?",
+        "12\nrc=0\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --filters=bogus f.xz | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: bogus\nxz: ^\nxz: Unknown filter name\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --filters='lzma2 delta' f.xz | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: lzma2 delta\nxz:            ^\nxz: Invalid filter chain ('lzma2' missing at the end?)\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --filters='delta lzma2' f > r; xz -dc -F raw --filters='delta lzma2' r | cmp - f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters1=bogus f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters1=FILTERS option:\nxz: bogus\nxz: ^\nxz: Unknown filter name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters9='lzma1' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters9=FILTERS option:\nxz: lzma1\nxz: ^\nxz: This filter cannot be used in the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters3='lzma2 x86' f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters3=FILTERS option:\nxz: lzma2 x86\nxz:          ^\nxz: Invalid filter chain ('lzma2' missing at the end?)\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters0=lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: unrecognized option '--filters0=lzma2'\nxz: Try 'xz --help' for more information.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filter=lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: option '--filter=lzma2' is ambiguous; possibilities: '--filters' '--filters1' '--filters2' '--filters3' '--filters4' '--filters5' '--filters6' '--filters7' '--filters8' '--filters9' '--filters-help'\nxz: Try 'xz --help' for more information.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters=FILTERS option:\nxz: f\nxz: ^\nxz: Unknown filter name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --filters2=bogus f.xz | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: Error in --filters2=FILTERS option:\nxz: bogus\nxz: ^\nxz: Unknown filter name\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size=30000 f | sha256sum; echo rc=$?",
+        "5426b568f991ce0c52cac34059380780c126e1c67134ee4935dbd9093d3b65b9  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --block-size=30000 f | sha256sum; echo rc=$?",
+        "80927b27041b612813ed055e28aa806a885dd3e5ce4f6aa57bfc5e32e3aff638  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --block-size=108894 f | sha256sum; xz -c -T1 --block-size=108895 f | sha256sum; xz -c -T1 f | sha256sum; echo rc=$?",
+        "daf3fb7267043b98c9a4e1bac2c7735966df00b107f1d9baae31702d4a99c6a3  -\ndaf3fb7267043b98c9a4e1bac2c7735966df00b107f1d9baae31702d4a99c6a3  -\ndaf3fb7267043b98c9a4e1bac2c7735966df00b107f1d9baae31702d4a99c6a3  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size=x f; echo rc=$?",
+        "rc=1\n",
+        "xz: x: Value is not a non-negative decimal integer\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size= f; echo rc=$?",
+        "rc=1\n",
+        "xz: : Value is not a non-negative decimal integer\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size=1x f; echo rc=$?",
+        "rc=1\n",
+        "xz: x: Invalid multiplier suffix\nxz: Valid suffixes are 'KiB' (2^10), 'MiB' (2^20), and 'GiB' (2^30).\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size=max f | sha256sum; echo rc=$?",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  -\nrc=0\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size=9223372036854775807 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size=9223372036854775808 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Value of the option 'block-size' must be in the range [0, 9223372036854775807]\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size=1125899906842624 f | sha256sum; echo rc=$?",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  -\nrc=0\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size=1125899906842625 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --block-size=x f.xz | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: x: Value is not a non-negative decimal integer\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=30000 f | sha256sum; xz -c --block-size=30000 f | sha256sum; echo rc=$?",
+        "5426b568f991ce0c52cac34059380780c126e1c67134ee4935dbd9093d3b65b9  -\n5426b568f991ce0c52cac34059380780c126e1c67134ee4935dbd9093d3b65b9  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --block-list=30000 f | sha256sum; xz -c -T1 --block-size=30000 f | sha256sum; echo rc=$?",
+        "80927b27041b612813ed055e28aa806a885dd3e5ce4f6aa57bfc5e32e3aff638  -\n80927b27041b612813ed055e28aa806a885dd3e5ce4f6aa57bfc5e32e3aff638  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=10000,20000,0 f | sha256sum; echo rc=$?",
+        "d03d9ae3ef962cca7d34790c8a88c08df73dda8540814c7dfd4ceccab45d6da1  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --block-list=10000,20000,0 f | sha256sum; echo rc=$?",
+        "4f1808178b9382849d18845493a1a850d8f852442deb60decccdcb217cdc1584  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list= f; echo rc=$?",
+        "rc=1\n",
+        "xz: : Invalid argument to --block-list\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=,1000 f; echo rc=$?",
+        "rc=1\n",
+        "xz: ,1000: Invalid argument to --block-list\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=x f; echo rc=$?",
+        "rc=1\n",
+        "xz: x: Value is not a non-negative decimal integer\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=1000,x f; echo rc=$?",
+        "rc=1\n",
+        "xz: x: Value is not a non-negative decimal integer\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=0,1000 f; echo rc=$?",
+        "rc=1\n",
+        "xz: 0 can only be used as the last element in --block-list\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=1000,0,0 f; echo rc=$?",
+        "rc=1\n",
+        "xz: 0 can only be used as the last element in --block-list\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=1: f; echo rc=$?",
+        "rc=1\n",
+        "xz: In --block-list, block size is missing after filter chain number '1:'\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=1000,2: f; echo rc=$?",
+        "rc=1\n",
+        "xz: In --block-list, block size is missing after filter chain number '2:'\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=1:1000 f; echo rc=$?",
+        "rc=1\n",
+        "xz: filter chain 1 used by --block-list but not specified with --filters1=\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=3:1000,2:1000 --filters3=lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: filter chain 2 used by --block-list but not specified with --filters2=\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=a:1000 f; echo rc=$?",
+        "rc=1\n",
+        "xz: a:1000: Value is not a non-negative decimal integer\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=10:1000 f; echo rc=$?",
+        "rc=1\n",
+        "xz: :1000: Invalid multiplier suffix\nxz: Valid suffixes are 'KiB' (2^10), 'MiB' (2^20), and 'GiB' (2^30).\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters1='delta lzma2:dict=64KiB' --filters2='lzma2:preset=0' --block-list='1:30000,2:30000,40000' f | sha256sum; echo rc=$?",
+        "e832dd53d6533ee4d213328339cdccbcf5d87d68d9f97526b3dd55bda57bf33b  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --filters1='delta lzma2:dict=64KiB' --filters2='lzma2:preset=0' --block-list='1:30000,2:30000,40000' f | sha256sum; echo rc=$?",
+        "da66b79acdee9aebaba585d05cf9603ada2c50d054a38fee929417ef15fd9168  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=25000,5000 --block-size=10000 f | sha256sum; xz -c -T1 --block-list=25000,5000 --block-size=10000 f | sha256sum; echo rc=$?",
+        "f941bf6b2b9e1bfad8520c617326452d2afdec7d416a32da9492e072fb9b3457  -\na763061ce199a6d9419ee3958309f21b9f1135028e1844093992a316db5d5f2a  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzma --block-list=30000 f | sha256sum; echo rc=$?",
+        "44d242b9ad0b7d2896ad226c59bb60d5b82d069650b46e4c5e4d81b6f8ced9f5  -\nrc=0\n",
+        "xz: --block-list is ignored unless compressing to the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --lzma2 --block-list=30000 f | sha256sum; echo rc=$?",
+        "d5dbd6a474eeba15db0550cfafe06ffb8d07c02face0e1114f0d3752c93badfd  -\nrc=0\n",
+        "xz: --block-list is ignored unless compressing to the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --block-list=30000 f.xz | cmp - f; echo rc=$?",
+        "rc=0\n",
+        "xz: --block-list is ignored unless compressing to the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -t --block-list=30000 f.xz; echo rc=$?",
+        "rc=0\n",
+        "xz: --block-list is ignored unless compressing to the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -l --block-list=30000 f.xz | tail -1 | awk '{print $1, $2}'; echo rc=$?",
+        "1 1\nrc=0\n",
+        "xz: --block-list is ignored unless compressing to the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc --block-list=x f.xz | cmp - f; echo rc=$?",
+        "rc=1\n",
+        "xz: x: Value is not a non-negative decimal integer\ncmp: EOF on - which is empty\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -F raw --block-list=30000 --lzma2 f; echo rc=$?; ls",
+        "rc=1\nf\n",
+        "xz: --block-list is ignored unless compressing to the .xz format\nxz: With --format=raw, --suffix=.SUF is required unless writing to stdout\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzip --block-list=30000 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Compression of lzip files (.lz) is not supported\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F lzma --block-list=30000 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: --block-list is ignored unless compressing to the .xz format\nxz: The .lzma format supports only the LZMA1 filter\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=1:30000 --lzma1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: filter chain 1 used by --block-list but not specified with --filters1=\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=1:30000,40000 --filters1=lzma2 --lzma1 f; echo rc=$?",
+        "rc=1\n",
+        "xz: LZMA1 cannot be used with the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=1:30000, --filters1=lzma2 --x86 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported options in filter chain 0\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --block-list=1:30000, --filters1=lzma2 --x86 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size=30000 --x86 f; echo rc=$?",
+        "rc=1\n",
+        "xz: Unsupported filter chain or filter options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --filters1='arm:start=3 lzma2' --block-list=30000,1:30000 f | wc -c; echo rc=$?",
+        "0\nrc=0\n",
+        "xz: Error changing to filter chain 1: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters1='arm:start=3 lzma2' --block-list=30000,1:30000 f | wc -c; echo rc=$?",
+        "12\nrc=0\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --filters1='arm:start=3 lzma2' --block-list=108894,1:30000 f | wc -c; echo rc=$?",
+        "0\nrc=0\n",
+        "xz: Error changing to filter chain 1: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters1='arm:start=3 lzma2' --block-list=108894,1:30000 f | wc -c; echo rc=$?",
+        "4952\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --filters1='arm:start=3 lzma2' --block-list=200000,1:30000 f | wc -c; echo rc=$?",
+        "4948\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --filters1='arm:start=3 lzma2' --block-list=1:30000 f | wc -c; echo rc=$?",
+        "0\nrc=0\n",
+        "xz: f: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; cp f g; xz -c -T1 --filters1='arm:start=3 lzma2' --block-list=30000,1:30000 f g | wc -c; echo rc=$?",
+        "0\nrc=0\n",
+        "xz: Error changing to filter chain 1: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; cp f g; xz -T1 --filters1='arm:start=3 lzma2' --block-list=30000,1:30000 f g; echo rc=$?; ls",
+        "rc=1\nf\nf.xz\ng\n",
+        "xz: Error changing to filter chain 1: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --filters-help; echo rc=$?",
+        "Filter chains are set using the --filters=FILTERS or --filters1=FILTERS ...\n--filters9=FILTERS options. Each filter in the chain can be separated by\nspaces or '--'. Alternatively a preset <0-9>[e] can be specified instead of\na filter chain.\n\nThe supported filters and their options are:\nlzma2:preset=<0-9[e]>,dict=<4KiB-1536MiB>,lc=<0-4>,lp=<0-4>,pb=<0-4>,mode=<fast|normal>,nice=<2-273>,mf=<hc3|hc4|bt2|bt3|bt4>,depth=<0-4294967295>\nx86:start=<0-4294967295>\narm:start=<0-4294967295>\narmthumb:start=<0-4294967295>\narm64:start=<0-4294967295>\nriscv:start=<0-4294967295>\npowerpc:start=<0-4294967295>\nia64:start=<0-4294967295>\nsparc:start=<0-4294967295>\ndelta:dist=<1-256>\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --filters-help --robot; echo rc=$?",
+        "Filter chains are set using the --filters=FILTERS or --filters1=FILTERS ...\n--filters9=FILTERS options. Each filter in the chain can be separated by\nspaces or '--'. Alternatively a preset <0-9>[e] can be specified instead of\na filter chain.\n\nThe supported filters and their options are:\nlzma2:preset=<0-9[e]>,dict=<4KiB-1536MiB>,lc=<0-4>,lp=<0-4>,pb=<0-4>,mode=<fast|normal>,nice=<2-273>,mf=<hc3|hc4|bt2|bt3|bt4>,depth=<0-4294967295>\nx86:start=<0-4294967295>\narm:start=<0-4294967295>\narmthumb:start=<0-4294967295>\narm64:start=<0-4294967295>\nriscv:start=<0-4294967295>\npowerpc:start=<0-4294967295>\nia64:start=<0-4294967295>\nsparc:start=<0-4294967295>\ndelta:dist=<1-256>\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -q --filters-help | head -3; echo rc=$?",
+        "Filter chains are set using the --filters=FILTERS or --filters1=FILTERS ...\n--filters9=FILTERS options. Each filter in the chain can be separated by\nspaces or '--'. Alternatively a preset <0-9>[e] can be specified instead of\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --filters-help f | tail -2; ls; echo rc=$?",
+        "sparc:start=<0-4294967295>\ndelta:dist=<1-256>\nf\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --lzma2=bogus --filters-help | tail -1; echo rc=$?",
+        "rc=0\n",
+        "xz: bogus: Options must be 'name=value' pairs separated with commas\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --filters-help --lzma2=bogus | tail -1; echo rc=$?",
+        "delta:dist=<1-256>\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --robot --filters-help; echo rc=$?",
+        "lzma2:preset=<0-9[e]>,dict=<4KiB-1536MiB>,lc=<0-4>,lp=<0-4>,pb=<0-4>,mode=<fast|normal>,nice=<2-273>,mf=<hc3|hc4|bt2|bt3|bt4>,depth=<0-4294967295>\nx86:start=<0-4294967295>\narm:start=<0-4294967295>\narmthumb:start=<0-4294967295>\narm64:start=<0-4294967295>\nriscv:start=<0-4294967295>\npowerpc:start=<0-4294967295>\nia64:start=<0-4294967295>\nsparc:start=<0-4294967295>\ndelta:dist=<1-256>\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --filters-help --robot | head -2; echo rc=$?",
+        "Filter chains are set using the --filters=FILTERS or --filters1=FILTERS ...\n--filters9=FILTERS options. Each filter in the chain can be separated by\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -qq --filters-help | tail -1; echo rc=$?",
+        "delta:dist=<1-256>\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -d --filters-help | tail -1; echo rc=$?",
+        "delta:dist=<1-256>\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; lzma --filters-help | tail -1; echo rc=$?",
+        "delta:dist=<1-256>\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --filters=bogus --filters-help | tail -1; echo rc=$?",
+        "rc=0\n",
+        "xz: Error in --filters=FILTERS option:\nxz: bogus\nxz: ^\nxz: Unknown filter name\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --block-list=x --filters-help | tail -1; echo rc=$?",
+        "rc=0\n",
+        "xz: x: Value is not a non-negative decimal integer\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz --filters-hel | tail -1; echo rc=$?",
+        "delta:dist=<1-256>\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --lzma2= f | sha256sum; xz -c --lzma2 f | sha256sum; echo rc=$?",
+        "9d0a8fa826db45726dbe111d57998fdf8bad6bd6fe7f92b9cb9cd01c7427cf11  -\n9d0a8fa826db45726dbe111d57998fdf8bad6bd6fe7f92b9cb9cd01c7427cf11  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-size 30000 f | sha256sum; xz -c --block-size=30000 f | sha256sum; echo rc=$?",
+        "5426b568f991ce0c52cac34059380780c126e1c67134ee4935dbd9093d3b65b9  -\n5426b568f991ce0c52cac34059380780c126e1c67134ee4935dbd9093d3b65b9  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --filters 'lzma2:dict=64KiB' f | sha256sum; echo rc=$?",
+        "51253a473c4030c670f440ff8f6567ec9db5f9f0953005acfd080220515fc493  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block f; echo rc=$?",
+        "rc=1\n",
+        "xz: option '--block' is ambiguous; possibilities: '--block-size' '--block-list'\nxz: Try 'xz --help' for more information.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-s=30000 f | sha256sum; echo rc=$?",
+        "5426b568f991ce0c52cac34059380780c126e1c67134ee4935dbd9093d3b65b9  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --delt --lzma2 f | sha256sum; xz -c --delta --lzma2 f | sha256sum; echo rc=$?",
+        "6fa8c800438e9449c228589fd79e78cac1dd6c807459ecb9e19e981a780af7ad  -\n6fa8c800438e9449c228589fd79e78cac1dd6c807459ecb9e19e981a780af7ad  -\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --ar --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: option '--ar' is ambiguous; possibilities: '--arm' '--armthumb' '--arm64'\nxz: Try 'xz --help' for more information.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --l f; echo rc=$?",
+        "rc=1\n",
+        "xz: option '--l' is ambiguous; possibilities: '--list' '--lzma1' '--lzma2' '--long-help'\nxz: Try 'xz --help' for more information.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -F raw --block-list=30000 f 2>&1 >/dev/null | head -5; echo rc=$?",
+        "xz: --block-list is ignored unless compressing to the .xz format\nxz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\nxz: Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: 94 MiB of memory is required. The limiter is disabled.\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -Q -F lzma --block-list=30000 f | sha256sum; echo rc=$?",
+        "44d242b9ad0b7d2896ad226c59bb60d5b82d069650b46e4c5e4d81b6f8ced9f5  -\nrc=0\n",
+        "xz: --block-list is ignored unless compressing to the .xz format\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cqq -F lzma --block-list=30000 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cq -F lzma --block-list=30000 --lzma2 f; echo rc=$?",
+        "rc=1\n",
+        "xz: The .lzma format supports only the LZMA1 filter\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -l -F lzma --block-list=30000 f.xz; echo rc=$?",
+        "rc=1\n",
+        "xz: --block-list is ignored unless compressing to the .xz format\nxz: --list works only on .xz files (--format=xz or --format=auto)\nxz: Try 'lzmainfo' with .lzma files.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw -S .r --block-list=30000 f | sha256sum; echo rc=$?",
+        "d5dbd6a474eeba15db0550cfafe06ffb8d07c02face0e1114f0d3752c93badfd  -\nrc=0\n",
+        "xz: --block-list is ignored unless compressing to the .xz format\nxz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -F raw --filters='delta lzma2' f > r; xz -dcvv -F raw --filters='delta lzma2' r 2>&1 >/dev/null | head -3; echo rc=$?",
+        "xz: Filter chain: --delta=dist=1 --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: 9 MiB of memory is required. The limiter is disabled.\nr: 7470 B / 106.3 KiB = 0.069\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=10000,20000,30000 f > f.xz; xz -dc f.xz | cmp - f; xz -l f.xz | tail -1 | awk '{print $1, $2, $5}'; echo rc=$?",
+        "1 5 106.3\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c --block-list=1KiB,2k f > f.xz; xz -l f.xz | tail -1 | awk '{print $1, $2}'; xz -dc f.xz | cmp - f; echo rc=$?",
+        "1 54\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -v --block-list=30000 f; echo rc=$?",
+        "rc=0\n",
+        "f: 5736 B / 106.3 KiB = 0.053\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -T1 --filters1='arm:start=3 lzma2' --block-list=30000,1:30000 f; echo rc=$?; ls; wc -c < f.xz",
+        "rc=1\nf\nf.xz\n0\n",
+        "xz: Error changing to filter chain 1: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -T1 --filters1='arm:start=3 lzma2' --block-list=30000,1:30000 f; echo rc=$?; xz f; echo rc=$?",
+        "rc=1\nrc=1\n",
+        "xz: Error changing to filter chain 1: Unsupported options\nxz: f.xz: File exists\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cq -T1 --filters1='arm:start=3 lzma2' --block-list=30000,1:30000 f | wc -c; echo rc=$?",
+        "0\nrc=0\n",
+        "xz: Error changing to filter chain 1: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cqq -T1 --filters1='arm:start=3 lzma2' --block-list=30000,1:30000 f | wc -c; echo rc=$?",
+        "0\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c -T1 --filters1='arm:start=3 lzma2' --block-list=30000,1:30000 f > out; echo rc=$?",
+        "rc=1\n",
+        "xz: Error changing to filter chain 1: Unsupported options\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T4 --lzma2=preset=1 f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --lzma2=dict=1MiB,lc=3,lp=0,pb=2,mode=fast,nice=128,mf=hc4,depth=8\nxz: Using up to 4 threads.\nxz: 71 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 2 MiB of memory.\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T4 --x86=start=4096 --lzma2 f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --x86=start=4KiB --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: Using up to 4 threads.\nxz: 661 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 9 MiB of memory.\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T4 --riscv --delta --lzma2=preset=0 f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --riscv --delta=dist=1 --lzma2=dict=256KiB,lc=3,lp=0,pb=2,mode=fast,nice=128,mf=hc3,depth=4\nxz: Using up to 4 threads.\nxz: 23 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 1 MiB of memory.\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T4 --x86 --delta=dist=2 --lzma2=dict=1MiB f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --x86 --delta=dist=2 --lzma2=dict=1MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: Using up to 4 threads.\nxz: 87 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 2 MiB of memory.\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T4 --filters='delta:dist=4 lzma2:preset=1' f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --delta=dist=4 --lzma2=dict=1MiB,lc=3,lp=0,pb=2,mode=fast,nice=128,mf=hc4,depth=8\nxz: Using up to 4 threads.\nxz: 71 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 2 MiB of memory.\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T4 --block-size=30000 f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: Using up to 4 threads.\nxz: 373 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 9 MiB of memory.\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T4 --block-list=30000,0 f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: Using up to 4 threads.\nxz: 661 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 9 MiB of memory.\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T4 --block-list=30000 --block-size=64MiB f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: Using up to 4 threads.\nxz: 1141 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 9 MiB of memory.\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T4 --filters1='delta lzma2:dict=64KiB' --filters2='lzma2:preset=3' --block-list='1:30000,2:30000' f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Using up to 4 threads.\nxz: 125 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 5 MiB of memory.\nf: 9172 B / 106.3 KiB = 0.084\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T4 --filters1='delta lzma2:dict=64KiB' --block-list='1:30000,0:0' f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: Using up to 4 threads.\nxz: 661 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 9 MiB of memory.\nrc=0\n",
+        "",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -cvv -T+1 --lzma2=dict=64KiB f 2>&1 >/dev/null | head -4; echo rc=$?",
+        "xz: Filter chain: --lzma2=dict=64KiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: Using up to 1 threads.\nxz: 5 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 1 MiB of memory.\nrc=0\n",
+        "",
+        0
+      ],
+      ["cd /d; seq 1 20000 > f; xz ''; echo rc=$?", "rc=1\n", "xz: Empty filename, skipping\n", 0],
+      [
+        "cd /d; seq 1 20000 > f; xz -c '' f | wc -c; echo rc=$?",
+        "4956\nrc=0\n",
+        "xz: Empty filename, skipping\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -c f '' | wc -c; echo rc=$?",
+        "4956\nrc=0\n",
+        "xz: Empty filename, skipping\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -dc '' f.xz | wc -c; echo rc=$?",
+        "108894\nrc=0\n",
+        "xz: Empty filename, skipping\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -t '' f.xz; echo rc=$?",
+        "rc=1\n",
+        "xz: Empty filename, skipping\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -k f; xz -l '' f.xz | tail -1 | awk '{print $1, $2}'; echo rc=$?",
+        "1 1\nrc=0\n",
+        "xz: Empty filename, skipping\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -q ''; echo rc=$?",
+        "rc=1\n",
+        "xz: Empty filename, skipping\n",
+        0
+      ],
+      ["cd /d; seq 1 20000 > f; xz -qq ''; echo rc=$?", "rc=1\n", "", 0],
+      [
+        "cd /d; seq 1 20000 > f; xz -Q ''; echo rc=$?",
+        "rc=1\n",
+        "xz: Empty filename, skipping\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xz -v ''; echo rc=$?",
+        "rc=1\n",
+        "xz: Empty filename, skipping\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; lzma -c '' f | wc -c; echo rc=$?",
+        "4901\nrc=0\n",
+        "lzma: Empty filename, skipping\n",
+        0
+      ],
+      [
+        "cd /d; seq 1 20000 > f; xzcat ''; echo rc=$?",
+        "rc=1\n",
+        "xzcat: Empty filename, skipping\n",
+        0
+      ]
+    ]
   }
 ]

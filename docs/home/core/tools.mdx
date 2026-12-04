@@ -328,7 +328,7 @@ promise every option of the original program.
 </ResponseField>
 <ResponseField name="cp">
   Copy files or directories, including across mounts.
-  <Expandable title="26 flags">
+  <Expandable title="31 flags">
     <ResponseField name="--debug" />
     <ResponseField name="-r, -R, --recursive" />
     <ResponseField name="-a, --archive" />
@@ -355,6 +355,11 @@ promise every option of the original program.
     <ResponseField name="-s, --symbolic-link" />
     <ResponseField name="--remove-destination" />
     <ResponseField name="--attributes-only" />
+    <ResponseField name="--sparse <text>" />
+    <ResponseField name="--reflink[=<text>]" />
+    <ResponseField name="--keep-directory-symlink" />
+    <ResponseField name="-Z" />
+    <ResponseField name="--context[=<text>]" />
   </Expandable>
 </ResponseField>
 <ResponseField name="mv">
@@ -926,7 +931,7 @@ promise every option of the original program.
 </ResponseField>
 <ResponseField name="diff">
   Compare text files or directory trees.
-  <Expandable title="40 flags">
+  <Expandable title="54 flags">
     <ResponseField name="-i, --ignore-case" />
     <ResponseField name="-w, --ignore-all-space" />
     <ResponseField name="-b, --ignore-space-change" />
@@ -937,6 +942,7 @@ promise every option of the original program.
     <ResponseField name="--strip-trailing-cr" />
     <ResponseField name="--speed-large-files" />
     <ResponseField name="--horizon-lines <text>" />
+    <ResponseField name="-d, --minimal" />
     <ResponseField name="-a, --text" />
     <ResponseField name="--normal" />
     <ResponseField name="-e, --ed" />
@@ -948,6 +954,15 @@ promise every option of the original program.
     <ResponseField name="-U <text>" />
     <ResponseField name="--unified[=<text>]" />
     <ResponseField name="-y, --side-by-side" />
+    <ResponseField name="-D, --ifdef <text>" />
+    <ResponseField name="--line-format <text>" />
+    <ResponseField name="--old-line-format <text>" />
+    <ResponseField name="--new-line-format <text>" />
+    <ResponseField name="--unchanged-line-format <text>" />
+    <ResponseField name="--old-group-format <text>" />
+    <ResponseField name="--new-group-format <text>" />
+    <ResponseField name="--unchanged-group-format <text>" />
+    <ResponseField name="--changed-group-format <text>" />
     <ResponseField name="-W, --width <text>" />
     <ResponseField name="--left-column" />
     <ResponseField name="--suppress-common-lines" />
@@ -955,6 +970,7 @@ promise every option of the original program.
     <ResponseField name="-F, --show-function-line <text>" />
     <ResponseField name="-t, --expand-tabs" />
     <ResponseField name="-T, --initial-tab" />
+    <ResponseField name="--tabsize <text>" />
     <ResponseField name="-L, --label <text>" />
     <ResponseField name="--color[=<text>]" />
     <ResponseField name="-q, --brief" />
@@ -964,6 +980,9 @@ promise every option of the original program.
     <ResponseField name="--no-dereference" />
     <ResponseField name="-x, --exclude <text>" />
     <ResponseField name="-X, --exclude-from <path>" />
+    <ResponseField name="-S, --starting-file <text>" />
+    <ResponseField name="--ignore-file-name-case" />
+    <ResponseField name="--no-ignore-file-name-case" />
     <ResponseField name="--from-file <path>" />
     <ResponseField name="--to-file <path>" />
     <ResponseField name="-s, --report-identical-files" />
@@ -1077,7 +1096,7 @@ promise every option of the original program.
 </ResponseField>
 <ResponseField name="sort">
   Order lines.
-  <Expandable title="25 flags">
+  <Expandable title="30 flags">
     <ResponseField name="-r, --reverse" />
     <ResponseField name="-n, --numeric-sort" />
     <ResponseField name="-u, --unique" />
@@ -1103,6 +1122,11 @@ promise every option of the original program.
     <ResponseField name="--files0-from <path>" />
     <ResponseField name="--batch-size <text>" />
     <ResponseField name="--compress-program <text>" />
+    <ResponseField name="--sort <text>" />
+    <ResponseField name="--debug" />
+    <ResponseField name="-S, --buffer-size <text>" />
+    <ResponseField name="--parallel <text>" />
+    <ResponseField name="-T, --temporary-directory <text>" />
   </Expandable>
 </ResponseField>
 <ResponseField name="uniq">

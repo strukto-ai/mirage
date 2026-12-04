@@ -127,8 +127,10 @@ def test_repeated_dash_e_values_are_text():
     assert kinds == [TEXT, TEXT, TEXT, TEXT, PATH]
 
 
-def test_numeric_shorthand_not_a_path():
-    kinds = spec_word_kinds(SPECS["head"], ["-5", "file.txt"])
+def test_an_obsolete_count_is_not_a_path():
+    kinds = spec_word_kinds(SPECS["head"], ["-5", "file.txt"], "head")
+    assert kinds == [TEXT, PATH]
+    kinds = spec_word_kinds(SPECS["tail"], ["+5", "file.txt"], "tail")
     assert kinds == [TEXT, PATH]
 
 

@@ -18,12 +18,6 @@ use super::filter::{Bcj, Spec, is_valid};
 use super::stream::{block_header, check_size, stream_footer, stream_header};
 use super::vli::{vli_size, vli_whole};
 
-/// What liblzma counts a filter with no usage function of its own as
-/// using: every branch converter.
-const FILTER_USAGE: u64 = 1024;
-/// What liblzma 5.8.1 counts a delta decoder as using on the pinned
-/// image, the size of its coder.
-const DELTA_DECODER_STATE: u64 = 352;
 /// The oldest XZ Utils that reads every .xz file, as its version number.
 const VERSION_BASE: u32 = 50_000_002;
 /// The oldest that reads an empty LZMA2 block.
@@ -321,27 +315,7 @@ fn version_text(version: u32) -> String {
 }
 
 fn filter_text(spec: &Spec) -> String {
-    match *spec {
-        Spec::Lzma2(dict) => format!("--lzma2=dict={}", size_text(dict)),
-        Spec::Delta(distance) => format!("--delta=dist={distance}"),
-        Spec::Bcj(bcj, start) => {
-            let name = match bcj {
-                Bcj::X86 => "x86",
-                Bcj::PowerPc => "powerpc",
-                Bcj::Ia64 => "ia64",
-                Bcj::Arm => "arm",
-                Bcj::ArmThumb => "armthumb",
-                Bcj::Arm64 => "arm64",
-                Bcj::Sparc => "sparc",
-                Bcj::RiscV => "riscv",
-            };
-            if start == 0 {
-                format!("--{name}")
-            } else {
-                format!("--{name}=start={}", size_text(start))
-            }
-        }
-    }
+    spec.text(size_text)
 }
 
 /// liblzma's lzma_raw_decoder_memusage: each filter's usage and the
@@ -352,11 +326,7 @@ fn memusage(filters: &[Spec]) -> u64 {
     }
     filters
         .iter()
-        .map(|spec| match *spec {
-            Spec::Lzma2(dict) => decoder_usage(dict, true),
-            Spec::Delta(_) => DELTA_DECODER_STATE,
-            Spec::Bcj(..) => FILTER_USAGE,
-        })
+        .map(|spec| spec.usage(decoder_usage))
         .fold(MEMUSAGE_BASE, u64::saturating_add)
 }
 

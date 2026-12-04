@@ -36,7 +36,7 @@
       }
     },
     {
-      "id": "find_test_after_a_chain_action_is_refused_under_a_group",
+      "id": "find_test_after_a_chain_action_runs_under_a_group",
       "seq": 16100272,
       "targets": [
         "ram",
@@ -63,11 +63,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/fchain2 && printf x > /data/fchain2/a && printf x > /data/fchain2/b && printf x > /data/fchain2/c && find /data/fchain2 -type f -print \\( -name a -o -name b \\) -delete; find /data/fchain2 -type f -print ! -name a -delete; ls /data/fchain2",
+      "command": "mkdir -p /data/fchain2 && printf x > /data/fchain2/a && printf x > /data/fchain2/b && printf x > /data/fchain2/c && find /data/fchain2 -type f -print \\( -name a -o -name b \\) -delete | sort; find /data/fchain2 -type f -print ! -name a -delete; ls /data/fchain2; printf x > /data/fchain2/a; printf x > /data/fchain2/b; printf x > /data/fchain2/c",
       "expect": {
         "exit": 0,
-        "stdout": "a\nb\nc\n",
-        "stderr": "find: -name: tests after actions are not supported\nfind: -name: tests after actions are not supported\n"
+        "stdout": "/data/fchain2/a\n/data/fchain2/b\n/data/fchain2/c\n/data/fchain2/c\n",
+        "stderr": ""
       }
     },
     {
@@ -103,6 +103,41 @@
         "exit": 0,
         "stdout": "< echo ... /data/fok/f > ? hi /data/fok/f\n< echo ... /data/fok/f > ? rc=0\n< pwd ... /data/fok/f > ? /data/fok\n< echo ... /data/fok/f > ? again /data/fok/f\n< echo ... /data/fok/f > ? < cat ... /data/fok/f > ? cat: -: Bad file descriptor\ncat: closing standard input: Bad file descriptor\n/data/fok/f\nfind: missing argument to `-ok'\nrc=1\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "find_tests_after_actions_and_samefile",
+      "seq": 615007,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_find/d/e; echo x > /data/mo_find/d/a; find /data/mo_find/d -print -name e -printf 'E:%p\\n' | sort; find /data/mo_find/d -name e -print -o -printf 'O:%p\\n' | sort; find /data/mo_find/d -fprint /data/mo_find/out -name a; sort /data/mo_find/out; find /data/mo_find -samefile /data/mo_find/d/a; find /data/mo_find -type d ! -samefile /data/mo_find/d | sort; find /data/mo_find -samefile /data/mo_find/missing; echo rc=$?; rm -r /data/mo_find",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/mo_find/d\n/data/mo_find/d/a\n/data/mo_find/d/e\nE:/data/mo_find/d/e\n/data/mo_find/d/e\nO:/data/mo_find/d\nO:/data/mo_find/d/a\n/data/mo_find/d\n/data/mo_find/d/a\n/data/mo_find/d/e\n/data/mo_find/d/a\n/data/mo_find\n/data/mo_find/d/e\nrc=1\n",
+        "stderr": "find: '/data/mo_find/missing': No such file or directory\n"
       }
     }
   ]

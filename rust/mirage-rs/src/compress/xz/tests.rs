@@ -5,8 +5,22 @@ const HELLO_LZMA: &[u8] = b"\x5d\x00\x00\x80\x00\xff\xff\xff\xff\xff\xff\xff\xff
 const HELLO_LZIP: &[u8] = b"LZIP\x01\x0c\x00\x34\x19\x49\xee\x8d\xdd\x3d\x3a\xdf\xff\xff\xdd\x12\x00\x00\x20\x30\x3a\x36\x06\x00\x00\x00\x00\x00\x00\x00\x2a\x00\x00\x00\x00\x00\x00\x00";
 const HELLO_RAW: &[u8] = b"\x01\x00\x05hello\n\x00";
 
+pub(super) fn layout(container: Container) -> Layout {
+    match container {
+        Container::Xz { threaded, .. } => Layout::Xz { threaded },
+        Container::Lzma => Layout::Lzma,
+        Container::Raw => Layout::Raw,
+    }
+}
+
+/// What preset `level` (6 for -1) settles for `container`.
+fn preset(level: i32, extreme: bool, container: Container) -> Settled {
+    let level = if level < 0 { 6 } else { level as u32 };
+    Settled::preset(level, extreme, layout(container))
+}
+
 fn pack(level: i32, extreme: bool, container: Container, input: &[u8]) -> Vec<u8> {
-    let mut encoder = Encoder::new(level, extreme, container);
+    let mut encoder = Encoder::new(&preset(level, extreme, container), container).unwrap();
     let mut out = Vec::new();
     let mut window = [0; 4096];
     for (index, chunk) in input.chunks(65536).enumerate() {
@@ -154,19 +168,23 @@ fn a_stored_block_holds_its_input_in_uncompressed_chunks() {
     let input: Vec<u8> = (0..150_000u32)
         .map(|i| (i % 7) as u8 ^ (i >> 9) as u8)
         .collect();
-    let options = Options::preset(0, false);
+    let options = lzma::Options::preset(0, false);
     let mut data = Vec::new();
     assert!(Lzma2Encoder::new(&options).encode(&input, true, &mut data));
     let mut check = Check::Crc32.start();
     check.update(&input);
+    let settled = preset(0, false, xz(Check::Crc32, true));
     let block = Block {
-        lzma2: Lzma2Encoder::new(&options),
+        stages: Stages::new(&specs(&settled.chain)).unwrap(),
+        lzma2: None,
+        flagged: Flagged::of(&settled.chain).unwrap(),
+        specs: specs(&settled.chain),
         check,
         uncompressed: input.len() as u64,
         compressed: 0,
         data,
     };
-    let mut writer = XzStreamEncoder::new(options, Check::Crc32, true);
+    let mut writer = XzStreamEncoder::new(&settled, Check::Crc32, true);
     let mut out = Vec::new();
     assert!(!writer.encode(&[], false, &mut out).unwrap());
     let start = out.len();
@@ -222,7 +240,10 @@ fn each_format_decodes_only_what_it_accepts() {
         assert_eq!(decode(Accept::Lzma, HELLO_LZIP), refused());
         assert_eq!(decode(Accept::Lzip, HELLO_LZIP), hello());
         assert_eq!(decode(Accept::Lzip, HELLO_XZ), refused());
-        assert_eq!(decode(Accept::Raw(1 << 23), HELLO_RAW), hello());
+        assert_eq!(
+            decode(Accept::Raw(vec![Spec::Lzma2(1 << 23)]), HELLO_RAW),
+            hello()
+        );
         assert_eq!(decode(Accept::Auto, HELLO_RAW), refused());
         assert_eq!(decode(Accept::Auto, b""), refused());
         assert_eq!(
@@ -230,7 +251,7 @@ fn each_format_decodes_only_what_it_accepts() {
             (vec![], Some(UNSUPPORTED.to_string()))
         );
         assert_eq!(
-            decode(Accept::Raw(1 << 23), b""),
+            decode(Accept::Raw(vec![Spec::Lzma2(1 << 23)]), b""),
             (vec![], Some(TRUNCATED.to_string()))
         );
         assert_eq!(
@@ -246,7 +267,13 @@ fn what_follows_a_stream_is_judged_by_its_format() {
         let decode = |accept, parts: &[&[u8]]| unpack(accept, false, &parts.concat(), width);
         let corrupt = (b"hello\n".to_vec(), Some(CORRUPT.to_string()));
         assert_eq!(decode(Accept::Auto, &[HELLO_LZMA, b"junk"]), corrupt);
-        assert_eq!(decode(Accept::Raw(1 << 23), &[HELLO_RAW, b"junk"]), corrupt);
+        assert_eq!(
+            decode(
+                Accept::Raw(vec![Spec::Lzma2(1 << 23)]),
+                &[HELLO_RAW, b"junk"]
+            ),
+            corrupt
+        );
         assert_eq!(
             decode(Accept::Auto, &[HELLO_LZIP, b"junk"]),
             (b"hello\n".to_vec(), None)
@@ -687,20 +714,21 @@ const MEMUSAGE: [PresetCounts; 20] = [
 
 #[test]
 fn each_preset_counts_the_memory_liblzma_counts() {
-    for (preset, extreme, encoders, decoders, threaded) in MEMUSAGE {
-        let options = Options::preset(preset, extreme);
-        let at = format!("preset {preset}, extreme {extreme}");
+    for (level, extreme, encoders, decoders, threaded) in MEMUSAGE {
+        let lzma1 = Settled::preset(level, extreme, Layout::Lzma);
+        let lzma2 = Settled::preset(level, extreme, Layout::Raw);
+        let at = format!("preset {level}, extreme {extreme}");
         assert_eq!(
-            [options.encoder_memory(false), options.encoder_memory(true)],
+            [lzma1.encoder_memory(), lzma2.encoder_memory()],
             encoders,
             "{at}"
         );
         assert_eq!(
-            [options.decoder_memory(false), options.decoder_memory(true)],
+            [lzma1.decoder_memory(), lzma2.decoder_memory()],
             decoders,
             "{at}"
         );
-        let counts = [1, 2, 3, 4, 16].map(|threads| threaded_memory(&options, threads));
+        let counts = [1, 2, 3, 4, 16].map(|threads| threaded_memory(&lzma2, threads));
         assert_eq!(counts, threaded, "{at}");
     }
 }
@@ -708,7 +736,12 @@ fn each_preset_counts_the_memory_liblzma_counts() {
 #[test]
 fn xz_vv_names_the_chain_threads_and_memory_as_xz_does() {
     assert_eq!(
-        describe(-1, false, xz(Check::Crc64, true), 1),
+        describe(
+            &preset(-1, false, xz(Check::Crc64, true)),
+            xz(Check::Crc64, true),
+            1,
+            false
+        ),
         [
             "Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0",
             "Using up to 1 threads.",
@@ -717,7 +750,12 @@ fn xz_vv_names_the_chain_threads_and_memory_as_xz_does() {
         ]
     );
     assert_eq!(
-        describe(0, false, xz(Check::Crc64, true), 4),
+        describe(
+            &preset(0, false, xz(Check::Crc64, true)),
+            xz(Check::Crc64, true),
+            4,
+            false
+        ),
         [
             "Filter chain: --lzma2=dict=256KiB,lc=3,lp=0,pb=2,mode=fast,nice=128,mf=hc3,depth=4",
             "Using up to 4 threads.",
@@ -726,7 +764,12 @@ fn xz_vv_names_the_chain_threads_and_memory_as_xz_does() {
         ]
     );
     assert_eq!(
-        describe(1, false, xz(Check::Crc64, true), 2),
+        describe(
+            &preset(1, false, xz(Check::Crc64, true)),
+            xz(Check::Crc64, true),
+            2,
+            false
+        ),
         [
             "Filter chain: --lzma2=dict=1MiB,lc=3,lp=0,pb=2,mode=fast,nice=128,mf=hc4,depth=8",
             "Using up to 2 threads.",
@@ -735,14 +778,24 @@ fn xz_vv_names_the_chain_threads_and_memory_as_xz_does() {
         ]
     );
     assert_eq!(
-        describe(6, false, xz(Check::Crc64, true), 16384)[1..3],
+        describe(
+            &preset(6, false, xz(Check::Crc64, true)),
+            xz(Check::Crc64, true),
+            16384,
+            false
+        )[1..3],
         [
             "Using up to 16384 threads.",
             "2705018 MiB of memory is required. The limiter is disabled.",
         ]
     );
     assert_eq!(
-        describe(-1, false, xz(Check::Crc64, false), 1),
+        describe(
+            &preset(-1, false, xz(Check::Crc64, false)),
+            xz(Check::Crc64, false),
+            1,
+            false
+        ),
         [
             "Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0",
             "94 MiB of memory is required. The limiter is disabled.",
@@ -750,7 +803,7 @@ fn xz_vv_names_the_chain_threads_and_memory_as_xz_does() {
         ]
     );
     assert_eq!(
-        describe(3, true, Container::Lzma, 1),
+        describe(&preset(3, true, Container::Lzma), Container::Lzma, 1, false),
         [
             "Filter chain: --lzma1=dict=4MiB,lc=3,lp=0,pb=2,mode=normal,nice=192,mf=bt4,depth=0",
             "48 MiB of memory is required. The limiter is disabled.",
@@ -758,7 +811,7 @@ fn xz_vv_names_the_chain_threads_and_memory_as_xz_does() {
         ]
     );
     assert_eq!(
-        describe(-1, false, Container::Raw, 1)[1],
+        describe(&preset(-1, false, Container::Raw), Container::Raw, 1, false)[1],
         "94 MiB of memory is required. The limiter is disabled."
     );
 }

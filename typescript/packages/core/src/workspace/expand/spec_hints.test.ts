@@ -80,8 +80,9 @@ describe('specWordKinds', () => {
     ])
   })
 
-  it('numeric shorthand is not a path', () => {
-    expect(specWordKinds(specOf('head'), ['-5', 'file.txt'])).toEqual([TEXT, PATH])
+  it('an obsolete count is not a path', () => {
+    expect(specWordKinds(specOf('head'), ['-5', 'file.txt'], 'head')).toEqual([TEXT, PATH])
+    expect(specWordKinds(specOf('tail'), ['+5', 'file.txt'], 'tail')).toEqual([TEXT, PATH])
   })
 
   // Expression syntax is TEXT, never left to the shape heuristic: the

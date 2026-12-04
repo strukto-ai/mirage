@@ -214,21 +214,28 @@ export async function runFind(
     const io = ios[i]
     return kept[i] === true && io !== undefined ? [{ step, io }] : []
   })
-  const runs: PathSpec[][] = paths.map(() => [])
+  const runs: PathRecord[][] = paths.map(() => [])
   let merged = new IOResult()
   for (const { step, io } of done) {
     const owner = mounts.rootOf(step.start.virtual)
-    for (const { path: row } of io.records ?? []) {
+    for (const record of io.records ?? []) {
+      const row = record.path
       const kept = step.alone
         ? row.virtual === step.start.virtual
         : mounts.rootOf(row.virtual) === owner && !(between[step.index]?.has(row.virtual) ?? false)
-      if (kept) runs[step.index]?.push(row)
+      if (kept) runs[step.index]?.push(record)
     }
     merged = await merged.merge(io)
   }
-  for (const rows of runs) rows.sort((a, b) => compareCodePoints(a.virtual, b.virtual))
+  for (const rows of runs) rows.sort((a, b) => compareCodePoints(a.path.virtual, b.path.virtual))
   merged.exitCode = Math.max(0, ...done.map(({ io }) => io.exitCode))
-  merged.records = runs.flatMap((rows, run) => rows.map((path): PathRecord => ({ path, run })))
+  merged.records = runs.flatMap((rows, run) =>
+    rows.map((row): PathRecord => ({
+      path: row.path,
+      run,
+      ...(row.actions !== undefined ? { actions: row.actions } : {}),
+    })),
+  )
   const body = new TextEncoder().encode(
     merged.records.map((record) => `${record.path.rawPath}\n`).join(''),
   )

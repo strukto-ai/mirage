@@ -687,14 +687,14 @@ def test_numeric_shorthand_opt_in_only():
     assert "-n" not in parsed.flags
 
 
-def test_head_spec_supports_numeric_shorthand():
-    parsed = parse_command(SPECS["head"], ["-3", "/file.txt"], cwd="/")
+def test_head_reads_an_obsolete_count_as_lines():
+    parsed = parse_command(SPECS["head"], ["-3", "/file.txt"], "/", "head")
     assert parsed.flags.get("--lines") == "3"
     assert parsed.paths() == ["/file.txt"]
 
 
-def test_tail_spec_supports_numeric_shorthand():
-    parsed = parse_command(SPECS["tail"], ["-5", "/file.txt"], cwd="/")
+def test_tail_reads_an_obsolete_count_as_lines():
+    parsed = parse_command(SPECS["tail"], ["-5", "/file.txt"], "/", "tail")
     assert parsed.flags.get("--lines") == "5"
     assert parsed.paths() == ["/file.txt"]
 

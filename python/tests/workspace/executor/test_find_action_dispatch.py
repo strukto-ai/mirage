@@ -682,23 +682,54 @@ async def test_exec_child_exit_127_is_not_a_missing_command():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "action", ["-exec touch marker \\;", "-print", "-delete"]
+    "line,stdout",
+    [
+        (
+            "find d -print -name '*.txt' -printf 'T:%p\\n'",
+            "d\nd/a.txt\nT:d/a.txt\nd/b.txt\nT:d/b.txt\nd/sub\n"
+            "d/sub/c.txt\nT:d/sub/c.txt\n",
+        ),
+        (
+            "find d -exec echo seen {} \\; -name 'a*' -print",
+            "seen d\nseen d/a.txt\nd/a.txt\nseen d/b.txt\nseen d/sub\n"
+            "seen d/sub/c.txt\n",
+        ),
+        (
+            "find d -exec false \\; -name 'a*' -print",
+            "",
+        ),
+        (
+            "find d -name 'a*' -print -o -name sub -printf 'S:%p\\n'",
+            "d/a.txt\nS:d/sub\n",
+        ),
+        (
+            "find d -name sub -prune -printf 'P:%p\\n' -o -print",
+            "d\nd/a.txt\nd/b.txt\nP:d/sub\n",
+        ),
+        (
+            "find d ! -print",
+            "d\nd/a.txt\nd/b.txt\nd/sub\nd/sub/c.txt\n",
+        ),
+        (
+            "find d -print -quit -print",
+            "d\n",
+        ),
+        (
+            "find d/a.txt -print -name b -print",
+            "d/a.txt\n",
+        ),
+        (
+            "find d/a.txt -name b -print -o -printf 'O:%p\\n'",
+            "O:d/a.txt\n",
+        ),
+    ],
 )
-async def test_find_refuses_a_test_after_an_action_before_side_effects(action):
+async def test_a_row_runs_the_actions_its_evaluation_reached(line, stdout):
+    # GNU findutils 4.10.0 evaluates the expression for each entry and runs
+    # an action when the evaluation reaches it.
     ws = await _exec_ws()
     try:
-        out, err, code = await _run_line(
-            ws, f"find d {action} -name '*.txt' -print"
-        )
-        assert (out, err, code) == (
-            "",
-            "find: -name: tests after actions are not supported\n",
-            1,
-        )
-        out, err, code = await _run_line(
-            ws, "test ! -e marker && test -e d/a.txt"
-        )
-        assert code == 0
+        assert await _run_line(ws, line) == (stdout, "", 0)
     finally:
         await ws.close()
 

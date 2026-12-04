@@ -1,7 +1,7 @@
-//! `-r`, `-u` and `--delete`: the archive read a member at a time and
-//! written again as it is read, what `--delete` selects left out and what
-//! `-r` and `-u` add put where its end marker stood. The file changes only
-//! once the whole of it is written.
+//! `-r`, `-u`, `-A` and `--delete`: the archive read a member at a time
+//! and written again as it is read, what `--delete` selects left out and
+//! what `-r`, `-u` and `-A` add put where its end marker stood. The file
+//! changes only once the whole of it is written.
 
 use std::collections::HashMap;
 
@@ -186,6 +186,9 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
     if corrupt || !tail.is_empty() {
         out.reset_record();
     }
+    if config.mode == Mode::Catenate {
+        return catenate(host, config, out, notices, corrupt).await;
+    }
     let latest = (config.mode == Mode::Update).then_some(&latest);
     let mut written = create::members(&mut out, config, latest).await;
     written
@@ -196,4 +199,52 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
     }
     out.finish().await;
     create::report(host, config, &out, written, false).await
+}
+
+/// `-A`: each operand archive's whole blocks, its own end marker with them,
+/// after what the archive held, as GNU tar adds them; a short last block is
+/// dropped. An operand that cannot be opened is said and the rest go on, to
+/// tar's exit 2; a directory ends the run with the archive as it was.
+async fn catenate(
+    host: &Host,
+    config: &Config,
+    mut out: Output<'_>,
+    mut notices: Vec<Vec<u8>>,
+    corrupt: bool,
+) -> i32 {
+    let mut failed_run = corrupt;
+    for (at, name) in config.archives.iter().enumerate() {
+        let mut raw = Raw::operand(host, name, at + 2);
+        raw.gather(1).await;
+        if let Some(reply) = raw.error.take() {
+            let place = config.places.get(at).unwrap_or(name);
+            if reply.names(&["EISDIR"])
+                || (reply.names(&["ENOENT"]) && host.stat(place).await.as_deref() == Some("dir"))
+            {
+                notices.push([b"tar: ", &name[..], b": Cannot read: Is a directory"].concat());
+                notices.push(FATAL.into());
+                host.warn(&lines(&notices));
+                return FAILED;
+            }
+            let text = crate::request::failure_text(&reply);
+            notices.push([b"tar: ", &name[..], b": Cannot open: ", &text].concat());
+            failed_run = true;
+            continue;
+        }
+        let mut input = Input::plain(raw);
+        while let Some(block) = input.block().await {
+            out.put(&block).await;
+        }
+        input.raw.close().await;
+    }
+    out.finish().await;
+    if failed_run {
+        notices.push(TRAILER.into());
+    }
+    host.warn(&lines(&notices));
+    if let Some(reply) = &out.failure {
+        host.warn(&open_failure(config, reply, false));
+        return FAILED;
+    }
+    if failed_run { FAILED } else { 0 }
 }

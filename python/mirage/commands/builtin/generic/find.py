@@ -162,6 +162,7 @@ def start_point_results(
     start: FileStat,
     args: find_types.FindArgs,
     tree: find_types.PredNode,
+    reached: list[int] | None = None,
 ) -> list[str]:
     """Results for a start point that is not a directory.
 
@@ -180,6 +181,8 @@ def start_point_results(
         start (FileStat): the start point's own stat.
         args (FindArgs): parsed find expression.
         tree (PredNode): the predicate tree bound to the start point.
+        reached (list[int] | None): receives the places of the actions
+            the start point reached, in order.
     """
     results: list[str] = []
     ts = None
@@ -215,6 +218,7 @@ def start_point_results(
         max_size=args.max_size,
         mtime=ts,
         stat=start,
+        reached=reached,
     )
     return results
 
@@ -447,14 +451,19 @@ async def find_generic(
                     await find_eval.prime_regexes(
                         tree, ["/" + search.virtual.strip("/")]
                     )
+                    found: list[int] = []
                     for row in respell_raw(
-                        start_point_results(search, start, args, tree),
+                        start_point_results(search, start, args, tree, found),
                         search.virtual,
                         search.raw_path,
                     ):
                         yield (row + "\n").encode()
                         records.append(
-                            PathRecord(_matched_path(row, search), run)
+                            PathRecord(
+                                _matched_path(row, search),
+                                run,
+                                actions=tuple(found) or None,
+                            )
                         )
                     if find_eval.quit_fired(tree):
                         stopped.append(search.virtual)
@@ -503,6 +512,7 @@ async def find_generic(
                 return lines
 
             budget = WalkBudget(search, mounts)
+            reached: dict[str, tuple[int, ...]] = {}
             walked = walk_find(
                 search,
                 readdir=readdir,
@@ -517,6 +527,7 @@ async def find_generic(
                 listing=budget.listing,
                 links=links,
                 stopped=stopped,
+                reached=reached,
             )
             # GNU names a directory it may not open in the walk's own
             # order, after the directory's own row, and exits 1 like a
@@ -524,14 +535,19 @@ async def find_generic(
             async with aclosing(walked) as runs:
                 async for keys in runs:
                     rows = [
-                        respell_one(key, search.virtual, search.raw_path)
+                        (
+                            respell_one(key, search.virtual, search.raw_path),
+                            reached.pop(key, None),
+                        )
                         for key in keys
                     ]
                     if rows:
-                        yield "".join(f"{row}\n" for row in rows).encode()
+                        yield "".join(f"{row}\n" for row, _ in rows).encode()
                     records.extend(
-                        PathRecord(_matched_path(row, search), run)
-                        for row in rows
+                        PathRecord(
+                            _matched_path(row, search), run, actions=actions
+                        )
+                        for row, actions in rows
                     )
                     for line in met():
                         say(line)

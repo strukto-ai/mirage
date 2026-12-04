@@ -104,6 +104,41 @@
         "stdout": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n9\n10\nno trailing newline\n24\n0\n0\n0\nhello\nworld\nfoo\nbar\n0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "head_obsolete_counts",
+      "seq": 615003,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '1\\n2\\n3\\n' | head -2; printf 'abcdef' | head -3c; echo; printf '1\\n2\\n3\\n' | head -2qv; printf '1\\n2\\n3\\n' | head -q -2; echo rc=$?; printf '1\\n2\\n3\\n' | head -2x; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n2\nabc\n==> standard input <==\n1\n2\nrc=1\nrc=1\n",
+        "stderr": "head: invalid trailing option -- 2\nTry 'head --help' for more information.\nhead: invalid trailing option -- x\nTry 'head --help' for more information.\n"
+      }
     }
   ]
 }

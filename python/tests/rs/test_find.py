@@ -30,6 +30,7 @@ from mirage.core.generic.types import (
     Owner,
     Path,
     Perm,
+    PredNode,
     Prune,
     Quit,
     Regex,
@@ -461,39 +462,70 @@ def test_exec_allowed_after_a_parenthesized_or():
     assert expr.tree == And([Or([Name("a"), Name("b")]), Action("exec")])
 
 
+def _action_places(node: PredNode) -> list[int]:
+    if isinstance(node, Action):
+        return [node.index]
+    if isinstance(node, Not):
+        return _action_places(node.kid)
+    if isinstance(node, (And, Or)):
+        return [place for kid in node.kids for place in _action_places(kid)]
+    return []
+
+
 @pytest.mark.parametrize(
-    "tokens, message",
+    "tokens, actions",
     [
         (
             ["-name", "a", "-print", "-o", "-name", "b", "-print0"],
-            "find: -print and -print0 cannot be combined under -o, ! or "
-            "parentheses",
+            [RowAction("print"), RowAction("print0")],
         ),
         (
             ["(", "-name", "a", "-print", ")", "-print"],
-            "find: -print must end its -a chain under -o, ! or parentheses",
+            [RowAction("print"), RowAction("print")],
         ),
-        (["!", "-print"], "find: -print is not supported under !"),
-        (
-            ["!", "(", "-name", "a", "-print", ")"],
-            "find: -print is not supported under !",
-        ),
-        (
-            ["-name", "a", "-o", "-print", "-name", "b"],
-            "find: -print must end its -a chain under -o, ! or parentheses",
-        ),
-        (
-            ["-name", "a", "-o", "-print", "-prune"],
-            "find: -print must end its -a chain under -o, ! or parentheses",
-        ),
+        (["!", "-print"], [RowAction("print")]),
+        (["!", "(", "-name", "a", "-print", ")"], [RowAction("print")]),
+        (["-name", "a", "-o", "-print", "-name", "b"], [RowAction("print")]),
+        (["-name", "a", "-o", "-print", "-prune"], [RowAction("print")]),
         (
             ["-print", "-o", "-delete"],
-            "find: -print and -delete cannot be combined under -o, ! or "
-            "parentheses",
+            [RowAction("print"), RowAction("delete")],
+        ),
+        (
+            ["-name", "a", "-print", "-o", "-name", "b", "-print"],
+            [RowAction("print"), RowAction("print")],
         ),
     ],
 )
-def test_positional_actions_that_could_fire_twice_or_differ_are_refused(
+def test_an_action_stands_where_it_was_typed_and_names_its_place(
+    tokens, actions
+):
+    # Each action node carries its place in the list, so the walk can tell
+    # the executor which ones a row reached.
+    expr = parse_find_expression(tokens)
+    assert expr.actions == actions
+    assert _action_places(expr.tree) == list(range(len(actions)))
+
+
+@pytest.mark.parametrize(
+    "tokens, message",
+    [
+        (["!", "-exec", "true", ";"], "find: -exec is not supported under !"),
+        (
+            ["-exec", "true", ";", "-o", "-print"],
+            "find: -exec must end the expression under -o, ! or parentheses",
+        ),
+        (
+            ["(", "-exec", "true", ";", "-print", ")", "-o", "-ls"],
+            "find: -exec must end the expression under -o, ! or parentheses",
+        ),
+        (
+            ["-exec", "true", ";", "-prune"],
+            "find: -prune is not supported after an -exec that runs per entry",
+        ),
+    ],
+)
+def test_a_per_entry_exec_is_refused_where_its_status_would_decide_more(
     tokens, message
 ):
     with pytest.raises(UsageError) as exc:
@@ -591,14 +623,31 @@ def test_newermt_accepts_an_epoch_timestamp():
         ["-newermt", "yesterday"],
         ["-newer", "ref"],
         ["-empty"],
-        ["-prune"],
     ],
 )
-def test_predicate_after_action_is_refused(action, test):
-    with pytest.raises(
-        UsageError, match="tests after actions are not supported"
-    ):
-        parse_find_expression(action + test)
+def test_a_test_after_an_action_stays_in_the_tree_and_bounds_no_row(
+    action, test
+):
+    # A row that reached the action is kept whatever the later test says,
+    # so that test narrows neither the size window nor the time window.
+    expr = parse_find_expression(action + test)
+    assert isinstance(expr.tree, And)
+    assert isinstance(expr.tree.kids[0], Action)
+    assert len(expr.tree.kids) == 2
+    assert (expr.min_size, expr.max_size) == (None, None)
+    assert (expr.mtime_min, expr.mtime_max) == (None, None)
+
+
+def test_a_test_before_the_first_action_still_bounds_every_row():
+    before = parse_find_expression(
+        ["-size", "+1c", "-newermt", "@100", "-print", "-size", "-9c"]
+    )
+    assert (before.min_size, before.max_size) == (2, None)
+    assert before.mtime_min is not None
+    nested = parse_find_expression(
+        ["(", "-name", "a", "-print", ")", "-size", "+1c"]
+    )
+    assert nested.min_size is None
 
 
 @pytest.mark.parametrize(

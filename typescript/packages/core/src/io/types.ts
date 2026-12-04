@@ -258,6 +258,10 @@ export interface PathRecord {
   readonly values?: readonly number[]
   /** du's time for the entry under --time, as its walk read it. */
   readonly modified?: string
+  /** The places, in find's list of actions, of the ones the row reached, in
+   * the order it reached them; absent for a row of an expression that prints
+   * by itself. */
+  readonly actions?: readonly number[]
 }
 
 /** The live pipe a `PipeStream` reads, for a descriptor reading on after it. Mirrors Python's PipeEnd. */

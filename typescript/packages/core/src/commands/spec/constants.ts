@@ -148,6 +148,13 @@ export const OPERAND = ''
 // in order too: -x takes every operand after it, up to a -d (UnZip 6.00).
 // find reads its link options only before the first start point, so `find -L
 // x` follows and `find x -L` does not (findutils 4.10).
+// The programs with an option that holds for the operands typed after it
+// and no others, so the tape keeps each operand where it was typed, as it
+// does for an IN_ORDER_OPERANDS program, while the line is still read whole:
+// tar's --no-recursion and --recursion (GNU tar 1.35: `tar -cf a.tar
+// --no-recursion d --recursion e` stores d alone and all of e).
+export const TAPED_OPERANDS: ReadonlySet<string> = new Set(['tar'])
+
 export const IN_ORDER_OPERANDS: ReadonlySet<string> = new Set([
   'find',
   'jq',
@@ -338,6 +345,17 @@ export const STANDARD_LAST_WINS: ReadonlySet<string> = new Set(['rg'])
 // whole-word `-NUM` that numericShorthand reads. grep 3.11 reads them the
 // same way into its -C (`grep -1n` and `-n1`).
 export const DIGIT_OPTIONS: ReadonlySet<string> = new Set(['grep', 'split'])
+
+// The programs whose first word may be an obsolete count, which
+// expandObsoleteCount rewrites before the scan (`head -2`, `tail -2`,
+// `tail +2`), and what each answers for a digit option anywhere else: the
+// line around the digit, and whether the usage hint follows it. Measured on
+// coreutils 9.7: `tail -2 -q f` and `tail -q2 f` are `option used in
+// invalid context -- 2`, `head -q -2 f` is `invalid trailing option -- 2`.
+export const OBSOLETE_COUNTS: ReadonlyMap<string, readonly [string, boolean]> = new Map([
+  ['tail', ['option used in invalid context -- ', false]],
+  ['head', ['invalid trailing option -- ', true]],
+])
 
 // The long spellings that are one option under two names, keyed by
 // "<program> <synonym>" to the spelling it duplicates: glibc's several

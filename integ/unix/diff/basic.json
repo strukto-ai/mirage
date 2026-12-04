@@ -104,6 +104,41 @@
         "gdrive-folder",
         "box"
       ]
+    },
+    {
+      "id": "diff_merged_formats_and_directory_options",
+      "seq": 615006,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_diff/p /data/mo_diff/q; printf 'a\\nb\\n' > /data/mo_diff/x; printf 'a\\nc\\n' > /data/mo_diff/y; echo 1 > /data/mo_diff/p/A; echo 2 > /data/mo_diff/q/a; echo 3 > /data/mo_diff/p/b; diff -D FOO /data/mo_diff/x /data/mo_diff/y; diff --old-line-format='-%L' --new-line-format='+%L' --unchanged-line-format=' %L' /data/mo_diff/x /data/mo_diff/y; diff --changed-group-format='%dn %dN:%<%>' --unchanged-group-format='' /data/mo_diff/x /data/mo_diff/y; diff -d --tabsize=4 -t /data/mo_diff/x /data/mo_diff/y; diff --ignore-file-name-case -q /data/mo_diff/p /data/mo_diff/q; echo rc=$?; diff -S b /data/mo_diff/p /data/mo_diff/q; echo rc=$?; diff -D FOO /data/mo_diff/p /data/mo_diff/q; echo rc=$?; diff -D FOO -D BAR /data/mo_diff/x /data/mo_diff/y; echo rc=$?; diff -u --line-format=%L /data/mo_diff/x /data/mo_diff/y; echo rc=$?; rm -r /data/mo_diff",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\n a\n-b\n+c\n1 1:b\nc\n2c2\n< b\n---\n> c\nFiles /data/mo_diff/p/A and /data/mo_diff/q/a differ\nOnly in /data/mo_diff/p: b\nrc=1\nOnly in /data/mo_diff/p: b\nrc=1\nrc=2\nrc=2\nrc=2\n",
+        "stderr": "diff: -D option not supported with directories\ndiff: conflicting -D option value '#ifndef BAR\n%<#endif /* ! BAR */\n'\ndiff: Try 'diff --help' for more information.\ndiff: conflicting output style options\ndiff: Try 'diff --help' for more information.\n"
+      }
     }
   ]
 }

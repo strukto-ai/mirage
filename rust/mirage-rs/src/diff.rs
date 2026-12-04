@@ -6,21 +6,27 @@ use foldhash::fast::RandomState;
 use std::ops::{Index, Range};
 
 use crate::cmp::indexed;
-use crate::regex::{Options as RegexOptions, Regex, STEPS, Step, Syntax};
+use crate::regex::{Regex, STEPS, Step};
 use crate::width::char_width;
-use crate::{PIECE, Stream, StreamError, number};
+use crate::{PIECE, Stream, StreamError};
 use serde::Deserialize;
 use similar::{Algorithm, DiffOp, DiffTag, capture_diff, group_diff_ops, udiff::UnifiedHunkHeader};
+
+mod merged;
+mod typed;
+
+use merged::Part;
+use typed::{Mode, WIDEST, patterns, typed_bytes};
 
 const BINARY_PROBE_BYTES: usize = 4096;
 /// The lines past which a comparison pins what each side holds once and
 /// searches only between the pins; below it one search covers everything,
 /// and its tables cost about 120 bytes a line.
 const ANCHORED_LINES: usize = 1 << 17;
-const HINT: &[u8] = b"diff: Try 'diff --help' for more information.";
-/// The widest `-W` mirage lays out: the reference takes any width and pads
-/// every side-by-side row to half of it, so a wider one only writes blanks.
-const WIDEST: usize = 1 << 16;
+/// The longest run of blanks a line's key spells out under `-E`; a longer
+/// one is its length between two tabs, which no such key holds otherwise,
+/// so a tab stop however wide costs a key a few bytes.
+const BLANK_RUN: usize = 64;
 /// The bytes of a matched line a hunk header carries.
 const FUNCTION_BYTES: usize = 40;
 /// What `-p` looks for: a line that opens with a letter, `$` or `_`.
@@ -30,26 +36,17 @@ const C_FUNCTION: &[u8] = b"^[[:alpha:]$_]";
 /// within the pool's 64 KiB chunk.
 const WINDOW: usize = (64 << 10) - PIECE;
 
-#[derive(Clone, Copy, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum Mode {
-    Normal,
-    Unified,
-    Ed,
-    Context,
-    Rcs,
-    Sides,
-}
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
     mode: Mode,
     #[serde(deserialize_with = "crate::saturating_usize")]
     context: usize,
-    /// `-U`, `--unified`, `-C` and `--context` as typed, each value one
-    /// character per byte and a bare long option null; when given, they set
-    /// `context`.
-    lengths: Option<Vec<Option<String>>>,
+    /// The options diff checks as it reads them, `[name, value]` each in
+    /// the order typed, a value one character per byte and a bare option's
+    /// null. When given they settle `mode`, `context`, `tab_size` and the
+    /// formats, which `metadata` then reports.
+    typed: Option<Vec<(String, Option<String>)>>,
     ignore_case: bool,
     ignore_all_space: bool,
     ignore_space_change: bool,
@@ -75,13 +72,21 @@ struct Config {
     new_label: String,
     old_header: String,
     new_header: String,
+    /// The columns between tab stops.
+    #[serde(deserialize_with = "crate::saturating_usize")]
+    tab_size: usize,
+    /// A merged output's old, new and unchanged line formats, one character
+    /// per byte.
+    line_formats: [String; 3],
+    /// Its old, new, unchanged and changed group formats.
+    group_formats: [String; 4],
 }
 impl Default for Config {
     fn default() -> Self {
         Self {
             mode: Mode::Normal,
             context: 3,
-            lengths: None,
+            typed: None,
             ignore_case: false,
             ignore_all_space: false,
             ignore_space_change: false,
@@ -104,49 +109,11 @@ impl Default for Config {
             new_label: "b".into(),
             old_header: String::new(),
             new_header: String::new(),
+            tab_size: 8,
+            line_formats: ["%l\n", "%l\n", "%l\n"].map(String::from),
+            group_formats: ["%<", "%>", "%=", "%<%>"].map(String::from),
         }
     }
-}
-
-fn refusal(parts: &[&[u8]]) -> StreamError {
-    StreamError::refusal(&parts.concat(), 2)
-}
-
-fn typed_bytes(text: &str) -> Result<Vec<u8>, StreamError> {
-    crate::latin1_bytes(text)
-        .ok_or_else(|| StreamError::new("a diff value holds a character past U+00FF"))
-}
-
-/// The context the context and unified options give as diffutils 3.10
-/// reads each one typed: a bare long option is 3, an empty value 0, and any
-/// other a whole decimal past blanks with one sign, refused below 0, a value
-/// past `intmax_t` the largest; the widest wins, and none is 3.
-fn context_length(typed: &[Option<String>]) -> Result<usize, StreamError> {
-    let mut widest = None;
-    for text in typed {
-        let context = match text {
-            None => 3,
-            Some(text) => {
-                let raw = typed_bytes(text)?;
-                let value = if raw.is_empty() {
-                    Some(0)
-                } else {
-                    number::signed_decimal(&raw).filter(|&value| value >= 0)
-                };
-                let Some(value) = value else {
-                    return Err(refusal(&[
-                        b"diff: invalid context length '",
-                        &raw,
-                        b"'\n",
-                        HINT,
-                    ]));
-                };
-                usize::try_from(value.min(i128::from(i64::MAX))).unwrap_or(usize::MAX)
-            }
-        };
-        widest = widest.max(Some(context));
-    }
-    Ok(widest.unwrap_or(3))
 }
 
 /// The `-W` width: each value typed a positive decimal, all of them one
@@ -154,48 +121,28 @@ fn context_length(typed: &[Option<String>]) -> Result<usize, StreamError> {
 fn output_width(typed: &[String]) -> Result<usize, StreamError> {
     let mut width = None;
     for text in typed {
-        let raw = typed_bytes(text)?;
-        let Some(value) = number::signed_decimal(&raw).filter(|&value| value > 0) else {
-            return Err(refusal(&[b"diff: invalid width '", &raw, b"'\n", HINT]));
-        };
-        if width.is_some_and(|width| width != value) {
-            return Err(refusal(&[b"diff: conflicting width options"]));
-        }
-        width = Some(value);
+        typed::positive(&mut width, "width", text)?;
     }
-    Ok(width.map_or(130, |width| {
-        usize::try_from(width.min(WIDEST as i128)).unwrap_or(WIDEST)
-    }))
-}
-
-/// Each pattern compiled as a basic expression, refused as the reference
-/// refuses it: `diff: PATTERN: why`.
-fn patterns(typed: &[String], utf8: bool) -> Result<Vec<Regex>, StreamError> {
-    typed
-        .iter()
-        .map(|text| {
-            let raw = typed_bytes(text)?;
-            let options = RegexOptions {
-                syntax: Syntax::Basic,
-                ignore_case: false,
-                utf8,
-                word: false,
-                line: false,
-                terminator: b'\n',
-                extents: false,
-            };
-            Regex::compile(std::slice::from_ref(&raw), &options)
-                .map(|compiled| compiled.regex)
-                .map_err(|why| refusal(&[b"diff: ", &raw, b": ", why.as_bytes()]))
-        })
-        .collect()
+    Ok(typed::columns(width, 130))
 }
 
 pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     let mut config: Config = crate::parse_config(config)?;
-    if let Some(typed) = &config.lengths {
-        config.context = context_length(typed)?;
+    let checked = config.typed.is_some();
+    if let Some(typed) = config.typed.take() {
+        let settled = typed::settle(&typed)?;
+        config.mode = settled.mode;
+        config.context = settled.context;
+        config.tab_size = settled.tab_size;
+        config.line_formats = settled.line_formats;
+        config.group_formats = settled.group_formats;
     }
+    config.tab_size = config.tab_size.clamp(1, WIDEST);
+    let formats = if config.mode == Mode::Merged {
+        Formats::read(&config)?
+    } else {
+        Formats::default()
+    };
     let width = output_width(&config.widths)?;
     let ignore = patterns(&config.ignore_lines, config.utf8)?;
     let mut functions = patterns(&config.function_lines, config.utf8)?;
@@ -226,6 +173,8 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     }
     Ok(Box::new(Diff {
         config,
+        checked,
+        formats,
         layout: Layout::new(width),
         ignore,
         functions,
@@ -279,8 +228,32 @@ impl Layout {
     }
 }
 
+/// A merged output's formats, read: a line format for the old, the new
+/// and the unchanged lines, and a group format for the old, the new, the
+/// unchanged and the changed groups.
+#[derive(Default)]
+struct Formats {
+    lines: [Vec<merged::LineItem>; 3],
+    groups: [Vec<merged::GroupItem>; 4],
+}
+impl Formats {
+    fn read(config: &Config) -> Result<Self, StreamError> {
+        let mut formats = Self::default();
+        for (items, format) in formats.lines.iter_mut().zip(&config.line_formats) {
+            *items = merged::line_format(&typed_bytes(format)?);
+        }
+        for (items, format) in formats.groups.iter_mut().zip(&config.group_formats) {
+            *items = merged::group_format(&typed_bytes(format)?);
+        }
+        Ok(formats)
+    }
+}
+
 struct Diff {
     config: Config,
+    /// Whether the typed options were read, which `metadata` then reports.
+    checked: bool,
+    formats: Formats,
     layout: Layout,
     ignore: Vec<Regex>,
     functions: Vec<Regex>,
@@ -567,6 +540,37 @@ enum Piece {
         at: usize,
         ignorable: bool,
     },
+    /// One line per step, written by a merged output's line format: the
+    /// old lines' at 0, the new lines' at 1, the unchanged lines' at 2.
+    Formatted {
+        input: usize,
+        lines: Range<usize>,
+        format: usize,
+    },
+    /// One byte, `count` times over.
+    Fill {
+        byte: u8,
+        count: usize,
+    },
+}
+
+impl From<Part> for Piece {
+    fn from(part: Part) -> Self {
+        match part {
+            Part::Text(text) => Piece::Text(text.into(), 0),
+            Part::Fill { byte, count } => Piece::Fill { byte, count },
+            Part::Range { input, bytes } => Piece::Range { input, bytes },
+            Part::Lines {
+                input,
+                lines,
+                format,
+            } => Piece::Formatted {
+                input,
+                lines,
+                format,
+            },
+        }
+    }
 }
 
 fn is_white(byte: u8) -> bool {
@@ -610,7 +614,8 @@ fn key<'a>(whole: &'a [u8], config: &Config) -> Cow<'a, [u8]> {
         && !(config.ignore_tab_expansion
             && !config.ignore_all_space
             && !config.ignore_space_change
-            && stripped.contains(&b'\t'))
+            && (stripped.contains(&b'\t')
+                || memchr::memmem::find(stripped, &[b' '; BLANK_RUN + 1]).is_some()))
         && !rewrites_blanks(stripped, config);
     if plain {
         if newline && !trailing && config.mode != Mode::Ed {
@@ -641,15 +646,35 @@ fn key<'a>(whole: &'a [u8], config: &Config) -> Cow<'a, [u8]> {
     }
     let expanded;
     if config.ignore_tab_expansion && !config.ignore_all_space && !config.ignore_space_change {
+        if config.ignore_trailing_space {
+            let kept = line
+                .iter()
+                .rposition(|b| !is_white(*b))
+                .map_or(0, |i| i + 1);
+            line = &line[..kept];
+        }
         expanded = {
             let mut bytes = Vec::with_capacity(line.len());
+            let (mut column, mut run) = (0, 0);
             for &byte in line {
-                if byte == b'\t' {
-                    bytes.resize((bytes.len() / 8 + 1) * 8, b' ');
-                } else {
-                    bytes.push(byte);
+                match byte {
+                    b'\t' => {
+                        let blanks = config.tab_size - column % config.tab_size;
+                        run += blanks;
+                        column += blanks;
+                    }
+                    b' ' => {
+                        run += 1;
+                        column += 1;
+                    }
+                    _ => {
+                        blank_run(&mut bytes, std::mem::take(&mut run));
+                        bytes.push(byte);
+                        column += 1;
+                    }
                 }
             }
+            blank_run(&mut bytes, run);
             bytes
         };
         line = &expanded;
@@ -681,6 +706,19 @@ fn key<'a>(whole: &'a [u8], config: &Config) -> Cow<'a, [u8]> {
     }
     Cow::Owned(out)
 }
+
+/// A run of blanks in a key that spaces its tabs out: the blanks
+/// themselves, or past `BLANK_RUN` their count between two tabs.
+fn blank_run(key: &mut Vec<u8>, run: usize) {
+    if run <= BLANK_RUN {
+        key.resize(key.len() + run, b' ');
+    } else {
+        key.push(b'\t');
+        key.extend_from_slice(run.to_string().as_bytes());
+        key.push(b'\t');
+    }
+}
+
 fn address(range: std::ops::Range<usize>) -> String {
     if range.is_empty() {
         range.start.to_string()
@@ -691,18 +729,18 @@ fn address(range: std::ops::Range<usize>) -> String {
     }
 }
 
-/// A line's text as `-t` writes it: each tab spaced out to the next stop
-/// of eight. Only a printable ASCII byte moves the column, any other byte
-/// staying put in every locale; a backspace steps back, or goes unwritten
-/// at the start; a carriage return starts over, the line's `prefix` again
-/// when more of the line follows.
-fn expanded(text: &[u8], prefix: &[u8]) -> Vec<u8> {
+/// A line's text as `-t` writes it: each tab spaced out to the next stop,
+/// one every `tab` columns. Only a printable ASCII byte moves the column,
+/// any other byte staying put in every locale; a backspace steps back, or
+/// goes unwritten at the start; a carriage return starts over, the line's
+/// `prefix` again when more of the line follows.
+fn expanded(text: &[u8], prefix: &[u8], tab: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     let mut column = 0;
     for (at, &byte) in text.iter().enumerate() {
         match byte {
             b'\t' => {
-                let spaces = 8 - column % 8;
+                let spaces = tab - column % tab;
                 out.resize(out.len() + spaces, b' ');
                 column += spaces;
             }
@@ -997,7 +1035,8 @@ impl Diff {
                 }
             }
         }
-        if self.config.brief || (self.equal && self.config.mode != Mode::Sides) {
+        let whole = matches!(self.config.mode, Mode::Sides | Mode::Merged);
+        if self.config.brief || (self.equal && !whole) {
             self.release_inputs();
             return;
         }
@@ -1064,10 +1103,15 @@ impl Diff {
             Mode::Sides => {
                 self.layout = Layout::with_tab(
                     self.layout.width,
-                    if self.config.expand_tabs { 1 } else { 8 },
+                    if self.config.expand_tabs {
+                        1
+                    } else {
+                        self.config.tab_size
+                    },
                 );
                 self.ops = marked.into();
             }
+            Mode::Merged => self.ops = marked.into(),
         }
     }
 
@@ -1142,6 +1186,10 @@ impl Diff {
             });
             return;
         }
+        if self.config.mode == Mode::Merged {
+            self.merged_group(op, ignorable);
+            return;
+        }
         let a = op.old_range();
         let b = op.new_range();
         if self.config.mode == Mode::Unified {
@@ -1196,6 +1244,64 @@ impl Diff {
                     self.text(b".\n".as_slice());
                 }
             }
+        }
+    }
+
+    /// One group of a merged output by its group format: the lines one
+    /// change takes out, puts in or replaces, or a run of lines neither
+    /// file changes, which takes in every change `-B` and `-I` set aside.
+    fn merged_group(&mut self, op: DiffOp, ignorable: bool) {
+        let common = |op: &DiffOp, ignorable: bool| op.tag() == DiffTag::Equal || ignorable;
+        let (mut old, mut new) = (op.old_range(), op.new_range());
+        let format = if common(&op, ignorable) {
+            while let Some((next, _)) = self
+                .ops
+                .front()
+                .filter(|(next, set_aside)| common(next, *set_aside))
+            {
+                old.end = next.old_range().end;
+                new.end = next.new_range().end;
+                self.ops.pop_front();
+            }
+            2
+        } else if new.is_empty() {
+            0
+        } else if old.is_empty() {
+            1
+        } else {
+            3
+        };
+        let mut row = merged::Row::default();
+        merged::group(&self.formats.groups[format], &old, &new, &mut row);
+        self.pieces.extend(row.done().into_iter().map(Piece::from));
+    }
+
+    /// One line of a merged output by its line format, queued ahead of
+    /// what is already waiting.
+    fn formatted(&mut self, input: usize, index: usize, format: usize) {
+        let bytes = self.records[input][index]..self.records[input][index + 1];
+        let source = &self.inputs[input];
+        let newline = source[bytes.clone()].ends_with(b"\n");
+        let text = bytes.start..bytes.end - usize::from(newline);
+        let mut row = merged::Row::default();
+        for item in &self.formats.lines[format] {
+            match item {
+                merged::LineItem::Text(literal) => row.text(literal),
+                merged::LineItem::Line { whole } => {
+                    if self.config.expand_tabs {
+                        row.text(&expanded(&source[text.clone()], b"", self.config.tab_size));
+                    } else {
+                        row.range(input, text.clone(), source);
+                    }
+                    if *whole && newline {
+                        row.text(b"\n");
+                    }
+                }
+                merged::LineItem::Number(spec) => spec.write(index + 1, &mut row),
+            }
+        }
+        for part in row.done().into_iter().rev() {
+            self.pieces.push_front(part.into());
         }
     }
 
@@ -1274,7 +1380,8 @@ impl Diff {
         };
         for (cp, bytes) in units {
             if cp == u32::from(b'\t') {
-                let next = from + ((column - from) / 8 + 1) * 8;
+                let tab = self.config.tab_size;
+                let next = from + ((column - from) / tab + 1) * tab;
                 if next > to {
                     break;
                 }
@@ -1310,9 +1417,10 @@ impl Diff {
     fn pad(&self, from: usize, to: usize, out: &mut Vec<u8>) {
         let mut column = from;
         if !self.config.expand_tabs {
-            while (column / 8 + 1) * 8 <= to {
+            let tab = self.config.tab_size;
+            while (column / tab + 1) * tab <= to {
                 out.push(b'\t');
-                column = (column / 8 + 1) * 8;
+                column = (column / tab + 1) * tab;
             }
         }
         out.resize(out.len() + to.saturating_sub(column), b' ');
@@ -1413,6 +1521,32 @@ impl Diff {
                         self.pieces.push_front(Piece::Range { input, bytes });
                     }
                 }
+                Piece::Fill { byte, count } => {
+                    let now = count.min(end - out.len());
+                    out.resize(out.len() + now, byte);
+                    if now < count {
+                        self.pieces.push_front(Piece::Fill {
+                            byte,
+                            count: count - now,
+                        });
+                    }
+                }
+                Piece::Formatted {
+                    input,
+                    mut lines,
+                    format,
+                } => {
+                    let index = lines.start;
+                    lines.start += 1;
+                    if !lines.is_empty() {
+                        self.pieces.push_front(Piece::Formatted {
+                            input,
+                            lines,
+                            format,
+                        });
+                    }
+                    self.formatted(input, index, format);
+                }
                 Piece::Sides { op, at, ignorable } => {
                     if let Some(row) = self.side(&op, at, ignorable) {
                         self.pieces.push_front(Piece::Sides {
@@ -1465,7 +1599,8 @@ impl Diff {
                     self.pieces.push_front(Piece::Text(tail.into(), 0));
                     let text = bytes.start..bytes.end - usize::from(newline);
                     if self.config.expand_tabs {
-                        let wide = expanded(&self.inputs[input][text], prefix);
+                        let wide =
+                            expanded(&self.inputs[input][text], prefix, self.config.tab_size);
                         self.pieces.push_front(Piece::Text(wide.into(), 0));
                     } else {
                         self.pieces.push_front(Piece::Range { input, bytes: text });
@@ -1534,10 +1669,18 @@ impl Stream for Diff {
     fn status(&self) -> i32 {
         self.status
     }
-    /// `{"outcome": "equal" | "different", "context": N}`.
+    /// `{"outcome": "equal" | "different", "context": N}`, and what the
+    /// typed options settled when they were read: `mode`, `tab_size`,
+    /// `line_formats` and `group_formats`.
     fn metadata(&self, out: &mut Vec<u8>) {
         let outcome = if self.equal { "equal" } else { "different" };
-        let metadata = serde_json::json!({"outcome": outcome, "context": self.config.context});
+        let mut metadata = serde_json::json!({"outcome": outcome, "context": self.config.context});
+        if self.checked {
+            metadata["mode"] = serde_json::json!(self.config.mode);
+            metadata["tab_size"] = serde_json::json!(self.config.tab_size);
+            metadata["line_formats"] = serde_json::json!(self.config.line_formats);
+            metadata["group_formats"] = serde_json::json!(self.config.group_formats);
+        }
         out.extend_from_slice(metadata.to_string().as_bytes());
     }
     fn take_stderr(&mut self, out: &mut Vec<u8>) {
@@ -1721,42 +1864,684 @@ impl Stream for Brief {
 }
 
 #[cfg(test)]
-mod unified_tests {
-    use serde_json::json;
+mod typed_tests {
+    use serde_json::{Value, json};
 
-    fn opened(typed: serde_json::Value) -> Result<String, (String, i32)> {
-        let config = json!({ "lengths": typed }).to_string();
+    const HINT: &str = "\ndiff: Try 'diff --help' for more information.";
+
+    /// What the options settle, read in the order typed, or the refusal.
+    fn settled(typed: Value) -> Result<Value, (String, i32)> {
+        let config = json!({ "typed": typed }).to_string();
         match crate::open("diff", config.as_bytes()) {
             Ok(stream) => {
                 let mut out = Vec::new();
                 stream.metadata(&mut out);
-                Ok(String::from_utf8(out).expect("json"))
+                Ok(serde_json::from_slice(&out).expect("json"))
             }
             Err(e) => Err((e.message, e.status)),
         }
     }
 
+    fn refused(typed: Value) -> String {
+        let (message, status) = settled(typed).expect_err("a refusal");
+        assert_eq!(status, 2);
+        message
+    }
+
     #[test]
     fn the_widest_context_typed_wins_and_a_bad_one_is_refused() {
-        let context = |typed| {
-            opened(typed).map(|m| {
-                serde_json::from_str::<serde_json::Value>(&m).expect("json")["context"].clone()
-            })
-        };
-        assert_eq!(context(json!([" +5", null, "1"])), Ok(json!(5)));
-        assert_eq!(context(json!(["", "-0"])), Ok(json!(0)));
+        let context = |typed| settled(typed).map(|settled| settled["context"].clone());
         assert_eq!(
-            context(json!(["99999999999999999999999"])),
+            context(json!([["U", " +5"], ["unified", null], ["U", "1"]])),
+            Ok(json!(5))
+        );
+        assert_eq!(context(json!([["C", ""], ["context", "-0"]])), Ok(json!(0)));
+        assert_eq!(
+            context(json!([["U", "99999999999999999999999"]])),
             Ok(json!(i64::MAX))
         );
-        let hint = "\ndiff: Try 'diff --help' for more information.";
+        assert_eq!(context(json!([])), Ok(json!(3)));
         for typed in ["x", "-1", "1 ", "0x1"] {
-            let refused = opened(json!(["2", typed])).err();
             assert_eq!(
-                refused,
-                Some((format!("diff: invalid context length '{typed}'{hint}"), 2))
+                refused(json!([["U", "2"], ["U", typed]])),
+                format!("diff: invalid context length '{typed}'{HINT}")
             );
         }
+    }
+
+    #[test]
+    fn a_line_breaking_two_rules_is_refused_for_the_first_typed() {
+        let style = format!("diff: conflicting output style options{HINT}");
+        let width = format!("diff: invalid width 'x'{HINT}");
+        let tab = format!("diff: invalid tabsize 'x'{HINT}");
+        let length = format!("diff: invalid context length 'x'{HINT}");
+        for (typed, expected) in [
+            (json!([["u", null], ["c", null]]), style.as_str()),
+            (json!([["u", null], ["normal", null]]), &style),
+            (json!([["u", null], ["c", null], ["width", "x"]]), &style),
+            (json!([["width", "x"], ["u", null], ["c", null]]), &width),
+            (json!([["u", null], ["c", null], ["tabsize", "x"]]), &style),
+            (json!([["tabsize", "x"], ["u", null], ["c", null]]), &tab),
+            (json!([["tabsize", "x"], ["width", "x"]]), &tab),
+            (json!([["width", "x"], ["tabsize", "x"]]), &width),
+            (json!([["c", null], ["U", "x"]]), &length),
+            (json!([["side_by_side", null], ["C", "x"]]), &length),
+            (json!([["u", null], ["c", null], ["U", "x"]]), &style),
+            (
+                json!([["ifdef", "FOO"], ["u", null], ["width", "x"]]),
+                &style,
+            ),
+            (
+                json!([["ifdef", "FOO"], ["width", "x"], ["u", null]]),
+                &width,
+            ),
+            (json!([["U", "1"], ["line_format", "%L"]]), &style),
+            (
+                json!([["context", null], ["old_group_format", "%<"]]),
+                &style,
+            ),
+            (json!([["side_by_side", null], ["ifdef", "FOO"]]), &style),
+            (json!([["rcs", null], ["line_format", "%L"]]), &style),
+            (
+                json!([
+                    ["label", "a"],
+                    ["label", "b"],
+                    ["label", "c"],
+                    ["width", "x"]
+                ]),
+                "diff: too many file label options",
+            ),
+            (
+                json!([
+                    ["width", "x"],
+                    ["label", "a"],
+                    ["label", "b"],
+                    ["label", "c"]
+                ]),
+                &width,
+            ),
+        ] {
+            assert_eq!(refused(typed.clone()), expected, "{typed}");
+        }
+    }
+
+    #[test]
+    fn each_value_is_checked_as_the_reference_checks_it() {
+        for (typed, expected) in [
+            (
+                json!([["width", "10"], ["width", "20"]]),
+                "diff: conflicting width options".to_owned(),
+            ),
+            (
+                json!([["tabsize", "4"], ["tabsize", "8"]]),
+                "diff: conflicting tabsize options".to_owned(),
+            ),
+            (
+                json!([["horizon_lines", "x"]]),
+                format!("diff: invalid horizon length 'x'{HINT}"),
+            ),
+            (
+                json!([["horizon_lines", ""]]),
+                format!("diff: invalid horizon length ''{HINT}"),
+            ),
+            (
+                json!([["color", "bad"]]),
+                format!("diff: invalid color 'bad'{HINT}"),
+            ),
+            (
+                json!([["ignore_matching_lines", "\\("]]),
+                "diff: \\(: Unmatched ( or \\(".to_owned(),
+            ),
+            (
+                json!([["show_function_line", "\\("]]),
+                "diff: \\(: Unmatched ( or \\(".to_owned(),
+            ),
+            (
+                json!([
+                    ["starting_file", "a"],
+                    ["starting_file", "a"],
+                    ["starting_file", "c"]
+                ]),
+                format!("diff: conflicting -S option value 'c'{HINT}"),
+            ),
+            (
+                json!([["from_file", "x"], ["from_file", "y"]]),
+                format!("diff: conflicting --from-file option value 'y'{HINT}"),
+            ),
+            (
+                json!([["to_file", "x"], ["to_file", "y"]]),
+                format!("diff: conflicting --to-file option value 'y'{HINT}"),
+            ),
+        ] {
+            assert_eq!(refused(typed.clone()), expected, "{typed}");
+        }
+        for bad in ["0", "-4", "4x", "", "x"] {
+            assert_eq!(
+                refused(json!([["tabsize", bad]])),
+                format!("diff: invalid tabsize '{bad}'{HINT}")
+            );
+        }
+        for (typed, tab) in [
+            (json!([["tabsize", "+4"]]), 4),
+            (json!([["tabsize", " 4"], ["tabsize", "04"]]), 4),
+            (json!([["tabsize", "99999999999999999999"]]), 1 << 16),
+            (
+                json!([["color", null], ["color", "auto"], ["horizon_lines", "5"]]),
+                8,
+            ),
+            (json!([["from_file", "x"], ["to_file", "y"]]), 8),
+        ] {
+            assert_eq!(settled(typed.clone()).unwrap()["tab_size"], tab, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_format_given_twice_must_be_the_same_format() {
+        let conflict = |option: &str, value: &str| {
+            format!("diff: conflicting {option} option value '{value}'{HINT}")
+        };
+        for (typed, expected) in [
+            (
+                json!([["ifdef", "FOO"], ["ifdef", "BAR"]]),
+                conflict("-D", "#ifndef BAR\n%<#endif /* ! BAR */\n"),
+            ),
+            (
+                json!([["new_group_format", "X"], ["ifdef", "FOO"]]),
+                conflict("-D", "#ifdef FOO\n%>#endif /* FOO */\n"),
+            ),
+            (
+                json!([
+                    ["changed_group_format", "X"],
+                    ["unchanged_group_format", "Y"],
+                    ["ifdef", "FOO"]
+                ]),
+                conflict("-D", "%="),
+            ),
+            (
+                json!([["changed_group_format", "X"], ["ifdef", "FOO"]]),
+                conflict("-D", "#ifndef FOO\n%<#else /* FOO */\n%>#endif /* FOO */\n"),
+            ),
+            (
+                json!([["ifdef", "FOO"], ["old_group_format", "X"]]),
+                conflict("--old-group-format", "X"),
+            ),
+            (
+                json!([["ifdef", "FOO"], ["new_group_format", "X"]]),
+                conflict("--new-group-format", "X"),
+            ),
+            (
+                json!([["ifdef", "FOO"], ["unchanged_group_format", "X"]]),
+                conflict("--unchanged-group-format", "X"),
+            ),
+            (
+                json!([["ifdef", "FOO"], ["changed_group_format", "X"]]),
+                conflict("--changed-group-format", "X"),
+            ),
+            (
+                json!([["line_format", "A"], ["line_format", "B"]]),
+                conflict("--line-format", "B"),
+            ),
+            (
+                json!([["old_line_format", "-%L"], ["line_format", "%L"]]),
+                conflict("--line-format", "%L"),
+            ),
+            (
+                json!([["unchanged_line_format", "U"], ["line_format", "%L"]]),
+                conflict("--line-format", "%L"),
+            ),
+            (
+                json!([["line_format", "%L"], ["old_line_format", "-%L"]]),
+                conflict("--old-line-format", "-%L"),
+            ),
+            (
+                json!([["line_format", "%L"], ["new_line_format", "N%L"]]),
+                conflict("--new-line-format", "N%L"),
+            ),
+            (
+                json!([
+                    ["unchanged_line_format", "X"],
+                    ["unchanged_line_format", "Y"]
+                ]),
+                conflict("--unchanged-line-format", "Y"),
+            ),
+        ] {
+            assert_eq!(refused(typed.clone()), expected, "{typed}");
+        }
+        for typed in [
+            json!([["ifdef", "FOO"], ["ifdef", "FOO"]]),
+            json!([["ifdef", "FOO"], ["unchanged_group_format", "%="]]),
+            json!([["ifdef", "FOO"], ["line_format", "%L"]]),
+            json!([["new_line_format", "%L"], ["line_format", "%L"]]),
+            json!([["old_line_format", "X"], ["old_line_format", "X"]]),
+        ] {
+            assert_eq!(settled(typed.clone()).unwrap()["mode"], "merged", "{typed}");
+        }
+    }
+
+    #[test]
+    fn the_options_settle_a_style_and_the_formats_it_writes_by() {
+        for (typed, mode) in [
+            (json!([]), "normal"),
+            (json!([["show_c_function", null]]), "context"),
+            (
+                json!([["show_c_function", null], ["normal", null]]),
+                "normal",
+            ),
+            (
+                json!([["side_by_side", null], ["show_c_function", null]]),
+                "sides",
+            ),
+            (
+                json!([["show_c_function", null], ["ifdef", "FOO"]]),
+                "merged",
+            ),
+            (
+                json!([["u", null], ["U", "2"], ["unified", "1"]]),
+                "unified",
+            ),
+            (json!([["c", null], ["C", "2"]]), "context"),
+            (json!([["ed", null]]), "ed"),
+            (json!([["rcs", null]]), "rcs"),
+            (json!([["changed_group_format", "X"]]), "merged"),
+        ] {
+            assert_eq!(settled(typed.clone()).unwrap()["mode"], mode, "{typed}");
+        }
+        let plain = settled(json!([])).unwrap();
+        assert_eq!(plain["line_formats"], json!(["%l\n", "%l\n", "%l\n"]));
+        assert_eq!(plain["group_formats"], json!(["%<", "%>", "%=", "%<%>"]));
+        let ifdef = settled(json!([["ifdef", "A B"]])).unwrap();
+        assert_eq!(
+            ifdef["group_formats"],
+            json!([
+                "#ifndef A B\n%<#endif /* ! A B */\n",
+                "#ifdef A B\n%>#endif /* A B */\n",
+                "%=",
+                "#ifndef A B\n%<#else /* A B */\n%>#endif /* A B */\n",
+            ])
+        );
+        let old = settled(json!([["old_group_format", "%q"]])).unwrap();
+        assert_eq!(old["group_formats"], json!(["%q", "%>", "%=", "%q%>"]));
+        let lines = settled(json!([["line_format", "%L"]])).unwrap();
+        assert_eq!(lines["line_formats"], json!(["%L", "%L", "%L"]));
+        let one = settled(json!([["new_line_format", "N%L"]])).unwrap();
+        assert_eq!(one["line_formats"], json!(["%l\n", "N%L", "%l\n"]));
+    }
+
+    #[test]
+    fn an_option_the_engine_does_not_read_is_an_error() {
+        let (message, _) = settled(json!([["brief", null]])).expect_err("an error");
+        assert_eq!(message, "diff reads no typed option brief");
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use serde_json::{Value, json};
+
+    /// What diff writes for two inputs, and its status.
+    fn diffed(options: Value, old: &[u8], new: &[u8]) -> (Vec<u8>, i32) {
+        let mut stream = crate::open("diff", options.to_string().as_bytes()).unwrap();
+        let mut out = Vec::new();
+        for (index, input) in [old, new].into_iter().enumerate() {
+            stream.feed_input(index, input, &mut out).unwrap();
+            stream.end_input(index, &mut out).unwrap();
+        }
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        stream.finish(&mut out).unwrap();
+        (out, stream.status())
+    }
+
+    fn written(options: Value, old: &str, new: &str) -> (String, i32) {
+        let (out, status) = diffed(options, old.as_bytes(), new.as_bytes());
+        (String::from_utf8(out).expect("text"), status)
+    }
+
+    fn typed(options: Value) -> Value {
+        json!({ "typed": options })
+    }
+
+    #[test]
+    fn ifdef_merges_both_files_under_a_macro() {
+        let ifdef = || typed(json!([["ifdef", "FOO"]]));
+        for (old, new, expected, status) in [
+            (
+                "a\nb\n",
+                "a\nc\n",
+                "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\n",
+                1,
+            ),
+            (
+                "a\nb\n",
+                "a\nb\nc\n",
+                "a\nb\n#ifdef FOO\nc\n#endif /* FOO */\n",
+                1,
+            ),
+            (
+                "a\nb\nc\n",
+                "a\nc\n",
+                "a\n#ifndef FOO\nb\n#endif /* ! FOO */\nc\n",
+                1,
+            ),
+            ("a\n", "a\n", "a\n", 0),
+            ("", "", "", 0),
+            ("", "a\n", "#ifdef FOO\na\n#endif /* FOO */\n", 1),
+            ("a\n", "", "#ifndef FOO\na\n#endif /* ! FOO */\n", 1),
+            (
+                "a\nb",
+                "a\nc",
+                "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\n",
+                1,
+            ),
+            (
+                "a\nb",
+                "a\nb\n",
+                "a\n#ifndef FOO\nb\n#else /* FOO */\nb\n#endif /* FOO */\n",
+                1,
+            ),
+        ] {
+            assert_eq!(
+                written(ifdef(), old, new),
+                (expected.to_owned(), status),
+                "{old:?} {new:?}"
+            );
+        }
+        let name = typed(json!([["ifdef", "N%dn"]]));
+        assert_eq!(
+            written(name, "a\nb\n", "a\nc\n").0,
+            "a\n#ifndef N1\nb\n#else /* N1 */\nc\n#endif /* N1 */\n"
+        );
+    }
+
+    #[test]
+    fn a_line_is_written_by_the_format_of_its_kind() {
+        for (options, old, new, expected) in [
+            (
+                json!([["line_format", "%L"]]),
+                "a\nb\n",
+                "a\nc\n",
+                "a\nb\nc\n",
+            ),
+            (
+                json!([["line_format", "[%l]%%\\n"]]),
+                "a\nb\n",
+                "a\nc\n",
+                "[a]%\\n[b]%\\n[c]%\\n",
+            ),
+            (
+                json!([
+                    ["old_line_format", "-%L"],
+                    ["new_line_format", "+%L"],
+                    ["unchanged_line_format", " %L"]
+                ]),
+                "a\nb\n",
+                "a\nc\n",
+                " a\n-b\n+c\n",
+            ),
+            (
+                json!([["new_line_format", "N:%L"]]),
+                "a\nb\n",
+                "a\nc\n",
+                "a\nb\nN:c\n",
+            ),
+            (
+                json!([
+                    ["unchanged_line_format", "%dn %L"],
+                    ["old_line_format", "%dn< %L"],
+                    ["new_line_format", "%dn> %L"]
+                ]),
+                "x\na\n",
+                "a\ny\n",
+                "1< x\n2 a\n2> y\n",
+            ),
+            (
+                json!([["line_format", "<%L>"]]),
+                "a\nb",
+                "a\nc",
+                "<a\n><b><c>",
+            ),
+            (
+                json!([["line_format", "<%l>"]]),
+                "a\nb",
+                "a\nb\n",
+                "<a><b><b>",
+            ),
+            (json!([["line_format", ""]]), "a\nb\n", "a\nc\n", ""),
+            (json!([["line_format", "%q%"]]), "a\n", "b\n", "%q%%q%"),
+        ] {
+            assert_eq!(
+                written(typed(options.clone()), old, new).0,
+                expected,
+                "{options}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_group_is_written_by_the_format_of_its_kind() {
+        let numbers = "%de %df %dl %dm %dn | %dE %dF %dL %dM %dN\n";
+        for (options, old, new, expected) in [
+            (
+                json!([
+                    ["old_group_format", "<%<"],
+                    ["new_group_format", ">%>"],
+                    ["unchanged_group_format", ""]
+                ]),
+                "a\nb\n",
+                "a\nc\n",
+                "<b\n>c\n".to_owned(),
+            ),
+            (
+                json!([
+                    ["old_group_format", "OLD %<"],
+                    ["new_group_format", "NEW %>"],
+                    ["unchanged_group_format", "SAME %="],
+                    ["changed_group_format", "CH %<%>"]
+                ]),
+                "a\nb\nc\n",
+                "a\nc\nd\n",
+                "SAME a\nOLD b\nSAME c\nNEW d\n".to_owned(),
+            ),
+            (
+                json!([
+                    ["changed_group_format", numbers],
+                    ["unchanged_group_format", format!("= {numbers}")]
+                ]),
+                "a\nb\nc\nd\n",
+                "a\nX\nY\nZ\nd\n",
+                "= 0 1 1 2 1 | 0 1 1 2 1\n1 2 3 4 2 | 1 2 4 5 3\n= 3 4 4 5 1 | 4 5 5 6 1\n"
+                    .to_owned(),
+            ),
+            (
+                json!([
+                    ["old_group_format", numbers],
+                    ["unchanged_group_format", ""]
+                ]),
+                "a\nb\nc\n",
+                "a\nc\n",
+                "1 2 2 3 1 | 1 2 1 2 0\n".to_owned(),
+            ),
+            (
+                json!([["new_group_format", numbers]]),
+                "",
+                "c\n",
+                "0 1 0 1 0 | 0 1 1 2 1\n".to_owned(),
+            ),
+            (
+                json!([
+                    ["old_line_format", "O%L"],
+                    ["new_line_format", "N%L"],
+                    ["unchanged_line_format", "U%L"],
+                    ["old_group_format", "[%<|%>|%=]"]
+                ]),
+                "a\nb\nc\n",
+                "a\nb\n",
+                "Ua\nUb\n[Oc\n||Uc\n]".to_owned(),
+            ),
+            (
+                json!([
+                    ["changed_group_format", "<%<><%>>"],
+                    ["unchanged_group_format", "=%=="]
+                ]),
+                "a\nb",
+                "a\nc",
+                "=a\n=<b\n><c\n>".to_owned(),
+            ),
+            (
+                json!([["old_group_format", "%.0dN|%3.0dN|%05.2dn"]]),
+                "a\nb\n",
+                "a\n",
+                "a\n|   |   01".to_owned(),
+            ),
+        ] {
+            assert_eq!(
+                written(typed(options.clone()), old, new).0,
+                expected,
+                "{options}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_change_set_aside_is_part_of_an_unchanged_group() {
+        let groups = json!([
+            ["old_group_format", "OLD %<"],
+            ["new_group_format", "NEW %>"],
+            ["unchanged_group_format", "SAME %="],
+            ["line_format", "%dn %L"]
+        ]);
+        let blank = json!({ "typed": groups, "ignore_blank_lines": true });
+        assert_eq!(
+            written(blank, "a\n\nb\n", "a\nb\n"),
+            ("SAME 1 a\n2 \n3 b\n".to_owned(), 0)
+        );
+        let matched = json!({ "typed": groups, "ignore_lines": ["zz"] });
+        assert_eq!(
+            written(matched, "a\nzz\nb\n", "a\nb\nc\n"),
+            ("SAME 1 a\n2 zz\n3 b\nNEW 3 c\n".to_owned(), 1)
+        );
+        let sides = json!({
+            "typed": [["unchanged_group_format", "%<|%>|%="], ["changed_group_format", ""]],
+            "ignore_case": true,
+        });
+        assert_eq!(
+            written(sides, "A\nb\n", "a\nc\n"),
+            ("A\n|a\n|A\n".to_owned(), 1)
+        );
+    }
+
+    #[test]
+    fn a_pair_takes_the_formats_already_settled() {
+        let options = json!({
+            "mode": "merged",
+            "line_formats": ["-%L", "+%L", " %L"],
+            "group_formats": ["%<", "%>", "%=", "%<%>"],
+            "expand_tabs": true,
+            "tab_size": 3,
+        });
+        assert_eq!(
+            written(options, "a\tb\n", "a\tc\n"),
+            ("-a  b\n+a  c\n".to_owned(), 1)
+        );
+    }
+
+    #[test]
+    fn a_long_line_and_a_wide_field_come_out_whole() {
+        let long = "x".repeat(70_000);
+        let old = format!("{long}\n");
+        let options = typed(json!([["line_format", "%7dn:%L"]]));
+        let (out, status) = written(options, &old, "y\n");
+        assert_eq!(status, 1);
+        assert_eq!(out, format!("      1:{long}\n      1:y\n"));
+        let wide = typed(json!([["line_format", "%70000dn|%-70000dn|%.70000dn\n"]]));
+        let (out, _) = written(wide, "a\n", "a\n");
+        let blanks = " ".repeat(69_999);
+        let zeros = "0".repeat(69_999);
+        assert_eq!(out, format!("{blanks}1|1{blanks}|{zeros}1\n"));
+    }
+
+    #[test]
+    fn tab_stops_come_every_tab_size_columns() {
+        let lines = ("a\tb\n", "a\tc\n");
+        for (options, expected) in [
+            (
+                json!({"expand_tabs": true, "tab_size": 4}),
+                "1c1\n< a   b\n---\n> a   c\n",
+            ),
+            (
+                json!({"expand_tabs": true, "tab_size": 1}),
+                "1c1\n< a b\n---\n> a c\n",
+            ),
+            (json!({"tab_size": 4}), "1c1\n< a\tb\n---\n> a\tc\n"),
+            (
+                json!({"mode": "sides", "widths": ["30"], "tab_size": 3}),
+                "a\tb\t\t\t  |\ta\tc\n",
+            ),
+            (
+                json!({"mode": "sides", "widths": ["31"], "tab_size": 3}),
+                "a\tb\t\t\t\t|\ta\tc\n",
+            ),
+            (
+                json!({"mode": "sides", "widths": ["40"], "tab_size": 5}),
+                "a\tb\t\t   |\ta\tc\n",
+            ),
+            (
+                json!({"mode": "sides", "widths": ["30"], "tab_size": 3, "expand_tabs": true}),
+                "a  b          |  a  c\n",
+            ),
+        ] {
+            assert_eq!(
+                written(options.clone(), lines.0, lines.1).0,
+                expected,
+                "{options}"
+            );
+        }
+        let wide = ("a\tb\tcdefghijkl\n", "a\tb\tcdefghijkl\nz\n");
+        for (options, expected) in [
+            (
+                json!({"mode": "sides", "widths": ["24"], "tab_size": 4}),
+                "a\tb\tc\ta\tb\tc\n\t\t  >\tz\n",
+            ),
+            (
+                json!({"mode": "sides", "widths": ["24"], "tab_size": 4, "expand_tabs": true}),
+                "a   b   cd    a   b   cd\n           >  z\n",
+            ),
+        ] {
+            assert_eq!(
+                written(options.clone(), wide.0, wide.1).0,
+                expected,
+                "{options}"
+            );
+        }
+        let (out, _) = written(json!({"tab_size": 0, "expand_tabs": true}), "\t\n", "x\n");
+        assert_eq!(out, "1c1\n<  \n---\n> x\n");
+    }
+
+    #[test]
+    fn tab_expansion_is_set_aside_at_any_tab_size() {
+        let equal = |options: Value, old: &str, new: &str| written(options, old, new).1 == 0;
+        let tabs = |size: usize| json!({"ignore_tab_expansion": true, "tab_size": size});
+        assert!(equal(tabs(4), "a\tb\n", "a   b\n"));
+        assert!(!equal(tabs(4), "a\tb\n", "a       b\n"));
+        assert!(equal(tabs(8), "a\tb\n", "a       b\n"));
+        assert!(equal(tabs(3), "a\tb\n", "a  b\n"));
+        assert!(equal(tabs(4), "ab\tc\n", "ab  c\n"));
+        let blanks = |count: usize| format!("a{}b\n", " ".repeat(count));
+        assert!(equal(tabs(100), "a\tb\n", &blanks(99)));
+        assert!(!equal(tabs(100), "a\tb\n", &blanks(98)));
+        assert!(equal(tabs(1 << 16), "a\tb\n", &blanks((1 << 16) - 1)));
+        assert!(equal(tabs(100), &blanks(105), "a \t      b\n"));
+        assert!(!equal(tabs(100), &blanks(70), &blanks(71)));
+        assert!(equal(tabs(8), &blanks(70), &blanks(70)));
+        let trailing = json!({
+            "ignore_tab_expansion": true,
+            "ignore_trailing_space": true,
+            "tab_size": 100,
+        });
+        assert!(equal(trailing.clone(), "x\t\n", "x\n"));
+        assert!(equal(trailing.clone(), "x\t\r\n", "x \n"));
+        assert!(!equal(trailing, "x\ty\n", "x y\n"));
     }
 }
 

@@ -42,6 +42,7 @@ async def sort(
         flags=ctx.flags,
         cwd=ctx.cwd,
         ids=ctx.ids,
+        env=ctx.env,
     )
 
 

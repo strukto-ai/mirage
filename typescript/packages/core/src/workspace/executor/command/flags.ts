@@ -230,6 +230,7 @@ export function parseFlags(
       invalidFloatOptions: parsed.invalidFloatOptions,
       missingRequiredOptions: parsed.missingRequiredOptions,
       oldOptionNeedsValue: parsed.oldOptionNeedsValue,
+      oldOptionRefusal: parsed.oldOptionRefusal,
       missingRequiredOperands: parsed.missingRequiredOperands,
       typedDests: parsed.typedDests,
       builtin: parsed.builtin,
@@ -258,6 +259,7 @@ export function parseFlags(
     invalidFloatOptions: [],
     missingRequiredOptions: [],
     oldOptionNeedsValue: null,
+    oldOptionRefusal: null,
     missingRequiredOperands: [],
     typedDests: [],
     builtin: false,
@@ -280,6 +282,11 @@ export function optionError(cmdName: string, parsed: ParsedCommand): [Uint8Array
   // so `tar Qf` and `tar fQ` both name f, not Q.
   if (parsed.oldOptionNeedsValue !== null) {
     return oldOptionError(cmdName, parsed.oldOptionNeedsValue, builtin)
+  }
+  // head and tail read their first word as an obsolete count before
+  // getopt runs, so what they refuse there outranks the scan too.
+  if (parsed.oldOptionRefusal !== null) {
+    return [new TextEncoder().encode(`${parsed.oldOptionRefusal}\n`), 1]
   }
   // The first refusal on the line, whichever check made it: GNU stops at
   // the first offending token, so `grep --c --bogus` reports the

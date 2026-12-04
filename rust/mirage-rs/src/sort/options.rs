@@ -1,13 +1,19 @@
 //! sort's options as GNU sort 9.7 reads them, through the `scan` stream.
 //! The option loop refuses in the order typed: a bad `-t`, two different
-//! tabs, a bad KEYDEF, two different `-o` words, a refused `--check` word
-//! and a second check mode. Then each key is checked for orderings it
-//! cannot mix, and last `-c` refuses a second operand and an output. What
-//! the host gets back is the check mode and the configuration it hands
-//! every sort engine it opens.
+//! tabs, a bad KEYDEF, two different `-o` words, a refused `--check` or
+//! `--sort` word, a second check mode, a bad `-S`, `--parallel` or
+//! `--batch-size`, and a second compress program. Then each key is checked
+//! for orderings it
+//! cannot mix, `--debug` refuses a check and an output, and last `-c`
+//! refuses a second operand and an output. What the host gets back is the
+//! check mode, the configuration it hands every sort engine it opens, and
+//! under `--debug` what to warn of and how to mark the records. The
+//! locale `--debug` names comes from the `LANG` and `LC_` variables the
+//! host passes among the options.
 
 use serde_json::{Value as Json, json};
 
+use super::debug::{Line, Locale, report};
 use super::key::{Compare, Key};
 use super::modifiers::Mods;
 use crate::scan_grammar::{OPERAND, Typed, Values, unknown};
@@ -23,6 +29,25 @@ const CHECK_WORDS: [(&str, Check); 3] = [
     ("silent", Check::Quiet),
     ("diagnose-first", Check::Diagnose),
 ];
+
+/// The words `--sort` takes with the ordering letter each stands for, in
+/// the order GNU's refusal lists them.
+const SORT_WORDS: [(&str, u8); 6] = [
+    ("general-numeric", b'g'),
+    ("human-numeric", b'h'),
+    ("month", b'M'),
+    ("numeric", b'n'),
+    ("random", b'R'),
+    ("version", b'V'),
+];
+
+/// The letters `-S` multiplies its count by, each 1024 times the one
+/// before, and those GNU also takes in lower case.
+const SIZE_LETTERS: &[u8] = b"KMGTPEZYRQ";
+const SIZE_LOWER: &[u8] = b"kmgt";
+
+/// The fewest inputs `--batch-size` merges at once.
+const MIN_BATCH_SIZE: u128 = 2;
 
 /// Which check `-c`, `-C` or `--check` asks for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,19 +78,23 @@ struct KeyDef<'a> {
 }
 
 impl KeyDef<'_> {
+    /// Whether the key carries an ordering letter of its own.
+    fn own(&self) -> bool {
+        !(self.start_letters.is_empty() && self.end_letters.is_empty())
+    }
+
     /// The key: one that carries any letter of its own, `b` included,
     /// takes none of the global options.
     fn key(&self, globals: Mods, skip: bool) -> Key {
-        let (mods, start_skip, end_skip) =
-            if self.start_letters.is_empty() && self.end_letters.is_empty() {
-                (globals, skip, skip)
-            } else {
-                (
-                    mods_of(&[self.start_letters, self.end_letters].concat()),
-                    self.start_letters.contains(&b'b'),
-                    self.end_letters.contains(&b'b'),
-                )
-            };
+        let (mods, start_skip, end_skip) = if !self.own() {
+            (globals, skip, skip)
+        } else {
+            (
+                mods_of(&[self.start_letters, self.end_letters].concat()),
+                self.start_letters.contains(&b'b'),
+                self.end_letters.contains(&b'b'),
+            )
+        };
         Key {
             start_field: self.start_field,
             start_char: self.start_char,
@@ -92,9 +121,14 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     let mut output: Option<&[u8]> = None;
     let mut check: Option<Check> = None;
     let mut source: Option<&[u8]> = None;
+    let mut program: Option<&[u8]> = None;
     let mut operands = Vec::new();
+    let mut debug = false;
+    let mut locale = Locale::default();
     for (name, raw) in options {
         match name.as_str() {
+            variable if locale.take(variable, raw) => {}
+            "debug" => debug = true,
             "reverse" => globals.reverse = true,
             "numeric_sort" => globals.numeric = true,
             "general_numeric_sort" => globals.general_numeric = true,
@@ -133,12 +167,29 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
                 let mode = match name.as_str() {
                     "c" => Check::Diagnose,
                     "C" => Check::Quiet,
-                    _ => check_word(raw)?,
+                    _ => word(raw, &CHECK_WORDS, "check")?,
                 };
                 if check.is_some_and(|held| held != mode) {
                     return Err(usage("sort: options '-cC' are incompatible"));
                 }
                 check = Some(mode);
+            }
+            "sort" => match word(raw, &SORT_WORDS, "sort")? {
+                b'g' => globals.general_numeric = true,
+                b'h' => globals.human = true,
+                b'M' => globals.month = true,
+                b'n' => globals.numeric = true,
+                b'R' => globals.random = true,
+                _ => globals.version = true,
+            },
+            "buffer_size" => buffer_size(raw)?,
+            "parallel" => parallel(raw)?,
+            "batch_size" => batch_size(raw)?,
+            "compress_program" => {
+                if program.is_some_and(|held| held != raw.as_slice()) {
+                    return Err(usage("sort: multiple compress programs specified"));
+                }
+                program = Some(raw);
             }
             OPERAND => operands.push(raw.as_slice()),
             _ => return Err(unknown("sort", name)),
@@ -162,6 +213,14 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
             "sort: options '-{letters}' are incompatible"
         )));
     }
+    if debug {
+        let unmarked = check.map(Check::letter).or(output.map(|_| 'o'));
+        if let Some(letter) = unmarked {
+            return Err(usage(format!(
+                "sort: options '-{letter} --debug' are incompatible"
+            )));
+        }
+    }
     if let Some(mode) = check {
         let letter = mode.letter();
         if let Some(extra) = operands.get(1) {
@@ -176,6 +235,23 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
         }
     }
     let random = keys.iter().any(|key| key.mods.random);
+    let marks = if debug {
+        let own: Vec<bool> = keydefs.iter().map(KeyDef::own).collect();
+        report(
+            &locale,
+            &Line {
+                keys: &keys,
+                own: &own,
+                typed: !keydefs.is_empty(),
+                globals,
+                skip,
+                tab,
+                last_resort: !(stable || unique),
+            },
+        )
+    } else {
+        Json::Null
+    };
     let compare = Compare {
         keys,
         field_sep: tab,
@@ -194,6 +270,7 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
         "config".to_owned(),
         json!({"compare": compare, "zero_terminated": zero_terminated}),
     );
+    values.insert("debug".to_owned(), marks);
     Ok(values)
 }
 
@@ -210,39 +287,139 @@ fn tab_byte(raw: &[u8]) -> Result<u8, StreamError> {
     }
 }
 
-/// `--check`'s word: `quiet` or `silent` for `-C`, `diagnose-first` for
-/// `-c`, or a prefix of words that name one of them. GNU refuses any other
-/// word with exit 1.
-fn check_word(raw: &[u8]) -> Result<Check, StreamError> {
-    let mut modes = CHECK_WORDS
+/// The value a word option names: one of its words, or a prefix of words
+/// that all name one value (`--check`'s `quiet` and `silent` are both
+/// `-C`). GNU refuses any other word with exit 1, listing each value's
+/// words on a line of their own.
+fn word<T: Copy + PartialEq>(
+    raw: &[u8],
+    words: &[(&str, T)],
+    option: &str,
+) -> Result<T, StreamError> {
+    let mut named = words
         .iter()
         .filter(|(word, _)| word.as_bytes().starts_with(raw))
-        .map(|&(_, mode)| mode);
-    let kind = match modes.next() {
+        .map(|&(_, value)| value);
+    let kind = match named.next() {
         None => "invalid",
-        Some(mode) if modes.all(|other| other == mode) => return Ok(mode),
+        Some(value) if named.all(|other| other == value) => return Ok(value),
         Some(_) => "ambiguous",
     };
-    let refused = format!(
-        "sort: {kind} argument '{}' for '--check'\n{}",
-        quoted(raw),
-        check_hint()
+    let mut refused = format!(
+        "sort: {kind} argument '{}' for '--{option}'\nValid arguments are:",
+        quoted(raw)
     );
+    let mut listed = None;
+    for &(word, value) in words {
+        refused.push_str(if listed == Some(value) {
+            ", "
+        } else {
+            "\n  - "
+        });
+        listed = Some(value);
+        refused.push_str(&format!("'{word}'"));
+    }
+    refused.push_str("\nTry 'sort --help' for more information.");
     Err(StreamError::refusal(refused.as_bytes(), 1))
 }
 
-/// The lines after a refused `--check` word: each mode's words on one
-/// line, then the usage hint.
-fn check_hint() -> String {
-    let mut hint = String::from("Valid arguments are:");
-    let mut listed = None;
-    for (word, mode) in CHECK_WORDS {
-        hint.push_str(if listed == Some(mode) { ", " } else { "\n  - " });
-        listed = Some(mode);
-        hint.push_str(&format!("'{word}'"));
+/// A count as `strtoumax` reads one: blanks, a `+`, then digits. What it
+/// gives back is the count (None when it does not fit 64 bits), whether a
+/// digit was read, and what follows the digits.
+fn leading_count(raw: &[u8]) -> (Option<u64>, bool, &[u8]) {
+    let blanks = raw
+        .iter()
+        .take_while(|&&byte| number::is_space(byte))
+        .count();
+    let signed = usize::from(raw.get(blanks) == Some(&b'+'));
+    let digits = &raw[blanks + signed..];
+    let width = digits
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    let count = digits[..width].iter().try_fold(0u64, |total, &digit| {
+        total.checked_mul(10)?.checked_add(u64::from(digit - b'0'))
+    });
+    (count, width > 0, &digits[width..])
+}
+
+/// `-S`'s size: a count of kibibytes, or a count with one suffix, `%` of
+/// memory, `b` for bytes or a size letter; a size letter alone is one of
+/// it. mirage keeps no sort buffer of its own, so the size is checked and
+/// then dropped.
+fn buffer_size(raw: &[u8]) -> Result<(), StreamError> {
+    let refuse =
+        |what: &str, tail: &str| usage(format!("sort: {what}-S argument '{}'{tail}", quoted(raw)));
+    let (count, counted, rest) = leading_count(raw);
+    let (count, suffix) = if counted {
+        (count, rest)
+    } else if raw
+        .first()
+        .is_some_and(|&letter| size_power(letter).is_some())
+    {
+        (Some(1), raw)
+    } else {
+        return Err(refuse("invalid ", ""));
+    };
+    let powers = match suffix {
+        [] => 1,
+        [b'%' | b'b'] if count.is_some() => return Ok(()),
+        [letter] => match size_power(*letter) {
+            Some(powers) => powers,
+            None => return Err(refuse("invalid suffix in ", "")),
+        },
+        _ => return Err(refuse("invalid suffix in ", "")),
+    };
+    count
+        .and_then(|count| (0..powers).try_fold(count, |size, _| size.checked_mul(1024)))
+        .map(|_| ())
+        .ok_or_else(|| refuse("", " too large"))
+}
+
+/// How many times a size letter multiplies by 1024, None for a byte that
+/// is not one.
+fn size_power(letter: u8) -> Option<usize> {
+    SIZE_LETTERS
+        .iter()
+        .position(|&known| known == letter.to_ascii_uppercase())
+        .filter(|_| letter.is_ascii_uppercase() || SIZE_LOWER.contains(&letter))
+        .map(|at| at + 1)
+}
+
+/// `--parallel`'s thread count, which mirage reads and drops: it must be
+/// a count above zero, and one too large to hold fails the way GNU's
+/// allocation for that many threads does.
+fn parallel(raw: &[u8]) -> Result<(), StreamError> {
+    let (count, counted, rest) = leading_count(raw);
+    if !counted {
+        return Err(usage(format!(
+            "sort: invalid --parallel argument '{}'",
+            quoted(raw)
+        )));
     }
-    hint.push_str("\nTry 'sort --help' for more information.");
-    hint
+    if !rest.is_empty() {
+        return Err(usage(format!(
+            "sort: invalid suffix in --parallel argument '{}'",
+            quoted(raw)
+        )));
+    }
+    match count {
+        Some(0) => Err(usage("sort: number in parallel must be nonzero")),
+        None | Some(u64::MAX) => Err(usage("sort: memory exhausted")),
+        Some(_) => Ok(()),
+    }
+}
+
+/// `--batch-size`'s count of inputs merged at once, at least two.
+fn batch_size(raw: &[u8]) -> Result<(), StreamError> {
+    let invalid = format!("sort: invalid --batch-size argument '{}'", quoted(raw));
+    match number::unsigned_decimal(raw) {
+        None => Err(usage(invalid)),
+        Some(count) if count < MIN_BATCH_SIZE => Err(usage(format!(
+            "{invalid}\nsort: minimum --batch-size argument is '{MIN_BATCH_SIZE}'"
+        ))),
+        Some(_) => Ok(()),
+    }
 }
 
 /// One `-k` KEYDEF, `F[.C][OPTS][,F[.C][OPTS]]`, read left to right: each
@@ -411,7 +588,7 @@ mod tests {
     fn a_line_with_no_options_is_one_key_over_the_record() {
         assert_eq!(
             read(&[]).expect("read"),
-            json!({"check": null, "random": false, "config": {
+            json!({"check": null, "random": false, "debug": null, "config": {
                 "compare": {
                     "keys": [{
                         "start_field": 1, "start_char": 1, "start_skip": false,
@@ -887,6 +1064,194 @@ mod tests {
             ("", "/data/b"),
         ];
         assert_eq!(refusal(&typed), usage("options '-gn' are incompatible"));
+    }
+
+    #[test]
+    fn a_sort_word_is_its_ordering_letter() {
+        for (word, ordering) in [
+            ("numeric", "numeric"),
+            ("n", "numeric"),
+            ("general-numeric", "general_numeric"),
+            ("g", "general_numeric"),
+            ("human", "human"),
+            ("month", "month"),
+            ("r", "random"),
+            ("version", "version"),
+        ] {
+            let mods = &keys(&[("sort", word)])[0]["mods"];
+            assert_eq!(mods[ordering], json!(true), "--sort={word}");
+        }
+        assert_eq!(
+            refusal(&[("sort", "numeric"), ("month_sort", "")]),
+            usage("options '-Mn' are incompatible")
+        );
+    }
+
+    #[test]
+    fn a_refused_sort_word_lists_each_ordering_and_exits_one() {
+        const HINT: &str = "Valid arguments are:\n  - 'general-numeric'\n  - 'human-numeric'\n  - 'month'\n  - 'numeric'\n  - 'random'\n  - 'version'\nTry 'sort --help' for more information.";
+        for (word, kind) in [
+            ("bogus", "invalid"),
+            ("", "ambiguous"),
+            ("numericx", "invalid"),
+        ] {
+            assert_eq!(
+                refusal(&[("sort", word)]),
+                (
+                    format!("sort: {kind} argument '{word}' for '--sort'\n{HINT}"),
+                    1
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_buffer_size_is_a_count_with_one_suffix() {
+        for size in [
+            "0",
+            "1",
+            " 1",
+            "+1",
+            "01",
+            "1b",
+            "0b",
+            "10%",
+            "101%",
+            "0%",
+            "1K",
+            "1k",
+            "1m",
+            "1g",
+            "1t",
+            "1G",
+            "1T",
+            "1P",
+            "1E",
+            "15E",
+            "K",
+            "0Z",
+            "18446744073709551615b",
+            "18014398509481983",
+        ] {
+            read(&[("buffer_size", size)])
+                .unwrap_or_else(|refused| panic!("-S {size}: {refused:?}"));
+        }
+        for size in ["x", "", "-1", "%", "b", " ", "+", "+K"] {
+            assert_eq!(
+                refusal(&[("buffer_size", size)]),
+                usage(&format!("invalid -S argument '{size}'")),
+            );
+        }
+        for size in [
+            "1KiB",
+            "1KB",
+            "1kB",
+            "1MiB",
+            "1.5M",
+            "1 ",
+            "0x10",
+            "1%%",
+            "1bb",
+            "1bK",
+            "1B",
+            "1p",
+            "1e",
+            "1z",
+            "1y",
+            "1q",
+            "1r",
+            "1x",
+            "1 K",
+            "18446744073709551616b",
+            "99999999999999999999999%",
+        ] {
+            assert_eq!(
+                refusal(&[("buffer_size", size)]),
+                usage(&format!("invalid suffix in -S argument '{size}'")),
+            );
+        }
+        for size in [
+            "16E",
+            "1Z",
+            "1Y",
+            "1R",
+            "1Q",
+            "99999999999999999999999",
+            "18014398509481984",
+            "Z",
+        ] {
+            assert_eq!(
+                refusal(&[("buffer_size", size)]),
+                usage(&format!("-S argument '{size}' too large")),
+            );
+        }
+    }
+
+    #[test]
+    fn a_thread_count_is_a_count_above_zero() {
+        for count in ["1", "2", " 2", "+2", "02", "1000000"] {
+            read(&[("parallel", count)]).unwrap_or_else(|refused| panic!("{count}: {refused:?}"));
+        }
+        for count in ["x", "", "-1"] {
+            assert_eq!(
+                refusal(&[("parallel", count)]),
+                usage(&format!("invalid --parallel argument '{count}'")),
+            );
+        }
+        for count in ["2x", "2K", "0x2"] {
+            assert_eq!(
+                refusal(&[("parallel", count)]),
+                usage(&format!("invalid suffix in --parallel argument '{count}'")),
+            );
+        }
+        for count in ["0", "00"] {
+            assert_eq!(
+                refusal(&[("parallel", count)]),
+                usage("number in parallel must be nonzero")
+            );
+        }
+        for count in ["18446744073709551615", "18446744073709551616"] {
+            assert_eq!(refusal(&[("parallel", count)]), usage("memory exhausted"));
+        }
+    }
+
+    #[test]
+    fn a_batch_size_is_at_least_two_and_one_compress_program_is_named() {
+        read(&[
+            ("batch_size", "2"),
+            ("compress_program", "gzip"),
+            ("compress_program", "gzip"),
+        ])
+        .expect("read");
+        assert_eq!(
+            refusal(&[("batch_size", "x")]),
+            usage("invalid --batch-size argument 'x'")
+        );
+        assert_eq!(
+            refusal(&[("batch_size", "1")]),
+            usage("invalid --batch-size argument '1'\nsort: minimum --batch-size argument is '2'")
+        );
+        assert_eq!(
+            refusal(&[("compress_program", "gzip"), ("compress_program", "xz")]),
+            usage("multiple compress programs specified")
+        );
+    }
+
+    #[test]
+    fn the_first_refusal_typed_is_the_one_reported() {
+        assert_eq!(
+            refusal(&[("buffer_size", "x"), ("sort", "bogus")]),
+            usage("invalid -S argument 'x'")
+        );
+        assert_eq!(refusal(&[("sort", "bogus"), ("buffer_size", "x")]).1, 1);
+        assert_eq!(
+            refusal(&[("parallel", "0"), ("batch_size", "1")]),
+            usage("number in parallel must be nonzero")
+        );
+        assert_eq!(
+            refusal(&[("field_separator", "ab"), ("sort", "bogus")]),
+            usage("multi-character tab 'ab'")
+        );
     }
 
     #[test]

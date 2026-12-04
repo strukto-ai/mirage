@@ -102,6 +102,12 @@ from mirage.view.types import LinkView
 _logger = logging.getLogger(__name__)
 
 UPDATE_MODES = ("all", "none", "none-fail", "older")
+# What --sparse and --reflink take, in the order cp lists each.
+SPARSE_MODES = ("never", "auto", "always")
+REFLINK_MODES = ("auto", "always", "never")
+_CONTEXT_IGNORED = (
+    "cp: warning: ignoring --context; it requires an SELinux-enabled kernel"
+)
 # What --preserve and --no-preserve name, in the order cp lists them.
 PRESERVE_ATTRS = (
     "mode",
@@ -147,6 +153,12 @@ class CpFlags:
         attributes_only (bool): ``--attributes-only``; no bytes move.
         force (bool): ``-f``; under ``-s``, a file at the destination
             is replaced by the link.
+        sparse (str): ``--sparse``'s word. No mount keeps holes, so it
+            only changes what ``--debug`` reports.
+        reflink (str): ``--reflink``'s word. No mount clones a file, so
+            ``always`` refuses every file it would copy.
+        warnings (tuple[str, ...]): what the options earned before any
+            file was looked at, in the order typed.
     """
 
     recursive: bool = False
@@ -167,6 +179,9 @@ class CpFlags:
     remove_destination: bool = False
     attributes_only: bool = False
     force: bool = False
+    sparse: str = "auto"
+    reflink: str = "auto"
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -449,6 +464,91 @@ async def _empty_write(
     await _made_empty(stat, dispatch, dst)
 
 
+class CloneRefused(OperationNotSupportedError):
+    """A copy ``--reflink=always`` wants made as a clone, which no mount
+    makes."""
+
+
+async def _refused_clone(
+    stat: StatFn,
+    dispatch: DispatchFn | None,
+    src: PathSpec,
+    dst: PathSpec,
+    data: ByteSource | None = None,
+) -> None:
+    """A copy under ``--reflink=always``: a file standing at the
+    destination is left empty, as cp's open leaves it before the clone
+    is tried, and the copy is refused.
+
+    Args:
+        stat (StatFn): stats the destination.
+        dispatch (DispatchFn | None): empties the file standing there;
+            None outside a workspace, where it stays as it is.
+        src (PathSpec): the source, never read.
+        dst (PathSpec): the destination.
+        data (ByteSource | None): the source's bytes, none here.
+
+    Raises:
+        CloneRefused: always.
+    """
+    if dispatch is not None and await path_exists(stat, dst):
+        await dispatch("write", dst, data=b"")
+    raise CloneRefused(errno.ENOTSUP, "Operation not supported")
+
+
+async def _refused_write(
+    stat: StatFn,
+    dispatch: DispatchFn | None,
+    dst: PathSpec,
+    data: ByteSource | None = None,
+) -> None:
+    """A primitive write under ``--reflink=always``.
+
+    Args:
+        stat (StatFn): stats the destination.
+        dispatch (DispatchFn | None): empties the file standing there.
+        dst (PathSpec): the destination.
+        data (ByteSource | None): the source's bytes, none here.
+    """
+    await _refused_clone(stat, dispatch, dst, dst)
+
+
+@overload
+def clone_only(
+    strategy: PrimitiveCopy, stat: StatFn, dispatch: DispatchFn | None
+) -> PrimitiveCopy: ...
+
+
+@overload
+def clone_only(
+    strategy: CopyStrategy, stat: StatFn, dispatch: DispatchFn | None
+) -> CopyStrategy: ...
+
+
+def clone_only(
+    strategy: CopyStrategy, stat: StatFn, dispatch: DispatchFn | None
+) -> CopyStrategy:
+    """The copy ``--reflink=always`` makes: every file is refused, since
+    no mount clones one, while directories are made as any copy makes
+    them.
+
+    Args:
+        strategy (CopyStrategy): the copy it stands in for.
+        stat (StatFn): stats a destination.
+        dispatch (DispatchFn | None): empties a file standing there.
+    """
+    if isinstance(strategy, PrimitiveCopy):
+        return replace(
+            strategy,
+            read=_nothing,
+            write=partial(_refused_write, stat, dispatch),
+            copy=None,
+        )
+    return replace(
+        strategy, copy=partial(_refused_clone, stat, dispatch), dir_copy=None
+    )
+
+
 @overload
 def attributes_only(
     strategy: PrimitiveCopy, stat: StatFn, dispatch: DispatchFn
@@ -574,6 +674,51 @@ def update_mode(cmd_name: str, fl: FlagView) -> str | None:
     raise word_refusal_error(
         cmd_name, "--update", word, UPDATE_MODES, 1, match.kind
     )
+
+
+def _typed_modes(fl: FlagView) -> tuple[str | None, str, str, list[str]]:
+    """``--update``, ``--sparse`` and ``--reflink`` read in the order
+    typed, with the warning each ``--context=CTX`` earns on the way: the
+    update mode, the sparse and reflink words, and the warnings.
+
+    cp refuses a word as it reads it, so the first one typed is the one
+    reported, after the warnings typed before it. A bare ``--reflink``
+    is ``always``; ``-Z`` and a bare ``--context`` ask for the default
+    context, which changes nothing without SELinux.
+
+    Args:
+        fl (FlagView): Flag view constructed with the cp spec.
+    """
+    update: str | None = None
+    words = {"sparse": "auto", "reflink": "auto"}
+    choices = {"sparse": SPARSE_MODES, "reflink": REFLINK_MODES}
+    warnings: list[str] = []
+    for name, value in fl.occurrences(
+        "update", "sparse", "reflink", "context"
+    ):
+        if value is None or value is False:
+            continue
+        if name == "context":
+            if isinstance(value, str):
+                warnings.append(_CONTEXT_IGNORED)
+        elif value is True:
+            if name == "update":
+                update = "older"
+            else:
+                words[name] = "always"
+        else:
+            allowed = UPDATE_MODES if name == "update" else choices[name]
+            match = match_word(str(value), allowed)
+            if not isinstance(match, WordMatch):
+                refusal = word_refusal_error(
+                    "cp", f"--{name}", str(value), allowed, 1, match.kind
+                )
+                raise UsageError("\n".join([*warnings, str(refusal)]), 1)
+            if name == "update":
+                update = match.word
+            else:
+                words[name] = match.word
+    return update, words["sparse"], words["reflink"], warnings
 
 
 def backup_raw(fl: FlagView) -> str | bool | None:
@@ -707,15 +852,57 @@ def parse_flags(fl: FlagView) -> CpFlags:
     Args:
         fl (FlagView): Flag view constructed with the cp spec.
     """
+    update, sparse, reflink, warnings = _typed_modes(fl)
+    try:
+        return _checked_flags(fl, update, sparse, reflink, tuple(warnings))
+    except UsageError as refused:
+        raise _after(warnings, refused) from refused
+
+
+def _after(warnings: Sequence[str], refused: UsageError) -> UsageError:
+    """A refusal with the warnings the options earned ahead of it.
+
+    Args:
+        warnings (Sequence[str]): what the options earned as read.
+        refused (UsageError): what cp refuses the line for.
+    """
+    if not warnings:
+        return refused
+    return UsageError("\n".join([*warnings, str(refused)]), refused.exit_code)
+
+
+def _checked_flags(
+    fl: FlagView,
+    update: str | None,
+    sparse: str,
+    reflink: str,
+    warnings: tuple[str, ...],
+) -> CpFlags:
+    """The flags once every word is read: what cp refuses of the options
+    together, in its order, then the struct.
+
+    Args:
+        fl (FlagView): Flag view constructed with the cp spec.
+        update (str | None): the update mode.
+        sparse (str): ``--sparse``'s word.
+        reflink (str): ``--reflink``'s word.
+        warnings (tuple[str, ...]): what the options earned as read.
+    """
     if fl.as_bool("link") and fl.as_bool("symbolic_link"):
         raise UsageError(
             "cp: cannot make both hard and symbolic links\n"
             f"{usage_hint('cp')}",
             1,
         )
-    update = update_mode("cp", fl)
     suffix = suffix_flag(fl)
-    control = backup_control("cp", backup_raw(fl), suffix)
+    # A backup type cp cannot read is refused after the options that
+    # cannot go together, so its refusal waits for those.
+    bad_backup: UsageError | None = None
+    control: str | None = None
+    try:
+        control = backup_control("cp", backup_raw(fl), suffix)
+    except UsageError as refused:
+        bad_backup = refused
     # -i and -n set one answer, so the later of the two wins.
     asking = fl.typed_order("interactive", "no_clobber")
     no_clobber = bool(asking) and asking[-1] == "no_clobber"
@@ -729,6 +916,14 @@ def parse_flags(fl: FlagView) -> CpFlags:
             f"--update=none-fail\n{usage_hint('cp')}",
             1,
         )
+    if reflink == "always" and sparse != "auto":
+        raise UsageError(
+            "cp: --reflink can be used only with --sparse=auto\n"
+            f"{usage_hint('cp')}",
+            1,
+        )
+    if bad_backup is not None:
+        raise bad_backup
     target_dir, no_target = target_flags("cp", fl)
     recursive = fl.as_bool("recursive") or fl.as_bool("archive")
     typed = fl.typed_order(*_DEREF_OPTIONS)
@@ -766,6 +961,9 @@ def parse_flags(fl: FlagView) -> CpFlags:
         remove_destination=fl.as_bool("remove_destination"),
         attributes_only=fl.as_bool("attributes_only"),
         force=fl.as_bool("force"),
+        sparse=sparse,
+        reflink=reflink,
+        warnings=warnings,
     )
 
 
@@ -1866,7 +2064,10 @@ async def _debug_line(
     """What ``--debug`` says of one file it copied, pinned on the reference
     image's files: nothing for a copy that moved no bytes, ``unsupported``
     for bytes read and written here, as across filesystems, and ``yes`` or,
-    for an empty file, ``unknown`` for a copy the backend made.
+    for an empty file, ``unknown`` for a copy the backend made. A
+    ``--sparse`` or ``--reflink`` word other than ``auto`` says how the
+    copy was to be made instead, and ``--reflink=always`` that nothing is
+    known of a clone that was refused.
 
     Args:
         flags (CpFlags): the options.
@@ -1876,6 +2077,19 @@ async def _debug_line(
     """
     if not flags.debug or flags.attributes_only or flags.link is not None:
         return []
+    if flags.reflink == "always":
+        return [
+            "copy offload: unknown, reflink: unsupported, "
+            "sparse detection: unknown"
+        ]
+    if flags.sparse == "always":
+        cloned = "no" if flags.reflink == "never" else "unsupported"
+        return [
+            f"copy offload: avoided, reflink: {cloned}, "
+            "sparse detection: zeros"
+        ]
+    if flags.sparse == "never" or flags.reflink == "never":
+        return ["copy offload: avoided, reflink: no, sparse detection: no"]
     offload = "unsupported"
     if not isinstance(copier, PrimitiveCopy):
         offload = "yes"
@@ -2046,6 +2260,8 @@ def copy_failed(
         dst (PathSpec): where it was going.
         exc (OSError): the failure.
     """
+    if isinstance(exc, CloneRefused):
+        return clone_failed(src, dst)
     if getattr(exc, "filename", None) == src.virtual:
         return (
             f"{cmd_name}: cannot open '{src.raw_path}' "
@@ -2054,6 +2270,19 @@ def copy_failed(
     return (
         f"{cmd_name}: cannot create regular file "
         f"'{dst.raw_path}': {fs_strerror(exc)}"
+    )
+
+
+def clone_failed(src: PathSpec, dst: PathSpec) -> str:
+    """cp's line for a file ``--reflink=always`` could not clone.
+
+    Args:
+        src (PathSpec): the file being copied.
+        dst (PathSpec): where it was going.
+    """
+    return (
+        f"cp: failed to clone '{dst.raw_path}' from '{src.raw_path}': "
+        "Operation not supported"
     )
 
 
@@ -2635,10 +2864,7 @@ async def _transfer_once(
                 f"{cmd_name}: error reading '{src.raw_path}': "
                 f"{fs_strerror(exc)}"
                 if read_failed
-                else (
-                    f"{cmd_name}: cannot create regular file "
-                    f"'{dst.raw_path}': {fs_strerror(exc)}"
-                )
+                else copy_failed(cmd_name, src, dst, exc)
             )
             return False, None if read_failed else exc
         finally:
@@ -3148,9 +3374,12 @@ async def cp_generic(
         when any source failed.
     """
     key_of = backend_key if backend_key is not None else backend_key_default
-    sources, dst = split_operands(
-        "cp", paths, flags.target_dir, flags.no_target_dir
-    )
+    try:
+        sources, dst = split_operands(
+            "cp", paths, flags.target_dir, flags.no_target_dir
+        )
+    except UsageError as refused:
+        raise _after(flags.warnings, refused) from refused
     if (
         isinstance(strategy, PrimitiveCopy)
         and flags.dereference is not CopyDeref.NEVER
@@ -3168,7 +3397,9 @@ async def cp_generic(
     if flags.target_dir is not None:
         err = await target_dir_error("cp", to_dest, dst)
         if err is not None:
-            return None, IOResult(stderr=f"{err}\n".encode(), exit_code=1)
+            return None, IOResult(
+                stderr=stderr_of([*flags.warnings, err]), exit_code=1
+            )
         dst_is_dir = True
         dst_exists = True
         dst_err = None
@@ -3180,10 +3411,13 @@ async def cp_generic(
         dst_exists, dst_is_dir, dst_err = await dest_kind(to_dest, dst)
     if flags.parents and not dst_is_dir:
         return None, IOResult(
-            stderr=(
-                "cp: with --parents, the destination must be a directory\n"
-                f"{usage_hint('cp')}\n"
-            ).encode(),
+            stderr=stderr_of(
+                [
+                    *flags.warnings,
+                    "cp: with --parents, the destination must be a directory",
+                    usage_hint("cp"),
+                ]
+            ),
             exit_code=1,
         )
     if readdir is None and isinstance(strategy, PrimitiveCopy):
@@ -3200,6 +3434,18 @@ async def cp_generic(
         if dispatch is not None
         else None
     )
+    cloning = (
+        flags.reflink == "always"
+        and not flags.attributes_only
+        and flags.link is None
+    )
+    if cloning:
+        strategy = clone_only(strategy, stat, dispatch)
+        if copies is not None:
+            copies = replace(
+                copies,
+                content=clone_only(copies.relay, copies.relay_stat, dispatch),
+            )
     if flags.attributes_only and dispatch is not None:
         strategy = attributes_only(strategy, stat, dispatch)
         if copies is not None:
@@ -3229,7 +3475,7 @@ async def cp_generic(
         if flags.force and dispatch is not None
         else None
     )
-    errors: list[str] = []
+    errors: list[str] = list(flags.warnings)
     accepted: list[str] = []
     policy = TransferPolicy(
         cmd_name="cp",
@@ -3267,7 +3513,7 @@ async def cp_generic(
         if flags.link == "hard"
         else None
     )
-    warned = 0
+    warned = len(flags.warnings)
     # Where each source's first copy went, by source and by link name.
     first_copy: dict[str, PathSpec] = {}
     first_link: dict[str, PathSpec] = {}
@@ -3820,6 +4066,20 @@ async def cp_generic(
                 if copies.owns is not None and not copies.owns(target.virtual):
                     copier = copies.content or copies.relay
         if refuse_link is not None and await refuse_link(src, target):
+            continue
+        if cloning:
+            # cp restores a backup it made once the clone fails, so the
+            # refusal comes before one is made and the file stays.
+            if flags.verbose:
+                lines.append(transfer_line(src, target, None))
+            lines += await _debug_line(flags, copier, stat, src)
+            errors.append(clone_failed(src, target))
+            if (
+                policy.backup is None
+                and dispatch is not None
+                and await path_exists(stat, target)
+            ):
+                await dispatch("write", target, data=b"")
             continue
         backup, ok = await make_backup(
             policy, mover, stat, readdir, target, errors, copies, src

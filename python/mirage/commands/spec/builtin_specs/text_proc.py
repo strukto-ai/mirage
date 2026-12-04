@@ -62,6 +62,14 @@ SPECS: dict[str, CommandSpec] = {
             Argument("--files0-from", type="path"),
             Argument("--batch-size", action="append"),
             Argument("--compress-program", action="append"),
+            Argument("--sort", action="append"),
+            Argument("--debug", action="store_true"),
+            # mirage sorts in memory under the workspace's own budget, so
+            # a buffer size and a thread count are checked and dropped, and
+            # a temporary directory is never opened.
+            Argument("-S", "--buffer-size", action="append"),
+            Argument("--parallel", action="append"),
+            Argument("-T", "--temporary-directory", action="append"),
             PATHS_OPERAND,
         )
     ),

@@ -32,6 +32,9 @@ const options: DiffOptions = {
   new_label: 'b',
   old_header: '',
   new_header: '',
+  tab_size: 8,
+  line_formats: ['%l\n', '%l\n', '%l\n'],
+  group_formats: ['%<', '%>', '%=', '%<%>'],
 }
 const empty: InputFactory = () => new Uint8Array()
 function held(output: readonly ByteSource[]): Uint8Array[] {

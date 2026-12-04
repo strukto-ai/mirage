@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import Iterable
 from dataclasses import replace
 
@@ -38,6 +39,7 @@ from mirage.core.generic.types import (
     Prune,
     Quit,
     Regex,
+    SameFile,
     Size,
     TrueNode,
     Type,
@@ -54,7 +56,7 @@ from mirage.types import (
 )
 from mirage.utils.dates import in_mtime_window, iso_timestamp
 from mirage.utils.fnmatch import fnmatch
-from mirage.utils.path import respell_one
+from mirage.utils.path import CycleError, respell_one
 from mirage.utils.stat_view import (
     DIR_SIZE,
     TYPE_CHARS,
@@ -66,6 +68,8 @@ from mirage.utils.stat_view import (
 
 _ACCESS_BITS = {"r": 0o400, "w": 0o200, "x": 0o100}
 _PERMISSION_BITS = 0o7777
+
+logger = logging.getLogger(__name__)
 
 
 def start_basename(path: PathSpec) -> str:
@@ -289,6 +293,14 @@ def _test(node: PredNode, entry: FindEntry) -> bool | None:
         )
     if isinstance(node, Empty):
         return entry.is_empty is True
+    if isinstance(node, SameFile):
+        if node.real is None:
+            return entry.key == node.path
+        try:
+            return node.path in node.real(entry.key)
+        except CycleError as exc:
+            logger.debug("find: %s leads nowhere: %s", entry.key, exc)
+            return False
     return None
 
 
@@ -342,7 +354,7 @@ def evaluate(node: PredNode, entry: FindEntry, effects: Effects) -> bool:
     if isinstance(node, TrueNode):
         return True
     if isinstance(node, Action):
-        effects.acted = True
+        effects.reached.append(node.index)
         return True
     if isinstance(node, Prune):
         # Only a directory has contents to skip; a file key that is also
@@ -527,6 +539,7 @@ def verdict(
     tree: PredNode,
     min_depth: int | None,
     acts: bool | None = None,
+    reached: list[int] | None = None,
 ) -> tuple[bool, bool]:
     """Whether ``find`` reports the entry, and whether a walk stays out of
     it.
@@ -548,17 +561,21 @@ def verdict(
         min_depth (int | None): ``-mindepth``.
         acts (bool | None): whether the tree holds an action, for a walk
             that works it out once for every entry; None works it out.
+        reached (list[int] | None): receives the places of the actions
+            the entry reached, in order.
     """
     if min_depth is not None and entry.depth < min_depth:
         return False, False
     effects = Effects()
     matched = evaluate(tree, entry, effects)
+    if reached is not None:
+        reached.extend(effects.reached)
     pruned = effects.pruned or (
         entry.kind == "d" and bool(effects.deferred) and tree_has_prune(tree)
     )
     if acts is None:
         acts = tree_has_action(tree)
-    return (effects.acted if acts else matched), pruned
+    return (bool(effects.reached) if acts else matched), pruned
 
 
 def keep(
@@ -566,6 +583,7 @@ def keep(
     tree: PredNode,
     min_depth: int | None,
     acts: bool | None = None,
+    reached: list[int] | None = None,
 ) -> bool:
     """Whether ``find`` reports the entry (``verdict``).
 
@@ -574,8 +592,10 @@ def keep(
         tree (PredNode): the predicate tree.
         min_depth (int | None): ``-mindepth``.
         acts (bool | None): whether the tree holds an action.
+        reached (list[int] | None): receives the places of the actions
+            the entry reached, in order.
     """
-    return verdict(entry, tree, min_depth, acts)[0]
+    return verdict(entry, tree, min_depth, acts, reached)[0]
 
 
 def emit_start_path(
@@ -594,6 +614,7 @@ def emit_start_path(
     max_size: int | None = None,
     mtime: float | None = None,
     stat: FileStat | None = None,
+    reached: list[int] | None = None,
 ) -> None:
     """Append the search start path to results when it matches.
 
@@ -627,6 +648,8 @@ def emit_start_path(
             tree's time tests; None if unknown.
         stat (FileStat | None): the start path's stat, for the tests that
             read one.
+        reached (list[int] | None): receives the places of the actions
+            the start path reached, in order.
     """
     if not exists:
         return
@@ -641,7 +664,8 @@ def emit_start_path(
         mtime=mtime,
         stat=stat,
     )
-    if not keep(entry, tree, mindepth):
+    found: list[int] = []
+    if not keep(entry, tree, mindepth, None, found):
         return
     if min_size is not None or max_size is not None:
         # Unknown rendered sizes count as zero, like walked entries.
@@ -653,6 +677,8 @@ def emit_start_path(
         if max_size is not None and effective > max_size:
             return
     results.append(start_key)
+    if reached is not None:
+        reached.extend(found)
 
 
 def build_tree(

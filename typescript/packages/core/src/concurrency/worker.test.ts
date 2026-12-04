@@ -31,6 +31,9 @@ const OPEN = {
     new_label: 'b',
     old_header: 'a',
     new_header: 'b',
+    tab_size: 8,
+    line_formats: ['%l\n', '%l\n', '%l\n'],
+    group_formats: ['%<', '%>', '%=', '%<%>'],
   },
 }
 const CLOSE = { kind: 'close' }
