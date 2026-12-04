@@ -14,13 +14,14 @@
 
 import asyncio
 import threading
-import time
 
 import pytest
 
 from mirage import MountMode, Workspace, WorkspaceRunner
+from mirage.policy.base import Policy
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import runner as runner_module
+from tests.fixtures.runner import HoldPwd
 
 
 def _runners() -> set[threading.Thread]:
@@ -37,10 +38,11 @@ async def _refused() -> Workspace:
     raise ValueError("bad config")
 
 
-def _make_ws() -> Workspace:
+def _make_ws(*policies: Policy) -> Workspace:
     return Workspace(
         {"/": (RAMVFS(), MountMode.WRITE)},
         mode=MountMode.WRITE,
+        policies=list(policies),
     )
 
 
@@ -78,24 +80,21 @@ async def test_runner_call_does_not_block_caller_loop():
 
 @pytest.mark.asyncio
 async def test_two_runners_are_isolated():
-    ws_a = _make_ws()
-    ws_b = _make_ws()
-    runner_a = WorkspaceRunner(ws_a)
-    runner_b = WorkspaceRunner(ws_b)
+    hold = HoldPwd()
+    runner_a = WorkspaceRunner(_make_ws(hold))
+    runner_b = WorkspaceRunner(_make_ws())
     try:
-        slow = asyncio.create_task(
-            runner_a.call(runner_a.ws.shell("sleep 1.0"))
-        )
-        await asyncio.sleep(0.05)
-        start = time.monotonic()
-        fast_result = await runner_b.call(runner_b.ws.shell("echo quick"))
-        elapsed = time.monotonic() - start
-        assert fast_result.exit_code == 0
-        assert elapsed < 0.5, (
-            f"workspace B's quick command took {elapsed:.2f}s "
-            "while workspace A was sleeping; isolation violated"
-        )
-        await slow
+        async with hold.running(
+            runner_a.call(runner_a.ws.shell("pwd"))
+        ) as pending:
+            quick = await runner_b.call(runner_b.ws.shell("echo quick"))
+            assert (quick.exit_code, await quick.stdout_str()) == (
+                0,
+                "quick\n",
+            )
+            assert not pending.done()
+        result = pending.result()
+        assert (result.exit_code, await result.stdout_str()) == (0, "/\n")
     finally:
         await runner_a.stop()
         await runner_b.stop()
