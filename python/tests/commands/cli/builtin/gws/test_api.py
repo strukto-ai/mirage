@@ -282,6 +282,34 @@ async def test_a_media_download_streams_the_file():
 
 
 @pytest.mark.asyncio
+async def test_a_write_asking_for_media_is_still_sent():
+    asked = {
+        "params": '{"fileId": "f1", "alt": "media"}',
+        "json": '{"name": "renamed.pdf"}',
+    }
+    with (
+        patch(
+            "mirage.commands.cli.builtin.gws.api.google_get_stream"
+        ) as get_stream,
+        patch(
+            "mirage.commands.cli.builtin.gws.api.google_request",
+            new_callable=AsyncMock,
+            return_value={"id": "f1"},
+        ) as sent,
+    ):
+        await run_gws_method(
+            METHODS[("drive", "files", "update")],
+            GOOGLE,
+            [],
+            [],
+            Context(flags=asked),
+        )
+    get_stream.assert_not_called()
+    assert sent.await_args.args[1] == "PATCH"
+    assert sent.await_args.kwargs["json_body"] == {"name": "renamed.pdf"}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("count", [None, 4])
 async def test_files_export_streams_and_closes(count):
     method = METHODS[("drive", "files", "export")]

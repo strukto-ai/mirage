@@ -245,7 +245,8 @@ async def run_gws_method(
         SERVICE_BASES[method.service](token_manager) + path, _repeated(query)
     )
     query_params = _query_str(query)
-    if method.raw_bytes or query.get("alt") == "media":
+    download = method.http == "GET" and query.get("alt") == "media"
+    if method.raw_bytes or download:
         data = google_get_stream(
             token_manager, _with_query(url, list(query_params.items()))
         )

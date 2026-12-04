@@ -536,6 +536,17 @@ describe('gws api passthrough', () => {
     expect(url).toMatch(/\/files\/f1\?alt=media$/)
   })
 
+  // Twin of test_a_write_asking_for_media_is_still_sent.
+  it('still sends a write that asks for media', async () => {
+    vi.mocked(client.googleGetStream).mockReset()
+    vi.mocked(client.googleRequest).mockReset().mockResolvedValue({ id: 'f1' })
+    const flags = { params: '{"fileId": "f1", "alt": "media"}', json: '{"name": "renamed.pdf"}' }
+    await runGwsMethod(method('drive.files.update'), ACCESSOR, [], [], context({ flags }))
+    expect(vi.mocked(client.googleGetStream)).not.toHaveBeenCalled()
+    const call = vi.mocked(client.googleRequest).mock.calls.at(-1)
+    expect([call?.[1], call?.[3]?.json]).toEqual(['PATCH', { name: 'renamed.pdf' }])
+  })
+
   it.each([null, 4])('files export streams and closes after %s bytes', async (count) => {
     const events: string[] = []
     async function* exported(): AsyncGenerator<Uint8Array, void> {
