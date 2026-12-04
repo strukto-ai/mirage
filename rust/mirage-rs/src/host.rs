@@ -307,6 +307,9 @@ impl Host {
             "write" => (self.write(&request, data), Vec::new()),
             "stat" => {
                 let path = self.follow(&text(&request["path"]));
+                if path.contains("denied/") {
+                    return (failure("EACCES", "Permission denied"), Vec::new());
+                }
                 let mut kind = if self.directories.contains(&path) {
                     json!({"kind": "dir"})
                 } else if let Some(file) = self.files.get(&path) {

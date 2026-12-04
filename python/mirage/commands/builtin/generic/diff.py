@@ -1014,8 +1014,13 @@ async def diff(
                     )
                 status = 2
                 continue
-            # Two stdin sides are one file, which diff never reads.
-            read_stdin = read_stdin or len(dashes) == 1
+            # Two stdin sides are one file, which diff reads only to show
+            # its lines as common.
+            read_stdin = (
+                read_stdin
+                or len(dashes) == 1
+                or (len(dashes) == 2 and _shows_common(flags.options))
+            )
             try:
                 output, io = await compare(sides)
             except _Fatal as fatal:

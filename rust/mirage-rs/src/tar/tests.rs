@@ -1058,6 +1058,36 @@ fn a_hard_link_is_held_to_both_its_names_leading_to_one_file() {
 }
 
 #[test]
+fn a_stat_that_fails_but_for_a_missing_name_is_an_error() {
+    let stamp = header::Stamp::default();
+    let mut tar = header::encode(b"denied/f", Kind::File, 2, b"", &stamp);
+    tar.extend_from_slice(b"x\n");
+    tar.resize(2 * BLOCK, 0);
+    tar.extend(header::encode(b"denied/l", Kind::Link, 0, b"x", &stamp));
+    let mut hard = header::encode(b"denied/h", Kind::File, 0, b"denied/f", &stamp);
+    hard[156] = b'1';
+    hard[148..156].copy_from_slice(b"        ");
+    let sum: u32 = hard.iter().map(|&b| u32::from(b)).sum();
+    hard[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    tar.extend(hard);
+    tar.extend(vec![0; 2 * BLOCK]);
+    let mut host = Host::default();
+    host.files.insert("a.tar".into(), tar);
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (
+            2,
+            String::new(),
+            "tar: denied/f: Cannot stat: Permission denied\n\
+             tar: denied/l: Cannot readlink: Permission denied\n\
+             tar: denied/h: Cannot stat: Permission denied\n\
+             tar: Exiting with failure status due to previous errors\n"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
 fn a_hard_links_target_lands_where_a_name_would() {
     let mut host = hard_linked("/f");
     host.links.insert("/out/h".into(), "f".into());

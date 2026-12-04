@@ -491,6 +491,30 @@ def test_parse_flags_refuses_what_diffutils_refuses(
             "diff: nope: No such file or directory\n",
             2,
         ),
+        (
+            "printf 'a\\nb\\n' | diff --from-file=- -y - x",
+            "a\t\t\t\t\t\t\t\ta\nb\t\t\t\t\t\t\t\tb\n",
+            "diff: -: Bad file descriptor\n",
+            2,
+        ),
+        (
+            "printf 'a\\nb\\n' | diff --from-file=- -y --suppress-common-lines - x",
+            "",
+            "",
+            0,
+        ),
+        (
+            "printf 'a\\nb\\n' | diff --to-file=- -y - y",
+            "a\t\t\t\t\t\t\t\ta\nb\t\t\t\t\t\t\t\tb\n",
+            "diff: -: Bad file descriptor\n",
+            2,
+        ),
+        (
+            "printf 'a\\nb\\n' | diff --from-file=- --unchanged-line-format=%L - x",
+            "a\nb\n",
+            "diff: -: Bad file descriptor\n",
+            2,
+        ),
     ],
 )
 async def test_from_file_and_to_file_compare_one_file_with_each_operand(
@@ -4823,6 +4847,20 @@ GNU_DIFF = [
         "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t "
         "--tabsize=65536 x y | wc -c; echo rc=$?",
         "131088\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a%65535sb\\n' '' > y; "
+        "diff --tabsize=70000 -E x y > /dev/null; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a%69999sb\\n' '' > y; "
+        "diff --tabsize=70000 -E x y > /dev/null; echo rc=$?",
+        "rc=0\n",
         "",
         0,
     ),

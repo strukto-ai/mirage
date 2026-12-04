@@ -340,9 +340,9 @@ async function boundFind(
   try {
     const utf8 = utf8Locale(envSnapshot(session))
     const parsedFind = parseFind(spelledWords(parts.slice(1)), utf8)
-    // Every -newer reference is statted through the dispatcher here,
-    // once, before the expression is bound; a date GNU refuses stops the
-    // stats at the references typed before it.
+    // Every -newer and -samefile reference is statted through the
+    // dispatcher here, once, before the expression is bound; a date GNU
+    // refuses stops the stats at the references typed before it.
     const badDate = parsedFind.dateRefusal()
     let refs = badDate === null ? parsedFind.newer : parsedFind.newer.slice(0, badDate[0])
     let newerTimes: number[] = []
@@ -350,7 +350,7 @@ async function boundFind(
     // A -samefile reference is read where it was typed among the -newer
     // ones, so the first of either that is missing is the one named: the
     // -newer references typed before it are statted first.
-    const same = parsedFind.samefile
+    const same = badDate === null ? parsedFind.samefile : parsedFind.samefile.slice(0, badDate[1])
     let sameFiles: string[] = []
     let missed: [number, Uint8Array] | null = null
     if (same.length > 0) {
@@ -381,7 +381,7 @@ async function boundFind(
       }
     }
     if (missed !== null) return failed(cmdStr, 1, missed[1])
-    if (badDate !== null) throw badDate[1]
+    if (badDate !== null) throw badDate[2]
     // Only -L, the last of the leading options, or -follow has the walk
     // follow the links it meets; any other reads a link's own name.
     const leading = spelledWords(parts.slice(1))

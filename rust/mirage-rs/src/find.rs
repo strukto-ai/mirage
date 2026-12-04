@@ -647,7 +647,7 @@ struct Parsed {
     actions: Vec<Action>,
     newer: Vec<Vec<u8>>,
     same: Vec<(Vec<u8>, usize)>,
-    dates: Vec<(Vec<u8>, usize)>,
+    dates: Vec<(Vec<u8>, usize, usize)>,
     depth_first: bool,
     follow: bool,
     files0_from: Option<Vec<u8>>,
@@ -698,7 +698,7 @@ impl Parsed {
             Json::Array(
                 self.dates
                     .iter()
-                    .map(|(date, after)| json!([byte_text(date), after]))
+                    .map(|(date, after, same)| json!([byte_text(date), after, same]))
                     .collect(),
             ),
         );
@@ -744,7 +744,7 @@ struct Parser<'a> {
     actions: Vec<Action>,
     newer: Vec<Vec<u8>>,
     same: Vec<(Vec<u8>, usize)>,
-    dates: Vec<(Vec<u8>, usize)>,
+    dates: Vec<(Vec<u8>, usize, usize)>,
     depth_first: bool,
     follow: bool,
     files0_from: Option<Vec<u8>>,
@@ -1208,7 +1208,8 @@ impl<'a> Parser<'a> {
             b"-newermt" => {
                 self.check_window_placement(tok)?;
                 self.newer_token = Some(tok);
-                self.dates.push((value.to_vec(), self.newer.len()));
+                self.dates
+                    .push((value.to_vec(), self.newer.len(), self.same.len()));
                 Ok(Node::Time(Time::Newermt(value.to_vec()), self.fold()))
             }
             _ => {
@@ -2038,9 +2039,11 @@ mod tests {
             ]})
         );
         assert_eq!(read["newer"], json!(["r"]));
-        assert_eq!(read["dates"], json!([["2020-01-01", 0]]));
+        assert_eq!(read["dates"], json!([["2020-01-01", 0, 0]]));
         let read = parse(&["-newer", "r", "-newermt", "nope"]);
-        assert_eq!(read["dates"], json!([["nope", 1]]));
+        assert_eq!(read["dates"], json!([["nope", 1, 0]]));
+        let read = parse(&["-samefile", "s", "-newermt", "nope", "-samefile", "t"]);
+        assert_eq!(read["dates"], json!([["nope", 0, 1]]));
         assert_eq!(parse(&["-mtime", "2"])["tree"]["cmp"], json!("="));
         assert_eq!(parse(&["-mtime", " 2"])["tree"]["amount"], json!(2.0));
         assert_eq!(

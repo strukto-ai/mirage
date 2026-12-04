@@ -1311,6 +1311,42 @@ it.each([
     "find: cannot delete 'f': No such file or directory\nfind: cannot delete 'g': No such file or directory\n",
     0,
   ],
+  [
+    'find . -newermt not-a-date -samefile missing; echo rc=$?',
+    'rc=1\n',
+    "find: I cannot figure out how to interpret 'not-a-date' as a date or time\n",
+    0,
+  ],
+  [
+    'find . -samefile missing -newermt not-a-date; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing': No such file or directory\n",
+    0,
+  ],
+  [
+    'find . -newermt not-a-date -anewer missing; echo rc=$?',
+    'rc=1\n',
+    "find: I cannot figure out how to interpret 'not-a-date' as a date or time\n",
+    0,
+  ],
+  [
+    'find . -anewer missing -newermt not-a-date; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing': No such file or directory\n",
+    0,
+  ],
+  [
+    'find . -samefile missing -anewer missing2; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing': No such file or directory\n",
+    0,
+  ],
+  [
+    'find . -anewer missing2 -samefile missing; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing2': No such file or directory\n",
+    0,
+  ],
 ])('answers %s as GNU findutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

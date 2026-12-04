@@ -97,6 +97,12 @@ function leadingDigits(word: string): string {
   return /^[0-9]*/.exec(word)?.[0] ?? ''
 }
 
+// The number a run of digits spells, leading zeros and all; a BigInt reads
+// a run of any length. Mirrors Python's _count_of.
+function countOf(digits: string): bigint {
+  return BigInt(digits)
+}
+
 /**
  * The options tail's obsolete first word stands for, its refusal of one, or
  * null for a line that is not in the obsolete form.
@@ -122,7 +128,7 @@ function tailCount(argv: readonly string[]): string[] | string | null {
   const unit = letter in TAIL_UNITS ? letter : ''
   const follow = body.slice(digits.length + unit.length)
   if (follow !== '' && follow !== 'f') return null
-  let count = digits === '' ? DEFAULT_COUNT : BigInt(digits)
+  let count = digits === '' ? DEFAULT_COUNT : countOf(digits)
   if (count > COUNT_MAX) {
     return `tail: invalid number: '${word}': Numerical result out of range`
   }
@@ -164,7 +170,7 @@ function headCount(word: string): string[] | string | null {
       return `head: invalid trailing option -- ${letter}\nTry 'head --help' for more information.`
     }
   }
-  const count = BigInt(digits) * scale
+  const count = countOf(digits) * scale
   return [option, (count > COUNT_MAX ? COUNT_MAX : count).toString(), ...options]
 }
 

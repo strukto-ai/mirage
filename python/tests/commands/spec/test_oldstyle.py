@@ -122,6 +122,8 @@ def test_empty_first_word_is_an_empty_cluster():
         (["-cf", "f"], ["-c", "10", "-f", "f"]),
         (["-02", "f"], ["-n", "2", "f"]),
         (["-18446744073709551615"], ["-n", "18446744073709551615"]),
+        (["-" + "0" * 5000 + "2c"], ["-c", "2"]),
+        (["+" + "0" * 5000 + "4"], ["-n", "+4"]),
     ],
 )
 def test_tail_reads_an_obsolete_count_in_its_first_word(argv, words):
@@ -177,6 +179,11 @@ def test_tail_leaves_any_other_line_as_typed(argv):
             ["-36028797018963968b", "f"],
             "tail: invalid number: '-36028797018963968b'",
         ),
+        (
+            ["-" + "9" * 5000],
+            f"tail: invalid number: '-{'9' * 5000}': "
+            "Numerical result out of range",
+        ),
     ],
 )
 def test_tail_refuses_a_count_it_cannot_hold(argv, refusal):
@@ -208,6 +215,8 @@ def test_tail_refuses_a_count_it_cannot_hold(argv, refusal):
         ("-2cqz", ["-c", "2", "-q", "-z"]),
         ("-18446744073709551616", ["-n", "18446744073709551615"]),
         ("-99999999999999999999b", ["-c", "18446744073709551615"]),
+        ("-" + "0" * 5000 + "2", ["-n", "2"]),
+        ("-" + "9" * 5000 + "c", ["-c", "18446744073709551615"]),
     ],
 )
 def test_head_reads_an_obsolete_count_in_its_first_word(word, words):

@@ -121,6 +121,13 @@ impl Default for Config {
     }
 }
 
+impl Config {
+    /// The tab stop output is laid out to, none past `WIDEST`.
+    fn tab_stop(&self) -> usize {
+        self.tab_size.min(WIDEST)
+    }
+}
+
 /// The `-W` width: each value typed a positive decimal, all of them one
 /// width, 130 when none is typed.
 fn output_width(typed: &[String]) -> Result<usize, StreamError> {
@@ -142,7 +149,7 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         config.line_formats = settled.line_formats;
         config.group_formats = settled.group_formats;
     }
-    config.tab_size = config.tab_size.clamp(1, WIDEST);
+    config.tab_size = config.tab_size.max(1);
     let formats = if config.mode == Mode::Merged {
         Formats::read(&config)?
     } else {
@@ -660,11 +667,12 @@ fn key<'a>(whole: &'a [u8], config: &Config) -> Cow<'a, [u8]> {
         }
         expanded = {
             let mut bytes = Vec::with_capacity(line.len());
-            let (mut column, mut run) = (0, 0);
+            let tab = config.tab_size as u128;
+            let (mut column, mut run) = (0u128, 0u128);
             for &byte in line {
                 match byte {
                     b'\t' => {
-                        let blanks = config.tab_size - column % config.tab_size;
+                        let blanks = tab - column % tab;
                         run += blanks;
                         column += blanks;
                     }
@@ -714,9 +722,9 @@ fn key<'a>(whole: &'a [u8], config: &Config) -> Cow<'a, [u8]> {
 
 /// A run of blanks in a key that spaces its tabs out: the blanks
 /// themselves, or past `BLANK_RUN` their count between two tabs.
-fn blank_run(key: &mut Vec<u8>, run: usize) {
-    if run <= BLANK_RUN {
-        key.resize(key.len() + run, b' ');
+fn blank_run(key: &mut Vec<u8>, run: u128) {
+    if run <= BLANK_RUN as u128 {
+        key.resize(key.len() + run as usize, b' ');
     } else {
         key.push(b'\t');
         key.extend_from_slice(run.to_string().as_bytes());
@@ -1111,7 +1119,7 @@ impl Diff {
                     if self.config.expand_tabs {
                         1
                     } else {
-                        self.config.tab_size
+                        self.config.tab_stop()
                     },
                 );
                 self.ops = marked.into();
@@ -1294,7 +1302,7 @@ impl Diff {
                 merged::LineItem::Text(literal) => row.text(literal),
                 merged::LineItem::Line { whole } => {
                     if self.config.expand_tabs {
-                        expand(&mut row, &source[text.clone()], b"", self.config.tab_size);
+                        expand(&mut row, &source[text.clone()], b"", self.config.tab_stop());
                     } else {
                         row.range(input, text.clone(), source);
                     }
@@ -1385,7 +1393,7 @@ impl Diff {
         };
         for (cp, bytes) in units {
             if cp == u32::from(b'\t') {
-                let tab = self.config.tab_size;
+                let tab = self.config.tab_stop();
                 let next = from + ((column - from) / tab + 1) * tab;
                 if next > to {
                     break;
@@ -1422,7 +1430,7 @@ impl Diff {
     fn pad(&self, from: usize, to: usize, out: &mut Vec<u8>) {
         let mut column = from;
         if !self.config.expand_tabs {
-            let tab = self.config.tab_size;
+            let tab = self.config.tab_stop();
             while (column / tab + 1) * tab <= to {
                 out.push(b'\t');
                 column = (column / tab + 1) * tab;
@@ -1609,7 +1617,7 @@ impl Diff {
                             &mut row,
                             &self.inputs[input][text],
                             prefix,
-                            self.config.tab_size,
+                            self.config.tab_stop(),
                         );
                         for part in row.done().into_iter().rev() {
                             self.pieces.push_front(part.into());
@@ -2036,7 +2044,10 @@ mod typed_tests {
         for (typed, tab) in [
             (json!([["tabsize", "+4"]]), 4),
             (json!([["tabsize", " 4"], ["tabsize", "04"]]), 4),
-            (json!([["tabsize", "99999999999999999999"]]), 1 << 16),
+            (
+                json!([["tabsize", "99999999999999999999"]]),
+                (1u64 << 53) - 1,
+            ),
             (
                 json!([["color", null], ["color", "auto"], ["horizon_lines", "5"]]),
                 8,
@@ -2688,6 +2699,14 @@ mod output_tests {
         assert!(equal(tabs(100), "a\tb\n", &blanks(99)));
         assert!(!equal(tabs(100), "a\tb\n", &blanks(98)));
         assert!(equal(tabs(1 << 16), "a\tb\n", &blanks((1 << 16) - 1)));
+        // Lines from diffutils 3.10 (debian:stable-slim): -E compares at the
+        // size typed, past the widest stop output is laid out to.
+        assert!(!equal(tabs(70_000), "a\tb\n", &blanks((1 << 16) - 1)));
+        assert!(equal(tabs(70_000), "a\tb\n", &blanks(69_999)));
+        let huge =
+            json!({"typed": [["tabsize", "99999999999999999999"]], "ignore_tab_expansion": true});
+        assert!(equal(huge.clone(), "a\t\tb\n", "a\t\tb\n"));
+        assert!(!equal(huge, "a\tb\n", "a\t\tb\n"));
         assert!(equal(tabs(100), &blanks(105), "a \t      b\n"));
         assert!(!equal(tabs(100), &blanks(70), &blanks(71)));
         assert!(equal(tabs(8), &blanks(70), &blanks(70)));

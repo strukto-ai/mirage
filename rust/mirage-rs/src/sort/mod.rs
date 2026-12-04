@@ -129,6 +129,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             keyed,
             utf8,
             records: crate::records::Records::default(),
+            writing: None,
         }),
     })
 }

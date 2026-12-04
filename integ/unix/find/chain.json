@@ -242,6 +242,41 @@
         "stdout": "/data/mo_fd2/f\nrc=1\ngone /data/mo_fd2/g\nk\n",
         "stderr": "find: cannot delete '/data/mo_fd2/f': No such file or directory\nfind: cannot delete '/data/mo_fd2/g': No such file or directory\n"
       }
+    },
+    {
+      "id": "find_names_the_first_bad_reference_in_expression_order",
+      "seq": 615024,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "find /data -newermt not-a-date -samefile /data/mo_nf_missing; echo rc=$?; find /data -samefile /data/mo_nf_missing -newermt not-a-date; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\n",
+        "stderr": "find: I cannot figure out how to interpret 'not-a-date' as a date or time\nfind: '/data/mo_nf_missing': No such file or directory\n"
+      }
     }
   ]
 }

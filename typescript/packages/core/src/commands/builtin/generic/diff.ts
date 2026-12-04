@@ -1047,8 +1047,9 @@ export async function diffGeneric(
         status = 2
         continue
       }
-      // Two stdin sides are one file, which diff never reads.
-      readStdin = readStdin || dashes.length === 1
+      // Two stdin sides are one file, which diff reads only to show its
+      // lines as common.
+      readStdin = readStdin || dashes.length === 1 || (dashes.length === 2 && showsCommon(each))
       let output: ByteSource | null
       let io: IOResult
       try {

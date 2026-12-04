@@ -152,6 +152,8 @@ describe('expandObsoleteCount for tail', () => {
       ['-n', '2', 'f'],
     ],
     [['-18446744073709551615'], ['-n', '18446744073709551615']],
+    [['-' + '0'.repeat(5000) + '2c'], ['-c', '2']],
+    [['+' + '0'.repeat(5000) + '4'], ['-n', '+4']],
   ])('reads %j as an obsolete count', (argv, words) => {
     const old = expandObsoleteCount('tail', argv)
     expect([old.argv, old.refusal]).toEqual([words, null])
@@ -189,6 +191,10 @@ describe('expandObsoleteCount for tail', () => {
       "tail: invalid number: '-18446744073709551616': Numerical result out of range",
     ],
     [['-36028797018963968b', 'f'], "tail: invalid number: '-36028797018963968b'"],
+    [
+      ['-' + '9'.repeat(5000)],
+      `tail: invalid number: '-${'9'.repeat(5000)}': Numerical result out of range`,
+    ],
   ])('refuses the count of %j', (argv, refusal) => {
     const old = expandObsoleteCount('tail', argv)
     expect([old.argv, old.origins, old.refusal]).toEqual([
@@ -218,6 +224,8 @@ describe('expandObsoleteCount for head', () => {
     ['-2cqz', ['-c', '2', '-q', '-z']],
     ['-18446744073709551616', ['-n', '18446744073709551615']],
     ['-99999999999999999999b', ['-c', '18446744073709551615']],
+    ['-' + '0'.repeat(5000) + '2', ['-n', '2']],
+    ['-' + '9'.repeat(5000) + 'c', ['-c', '18446744073709551615']],
   ])('reads %s as an obsolete count', (word, words) => {
     const old = expandObsoleteCount('head', [word, 'f', '-q'])
     expect([old.argv, old.refusal]).toEqual([[...words, 'f', '-q'], null])

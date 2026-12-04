@@ -691,23 +691,24 @@ class FindParse:
         """Whether the expression holds ``-follow``."""
         return _flag(self.values["follow"])
 
-    def date_refusal(self) -> tuple[int, UsageError] | None:
+    def date_refusal(self) -> tuple[int, int, UsageError] | None:
         """The first ``-newermt`` text that is no date, in expression order.
 
-        GNU reads ``-newer`` and ``-newermt`` left to right, so the
-        references typed before that date are statted first and their
-        error, if any, is the one reported.
+        GNU reads ``-newer``, ``-samefile`` and ``-newermt`` left to
+        right, so the references typed before that date are statted first
+        and their error, if any, is the one reported.
 
         Returns:
-            How many ``-newer`` references precede the date, with GNU's
-            refusal of it; None when every date reads.
+            How many ``-newer`` and how many ``-samefile`` references
+            precede the date, with GNU's refusal of it; None when every
+            date reads.
         """
         for entry in _array(self.values["dates"]):
-            date, before = _array(entry)
+            date, before, same_before = _array(entry)
             try:
                 parse_newermt(text_view(_str(date)), self.utf8)
             except UsageError as exc:
-                return _int(before), exc
+                return _int(before), _int(same_before), exc
         return None
 
     def bind(

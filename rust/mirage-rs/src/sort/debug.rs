@@ -7,6 +7,7 @@ use serde_json::{Value as Json, json};
 use super::key::{Compare, Key, month};
 use super::modifiers::Mods;
 use super::number::{human_unit, number_length, strtod_prefix};
+use crate::constants::OUTPUT;
 use crate::generated::unicode_classes::PRINT;
 use crate::number::is_blank;
 use crate::records::{Records, Take};
@@ -341,7 +342,9 @@ fn columns(text: &[u8], utf8: bool) -> usize {
 /// Writes each record it reads with a line beneath for every key, and
 /// one for the whole record where the last resort compares it: blanks up
 /// to where the key's reading starts, then an underscore for each column
-/// it reads, or `NO_MATCH` where it reads none.
+/// it reads, or `NO_MATCH` where it reads none. A call writes at most
+/// `OUTPUT` bytes, a long record's lines a piece at a time, and the rest
+/// waits for `drain`.
 pub(super) struct Marker {
     pub compare: Compare,
     pub separator: u8,
@@ -350,48 +353,135 @@ pub(super) struct Marker {
     pub keyed: bool,
     pub utf8: bool,
     pub records: Records,
+    /// How far the record at the front is written, while a call stopped
+    /// inside it.
+    pub writing: Option<Writing>,
+}
+
+/// One of a record's lines being written: which, what it holds, and how
+/// many of its bytes are out.
+pub(super) struct Writing {
+    line: usize,
+    shape: Shape,
+    done: usize,
+}
+
+/// What a line of the listing holds.
+enum Shape {
+    /// The record, a tab shown as `>`.
+    Text,
+    /// Blanks, then an underscore for each column read, or `NO_MATCH`
+    /// where none is.
+    Mark { blanks: usize, wide: usize },
+}
+
+impl Shape {
+    /// The line's length, its newline included.
+    fn length(&self, record: &[u8]) -> usize {
+        match *self {
+            Shape::Text => record.len() + 1,
+            Shape::Mark { blanks, wide: 0 } => blanks + NO_MATCH.len() + 1,
+            Shape::Mark { blanks, wide } => blanks + wide + 1,
+        }
+    }
+
+    /// The line's bytes from `from` to `to`.
+    fn write(&self, record: &[u8], from: usize, to: usize, out: &mut Vec<u8>) {
+        for at in from..to {
+            let byte = match *self {
+                Shape::Text => match record.get(at) {
+                    Some(b'\t') => b'>',
+                    Some(&byte) => byte,
+                    None => b'\n',
+                },
+                Shape::Mark { blanks, wide } => {
+                    let body = if wide == 0 { NO_MATCH.len() } else { wide };
+                    if at < blanks {
+                        b' '
+                    } else if at >= blanks + body {
+                        b'\n'
+                    } else if wide == 0 {
+                        NO_MATCH[at - blanks]
+                    } else {
+                        b'_'
+                    }
+                }
+            };
+            out.push(byte);
+        }
+    }
+}
+
+/// The `line`th line of a record's listing, none past its last: the
+/// record, a mark for each key when the line has keys, then one for the
+/// whole record unless `-s` or `-u` leaves the last resort out.
+fn shape(compare: &Compare, keyed: bool, utf8: bool, record: &[u8], line: usize) -> Option<Shape> {
+    if line == 0 {
+        return Some(Shape::Text);
+    }
+    let keys = if keyed { compare.keys.len() } else { 0 };
+    let mark = |start: usize, end: usize| Shape::Mark {
+        blanks: columns(&record[..start], utf8),
+        wide: columns(&record[start..end], utf8),
+    };
+    if let Some(key) = compare.keys.get(line - 1).filter(|_| line <= keys) {
+        let (start, end) = compare.key_range(record, key);
+        let (from, to) = read(&record[start..end], &key.mods);
+        return Some(mark(start + from, start + to));
+    }
+    let whole = !(keyed && (compare.stable || compare.unique));
+    (whole && line == keys + 1).then(|| mark(0, record.len()))
 }
 
 impl Marker {
-    fn mark(&self, record: &[u8], start: usize, end: usize, out: &mut Vec<u8>) {
-        out.resize(out.len() + columns(&record[..start], self.utf8), b' ');
-        match columns(&record[start..end], self.utf8) {
-            0 => out.extend_from_slice(NO_MATCH),
-            wide => out.resize(out.len() + wide, b'_'),
-        }
-        out.push(b'\n');
-    }
-
-    fn annotate(&self, record: &[u8], out: &mut Vec<u8>) {
-        out.extend(
-            record
-                .iter()
-                .map(|&byte| if byte == b'\t' { b'>' } else { byte }),
-        );
-        out.push(b'\n');
-        if self.keyed {
-            for key in &self.compare.keys {
-                let (start, end) = self.compare.key_range(record, key);
-                let (from, to) = read(&record[start..end], &key.mods);
-                self.mark(record, start + from, start + to, out);
-            }
-        }
-        if !(self.keyed && (self.compare.stable || self.compare.unique)) {
-            self.mark(record, 0, record.len(), out);
-        }
-    }
-
+    /// Write the records read so far until `OUTPUT` bytes are out.
     fn pump(&mut self, out: &mut Vec<u8>) {
-        let mut records = std::mem::take(&mut self.records);
-        while let Take::Record(record) = records.next_span(self.separator) {
-            self.annotate(record, out);
+        let room = out.len() + OUTPUT;
+        while out.len() < room {
+            let Take::Record((record, _)) = self.records.peek_span(self.separator) else {
+                return;
+            };
+            let mut writing = self.writing.take().unwrap_or(Writing {
+                line: 0,
+                shape: Shape::Text,
+                done: 0,
+            });
+            loop {
+                let length = writing.shape.length(record);
+                let to = length.min(writing.done + room.saturating_sub(out.len()));
+                writing.shape.write(record, writing.done, to, out);
+                writing.done = to;
+                if to < length {
+                    self.writing = Some(writing);
+                    return;
+                }
+                writing.line += 1;
+                writing.done = 0;
+                match shape(&self.compare, self.keyed, self.utf8, record, writing.line) {
+                    Some(next) => writing.shape = next,
+                    None => break,
+                }
+                if out.len() >= room {
+                    self.writing = Some(writing);
+                    return;
+                }
+            }
+            self.records.advance();
         }
-        self.records = records;
+    }
+
+    fn idle(&self) -> Result<(), StreamError> {
+        if self.writing.is_some() {
+            Err(StreamError::new("sort: a listing is still being written"))
+        } else {
+            Ok(())
+        }
     }
 }
 
 impl Stream for Marker {
     fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
+        self.idle()?;
         self.records
             .push(input)
             .map_err(|_| StreamError::refusal(b"sort: memory exhausted", 2))?;
@@ -400,7 +490,17 @@ impl Stream for Marker {
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        self.idle()?;
         self.records.end();
+        self.pump(out);
+        Ok(())
+    }
+
+    fn busy(&self) -> bool {
+        self.writing.is_some()
+    }
+
+    fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         self.pump(out);
         Ok(())
     }
@@ -411,15 +511,16 @@ mod tests {
     use serde_json::{Value as Json, json};
 
     use super::{character_columns, columns, read};
+    use crate::constants::OUTPUT;
     use crate::open;
     use crate::scan::tests::scan;
     use crate::sort::modifiers::Mods;
 
     type Options<'a> = [(&'a str, &'a str)];
 
-    /// What `--debug` and `options` answer: the warnings without their
-    /// `sort: `, and the records as the marker writes them.
-    fn debug(options: &Options, input: &[u8]) -> (Vec<String>, String) {
+    /// The warnings `--debug` and `options` give, without their `sort: `,
+    /// and the marker they open.
+    fn opened(options: &Options) -> (Vec<String>, Box<dyn crate::Stream>) {
         let mut typed: Vec<(&str, &[u8])> = vec![("debug", b"")];
         typed.extend(options.iter().map(|(name, text)| (*name, text.as_bytes())));
         let values = scan("sort", &typed).expect("read");
@@ -439,7 +540,16 @@ mod tests {
         config["mode"] = json!("debug");
         config["keyed"] = values["debug"]["keyed"].clone();
         config["utf8"] = values["debug"]["utf8"].clone();
-        let mut stream = open("sort", config.to_string().as_bytes()).expect("open");
+        (
+            warnings,
+            open("sort", config.to_string().as_bytes()).expect("open"),
+        )
+    }
+
+    /// What `--debug` and `options` answer: the warnings, and the records
+    /// as the marker writes them.
+    fn debug(options: &Options, input: &[u8]) -> (Vec<String>, String) {
+        let (warnings, mut stream) = opened(options);
         let mut out = Vec::new();
         for piece in input.chunks(3) {
             stream.feed(piece, &mut out).expect("feed");
@@ -512,6 +622,45 @@ mod tests {
         ] {
             assert_eq!(marked(options, lines), expected, "{options:?}");
         }
+    }
+
+    #[test]
+    fn a_long_record_is_listed_a_bounded_piece_at_a_time() {
+        let width = 100_000;
+        let record = [&b"x".repeat(width)[..], b"\ty\n"].concat();
+        let mut options = vec![("key", "1"); 8];
+        options.push(("key", "3"));
+        let (_, mut stream) = opened(&options);
+        let mut out = Vec::new();
+        let mut calls = 0;
+        let mut step = |out: &mut Vec<u8>, last: usize| {
+            assert!(out.len() - last <= OUTPUT);
+            calls += 1;
+        };
+        for piece in record.chunks(OUTPUT * 2) {
+            let last = out.len();
+            stream.feed(piece, &mut out).expect("feed");
+            step(&mut out, last);
+            while stream.busy() {
+                let last = out.len();
+                stream.drain(&mut out).expect("drain");
+                step(&mut out, last);
+            }
+        }
+        stream.finish(&mut out).expect("finish");
+        assert!(!stream.busy());
+        let mut expected = [&b"x".repeat(width)[..], b">y\n"].concat();
+        for _ in 0..8 {
+            expected.extend(b"_".repeat(width + 2));
+            expected.push(b'\n');
+        }
+        expected.extend(b" ".repeat(width + 2));
+        expected.extend_from_slice(b"^ no match for key\n");
+        expected.extend(b"_".repeat(width + 2));
+        expected.push(b'\n');
+        assert_eq!(out.len(), expected.len());
+        assert!(out == expected);
+        assert!(calls > expected.len() / OUTPUT);
     }
 
     #[test]

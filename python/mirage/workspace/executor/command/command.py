@@ -467,9 +467,9 @@ async def _bound_find(
     try:
         utf8 = utf8_locale(env_snapshot(session))
         parsed = parse_find(spelled_words(parts[1:]), utf8)
-        # Every -newer reference is statted through the dispatcher
-        # here, once, before the expression is bound; a date GNU
-        # refuses stops the stats at the references typed before it.
+        # Every -newer and -samefile reference is statted through the
+        # dispatcher here, once, before the expression is bound; a date
+        # GNU refuses stops the stats at the references typed before it.
         bad_date = parsed.date_refusal()
         refs = (
             parsed.newer if bad_date is None else parsed.newer[: bad_date[0]]
@@ -481,7 +481,11 @@ async def _bound_find(
         # A -samefile reference is read where it was typed among the
         # -newer ones, so the first of either that is missing is the one
         # named: the -newer references typed before it are statted first.
-        same = parsed.samefile
+        same = (
+            parsed.samefile
+            if bad_date is None
+            else parsed.samefile[: bad_date[1]]
+        )
         same_files: list[str] = []
         missed: tuple[int, bytes] | None = None
         if same and dispatch is not None:
@@ -511,7 +515,7 @@ async def _bound_find(
         if missed is not None:
             return _failed(cmd_str, 1, missed[1])
         if bad_date is not None:
-            raise bad_date[1]
+            raise bad_date[2]
         # Only -L, the last of the leading options, or -follow has the
         # walk follow the links it meets; any other reads a link's own name.
         leading = [

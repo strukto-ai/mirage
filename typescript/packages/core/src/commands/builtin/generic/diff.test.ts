@@ -570,6 +570,25 @@ describe('--from-file and --to-file', () => {
     ["printf 'skip\\n' | diff -r -X - --from-file=d e f", '', '', 0],
     ["printf 'a\\n' | diff -X - --from-file=- x", '0a1,2\n> a\n> b\n', '', 1],
     ['diff -X nope --from-file=x y z', '', 'diff: nope: No such file or directory\n', 2],
+    [
+      "printf 'a\\nb\\n' | diff --from-file=- -y - x",
+      'a\t\t\t\t\t\t\t\ta\nb\t\t\t\t\t\t\t\tb\n',
+      'diff: -: Bad file descriptor\n',
+      2,
+    ],
+    ["printf 'a\\nb\\n' | diff --from-file=- -y --suppress-common-lines - x", '', '', 0],
+    [
+      "printf 'a\\nb\\n' | diff --to-file=- -y - y",
+      'a\t\t\t\t\t\t\t\ta\nb\t\t\t\t\t\t\t\tb\n',
+      'diff: -: Bad file descriptor\n',
+      2,
+    ],
+    [
+      "printf 'a\\nb\\n' | diff --from-file=- --unchanged-line-format=%L - x",
+      'a\nb\n',
+      'diff: -: Bad file descriptor\n',
+      2,
+    ],
   ])('compares one file with each operand: %s', async (line, stdout, stderr, code) => {
     const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
     try {
@@ -3630,6 +3649,18 @@ it.each([
   [
     "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t --tabsize=65536 x y | wc -c; echo rc=$?",
     '131088\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\tb\\n' > x; printf 'a%65535sb\\n' '' > y; diff --tabsize=70000 -E x y > /dev/null; echo rc=$?",
+    'rc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\tb\\n' > x; printf 'a%69999sb\\n' '' > y; diff --tabsize=70000 -E x y > /dev/null; echo rc=$?",
+    'rc=0\n',
     '',
     0,
   ],

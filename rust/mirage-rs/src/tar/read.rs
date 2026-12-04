@@ -941,9 +941,11 @@ impl Run<'_, '_> {
                     self.differ(shown, "Symlink differs");
                 }
                 Some(_) => {}
+                None if crate::request::failed(&reply) && !reply.names(&["ENOENT"]) => {
+                    self.cannot(shown, "readlink", &crate::request::failure_text(&reply));
+                }
                 None if host.stat(path).await.is_some() => {
-                    self.say([b"tar: ", shown, b": Cannot readlink: Invalid argument"].concat());
-                    self.failed = true;
+                    self.cannot(shown, "readlink", b"Invalid argument");
                 }
                 None => self.absent(shown, "readlink"),
             }
@@ -968,9 +970,12 @@ impl Run<'_, '_> {
             .await;
         let Some(kind) = found.kind.as_deref() else {
             // A link to nothing is a link, the wrong type, unless -h
-            // follows it.
+            // follows it; a stat that fails but for a missing name is an
+            // error, not a difference.
             if link.target.is_some() && !config.dereference {
                 self.differ(shown, "File type differs");
+            } else if crate::request::failed(&found) && !found.names(&["ENOENT"]) {
+                self.cannot(shown, "stat", &crate::request::failure_text(&found));
             } else {
                 self.absent(shown, "stat");
             }
@@ -1083,13 +1088,32 @@ impl Run<'_, '_> {
     }
 
     /// Whether a name stands where `-d` looks: what a link there leads to
-    /// under `-h`, else the name itself, a link to nothing included.
-    async fn stands(&self, path: &[u8]) -> bool {
-        if self.config.dereference {
-            self.host.stat(path).await.is_some()
-        } else {
-            self.taken(path).await
+    /// under `-h`, else the name itself, a link to nothing included; why
+    /// its stat failed, when it failed but for a missing name.
+    async fn stands(&self, path: &[u8]) -> Result<bool, Vec<u8>> {
+        if !self.config.dereference {
+            let path = path.to_vec();
+            let (link, _) = self.host.ask(Request::Readlink { path }).await;
+            if link.target.is_some() {
+                return Ok(true);
+            }
         }
+        let path = path.to_vec();
+        let (found, _) = self.host.ask(Request::Stat { path }).await;
+        if found.kind.is_some() {
+            Ok(true)
+        } else if crate::request::failed(&found) && !found.names(&["ENOENT"]) {
+            Err(crate::request::failure_text(&found))
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Say that a call on a member's name failed, and fail the run.
+    fn cannot(&mut self, shown: &[u8], call: &str, why: &[u8]) {
+        let line = [b"tar: ", shown, b": Cannot ", call.as_bytes(), b": ", why].concat();
+        self.say(line);
+        self.failed = true;
     }
 
     /// Where a name leads, as a lookup goes: through each link on the way,
@@ -1133,18 +1157,23 @@ impl Run<'_, '_> {
     /// `--compare` holds one: each must stand, its own name first, and
     /// lead where the other does.
     async fn compare_link(&mut self, member: &Member, path: &[u8], shown: &[u8]) {
-        if !self.stands(path).await {
-            self.absent(shown, "stat");
-            return;
+        match self.stands(path).await {
+            Ok(true) => {}
+            Ok(false) => return self.absent(shown, "stat"),
+            Err(why) => return self.cannot(shown, "stat", &why),
         }
         let name = self.linked(member);
         let called = compared(&name, self.config.strip);
         let (base, parts) = self.landing(&name);
         let joined = [&base[..], b"/", &parts.join(&b'/')].concat();
         let place = spot(&joined, &parts);
-        if called.is_empty() || !self.stands(place).await {
-            self.absent(called, "stat");
-            return;
+        if called.is_empty() {
+            return self.absent(called, "stat");
+        }
+        match self.stands(place).await {
+            Ok(true) => {}
+            Ok(false) => return self.absent(called, "stat"),
+            Err(why) => return self.cannot(called, "stat", &why),
         }
         if self.resolved(path).await != self.resolved(place).await {
             let what = format!(

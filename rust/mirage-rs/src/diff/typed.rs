@@ -9,9 +9,13 @@ use crate::{StreamError, number};
 const HINT: &[u8] = b"diff: Try 'diff --help' for more information.";
 /// The widest `-W` mirage lays out: the reference takes any width and pads
 /// every side-by-side row to half of it, so a wider one only writes blanks.
-/// A tab stop is no wider either, where the reference spaces a tab out to
-/// any `--tabsize`.
+/// A tab is spaced out no wider either, where the reference spaces it out to
+/// any `--tabsize`; `-E` still compares at the size typed.
 pub(super) const WIDEST: usize = 1 << 16;
+/// The largest `--tabsize` kept as typed, JavaScript's largest exact
+/// integer, so both hosts carry it: a tab stop past the end of every line
+/// compares the same at any larger size.
+const LARGEST_TAB: i128 = (1 << 53) - 1;
 
 const WHEN: [&str; 3] = ["always", "never", "auto"];
 const LINE_FORMAT: &str = "%l\n";
@@ -302,7 +306,9 @@ pub(super) fn settle(typed: &[(String, Option<String>)]) -> Result<Settled, Stre
             Mode::Normal
         }),
         context: context.unwrap_or(3),
-        tab_size: columns(tab, 8),
+        tab_size: tab.map_or(8, |value| {
+            usize::try_from(value.min(LARGEST_TAB)).unwrap_or(usize::MAX)
+        }),
         line_formats: lines.map(|format| format.unwrap_or(LINE_FORMAT).to_owned()),
         group_formats: [
             old,

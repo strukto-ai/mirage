@@ -106,6 +106,20 @@ def _leading_digits(word: str) -> str:
     return word[: len(word) - len(word.lstrip("0123456789"))]
 
 
+def _count_of(digits: str) -> int:
+    """The number a run of digits spells, or one past ``_COUNT_MAX`` for
+    one too large to hold, read without converting a run longer than any
+    count, which Python refuses past 4300 digits.
+
+    Args:
+        digits (str): ASCII digits, leading zeros allowed.
+    """
+    significant = digits.lstrip("0")
+    if len(significant) > len(str(_COUNT_MAX)):
+        return _COUNT_MAX + 1
+    return int(significant or "0")
+
+
 def _tail_count(argv: list[str]) -> list[str] | str | None:
     """The options tail's obsolete first word stands for, its refusal of
     one, or None for a line that is not in the obsolete form.
@@ -134,7 +148,7 @@ def _tail_count(argv: list[str]) -> list[str] | str | None:
     follow = body[len(digits) + len(unit) :]
     if follow not in ("", "f"):
         return None
-    count = int(digits) if digits else _DEFAULT_COUNT
+    count = _count_of(digits) if digits else _DEFAULT_COUNT
     if count > _COUNT_MAX:
         return f"tail: invalid number: '{word}': Numerical result out of range"
     count *= _TAIL_UNITS.get(unit, 1)
@@ -175,7 +189,7 @@ def _head_count(word: str) -> list[str] | str | None:
                 f"head: invalid trailing option -- {letter}\n"
                 "Try 'head --help' for more information."
             )
-    return [option, str(min(int(digits) * scale, _COUNT_MAX))] + options
+    return [option, str(min(_count_of(digits) * scale, _COUNT_MAX))] + options
 
 
 def expand_obsolete_count(cmd_name: str, argv: list[str]) -> OldStyleArgv:
