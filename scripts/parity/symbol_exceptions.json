@@ -478,6 +478,13 @@
     "runRedirects": "Extracted body wrapped by redirect ownership cleanup; Python uses a single try/finally body."
    }
   },
+  "core/gmail/send": {
+   "typescript_only": {
+    "filenameParameter": "A part of the MIME text Python's email package writes.",
+    "textPart": "A part of the MIME text Python's email package writes.",
+    "wrappedBase64": "A part of the MIME text Python's email package writes."
+   }
+  },
   "core/hf_hub/client": {
    "typescript_only": {
     "hubFetch": "fetch reports a transport failure as a bare TypeError, so TypeScript wraps it; aiohttp already raises ClientError, which the Python callers catch.",

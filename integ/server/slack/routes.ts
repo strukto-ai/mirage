@@ -16,6 +16,12 @@ import { route } from '../kit/typescript/index.ts'
 import type { KitRoute } from '../kit/typescript/index.ts'
 import type { C } from './config.ts'
 import {
+  conversationsOpen,
+  scheduledDelete,
+  scheduledList,
+  scheduleMessage,
+} from './conversations.ts'
+import {
   authTest,
   clientUserBoot,
   conversationsHistory,
@@ -49,6 +55,10 @@ export function slackRoutes(): KitRoute<C>[] {
     route('POST', '/api/chat.postMessage', postMessage, { write: true }),
     route('POST', '/api/chat.update', chatUpdate, { write: true }),
     route('POST', '/api/chat.delete', chatDelete, { write: true }),
+    route('POST', '/api/chat.scheduleMessage', scheduleMessage, { write: true }),
+    route('POST', '/api/chat.scheduledMessages.list', scheduledList),
+    route('POST', '/api/chat.deleteScheduledMessage', scheduledDelete, { write: true }),
+    route('POST', '/api/conversations.open', conversationsOpen, { write: true }),
     route('POST', '/api/reactions.add', reactionsAdd, { write: true }),
     route('POST', '/api/pins.add', pins(true), { write: true }),
     route('POST', '/api/pins.remove', pins(false), { write: true }),

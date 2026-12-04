@@ -60,8 +60,10 @@ export const RETRY: RetryPolicy = {
 // retried create would make them twice.
 export const WRITE_RETRY: RetryPolicy = { ...RETRY, statuses: new Set([429]) }
 
+type Params = Record<string, string | number | readonly string[]>
+
 interface RequestOptions {
-  params?: Record<string, string | number> | undefined
+  params?: Params | undefined
   query?: string
   json?: unknown
   retry?: RetryPolicy
@@ -93,7 +95,7 @@ async function request(
 function get(
   accessor: AirtableAccessor,
   path: string,
-  params: Record<string, string | number> | undefined,
+  params: Params | undefined,
   paceKey: string,
 ): Promise<unknown> {
   return request(accessor, 'GET', path, paceKey, { params })
@@ -121,7 +123,7 @@ async function page(
   accessor: AirtableAccessor,
   paceKey: string,
   path: string,
-  params: Record<string, string | number>,
+  params: Params,
   cursor: string | null,
 ): Promise<JsonObject> {
   return asRow(
@@ -187,9 +189,21 @@ export async function listRecords(
   accessor: AirtableAccessor,
   baseId: string,
   tableId: string,
-  options: { view?: string; formula?: string; maxRecords?: number } = {},
+  options: {
+    view?: string
+    formula?: string
+    maxRecords?: number
+    fields?: readonly string[]
+    sort?: readonly string[]
+  } = {},
 ): Promise<JsonObject[]> {
   const params = recordParams(options)
+  if (options.fields?.length) params['fields[]'] = options.fields
+  for (const [index, key] of (options.sort ?? []).entries()) {
+    const slot = `sort[${String(index)}]`
+    params[`${slot}[field]`] = key.replace(/:(?:asc|desc)$/u, '')
+    params[`${slot}[direction]`] = key.endsWith(':desc') ? 'desc' : 'asc'
+  }
   const path = tablePath(baseId, tableId)
   const found = await cursorItems(
     (cursor) => page(accessor, baseId, path, params, cursor),
@@ -219,12 +233,8 @@ export async function* recordPages(
     yield asRows(found)
 }
 
-function recordParams(options: {
-  view?: string
-  formula?: string
-  maxRecords?: number
-}): Record<string, string | number> {
-  const params: Record<string, string | number> = { pageSize: PAGE_SIZE }
+function recordParams(options: { view?: string; formula?: string; maxRecords?: number }): Params {
+  const params: Params = { pageSize: PAGE_SIZE }
   if (options.view !== undefined) params.view = options.view
   if (options.formula !== undefined) params.filterByFormula = options.formula
   if (options.maxRecords !== undefined) params.maxRecords = options.maxRecords
@@ -334,10 +344,11 @@ export async function createComment(
   tableId: string,
   recordId: string,
   text: string,
+  parent?: string,
 ): Promise<JsonObject> {
   return asRow(
     await request(accessor, 'POST', `${recordPath(baseId, tableId, recordId)}/comments`, baseId, {
-      json: { text },
+      json: parent ? { text, parentCommentId: parent } : { text },
       retry: WRITE_RETRY,
     }),
   )

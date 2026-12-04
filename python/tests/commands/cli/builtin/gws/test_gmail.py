@@ -24,6 +24,7 @@ from mirage.commands.cli.builtin.gws.gmail.reply_all import reply_all
 from mirage.commands.cli.builtin.gws.gmail.send import send
 from mirage.commands.cli.builtin.gws.gmail.triage import triage
 from mirage.commands.config import Context
+from mirage.core.gmail.send import Extras
 from mirage.core.google.config import GoogleConfig
 from mirage.io.stream import materialize
 
@@ -35,8 +36,8 @@ GMAIL = google_api_accessor(CONFIG)
 async def test_send_builds_a_token_manager_from_the_config(monkeypatch):
     calls = []
 
-    async def fake_send(tm, to, subject, body):
-        calls.append((tm.config, to, subject, body))
+    async def fake_send(tm, to, subject, body, extras):
+        calls.append((tm.config, to, subject, body, extras))
         return {"id": "sent1"}
 
     monkeypatch.setitem(send.__globals__, "send_message", fake_send)
@@ -49,12 +50,14 @@ async def test_send_builds_a_token_manager_from_the_config(monkeypatch):
                 "to": "bob@example.com",
                 "subject": "Hello",
                 "body": "Hi Bob!",
+                "cc": "ann@example.com",
             }
         ),
     )
     assert io.exit_code == 0
     assert json.loads(await materialize(out)) == {"id": "sent1"}
-    assert calls == [(CONFIG, "bob@example.com", "Hello", "Hi Bob!")]
+    extras = Extras(cc="ann@example.com")
+    assert calls == [(CONFIG, "bob@example.com", "Hello", "Hi Bob!", extras)]
 
 
 @pytest.mark.asyncio
@@ -130,20 +133,20 @@ async def test_triage_summarizes_each_unread_message(monkeypatch):
         (
             reply,
             "reply_message",
-            {"message_id": "m1", "body": "ok"},
-            ("m1", "ok"),
+            {"message_id": "m1", "body": "ok", "to": "d@x"},
+            ("m1", "ok", Extras(to="d@x")),
         ),
         (
             reply_all,
             "reply_all_message",
             {"message_id": "m1", "body": "all"},
-            ("m1", "all"),
+            ("m1", "all", Extras()),
         ),
         (
             forward,
             "forward_message",
-            {"message_id": "m1", "to": "c@x"},
-            ("m1", "c@x"),
+            {"message_id": "m1", "to": "c@x", "body": "fyi"},
+            ("m1", "c@x", "fyi", Extras()),
         ),
     ],
     ids=["reply", "reply-all", "forward"],
@@ -153,8 +156,8 @@ async def test_a_follow_up_names_the_message(
 ):
     calls = []
 
-    async def fake(tm, message_id, text):
-        calls.append((message_id, text))
+    async def fake(tm, *args):
+        calls.append(args)
         return {"id": "sent"}
 
     monkeypatch.setitem(leaf.__globals__, client, fake)

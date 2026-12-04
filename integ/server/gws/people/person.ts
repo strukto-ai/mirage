@@ -1,0 +1,278 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import type { JsonValue, Reply } from '../../kit/typescript/index.ts'
+import type { GwsState } from '../store/state.ts'
+import type { Person, PersonSource } from '../store/types.ts'
+import { asObj, asObjArr, asStr, isObj } from '../wire/json.ts'
+import type { JsonObj } from '../wire/json.ts'
+import { googleError } from '../wire/reply.ts'
+
+const DOCS = 'https://developers.google.com/people/api/rest/v1'
+const MY_CONTACTS = 'contactGroups/myContacts'
+const SEARCHED: readonly (readonly [string, readonly string[]])[] = [
+  ['names', ['displayName']],
+  ['nicknames', ['value']],
+  ['emailAddresses', ['value']],
+  ['phoneNumbers', ['value']],
+  ['organizations', ['name']],
+]
+const WORD_RE = /[\s.,\-_'+/()@]+/
+
+// The person fields a mask may name, as the API's reference lists them.
+const FIELDS: ReadonlySet<string> = new Set([
+  'addresses',
+  'ageRanges',
+  'biographies',
+  'birthdays',
+  'calendarUrls',
+  'clientData',
+  'coverPhotos',
+  'emailAddresses',
+  'events',
+  'externalIds',
+  'genders',
+  'imClients',
+  'interests',
+  'locales',
+  'locations',
+  'memberships',
+  'metadata',
+  'miscKeywords',
+  'names',
+  'nicknames',
+  'occupations',
+  'organizations',
+  'phoneNumbers',
+  'photos',
+  'relations',
+  'sipAddresses',
+  'skills',
+  'urls',
+  'userDefined',
+])
+
+export const SINGLETONS = ['biographies', 'birthdays', 'genders', 'names']
+
+// The fields an update may name: every one but those Google derives.
+const UPDATABLE: ReadonlySet<string> = new Set(
+  [...FIELDS].filter(
+    (f) => !['ageRanges', 'coverPhotos', 'metadata', 'photos', 'skills'].includes(f),
+  ),
+)
+const OTHER: ReadonlySet<string> = new Set([
+  'emailAddresses',
+  'metadata',
+  'names',
+  'phoneNumbers',
+  'photos',
+])
+
+// What a mask names, or the 400 that answers one missing or naming a field the
+// API has none of. A readMask is refused under personFields' name.
+export function readMask(
+  query: URLSearchParams,
+  name: 'personFields' | 'readMask' | 'updatePersonFields',
+): ReadonlySet<string> | Reply {
+  const raw = query.get(name) ?? ''
+  const updating = name === 'updatePersonFields'
+  const where = `Valid paths are documented at ${DOCS}/people/${updating ? 'updateContact' : 'get'}.`
+  if (raw === '') {
+    const what = name === 'readMask' ? name : `${name} mask`
+    return invalid(`${what} is required. Please specify one or more valid paths. ${where}`)
+  }
+  const paths = raw.split(',').map((p) => p.trim())
+  const unknown = paths.find((p) => !(updating ? UPDATABLE : FIELDS).has(p))
+  if (unknown !== undefined) {
+    const mask = updating ? name : 'personFields'
+    return invalid(`Invalid ${mask} mask path: "${unknown}". ${where}`)
+  }
+  return new Set(paths)
+}
+
+// The mask of a read of Other contacts, which hold few of the fields.
+export function otherMask(query: URLSearchParams): ReadonlySet<string> | Reply {
+  if ((query.get('readMask') ?? '') === '') {
+    return invalid('readMask is required. Please specify one or more valid paths.')
+  }
+  const mask = readMask(query, 'readMask')
+  if (!isMask(mask)) return mask
+  const refused = [...mask].find((field) => !OTHER.has(field))
+  return refused === undefined
+    ? mask
+    : invalid(`Request field '${refused}' not allowed for other contacts read requests.`)
+}
+
+export function invalid(message: string): Reply {
+  return googleError(400, message, 'INVALID_ARGUMENT')
+}
+
+export function isMask(v: ReadonlySet<string> | Reply): v is ReadonlySet<string> {
+  return v instanceof Set
+}
+
+export function etagOf(id: string, updated: string): string {
+  return `%${Buffer.from(`${id} ${updated}`).toString('base64')}`
+}
+
+export function peopleOf(st: GwsState, source: PersonSource): Person[] {
+  return [...st.people.values()].filter((p) => p.source === source)
+}
+
+// `people/me` is the account's own profile.
+export function personAt(st: GwsState, resourceName: string): Person | undefined {
+  return resourceName === 'people/me' ? peopleOf(st, 'PROFILE')[0] : st.people.get(resourceName)
+}
+
+// The read-only halves of a name, which Google derives from the parts.
+function nameOf(entry: JsonObj): JsonObj {
+  const given = asStr(entry.givenName) ?? ''
+  const family = asStr(entry.familyName) ?? ''
+  const display = asStr(entry.unstructuredName) ?? [given, family].filter(Boolean).join(' ')
+  return {
+    displayName: display,
+    ...entry,
+    displayNameLastFirst: family !== '' && given !== '' ? `${family}, ${given}` : display,
+    unstructuredName: display,
+  }
+}
+
+// A number as E.164, where its digits say so: a US one needs no prefix.
+function canonical(value: string): JsonObj {
+  const digits = value.replace(/\D/g, '')
+  if (value.trim().startsWith('+')) return { canonicalForm: `+${digits}` }
+  if (digits.length === 10) return { canonicalForm: `+1${digits}` }
+  return digits.length === 11 && digits.startsWith('1') ? { canonicalForm: `+${digits}` } : {}
+}
+
+// What Google adds to an entry of a field.
+function entryOf(field: string, entry: JsonObj): JsonObj {
+  if (field === 'names') return nameOf(entry)
+  if (field === 'phoneNumbers') return { ...entry, ...canonical(asStr(entry.value) ?? '') }
+  if (field === 'biographies') return { contentType: 'TEXT_PLAIN', ...entry }
+  return entry
+}
+
+function fieldsOf(person: Person): JsonObj {
+  const out: JsonObj = {}
+  const source = { type: person.source, id: person.id.split('/')[1] ?? '' }
+  for (const [field, value] of Object.entries(person.fields)) {
+    out[field] = asObjArr(value).map((entry, i): JsonObj => ({
+      metadata: {
+        ...(i === 0 && field !== 'memberships' ? { primary: true } : {}),
+        source,
+        ...(i === 0 && field === 'names' ? { sourcePrimary: true } : {}),
+      },
+      ...entryOf(field, entry),
+    }))
+  }
+  return out
+}
+
+export function fmtPerson(person: Person, mask: ReadonlySet<string>): JsonObj {
+  const fields = fieldsOf(person)
+  const etag = etagOf(person.id, person.updated)
+  return {
+    resourceName: person.id,
+    etag,
+    ...(mask.has('metadata')
+      ? {
+          metadata: {
+            sources: [
+              {
+                type: person.source,
+                id: person.id.split('/')[1] ?? '',
+                etag,
+                updateTime: person.updated,
+              },
+            ],
+            objectType: 'PERSON',
+          },
+        }
+      : {}),
+    ...Object.fromEntries(Object.entries(fields).filter(([field]) => mask.has(field))),
+  }
+}
+
+function wordsOf(text: string): string[] {
+  return text.toLowerCase().split(WORD_RE).filter(Boolean)
+}
+
+// A query matches a person when each of its words is a word of the fields the
+// API searches, in any order, the last one only its start: `smith jo` finds
+// "John Smith", `jo smith` does not. Google also knows short names (Trish for
+// Patricia), which this does not model.
+export function searchPeople(people: Person[], query: string): Person[] {
+  const asked = wordsOf(query)
+  const last = asked.pop()
+  if (last === undefined || query.trim().startsWith('@')) return []
+  return people.filter((person) => {
+    const fields = fieldsOf(person)
+    const held = SEARCHED.flatMap(([field, keys]) =>
+      asObjArr(fields[field]).flatMap((entry) =>
+        keys.flatMap((key) => wordsOf(asStr(entry[key]) ?? '')),
+      ),
+    )
+    return asked.every((word) => held.includes(word)) && held.some((w) => w.startsWith(last))
+  })
+}
+
+// The fields of a body a caller may write: every list but the read-only ones.
+export function writable(body: JsonObj): JsonObj {
+  return Object.fromEntries(
+    Object.entries(body).filter(([k, v]) => FIELDS.has(k) && k !== 'metadata' && Array.isArray(v)),
+  )
+}
+
+export function membership(group: string): JsonObj {
+  return {
+    contactGroupMembership: {
+      contactGroupId: group.split('/')[1] ?? '',
+      contactGroupResourceName: group,
+    },
+  }
+}
+
+export function groupsOf(person: Person): string[] {
+  return asObjArr(person.fields.memberships).flatMap(
+    (m) => asStr(asObj(m.contactGroupMembership).contactGroupResourceName) ?? [],
+  )
+}
+
+// Every grouped contact is in myContacts, whatever else it is in.
+export function setGroups(person: Person, groups: readonly string[]): void {
+  person.fields.memberships = [...new Set([MY_CONTACTS, ...groups])].map(membership)
+}
+
+export function addPerson(
+  st: GwsState,
+  source: PersonSource,
+  fields: JsonObj,
+  id = `${source === 'OTHER_CONTACT' ? 'otherContacts' : 'people'}/c${st.nextId('contact').slice('contact'.length)}`,
+): Person {
+  const person: Person = { id, source, fields, updated: st.now() }
+  if (source === 'CONTACT') setGroups(person, groupsOf(person))
+  st.people.set(id, person)
+  return person
+}
+
+export function hasSource(v: JsonValue | undefined): v is PersonSource {
+  return v === 'CONTACT' || v === 'OTHER_CONTACT' || v === 'DOMAIN_PROFILE' || v === 'PROFILE'
+}
+
+// The etag a write carries: the person's, or that of the source it updates.
+export function sentEtag(body: JsonObj): string | undefined {
+  const sources = asObjArr(asObj(body.metadata).sources)
+  return asStr(body.etag) ?? asStr(sources.find((s) => isObj(s) && s.etag !== undefined)?.etag)
+}

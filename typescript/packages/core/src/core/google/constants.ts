@@ -22,6 +22,7 @@ export const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4'
 export const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1'
 export const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3'
 export const FORMS_API_BASE = 'https://forms.googleapis.com/v1'
+export const PEOPLE_API_BASE = 'https://people.googleapis.com/v1'
 export const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3'
 export const TOKEN_BUFFER_SECONDS = 300
 // Drive takes 5 MB per request; past this, resumable in 256 KiB multiples.

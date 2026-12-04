@@ -18,6 +18,8 @@ import {
   listTeams,
   listTeamLabels,
   listTeamProjects,
+  resolveUserId,
+  type IssueFields,
 } from '../../../../core/linear/client.ts'
 import { getIssue } from '../../../../core/linear/client.ts'
 import { materialize, type ByteSource } from '../../../../io/types.ts'
@@ -37,20 +39,59 @@ export async function resolveIssue(accessor: LinearAccessor, token: string): Pro
 
 export async function resolveStateId(
   accessor: LinearAccessor,
-  stateId: string | null | undefined,
-  stateName: string | null | undefined,
+  teamId: string,
+  stateName: string,
 ): Promise<string> {
-  if (stateId !== undefined && stateId !== null && stateId !== '') return stateId
-  if (stateName === undefined || stateName === null || stateName === '') {
-    throw new Error('--state-id or --state-name is required')
-  }
   const teams = await listTeams(accessor.transport)
   for (const team of teams) {
+    if (team.id !== teamId) continue
     for (const state of records(asObject(team.states).nodes)) {
       if (state.name === stateName && typeof state.id === 'string') return state.id
     }
   }
   throw enoent(stateName)
+}
+
+/** The team an issue is on. */
+export async function teamIdOf(accessor: LinearAccessor, issueId: string): Promise<string> {
+  const issue = await getIssue(accessor.transport, issueId)
+  return stringOf(asObject(issue.team), 'id')
+}
+
+/**
+ * Read the fields `issue create` and `issue update` share; the state and
+ * labels are named on the issue's team.
+ */
+export async function issueFields(
+  accessor: LinearAccessor,
+  fl: FlagView,
+  teamId: string,
+): Promise<IssueFields> {
+  const fields: IssueFields = {}
+  const assignee = fl.asStr('assignee')
+  if (assignee) {
+    fields.assigneeId = await resolveUserId(
+      accessor.transport,
+      assignee.includes('@') ? null : assignee,
+      assignee.includes('@') ? assignee : null,
+    )
+  }
+  const priority = fl.asInt('priority')
+  if (priority !== undefined) fields.priority = priority
+  const state = fl.asStr('state')
+  if (state) fields.stateId = await resolveStateId(accessor, teamId, state)
+  const labels = fl.asList('label')
+  if (labels.length > 0) {
+    fields.labelIds = []
+    for (const name of labels) {
+      fields.labelIds.push(await resolveLabelId(accessor, teamId, null, name))
+    }
+  }
+  const dueDate = fl.asStr('due_date')
+  if (dueDate) fields.dueDate = dueDate
+  const parent = fl.asStr('parent')
+  if (parent) fields.parentId = await resolveIssue(accessor, parent)
+  return fields
 }
 
 export async function resolveLabelId(

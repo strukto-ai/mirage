@@ -71,9 +71,11 @@ identifier
 title
 description
 priority
+dueDate
 url
 createdAt
 updatedAt
+parent { id identifier }
 team { id key name }
 state { id name }
 project { id name }

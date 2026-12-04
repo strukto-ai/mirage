@@ -14,9 +14,9 @@
 
 import type { Ctx, JsonValue, Reply } from '../kit/typescript/index.ts'
 import type { C } from './config.ts'
-import { parseQuery, withinDates } from './query.ts'
+import { matchesWords, parseQuery, withinDates } from './query.ts'
 import type { ParsedQuery } from './query.ts'
-import { channels, filesContaining, messagesContaining, sharesOf, users } from './store.ts'
+import { channels, filesSharedIn, messagesBy, sharesOf, users } from './store.ts'
 import type { MessageRow } from './store.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
 import { argsOf, fail, holderOf, reactionsOf, requestToken, seenBy } from './wire.ts'
@@ -130,11 +130,14 @@ export async function searchMessages(ctx: Ctx<C>): Promise<Reply> {
   const rows: MessageRow[] =
     s.fromMissing || s.channelMissing
       ? []
-      : await messagesContaining(ctx.sql, ctx.tenant, s.parsed.literal, s.channelId, s.fromUserId)
+      : await messagesBy(ctx.sql, ctx.tenant, s.channelId, s.fromUserId)
   const matches = rows
     .filter(
       (m) =>
         s.seen(m.channelId) &&
+        matchesWords([m.text], s.parsed) &&
+        !s.parsed.notFrom.some((who) => who === m.userId || who === s.userName.get(m.userId)) &&
+        !s.parsed.notIn.some((name) => name === m.channelId || name === s.display(m.channelId)) &&
         m.text !== '' &&
         m.subtype !== 'channel_join' &&
         m.subtype !== 'channel_leave' &&
@@ -174,10 +177,14 @@ export async function searchFiles(ctx: Ctx<C>): Promise<Reply> {
     s.parsed.fromId !== undefined ||
     s.parsed.reaction !== undefined
       ? []
-      : await filesContaining(ctx.sql, ctx.tenant, s.parsed.literal, s.channelId)
+      : await filesSharedIn(ctx.sql, ctx.tenant, s.channelId)
   const later = await sharesOf(ctx.sql, ctx.tenant)
   const matches: JsonValue[] = []
-  for (const f of rows.filter((row) => withinDates(row.timestamp, s.parsed))) {
+  for (const f of rows.filter(
+    (row) =>
+      withinDates(row.timestamp, s.parsed) &&
+      matchesWords([row.name, row.title, row.content], s.parsed),
+  )) {
     // Every message that shares the file and the holder sees: its upload,
     // then each later share, grouped by channel under public or private.
     const posts = [

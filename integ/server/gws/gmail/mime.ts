@@ -87,6 +87,8 @@ const WANTED_HEADERS = [
   'From',
   'To',
   'Cc',
+  'Bcc',
+  'Reply-To',
   'Subject',
   'Date',
   'Message-ID',

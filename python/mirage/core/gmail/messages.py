@@ -106,7 +106,7 @@ async def list_messages(
     stubs, _ = await list_message_page(
         token_manager, label_id, query, max_results
     )
-    return stubs
+    return stubs[:max_results]
 
 
 async def get_message_raw(

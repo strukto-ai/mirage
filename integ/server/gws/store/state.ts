@@ -16,6 +16,7 @@ import { TICK_MS } from '../../kit/typescript/index.ts'
 import type {
   CalendarEntry,
   CalendarEvent,
+  ContactGroup,
   DocBody,
   DriveEntry,
   DriveItem,
@@ -25,11 +26,27 @@ import type {
   GmailDraft,
   GmailLabel,
   GmailMessage,
+  Person,
   Presentation,
   Spreadsheet,
 } from './types.ts'
 
-export const SYSTEM_LABELS = ['INBOX', 'SENT', 'DRAFT', 'UNREAD', 'TRASH']
+export const SYSTEM_LABELS = [
+  'INBOX',
+  'SENT',
+  'DRAFT',
+  'UNREAD',
+  'TRASH',
+  'SPAM',
+  'STARRED',
+  'IMPORTANT',
+  'CHAT',
+  'CATEGORY_PERSONAL',
+  'CATEGORY_SOCIAL',
+  'CATEGORY_PROMOTIONS',
+  'CATEGORY_UPDATES',
+  'CATEGORY_FORUMS',
+]
 
 // Non-UTC on purpose: a UTC default would hide exactly the day-bucketing
 // bugs this mock exists to catch. /reset can pin a different one.
@@ -73,6 +90,8 @@ export class GwsState {
   calendars = new Map<string, CalendarEntry>()
   events = new Map<string, Map<string, CalendarEvent>>()
   forms = new Map<string, FormDoc>()
+  people = new Map<string, Person>()
+  contactGroups = new Map<string, ContactGroup>()
   counters = new Map<string, number>()
   // Each Drive change: its seq, the file, and when it happened.
   changes: [number, string, string][] = []

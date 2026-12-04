@@ -334,7 +334,7 @@
       "command": "stat -c %s /issues/teams/PLAT__Platform__team_plat/issues/PLAT-1__iss_plat_1/issue.json",
       "expect": {
         "exit": 0,
-        "stdout": "832\n",
+        "stdout": "874\n",
         "stderr": ""
       }
     },
@@ -347,7 +347,7 @@
       "command": "cat /issues/teams/PLAT__Platform__team_plat/issues/PLAT-1__iss_plat_1/issue.json | wc -c",
       "expect": {
         "exit": 0,
-        "stdout": "832\n",
+        "stdout": "874\n",
         "stderr": ""
       }
     },

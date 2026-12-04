@@ -41,6 +41,21 @@ def google_api_accessor(config: GoogleConfig) -> GoogleApiAccessor:
     return GoogleApiAccessor(config, TokenManager(config))
 
 
+# What every Gmail sending verb takes besides its message, as upstream
+# spells it.
+EXTRAS = (
+    Argument("--cc", help="CC addresses, comma-separated"),
+    Argument("--bcc", help="BCC addresses, comma-separated"),
+    Argument(
+        "-a",
+        "--attach",
+        type="path",
+        action="append",
+        help="Attach a file, repeatable",
+    ),
+)
+MORE_TO = Argument("--to", help="More To addresses, comma-separated")
+
 # The gws program tree, mirroring the official Google Workspace CLI:
 # one passthrough leaf per Discovery method (`gws drive files list`,
 # speaking --params/--json like the raw API) plus hand-written helper
@@ -132,6 +147,11 @@ GWS = CLI(
                 subcommands=api_groups("forms"),
             ),
             CommandSpec(
+                name="people",
+                description="Google people API commands",
+                subcommands=api_groups("people"),
+            ),
+            CommandSpec(
                 name="gmail",
                 description="Google gmail API commands",
                 subcommands=api_groups("gmail")
@@ -144,6 +164,7 @@ GWS = CLI(
                             Argument("--to", required=True),
                             Argument("--subject", required=True),
                             Argument("--body", required=True),
+                            *EXTRAS,
                         ),
                     ),
                     CommandSpec(
@@ -163,6 +184,8 @@ GWS = CLI(
                         arguments=(
                             Argument("--message-id", required=True),
                             Argument("--body", required=True),
+                            MORE_TO,
+                            *EXTRAS,
                         ),
                     ),
                     CommandSpec(
@@ -173,6 +196,8 @@ GWS = CLI(
                         arguments=(
                             Argument("--message-id", required=True),
                             Argument("--body", required=True),
+                            MORE_TO,
+                            *EXTRAS,
                         ),
                     ),
                     CommandSpec(
@@ -182,6 +207,11 @@ GWS = CLI(
                         arguments=(
                             Argument("--message-id", required=True),
                             Argument("--to", required=True),
+                            Argument(
+                                "--body",
+                                help="Note above the forwarded message",
+                            ),
+                            *EXTRAS,
                         ),
                     ),
                     CommandSpec(

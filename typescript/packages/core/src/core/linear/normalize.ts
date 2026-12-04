@@ -87,6 +87,8 @@ export function normalizeIssue(issue: JsonObject) {
     creator_email: pickString(creator, 'email'),
     creator_name: pickString(creator, 'name'),
     priority: pickNumberOrNull(issue, 'priority'),
+    due_date: pickString(issue, 'dueDate'),
+    parent_key: pickString(asObject(issue.parent), 'identifier'),
     label_ids: labels.map((label) => pickString(label, 'id')),
     label_names: labels.map((label) => pickString(label, 'name')),
     created_at: pickString(issue, 'createdAt'),

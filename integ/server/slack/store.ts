@@ -14,6 +14,7 @@
 
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { BYTES, all, bytes, exec, one, transaction } from '../kit/typescript/index.ts'
+import { BOT_USER_ID } from './config.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
 
 // The run's file over node:sqlite (kit sql.ts), on the tables
@@ -58,7 +59,7 @@ const CHANNEL =
 const USER = 'SELECT tenant, id, name, realName, email, isBot, deleted, seq FROM User'
 const MESSAGE =
   'SELECT tenant, channelId, ts, userId, text, type, subtype, threadTs, reactionsJson, seq ' +
-  'FROM Message'
+  'FROM (SELECT * FROM Message WHERE postAt IS NULL OR postAt <= unixepoch())'
 const FILE =
   'SELECT tenant, id, channelId, messageTs, name, title, mimetype, filetype, size, timestamp, ' +
   'content, contentPath, blob, seq FROM SlackFile'
@@ -85,12 +86,6 @@ function toChannel(row: Flags<ChannelRow, 'isArchived' | 'isPrivate' | 'isMember
 
 function toUser(row: Flags<UserRow, 'isBot' | 'deleted'>): UserRow {
   return { ...row, isBot: row.isBot === 1, deleted: row.deleted === 1 }
-}
-
-// `contains` as Prisma ran it on SQLite: LIKE with the text unescaped, so
-// ASCII case is ignored and `%` or `_` match as wildcards. Kept exactly.
-function containing(text: string): string {
-  return `%${text}%`
 }
 
 // Throws when nothing matched, as Prisma's update and delete did.
@@ -221,8 +216,8 @@ const BOUND_OPS: [keyof TsBounds, string][] = [
   ['lte', '<='],
 ]
 
-// Newest first, at most `limit`, within `bounds` and at or before `from` when
-// a cursor named one.
+// Newest first, or oldest first when `forward`, at most `limit`, within
+// `bounds` and from `from` on when a cursor named one.
 export async function historyOf(
   db: Db,
   tenant: string,
@@ -230,8 +225,15 @@ export async function historyOf(
   bounds: TsBounds,
   from: string,
   limit: number,
+  forward: boolean,
 ): Promise<MessageRow[]> {
-  const terms = ['tenant = ?', 'channelId = ?']
+  // A reply is in its thread alone, as on Slack, unless it was also sent to
+  // the channel.
+  const terms = [
+    'tenant = ?',
+    'channelId = ?',
+    "(threadTs IS NULL OR threadTs = ts OR subtype = 'thread_broadcast')",
+  ]
   const params: SQLInputValue[] = [tenant, channelId]
   for (const [key, op] of BOUND_OPS) {
     const value = bounds[key]
@@ -240,26 +242,25 @@ export async function historyOf(
     params.push(value)
   }
   if (from !== '') {
-    terms.push('ts <= ?')
+    terms.push(forward ? 'ts >= ?' : 'ts <= ?')
     params.push(from)
   }
   params.push(limit)
   return all<MessageRow>(
     db,
-    `${MESSAGE} WHERE ${terms.join(' AND ')} ORDER BY ts DESC LIMIT ?`,
+    `${MESSAGE} WHERE ${terms.join(' AND ')} ORDER BY ts ${forward ? 'ASC' : 'DESC'} LIMIT ?`,
     ...params,
   )
 }
 
-export async function messagesContaining(
+export async function messagesBy(
   db: Db,
   tenant: string,
-  text: string,
   channelId: string | undefined,
   userId: string | undefined,
 ): Promise<MessageRow[]> {
-  const terms = ['tenant = ?', 'text LIKE ?']
-  const params: SQLInputValue[] = [tenant, containing(text)]
+  const terms = ['tenant = ?']
+  const params: SQLInputValue[] = [tenant]
   if (channelId !== undefined) {
     terms.push('channelId = ?')
     params.push(channelId)
@@ -271,6 +272,16 @@ export async function messagesContaining(
   return all<MessageRow>(db, `${MESSAGE} WHERE ${terms.join(' AND ')} ORDER BY ts`, ...params)
 }
 
+export async function repliesIn(db: Db, tenant: string, channelId: string): Promise<MessageRow[]> {
+  return all<MessageRow>(
+    db,
+    `${MESSAGE} WHERE tenant = ? AND channelId = ? AND threadTs IS NOT NULL AND threadTs <> ts ` +
+      'ORDER BY ts',
+    tenant,
+    channelId,
+  )
+}
+
 export async function addMessage(
   db: Db,
   tenant: string,
@@ -279,18 +290,20 @@ export async function addMessage(
   userId: string,
   text: string,
   threadTs: string | null,
+  subtype: string | null,
   seq: number,
 ): Promise<void> {
   exec(
     db,
-    'INSERT INTO Message (tenant, channelId, ts, userId, text, threadTs, reactionsJson, seq) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, NULL, ?)',
+    'INSERT INTO Message (tenant, channelId, ts, userId, text, threadTs, subtype, reactionsJson, ' +
+      'seq) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)',
     tenant,
     channelId,
     ts,
     userId,
     text,
     threadTs,
+    subtype,
     seq,
   )
 }
@@ -444,14 +457,12 @@ export async function fileById(db: Db, tenant: string, id: string): Promise<File
 }
 
 // A name, title or text content containing `text`.
-export async function filesContaining(
+export async function filesSharedIn(
   db: Db,
   tenant: string,
-  text: string,
   channelId: string | undefined,
 ): Promise<FileRow[]> {
-  const like = containing(text)
-  const params: SQLInputValue[] = [tenant, like, like, like]
+  const params: SQLInputValue[] = [tenant]
   let scope = ''
   if (channelId !== undefined) {
     scope =
@@ -459,12 +470,7 @@ export async function filesContaining(
       '(SELECT fileId FROM SlackShare WHERE tenant = ? AND channelId = ?))'
     params.push(channelId, tenant, channelId)
   }
-  return all<FileRow>(
-    db,
-    `${FILE} WHERE tenant = ? AND (name LIKE ? OR title LIKE ? OR content LIKE ?)${scope} ` +
-      'ORDER BY id',
-    ...params,
-  )
+  return all<FileRow>(db, `${FILE} WHERE tenant = ?${scope} ORDER BY id`, ...params)
 }
 
 export interface NewFile {
@@ -542,4 +548,82 @@ export async function fillUpload(
 
 export async function deleteUpload(db: Db, tenant: string, id: string): Promise<void> {
   changeOne(db, 'DELETE FROM Upload WHERE tenant = ? AND id = ?', tenant, id)
+}
+
+// A DM or group DM opened by a write, holding its people from the start.
+export async function addConversation(
+  db: Db,
+  tenant: string,
+  id: string,
+  kind: 'im' | 'mpim',
+  people: string[],
+  seq: number,
+): Promise<void> {
+  exec(
+    db,
+    'INSERT INTO Channel (tenant, id, name, kind, created, isArchived, isPrivate, dmUserId, ' +
+      "topic, purpose, membersJson, isMember, seq) VALUES (?, ?, ?, ?, 0, 0, 1, ?, '', '', ?, 1, ?)",
+    tenant,
+    id,
+    kind === 'im' ? '' : `mpdm-${people.join('--')}-1`,
+    kind,
+    kind === 'im' ? (people[0] ?? null) : null,
+    JSON.stringify(people),
+    seq,
+  )
+}
+
+export interface ScheduledRow {
+  id: string
+  channelId: string
+  text: string
+  postAt: number
+  created: number
+}
+
+const SCHEDULED = 'SELECT scheduledId AS id, channelId, text, postAt, created FROM Message'
+
+// The messages due after a time, every channel's when none is named.
+export async function scheduledIn(
+  db: Db,
+  tenant: string,
+  channelId: string,
+  after: number,
+): Promise<ScheduledRow[]> {
+  return all<ScheduledRow>(
+    db,
+    `${SCHEDULED} WHERE tenant = ? AND (? = '' OR channelId = ?) AND postAt > ? ` + 'ORDER BY seq',
+    tenant,
+    channelId,
+    channelId,
+    after,
+  )
+}
+
+export async function addScheduled(
+  db: Db,
+  tenant: string,
+  row: ScheduledRow,
+  threadTs: string | null,
+  seq: number,
+): Promise<void> {
+  exec(
+    db,
+    'INSERT INTO Message (tenant, scheduledId, channelId, ts, userId, text, postAt, threadTs, ' +
+      'created, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    tenant,
+    row.id,
+    row.channelId,
+    `${String(row.postAt)}.${String(seq).padStart(6, '0')}`,
+    BOT_USER_ID,
+    row.text,
+    row.postAt,
+    threadTs,
+    row.created,
+    seq,
+  )
+}
+
+export async function deleteScheduled(db: Db, tenant: string, id: string): Promise<void> {
+  changeOne(db, 'DELETE FROM Message WHERE tenant = ? AND scheduledId = ?', tenant, id)
 }

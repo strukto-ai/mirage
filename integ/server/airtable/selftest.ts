@@ -78,7 +78,12 @@ const ROW_MISSING = {
 const DELETE_MISSING = {
   error: { type: 'NOT_FOUND', message: `Could not find a record with ID "${MISSING_ID}".` },
 }
-const COMMENT_404 = { error: { type: 'MODEL_ID_NOT_FOUND', message: 'Comment not found' } }
+const BAD_PARENT = {
+  error: {
+    type: 'INVALID_ROOT_ROW_COMMENT',
+    message: 'The specified parent comment does not exist or is itself a reply.',
+  },
+}
 const COMMENT_MISSING = { error: { type: 'ROW_COMMENT_DOES_NOT_EXIST' } }
 const UPDATE_RECORDS = {
   error: {
@@ -1710,8 +1715,8 @@ async function comments(origin: string): Promise<void> {
     'a reply to a missing comment',
     on(3),
     { method: 'POST', json: { text: 'x', parentCommentId: 'comZZZZZZZZZZZZZZ' } },
-    404,
-    COMMENT_404,
+    422,
+    BAD_PARENT,
   )
   const edited = await http(`${on(3)}/${NEW('com', 1)}`, {
     method: 'PATCH',

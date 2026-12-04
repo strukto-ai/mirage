@@ -82,6 +82,9 @@ def fill_path(
 ) -> tuple[str, dict[str, Any]]:
     """Substitute ``{placeholder}`` segments from params.
 
+    A ``{+placeholder}`` takes a resource name, which is several segments
+    (``people/me``), so its slashes stay.
+
     Args:
         template (str): method path with ``{name}`` placeholders.
         params (dict): the --params object; consumed keys are removed.
@@ -94,9 +97,16 @@ def fill_path(
     while "{" in path:
         start = path.index("{")
         end = path.index("}", start)
-        name = path[start + 1 : end]
+        token = path[start + 1 : end]
+        name = token.removeprefix("+")
         if name not in query:
             raise UsageError(f"--params must contain {name}")
+        value = str(query.pop(name))
+        if token != name and ".." in value.split("/"):
+            raise UsageError(
+                "Resource name must not contain path traversal ('..') "
+                f"segments: {value}"
+            )
         # Percent-encode the value: a Discovery path parameter is one
         # segment, and several real ids carry characters that change what
         # the URL means. A Google holiday calendar id
@@ -105,7 +115,7 @@ def fill_path(
         # /calendars/en.usa instead.
         path = (
             path[:start]
-            + quote(str(query.pop(name)), safe="")
+            + quote(value, safe="" if token == name else "/")
             + path[end + 1 :]
         )
     return path, query
@@ -116,9 +126,25 @@ def _query_str(query: dict[str, Any]) -> dict[str, str]:
     for k, v in query.items():
         if isinstance(v, bool):
             out[k] = "true" if v else "false"
-        else:
+        elif not isinstance(v, list):
             out[k] = str(v)
     return out
+
+
+def _repeated(query: dict[str, Any]) -> list[tuple[str, str]]:
+    """The query pairs of every array value: a repeated parameter is sent
+    once for each of its values.
+
+    Args:
+        query (dict): the leftover --params, after the path took its own.
+    """
+    return [
+        pair
+        for k, v in query.items()
+        if isinstance(v, list)
+        for item in v
+        for pair in _query_str({k: item}).items()
+    ]
 
 
 def scope_request(
@@ -215,10 +241,14 @@ async def run_gws_method(
     body, params = scope_request(method, accessor.config, body, params)
     token_manager = accessor.token_manager
     path, query = fill_path(method.path, params)
-    url = SERVICE_BASES[method.service](token_manager) + path
+    url = _with_query(
+        SERVICE_BASES[method.service](token_manager) + path, _repeated(query)
+    )
     query_params = _query_str(query)
     if method.raw_bytes:
-        data = google_get_stream(token_manager, _with_query(url, query_params))
+        data = google_get_stream(
+            token_manager, _with_query(url, list(query_params.items()))
+        )
         return data, IOResult()
     if method.http == "GET":
         # Deliberate divergence from the official gws CLI, which stops
@@ -240,7 +270,7 @@ async def run_gws_method(
         json_body=None if deleting else body,
         read="none" if deleting else "json",
     )
-    if deleting:
+    if deleting or result is None:
         return None, IOResult()
     if method.placement == "relocate" and isinstance(result, dict):
         await place_in_scope(method, token_manager, result)
@@ -335,7 +365,7 @@ async def _paginate(
     return (body_out + b"\n" if len(pages) > 1 else body_out), io
 
 
-def _with_query(url: str, query: dict[str, str]) -> str:
+def _with_query(url: str, query: list[tuple[str, str]]) -> str:
     if not query:
         return url
     sep = "&" if "?" in url else "?"

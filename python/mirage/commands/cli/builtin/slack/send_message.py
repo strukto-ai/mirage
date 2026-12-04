@@ -32,7 +32,9 @@ async def send_message(
     text = fl.as_str("text", "")
     thread_ts = fl.as_str("thread_ts")
     if thread_ts:
-        result = await reply_to_thread(accessor, channel, thread_ts, text)
+        result = await reply_to_thread(
+            accessor, channel, thread_ts, text, fl.as_bool("reply_broadcast")
+        )
     else:
         result = await post_message(accessor, channel, text)
     return compact_json_bytes(result), IOResult()

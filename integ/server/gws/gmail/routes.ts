@@ -21,11 +21,19 @@ import type { GwsState } from '../store/state.ts'
 import type { GmailDraft, GmailLabel, GmailMessage } from '../store/types.ts'
 import { asObj, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
+import { OWNER } from '../wire/mime.ts'
 import { googleError, isReply, noContent, ok } from '../wire/reply.ts'
 import { listGmailDrafts, listGmailMessages } from './list.ts'
 import { fmtLabel, listHistory, profile, relabel } from './history.ts'
-import { ensureLabel, fmtGmailMessage, insertGmailMessage, labelByName } from './message.ts'
+import {
+  ensureLabel,
+  fmtGmailMessage,
+  gmailHeader,
+  insertGmailMessage,
+  labelByName,
+} from './message.ts'
 import { b64url, b64urlDecode } from './mime.ts'
+import { editLabels, labelEdit, threadRoutes, trash, untrash } from './threads.ts'
 
 type GwsCtx = Ctx<GwsState>
 
@@ -50,11 +58,19 @@ function insert(ctx: GwsCtx): Reply {
   return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
 }
 
+// Gmail sends a message that names no sender as the account's own.
+function fromOwner(msg: GmailMessage): void {
+  if (gmailHeader(msg, 'From') === '') {
+    msg.headers.unshift({ name: 'From', value: String(OWNER.emailAddress) })
+  }
+}
+
 function send(ctx: GwsCtx): Reply {
   const body = asObj(ctx.json())
   const raw = asStr(body.raw)
   if (raw === undefined) return googleError(400, MISSING_RAW, 'INVALID_ARGUMENT')
   const msg = insertGmailMessage(ctx.db, b64urlDecode(raw), ['SENT'], asStr(body.threadId), false)
+  fromOwner(msg)
   return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
 }
 
@@ -132,6 +148,7 @@ function sendDraft(ctx: GwsCtx): Reply {
     if (isReply(replaced)) return replaced
     msg = replaced
   }
+  fromOwner(msg)
   const draftLabel = ensureLabel(ctx.db, 'DRAFT').id
   relabel(ctx.db, msg, [
     ...msg.labelIds.filter((id) => id !== draftLabel),
@@ -198,17 +215,19 @@ function deleteLabel(ctx: GwsCtx): Reply {
 function modifyMessage(ctx: GwsCtx): Reply {
   const msg = ctx.db.messages.get(ctx.params.id ?? '')
   if (msg === undefined) return notFound()
-  const body = asObj(ctx.json())
-  const add = asStrArr(body.addLabelIds) ?? []
-  const remove = asStrArr(body.removeLabelIds) ?? []
-  const unknown = [...add, ...remove].find((id) => !ctx.db.labels.has(id))
-  if (unknown !== undefined)
-    return googleError(400, `Invalid label: ${unknown}`, 'INVALID_ARGUMENT')
-  relabel(ctx.db, msg, [
-    ...msg.labelIds.filter((id) => !remove.includes(id)),
-    ...add.filter((id) => !msg.labelIds.includes(id) && !remove.includes(id)),
-  ])
+  const edit = labelEdit(ctx.db, asObj(ctx.json()))
+  if (isReply(edit)) return edit
+  editLabels(ctx.db, msg, edit)
   return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
+}
+
+function onMessage(edit: (st: GwsState, msg: GmailMessage) => void): (ctx: GwsCtx) => Reply {
+  return (ctx) => {
+    const msg = ctx.db.messages.get(ctx.params.id ?? '')
+    if (msg === undefined) return notFound()
+    edit(ctx.db, msg)
+    return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
+  }
 }
 
 // messages.delete: gone for good, its drafts with it.
@@ -225,6 +244,7 @@ function deleteMessage(ctx: GwsCtx): Reply {
 
 export function gmailRoutes(): KitRoute<C>[] {
   return [
+    ...threadRoutes(),
     route('GET', '/gmail/v1/users/me/labels', (ctx) =>
       ok({
         labels: [...ctx.db.labels.values()].map((label): JsonValue => ({
@@ -257,20 +277,8 @@ export function gmailRoutes(): KitRoute<C>[] {
     route('GET', '/gmail/v1/users/me/messages', (ctx) => listGmailMessages(ctx.db, ctx.query)),
     route('POST', '/gmail/v1/users/me/messages', insert, { write: true }),
     route('POST', '/gmail/v1/users/me/messages/send', send, { write: true }),
-    route(
-      'POST',
-      '/gmail/v1/users/me/messages/:id/trash',
-      (ctx) => {
-        const msg = ctx.db.messages.get(ctx.params.id ?? '')
-        if (msg === undefined) return notFound()
-        relabel(ctx.db, msg, [
-          ...msg.labelIds.filter((id) => id !== 'INBOX' && id !== 'UNREAD'),
-          'TRASH',
-        ])
-        return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
-      },
-      { write: true },
-    ),
+    route('POST', '/gmail/v1/users/me/messages/:id/trash', onMessage(trash), { write: true }),
+    route('POST', '/gmail/v1/users/me/messages/:id/untrash', onMessage(untrash), { write: true }),
     route('POST', '/gmail/v1/users/me/messages/:id/modify', modifyMessage, { write: true }),
     route('DELETE', '/gmail/v1/users/me/messages/:id', deleteMessage, { write: true }),
     route('GET', '/gmail/v1/users/me/messages/:id/attachments/:attachmentId', (ctx) => {

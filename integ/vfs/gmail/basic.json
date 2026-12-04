@@ -10,7 +10,7 @@
       "command": "ls /mail",
       "expect": {
         "exit": 0,
-        "stdout": "DRAFT\nINBOX\nSENT\nTRASH\nUNREAD\nexpenses\n",
+        "stdout": "CATEGORY_FORUMS\nCATEGORY_PERSONAL\nCATEGORY_PROMOTIONS\nCATEGORY_SOCIAL\nCATEGORY_UPDATES\nCHAT\nDRAFT\nIMPORTANT\nINBOX\nSENT\nSPAM\nSTARRED\nTRASH\nUNREAD\nexpenses\n",
         "stderr": ""
       }
     },

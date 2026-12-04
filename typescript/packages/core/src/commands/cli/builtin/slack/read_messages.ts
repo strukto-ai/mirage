@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FlagView } from '../../../spec/flag_view.ts'
-import { fetchRecentMessages } from '../../../../core/slack/history.ts'
+import { conversationId } from '../../../../core/slack/channels.ts'
+import { fetchRecentMessages, fetchThreadMessages } from '../../../../core/slack/history.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -27,10 +28,13 @@ export async function readMessages(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const messages = await fetchRecentMessages(
-    accessor,
-    fl.asStr('channel', ''),
-    fl.asInt('limit', 20),
-  )
-  return [compactJsonBytes(messages), new IOResult()]
+  const channel = await conversationId(accessor, fl.asStr('channel', ''))
+  const limit = fl.asInt('limit', 20)
+  const after = fl.asStr('after')
+  const before = fl.asStr('before')
+  const threadTs = fl.asStr('thread_ts')
+  const result = threadTs
+    ? await fetchThreadMessages(accessor, channel, threadTs, limit, after, before)
+    : await fetchRecentMessages(accessor, channel, limit, after, before)
+  return [compactJsonBytes(result), new IOResult()]
 }

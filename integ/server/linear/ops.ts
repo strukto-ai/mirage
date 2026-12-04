@@ -357,7 +357,15 @@ export const issueSearch: Op = async (ctx, vars) => {
 // The five reference ids a create accepts and an update does not. They are
 // stored exactly as handed over, so an id that names nothing is stored and
 // renders null later.
-const CREATE_REFS = ['stateId', 'projectId', 'cycleId', 'assigneeId', 'creatorId'] as const
+const CREATE_REFS = [
+  'stateId',
+  'projectId',
+  'cycleId',
+  'assigneeId',
+  'creatorId',
+  'dueDate',
+  'parentId',
+] as const
 
 // A create checks the team and nothing else.
 export const issueCreate: Op = async (ctx, vars) => {
@@ -402,8 +410,8 @@ export const issueCreate: Op = async (ctx, vars) => {
   exec(
     ctx.sql,
     'INSERT INTO Issue (tenant, id, teamId, identifier, number, title, description, priority, ' +
-      'raw, url, createdAt, updatedAt, stateId, projectId, cycleId, assigneeId, creatorId, seq) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'raw, url, createdAt, updatedAt, stateId, projectId, cycleId, assigneeId, creatorId, ' +
+      'dueDate, parentId, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ctx.tenant,
     id,
     team.id,
@@ -421,13 +429,15 @@ export const issueCreate: Op = async (ctx, vars) => {
     refIds.cycleId ?? null,
     refIds.assigneeId ?? null,
     refIds.creatorId ?? null,
+    refIds.dueDate ?? null,
+    refIds.parentId ?? null,
     await nextIssueSeq(ctx.sql, ctx.tenant),
   )
   await writeLabelLinks(ctx.sql, ctx.tenant, id, plainLabels(labelIds) ?? [])
   return dataReply({ issueCreate: { success: true, issue: { id, identifier } } })
 }
 
-// Seven updatable fields, and the list is not the create's list: cycleId and
+// Nine updatable fields, and the list is not the create's list: cycleId and
 // creatorId are settable at create and not afterwards. A key that is absent
 // leaves the column alone; a key present with null clears it.
 const UPDATABLE = [
@@ -437,6 +447,8 @@ const UPDATABLE = [
   'assigneeId',
   'priority',
   'projectId',
+  'dueDate',
+  'parentId',
 ] as const
 
 export const issueUpdate: Op = async (ctx, vars) => {

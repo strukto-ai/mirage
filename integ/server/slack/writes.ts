@@ -31,40 +31,28 @@ import {
   setReactions,
   uploadById,
 } from './store.ts'
-import { argsOf, fail, reactionsOf } from './wire.ts'
-
-function obj(v: JsonValue | undefined): Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}
-}
-
-function str(v: JsonValue | undefined): string {
-  return typeof v === 'string' ? v : ''
-}
-
-// Every write refuses an anonymous caller, which is what the vendor does and
-// what makes the mount's token configuration load-bearing.
-function authed(ctx: Ctx<C>): boolean {
-  const raw = ctx.headers.authorization
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one !== undefined && one.startsWith('Bearer ') && one.slice(7) !== ''
-}
+import { targetOf } from './conversations.ts'
+import { argsOf, authed, fail, obj, reactionsOf, str } from './wire.ts'
 
 export async function postMessage(ctx: Ctx<C>): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
   const channel = str(payload.channel)
   const text = str(payload.text)
-  if (channel === '') return fail('channel_not_found')
+  if (channel === '') return fail('invalid_arguments')
   // The row has to land somewhere real, so an unknown channel is rejected
   // rather than left as an orphan message no listing can reach.
-  const row = await channelById(ctx.sql, ctx.tenant, channel)
+  const row = await targetOf(ctx, channel)
   if (row === null) return fail('channel_not_found')
   if (!row.isMember) return fail('not_in_channel')
+  if (row.isArchived) return fail('is_archived')
+  if (text === '') return fail('no_text')
   const threadTs = str(payload.thread_ts) === '' ? null : str(payload.thread_ts)
-  const ts = await post(ctx, channel, text, threadTs)
+  const shown = threadTs !== null && payload.reply_broadcast === true
+  const ts = await post(ctx, row.id, text, threadTs, shown ? 'thread_broadcast' : null)
   const message: Record<string, JsonValue> = { type: 'message', user: BOT_USER_ID, text, ts }
   if (threadTs !== null) message.thread_ts = threadTs
-  return { status: 200, body: { ok: true, channel, ts, message } }
+  return { status: 200, body: { ok: true, channel: row.id, ts, message } }
 }
 
 // A bot token may only change what the bot posted.
@@ -102,10 +90,11 @@ async function post(
   channel: string,
   text: string,
   threadTs: string | null,
+  subtype: string | null = null,
 ): Promise<string> {
   const n = ctx.minter.next('post')
   const ts = `${String(POST_TS_BASE)}.${String(n).padStart(6, '0')}`
-  await addMessage(ctx.sql, ctx.tenant, channel, ts, BOT_USER_ID, text, threadTs, n)
+  await addMessage(ctx.sql, ctx.tenant, channel, ts, BOT_USER_ID, text, threadTs, subtype, n)
   return ts
 }
 

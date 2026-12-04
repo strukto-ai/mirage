@@ -337,7 +337,8 @@ export interface ApiRequestOptions {
   errorOf: ErrorOf
   /** Request headers, already merged by the caller. */
   headers?: Record<string, string> | undefined
-  params?: Record<string, string | number | boolean> | undefined
+  /** Query parameters; a list repeats its name once a value. */
+  params?: Record<string, string | number | boolean | readonly string[]> | undefined
   /** JSON request body; absent sends no body, so a caller that means "send
    * an empty object" passes `{}` explicitly. */
   json?: unknown
@@ -526,7 +527,9 @@ export async function apiRequest(
   const doFetch = stallTimeout(options.timeout, options.fetchFn)
   const target = new URL(url)
   for (const [name, value] of Object.entries(options.params ?? {})) {
-    target.searchParams.set(name, String(value))
+    if (typeof value === 'object') {
+      for (const each of value) target.searchParams.append(name, each)
+    } else target.searchParams.set(name, String(value))
   }
   const headers: Record<string, string> = { ...options.headers }
   if (options.window !== undefined) {

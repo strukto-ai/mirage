@@ -19,12 +19,15 @@ from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.operand import first_text
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.linear.client import (
+    IssueFields,
     get_issue,
     list_team_labels,
     list_team_projects,
     list_teams,
     resolve_issue_id,
+    resolve_user_id,
 )
+from mirage.errors.fs import enoent
 from mirage.io.types import ByteSource, materialize
 
 ISSUE_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*-[0-9]+$")
@@ -47,29 +50,38 @@ async def resolve_issue(accessor: LinearAccessor, token: str) -> str:
 
 async def resolve_state_id(
     accessor: LinearAccessor,
-    state_id: str | None,
-    state_name: str | None,
+    team_id: str,
+    state_name: str,
 ) -> str:
-    """Resolve a workflow state from its ID or its display name.
+    """Resolve a workflow state from its display name.
 
     Args:
         accessor (LinearAccessor): the install's Linear handle.
-        state_id (str | None): state ID, taken verbatim.
-        state_name (str | None): state name, looked up across teams.
+        team_id (str): the issue's team, whose states the name is among.
+        state_name (str): state name, looked up on the team.
 
     Returns:
         str: the state's ID.
     """
-    if state_id:
-        return state_id
-    if not state_name:
-        raise ValueError("--state-id or --state-name is required")
     teams = await list_teams(accessor)
     for team in teams:
+        if team.get("id") != team_id:
+            continue
         for state in (team.get("states") or {}).get("nodes", []):
             if state.get("name") == state_name:
                 return cast(str, state["id"])
-    raise FileNotFoundError(state_name)
+    raise enoent(state_name)
+
+
+async def team_id_of(accessor: LinearAccessor, issue_id: str) -> str:
+    """The team an issue is on.
+
+    Args:
+        accessor (LinearAccessor): the install's Linear handle.
+        issue_id (str): the issue's ID.
+    """
+    issue = await get_issue(accessor, issue_id)
+    return cast(str, (issue.get("team") or {}).get("id") or "")
 
 
 async def resolve_label_id(
@@ -96,7 +108,47 @@ async def resolve_label_id(
     for label in await list_team_labels(accessor, team_id):
         if label.get("name") == label_name:
             return cast(str, label["id"])
-    raise FileNotFoundError(label_name)
+    raise enoent(label_name)
+
+
+async def issue_fields(
+    accessor: LinearAccessor, fl: FlagView, team_id: str
+) -> IssueFields:
+    """Read the fields `issue create` and `issue update` share.
+
+    Args:
+        accessor (LinearAccessor): the install's Linear handle.
+        fl (FlagView): the leaf's flags.
+        team_id (str): the issue's team, scoping the state and labels.
+    """
+    fields: IssueFields = {}
+    assignee = fl.as_str("assignee")
+    if assignee:
+        by_email = "@" in assignee
+        fields["assigneeId"] = await resolve_user_id(
+            accessor,
+            assignee_id=None if by_email else assignee,
+            assignee_email=assignee if by_email else None,
+        )
+    priority = fl.as_int("priority")
+    if priority is not None:
+        fields["priority"] = priority
+    state = fl.as_str("state")
+    if state:
+        fields["stateId"] = await resolve_state_id(accessor, team_id, state)
+    labels = fl.as_list("label")
+    if labels:
+        fields["labelIds"] = [
+            await resolve_label_id(accessor, team_id, None, name)
+            for name in labels
+        ]
+    due_date = fl.as_str("due_date")
+    if due_date:
+        fields["dueDate"] = due_date
+    parent = fl.as_str("parent")
+    if parent:
+        fields["parentId"] = await resolve_issue(accessor, parent)
+    return fields
 
 
 async def issue_labels(
@@ -147,7 +199,7 @@ async def resolve_project_id(
     for project in await list_team_projects(accessor, team_id):
         if project.get("name") == project_name:
             return cast(str, project["id"])
-    raise FileNotFoundError(project_name)
+    raise enoent(project_name)
 
 
 async def text_or_stdin(

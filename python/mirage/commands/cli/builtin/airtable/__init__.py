@@ -111,6 +111,17 @@ AIRTABLE = CLI(
                                 "is true for (filterByFormula)",
                             ),
                             Argument(
+                                "--field",
+                                action="append",
+                                help="Only this field, repeatable",
+                            ),
+                            Argument(
+                                "--sort",
+                                action="append",
+                                help="Field to sort by, or FIELD:desc, "
+                                "repeatable",
+                            ),
+                            Argument(
                                 "--max-records",
                                 type="int",
                                 help="Stop after N records",
@@ -184,6 +195,9 @@ AIRTABLE = CLI(
                             Argument(
                                 "--text",
                                 help="Comment text (or pipe via stdin)",
+                            ),
+                            Argument(
+                                "--parent", help="Reply to this comment ID"
                             ),
                             RECORD,
                         ),

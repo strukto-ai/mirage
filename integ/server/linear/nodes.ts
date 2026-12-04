@@ -152,7 +152,11 @@ export function userNode(user: User): JsonValue {
   }
 }
 
-export function issueNode(refs: Refs, issue: Issue, labelIds: string[]): JsonValue {
+export function issueNode(
+  refs: Refs,
+  issue: Issue & { parentKey?: string | null },
+  labelIds: string[],
+): JsonValue {
   const map = readRaw(issue.raw)
   return {
     id: issue.id,
@@ -160,6 +164,9 @@ export function issueNode(refs: Refs, issue: Issue, labelIds: string[]): JsonVal
     title: verbatim(map, 'title', issue.title),
     description: verbatim(map, 'description', issue.description),
     priority: verbatim(map, 'priority', issue.priority),
+    dueDate: issue.dueDate,
+    parent:
+      issue.parentId === null ? null : { id: issue.parentId, identifier: issue.parentKey ?? null },
     url: issue.url,
     createdAt: issue.createdAt,
     updatedAt: issue.updatedAt,

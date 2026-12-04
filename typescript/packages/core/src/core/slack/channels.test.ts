@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { LISTING, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
-import { listChannels, listDms } from './channels.ts'
+import { conversationId, listChannels, listDms, openConversation } from './channels.ts'
 
 let origin = ''
 let workspace: SlackWorkspace
@@ -70,4 +70,18 @@ describe('listDms', () => {
     })
     expect(out.map((c) => [c.id, (c as { user?: string }).user])).toEqual([['D1', 'U1']])
   })
+})
+
+it('finds the DM a person names', async () => {
+  const accessor = workspace.accessor()
+  expect(await conversationId(accessor, 'C1')).toBe('C1')
+  expect(await conversationId(accessor, 'U1')).toBe('D1')
+  await expect(conversationId(accessor, 'U404')).rejects.toThrow('no direct message with U404')
+})
+
+it('reuses the conversation already held', async () => {
+  const accessor = workspace.accessor()
+  expect((await openConversation(accessor, 'U1')).channel).toEqual({ id: 'D1' })
+  const group = await openConversation(accessor, 'U1,U2')
+  expect((await openConversation(accessor, 'U2,U1')).channel).toEqual(group.channel)
 })

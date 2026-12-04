@@ -19,6 +19,7 @@ import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
+import { extrasOf } from './util.ts'
 
 export async function send(
   accessor: GoogleApiAccessor,
@@ -32,6 +33,7 @@ export async function send(
     fl.asStr('to', ''),
     fl.asStr('subject', ''),
     fl.asStr('body', ''),
+    await extrasOf(fl, ctx),
   )
   return [compactJsonBytes(result), new IOResult()]
 }

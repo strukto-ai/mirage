@@ -126,6 +126,8 @@ function fingerprint(st: GwsState): number {
     st.calendars.size,
     st.events.size,
     st.forms.size,
+    st.people.size,
+    st.contactGroups.size,
     st.counters.size,
   ]) {
     h = (h * 31 + size) | 0

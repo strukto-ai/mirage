@@ -88,6 +88,11 @@ const VERBS = [
   'delete-message',
   'upload-file',
   'read-messages',
+  'open-conversation',
+  'list-channels',
+  'schedule-message',
+  'list-scheduled-messages',
+  'delete-scheduled-message',
   'react',
   'reactions',
   'pin-message',
@@ -116,6 +121,9 @@ describe('slack tree', () => {
         'edit-message',
         'delete-message',
         'upload-file',
+        'open-conversation',
+        'schedule-message',
+        'delete-scheduled-message',
         'react',
         'pin-message',
         'unpin-message',
@@ -138,9 +146,12 @@ describe('slack verbs', () => {
       { channel: 'C1', text: 'hi' },
       { channel: 'C1', thread_ts: LUNCH, text: 'hi' },
     ])
-    const [reply, post] = await workspace.history('C1')
+    const [post] = await workspace.history('C1')
     expect([post?.text, post?.thread_ts]).toEqual(['hi', undefined])
-    expect([reply?.text, reply?.thread_ts]).toEqual(['hi', LUNCH])
+    const read = leafContext('read-messages', { channel: 'C1', thread_ts: LUNCH })
+    const [out] = unwrap(await readMessages(accessor, [], [], read))
+    const thread = JSON.parse(DEC.decode(out as Uint8Array)) as Record<string, string>[]
+    expect(thread.map((m) => m.text)).toEqual(['lunch at noon', 'hi'])
   })
 
   it('read-messages defaults the limit to 20', async () => {

@@ -231,7 +231,14 @@ async function commentAddBody(
   }
   if (text === '') throw new UsageError('the comment text is empty')
   const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
-  const comment = await createComment(accessor, baseId, fl.asStr('table', ''), recordId, text)
+  const comment = await createComment(
+    accessor,
+    baseId,
+    fl.asStr('table', ''),
+    recordId,
+    text,
+    fl.asStr('parent'),
+  )
   return [jsonBytes(normalizeComment(comment)), new IOResult()]
 }
 

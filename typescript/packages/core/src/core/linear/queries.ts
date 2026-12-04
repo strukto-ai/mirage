@@ -36,7 +36,8 @@ export const TEAM_MEMBERS_QUERY = `query TeamMembers($teamId: String!, $first: I
 // bytes a read delivers; both are built from this. Mirrors python's
 // ISSUE_FIELDS.
 const ISSUE_FIELDS = `
-id identifier title description priority url createdAt updatedAt
+id identifier title description priority dueDate url createdAt updatedAt
+parent { id identifier }
 team { id key name }
 state { id name }
 project { id name }

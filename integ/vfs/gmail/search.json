@@ -9,7 +9,7 @@
       "command": "grep -rlw invoice /mail | sort",
       "expect": {
         "exit": 0,
-        "stdout": "/mail/TRASH/2026-01-07/Invoice_4471__msg0005.gmail.json\n/mail/TRASH/2026-01-07/Invoice_4471__msg0005/invoice-4471.txt\n/mail/expenses/2026-01-07/Invoice_4471__msg0005.gmail.json\n/mail/expenses/2026-01-07/Invoice_4471__msg0005/invoice-4471.txt\n",
+        "stdout": "/mail/SENT/2026-02-01/Fwd_Invoice_4471__msg0008.gmail.json\n/mail/SENT/2026-02-01/Fwd_Invoice_4471__msg0008/invoice-4471.txt\n/mail/TRASH/2026-01-07/Invoice_4471__msg0005.gmail.json\n/mail/TRASH/2026-01-07/Invoice_4471__msg0005/invoice-4471.txt\n",
         "stderr": ""
       }
     },

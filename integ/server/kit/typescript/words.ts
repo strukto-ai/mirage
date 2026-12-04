@@ -26,3 +26,19 @@ export function plainWords(text: string): string {
     .filter((word) => PLAIN_WORD.test(word))
     .join(' ')
 }
+
+function spaced(text: string, form: (word: string) => string): string {
+  return ` ${(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map(form).join(' ')} `
+}
+
+// Whether `text` holds the words of `phrase` side by side, in any case: Gmail
+// and Slack match whole words, never part of one. `form` is what two words are
+// compared by, the word itself unless given.
+export function holdsWords(
+  text: string,
+  phrase: string,
+  form: (word: string) => string = (word) => word,
+): boolean {
+  const wanted = spaced(phrase, form)
+  return wanted.trim() === '' || spaced(text, form).includes(wanted)
+}

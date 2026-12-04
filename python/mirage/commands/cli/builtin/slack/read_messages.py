@@ -16,7 +16,11 @@ from mirage.accessor.slack import SlackAccessor
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_bytes
-from mirage.core.slack.history import fetch_recent_messages
+from mirage.core.slack.channels import conversation_id
+from mirage.core.slack.history import (
+    fetch_recent_messages,
+    fetch_thread_messages,
+)
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -28,7 +32,17 @@ async def read_messages(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    channel = fl.as_str("channel", "")
+    channel = await conversation_id(accessor, fl.as_str("channel", ""))
     limit = fl.as_int("limit", 20)
-    messages = await fetch_recent_messages(accessor, channel, limit)
-    return compact_json_bytes(messages), IOResult()
+    after = fl.as_str("after")
+    before = fl.as_str("before")
+    thread_ts = fl.as_str("thread_ts")
+    if thread_ts:
+        result = await fetch_thread_messages(
+            accessor, channel, thread_ts, limit, after, before
+        )
+    else:
+        result = await fetch_recent_messages(
+            accessor, channel, limit, after, before
+        )
+    return compact_json_bytes(result), IOResult()

@@ -19,7 +19,13 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.core.gmail.send import forward_message, reply_message, send_message
+from mirage.core.gmail.send import (
+    Attachment,
+    Extras,
+    forward_message,
+    reply_message,
+    send_message,
+)
 from mirage.core.google.client import TokenManager
 from mirage.core.google.config import GoogleConfig
 
@@ -138,3 +144,84 @@ async def test_forward_message(token_manager):
             token_manager, "msg1", "charlie@example.com"
         )
         assert result["id"] == "fwd1"
+
+
+def sent_message(post):
+    raw = post.await_args.args[2]["raw"]
+    return BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(raw + "===")
+    )
+
+
+@pytest.mark.asyncio
+async def test_extras_add_recipients_and_files(token_manager):
+    extras = Extras(
+        to="dan@example.com",
+        cc="ann@example.com",
+        bcc="eve@example.com",
+        attachments=(
+            Attachment("packet.pdf", "application/pdf", b"%PDF-1.4"),
+            Attachment("café.txt", "", b"hi"),
+        ),
+    )
+    with patch(
+        "mirage.core.gmail.send.google_post", new_callable=AsyncMock
+    ) as post:
+        await send_message(
+            token_manager, "bob@example.com", "Hello", "See attached", extras
+        )
+    message = sent_message(post)
+    assert message["To"] == "bob@example.com, dan@example.com"
+    assert (message["Cc"], message["Bcc"]) == (
+        "ann@example.com",
+        "eve@example.com",
+    )
+    assert message.get_body().get_content().strip() == "See attached"
+    assert [
+        (part.get_filename(), part.get_content_type(), part.get_content())
+        for part in message.iter_attachments()
+    ] == [
+        ("packet.pdf", "application/pdf", b"%PDF-1.4"),
+        ("café.txt", "text/plain", "hi"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_forward_carries_the_original_files_under_a_note(token_manager):
+    processed = {
+        "subject": "Photos",
+        "from": {"email": "alice@example.com"},
+        "date": "today",
+        "body_text": "Here they are",
+        "attachments": [
+            {
+                "id": "a1",
+                "filename": "walk.png",
+                "mime_type": "image/png",
+                "size": 3,
+            }
+        ],
+    }
+    with (
+        patch(
+            "mirage.core.gmail.send.get_message_processed",
+            new_callable=AsyncMock,
+            return_value=processed,
+        ),
+        patch(
+            "mirage.core.gmail.send.get_attachment",
+            new_callable=AsyncMock,
+            return_value=b"png",
+        ),
+        patch(
+            "mirage.core.gmail.send.google_post", new_callable=AsyncMock
+        ) as post,
+    ):
+        await forward_message(token_manager, "m1", "bob@example.com", "FYI")
+    message = sent_message(post)
+    assert message["Subject"] == "Fwd: Photos"
+    lines = message.get_body().get_content().splitlines()
+    assert lines[:3] == ["FYI", "", "---------- Forwarded message ----------"]
+    assert [part.get_filename() for part in message.iter_attachments()] == [
+        "walk.png"
+    ]

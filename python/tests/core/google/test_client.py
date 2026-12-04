@@ -45,6 +45,7 @@ from mirage.core.google.client import (
     google_request,
     google_resumable,
     google_send_bytes,
+    people_base,
     refresh_access_token,
     sheets_base,
     slides_base,
@@ -60,6 +61,7 @@ from mirage.core.google.constants import (
     FORMS_API_BASE,
     GMAIL_API_BASE,
     MAX_RETRIES,
+    PEOPLE_API_BASE,
     SHEETS_API_BASE,
     SLIDES_API_BASE,
     TOKEN_BUFFER_SECONDS,
@@ -122,6 +124,7 @@ def test_bases_default_to_real_google_hosts():
     assert gmail_base(tm) == GMAIL_API_BASE
     assert calendar_base(tm) == CALENDAR_API_BASE
     assert forms_base(tm) == FORMS_API_BASE
+    assert people_base(tm) == PEOPLE_API_BASE
     assert token_url(tm.config) == TOKEN_URL
 
 
@@ -135,6 +138,7 @@ def test_api_base_override_rewrites_every_service():
     assert gmail_base(tm) == "http://127.0.0.1:19999/gmail/v1"
     assert calendar_base(tm) == "http://127.0.0.1:19999/calendar/v3"
     assert forms_base(tm) == "http://127.0.0.1:19999/v1"
+    assert people_base(tm) == "http://127.0.0.1:19999/v1"
     assert token_url(tm.config) == "http://127.0.0.1:19999/token"
 
 

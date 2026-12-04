@@ -31,11 +31,13 @@ export async function replyToThread(
   channelId: string,
   threadTs: string,
   text: string,
+  broadcast = false,
 ): Promise<SlackResponse> {
   return accessor.transport.call('chat.postMessage', undefined, {
     channel: channelId,
     thread_ts: threadTs,
     text,
+    ...(broadcast ? { reply_broadcast: true } : {}),
   })
 }
 

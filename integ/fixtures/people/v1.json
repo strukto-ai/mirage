@@ -1,0 +1,84 @@
+[
+  {
+    "source": "PROFILE",
+    "resourceName": "people/100",
+    "names": [
+      {
+        "givenName": "Integ",
+        "familyName": "User"
+      }
+    ],
+    "emailAddresses": [
+      {
+        "value": "integ@example.com"
+      }
+    ]
+  },
+  {
+    "names": [
+      {
+        "givenName": "Dana",
+        "familyName": "Whitfield"
+      }
+    ],
+    "emailAddresses": [
+      {
+        "value": "dana@example.com",
+        "type": "work"
+      }
+    ],
+    "phoneNumbers": [
+      {
+        "value": "(210) 555-0113"
+      }
+    ],
+    "organizations": [
+      {
+        "name": "Kestrel Foods",
+        "title": "Recall Lead"
+      }
+    ]
+  },
+  {
+    "names": [
+      {
+        "givenName": "Marcus",
+        "familyName": "Delgado"
+      }
+    ],
+    "emailAddresses": [
+      {
+        "value": "marcus@example.org"
+      }
+    ]
+  },
+  {
+    "source": "OTHER_CONTACT",
+    "names": [
+      {
+        "givenName": "Priya",
+        "familyName": "Nambiar"
+      }
+    ],
+    "emailAddresses": [
+      {
+        "value": "priya@example.net"
+      }
+    ]
+  },
+  {
+    "source": "DOMAIN_PROFILE",
+    "resourceName": "people/200",
+    "names": [
+      {
+        "givenName": "Teresa",
+        "familyName": "Wood"
+      }
+    ],
+    "emailAddresses": [
+      {
+        "value": "teresa@example.com"
+      }
+    ]
+  }
+]

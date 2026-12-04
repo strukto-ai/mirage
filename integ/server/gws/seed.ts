@@ -21,6 +21,7 @@ import { isIanaZone } from './calendar/zone.ts'
 import type { GwsState } from './store/state.ts'
 import type { DocTab, FormDoc } from './store/types.ts'
 import { newFormItem } from './forms/form.ts'
+import { addPerson, hasSource, writable } from './people/person.ts'
 import { asBool, asObjArr, asStr, isObj } from './wire/json.ts'
 import type { JsonObj } from './wire/json.ts'
 import { DOC_MIME, FORM_MIME } from './wire/mime.ts'
@@ -33,7 +34,7 @@ import { isReply } from './wire/reply.ts'
 // `extras`, the same out-of-band channel the kit already offers a fake whose
 // seed needs something a fixture row cannot say.
 //
-// The BASE world -- the four system labels and the primary calendar -- is not
+// The BASE world -- the system labels and the primary calendar -- is not
 // here any more: it is ordinary fixture rows, at integ/fixtures/gws/v1.json,
 // which is what a kit fake states declaratively. Only the two states the API
 // cannot produce are left.
@@ -180,7 +181,20 @@ function listField(name: string, value: JsonValue | undefined): JsonObj[] {
   return value.filter(isObj)
 }
 
-const KNOWN = new Set(['calendarTimeZone', 'calendars', 'docs', 'forms'])
+// A contact could be created through the API, but not the profile people/me
+// is, a directory profile or an Other contact, so people seed here together.
+export function seedPeople(st: GwsState, entries: JsonObj[]): void {
+  for (const entry of entries) {
+    const source = entry.source ?? 'CONTACT'
+    if (!hasSource(source)) {
+      throw new ResetBodyError(`seed person source is not one the API has: ${String(source)}`)
+    }
+    const id = asStr(entry.resourceName)
+    addPerson(st, source, writable(entry), ...(id === undefined ? [] : [id]))
+  }
+}
+
+const KNOWN = new Set(['calendarTimeZone', 'calendars', 'docs', 'forms', 'people'])
 
 export function applyExtras(st: GwsState, extras: Record<string, JsonValue>): void {
   const unknown = Object.keys(extras).filter((k) => !KNOWN.has(k))
@@ -203,4 +217,5 @@ export function applyExtras(st: GwsState, extras: Record<string, JsonValue>): vo
   seedCalendars(st, listField('calendars', extras.calendars))
   seedDocs(st, listField('docs', extras.docs))
   seedForms(st, listField('forms', extras.forms))
+  seedPeople(st, listField('people', extras.people))
 }

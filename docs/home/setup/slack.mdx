@@ -38,7 +38,8 @@ Create a Slack app with a bot token. A user token is optional and only lets
        A channel it is not in answers `Permission denied`.
 
     The mount never posts. The [`slack`](/home/setup/cli/slack) CLI needs
-    `chat:write` for `send-message` and `files:write` for `upload-file`.
+    `chat:write` for `send-message` and `schedule-message`, `files:write` for
+    `upload-file`, and `im:write` and `mpim:write` for `open-conversation`.
   </Accordion>
   <Accordion title="Optional: user token for search">
     Slack's `search.messages` refuses bot tokens.

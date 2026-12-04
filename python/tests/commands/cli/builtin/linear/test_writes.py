@@ -229,3 +229,44 @@ async def test_ids_are_taken_as_typed(linear_account, accessor):
     )
     assert await linear_account.count("TeamLabels") == 0
     assert await linear_account.count("TeamProjects") == 0
+
+
+@pytest.mark.asyncio
+async def test_create_sets_the_fields_named(accessor):
+    flags = {
+        "team": "ENG",
+        "title": "Notice",
+        "assignee": "alice@example.com",
+        "priority": "2",
+        "state": "In Review",
+        "label": ["chore"],
+        "due_date": "2026-07-08",
+        "parent": "ENG-1",
+    }
+    issue = await _json(
+        (await create(accessor, [], [], Context(flags=flags)))[0]
+    )
+    assert (issue["assignee_email"], issue["priority"]) == (
+        "alice@example.com",
+        2,
+    )
+    assert (issue["state_id"], issue["label_names"]) == ("ST2", ["chore"])
+    assert (issue["due_date"], issue["parent_key"]) == ("2026-07-08", "ENG-1")
+
+
+@pytest.mark.asyncio
+async def test_update_sets_and_clears_a_due_date(accessor):
+    dated = Context(flags={"due_date": "2026-07-08", "parent": "ENG-2"})
+    issue = await _json((await update(accessor, [], ["ENG-1"], dated))[0])
+    assert (issue["due_date"], issue["parent_key"]) == ("2026-07-08", "ENG-2")
+    cleared = Context(flags={"clear_due_date": True, "clear_parent": True})
+    issue = await _json((await update(accessor, [], ["ENG-1"], cleared))[0])
+    assert (issue["due_date"], issue["parent_key"]) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_transition_looks_only_at_the_issues_team(accessor):
+    with pytest.raises(FileNotFoundError):
+        await transition(
+            accessor, [], ["FIN-9"], Context(flags={"state_name": "Todo"})
+        )

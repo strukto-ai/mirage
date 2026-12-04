@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.google_api import GoogleApiAccessor
+from mirage.commands.cli.builtin.gws.gmail.util import extras_of
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gmail.send import send_message
@@ -33,5 +34,6 @@ async def send(
         fl.as_str("to", ""),
         fl.as_str("subject", ""),
         fl.as_str("body", ""),
+        await extras_of(fl, ctx),
     )
     return compact_json_bytes(result), IOResult()

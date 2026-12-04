@@ -138,6 +138,16 @@ describe('airtable client writes and comments', () => {
     expect((await account.recordQueries())[0]?.filterByFormula).toBe(DONE_FORMULA)
   })
 
+  it('sends fields and sort on the wire', async () => {
+    const found = await listRecords(account.accessor(), ROADMAP, FEATURES, {
+      fields: ['Priority'],
+      sort: ['Priority:desc', 'Name'],
+    })
+    expect(found.map((r) => r.fields)).toEqual(
+      [7, 6, 5, 4, 3, 2, 1].map((Priority) => ({ Priority })),
+    )
+  })
+
   it('takes a table name as well as its id', async () => {
     expect(await listRecords(account.accessor(), ROADMAP, 'Features')).toHaveLength(7)
   })

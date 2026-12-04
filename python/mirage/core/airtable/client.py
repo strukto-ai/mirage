@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
 from dataclasses import replace
 from functools import partial
@@ -37,6 +37,7 @@ from mirage.core.api.paginate import (
     cursor_pages,
     offset_cursor,
 )
+from mirage.types import JsonValue
 from mirage.vfs.secrets import reveal_secret
 
 BASES = PageShape(items_key="bases", next_cursor=offset_cursor)
@@ -44,6 +45,8 @@ RECORDS = PageShape(items_key="records", next_cursor=offset_cursor)
 COMMENTS = PageShape(items_key="comments", next_cursor=offset_cursor)
 
 T = TypeVar("T")
+
+Params = dict[str, str | int | list[str]]
 
 
 def _error_of(
@@ -89,7 +92,7 @@ async def _request(
     path: str,
     *,
     pace_key: str,
-    params: Mapping[str, str | int] | None = None,
+    params: Params | None = None,
     query: str = "",
     json_body: dict[str, Any] | None = None,
     retry: RetryPolicy = RETRY,
@@ -114,7 +117,7 @@ async def _get(
     accessor: AirtableAccessor,
     path: str,
     *,
-    params: Mapping[str, str | int] | None,
+    params: Params | None,
     pace_key: str,
 ) -> Any:
     return await _request(
@@ -145,7 +148,7 @@ async def _page(
     accessor: AirtableAccessor,
     pace_key: str,
     path: str,
-    params: dict[str, str | int],
+    params: Params,
     cursor: str | None,
 ) -> dict[str, Any]:
     query = {**params, "offset": cursor} if cursor else params
@@ -221,7 +224,7 @@ async def webhook_payloads(
         cursor (int | None): the first payload's number, None for the
             oldest Airtable still keeps.
     """
-    params: dict[str, str | int] = {"limit": WEBHOOK_PAGE_SIZE}
+    params: Params = {"limit": WEBHOOK_PAGE_SIZE}
     if cursor is not None:
         params["cursor"] = cursor
     path = f"/bases/{_segment(base_id)}/webhooks/{_segment(webhook_id)}"
@@ -240,6 +243,8 @@ async def list_records(
     view: str | None = None,
     formula: str | None = None,
     max_records: int | None = None,
+    fields: Sequence[str] = (),
+    sort: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """A table's records in the API's order, or a view's.
 
@@ -257,14 +262,26 @@ async def list_records(
             only the records it is true for are listed.
         max_records (int | None): stop after this many records, both on
             the wire (``maxRecords``) and in the collector.
+        fields (Sequence[str]): only these fields, by id or by name.
+        sort (Sequence[str]): fields to sort by, the first foremost, each
+            ascending unless it ends in ``:desc``.
     """
+    params = _record_params(view, formula, max_records)
+    if fields:
+        params["fields[]"] = list(fields)
+    for index, key in enumerate(sort):
+        descending = key.endswith(":desc")
+        params[f"sort[{index}][field]"] = key.removesuffix(
+            ":desc"
+        ).removesuffix(":asc")
+        params[f"sort[{index}][direction]"] = "desc" if descending else "asc"
     records = await cursor_items(
         partial(
             _page,
             accessor,
             base_id,
             _table_path(base_id, table_id),
-            _record_params(view, formula, max_records),
+            params,
         ),
         max_results=max_records,
         shape=RECORDS,
@@ -309,8 +326,8 @@ async def record_pages(
 
 def _record_params(
     view: str | None, formula: str | None, max_records: int | None
-) -> dict[str, str | int]:
-    params: dict[str, str | int] = {"pageSize": PAGE_SIZE}
+) -> Params:
+    params: Params = {"pageSize": PAGE_SIZE}
     if view is not None:
         params["view"] = view
     if formula is not None:
@@ -482,6 +499,7 @@ async def create_comment(
     table_id: str,
     record_id: str,
     text: str,
+    parent: str | None = None,
 ) -> dict[str, Any]:
     """Comment on a record as the token's user.
 
@@ -491,13 +509,17 @@ async def create_comment(
         table_id (str): the table, by id or by name.
         record_id (str): the record.
         text (str): the comment text.
+        parent (str | None): the comment this one replies to.
     """
+    body: dict[str, JsonValue] = {"text": text}
+    if parent:
+        body["parentCommentId"] = parent
     data = await _request(
         accessor,
         "POST",
         f"{_record_path(base_id, table_id, record_id)}/comments",
         pace_key=base_id,
-        json_body={"text": text},
+        json_body=body,
         retry=WRITE_RETRY,
     )
     return as_row(data)

@@ -12,61 +12,129 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { holdsWords } from '../../kit/typescript/index.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailMessage } from '../store/types.ts'
+import { OWNER } from '../wire/mime.ts'
 import { gmailHeader, labelByName } from './message.ts'
 
-// A written date is midnight UTC here, where Gmail reads it as midnight PST;
-// the epoch-second form the API documents for naming an instant is exact, and
-// is the form mirage emits, so both are accepted.
-export function gmailDateMs(token: string): number {
-  const m = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(token)
-  if (m !== null) {
-    return Date.UTC(
-      parseInt(m[1] as string, 10),
-      parseInt(m[2] as string, 10) - 1,
-      parseInt(m[3] as string, 10),
-    )
-  }
-  if (/^\d+$/.test(token)) return parseInt(token, 10) * 1000
-  return NaN
+type Test = (msg: GmailMessage) => boolean
+
+const DAY_MS = 86_400_000
+// "All dates used in the search query are interpreted as midnight on that date
+// in the PST timezone."
+const PST_MS = 8 * 3_600_000
+const SPAN_DAYS: Record<string, number> = { d: 1, m: 30, y: 365 }
+const HEADERS: Record<string, string> = {
+  from: 'From',
+  to: 'To',
+  cc: 'Cc',
+  bcc: 'Bcc',
+  subject: 'Subject',
+}
+const PLACES: Record<string, string> = { drafts: 'DRAFT', draft: 'DRAFT' }
+const ELSEWHERE = ['INBOX', 'SENT', 'DRAFT', 'TRASH', 'SPAM']
+const TOKEN_RE = /\s*(-?)(?:([a-z_\d]+):)?(?:([({])|"([^"]*)"?|([^\s(){}"]+)|([)}]))/iuy
+
+export function gmailDateMs(text: string): number {
+  if (/^\d+$/.test(text)) return parseInt(text, 10) * 1000
+  const year = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(text)
+  if (year !== null) return Date.UTC(+year[1]!, +year[2]! - 1, +year[3]!) + PST_MS
+  const month = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text)
+  return month === null ? NaN : Date.UTC(+month[3]!, +month[1]! - 1, +month[2]!) + PST_MS
 }
 
-// AND-only Gmail query subset: label:, from:, to:, subject:, filename:,
-// is:unread, is:read, after:<date|epoch>, before:<date|epoch>, and bare terms
-// matching the From, To, Cc and Subject headers or the body as
-// case-insensitive substrings, as Gmail searches every one of them.
-export function matchGmailQuery(st: GwsState, msg: GmailMessage, q: string): boolean {
-  for (const token of q.split(/\s+/)) {
-    if (token === '') continue
-    const lower = token.toLowerCase()
-    if (lower.startsWith('label:')) {
-      const label = labelByName(st, token.slice(6))
-      if (label === undefined || !msg.labelIds.includes(label.id)) return false
-    } else if (lower.startsWith('from:')) {
-      if (!gmailHeader(msg, 'From').toLowerCase().includes(lower.slice(5))) return false
-    } else if (lower.startsWith('to:')) {
-      if (!gmailHeader(msg, 'To').toLowerCase().includes(lower.slice(3))) return false
-    } else if (lower.startsWith('subject:')) {
-      if (!gmailHeader(msg, 'Subject').toLowerCase().includes(lower.slice(8))) return false
-    } else if (lower.startsWith('filename:')) {
-      const name = lower.slice(9)
-      if (!msg.attachments.some((a) => a.filename.toLowerCase().includes(name))) return false
-    } else if (lower === 'is:unread') {
-      if (!msg.labelIds.includes('UNREAD')) return false
-    } else if (lower === 'is:read') {
-      if (msg.labelIds.includes('UNREAD')) return false
-    } else if (lower.startsWith('after:')) {
-      const ms = gmailDateMs(token.slice(6))
-      if (Number.isNaN(ms) || msg.internalDate < ms) return false
-    } else if (lower.startsWith('before:')) {
-      const ms = gmailDateMs(token.slice(7))
-      if (Number.isNaN(ms) || msg.internalDate >= ms) return false
-    } else {
-      const headers = ['From', 'To', 'Cc', 'Subject'].map((name) => gmailHeader(msg, name))
-      const haystack = [...headers, msg.bodyText].join('\n').toLowerCase()
-      if (!haystack.includes(lower)) return false
-    }
+function labelled(st: GwsState, name: string): Test {
+  const id = PLACES[name] ?? labelByName(st, name)?.id
+  return (msg) => id !== undefined && msg.labelIds.includes(id)
+}
+
+function anyText(value: string): Test {
+  return (msg) =>
+    [...['From', 'To', 'Cc', 'Subject'].map((name) => gmailHeader(msg, name)), msg.bodyText].some(
+      (text) => holdsWords(text, value),
+    )
+}
+
+function operator(st: GwsState, name: string, value: string): Test {
+  const header = HEADERS[name]
+  if (header !== undefined) {
+    const wanted =
+      value.toLowerCase() === 'me' && name !== 'subject' ? String(OWNER.emailAddress) : value
+    return (msg) => holdsWords(gmailHeader(msg, header), wanted)
   }
-  return true
+  const lower = value.toLowerCase()
+  const at = gmailDateMs(value)
+  const span = /^(\d+)([dmy])$/.exec(lower)
+  const since =
+    span === null ? NaN : Date.parse(st.current()) - +span[1]! * SPAN_DAYS[span[2]!]! * DAY_MS
+  switch (name) {
+    case 'after':
+    case 'newer':
+      return (msg) => msg.internalDate >= at
+    case 'before':
+    case 'older':
+      return (msg) => msg.internalDate < at
+    case 'newer_than':
+      return (msg) => msg.internalDate >= since
+    case 'older_than':
+      return (msg) => msg.internalDate < since
+    case 'in':
+      if (lower === 'anywhere') return () => true
+      if (lower === 'archive') return (msg) => !ELSEWHERE.some((id) => msg.labelIds.includes(id))
+      return labelled(st, lower)
+    case 'is':
+      if (lower === 'read') return (msg) => !msg.labelIds.includes('UNREAD')
+      return labelled(st, lower)
+    case 'label':
+      return labelled(st, lower)
+    case 'category':
+      return labelled(st, `category_${lower === 'primary' ? 'personal' : lower}`)
+    case 'has':
+      return (msg) => lower === 'attachment' && msg.attachments.length > 0
+    case 'filename':
+      return (msg) => msg.attachments.some((a) => holdsWords(a.filename, value))
+    default:
+      return anyText(`${name} ${value}`)
+  }
+}
+
+// One group of a query up to its closing bracket: terms side by side must all
+// match, `OR` joins the two beside it, and every term in braces is an
+// alternative. A group an operator opens, `subject:(a b)`, reads its words
+// with that operator.
+function group(st: GwsState, q: string, re: RegExp, close: string, scope?: string): Test {
+  const all: Test[][] = []
+  let joined = false
+  for (let m = re.exec(q); m !== null; m = re.exec(q)) {
+    const [, minus, named, open, phrase, word, end] = m
+    if (end !== undefined) {
+      if (end === close) break
+      continue
+    }
+    if (named === undefined && minus === '' && (word === 'OR' || word === 'AND')) {
+      joined = word === 'OR' && all.length > 0
+      continue
+    }
+    const name = named?.toLowerCase() ?? scope
+    const value = phrase ?? word ?? ''
+    let test: Test
+    if (open !== undefined) test = group(st, q, re, open === '(' ? ')' : '}', name)
+    else if (name !== undefined) test = operator(st, name, value)
+    else test = anyText(value)
+    const held: Test = minus === '-' ? (msg) => !test(msg) : test
+    if (joined || (close === '}' && all.length > 0)) all.at(-1)!.push(held)
+    else all.push([held])
+    joined = false
+  }
+  return (msg) => all.every((any) => any.some((test) => test(msg)))
+}
+
+export function gmailQuery(st: GwsState, q: string): Test {
+  return group(st, q, new RegExp(TOKEN_RE), '')
+}
+
+// Whether a query asks for trash and spam, which a search leaves out.
+export function asksForTrash(q: string): boolean {
+  return /(?<!-)\b(?:in|label):"?(?:anywhere|trash|spam)\b/iu.test(q)
 }

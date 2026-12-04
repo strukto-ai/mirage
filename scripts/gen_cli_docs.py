@@ -286,7 +286,7 @@ SUMMARIES = {
         "Inspect history, stage and commit files, manage branches and "
         "tags, clone and fetch"
     ),
-    "gws": "Call Drive, Sheets, Docs, Slides, Calendar, Forms and Gmail APIs",
+    "gws": "Call Drive, Sheets, Docs, Slides, Calendar, Forms, People and Gmail APIs",
     "hf": (
         "Download and upload Hub files; create repositories; manage tags "
         "and delete files"

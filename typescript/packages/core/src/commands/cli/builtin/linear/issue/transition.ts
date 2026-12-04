@@ -20,7 +20,7 @@ import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { resolveIssue, resolveStateId } from '../util.ts'
+import { resolveIssue, resolveStateId, teamIdOf } from '../util.ts'
 import { firstText } from '../../../operand.ts'
 
 export async function transition(
@@ -31,7 +31,12 @@ export async function transition(
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const issueId = await resolveIssue(accessor, firstText(texts, 'issue key'))
-  const stateId = await resolveStateId(accessor, fl.asStr('state_id'), fl.asStr('state_name'))
+  let stateId = fl.asStr('state_id')
+  const stateName = fl.asStr('state_name')
+  if (!stateId) {
+    if (!stateName) throw new Error('--state-id or --state-name is required')
+    stateId = await resolveStateId(accessor, await teamIdOf(accessor, issueId), stateName)
+  }
   const issue = await issueUpdate(accessor.transport, { issueId, stateId })
   return [jsonBytes(normalizeIssue(issue)), new IOResult()]
 }

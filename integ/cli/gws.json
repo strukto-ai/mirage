@@ -9,7 +9,7 @@
       "command": "gws --help | grep -c 'API commands'",
       "expect": {
         "exit": 0,
-        "stdout": "8\n",
+        "stdout": "9\n",
         "stderr": ""
       }
     },
@@ -1617,12 +1617,303 @@
     {
       "id": "gw_helpers_answer_to_upstream_plus_spellings",
       "seq": 9940012,
-      "targets": ["cli-gws"],
+      "targets": [
+        "cli-gws"
+      ],
       "command": "gws gmail +send --to lila@example.com --subject Plus --body 'plus send' | jq -r '.labelIds[0]'; gws gmail +read --id msg0005 | jq -r .snippet; gws gmail +reply --message-id msg0001 --body 'plus reply' | jq -r .threadId; gws gmail +reply-all --message-id msg0003 --body 'plus all' | jq -r .threadId; gws gmail forward --message-id msg0005 --to marcus@example.com | jq -r '.labelIds[0]'; gws gmail +forward --message-id msg0005 --to marcus@example.com | jq -r '.labelIds[0]'; gws sheets +read --spreadsheet sheet0001 --range Sheet1 | jq -r .range; gws sheets +append --spreadsheet sheet0001 --range Sheet1 --json-values '[[\"emea\",\"70\"]]' | jq -r .updates.updatedRange; gws docs +write --document doc0001 --text 'plus line' | jq -r .documentId",
       "expect": {
         "exit": 0,
         "stdout": "SENT\ninvoice 4471 attached, total 240 usd\nmsg0001\nmsg0003\nSENT\nSENT\nSheet1!A1:Z1000\nSheet1!A4:B4\ndoc0001\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "gw_people_connections_list",
+      "seq": 9940013,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws people people connections list --params '{\"resourceName\": \"people/me\", \"personFields\": \"names\"}' | jq -r '.connections[].names[0].displayName'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Dana Whitfield\nMarcus Delgado\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_people_search_matches_whole_words_and_a_last_start",
+      "seq": 9940014,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "for w in 'dana whit' 'whitfield da' kestrel 0113 example.com 'da whitfield' recall hitfield; do gws people people searchContacts --params \"{\\\"query\\\":\\\"$w\\\",\\\"readMask\\\":\\\"names\\\"}\" | jq -r --arg w \"$w\" '\"\\($w) \\([.results[]?.person.names[0].displayName])\"' -c; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "dana whit [\"Dana Whitfield\"]\nwhitfield da [\"Dana Whitfield\"]\nkestrel [\"Dana Whitfield\"]\n0113 [\"Dana Whitfield\"]\nexample.com [\"Dana Whitfield\"]\nda whitfield []\nrecall []\nhitfield []\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_people_me_is_the_profile",
+      "seq": 9940015,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws people people get --params '{\"resourceName\": \"people/me\", \"personFields\": \"emailAddresses\"}' | jq -r '.emailAddresses[0].value'",
+      "expect": {
+        "exit": 0,
+        "stdout": "integ@example.com\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_people_batch_get_repeats_a_parameter",
+      "seq": 9940016,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws people people getBatchGet --params '{\"resourceNames\": [\"people/100\", \"people/200\", \"people/none\"], \"personFields\": \"names\"}' | jq -c '[.responses[].httpStatusCode]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[200,200,404]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_people_other_and_directory_are_apart",
+      "seq": 9940017,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws people otherContacts list --params '{\"readMask\": \"names\"}' | jq -r '.otherContacts[].names[0].displayName'; gws people people listDirectoryPeople --params '{\"readMask\": \"names\", \"sources\": [\"DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE\"]}' | jq -r '.people[].names[0].displayName'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Priya Nambiar\nTeresa Wood\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_people_update_needs_the_current_etag",
+      "seq": 9940018,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "P=$(gws people people createContact --json '{\"names\": [{\"givenName\": \"Amado\"}]}'); N=$(echo \"$P\" | jq -r .resourceName); E=$(echo \"$P\" | jq -r .etag); gws people people updateContact --params \"{\\\"resourceName\\\":\\\"$N\\\",\\\"updatePersonFields\\\":\\\"nicknames\\\"}\" --json '{\"nicknames\":[{\"value\":\"Mado\"}]}'; gws people people updateContact --params \"{\\\"resourceName\\\":\\\"$N\\\",\\\"updatePersonFields\\\":\\\"nicknames\\\"}\" --json \"{\\\"etag\\\":\\\"$E\\\",\\\"nicknames\\\":[{\\\"value\\\":\\\"Mado\\\"}]}\" | jq -r '.nicknames[0].value'; gws people people deleteContact --params \"{\\\"resourceName\\\":\\\"$N\\\"}\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "Mado\n",
+        "stderr": "gws people people updateContact: Request must set person.etag or person.metadata.sources.etag for the source that is being updated.\n"
+      }
+    },
+    {
+      "id": "gw_people_resource_name_stays_in_the_api",
+      "seq": 9940019,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws people people get --params '{\"resourceName\": \"people/../forms\", \"personFields\": \"names\"}'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "Resource name must not contain path traversal ('..') segments: people/../forms\n"
+      }
+    },
+    {
+      "id": "gw_gmail_send_with_files_and_copies",
+      "seq": 110000270,
+      "targets": ["cli-gws"],
+      "command": "printf 'report body' > /scratch/report.txt; id=$(gws gmail send --to bob@example.com --subject 'Files' --body 'See attached' --cc ann@example.com -a /scratch/report.txt | jq -r .id); gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -c '[(.payload.headers[]|select(.name==\"Cc\")|.value), (.payload.parts[]|select(.filename!=\"\")|[.filename,.mimeType,.body.size])]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"ann@example.com\",[\"report.txt\",\"text/plain\",11]]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_forward_keeps_files_under_a_note",
+      "seq": 110000271,
+      "targets": ["cli-gws"],
+      "command": "id=$(gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"subject:Files\"}' | jq -r '.messages[0].id'); f=$(gws gmail forward --message-id \"$id\" --to eve@example.com --body 'FYI' | jq -r .id); gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$f\\\"}\" | jq -r '.snippet[0:20], (.payload.parts[]|select(.filename!=\"\")|.filename)'",
+      "expect": {
+        "exit": 0,
+        "stdout": "FYI ---------- Forwa\nreport.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_threads",
+      "seq": 110000272,
+      "targets": ["cli-gws"],
+      "command": "t=$(gws gmail users messages list --page-limit 1 --params '{\"userId\":\"me\",\"maxResults\":1,\"q\":\"subject:Files\"}' | jq -r '.messages[0].threadId'); gws gmail users threads get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$t\\\"}\" | jq '.messages | length'; l=$(gws gmail users labels create --params '{\"userId\":\"me\"}' --json '{\"name\":\"Follow up\"}' | jq -r .id); gws gmail users threads modify --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$t\\\"}\" --json \"{\\\"addLabelIds\\\":[\\\"$l\\\"]}\" >/dev/null; gws gmail users threads list --params \"{\\\"userId\\\":\\\"me\\\",\\\"labelIds\\\":[\\\"$l\\\"]}\" | jq '.threads | length'; gws gmail users labels delete --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$l\\\"}\"; gws gmail users threads get --params '{\"userId\":\"me\",\"id\":\"nope\"}'; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n1\nrc=1\n",
+        "stderr": "gws gmail users threads get: Requested entity was not found.\n"
+      }
+    },
+    {
+      "id": "gw_gmail_mark_read_in_bulk",
+      "seq": 110000273,
+      "targets": ["cli-gws"],
+      "command": "ids=$(gws gmail users messages list --params '{\"userId\":\"me\",\"labelIds\":[\"UNREAD\"]}' | jq -c '[.messages[].id]'); gws gmail users messages batchModify --params '{\"userId\":\"me\"}' --json \"{\\\"ids\\\":$ids,\\\"removeLabelIds\\\":[\\\"UNREAD\\\"]}\"; gws gmail users messages list --params '{\"userId\":\"me\",\"labelIds\":[\"UNREAD\"]}' | jq -c .; gws gmail users messages batchModify --params '{\"userId\":\"me\"}' --json \"{\\\"ids\\\":$ids,\\\"addLabelIds\\\":[\\\"UNREAD\\\"]}\"; gws gmail users messages list --params '{\"userId\":\"me\",\"labelIds\":[\"UNREAD\"]}' | jq '.messages | length'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"resultSizeEstimate\":0}\n2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_trash_and_untrash",
+      "seq": 110000274,
+      "targets": ["cli-gws"],
+      "command": "id=$(gws gmail users messages list --page-limit 1 --params '{\"userId\":\"me\",\"q\":\"subject:Files\",\"maxResults\":1}' | jq -r '.messages[0].id'); p=\"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\"; gws gmail users messages trash --params \"$p\" | jq -c .labelIds; gws gmail users messages untrash --params \"$p\" | jq -c .labelIds; gws gmail users getProfile --params '{\"userId\":\"me\"}' | jq -r .emailAddress",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"SENT\",\"TRASH\"]\n[\"SENT\"]\ninteg@example.com\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_search_places",
+      "seq": 110000282,
+      "targets": ["cli-gws"],
+      "command": "for q in 'in:inbox before:2026/01/10' 'in:sent before:2026/01/10' 'is:unread in:inbox -from:ops before:2026/01/10' 'standup before:2026/01/10' 'in:anywhere standup before:2026/01/10'; do gws gmail users messages list --params \"$(jq -nc --arg q \"$q\" '{userId:\"me\",q:$q}')\" | jq -r '[.messages[]?.id] | join(\" \")'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "msg0005 msg0003 msg0001\nmsg0004\nmsg0001\n\nmsg0002\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_search_words",
+      "seq": 110000283,
+      "targets": ["cli-gws"],
+      "command": "for q in 'invoice OR alert before:2026/01/10' '{from:billing from:lila} before:2026/01/10' '\"budget attached\" before:2026/01/10' '\"attached budget\" before:2026/01/10' 'subject:(review budget) before:2026/01/10' 'budg before:2026/01/10' 'has:attachment filename:csv before:2026/01/10'; do gws gmail users messages list --params \"$(jq -nc --arg q \"$q\" '{userId:\"me\",q:$q}')\" | jq -r '[.messages[]?.id] | join(\" \")'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "msg0005 msg0003\nmsg0005 msg0001\nmsg0001\n\nmsg0001\n\nmsg0001\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_search_dates",
+      "seq": 110000284,
+      "targets": ["cli-gws"],
+      "command": "for q in 'in:inbox after:2026/01/07 before:2026/01/10' 'in:inbox after:1767744000 before:2026/01/10' 'in:inbox older_than:20d' 'in:inbox newer_than:26d before:2026/01/10'; do gws gmail users messages list --params \"$(jq -nc --arg q \"$q\" '{userId:\"me\",q:$q}')\" | jq -r '[.messages[]?.id] | join(\" \")'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "msg0005\nmsg0005 msg0003\nmsg0005 msg0003 msg0001\nmsg0005 msg0003\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_star_a_message",
+      "seq": 110000285,
+      "targets": ["cli-gws"],
+      "command": "p='{\"userId\":\"me\",\"id\":\"msg0001\"}'; gws gmail users messages modify --params \"$p\" --json '{\"addLabelIds\":[\"STARRED\"]}' >/dev/null; gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"is:starred\"}' | jq -r '.messages[].id'; gws gmail users messages modify --params \"$p\" --json '{\"removeLabelIds\":[\"STARRED\"]}' | jq -c .labelIds; gws gmail users messages modify --params \"$p\" --json '{\"addLabelIds\":[\"Nope\"]}'",
+      "expect": {
+        "exit": 1,
+        "stdout": "msg0001\n[\"INBOX\",\"UNREAD\"]\n",
+        "stderr": "gws gmail users messages modify: Invalid label: Nope\n"
+      }
+    },
+    {
+      "id": "gw_gmail_rename_a_label",
+      "seq": 110000286,
+      "targets": ["cli-gws"],
+      "command": "l=$(gws gmail users labels create --params '{\"userId\":\"me\"}' --json '{\"name\":\"Leases\"}' | jq -r .id); p=\"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$l\\\"}\"; gws gmail users labels patch --params \"$p\" --json '{\"name\":\"Renewals\"}' >/dev/null; gws gmail users labels get --params \"$p\" | jq -r .name; gws gmail users labels delete --params \"$p\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "Renewals\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_trash_a_thread",
+      "seq": 110000287,
+      "targets": ["cli-gws"],
+      "command": "t=$(gws gmail users messages get --params '{\"userId\":\"me\",\"id\":\"msg0003\"}' | jq -r .threadId); p=\"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$t\\\"}\"; n() { gws gmail users threads list --params '{\"userId\":\"me\",\"q\":\"subject:alert\"}' | jq '.threads // [] | length'; }; gws gmail users threads trash --params \"$p\" >/dev/null; n; gws gmail users threads untrash --params \"$p\" >/dev/null; n",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\n1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_send_bcc_and_two_files",
+      "seq": 110000288,
+      "targets": ["cli-gws"],
+      "command": "printf one > /scratch/a.txt; printf two > /scratch/b.txt; id=$(gws gmail send --to bob@example.com --subject Two --body hi --bcc cleo@example.com --attach /scratch/a.txt --attach /scratch/b.txt | jq -r .id); gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -r '(.payload.headers[]|select(.name==\"Bcc\")|.value), (.payload.parts[]|select(.filename!=\"\")|.filename)'",
+      "expect": {
+        "exit": 0,
+        "stdout": "cleo@example.com\na.txt\nb.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_people_contact_groups",
+      "seq": 110000292,
+      "targets": ["cli-gws"],
+      "command": "p() { printf '{\"resourceName\":\"%s\"}' \"$1\"; }; g=$(gws people contactGroups create --json '{\"contactGroup\":{\"name\":\"Vendors\"}}' | jq -r .resourceName); c=$(gws people people searchContacts --params '{\"query\":\"dana whitfield\",\"readMask\":\"names\"}' | jq -r '.results[0].person.resourceName'); gws people contactGroups members modify --params \"$(p $g)\" --json \"{\\\"resourceNamesToAdd\\\":[\\\"$c\\\",\\\"people/c1\\\"]}\" | jq -c .; gws people contactGroups get --params \"{\\\"resourceName\\\":\\\"$g\\\",\\\"maxMembers\\\":10}\" | jq -c '[.name,.memberCount,(.memberResourceNames|length)]'; gws people contactGroups update --params \"$(p $g)\" --json '{\"contactGroup\":{\"name\":\"Suppliers\"}}' | jq -r .name; gws people contactGroups list | jq -c '[.contactGroups[]|select(.groupType==\"USER_CONTACT_GROUP\").name]'; gws people contactGroups create --json '{\"contactGroup\":{\"name\":\"Suppliers\"}}'; gws people contactGroups delete --params \"$(p contactGroups/starred)\"; gws people contactGroups delete --params \"$(p $g)\" && gws people contactGroups list | jq -c '[.contactGroups[]|select(.groupType==\"USER_CONTACT_GROUP\").name]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"notFoundResourceNames\":[\"people/c1\"]}\n[\"Vendors\",1,1]\nSuppliers\n[\"Suppliers\"]\n[]\n",
+        "stderr": "gws people contactGroups create: Contact group name already exists.\ngws people contactGroups delete: Cannot modify a system group.\n"
+      }
+    },
+    {
+      "id": "gw_people_other_contacts_and_directory",
+      "seq": 110000293,
+      "targets": ["cli-gws"],
+      "command": "p() { printf '{\"resourceName\":\"%s\"}' \"$1\"; }; gws people people searchDirectoryPeople --params '{\"query\":\"teresa\",\"readMask\":\"names\",\"sources\":[\"DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE\"]}' | jq -r '.people[].names[0].displayName'; o=$(gws people otherContacts search --params '{\"query\":\"priya\",\"readMask\":\"names\"}' | jq -r '.results[0].person.resourceName'); n=$(gws people otherContacts copyOtherContactToMyContactsGroup --params \"$(p $o)\" --json '{\"copyMask\":\"names,emailAddresses\"}' | jq -r .resourceName); gws people people searchContacts --params '{\"query\":\"priya\",\"readMask\":\"names,emailAddresses\"}' | jq -r '.results[].person | .names[0].displayName + \" \" + .emailAddresses[0].value'; gws people people deleteContact --params \"$(p $n)\"; gws people people searchContacts --params '{\"query\":\"priya\",\"readMask\":\"names\"}' | jq -c .",
+      "expect": {
+        "exit": 0,
+        "stdout": "Teresa Wood\nPriya Nambiar priya@example.net\n{}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_answer_with_copies_and_files",
+      "seq": 110000294,
+      "targets": ["cli-gws"],
+      "command": "printf note > /scratch/note.txt; s() { jq -r .id | while read id; do gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -c '[(.payload.headers[]|select(.name==\"To\" or .name==\"Cc\" or .name==\"Bcc\")|.value)] + [.payload.parts[]|select(.filename!=\"\").filename]'; done; }; gws gmail reply --message-id msg0001 --body ok --to eve@example.com --cc ann@example.com --bcc cleo@example.com --attach /scratch/note.txt | s; gws gmail reply-all --message-id msg0003 --body ok --cc ann@example.com --bcc cleo@example.com --attach /scratch/note.txt | s; gws gmail forward --message-id msg0005 --to eve@example.com --cc ann@example.com --bcc cleo@example.com --attach /scratch/note.txt | s",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"lila@example.com, eve@example.com\",\"ann@example.com\",\"cleo@example.com\",\"note.txt\"]\n[\"ops@example.com\",\"marcus@example.com, ann@example.com\",\"cleo@example.com\",\"note.txt\"]\n[\"eve@example.com\",\"ann@example.com\",\"cleo@example.com\",\"invoice-4471.txt\",\"note.txt\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_list_pages",
+      "seq": 110000295,
+      "targets": ["cli-gws"],
+      "command": "q='{\"userId\":\"me\",\"maxResults\":2,\"q\":\"before:2026/01/10 in:anywhere\"}'; gws gmail users messages list --params \"$q\" --page-limit 1 | jq '.messages | length'; gws gmail users messages list --params \"$q\" --page-all | jq -r '[.messages[].id] | join(\" \")'",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\nmsg0005 msg0003\nmsg0004 msg0002\nmsg0001\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_reply_all_to_your_own",
+      "seq": 110000300,
+      "targets": ["cli-gws"],
+      "command": "h() { jq -r .id | while read id; do gws gmail users messages get --params \"{\\\"userId\\\":\\\"me\\\",\\\"id\\\":\\\"$id\\\"}\" | jq -c '[.payload.headers[]|select(.name==\"From\" or .name==\"To\" or .name==\"Cc\")|.value]'; done; }; id=$(gws gmail send --to '\"Doe, Ann\" <ann@example.com>, bob@example.com' --cc cleo@example.com --subject zinnia --body hi | jq -r .id); gws gmail reply-all --message-id $id --body more --cc 'BOB@example.com, dan@example.com' | h; gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"from:me subject:zinnia\"}' | jq '.messages | length'; gws gmail users messages list --params '{\"userId\":\"me\",\"q\":\"-from:me subject:zinnia\"}' | jq '.messages // [] | length'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"integ@example.com\",\"\\\"Doe, Ann\\\" <ann@example.com>, bob@example.com\",\"cleo@example.com, dan@example.com\"]\n2\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_reply_all_to_no_one",
+      "seq": 110000301,
+      "targets": ["cli-gws"],
+      "command": "id=$(gws gmail send --to integ@example.com --subject memo --body hi | jq -r .id); gws gmail reply-all --message-id $id --body more",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "gws gmail reply-all: the reply has no one to go to\n"
       }
     }
   ]

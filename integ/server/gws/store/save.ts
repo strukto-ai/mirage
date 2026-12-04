@@ -146,6 +146,8 @@ export const TABLES: readonly (readonly [keyof Rows, string])[] = [
   ['forms', 'Form'],
   ['formItems', 'FormItem'],
   ['formResponses', 'FormResponse'],
+  ['people', 'Person'],
+  ['contactGroups', 'ContactGroup'],
 ]
 
 const SEQ = 'seq'
@@ -478,6 +480,15 @@ export interface Rows {
     body: string
     seq: number
   }[]
+  people: {
+    tenant: string
+    id: string
+    source: string
+    fields: string
+    updated: string
+    seq: number
+  }[]
+  contactGroups: { tenant: string; id: string; name: string; updated: string; seq: number }[]
 }
 
 // Prisma types a Bytes column as `Uint8Array<ArrayBuffer>` where Node's Buffer
@@ -540,6 +551,8 @@ export function buildRows(tenant: string, st: GwsState): Rows {
     forms: [],
     formItems: [],
     formResponses: [],
+    people: [],
+    contactGroups: [],
   }
   for (const [kind, n] of st.counters) rows.counters.push({ tenant, kind, n })
   for (const [seq, fileId, time] of st.changes) rows.changes.push({ tenant, seq, fileId, time })
@@ -813,6 +826,21 @@ export function buildRows(tenant: string, st: GwsState): Rows {
         seq: (responseSeq += 1),
       })
     }
+  }
+  let personSeq = 0
+  for (const person of st.people.values()) {
+    rows.people.push({
+      tenant,
+      id: person.id,
+      source: person.source,
+      fields: JSON.stringify(person.fields),
+      updated: person.updated,
+      seq: (personSeq += 1),
+    })
+  }
+  let groupSeq = 0
+  for (const [id, group] of st.contactGroups) {
+    rows.contactGroups.push({ tenant, id, ...group, seq: (groupSeq += 1) })
   }
   return rows
 }

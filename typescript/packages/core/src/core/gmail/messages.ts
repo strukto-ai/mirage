@@ -80,7 +80,7 @@ export async function listMessages(
   opts: ListMessagesOptions = {},
 ): Promise<GmailMessageStub[]> {
   const [stubs] = await listMessagePage(tokenManager, opts)
-  return stubs
+  return stubs.slice(0, opts.maxResults ?? 50)
 }
 
 export async function getMessageRaw(

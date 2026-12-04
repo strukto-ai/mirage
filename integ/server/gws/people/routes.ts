@@ -1,0 +1,395 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import type { Ctx, KitRoute, Reply } from '../../kit/typescript/index.ts'
+import type { C } from '../store/client.ts'
+import type { GwsState } from '../store/state.ts'
+import type { Person, PersonSource } from '../store/types.ts'
+import { asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
+import type { JsonObj } from '../wire/json.ts'
+import { googleError, ok, unknownRoute, verbOf } from '../wire/reply.ts'
+import { route } from '../wire/route.ts'
+import {
+  SINGLETONS,
+  addPerson,
+  etagOf,
+  fmtPerson,
+  groupsOf,
+  invalid,
+  isMask,
+  otherMask,
+  peopleOf,
+  personAt,
+  readMask,
+  searchPeople,
+  sentEtag,
+  setGroups,
+  writable,
+} from './person.ts'
+
+type GwsCtx = Ctx<GwsState>
+
+const NO_ENTITY = googleError(404, 'Requested entity was not found.', 'NOT_FOUND')
+const SYSTEM_GROUPS: readonly (readonly [string, string])[] = [
+  ['starred', 'Starred'],
+  ['friends', 'Friends'],
+  ['family', 'Family'],
+  ['coworkers', 'Coworkers'],
+  ['myContacts', 'My Contacts'],
+  ['chatBuddies', 'Chat contacts'],
+  ['all', 'All Contacts'],
+  ['blocked', 'Blocked'],
+]
+const SORTS: Record<string, (p: Person) => string> = {
+  LAST_MODIFIED_ASCENDING: (p) => p.updated,
+  LAST_MODIFIED_DESCENDING: (p) => p.updated,
+  FIRST_NAME_ASCENDING: (p) => asStr(asObjArr(p.fields.names)[0]?.givenName) ?? '',
+  LAST_NAME_ASCENDING: (p) => asStr(asObjArr(p.fields.names)[0]?.familyName) ?? '',
+}
+
+// One page of people, and the token the next page is asked with: the index it
+// starts at.
+function page(ctx: GwsCtx, people: Person[], size: number, most: number): [Person[], JsonObj] {
+  const asked = Number(ctx.query.get('pageSize') ?? 0)
+  const count = Math.min(asked > 0 ? asked : size, most)
+  const start = Number(ctx.query.get('pageToken') ?? 0)
+  const end = start + count
+  return [people.slice(start, end), end < people.length ? { nextPageToken: String(end) } : {}]
+}
+
+function connections(ctx: GwsCtx): Reply {
+  const mask = readMask(ctx.query, 'personFields')
+  if (!isMask(mask)) return mask
+  if (ctx.params.id !== 'me') return invalid('Only "people/me" resource is supported.')
+  const order = ctx.query.get('sortOrder') ?? 'LAST_MODIFIED_ASCENDING'
+  const key = SORTS[order]
+  if (key === undefined) {
+    return invalid(
+      `Invalid value at 'sort_order' (type.googleapis.com/google.people.v1.ListConnectionsRequest.SortOrder), "${order}"`,
+    )
+  }
+  const all = peopleOf(ctx.db, 'CONTACT').sort((a, b) =>
+    key(a) < key(b) ? -1 : Number(key(a) > key(b)),
+  )
+  if (order === 'LAST_MODIFIED_DESCENDING') all.reverse()
+  if (all.length === 0) return ok({})
+  const [some, next] = page(ctx, all, 100, 1000)
+  return ok({
+    connections: some.map((p) => fmtPerson(p, mask)),
+    ...next,
+    totalPeople: all.length,
+    totalItems: all.length,
+  })
+}
+
+function search(ctx: GwsCtx, source: PersonSource): Reply {
+  const mask = source === 'CONTACT' ? readMask(ctx.query, 'readMask') : otherMask(ctx.query)
+  if (!isMask(mask)) return mask
+  const found = searchPeople(peopleOf(ctx.db, source), ctx.query.get('query') ?? '')
+  const [some] = page(ctx, found, 10, 30)
+  return ok(some.length === 0 ? {} : { results: some.map((p) => ({ person: fmtPerson(p, mask) })) })
+}
+
+function directory(ctx: GwsCtx, searching: boolean): Reply {
+  const mask = readMask(ctx.query, 'readMask')
+  if (!isMask(mask)) return mask
+  if (!ctx.query.has('sources')) return invalid('Must request at least one source.')
+  const all = peopleOf(ctx.db, 'DOMAIN_PROFILE')
+  const people = searching ? searchPeople(all, ctx.query.get('query') ?? '') : all
+  if (people.length === 0) return ok({})
+  const [some, next] = page(ctx, people, 100, searching ? 500 : 1000)
+  return ok({
+    people: some.map((p) => fmtPerson(p, mask)),
+    ...next,
+    ...(searching ? { totalSize: people.length } : {}),
+  })
+}
+
+function otherContacts(ctx: GwsCtx): Reply {
+  const mask = otherMask(ctx.query)
+  if (!isMask(mask)) return mask
+  const all = peopleOf(ctx.db, 'OTHER_CONTACT')
+  if (all.length === 0) return ok({})
+  const [some, next] = page(ctx, all, 100, 1000)
+  return ok({
+    otherContacts: some.map((p) => fmtPerson(p, mask)),
+    ...next,
+    totalSize: all.length,
+  })
+}
+
+function batchGet(ctx: GwsCtx): Reply {
+  const mask = readMask(ctx.query, 'personFields')
+  if (!isMask(mask)) return mask
+  const names = ctx.query.getAll('resourceNames')
+  if (names.length === 0) return invalid('Request must contain at least one resource name.')
+  return ok({
+    responses: names.map((name): JsonObj => {
+      const person = personAt(ctx.db, name)
+      return person === undefined
+        ? {
+            httpStatusCode: 404,
+            requestedResourceName: name,
+            status: { code: 5, message: 'Requested entity was not found.' },
+          }
+        : {
+            httpStatusCode: 200,
+            person: fmtPerson(person, mask),
+            requestedResourceName: name,
+            status: {},
+          }
+    }),
+  })
+}
+
+// The fields a write answers with: those its mask names, or every one.
+function written(ctx: GwsCtx, person: Person): Reply {
+  const all = new Set([...Object.keys(person.fields), 'metadata'])
+  if (!ctx.query.has('personFields')) return ok(fmtPerson(person, all))
+  const mask = readMask(ctx.query, 'personFields')
+  return isMask(mask) ? ok(fmtPerson(person, mask)) : mask
+}
+
+function tooMany(fields: JsonObj): Reply | null {
+  const field = SINGLETONS.find((name) => asObjArr(fields[name]).length > 1)
+  return field === undefined
+    ? null
+    : invalid(`Cannot have more than one person.${field} per source.`)
+}
+
+function createContact(ctx: GwsCtx): Reply {
+  const fields = writable(asObj(ctx.json()))
+  return tooMany(fields) ?? written(ctx, addPerson(ctx.db, 'CONTACT', fields))
+}
+
+function updateContact(ctx: GwsCtx, person: Person): Reply {
+  const mask = readMask(ctx.query, 'updatePersonFields')
+  if (!isMask(mask)) return mask
+  const body = asObj(ctx.json())
+  const etag = sentEtag(body)
+  if (etag === undefined) {
+    return invalid(
+      'Request must set person.etag or person.metadata.sources.etag for the source that is being updated.',
+    )
+  }
+  if (etag !== etagOf(person.id, person.updated)) {
+    return googleError(
+      400,
+      'Request person.etag is different than the current person.etag. Clear local cache and get the latest person.',
+      'FAILED_PRECONDITION',
+    )
+  }
+  const fields = writable(body)
+  const refused = tooMany(fields)
+  if (refused !== null) return refused
+  for (const field of mask) {
+    if (fields[field] === undefined) Reflect.deleteProperty(person.fields, field)
+    else person.fields[field] = fields[field]
+  }
+  setGroups(person, groupsOf(person))
+  person.updated = ctx.db.now()
+  return written(ctx, person)
+}
+
+function groupRow(st: GwsState, id: string): JsonObj | null {
+  const system = SYSTEM_GROUPS.find(([name]) => name === id)
+  const group = st.contactGroups.get(id)
+  const name = system?.[0] ?? group?.name
+  if (name === undefined) return null
+  const resourceName = `contactGroups/${id}`
+  const members = peopleOf(st, 'CONTACT').filter(
+    (p) => id === 'all' || groupsOf(p).includes(resourceName),
+  )
+  return {
+    resourceName,
+    ...(group === undefined ? {} : { etag: etagOf(id, group.updated) }),
+    groupType: system === undefined ? 'USER_CONTACT_GROUP' : 'SYSTEM_CONTACT_GROUP',
+    name,
+    formattedName: system?.[1] ?? name,
+    ...(members.length > 0 ? { memberCount: members.length } : {}),
+  }
+}
+
+function listGroups(ctx: GwsCtx): Reply {
+  const ids = [...ctx.db.contactGroups.keys(), ...SYSTEM_GROUPS.map(([id]) => id)]
+  const rows = ids.flatMap((id) => groupRow(ctx.db, id) ?? [])
+  return ok({ contactGroups: rows, totalItems: rows.length })
+}
+
+function getGroup(ctx: GwsCtx): Reply {
+  const row = groupRow(ctx.db, ctx.params.id ?? '')
+  if (row === null) return NO_ENTITY
+  const most = Number(ctx.query.get('maxMembers') ?? 0)
+  const members = peopleOf(ctx.db, 'CONTACT')
+    .filter((p) => groupsOf(p).includes(asStr(row.resourceName) ?? ''))
+    .slice(0, most)
+    .map((p) => p.id)
+  return ok(members.length === 0 ? row : { ...row, memberResourceNames: members })
+}
+
+function nameTaken(st: GwsState, name: string, id?: string): boolean {
+  return [...st.contactGroups].some(([other, group]) => other !== id && group.name === name)
+}
+
+function writeGroup(ctx: GwsCtx, id: string): Reply {
+  const name = asStr(asObj(asObj(ctx.json()).contactGroup).name) ?? ''
+  if (name === '') return invalid('Contact group name is empty, expected to be non empty.')
+  if (nameTaken(ctx.db, name, id)) {
+    return googleError(409, 'Contact group name already exists.', 'ALREADY_EXISTS')
+  }
+  ctx.db.contactGroups.set(id, { name, updated: ctx.db.now() })
+  return ok(groupRow(ctx.db, id) ?? {})
+}
+
+// What refuses a change to a group the caller does not own.
+function ownGroup(ctx: GwsCtx): Reply | null {
+  const id = ctx.params.id ?? ''
+  if (SYSTEM_GROUPS.some(([name]) => name === id)) return invalid('Cannot modify a system group.')
+  return ctx.db.contactGroups.has(id) ? null : NO_ENTITY
+}
+
+function deleteGroup(ctx: GwsCtx, id: string): Reply {
+  const resourceName = `contactGroups/${id}`
+  const deleting = ctx.query.get('deleteContacts') === 'true'
+  for (const person of peopleOf(ctx.db, 'CONTACT')) {
+    if (!groupsOf(person).includes(resourceName)) continue
+    if (deleting) ctx.db.people.delete(person.id)
+    else
+      setGroups(
+        person,
+        groupsOf(person).filter((g) => g !== resourceName),
+      )
+  }
+  ctx.db.contactGroups.delete(id)
+  return ok({})
+}
+
+function modifyMembers(ctx: GwsCtx): Reply {
+  const resourceName = `contactGroups/${ctx.params.id ?? ''}`
+  if (groupRow(ctx.db, ctx.params.id ?? '') === null) return NO_ENTITY
+  const body = asObj(ctx.json())
+  const missing: string[] = []
+  const edit = (names: string[], change: (groups: string[]) => string[]): void => {
+    for (const name of names) {
+      const person = ctx.db.people.get(name)
+      if (person?.source !== 'CONTACT') missing.push(name)
+      else {
+        setGroups(person, change(groupsOf(person)))
+        person.updated = ctx.db.now()
+      }
+    }
+  }
+  edit(asStrArr(body.resourceNamesToAdd) ?? [], (groups) => [...groups, resourceName])
+  edit(asStrArr(body.resourceNamesToRemove) ?? [], (groups) =>
+    groups.filter((g) => g !== resourceName),
+  )
+  return ok(missing.length === 0 ? {} : { notFoundResourceNames: missing })
+}
+
+function copyOther(ctx: GwsCtx, person: Person): Reply {
+  const mask = asStr(asObj(ctx.json()).copyMask)
+  if (mask === undefined)
+    return invalid('copyMask is required. Please specify one or more valid paths.')
+  const kept = mask.split(',').map((field) => field.trim())
+  const fields = Object.fromEntries(
+    Object.entries(person.fields).filter(([field]) => kept.includes(field)),
+  )
+  return written(ctx, addPerson(ctx.db, 'CONTACT', fields))
+}
+
+// A verb ends the path's last segment (`people:searchContacts`), which the
+// route reads as a parameter and peels here.
+export function peopleRoutes(): KitRoute<C>[] {
+  const reads = (ctx: GwsCtx): Reply => {
+    const op = ctx.params.op ?? ''
+    if (op === ':searchContacts') return search(ctx, 'CONTACT')
+    if (op === ':batchGet') return batchGet(ctx)
+    if (op === ':listDirectoryPeople') return directory(ctx, false)
+    if (op === ':searchDirectoryPeople') return directory(ctx, true)
+    return unknownRoute('GET', ctx.url.pathname)
+  }
+  // Runs a verb on the person its path names, of the source the verb takes.
+  const onPerson = (
+    source: PersonSource,
+    verb: string,
+    act: (ctx: GwsCtx, person: Person) => Reply,
+  ) => {
+    return (ctx: GwsCtx): Reply => {
+      const name = verbOf(ctx.url.pathname.slice('/v1/'.length), verb)
+      const person = ctx.db.people.get(name ?? '')
+      return person?.source === source ? act(ctx, person) : NO_ENTITY
+    }
+  }
+  return [
+    route('GET', '/v1/people/:id/connections', connections),
+    route('GET', '/v1/people/:id', (ctx) => {
+      const mask = readMask(ctx.query, 'personFields')
+      if (!isMask(mask)) return mask
+      const person = personAt(ctx.db, `people/${ctx.params.id ?? ''}`)
+      return person === undefined ? NO_ENTITY : ok(fmtPerson(person, mask))
+    }),
+    route('GET', '/v1/people:op', reads),
+    route(
+      'POST',
+      '/v1/people:op',
+      (ctx) =>
+        ctx.params.op === ':createContact'
+          ? createContact(ctx)
+          : unknownRoute('POST', ctx.url.pathname),
+      { write: true },
+    ),
+    route('PATCH', '/v1/people/:target', onPerson('CONTACT', 'updateContact', updateContact), {
+      write: true,
+    }),
+    route(
+      'DELETE',
+      '/v1/people/:target',
+      onPerson('CONTACT', 'deleteContact', (ctx, person) => {
+        ctx.db.people.delete(person.id)
+        return ok({})
+      }),
+      { write: true },
+    ),
+    route('GET', '/v1/otherContacts', otherContacts),
+    route('GET', '/v1/otherContacts:op', (ctx) =>
+      ctx.params.op === ':search'
+        ? search(ctx, 'OTHER_CONTACT')
+        : unknownRoute('GET', ctx.url.pathname),
+    ),
+    route(
+      'POST',
+      '/v1/otherContacts/:target',
+      onPerson('OTHER_CONTACT', 'copyOtherContactToMyContactsGroup', copyOther),
+      { write: true },
+    ),
+    route('GET', '/v1/contactGroups', listGroups),
+    route('POST', '/v1/contactGroups', (ctx) => writeGroup(ctx, ctx.db.nextId('group')), {
+      write: true,
+    }),
+    route('GET', '/v1/contactGroups/:id', getGroup),
+    route(
+      'PUT',
+      '/v1/contactGroups/:id',
+      (ctx) => ownGroup(ctx) ?? writeGroup(ctx, ctx.params.id ?? ''),
+      { write: true },
+    ),
+    route(
+      'DELETE',
+      '/v1/contactGroups/:id',
+      (ctx) => ownGroup(ctx) ?? deleteGroup(ctx, ctx.params.id ?? ''),
+      { write: true },
+    ),
+    route('POST', '/v1/contactGroups/:id/members:op', modifyMembers, { write: true }),
+  ]
+}
