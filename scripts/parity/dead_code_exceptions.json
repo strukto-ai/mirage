@@ -62,9 +62,10 @@
     ]
   },
   "python/mirage/commands/cli/builtin/git/objects.py": {
-    "reason": "dulwich reads object_format off the object store it is handed.",
+    "reason": "dulwich's Pack reads these off the pack data it is handed: its object count and stored checksum.",
     "names": [
-      "object_format"
+      "_num_objects",
+      "get_stored_checksum"
     ]
   },
   "python/mirage/commands/cli/builtin/git/tag.py": {

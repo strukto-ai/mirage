@@ -130,8 +130,8 @@
   },
   "commands/cli/builtin/git": {
    "python_only": {
-    "lazyfile": "dulwich reads pack data only through a seekable file object, so Python serves a mount path as a block-cached read/seek window marshalled onto the workspace loop; isomorphic-git reads packfiles through its fs client (fs.ts) and takes no file object.",
-    "objects": "dulwich's object store is synchronous, so Python hand-builds a lazy BaseObjectStore over the dispatcher (loose objects fetched by id, packs opened through LazyFile, writes stored loose); isomorphic-git is async and reads loose objects and packs itself through fs.ts."
+    "lazyfile": "dulwich's object store is synchronous, so Python serves a mount path as block-cached positional reads marshalled onto the workspace loop from a worker thread; the TypeScript twin reads packfile ranges asynchronously in fs.ts (readBlocks).",
+    "objects": "dulwich's object store is synchronous, so Python hand-builds a lazy BaseObjectStore over the dispatcher (loose objects fetched by id, packs read an object at a time through LazyFile, writes stored loose); isomorphic-git is async and reads loose objects and packs itself through fs.ts."
    },
    "typescript_only": {
     "fs": "isomorphic-git reaches a repository only through a PromiseFsClient, and this is that client over the dispatcher plus the config readers built on isomorphic-git's GitConfigManager; dulwich takes an object store and a refs container instead, which Python builds in objects.py and refs.py.",

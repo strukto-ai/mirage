@@ -13,8 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import threading
 from collections import OrderedDict
-from io import SEEK_CUR, SEEK_END, SEEK_SET
 
 from mirage.bridge.sync import run_async_from_sync
 from mirage.commands.cli.builtin.git.constants import PACK_BLOCK, PACK_BLOCKS
@@ -26,21 +26,19 @@ from mirage.workspace.files import Files
 # costs 3.4 MB over 63 requests, 256 KiB costs 7.6 MB over 37, and 1 MiB
 # costs 11.2 MB over 23. Smaller blocks buy bandwidth and spend
 # round trips, which is the wrong way round on an object store where a
-# GET is tens of milliseconds. 256 KiB is the middle. Note that 19 of
-# those fetches only want a 12-byte pack header, so any block size
-# over-fetches them.
+# GET is tens of milliseconds. 256 KiB is the middle.
 
 
 class LazyFile:
-    """A read-only seekable file over a mount path, fetched in blocks.
+    """Positional reads of a mount path, fetched in blocks.
 
-    Reads are served from a block cache and only the blocks a read lands
-    in are fetched, the last few kept, so a walk over the whole file holds
-    a few blocks rather than the file: the same trick git plays with mmap
-    windows, minus the kernel doing it for us. dulwich once read a
-    packfile through nothing but ``seek`` and ``read``, which made
-    pulling one commit out of a 400 MB pack cost a block or two; the
-    version locked now reads the whole window when it opens a pack.
+    A read is served from a block cache and only the blocks it lands in
+    are fetched, the last few kept, so the many small objects side by
+    side in a pack cost one fetch: the same trick git plays with mmap
+    windows, minus the kernel doing it for us. A read longer than a few
+    blocks goes straight to the file and keeps nothing, as TypeScript's
+    ``readBlocks`` does. Every read names its own offset, so readers on
+    several threads share the cache and no position.
 
     Blocking by design. The dulwich object store is synchronous, so the
     caller runs it on a worker thread and each fetch is marshalled back
@@ -48,7 +46,7 @@ class LazyFile:
 
     Args:
         vfs (Files): the session's files.
-        path (str): absolute virtual path of the file.
+        path (PathSpec): absolute virtual path of the file.
         size (int): the file's byte length.
         loop (asyncio.AbstractEventLoop): the loop serving the mount.
     """
@@ -65,7 +63,18 @@ class LazyFile:
         self._size = size
         self._loop = loop
         self._blocks: OrderedDict[int, bytes] = OrderedDict()
-        self._position = 0
+        self._lock = threading.Lock()
+
+    def _fetch(self, offset: int, size: int) -> bytes:
+        """Read a range of the file from the mount.
+
+        Args:
+            offset (int): first byte to read.
+            size (int): how many bytes to read.
+        """
+        return run_async_from_sync(
+            read_range(self._dispatch, self._path, offset, size), self._loop
+        )
 
     def _block(self, index: int) -> bytes:
         """Fetch one block, or serve it from the cache.
@@ -73,72 +82,37 @@ class LazyFile:
         Args:
             index (int): block number, counted in PACK_BLOCK-sized units.
         """
-        cached = self._blocks.get(index)
-        if cached is not None:
-            self._blocks.move_to_end(index)
-            return cached
+        with self._lock:
+            cached = self._blocks.get(index)
+            if cached is not None:
+                self._blocks.move_to_end(index)
+                return cached
         start = index * PACK_BLOCK
-        length = min(PACK_BLOCK, self._size - start)
-        data = run_async_from_sync(
-            read_range(self._dispatch, self._path, start, length), self._loop
-        )
-        if len(self._blocks) >= PACK_BLOCKS:
-            self._blocks.popitem(last=False)
-        self._blocks[index] = data
+        data = self._fetch(start, min(PACK_BLOCK, self._size - start))
+        with self._lock:
+            self._blocks[index] = data
+            self._blocks.move_to_end(index)
+            while len(self._blocks) > PACK_BLOCKS:
+                self._blocks.popitem(last=False)
         return data
 
-    def read(self, size: int = -1) -> bytes:
-        """Read from the current position, advancing it.
+    def read_at(self, offset: int, size: int) -> bytes:
+        """Read ``size`` bytes from ``offset``, fewer past the end.
 
         Args:
-            size (int): how many bytes, or -1 for the rest of the file.
+            offset (int): first byte to read.
+            size (int): how many bytes to read.
         """
-        if size < 0:
-            size = self._size - self._position
-        size = max(0, min(size, self._size - self._position))
-        if size == 0:
-            return b""
+        end = min(offset + size, self._size)
+        if end - offset > PACK_BLOCK * 4:
+            return self._fetch(offset, end - offset)
         chunks = []
-        remaining = size
-        while remaining > 0:
-            index, inside = divmod(self._position, PACK_BLOCK)
-            piece = self._block(index)[inside : inside + remaining]
+        at = offset
+        while at < end:
+            index, inside = divmod(at, PACK_BLOCK)
+            piece = self._block(index)[inside : inside + end - at]
             if not piece:
                 break
             chunks.append(piece)
-            self._position += len(piece)
-            remaining -= len(piece)
+            at += len(piece)
         return b"".join(chunks)
-
-    def seek(self, offset: int, whence: int = SEEK_SET) -> int:
-        """Move the read position.
-
-        Args:
-            offset (int): byte offset, relative to whence.
-            whence (int): SEEK_SET, SEEK_CUR or SEEK_END.
-        """
-        if whence == SEEK_SET:
-            self._position = offset
-        elif whence == SEEK_CUR:
-            self._position += offset
-        elif whence == SEEK_END:
-            self._position = self._size + offset
-        else:
-            raise ValueError(f"invalid whence: {whence}")
-        self._position = max(0, self._position)
-        return self._position
-
-    def tell(self) -> int:
-        return self._position
-
-    def readable(self) -> bool:
-        return True
-
-    def writable(self) -> bool:
-        return False
-
-    def seekable(self) -> bool:
-        return True
-
-    def close(self) -> None:
-        self._blocks.clear()

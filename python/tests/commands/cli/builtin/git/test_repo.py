@@ -78,7 +78,7 @@ async def test_opens_a_packed_repository(repo_path, workspace):
         "diff HEAD~2 HEAD~1",
     ],
 )
-async def test_reads_each_pack_and_index_once_per_invocation(
+async def test_reads_the_index_once_and_a_small_pack_in_three_ranges(
     repo_path, monkeypatch, command
 ):
     pack_everything(repo_path)
@@ -100,9 +100,10 @@ async def test_reads_each_pack_and_index_once_per_invocation(
             assert result.exit_code == 0
             assert not result.stderr
             outputs.append(result.stdout)
-            assert sum(path.endswith(".pack") for path in reads) == 1
-            assert sum(path.endswith(".idx") for path in reads) == 1
-            assert list(reads.values()) == [1, 1]
+            packs = [n for path, n in reads.items() if path.endswith(".pack")]
+            indexes = [n for path, n in reads.items() if path.endswith(".idx")]
+            assert indexes == [1]
+            assert packs == [3]
         assert outputs[0] == outputs[1]
 
 
