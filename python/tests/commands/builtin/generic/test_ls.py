@@ -79,6 +79,21 @@ async def test_ls_machine_mount_metadata(line):
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_ls_hidden_only_listing_reads_the_directory_once():
+    machine = ScriptedMachine("box", FakeFiles({"/hidden/.x": b""}).answer)
+    ws = Workspace(
+        {"/": MachineVFS(MachineVFSConfig(root="/"))},
+        machines={"box": machine},
+        env={"PATH": "/usr/bin"},
+    )
+    try:
+        assert await run(ws, "ls /hidden") == (0, "", "")
+        assert machine.exec_calls == 1, machine.lines
+    finally:
+        await ws.close()
+
+
 def _spec(path: str) -> PathSpec:
     return PathSpec(virtual=path, directory=path, vfs_path=path.strip("/"))
 

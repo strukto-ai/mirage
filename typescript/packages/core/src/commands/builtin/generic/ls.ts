@@ -694,13 +694,15 @@ async function statEntries(
   ctx: WalkOpts,
   warnings: LsWarning[],
   spell: (virtual: string) => string,
-): Promise<{ stats: FileStat[]; structureOnly: boolean }> {
+): Promise<{ stats: FileStat[]; structureOnly: boolean; empty: boolean }> {
   const { all, links, childMounts } = ctx
   let entries: string[]
   let structureOnly = false
+  let empty = false
   try {
     const limit = ctx.budget?.listingLimit(dir.virtual) ?? null
     entries = await (limit === null ? readdir(dir) : readdir(dir, false, limit))
+    empty = entries.length === 0
     const budget = ctx.budget
     if (budget !== undefined) entries = entries.filter(() => budget.spend(dir.virtual))
   } catch (err) {
@@ -765,7 +767,7 @@ async function statEntries(
     seen.add(name)
     stats.push(await mountRow(dir, name, ctx.statNeeded ? ctx.statPath : null))
   }
-  return { stats, structureOnly }
+  return { stats, structureOnly, empty }
 }
 
 // The row for an operand that is itself a symlink, else null, named with the
@@ -839,10 +841,12 @@ async function probeOperand(
   }
   let stats: FileStat[]
   let structureOnly = false
+  let empty = false
   try {
     const listed = await statEntries(readdir, stat, path, ctx, warnings, spelled)
     stats = listed.stats
     structureOnly = listed.structureOnly
+    empty = listed.empty
   } catch (err) {
     if (!isWalkError(err)) throw err
     // The operand did not resolve, so neither the path it simplifies to
@@ -883,7 +887,7 @@ async function probeOperand(
     // listing would have printed (GNU 9.7).
     return { path, row: null, groups: [], notes: [[0, refusal]] }
   }
-  if (stats.length === 0 && !structureOnly) {
+  if (empty && !structureOnly) {
     let row: FileStat | null = null
     try {
       row = await fileEntry(ownStat, path)

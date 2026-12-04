@@ -78,6 +78,20 @@ it.each(['ls /', 'ls / /workspace', 'ls -l /'])('lists a machine mount with %s',
   }
 })
 
+it('reads a hidden-only directory once', async () => {
+  const machine = new ScriptedMachine('box', new FakeFiles({ '/hidden/.x': '' }).answer)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }) },
+    { machines: { box: machine }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    expect(await run(ws, 'ls /hidden')).toEqual([0, '', ''])
+    expect(machine.execCalls, machine.lines.join('\n')).toBe(1)
+  } finally {
+    await ws.close()
+  }
+})
+
 const MODIFIED: Record<string, string> = {
   'apple.txt': '2026-01-03T00:00:00Z',
   'Banana.txt': '2026-01-01T00:00:00Z',
