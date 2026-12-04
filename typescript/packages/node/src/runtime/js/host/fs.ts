@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
@@ -55,6 +56,17 @@ type Callback = (err: unknown, value?: unknown) => void
 type Options = Record<string, unknown> | string | number | null | undefined
 
 const fs = createRequire(import.meta.url)('node:fs') as FsObject & { promises: FsObject }
+// Whether the workspace is answering a call the patch handed it, in which
+// case the patched functions answer nothing: python's `SERVING`. The patch
+// is for the embedding program's own code, and what the workspace runs on
+// the way is not that code: a backend's client module loaded on its first
+// use, which node's loader reads synchronously, or a library of a backend's
+// that reaches the host through CommonJS `fs`. Under a mount at `/` each of
+// those is spelled like a mounted path, so the first write to a redis or
+// ssh mount there was refused its own client's file. The scope follows the
+// call through every await the workspace makes and ends where the program's
+// own code resumes.
+const SERVING = new AsyncLocalStorage<boolean>()
 // fs.promises as the patch leaves it, each call looked up when it is
 // made: a call on it reaches node for a host path and the workspace for
 // a mounted one, so a cp or glob across the two takes each end where it is.
@@ -416,7 +428,7 @@ class HostFs implements Record<
     // the cause.
     const dispatch: typeof ws.vfs.dispatch = async (name, path, args, kwargs, report) => {
       try {
-        return await ws.vfs.dispatch(name, path, args, kwargs, report)
+        return await SERVING.run(true, () => ws.vfs.dispatch(name, path, args, kwargs, report))
       } catch (err) {
         if (classify(err) !== null) throw err
         throw Object.assign(refusal('EIO', name, typeof path === 'string' ? path : path.virtual), {
@@ -1304,8 +1316,9 @@ class HostFs implements Record<
  * goes through the workspace, a refused one answers its condition, and
  * a sync spelling refuses a mounted path, since the workspace answers
  * asynchronously. A path no mount owns reaches node's own function in
- * every spelling, so the rest of the process keeps its filesystem. ESM
- * named imports of `node:fs/promises` keep node's functions: an ES
+ * every spelling, so the rest of the process keeps its filesystem, and
+ * so does a call the workspace makes while it answers one (`SERVING`).
+ * ESM named imports of `node:fs/promises` keep node's functions: an ES
  * module binds them at link time, which is also why a node backend's
  * own host I/O never routes back into the workspace.
  *
@@ -1319,15 +1332,20 @@ export function patchNodeFs(ws: Workspace): () => void {
     const original = target[name]
     if (typeof original !== 'function') return
     swapped.push([target, name, original])
-    const wrapped = make(original as Fn)
+    // A call the workspace makes while it answers one is node's own.
+    const own = (node: Fn): Fn => {
+      const routed = make(node)
+      return (...args) => (SERVING.getStore() === true ? node(...args) : routed(...args))
+    }
+    const wrapped = own(original as Fn)
     // node hangs helpers off a few functions (`realpath.native`, the
     // promisify hooks), and they stay: a named one is swapped the same
     // way, a symbol one is node's and calls back through `fs`.
     for (const key of Reflect.ownKeys(original)) {
       if (key === 'length' || key === 'name' || key === 'prototype') continue
       const helper: unknown = Reflect.get(original, key)
-      const own = typeof key === 'string' && typeof helper === 'function'
-      Reflect.set(wrapped, key, own ? make(helper as Fn) : helper)
+      const named = typeof key === 'string' && typeof helper === 'function'
+      Reflect.set(wrapped, key, named ? own(helper as Fn) : helper)
     }
     target[name] = wrapped
   }

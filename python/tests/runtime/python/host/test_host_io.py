@@ -90,6 +90,46 @@ print("found", bool(found) and all(found))
 """
 
 
+# What a backend does on its first use: python loads its client module, and
+# under a mount at `/` the module's file, like any host file the workspace
+# opens on the way, is spelled like a mounted path.
+OWN_MODULE_LOAD = """
+import importlib
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+from mirage import MountMode, Workspace
+from mirage.policy.base import Policy
+from mirage.vfs.ram import RAMVFS
+
+root = str(Path(tempfile.mkdtemp()).resolve())
+Path(root, "mirage_test_client.py").write_text("NAME = 'client'\\n")
+Path(root, "own.txt").write_text("host")
+sys.path.insert(0, root)
+loaded = []
+
+
+class Loads(Policy):
+    def pre_vfs(self, ctx):
+        if loaded:
+            return
+        loaded.append(importlib.import_module("mirage_test_client").NAME)
+        with open(os.path.join(root, "own.txt")) as f:
+            loaded.append(f.read())
+
+
+mounts = {"/": RAMVFS()}
+with Workspace(mounts, mode=MountMode.WRITE, policies=[Loads()]) as ws:
+    with open("/mine.txt", "w") as f:
+        f.write("R")
+    with open("/mine.txt") as f:
+        print("read", f.read())
+print("loaded", loaded)
+"""
+
+
 # The same lookup made where no code of the workspace's runs: a tracer
 # resolves a file's path the first time one of its lines runs, on every
 # thread, the loop's own frames and the first line of a thread the loop
@@ -254,6 +294,19 @@ class TestServing:
         )
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == ["exists False", "found True"]
+
+    def test_the_workspace_loads_a_module_while_it_serves_a_call(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", OWN_MODULE_LOAD],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == [
+            "read R",
+            "loaded ['client', 'host']",
+        ]
 
     def test_a_tracer_that_resolves_paths_does_not_stop_the_block(self):
         proc = subprocess.run(
