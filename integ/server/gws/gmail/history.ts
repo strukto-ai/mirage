@@ -16,7 +16,6 @@ import type { JsonValue, Reply } from '../../kit/typescript/index.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailLabel, GmailMessage } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { OWNER } from '../wire/mime.ts'
 import { googleError, ok } from '../wire/reply.ts'
 
 const DEFAULT_HISTORY_RESULTS = 100
@@ -30,7 +29,7 @@ export function historyId(st: GwsState): string {
 
 export function profile(st: GwsState): Reply {
   return ok({
-    emailAddress: String(OWNER.emailAddress),
+    emailAddress: st.account().emailAddress,
     messagesTotal: st.messages.size,
     threadsTotal: new Set([...st.messages.values()].map((msg) => msg.threadId)).size,
     historyId: historyId(st),

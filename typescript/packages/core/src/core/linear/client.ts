@@ -45,6 +45,7 @@ import {
   TEAM_MEMBERS_QUERY,
   TEAM_PROJECTS_QUERY,
   USER_LOOKUP_QUERY,
+  VIEWER_QUERY,
 } from './queries.ts'
 
 export class LinearApiError extends ApiError {
@@ -262,6 +263,11 @@ export async function resolveIssueId(
   const id = first.id
   if (typeof id !== 'string') throw enoent(issueKey)
   return id
+}
+
+/** The user the installed key acts as. */
+export async function getViewer(transport: LinearTransport): Promise<Record<string, unknown>> {
+  return (await transport.graphql(VIEWER_QUERY)).viewer as Record<string, unknown>
 }
 
 export async function resolveUserId(

@@ -77,6 +77,7 @@ export function cliSpecFor(name: string): CLI {
       gws: 'gws',
       hf: 'hf',
       himalaya: 'himalaya',
+      hubspot: 'hubspot',
       linear: 'linear',
       ntn: 'ntn',
       office: 'office',

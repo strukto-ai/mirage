@@ -51,6 +51,7 @@
     "hf-mcp:capture": "tsx server/hf_hub/capture.ts",
     "slack:atlas": "tsx slack_atlas.ts",
     "slack:selftest": "tsx server/slack/selftest.ts",
+    "hubspot:server": "tsx server/hubspot/main.ts",
     "slack:server": "tsx server/slack/main.ts",
     "tavily:server": "tsx server/tavily/main.ts",
     "tvly:conformance": "tsx tvly_conformance.ts",

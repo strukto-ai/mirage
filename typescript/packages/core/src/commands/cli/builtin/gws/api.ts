@@ -221,7 +221,8 @@ export async function runGwsMethod(
   }
   const url = withQuery(SERVICE_BASES[method.service](tm) + path, repeated(query))
   const queryParams = queryStr(query)
-  if (method.rawBytes === true) {
+  const download = method.http === 'GET' && query.alt === 'media'
+  if (method.rawBytes === true || download) {
     const data = googleGetStream(tm, withQuery(url, Object.entries(queryParams)))
     return [data, new IOResult()]
   }

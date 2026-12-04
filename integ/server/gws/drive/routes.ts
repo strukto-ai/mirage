@@ -107,6 +107,7 @@ function myDrive(st: GwsState): DriveItem {
     createdTime: new Date(st.epochMs).toISOString(),
     modifiedTime: new Date(st.epochMs).toISOString(),
     version: 1,
+    description: '',
     originalFilename: '',
     content: Buffer.alloc(0),
     revisions: [],
@@ -128,7 +129,7 @@ function listChanges(st: GwsState, query: URLSearchParams): Reply {
   const changes: JsonValue[] = []
   for (const [fileId, [, time]] of latest) {
     const item = st.files.get(fileId)
-    const entry: JsonObj = item === undefined ? {} : { file: listedFile(item) }
+    const entry: JsonObj = item === undefined ? {} : { file: listedFile(st, item) }
     changes.push({
       ...entry,
       kind: 'drive#change',
@@ -190,11 +191,12 @@ function uploadCreate(ctx: GwsCtx): Reply {
       parents,
       bytes,
     )
-    return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
+    item.description = asStr(meta.description) ?? ''
+    return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
   }
   const type = uploadType(undefined, header(ctx.headers, 'content-type'), 'Untitled')
   const item = createDriveItem(ctx.db, 'Untitled', type, [], ctx.body)
-  return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
+  return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }
 
 // New content: a media type that names one retypes the file, octet-stream
@@ -210,7 +212,7 @@ function uploadPatch(ctx: GwsCtx): Reply {
   item.originalFilename = item.name
   pushRevision(item)
   ctx.db.noteChange(item.id)
-  return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
+  return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }
 
 function createFile(ctx: GwsCtx): Reply {
@@ -232,7 +234,8 @@ function createFile(ctx: GwsCtx): Reply {
     Buffer.alloc(0),
     pinned,
   )
-  return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
+  item.description = asStr(body.description) ?? ''
+  return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }
 
 // about.get names no default: live Drive refuses it without `fields`.
@@ -243,7 +246,7 @@ function about(ctx: GwsCtx): Reply {
     ctx.query,
     {
       kind: 'drive#about',
-      user: driveUser(),
+      user: driveUser(ctx.db),
       storageQuota: {
         limit: String(QUOTA_BYTES),
         usage: used(files),
@@ -335,6 +338,7 @@ function patchFile(ctx: GwsCtx): Reply {
     const pres = ctx.db.presentations.get(item.id)
     if (pres !== undefined) pres.title = name
   }
+  item.description = asStr(body.description) ?? item.description
   const trashed = asBool(body.trashed)
   if (trashed !== undefined) item.trashed = trashed
   const starred = asBool(body.starred)
@@ -344,7 +348,7 @@ function patchFile(ctx: GwsCtx): Reply {
   item.modifiedTime = stamp === undefined ? ctx.db.now() : new Date(stamp).toISOString()
   item.version += 1
   ctx.db.noteChange(item.id)
-  return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
+  return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }
 
 function copyFile(ctx: GwsCtx): Reply {
@@ -361,6 +365,7 @@ function copyFile(ctx: GwsCtx): Reply {
     parents,
     Buffer.from(src.content),
   )
+  copy.description = asStr(body.description) ?? src.description
   const srcDoc = ctx.db.docs.get(src.id)
   if (srcDoc !== undefined) {
     ctx.db.docs.set(copy.id, { title: copy.name, tabs: copyDocTabs(srcDoc.tabs) })
@@ -380,7 +385,7 @@ function copyFile(ctx: GwsCtx): Reply {
       slides: srcPres.slides.map((s) => ({ objectId: s.objectId, texts: new Map(s.texts) })),
     })
   }
-  return driveReply(ctx.query, fileResource(copy), FILE, DEFAULTS.file)
+  return driveReply(ctx.query, fileResource(ctx.db, copy), FILE, DEFAULTS.file)
 }
 
 function addPermission(ctx: GwsCtx): Reply {
@@ -506,7 +511,7 @@ export function driveRoutes(): KitRoute<C>[] {
       return driveReply(
         ctx.query,
         {
-          revisions: item.revisions.map(listedRevision),
+          revisions: item.revisions.map((r) => listedRevision(ctx.db, r)),
           kind: 'drive#revisionList',
         },
         REVISION_LIST,
@@ -521,7 +526,7 @@ export function driveRoutes(): KitRoute<C>[] {
       if (ctx.query.get('alt') === 'media') {
         return media(revision.content, header(ctx.headers, 'range'))
       }
-      return driveReply(ctx.query, revisionResource(revision), REVISION, DEFAULTS.revision)
+      return driveReply(ctx.query, revisionResource(ctx.db, revision), REVISION, DEFAULTS.revision)
     }),
     route(
       'DELETE',
@@ -543,7 +548,10 @@ export function driveRoutes(): KitRoute<C>[] {
       if (isReply(item)) return item
       return driveReply(
         ctx.query,
-        { permissions: permissionsOf(item).map(listedPermission), kind: 'drive#permissionList' },
+        {
+          permissions: permissionsOf(ctx.db, item).map(listedPermission),
+          kind: 'drive#permissionList',
+        },
         PERMISSION_LIST,
         DEFAULTS.permissionList,
       )
@@ -554,7 +562,7 @@ export function driveRoutes(): KitRoute<C>[] {
     route('GET', '/drive/v3/files/:id/permissions/:permissionId', (ctx) => {
       const item = fileOr404(ctx)
       if (isReply(item)) return item
-      const permission = permissionOf(item, ctx.params.permissionId ?? '')
+      const permission = permissionOf(ctx.db, item, ctx.params.permissionId ?? '')
       if (permission === undefined) return googleError(404, 'Permission not found.', 'NOT_FOUND')
       return driveReply(ctx.query, permission, PERMISSION, DEFAULTS.permission)
     }),
@@ -589,14 +597,14 @@ export function driveRoutes(): KitRoute<C>[] {
       '/drive/v3/files/:id',
       (ctx) => {
         if (storedParent(ctx.params.id ?? '') === ROOT && !ctx.db.files.has(ROOT)) {
-          return driveReply(ctx.query, fileResource(myDrive(ctx.db)), FILE, DEFAULTS.file)
+          return driveReply(ctx.query, fileResource(ctx.db, myDrive(ctx.db)), FILE, DEFAULTS.file)
         }
         const item = fileOr404(ctx)
         if (isReply(item)) return item
         if (ctx.query.get('alt') === 'media') {
           return media(item.content, header(ctx.headers, 'range'))
         }
-        return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
+        return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
       },
       ID,
     ),

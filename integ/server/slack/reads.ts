@@ -26,10 +26,12 @@ import {
   directMessages,
   fileById,
   filesIn,
+  filesSharedIn,
   historyOf,
   messageAt,
   repliesIn,
   pinsIn,
+  sharesOf,
   threadOf,
   userById,
   users,
@@ -40,6 +42,7 @@ import {
   argsOf,
   channelJson,
   fail,
+  fileMeta,
   holderOf,
   messageJson,
   reactionsOf,
@@ -125,6 +128,65 @@ export async function conversationsInfo(ctx: Ctx<C>): Promise<Reply> {
   const row = await channelById(ctx.sql, ctx.tenant, argsOf(ctx).get('channel') ?? '')
   if (row === null || !seenBy(holderOf(ctx), row)) return fail('channel_not_found')
   return { status: 200, body: { ok: true, channel: channelJson(row) } }
+}
+
+// The people in a conversation, by id.
+export async function conversationsMembers(ctx: Ctx<C>): Promise<Reply> {
+  const args = argsOf(ctx)
+  const row = await channelById(ctx.sql, ctx.tenant, args.get('channel') ?? '')
+  if (row === null || !seenBy(holderOf(ctx), row)) return fail('channel_not_found')
+  const members = JSON.parse(row.membersJson) as string[]
+  const start = cursorStart(args, 'user', members)
+  if (start === null) return fail('invalid_cursor')
+  const size = pageSize(args, 100, 1000)
+  const next = members[start + size]
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      members: members.slice(start, start + size),
+      response_metadata: { next_cursor: next === undefined ? '' : cursorFor('user', next) },
+    },
+  }
+}
+
+// The files shared in the workspace or in one channel, newest first: those the
+// token's holder sees a share of, in the channels they see it in.
+export async function filesList(ctx: Ctx<C>): Promise<Reply> {
+  const args = argsOf(ctx)
+  const channel = args.get('channel') ?? undefined
+  const user = args.get('user')
+  const known = user === null || user === BOT_USER_ID
+  if (!known && (await userById(ctx.sql, ctx.tenant, user)) === null) {
+    return fail('user_not_found')
+  }
+  const holder = holderOf(ctx)
+  const seen = new Set(
+    (await channels(ctx.sql, ctx.tenant)).filter((row) => seenBy(holder, row)).map((row) => row.id),
+  )
+  if (channel !== undefined && !seen.has(channel)) return fail('channel_not_found')
+  const rows = await filesSharedIn(ctx.sql, ctx.tenant, channel)
+  const later = await sharesOf(ctx.sql, ctx.tenant)
+  const kept: JsonValue[] = []
+  for (const file of rows.sort((a, b) => b.timestamp - a.timestamp)) {
+    const author = (await messageAt(ctx.sql, ctx.tenant, file.channelId, file.messageTs))?.userId
+    if (user !== null && author !== user) continue
+    const shared = later.filter((share) => share.fileId === file.id).map((s) => s.channelId)
+    const where = [...new Set([file.channelId, ...shared])].filter((id) => seen.has(id))
+    if (where.length === 0) continue
+    const meta = fileMeta(file, `${ctx.url.origin}${ctx.runPrefix}`) as Record<string, JsonValue>
+    kept.push({ ...meta, user: author ?? '', channels: where })
+  }
+  const count = Number(args.get('count') ?? '100')
+  const page = Number(args.get('page') ?? '1')
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      files: kept.slice((page - 1) * count, page * count),
+      paging: { count, total: kept.length, page, pages: Math.ceil(kept.length / count) },
+    },
+  }
 }
 
 // What a parent says of its thread, in a thread and in a channel's history.
@@ -236,17 +298,19 @@ export async function conversationsReplies(ctx: Ctx<C>): Promise<Reply> {
 // Who holds the token, and the workspace URL every later call is made under.
 // slack-mcp-server calls this first and sends everything after it to
 // `<url>api/`, so the URL is the fake's own, with the run it was reached under.
-export function authTest(ctx: Ctx<C>): Reply {
+export async function authTest(ctx: Ctx<C>): Promise<Reply> {
+  const holder = holderOf(ctx)
+  const row = holder === undefined ? null : await userById(ctx.sql, ctx.tenant, holder)
   return {
     status: 200,
     body: {
       ok: true,
       url: `${ctx.url.origin}${ctx.runPrefix}/`,
       team: TEAM_NAME,
-      user: BOT_USER_NAME,
+      user: row?.name ?? BOT_USER_NAME,
       team_id: TEAM_ID,
-      user_id: BOT_USER_ID,
-      bot_id: BOT_ID,
+      user_id: row?.id ?? BOT_USER_ID,
+      ...(row === null ? { bot_id: BOT_ID } : {}),
       is_enterprise_install: false,
     },
   }
@@ -353,7 +417,13 @@ export async function usersList(ctx: Ctx<C>): Promise<Reply> {
 }
 
 export async function usersInfo(ctx: Ctx<C>): Promise<Reply> {
-  const row = await userById(ctx.sql, ctx.tenant, argsOf(ctx).get('user') ?? '')
+  const id = argsOf(ctx).get('user') ?? ''
+  if (id === BOT_USER_ID) {
+    const profile = { real_name: BOT_USER_NAME, display_name: '' }
+    const user = { id, name: BOT_USER_NAME, real_name: BOT_USER_NAME, is_bot: true, profile }
+    return { status: 200, body: { ok: true, user } }
+  }
+  const row = await userById(ctx.sql, ctx.tenant, id)
   if (row === null) return fail('user_not_found')
   return { status: 200, body: { ok: true, user: userJson(row) } }
 }

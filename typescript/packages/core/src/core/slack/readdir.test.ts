@@ -19,7 +19,7 @@ import { mountKey } from '../../utils/key_prefix.ts'
 import { SlackVFS } from '../../vfs/slack/slack.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
-import { HISTORY, LISTING, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
+import { HISTORY, LISTING, REPLIES, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
 import { dateRange, latestMessageTs, readdir } from './readdir.ts'
 
@@ -313,4 +313,69 @@ describe('readdir channel window', () => {
     )
     expect((out as DirListing).window).toBe(true)
   })
+})
+
+describe('threads', () => {
+  it("lists a thread as a file of its parent's day", async () => {
+    // A day lists threads only once one of its messages has a reply.
+    const day = '/mnt/slack/channels/general__C1/2025-11-04'
+    const lunch = '1762214460.000001'
+    const run = async (line: string): Promise<string> => {
+      const ws = mounted()
+      try {
+        return new TextDecoder().decode((await ws.shell(line)).stdout)
+      } finally {
+        await ws.close()
+      }
+    }
+    expect(await run(`ls ${day}`)).toBe('chat.jsonl\nfiles\n')
+    await workspace.post('C1', 'pizza please', { thread_ts: lunch })
+    const found = (await run(`find ${day} -type f -printf '%f\\n'`)).trim().split('\n')
+    expect(found.sort()).toEqual([`${lunch}.jsonl`, 'chat.jsonl'])
+    const out = await run(`cat ${day}/threads/*`)
+    const texts = out
+      .trim()
+      .split('\n')
+      .map((line) => (JSON.parse(line) as { text: string }).text)
+    expect(texts).toEqual(['lunch at noon', 'pizza please'])
+  })
+
+  it('lists threads without reading any of them', async () => {
+    const day = '/mnt/slack/channels/general__C1/2025-11-04'
+    const lunch = '1762214460.000001'
+    await workspace.post('C1', 'pizza please', { thread_ts: lunch })
+    const ws = mounted()
+    try {
+      const listed = new TextDecoder().decode((await ws.shell(`ls ${day}/threads`)).stdout)
+      expect(listed).toBe(`${lunch}.jsonl\n`)
+      expect(await workspace.count(REPLIES)).toBe(0)
+      await ws.shell(`cat ${day}/threads/${lunch}.jsonl`)
+      expect(await workspace.count(REPLIES)).toBe(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each(['du -b', 'wc -c', 'grep -c pizza'])(
+    'reads a thread once for its size and its text under %s',
+    async (command) => {
+      // A command stats a file, some more than once, and then reads it.
+      const lunch = '1762214460.000001'
+      const thread = `/mnt/slack/channels/general__C1/2025-11-04/threads/${lunch}.jsonl`
+      await workspace.post('C1', 'pizza please', { thread_ts: lunch })
+      const text = async (line: string): Promise<string> => {
+        const ws = mounted()
+        try {
+          return new TextDecoder().decode((await ws.shell(line)).stdout)
+        } finally {
+          await ws.close()
+        }
+      }
+      await workspace.record()
+      await text(`${command} ${thread}`)
+      expect(await workspace.count(REPLIES)).toBe(1)
+      const sized = Number(await text(`stat -c %s ${thread}`))
+      expect(sized).toBe(new TextEncoder().encode(await text(`cat ${thread}`)).length)
+    },
+  )
 })

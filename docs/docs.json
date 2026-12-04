@@ -341,7 +341,8 @@
                   "home/setup/cli/ntn",
                   "home/setup/cli/linear",
                   "home/setup/cli/trello",
-                  "home/setup/cli/airtable"
+                  "home/setup/cli/airtable",
+                  "home/setup/cli/hubspot"
                 ]
               },
               {
@@ -701,7 +702,8 @@
                   "python/cli/ntn",
                   "python/cli/linear",
                   "python/cli/trello",
-                  "python/cli/airtable"
+                  "python/cli/airtable",
+                  "python/cli/hubspot"
                 ]
               },
               {
@@ -983,7 +985,8 @@
                   "typescript/cli/ntn",
                   "typescript/cli/linear",
                   "typescript/cli/trello",
-                  "typescript/cli/airtable"
+                  "typescript/cli/airtable",
+                  "typescript/cli/hubspot"
                 ]
               },
               {

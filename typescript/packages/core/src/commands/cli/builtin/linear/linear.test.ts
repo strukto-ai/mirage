@@ -371,6 +371,29 @@ describe('linear verbs', () => {
     })
   })
 
+  it.each([
+    ['alice', 'USER1'],
+    ['eve@example.com', 'U9'],
+    ['U9', 'U9'],
+    ['me', 'USER1'],
+  ])('issue update --assignee takes %s', async (assignee, assigned) => {
+    const named = context({ flags: { assignee } })
+    const issue = await json(await update(linear.accessor(), [], ['ENG-2'], named))
+    expect(issue.assignee_id).toBe(assigned)
+  })
+
+  it('never updates for an unknown assignee', async () => {
+    const named = context({ flags: { assignee: 'nobody' } })
+    await expect(update(linear.accessor(), [], ['ENG-2'], named)).rejects.toThrow('nobody')
+    expect(await linear.count('IssueUpdate')).toBe(0)
+  })
+
+  it.each(['in review', 'ST2', 'started'])('issue update --state takes %s', async (state) => {
+    const moved = context({ flags: { state } })
+    const issue = await json(await update(linear.accessor(), [], ['ENG-1'], moved))
+    expect(issue.state_id).toBe('ST2')
+  })
+
   it('issue update sets and clears a due date', async () => {
     const accessor = linear.accessor()
     const dated = context({ flags: { due_date: '2026-07-08' } })

@@ -28,6 +28,7 @@ class SlackMessage(TypedDict):
     user: NotRequired[str]
     text: NotRequired[str]
     thread_ts: NotRequired[str]
+    reply_count: NotRequired[int]
     files: NotRequired[list[dict[str, Any]]]
 
 

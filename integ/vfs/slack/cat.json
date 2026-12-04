@@ -116,6 +116,19 @@
         "stdout": "PR #326 is up for the cache refactor, can someone review\ndeploy #2064 succeeded on preview\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "slack_cat_a_thread",
+      "seq": 540253,
+      "targets": [
+        "slack"
+      ],
+      "command": "ls /slack/channels/sales__C9/2025-12-15 && jq -r .text /slack/channels/sales__C9/2025-12-15/threads/*",
+      "expect": {
+        "exit": 0,
+        "stdout": "chat.jsonl\nfiles\nthreads\nquota looks reachable if the mid-market closes\ni will take a look this afternoon\napproved, ship it\n",
+        "stderr": ""
+      }
     }
   ]
 }

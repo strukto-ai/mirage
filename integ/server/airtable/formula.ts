@@ -55,7 +55,9 @@ type Node =
 //   functions    AND OR NOT TRUE FALSE BLANK RECORD_ID SEARCH FIND LOWER
 //                UPPER LEN IF SWITCH LEFT RIGHT MID TRIM SUBSTITUTE
 //                CONCATENATE VALUE YEAR MONTH DAY HOUR MINUTE SECOND
-//                DATETIME_FORMAT IS_SAME ERROR ISERROR
+//                DATETIME_FORMAT DATETIME_PARSE DATETIME_DIFF DATEADD DATESTR
+//                WEEKDAY TODAY NOW IS_SAME IS_BEFORE IS_AFTER CREATED_TIME
+//                LAST_MODIFIED_TIME REGEX_MATCH ERROR ISERROR
 //                (names are case-insensitive)
 //
 // An unknown function or syntax error is refused as an invalid formula; a field
@@ -104,6 +106,18 @@ const FUNCS: Record<string, readonly [number, number]> = {
   SECOND: [1, 1],
   DATETIME_FORMAT: [2, 2],
   IS_SAME: [2, 3],
+  IS_BEFORE: [1, 3],
+  IS_AFTER: [1, 3],
+  DATEADD: [2, 3],
+  DATETIME_DIFF: [2, 3],
+  DATETIME_PARSE: [1, 3],
+  DATESTR: [1, 1],
+  WEEKDAY: [1, 2],
+  TODAY: [0, 0],
+  NOW: [0, 0],
+  CREATED_TIME: [0, 0],
+  LAST_MODIFIED_TIME: [0, Number.POSITIVE_INFINITY],
+  REGEX_MATCH: [2, 2],
   ERROR: [0, 0],
   ISERROR: [1, 1],
 }
@@ -352,7 +366,8 @@ export function compile(src: string, resolve: (ref: string) => string | undefine
 }
 
 export interface Env {
-  recordId: string
+  record: { id: string; createdTime: string; modifiedTime: string }
+  now: string
   value: (fieldId: string) => FValue
 }
 
@@ -496,6 +511,30 @@ function sameDate(a: FValue, b: FValue, rawUnit: FValue): FValue {
   return left.isSame(right, unit)
 }
 
+// A blank is an error where a date is compared or counted from; text that is
+// no date is only never before or after one.
+function compareDates(a: FValue, b: FValue, rawUnit: FValue, after: boolean): FValue {
+  if (a === null || b === null) return Number.NaN
+  const unit = rawUnit === null ? undefined : (toText(rawUnit) as unitOfTime.StartOf)
+  return after ? dateOf(a).isAfter(dateOf(b), unit) : dateOf(a).isBefore(dateOf(b), unit)
+}
+
+function isoOf(date: Moment): FValue {
+  return date.isValid() ? date.toISOString() : Number.NaN
+}
+
+// A pattern as Airtable's RE2 reads it, so far as this engine does: the flags
+// a pattern opens with, `(?i)` among them, are taken off it and set. One that
+// is no pattern is null, which a formula answers as an error.
+function regexOf(pattern: string): RegExp | null {
+  const flags = /^\(\?([ims]+)\)/.exec(pattern)
+  try {
+    return new RegExp(pattern.slice(flags?.[0].length ?? 0), `u${flags?.[1] ?? ''}`)
+  } catch {
+    return null
+  }
+}
+
 function position(needle: FValue, hay: FValue, start: FValue, fold: boolean): number {
   const from = start === null ? 0 : Math.max(0, (numeric(start) ?? 1) - 1)
   const n = fold ? toText(needle).toLowerCase() : toText(needle)
@@ -587,7 +626,7 @@ function run(node: Node, env: Env, c: Compiled): FValue {
         case 'ERROR':
           return Number.NaN
         case 'RECORD_ID':
-          return env.recordId
+          return env.record.id
         case 'SEARCH': {
           const at = position(arg(0), arg(1), arg(2), true)
           return at === -1 ? null : at + 1
@@ -632,6 +671,44 @@ function run(node: Node, env: Env, c: Compiled): FValue {
         }
         case 'IS_SAME':
           return sameDate(arg(0), arg(1), arg(2))
+        case 'IS_BEFORE':
+          return compareDates(arg(0), arg(1), arg(2), false)
+        case 'IS_AFTER':
+          return compareDates(arg(0), arg(1), arg(2), true)
+        case 'DATEADD': {
+          const unit = toText(arg(2)) as unitOfTime.DurationConstructor
+          const amount = numeric(arg(1))
+          if (amount === null) return Number.NaN
+          return isoOf(dateOf(arg(0)).add(Math.trunc(amount), unit))
+        }
+        case 'DATETIME_DIFF': {
+          const unit = arg(2) === null ? 'seconds' : (toText(arg(2)) as unitOfTime.Diff)
+          return dateOf(arg(0)).diff(dateOf(arg(1)), unit)
+        }
+        case 'DATETIME_PARSE': {
+          if (arg(1) === null) return isoOf(dateOf(arg(0)))
+          const locale = arg(2) === null ? undefined : toText(arg(2))
+          return isoOf(moment.utc(toText(arg(0)), toText(arg(1)), locale))
+        }
+        case 'DATESTR': {
+          const date = dateOf(arg(0))
+          return date.isValid() ? date.format('YYYY-MM-DD') : Number.NaN
+        }
+        case 'WEEKDAY':
+          return (dateOf(arg(0)).day() + (arg(1) === 'Monday' ? 6 : 0)) % 7
+        case 'TODAY':
+          return isoOf(dateOf(env.now).startOf('day'))
+        case 'NOW':
+          return env.now
+        case 'CREATED_TIME':
+          return env.record.createdTime
+        // A record keeps one modified time, so the fields named do not narrow it.
+        case 'LAST_MODIFIED_TIME':
+          return env.record.modifiedTime
+        case 'REGEX_MATCH': {
+          const pattern = regexOf(toText(arg(1)))
+          return pattern === null ? Number.NaN : pattern.test(toText(arg(0)))
+        }
         default:
           throw new Error(`unimplemented formula function ${node.name}`)
       }

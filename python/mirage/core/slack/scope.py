@@ -59,6 +59,13 @@ SCOPES = (
     Scope(
         kind="file_blob", segments=_DAY + ("files", Slot("blob")), leaf=True
     ),
+    Scope(kind="threads", segments=_DAY + ("threads",)),
+    Scope(
+        kind="thread",
+        segments=_DAY + ("threads", Slot("thread")),
+        leaf=True,
+        filetype=ContentType.TEXT,
+    ),
 )
 
 detect_scope = make_detect_scope(SCOPES)

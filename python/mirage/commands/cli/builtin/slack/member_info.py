@@ -16,7 +16,7 @@ from mirage.accessor.slack import SlackAccessor
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_bytes
-from mirage.core.slack.users import get_user_profile
+from mirage.core.slack.users import get_user_profile, own_user_id
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -28,5 +28,6 @@ async def member_info(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    user = await get_user_profile(accessor, fl.as_str("user", ""))
+    user_id = fl.as_str("user") or await own_user_id(accessor)
+    user = await get_user_profile(accessor, user_id)
     return compact_json_bytes(user), IOResult()

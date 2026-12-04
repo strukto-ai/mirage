@@ -16,7 +16,11 @@ from mirage.accessor.slack import SlackAccessor
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_bytes
-from mirage.core.slack.users import list_users, search_users
+from mirage.core.slack.users import (
+    list_channel_members,
+    list_users,
+    matching_users,
+)
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -28,9 +32,10 @@ async def list_members(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    query = fl.as_str("query")
-    if query:
-        users = await search_users(accessor, query)
+    channel = fl.as_str("channel")
+    if channel:
+        users = await list_channel_members(accessor, channel)
     else:
         users = await list_users(accessor)
+    users = matching_users(users, fl.as_str("query", ""))
     return compact_json_bytes(users), IOResult()

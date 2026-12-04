@@ -1,14 +1,23 @@
 import pytest
 
+from mirage.core.slack.client import SlackApiError
 from mirage.core.slack.events.hook import SlackEventHook
+from mirage.core.slack.events.payload import day_of
 from mirage.types import FileChangeKind, PathSpec
 from mirage.vfs.slack import SlackVFS
 from mirage.vfs.slack.config import SlackConfig
-from tests.fixtures.slack_workspace import SlackWorkspace
+from tests.fixtures.slack_workspace import REPLIES, SlackWorkspace
 
 TS = "1755300600.000100"
 LATE = "1755320400.000100"
+# "coffee is ready" and "lunch at noon" in general, the fixture's own.
+COFFEE = "1762131600.000001"
+LUNCH = "1762214460.000001"
 INFO = "/api/conversations.info"
+
+
+def _day_of(ts: str) -> str:
+    return f"/s/channels/general__C1/{day_of(ts)}"
 
 
 def _root() -> PathSpec:
@@ -67,6 +76,107 @@ async def test_a_deletion_refreshes_the_day_it_happened_on(slack_workspace):
 
 
 @pytest.mark.asyncio
+async def test_a_reply_refreshes_its_parents_day(slack_workspace):
+    events = await _map(
+        _hook(slack_workspace),
+        "message",
+        {"channel": "C1", "ts": LATE, "thread_ts": TS},
+    )
+    day = "/s/channels/general__C1/2025-08-15"
+    assert [(e.kind, e.path.virtual) for e in events] == [
+        (FileChangeKind.UPDATE, f"{day}/chat.jsonl"),
+        (FileChangeKind.UPDATE, f"{day}/threads/{TS}.jsonl"),
+    ]
+
+
+def _item(event: str, ts: str) -> dict:
+    # A reaction names its message by ts; a pin carries the message.
+    named = {"message": {"ts": ts}} if event.startswith("pin") else {"ts": ts}
+    return {"item": {"channel": "C1", **named}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", ["reaction_added", "pin_removed"])
+async def test_a_reaction_in_a_thread_updates_the_threads_file(
+    slack_workspace, event
+):
+    # A reply sits in its parent's day's thread file, whatever day it was
+    # sent on, and the event names the reply alone.
+    reply = await slack_workspace.post("C1", "pizza", thread_ts=LUNCH)
+    hook = _hook(slack_workspace)
+    day = "/s/channels/general__C1/2025-11-04"
+    for ts in (LUNCH, reply):
+        events = await _map(hook, event, _item(event, ts))
+        assert [(e.kind, e.path.virtual) for e in events] == [
+            (FileChangeKind.UPDATE, f"{_day_of(ts)}/chat.jsonl"),
+            (FileChangeKind.UPDATE, f"{day}/threads/{LUNCH}.jsonl"),
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(503, "service_unavailable"), (200, "internal_error")],
+)
+async def test_a_thread_lookup_that_fails_is_the_consumers_to_retry(
+    slack_workspace, status, error
+):
+    # Slack did not answer the question, so the event is not mapped at all;
+    # it says so with an HTTP error or in an answer that is not ok.
+    await slack_workspace.run.answer_next(
+        "GET", REPLIES, status, {"ok": False, "error": error}
+    )
+    with pytest.raises(SlackApiError):
+        await _map(
+            _hook(slack_workspace),
+            "reaction_added",
+            _item("reaction_added", LUNCH),
+        )
+
+
+@pytest.mark.asyncio
+async def test_an_event_that_names_no_message_maps_to_nothing(slack_workspace):
+    events = await _map(_hook(slack_workspace), "reaction_added", {"item": {}})
+    assert events == ()
+
+
+@pytest.mark.asyncio
+async def test_a_thread_whose_ts_names_no_day_maps_to_nothing(slack_workspace):
+    reply = {"channel": "C1", "ts": TS, "thread_ts": "soon"}
+    assert await _map(_hook(slack_workspace), "message", reply) == ()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_thread_lookup_keeps_the_transcript_update(
+    slack_workspace,
+):
+    await slack_workspace.post("C1", "pizza", thread_ts=LUNCH)
+    await slack_workspace.run.answer_next(
+        "GET", REPLIES, 200, {"ok": False, "error": "missing_scope"}
+    )
+    events = await _map(
+        _hook(slack_workspace),
+        "reaction_added",
+        _item("reaction_added", LUNCH),
+    )
+    assert [e.path.virtual.rsplit("/", 1)[1] for e in events] == ["chat.jsonl"]
+
+
+@pytest.mark.asyncio
+async def test_a_reaction_outside_a_thread_updates_no_thread(slack_workspace):
+    # One that never had a reply, and one Slack no longer holds.
+    for ts in (COFFEE, TS):
+        events = await _map(
+            _hook(slack_workspace),
+            "reaction_added",
+            {"item": {"channel": "C1", "ts": ts}},
+        )
+        assert [e.path.virtual.rsplit("/", 1)[1] for e in events] == [
+            "chat.jsonl"
+        ]
+
+
+@pytest.mark.asyncio
 async def test_a_dm_is_named_after_the_other_person(slack_workspace):
     # D1 is ana's DM, so its directory takes her name from users.info.
     events = await _map(
@@ -101,9 +211,7 @@ async def test_a_reaction_updates_the_transcript_it_annotates(
 @pytest.mark.asyncio
 async def test_a_pin_updates_the_transcript(slack_workspace):
     events = await _map(
-        _hook(slack_workspace),
-        "pin_added",
-        {"item": {"channel": "C1", "ts": TS}},
+        _hook(slack_workspace), "pin_added", _item("pin_added", TS)
     )
     assert events[0].kind is FileChangeKind.UPDATE
 

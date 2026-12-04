@@ -12,19 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonObj } from './json.ts'
-
 export const FOLDER_MIME = 'application/vnd.google-apps.folder'
 export const DOC_MIME = 'application/vnd.google-apps.document'
 export const SHEET_MIME = 'application/vnd.google-apps.spreadsheet'
 export const SLIDE_MIME = 'application/vnd.google-apps.presentation'
 export const FORM_MIME = 'application/vnd.google-apps.form'
-
-export const OWNER: JsonObj = {
-  displayName: 'Integ User',
-  emailAddress: 'integ@example.com',
-  me: true,
-}
 
 export function isNativeMime(mime: string): boolean {
   return mime === DOC_MIME || mime === SHEET_MIME || mime === SLIDE_MIME

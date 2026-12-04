@@ -14,7 +14,10 @@
 
 import { dayStat, guardDay } from '../time_range.ts'
 import type { SlackAccessor } from '../../accessor/slack.ts'
+import { enoent } from '../../errors/fs.ts'
 import { makeStat, type StatHook } from '../hierarchy/stat.ts'
+import { refusalsDenied } from './client.ts'
+import { sizedThreadJsonl } from './history.ts'
 import { detectScope } from './scope.ts'
 
 // A chat.jsonl, a files directory or a blob is what its day's listing names,
@@ -22,4 +25,17 @@ import { detectScope } from './scope.ts'
 // what is listed.
 const day: StatHook<SlackAccessor> = dayStat<SlackAccessor>(guardDay)
 
-export const stat = makeStat<SlackAccessor>(detectScope, { overrides: { day } })
+// A listing names a thread without reading it and Slack reports no size, so
+// the stat of one reads it for its own.
+const thread: StatHook<SlackAccessor> = async (accessor, match, path, entry) => {
+  await guardDay(accessor, match, path.virtual)
+  if (entry === null) throw enoent(path)
+  if (entry.size !== null) return entry
+  const { channel_id: channelId, thread_ts: threadTs } = entry.extra
+  const body = await refusalsDenied(path, () =>
+    sizedThreadJsonl(accessor, String(channelId), String(threadTs)),
+  )
+  return entry.with({ size: body.byteLength })
+}
+
+export const stat = makeStat<SlackAccessor>(detectScope, { overrides: { day, thread } })

@@ -21,7 +21,12 @@ import type { FileStat, PathSpec } from '../../types.ts'
 import { enoent } from '../../errors/fs.ts'
 import { makeRead, makeReadRange, perKind } from '../hierarchy/read.ts'
 import type { ScopeMatch } from '../hierarchy/scope.ts'
-import { fetchMessagesForDay, getHistoryJsonl, streamMessagesForDay } from './history.ts'
+import {
+  fetchMessagesForDay,
+  getHistoryJsonl,
+  readThreadJsonl,
+  streamMessagesForDay,
+} from './history.ts'
 import { downloadFile, refusalsDenied } from './client.ts'
 import { getUserProfile, userJsonBytes } from './users.ts'
 import { detectScope } from './scope.ts'
@@ -36,6 +41,18 @@ async function readChat(
   await guardDay(accessor, match, path.virtual)
   const channelId = dayChannelId(path, entry, parent)
   return refusalsDenied(path, () => getHistoryJsonl(accessor, channelId, match.slots.day ?? ''))
+}
+
+async function readThread(
+  accessor: SlackAccessor,
+  match: ScopeMatch,
+  path: PathSpec,
+  entry: FileStat | null,
+): Promise<Uint8Array> {
+  await guardDay(accessor, match, path.virtual)
+  if (entry === null) throw enoent(path)
+  const { channel_id: channelId, thread_ts: threadTs } = entry.extra
+  return refusalsDenied(path, () => readThreadJsonl(accessor, String(channelId), String(threadTs)))
 }
 
 async function readUser(
@@ -85,6 +102,7 @@ async function readBlobRange(
 
 export const read = makeRead<SlackAccessor>(detectScope, {
   messages: readChat,
+  thread: readThread,
   user: readUser,
   file_blob: readBlob,
 })

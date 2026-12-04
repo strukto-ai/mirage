@@ -7,7 +7,7 @@
       "command": "slack --help | head -n 1",
       "expect": {
         "exit": 0,
-        "stdout": "usage: slack [-h] {send-message,edit-message,delete-message,upload-file,read-messages,open-conversation,list-channels,schedule-message,list-scheduled-messages,delete-scheduled-message,react,reactions,pin-message,unpin-message,list-pins,member-info,list-members,emoji-list,search} ...\n",
+        "stdout": "usage: slack [-h] {send-message,edit-message,delete-message,upload-file,read-messages,open-conversation,list-channels,schedule-message,list-scheduled-messages,delete-scheduled-message,react,reactions,pin-message,unpin-message,list-pins,member-info,list-members,list-files,emoji-list,search} ...\n",
         "stderr": ""
       }
     },
@@ -183,7 +183,7 @@
       "command": "slack search --query 'from:@priya Quokka' | jq -r '.messages.matches[].ts'",
       "expect": {
         "exit": 0,
-        "stdout": "1767691369.000536\n1767888155.000553\n",
+        "stdout": "1767888155.000553\n1767691369.000536\n",
         "stderr": ""
       }
     },
@@ -494,6 +494,50 @@
       "expect": {
         "exit": 0,
         "stdout": "[206,206,\"start\",\"r205\"]\n[205,205,\"r1\",\"r205\"]\n[206,206,\"start\",\"r205\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_list_files",
+      "seq": 110000530,
+      "targets": ["cli-slack"],
+      "command": "slack list-files --count 2 | jq -c '[.paging.count, .paging.page, (.files | length)]'; slack list-files --channel C1 | jq -r '.files[0].name'; slack list-files --user U404; slack list-files --channel C404",
+      "expect": {
+        "exit": 1,
+        "stdout": "[2,1,2]\nreply.txt\n",
+        "stderr": "slack list-files: Slack API error (files.list): user_not_found\nslack list-files: Slack API error (files.list): channel_not_found\n"
+      }
+    },
+    {
+      "id": "sl_list_members_of_a_channel",
+      "seq": 110000531,
+      "targets": ["cli-slack"],
+      "command": "slack list-members --channel C2 | jq -c '[.[].id]'; slack list-members --channel C2 --query a | jq -r '.[0].name'; slack list-members --channel C404",
+      "expect": {
+        "exit": 1,
+        "stdout": "[\"U1\",\"U11\",\"U13\",\"U14\",\"U16\",\"U17\",\"U2\",\"U3\",\"U4\",\"U7\",\"U8\"]\nalice\n",
+        "stderr": "slack list-members: Slack API error (conversations.members): channel_not_found\n"
+      }
+    },
+    {
+      "id": "sl_member_info_is_your_own",
+      "seq": 110000532,
+      "targets": ["cli-slack"],
+      "command": "slack member-info | jq -r .name",
+      "expect": {
+        "exit": 0,
+        "stdout": "mirage-integ\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_a_thread_is_a_file",
+      "seq": 110000533,
+      "targets": ["cli-slack"],
+      "command": "p=$(slack send-message --channel C2 --text 'who has the keys' | jq -r .ts); slack send-message --channel C2 --thread-ts $p --text 'front desk' > /dev/null; f=$(ls /slack/channels/*__C2/*/threads/$p.jsonl); jq -r .text \"$f\"; [ $(stat -c %s \"$f\") = $(wc -c < \"$f\") ] && echo same size; jq -r 'select(.ts == \"'$p'\") | .reply_count' \"${f%/threads/*}/chat.jsonl\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "who has the keys\nfront desk\nsame size\n1\n",
         "stderr": ""
       }
     }

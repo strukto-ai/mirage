@@ -841,7 +841,8 @@ class GwsService:
                     resp.raise_for_status()
                     sheet_id = (await resp.json())["spreadsheetId"]
                 async with session.post(
-                    f"{url}/v4/spreadsheets/{sheet_id}/values/Sheet1:append",
+                    f"{url}/v4/spreadsheets/{sheet_id}/values/Sheet1:append"
+                    "?valueInputOption=USER_ENTERED",
                     json={"values": entry["rows"]},
                 ) as resp:
                     resp.raise_for_status()
@@ -1823,6 +1824,32 @@ class TavilyService:
                 {"api_key": self.API_KEY, "base_url": self.base},
             )
         }
+
+    async def teardown(self) -> None:
+        await stop_kit_fake(self.process)
+
+
+class HubSpotService:
+    """Points the hubspot install at the HubSpot kit fake, which it owns.
+
+    Args:
+        base (str): the fake's origin.
+        process (asyncio.subprocess.Process): the running fake.
+    """
+
+    def __init__(self, base: str, process: asyncio.subprocess.Process) -> None:
+        self.base = base
+        self.process = process
+
+    @classmethod
+    async def create(cls) -> "HubSpotService":
+        base, process = await start_kit_fake("hubspot")
+        return cls(base, process)
+
+    def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
+        # What the fake accepts (integ/server/hubspot/config.ts).
+        config = {"token": "pat-integ", "base_url": self.base}
+        return {"hubspot": (cli_spec_for("hubspot"), config)}
 
     async def teardown(self) -> None:
         await stop_kit_fake(self.process)
@@ -2995,6 +3022,7 @@ Service = (
     | LinearService
     | DifyService
     | HttpService
+    | HubSpotService
     | TavilyService
     | DatabricksVolumeService
     | LangfuseService
@@ -3455,6 +3483,8 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
         return await DifyService.create(target)
     if target.get("service") == "tavily":
         return await TavilyService.create()
+    if target.get("service") == "hubspot":
+        return await HubSpotService.create()
     if target.get("service") == "langfuse":
         return await LangfuseService.create()
     if target.get("service") == "jaeger":
@@ -3533,6 +3563,7 @@ def cli_install(
             MCPService,
             NotionService,
             OpenAPIService,
+            HubSpotService,
             OutlookService,
             SlackService,
             TavilyService,

@@ -87,6 +87,15 @@ describe('gws tree', () => {
       'delete',
       'export',
     ])
+    expect(leaf('sheets', 'spreadsheets', 'values').subcommands.map((v) => v.name)).toEqual([
+      'get',
+      'update',
+      'append',
+      'clear',
+      'batchGet',
+      'batchUpdate',
+      'batchClear',
+    ])
     expect(leaf('slides').subcommands.map((v) => v.name)).toEqual(['presentations'])
     expect(leaf('slides', 'presentations').subcommands.map((v) => v.name)).toEqual([
       'get',
@@ -149,12 +158,14 @@ describe('gws tree', () => {
       'calendars',
       'events',
       'freebusy',
+      'settings',
     ])
     expect(leaf('calendar', 'events').subcommands.map((v) => v.name)).toEqual([
       'list',
       'get',
       'insert',
       'patch',
+      'update',
       'delete',
     ])
     expect(GWS.handlers[['calendar', 'events', 'list'].join(' ')]?.write).toBe(false)
@@ -510,6 +521,30 @@ describe('gws api passthrough', () => {
       context({ flags: { params: '{"fileId": "f1"}' } }),
     )
     expect(vi.mocked(client.googleGetStream).mock.calls[0]?.[1]).toMatch(/\/files\/f1\/export$/)
+  })
+
+  it('streams the file of a media download', async () => {
+    vi.mocked(client.googleGetStream).mockReset()
+    await runGwsMethod(
+      method('drive.files.get'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { params: '{"fileId": "f1", "alt": "media"}' } }),
+    )
+    const url = vi.mocked(client.googleGetStream).mock.calls[0]?.[1]
+    expect(url).toMatch(/\/files\/f1\?alt=media$/)
+  })
+
+  // Twin of test_a_write_asking_for_media_is_still_sent.
+  it('still sends a write that asks for media', async () => {
+    vi.mocked(client.googleGetStream).mockReset()
+    vi.mocked(client.googleRequest).mockReset().mockResolvedValue({ id: 'f1' })
+    const flags = { params: '{"fileId": "f1", "alt": "media"}', json: '{"name": "renamed.pdf"}' }
+    await runGwsMethod(method('drive.files.update'), ACCESSOR, [], [], context({ flags }))
+    expect(vi.mocked(client.googleGetStream)).not.toHaveBeenCalled()
+    const call = vi.mocked(client.googleRequest).mock.calls.at(-1)
+    expect([call?.[1], call?.[3]?.json]).toEqual(['PATCH', { name: 'renamed.pdf' }])
   })
 
   it.each([null, 4])('files export streams and closes after %s bytes', async (count) => {

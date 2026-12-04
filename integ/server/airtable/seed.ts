@@ -221,7 +221,7 @@ export async function afterSeed(
   for (const b of bases) need(isId('app', b.id), `base id ${b.id} is not app + 14 characters`)
   const userIds = await checkAccounts(db, tenant, new Set(bases.map((b) => b.id)))
   for (const b of bases) {
-    const world = await loadWorld(sql, tenant, b.id)
+    const world = await loadWorld(sql, tenant, b.id, '')
     if (world === null) continue
     convertBase(world)
     await saveWorld(sql, world)

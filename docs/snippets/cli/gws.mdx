@@ -19,6 +19,13 @@ This list is generated from Mirage's registered command tree.
 | `gws sheets spreadsheets get` | GET /spreadsheets/&#123;spreadsheetId&#125; (Google sheets API passthrough) |
 | `gws sheets spreadsheets create` | POST /spreadsheets (Google sheets API passthrough) |
 | `gws sheets spreadsheets batchUpdate` | POST /spreadsheets/&#123;spreadsheetId&#125;:batchUpdate (Google sheets API passthrough) |
+| `gws sheets spreadsheets values get` | GET /spreadsheets/&#123;spreadsheetId&#125;/values/&#123;range&#125; (Google sheets API passthrough) |
+| `gws sheets spreadsheets values update` | PUT /spreadsheets/&#123;spreadsheetId&#125;/values/&#123;range&#125; (Google sheets API passthrough) |
+| `gws sheets spreadsheets values append` | POST /spreadsheets/&#123;spreadsheetId&#125;/values/&#123;range&#125;:append (Google sheets API passthrough) |
+| `gws sheets spreadsheets values clear` | POST /spreadsheets/&#123;spreadsheetId&#125;/values/&#123;range&#125;:clear (Google sheets API passthrough) |
+| `gws sheets spreadsheets values batchGet` | GET /spreadsheets/&#123;spreadsheetId&#125;/values:batchGet (Google sheets API passthrough) |
+| `gws sheets spreadsheets values batchUpdate` | POST /spreadsheets/&#123;spreadsheetId&#125;/values:batchUpdate (Google sheets API passthrough) |
+| `gws sheets spreadsheets values batchClear` | POST /spreadsheets/&#123;spreadsheetId&#125;/values:batchClear (Google sheets API passthrough) |
 | `gws sheets read` | Read a cell range. Aliases: `+read`. |
 | `gws sheets write` | Overwrite a range with 2D values |
 | `gws sheets append` | Append rows after a range. Aliases: `+append`. |
@@ -35,8 +42,11 @@ This list is generated from Mirage's registered command tree.
 | `gws calendar events get` | GET /calendars/&#123;calendarId&#125;/events/&#123;eventId&#125; (Google calendar API passthrough) |
 | `gws calendar events insert` | POST /calendars/&#123;calendarId&#125;/events (Google calendar API passthrough) |
 | `gws calendar events patch` | PATCH /calendars/&#123;calendarId&#125;/events/&#123;eventId&#125; (Google calendar API passthrough) |
+| `gws calendar events update` | PUT /calendars/&#123;calendarId&#125;/events/&#123;eventId&#125; (Google calendar API passthrough) |
 | `gws calendar events delete` | DELETE /calendars/&#123;calendarId&#125;/events/&#123;eventId&#125; (Google calendar API passthrough) |
 | `gws calendar freebusy query` | POST /freeBusy (Google calendar API passthrough) |
+| `gws calendar settings list` | GET /users/me/settings (Google calendar API passthrough) |
+| `gws calendar settings get` | GET /users/me/settings/&#123;setting&#125; (Google calendar API passthrough) |
 | `gws forms forms create` | POST /forms (Google forms API passthrough) |
 | `gws forms forms get` | GET /forms/&#123;formId&#125; (Google forms API passthrough) |
 | `gws forms forms batchUpdate` | POST /forms/&#123;formId&#125;:batchUpdate (Google forms API passthrough) |

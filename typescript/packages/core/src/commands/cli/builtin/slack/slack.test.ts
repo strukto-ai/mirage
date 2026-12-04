@@ -28,6 +28,7 @@ import { deleteScheduledMessage } from './delete_scheduled_message.ts'
 import { editMessage } from './edit_message.ts'
 import { emojiList } from './emoji_list.ts'
 import { listChannels } from './list_channels.ts'
+import { listFiles } from './list_files.ts'
 import { listMembers } from './list_members.ts'
 import { listPins } from './list_pins.ts'
 import { listScheduledMessages } from './list_scheduled_messages.ts'
@@ -49,6 +50,7 @@ import {
   HISTORY,
   POST,
   SEARCH_MESSAGES,
+  SEARCHER,
   SlackWorkspace,
 } from '../../../../../tests/core/slack/workspace.ts'
 
@@ -58,7 +60,7 @@ function leafSpec(leaf: string): CommandSpec {
   return spec
 }
 
-function leafContext(leaf: string, flags: Record<string, string> = {}): Context {
+function leafContext(leaf: string, flags: Record<string, string | number> = {}): Context {
   return context({ flags, spec: leafSpec(leaf) })
 }
 
@@ -105,6 +107,7 @@ const VERBS = [
   'list-pins',
   'member-info',
   'list-members',
+  'list-files',
   'emoji-list',
   'search',
 ]
@@ -272,6 +275,30 @@ describe('slack verbs', () => {
       await listMembers(accessor, [], [], leafContext('list-members')),
     )) as { name: string }[]
     expect(everyone.map((u) => u.name)).toEqual(['ana', 'ben'])
+    const inRandom = (await json(
+      await listMembers(accessor, [], [], leafContext('list-members', { channel: 'C2' })),
+    )) as { name: string }[]
+    expect(inRandom.map((u) => u.name)).toEqual(['ana'])
+  })
+
+  it('member-info without a user is your own', async () => {
+    const ben = workspace.accessor({ token: SEARCHER })
+    const own = (await json(await memberInfo(ben, [], [], leafContext('member-info')))) as {
+      name: string
+    }
+    expect(own.name).toBe('ben')
+  })
+
+  it.each([
+    [{ count: 3 }, ['data.bin', 'notes.txt', 'report.pdf']],
+    [{ count: 3, page: 2 }, ['plan.txt']],
+    [{ channel: 'C2' }, ['plan.txt']],
+    [{ user: 'U2' }, []],
+  ])('list-files lists the shared files for %j', async (flags, names) => {
+    const listed = (await json(
+      await listFiles(workspace.accessor(), [], [], leafContext('list-files', flags)),
+    )) as { files: { name: string }[] }
+    expect(listed.files.map((f) => f.name).sort()).toEqual(names)
   })
 
   it('edits and deletes what the bot posted', async () => {

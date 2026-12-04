@@ -20,6 +20,7 @@ from mirage.commands.cli.builtin.slack.delete_scheduled_message import (
 from mirage.commands.cli.builtin.slack.edit_message import edit_message
 from mirage.commands.cli.builtin.slack.emoji_list import emoji_list
 from mirage.commands.cli.builtin.slack.list_channels import list_channels
+from mirage.commands.cli.builtin.slack.list_files import list_files
 from mirage.commands.cli.builtin.slack.list_members import list_members
 from mirage.commands.cli.builtin.slack.list_pins import list_pins
 from mirage.commands.cli.builtin.slack.list_scheduled_messages import (
@@ -45,8 +46,8 @@ from mirage.core.slack.config import SlackConfig
 # The slack program, spelled with the OpenClaw Slack action vocabulary
 # (kebab verbs: send-message, edit-message, delete-message, upload-file,
 # read-messages, open-conversation, pin-message, list-pins, member-info,
-# emoji-list). search, list-members, list-channels and the scheduled-message
-# verbs are mirage extensions.
+# emoji-list). search, list-members, list-channels, list-files and the
+# scheduled-message verbs are mirage extensions.
 # Install with a SlackConfig; two installs are two workspaces.
 SLACK = CLI(
     spec=CommandSpec(
@@ -222,12 +223,35 @@ SLACK = CLI(
             CommandSpec(
                 name="member-info",
                 description="Fetch one user's profile",
-                arguments=(Argument("--user", required=True),),
+                arguments=(
+                    Argument("--user", help="User ID (default: your own)"),
+                ),
             ),
             CommandSpec(
                 name="list-members",
                 description="List workspace members, optionally filtered",
-                arguments=(Argument("--query", help="Name or email filter"),),
+                arguments=(
+                    Argument("--query", help="Name or email filter"),
+                    Argument("--channel", help="Only this channel's members"),
+                ),
+            ),
+            CommandSpec(
+                name="list-files",
+                description="List shared files, newest first",
+                arguments=(
+                    Argument("--channel", help="Only files shared here"),
+                    Argument("--user", help="Only files this user shared"),
+                    Argument(
+                        "--count",
+                        type="int",
+                        help="Results per page (default 100)",
+                    ),
+                    Argument(
+                        "--page",
+                        type="int",
+                        help="1-based page number (default 1)",
+                    ),
+                ),
             ),
             CommandSpec(
                 name="emoji-list",
@@ -277,6 +301,7 @@ SLACK = CLI(
         "list-pins": CLIHandler(fn=list_pins),
         "member-info": CLIHandler(fn=member_info),
         "list-members": CLIHandler(fn=list_members),
+        "list-files": CLIHandler(fn=list_files),
         "emoji-list": CLIHandler(fn=emoji_list),
         "search": CLIHandler(fn=search),
     },

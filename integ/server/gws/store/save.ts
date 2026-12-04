@@ -344,6 +344,7 @@ export interface Rows {
     createdTime: string
     modifiedTime: string
     version: number
+    description: string
     originalFilename: string
     content: Uint8Array<ArrayBuffer>
     driveId: string | null
@@ -460,6 +461,7 @@ export interface Rows {
     endDateTime: string | null
     endTimeZone: string | null
     attendees: string | null
+    details: string
     created: string
     updated: string
     seq: number
@@ -590,6 +592,7 @@ export function buildRows(tenant: string, st: GwsState): Rows {
       createdTime: item.createdTime,
       modifiedTime: item.modifiedTime,
       version: item.version,
+      description: item.description,
       originalFilename: item.originalFilename,
       content: blob(item.content),
       driveId: orNull(item.driveId),
@@ -786,6 +789,7 @@ export function buildRows(tenant: string, st: GwsState): Rows {
         endDateTime: orNull(ev.end.dateTime),
         endTimeZone: orNull(ev.end.timeZone),
         attendees: ev.attendees === undefined ? null : JSON.stringify(ev.attendees),
+        details: JSON.stringify(ev.details),
         created: ev.created,
         updated: ev.updated,
         seq: (eventSeq += 1),

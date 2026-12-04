@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FlagView } from '../../../spec/flag_view.ts'
-import { listUsers, searchUsers } from '../../../../core/slack/users.ts'
+import { listChannelMembers, listUsers, matchingUsers } from '../../../../core/slack/users.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -27,10 +27,7 @@ export async function listMembers(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const query = fl.asStr('query')
-  const users =
-    query !== undefined && query !== ''
-      ? await searchUsers(accessor, query)
-      : await listUsers(accessor)
-  return [compactJsonBytes(users), new IOResult()]
+  const channel = fl.asStr('channel')
+  const users = channel ? await listChannelMembers(accessor, channel) : await listUsers(accessor)
+  return [compactJsonBytes(matchingUsers(users, fl.asStr('query', ''))), new IOResult()]
 }

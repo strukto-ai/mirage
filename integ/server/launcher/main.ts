@@ -39,6 +39,7 @@ import { onedriveFake } from '../onedrive/fake.ts'
 import { onenoteFake } from '../onenote/fake.ts'
 import { outlookFake } from '../outlook/fake.ts'
 import { outlookBackend } from '../outlook/imap.ts'
+import { hubspotFake } from '../hubspot/fake.ts'
 import { slackFake } from '../slack/fake.ts'
 import { tavilyFake } from '../tavily/fake.ts'
 import { trelloFake } from '../trello/fake.ts'
@@ -174,6 +175,7 @@ const REGISTRY: Record<string, Entry> = {
       'OUTLOOK',
     ),
   ),
+  hubspot: plain(hubspotFake),
   slack: plain(slackFake),
   tavily: plain(tavilyFake),
   trello: plain(trelloFake),

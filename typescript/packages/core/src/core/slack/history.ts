@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SlackAccessor } from '../../accessor/slack.ts'
+import { soleCommandStarted } from '../../cache/index/scope.ts'
 import { jsonlBytes } from '../render/json.ts'
 import { cursorPages } from './paginate.ts'
 import type { SlackMessage } from './types.ts'
@@ -129,6 +130,72 @@ export async function fetchThreadMessages(
   )
   messages.sort((a, b) => parseFloat(a.ts) - parseFloat(b.ts))
   return messages.slice(Math.max(messages.length - limit, 0))
+}
+
+/** A whole thread as JSONL, its parent first, clipped to the mount's time scope. */
+export async function getThreadJsonl(
+  accessor: SlackAccessor,
+  channelId: string,
+  threadTs: string,
+): Promise<Uint8Array> {
+  const all = Number.MAX_SAFE_INTEGER
+  const [start, end] = accessor.timeRange.clip(0, Number(END_OF_TIME))
+  const before = end < Number(END_OF_TIME) ? end.toFixed(6) : undefined
+  const messages = await fetchThreadMessages(accessor, channelId, threadTs, all, undefined, before)
+  return jsonlBytes(messages.filter((m) => start <= Number(m.ts) && Number(m.ts) < end))
+}
+
+/**
+ * A thread as JSONL: the one the running command already read, else read now
+ * and kept for that command. Outside any command nothing is kept, since no
+ * command bounds how long the thread would be served. Mirrors Python's
+ * `_kept_thread`.
+ */
+async function keptThread(
+  accessor: SlackAccessor,
+  channelId: string,
+  threadTs: string,
+): Promise<Uint8Array> {
+  const fetch = (): Promise<Uint8Array> => getThreadJsonl(accessor, channelId, threadTs)
+  const started = soleCommandStarted()
+  if (started === null) return fetch()
+  const key = `${String(started)}/${channelId}/${threadTs}`
+  if (accessor.sizedThreadKey !== key) {
+    accessor.sizedThread.clear()
+    accessor.sizedThreadKey = key
+  }
+  return accessor.sizedThread.get(key, fetch)
+}
+
+/**
+ * A thread as JSONL for the size its stat reports, kept for the read of it
+ * that follows in the same command. A command stats a file, often more than
+ * once, and then reads it, so only the last thread sized is kept, only for the
+ * command that sized it, and for at most `LISTING_TRUST_WINDOW` seconds (none
+ * under `fresh`). That command's later stats and its read take it instead of
+ * reading the thread again. Mirrors Python's `sized_thread_jsonl`.
+ */
+export function sizedThreadJsonl(
+  accessor: SlackAccessor,
+  channelId: string,
+  threadTs: string,
+): Promise<Uint8Array> {
+  return keptThread(accessor, channelId, threadTs)
+}
+
+/**
+ * A thread as JSONL for its read: the one the running command's stat just
+ * read (`sizedThreadJsonl`), else read now. Either way the thread is no
+ * longer kept. Mirrors Python's `read_thread_jsonl`.
+ */
+export async function readThreadJsonl(
+  accessor: SlackAccessor,
+  channelId: string,
+  threadTs: string,
+): Promise<Uint8Array> {
+  const body = await keptThread(accessor, channelId, threadTs)
+  accessor.sizedThread.clear()
+  return body
 }
 
 export async function fetchRecentMessages(

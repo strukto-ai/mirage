@@ -16,7 +16,7 @@ import pytest
 
 from mirage.core.slack.client import SlackApiError
 from mirage.core.slack.stat import stat
-from mirage.types import ContentType, FileType, PathSpec
+from mirage.types import ContentType, FileStat, FileType, PathSpec
 from mirage.vfs.slack import SlackVFS
 from tests.fixtures.mounted import Mounted
 from tests.fixtures.slack_workspace import HISTORY, LISTING
@@ -58,6 +58,41 @@ async def test_stat_channel(slack_workspace):
     assert result.extra["channel_id"] == "C1"
     # A channel is dated by its creation.
     assert result.modified == "2025-11-03T00:00:00Z"
+
+
+@pytest.mark.asyncio
+async def test_a_threads_stat_reads_it_for_its_size(slack_workspace):
+    # A listing names a thread without its size, and a kernel mount
+    # serves only as many bytes as a stat reports.
+    lunch = "1762214460.000001"
+    await slack_workspace.post("C1", "pizza please", thread_ts=lunch)
+    mounted = _mounted(slack_workspace)
+    thread = f"/channels/general__C1/2025-11-04/threads/{lunch}.jsonl"
+    result = await mounted.stat(thread)
+    assert result.size == len(await mounted.read(thread)) > 0
+
+
+@pytest.mark.asyncio
+async def test_a_thread_no_listing_names_is_absent(slack_workspace):
+    await slack_workspace.post("C1", "pizza", thread_ts="1762214460.000001")
+    mounted = _mounted(slack_workspace)
+    thread = "/channels/general__C1/2025-11-04/threads/1.jsonl"
+    with pytest.raises(FileNotFoundError):
+        await mounted.stat(thread)
+    with pytest.raises(FileNotFoundError):
+        await mounted.read(thread)
+
+
+@pytest.mark.asyncio
+async def test_a_thread_row_that_has_its_size_is_its_stat(slack_workspace):
+    thread = "/channels/general__C1/2025-11-04/threads/1.jsonl"
+    row = FileStat(name="1.jsonl", type=FileType.FILE, size=5)
+    spec = PathSpec(
+        vfs_path=thread.lstrip("/"),
+        virtual=thread,
+        directory=thread.rsplit("/", 1)[0],
+    )
+    assert await stat(slack_workspace.accessor(), spec, row) is row
 
 
 @pytest.mark.asyncio

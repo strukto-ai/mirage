@@ -1,0 +1,64 @@
+---
+title: HubSpot CLI
+sidebarTitle: HubSpot
+icon: /images/hubspot-logo.svg
+description: Set up the HubSpot CLI.
+---
+
+import License from '/snippets/cli/license/hubspot.mdx'
+
+<div className="not-prose flex flex-wrap gap-2 my-4">
+  <span title="Python" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><img noZoom src="/images/python-logo.svg" alt="" className="w-4 h-4 m-0" /></span>
+  <span title="Node.js" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><Icon icon="node-js" size={14} /></span>
+  <span title="Browser" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><Icon icon="globe" size={14} /></span>
+  <span title="Cloudflare" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><img noZoom src="/images/cloudflare-logo.svg" alt="" className="w-4 h-4 m-0" /></span>
+</div>
+
+The commands follow the CRM part of HubSpot's [Agent CLI](https://developers.hubspot.com/docs/developer-tooling/local-development/agent-cli/guide).
+
+Create a [service key](https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/account-service-keys)
+in HubSpot with the CRM scopes the CLI needs, then register it on an existing
+`ws`. For a second account, register the CLI again under another name.
+
+<Tabs>
+  <Tab title="YAML" icon="file-code">
+    ```yaml workspace.yaml
+    clis:
+      hubspot:
+        cli: hubspot
+        machine: in_process
+        config:
+          token: ${HUBSPOT_TOKEN}
+    ```
+  </Tab>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from mirage.commands.cli.builtin.hubspot import HUBSPOT
+    from mirage.core.hubspot.config import HubSpotConfig
+
+    config = HubSpotConfig(token="pat-...")
+    ws.register_cli("hubspot", HUBSPOT, config)
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { HUBSPOT } from '@struktoai/mirage-node'
+
+    const config = { token: 'pat-...' }
+    ws.registerCli('hubspot', HUBSPOT, config)
+    ```
+  </Tab>
+</Tabs>
+
+## SDK guides
+
+<CardGroup cols={2}>
+  <Card title="Python" icon="/images/python-logo.svg" href="/python/cli/hubspot">
+    Every command, its flags and behavior.
+  </Card>
+  <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/cli/hubspot">
+    Every command, its flags and behavior.
+  </Card>
+</CardGroup>
+
+<License />

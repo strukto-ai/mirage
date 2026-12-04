@@ -47,13 +47,15 @@ def item_channel(payload: JsonValue) -> tuple[str | None, str | None]:
 
     Both wrap the thing they happened to in an ``item`` rather than
     naming it at the top level, and both spell the id ``channel``
-    inside it where ``file_shared`` spells it ``channel_id`` outside.
+    inside it where ``file_shared`` spells it ``channel_id`` outside. A
+    reaction names its message by ``ts``; a pin carries the message.
 
     Args:
         payload (JsonValue): The event body.
     """
     item = field(payload, "item")
-    return text_field(item, "channel"), text_field(item, "ts")
+    ts = text_field(item, "ts") or text_field(field(item, "message"), "ts")
+    return text_field(item, "channel"), ts
 
 
 def subject(payload: JsonValue) -> JsonValue:
@@ -108,7 +110,7 @@ def affected_ts(payload: JsonValue) -> tuple[str, ...]:
 
     Usually just the message's own, but a thread reply is the case that
     breaks that: ``chat.jsonl`` renders ``conversations.history``, which
-    returns parents only, so a reply is in no day file at all. What
+    returns parents only, so a reply is in no day's chat. What
     changed is the *parent's* row, whose ``reply_count`` and
     ``latest_reply`` the same listing carries, in the parent's day. A
     reply to a week-old thread therefore refreshes a week-old

@@ -31,6 +31,11 @@ import type {
   Spreadsheet,
 } from './types.ts'
 
+export interface Account {
+  emailAddress: string
+  displayName: string
+}
+
 export const SYSTEM_LABELS = [
   'INBOX',
   'SENT',
@@ -51,7 +56,6 @@ export const SYSTEM_LABELS = [
 // Non-UTC on purpose: a UTC default would hide exactly the day-bucketing
 // bugs this mock exists to catch. /reset can pin a different one.
 export const DEFAULT_CALENDAR_TZ = 'Asia/Hong_Kong'
-export const PRIMARY_CALENDAR_ID = 'integ@example.com'
 
 export const ID_WIDTH = 4
 export const EVENT_ID_WIDTH = 23
@@ -103,6 +107,15 @@ export class GwsState {
   constructor(epochMs: number, ticks = 0) {
     this.epochMs = epochMs
     this.ticks = ticks
+  }
+
+  // The account every call acts as: the one whose primary calendar this is.
+  // Google names that calendar by the account's address.
+  account(): Account {
+    const own = [...this.calendars.values()].find((cal) => cal.primary === true)
+    return own === undefined
+      ? { emailAddress: 'integ@example.com', displayName: 'Integ User' }
+      : { emailAddress: own.id, displayName: own.summary }
   }
 
   // Record that a Drive file was made, changed or removed, for changes.list,

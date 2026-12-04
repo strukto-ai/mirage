@@ -261,6 +261,10 @@
         "SSH_HOST"
       ]
     },
+    "hubspot": {
+      "python": [],
+      "typescript": []
+    },
     "tavily": {
       "python": [],
       "typescript": []
@@ -2866,6 +2870,25 @@
       "cli_door": "yaml",
       "clis": [
         "items"
+      ],
+      "mounts": [
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ]
+    },
+    {
+      "id": "cli-hubspot",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "hubspot",
+      "facet": "cli",
+      "clis": [
+        "hubspot"
       ],
       "mounts": [
         {

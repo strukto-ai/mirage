@@ -66,6 +66,7 @@ const FAKES = {
   dify: { port: 5102 },
   mem0: { port: 5103 },
   tavily: { port: 5111 },
+  hubspot: { port: 5113 },
   gws: { port: 19999 },
 }
 // The mcp CLI's fake, a process of its own as CI runs it.
@@ -392,6 +393,15 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       mounts: mounts(target, () => ({})),
       ...(target.clis?.includes('tvly') === true
         ? { clis: { tvly: { cli: 'tvly', machine: 'in_process', config } } }
+        : {}),
+    }
+  },
+  hubspot: async (target) => {
+    const config = { token: 'pat-integ', base_url: env('HUBSPOT_URL') }
+    return {
+      mounts: mounts(target, () => ({})),
+      ...(target.clis?.includes('hubspot') === true
+        ? { clis: { hubspot: { cli: 'hubspot', machine: 'in_process', config } } }
         : {}),
     }
   },

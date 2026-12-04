@@ -22,6 +22,7 @@ import { listChannels } from './list_channels.ts'
 import { scheduleMessage } from './schedule_message.ts'
 import { listScheduledMessages } from './list_scheduled_messages.ts'
 import { deleteScheduledMessage } from './delete_scheduled_message.ts'
+import { listFiles } from './list_files.ts'
 import { listMembers } from './list_members.ts'
 import { listPins } from './list_pins.ts'
 import { memberInfo } from './member_info.ts'
@@ -39,8 +40,8 @@ import { uploadFile } from './upload_file.ts'
 // The slack program, spelled with the OpenClaw Slack action vocabulary
 // (kebab verbs: send-message, edit-message, delete-message, upload-file,
 // read-messages, open-conversation, pin-message, list-pins, member-info,
-// emoji-list). search, list-members, list-channels and the scheduled-message
-// verbs are mirage extensions.
+// emoji-list). search, list-members, list-channels, list-files and the
+// scheduled-message verbs are mirage extensions.
 // Install with a SlackConfig; two installs are two workspaces.
 export const SLACK = new CLI({
   spec: new CommandSpec({
@@ -188,12 +189,25 @@ export const SLACK = new CLI({
       new CommandSpec({
         name: 'member-info',
         description: "Fetch one user's profile",
-        arguments: [new Argument('--user', { required: true })],
+        arguments: [new Argument('--user', { help: 'User ID (default: your own)' })],
       }),
       new CommandSpec({
         name: 'list-members',
         description: 'List workspace members, optionally filtered',
-        arguments: [new Argument('--query', { help: 'Name or email filter' })],
+        arguments: [
+          new Argument('--query', { help: 'Name or email filter' }),
+          new Argument('--channel', { help: "Only this channel's members" }),
+        ],
+      }),
+      new CommandSpec({
+        name: 'list-files',
+        description: 'List shared files, newest first',
+        arguments: [
+          new Argument('--channel', { help: 'Only files shared here' }),
+          new Argument('--user', { help: 'Only files this user shared' }),
+          new Argument('--count', { type: 'int', help: 'Results per page (default 100)' }),
+          new Argument('--page', { type: 'int', help: '1-based page number (default 1)' }),
+        ],
       }),
       new CommandSpec({ name: 'emoji-list', description: "List the workspace's custom emoji" }),
       new CommandSpec({
@@ -228,6 +242,7 @@ export const SLACK = new CLI({
     'list-pins': new CLIHandler({ fn: listPins }),
     'member-info': new CLIHandler({ fn: memberInfo }),
     'list-members': new CLIHandler({ fn: listMembers }),
+    'list-files': new CLIHandler({ fn: listFiles }),
     'emoji-list': new CLIHandler({ fn: emojiList }),
     search: new CLIHandler({ fn: search }),
   },

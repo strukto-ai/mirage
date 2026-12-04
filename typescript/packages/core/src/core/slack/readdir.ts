@@ -255,23 +255,31 @@ async function dayListing(
       )
     }
   }
-  return new DirListing({
-    entries: [
+  const entries = [
+    new FileStat({
+      name: 'chat.jsonl',
+      type: FileType.FILE,
+      content: ContentType.TEXT,
+      size: jsonlBytes(messages).byteLength,
+      extra: { channel_id: channelId },
+    }),
+    new FileStat({
+      name: 'files',
+      type: FileType.DIRECTORY,
+      extra: { channel_id: channelId, date: dateStr },
+    }),
+  ]
+  const threads = messages.filter((m) => Boolean(m.reply_count)).map((m) => m.ts)
+  if (threads.length > 0) {
+    entries.push(
       new FileStat({
-        name: 'chat.jsonl',
-        type: FileType.FILE,
-        content: ContentType.TEXT,
-        size: jsonlBytes(messages).byteLength,
-        extra: { channel_id: channelId },
-      }),
-      new FileStat({
-        name: 'files',
+        name: 'threads',
         type: FileType.DIRECTORY,
-        extra: { channel_id: channelId, date: dateStr },
+        extra: { channel_id: channelId, threads },
       }),
-    ],
-    seeds: new Map([['files', blobs]]),
-  })
+    )
+  }
+  return new DirListing({ entries, seeds: new Map([['files', blobs]]) })
 }
 
 function listDay(accessor: SlackAccessor, match: ScopeMatch, own: FileStat): Promise<Listed> {
@@ -292,6 +300,23 @@ export async function listFiles(
   return [...(listing.seeds.get('files') ?? [])]
 }
 
+function listThreads(_accessor: SlackAccessor, _match: ScopeMatch, own: FileStat): Promise<Listed> {
+  // Slack reports no size and a thread costs a request to read, so a
+  // thread is sized by its first read, not by its listing.
+  const channelId = String(own.extra.channel_id)
+  return Promise.resolve(
+    (own.extra.threads as string[]).map(
+      (ts) =>
+        new FileStat({
+          name: `${ts}.jsonl`,
+          type: FileType.FILE,
+          content: ContentType.TEXT,
+          extra: { channel_id: channelId, thread_ts: ts },
+        }),
+    ),
+  )
+}
+
 const listing = makeReaddir<SlackAccessor>(detectScope, {
   listers: {
     channels_root: listChannelsRoot,
@@ -302,9 +327,10 @@ const listing = makeReaddir<SlackAccessor>(detectScope, {
     channel: listChannelDays,
     day: listDay,
     files: listFiles,
+    threads: listThreads,
   },
   staticRoot: VIRTUAL_ROOTS,
-  guards: { day: guardDay, files: guardDay },
+  guards: { day: guardDay, files: guardDay, threads: guardDay },
   patternKinds: { channel: hasGlobSpan },
 })
 

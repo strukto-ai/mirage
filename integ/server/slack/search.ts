@@ -121,7 +121,7 @@ async function scopeOf(ctx: Ctx<C>): Promise<Scope> {
 function searchText(text: string, names: Map<string, string>): string {
   return text
     .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s.,!?;:)])/g, '$1$2')
-    .replace(/<@([A-Z0-9]+)>/g, (mention: string, id: string) => {
+    .replace(/<@([A-Z0-9_]+)>/g, (mention: string, id: string) => {
       const name = names.get(id)
       return name === undefined ? mention : `<@${id}|${name}>`
     })
@@ -129,6 +129,8 @@ function searchText(text: string, names: Map<string, string>): string {
 
 export async function searchMessages(ctx: Ctx<C>): Promise<Reply> {
   if (!userToken(ctx)) return fail('not_allowed_token_type')
+  const way = argsOf(ctx).get('sort_dir') ?? 'desc'
+  if (way !== 'asc' && way !== 'desc') return fail('invalid_arguments')
   const s = await scopeOf(ctx)
   const rows: MessageRow[] =
     s.fromMissing || s.channelMissing
@@ -148,10 +150,14 @@ export async function searchMessages(ctx: Ctx<C>): Promise<Reply> {
           reactionsOf(m.reactionsJson).some((r) => r.name === s.parsed.reaction)) &&
         withinDates(Number(m.ts), s.parsed),
     )
+    // Newest first, whichever `sort` is asked for, unless `sort_dir` turns it.
+    .sort((a, b) => (Number(a.ts) - Number(b.ts)) * (way === 'asc' ? 1 : -1))
     .map((m) => ({
       type: 'message',
       ...(m.subtype ? { subtype: m.subtype } : {}),
-      permalink: `${ctx.url.origin}/archives/${m.channelId}/p${m.ts.replace('.', '')}`,
+      permalink:
+        `${ctx.url.origin}/archives/${m.channelId}/p${m.ts.replace('.', '')}` +
+        (m.threadTs ? `?thread_ts=${m.threadTs}` : ''),
       user: m.userId,
       username: s.userName.get(m.userId) ?? m.userId,
       ts: m.ts,
@@ -240,6 +246,7 @@ export async function searchFiles(ctx: Ctx<C>): Promise<Reply> {
 export async function searchAll(ctx: Ctx<C>): Promise<Reply> {
   if (!userToken(ctx)) return fail('not_allowed_token_type')
   const messages = await searchMessages(ctx)
+  if ((messages.body as Record<string, JsonValue>).ok === false) return messages
   const files = await searchFiles(ctx)
   return {
     status: 200,

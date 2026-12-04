@@ -1030,7 +1030,7 @@
     },
     {
       "id": "gw_drive_unknown_query_field_is_a_400_not_a_500",
-      "command": "gws drive files list --params \"{\\\"q\\\": \\\"sharedWithMe = true\\\"}\" 2>&1 | grep -c 'unsupported query field: sharedWithMe'",
+      "command": "gws drive files list --params \"{\\\"q\\\": \\\"hue = true\\\"}\" 2>&1 | grep -c 'unsupported query field: hue'",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1925,6 +1925,105 @@
         "exit": 0,
         "stdout": "{}",
         "stderr": "gws people people createContact: Invalid personFields mask path: \"bogus\". Valid paths are documented at https://developers.google.com/people/api/rest/v1/people/get.\n"
+      }
+    },
+    {
+      "id": "gw_sheets_values_read_and_write",
+      "seq": 110000500,
+      "targets": ["cli-gws"],
+      "command": "S=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Values\"}}' | jq -r .spreadsheetId); v() { m=$1; r=$2; shift 2; gws sheets spreadsheets values $m --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"range\\\":\\\"$r\\\"${1:-}}\" ${2:+--json \"$2\"}; }; v update A1:B2 ',\"valueInputOption\":\"USER_ENTERED\"' '{\"values\":[[\"a\",1],[\"b\",\"=B1+1\"]]}' | jq -c '[.updatedRange,.updatedCells]'; v append A1 ',\"valueInputOption\":\"RAW\"' '{\"values\":[[\"c\",3]]}' | jq -r .updates.updatedRange; v get A1:B3 | jq -c .values; v get A1:B3 ',\"majorDimension\":\"COLUMNS\"' | jq -c .values; v clear A2:B2 | jq -r .clearedRange; v get A1:B3 | jq -c .values",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"Sheet1!A1:B2\",4]\nSheet1!A3:B3\n[[\"a\",\"1\"],[\"b\",\"2\"],[\"c\",\"3\"]]\n[[\"a\",\"b\",\"c\"],[\"1\",\"2\",\"3\"]]\nSheet1!A2:B2\n[[\"a\",\"1\"],[],[\"c\",\"3\"]]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_sheets_values_in_batches",
+      "seq": 110000501,
+      "targets": ["cli-gws"],
+      "command": "S=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Batch\"}}' | jq -r .spreadsheetId); P=\"{\\\"spreadsheetId\\\":\\\"$S\\\"}\"; gws sheets spreadsheets values batchUpdate --params \"$P\" --json '{\"valueInputOption\":\"RAW\",\"data\":[{\"range\":\"A1:B1\",\"values\":[[\"x\",\"y\"]]},{\"range\":\"A3\",\"values\":[[\"z\"]]}]}' | jq -c '[.totalUpdatedRows,.totalUpdatedCells]'; gws sheets spreadsheets values batchGet --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"ranges\\\":[\\\"A1:B1\\\",\\\"A3\\\"]}\" | jq -c '[.valueRanges[].values]'; gws sheets spreadsheets values batchClear --params \"$P\" --json '{\"ranges\":[\"A1\",\"A3\"]}' | jq -c .clearedRanges",
+      "expect": {
+        "exit": 0,
+        "stdout": "[2,3]\n[[[\"x\",\"y\"]],[[\"z\"]]]\n[\"Sheet1!A1\",\"Sheet1!A3\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_sheets_values_need_an_input_option",
+      "seq": 110000502,
+      "targets": ["cli-gws"],
+      "command": "S=$(gws sheets spreadsheets create --json '{\"properties\":{\"title\":\"Values\"}}' | jq -r .spreadsheetId); v() { m=$1; r=$2; shift 2; gws sheets spreadsheets values $m --params \"{\\\"spreadsheetId\\\":\\\"$S\\\",\\\"range\\\":\\\"$r\\\"${1:-}}\" ${2:+--json \"$2\"}; }; v update A1 '' '{\"values\":[[\"a\"]]}'; echo exit=$?; v get A1 | jq -c .values",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=1\nnull\n",
+        "stderr": "gws sheets spreadsheets values update: 'valueInputOption' is required but not specified\n"
+      }
+    },
+    {
+      "id": "gw_calendar_update_replaces_the_event",
+      "seq": 110000503,
+      "targets": ["cli-gws"],
+      "command": "E=$(gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Walk the site\",\"location\":\"Pier 4\",\"start\":{\"dateTime\":\"2026-02-20T10:00:00Z\"},\"end\":{\"dateTime\":\"2026-02-20T11:00:00Z\"}}' | jq -r .id); gws calendar events update --params \"{\\\"calendarId\\\":\\\"primary\\\",\\\"eventId\\\":\\\"$E\\\"}\" --json '{\"summary\":\"Walk the pier\",\"start\":{\"dateTime\":\"2026-02-20T12:00:00Z\"},\"end\":{\"dateTime\":\"2026-02-20T13:00:00Z\"}}' | jq -c '[.summary,.location]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"Walk the pier\",null]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_settings",
+      "seq": 110000504,
+      "targets": ["cli-gws"],
+      "command": "gws calendar settings list | jq -r '.items[].id' | sort | head -n 3; gws calendar settings get --params '{\"setting\":\"timezone\"}' | jq -r .value; gws calendar settings get --params '{\"setting\":\"nope\"}'",
+      "expect": {
+        "exit": 1,
+        "stdout": "autoAddHangouts\ndateFieldOrder\ndefaultEventLength\nAsia/Hong_Kong\n",
+        "stderr": "gws calendar settings get: Not Found\n"
+      }
+    },
+    {
+      "id": "gw_calendar_free_events_are_not_busy",
+      "seq": 110000505,
+      "targets": ["cli-gws"],
+      "command": "E=$(gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Walk the site\",\"location\":\"Pier 4\",\"start\":{\"dateTime\":\"2026-02-20T10:00:00Z\"},\"end\":{\"dateTime\":\"2026-02-20T11:00:00Z\"},\"transparency\":\"transparent\"}' | jq -r .id); gws calendar freebusy query --json '{\"timeMin\":\"2026-02-20T09:00:00Z\",\"timeMax\":\"2026-02-20T11:30:00Z\",\"items\":[{\"id\":\"primary\"}]}' | jq -c '.calendars.primary.busy'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_search_finds_a_guest",
+      "seq": 110000506,
+      "targets": ["cli-gws"],
+      "command": "E=$(gws calendar events insert --params '{\"calendarId\":\"primary\"}' --json '{\"summary\":\"Walk the site\",\"location\":\"Pier 4\",\"start\":{\"dateTime\":\"2026-02-20T10:00:00Z\"},\"end\":{\"dateTime\":\"2026-02-20T11:00:00Z\"},\"attendees\":[{\"email\":\"nadia@example.com\",\"displayName\":\"Nadia Petrov\"}]}' | jq -r .id); for q in petrov 'nadia site' nobody; do gws calendar events list --params \"{\\\"calendarId\\\":\\\"primary\\\",\\\"q\\\":\\\"$q\\\"}\" | jq -c '[.items[].summary]'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"Walk the site\"]\n[\"Walk the site\"]\n[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_drive_search_by_words",
+      "seq": 110000507,
+      "targets": ["cli-gws"],
+      "command": "list() { gws drive files list --params \"$(jq -nc --arg q \"$1\" '{q:$q}')\" | jq -r '.files[].name' | sort; }; F=$(gws drive files create --json '{\"name\":\"Harbor lease renewal\",\"mimeType\":\"text/plain\",\"description\":\"signed copy\"}' | jq -r .id); list \"name contains 'lease harb'\"; list \"name contains 'ease'\"; list \"fullText contains 'signed'\"; list \"'me' in owners and name contains 'harbor'\"; list \"name contains 'harbor' and createdTime > '2020-01-01T00:00:00Z'\"; list \"name contains 'harbor' and 'nobody@example.com' in owners\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "Harbor lease renewal\nHarbor lease renewal\nHarbor lease renewal\nHarbor lease renewal\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_drive_move_needs_no_body",
+      "seq": 110000508,
+      "targets": ["cli-gws"],
+      "command": "F=$(gws drive files create --json '{\"name\":\"Harbor lease renewal\",\"mimeType\":\"text/plain\",\"description\":\"signed copy\"}' | jq -r .id); D=$(gws drive files create --json '{\"name\":\"Leases\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"$D\\\"}\" | jq -r .name; gws drive files list --params \"{\\\"q\\\":\\\"'$D' in parents\\\"}\" | jq -r '.files[].name'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Harbor lease renewal\nHarbor lease renewal\n",
+        "stderr": ""
       }
     }
   ]
