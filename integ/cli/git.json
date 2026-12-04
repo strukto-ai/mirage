@@ -5483,6 +5483,20 @@
         "stdout": "    title\n    \n    body\n    title\n    \n    body\nraw= \t\ntitle\n\nbody \t\n \t\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_diff_check_finds_whitespace_errors",
+      "seq": 9970056,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(git init -q /repo/ws && cd /repo/ws && printf 'a\\nb\\n' > f.txt && git add f.txt && git commit -qm one && printf 'a \\nb\\n \\tc\\n<<<<<<< x\\n\\n' > f.txt; git diff --check; echo \"rc=$?\"; git diff --check --exit-code > /dev/null; echo \"rc=$?\"; git diff --check --stat | tail -n 1; git diff --check --name-only; echo \"rc=$?\"; git add f.txt; git diff --check; echo \"rc=$?\"; git diff --cached --check | wc -l); rm -rf /repo/ws",
+      "expect": {
+        "exit": 0,
+        "stdout": "f.txt:1: trailing whitespace.\n+a \nf.txt:3: space before tab in indent.\n+ \tc\nf.txt:4: leftover conflict marker\nf.txt:5: new blank line at EOF.\nrc=2\nrc=3\nf.txt:5: new blank line at EOF.\nrc=128\nrc=0\n6\n",
+        "stderr": "fatal: options '--name-only', '--name-status', '--check', and '-s' cannot be used together\n"
+      }
     }
   ]
 }

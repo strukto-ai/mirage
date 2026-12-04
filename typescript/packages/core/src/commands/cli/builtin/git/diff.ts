@@ -35,6 +35,7 @@ import { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { GitError, InvalidOptionError, NoMergeBaseError, UsageError } from './errors.ts'
+import { configValues } from './fs.ts'
 import { exists } from './io.ts'
 import {
   absoluteOperand,
@@ -59,10 +60,14 @@ import {
 } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { IndexEntry, IndexState } from './types.ts'
+import { checkChanges, parseRules, type WhitespaceRules } from './whitespace.ts'
 
 const ENC = new TextEncoder()
 
 type Tree = Map<string, TreeEntry>
+
+// What --check adds to the exit status when it finds an error.
+const CHECK_FAILED = 2
 
 /**
  * The two sides a diff compares, and any warning.
@@ -107,7 +112,9 @@ async function sides(
  * compared with the named revision under --cached or --staged, defaulting to
  * HEAD or the empty tree on an unborn branch. Operands after `--` are
  * pathspecs, read once the revisions have resolved, as git reads them, and
- * every format shows only the paths they name.
+ * every format shows only the paths they name. --check prints the whitespace
+ * errors and conflict markers the change adds in place of every format, and
+ * exits 2 for any.
  */
 export async function diff(
   _accessor: NOOPAccessor,
@@ -134,6 +141,14 @@ export async function diff(
     await configBool(repo, 'core.quotepath', true),
     await prefixConfig(repo),
   )
+  let rules: WhitespaceRules | null = null
+  if (fl.asBool('check')) {
+    if (parsed.nameOnly || parsed.nameStatus)
+      throw new GitError(
+        "options '--name-only', '--name-status', '--check', and '-s' cannot be used together",
+      )
+    rules = parseRules((await configValues(repo.vfs, repo.location, 'core.whitespace')).at(-1))
+  }
   let before: Tree, after: Tree
   let indexSide: Tree = new Map()
   let workTree = false
@@ -171,6 +186,7 @@ export async function diff(
     [before, after],
     fl,
     warning,
+    rules,
   )
 }
 
@@ -190,6 +206,7 @@ function compared(
   sides: readonly [Tree, Tree],
   fl: FlagView,
   warning = '',
+  rules: WhitespaceRules | null = null,
 ): CommandFnResult {
   const quiet = fl.asBool('quiet')
   const report = quiet || fl.asBool('exit_code')
@@ -199,8 +216,14 @@ function compared(
   const render = async (shown: Delta[]): Promise<ByteSource | null> => {
     const [oldSide, newSide] = shownSides(shown, 1)[0] ?? [new Map(), new Map()]
     const changes = await compare(repo, oldSide, newSide, flags.renames)
-    if (report && filtered(withUnmerged(changes, flags), flags).length) io.exitCode = 1
+    const kept = filtered(withUnmerged(changes, flags), flags)
+    if (report && kept.length) io.exitCode = 1
     if (quiet) return null
+    if (rules !== null && !flags.noPatch) {
+      const errors = await checkChanges(repo, kept, rules)
+      if (errors !== '') io.exitCode |= CHECK_FAILED
+      return errors === '' ? null : encodeText(errors)
+    }
     const body = await renderChanges(repo, changes, flags)
     return body === '' ? null : encodeText(body)
   }
