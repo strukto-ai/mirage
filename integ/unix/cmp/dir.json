@@ -1,0 +1,124 @@
+{
+  "cases": [
+    {
+      "id": "cmp_stdin_dir_is_the_same_dir",
+      "seq": 31200053,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/cmid && cmp - /data/cmid < /data/cmid; echo rc=$?; rm -rf /data/cmid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "cmp_same_dir_then_stdin_dir",
+      "seq": 31200054,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/cmid && cmp /data/cmid - < /data/cmid; echo rc=$?; rm -rf /data/cmid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "cmp_dev_stdin_dir_is_the_same_dir",
+      "seq": 31200055,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/cmid && cmp /dev/stdin /data/cmid < /data/cmid; echo rc=$?; rm -rf /data/cmid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "cmp_stdin_dir_same_skips_is_the_same",
+      "seq": 31200056,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/cmid && cmp -i1 - /data/cmid < /data/cmid; echo rc=$?; rm -rf /data/cmid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "cmp_stdin_dir_other_skips_reads_it",
+      "seq": 31200057,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/cmid && cmp - /data/cmid 1 0 < /data/cmid; echo rc=$?; rm -rf /data/cmid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\n",
+        "stderr": "cmp: -: Is a directory\n"
+      }
+    },
+    {
+      "id": "cmp_stdin_dir_beside_another_dir",
+      "seq": 31200058,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/cmid /data/cmie && cmp - /data/cmie < /data/cmid; echo rc=$?; rm -rf /data/cmid /data/cmie",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\n",
+        "stderr": "cmp: -: Is a directory\n"
+      }
+    },
+    {
+      "id": "cmp_silent_stdin_dir_is_the_same_dir",
+      "seq": 31200059,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/cmid && cmp -s - /data/cmid < /data/cmid; echo rc=$?; rm -rf /data/cmid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "cmp_dup_of_an_exec_dir_is_the_same_dir",
+      "seq": 31200078,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "( mkdir -p /data/cmid && exec 3< /data/cmid; cmp - /data/cmid <&3; echo rc=$? ); rm -rf /data/cmid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

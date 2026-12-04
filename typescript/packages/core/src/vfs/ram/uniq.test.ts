@@ -12,13 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runRamCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { PathSpec } from '../../types.ts'
-const RAM_UNIQ = GENERIC_COMMANDS.filter((c) => c.name === 'uniq' && c.filetype == null)
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -29,29 +26,12 @@ async function runUniq(
   flags: Record<string, string | boolean | number | string[]> = {},
   stdin: Uint8Array | null = null,
 ): Promise<{ lines: string[]; exitCode: number; stderr: string }> {
-  const cmd = RAM_UNIQ[0]
-  if (cmd === undefined) throw new Error('uniq not registered')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn((vfs as { accessor?: unknown }).accessor as never, paths, [], {
-      stdin,
-      flags,
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return { lines: [], exitCode: -1, stderr: '' }
-  const [out, ioResult] = result
-  const buf =
-    out === null
-      ? new Uint8Array()
-      : out instanceof Uint8Array
-        ? out
-        : await materialize(out as AsyncIterable<Uint8Array>)
-  const text = DEC.decode(buf)
+  const io = await runRamCommand('uniq', vfs, { paths, flags, stdin })
+  const text = await io.stdoutStr()
   const stripped = text.endsWith('\n') ? text.slice(0, -1) : text
   const lines = stripped === '' ? [] : stripped.split('\n')
-  const stderr = DEC.decode(await materialize(ioResult.stderr))
-  return { lines, exitCode: ioResult.exitCode, stderr }
+  const stderr = await io.stderrStr()
+  return { lines, exitCode: io.exitCode, stderr }
 }
 
 describe('uniq', () => {

@@ -106,6 +106,7 @@ async function run(
   const errors: Uint8Array[] = []
   const host = {
     errors: {
+      closed: false,
       append: (data: Uint8Array) => {
         errors.push(data)
         return Promise.resolve()

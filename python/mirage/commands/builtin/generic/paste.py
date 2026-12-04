@@ -6,6 +6,7 @@ from mirage.commands.builtin.utils.stream import (
     is_stdin,
     never_opened,
     resolve_source,
+    stdin_unopened,
 )
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import fs_error_line
@@ -38,19 +39,22 @@ async def paste_generic(
         "zero_terminated": zero_terminated,
     }
     io = IOResult()
-    return _paste_stream(inputs, config, io), io
+    return _paste_stream(inputs, config, io, stdin_unopened(stdin)), io
 
 
 async def _paste_stream(
     inputs: list[tuple[PathSpec, AsyncLineIterator]],
     config: dict[str, JsonValue],
     io: IOResult,
+    unopened: bool = False,
 ) -> AsyncIterator[bytes]:
     """Paste the operands. In rows every operand opens before any is read,
     as GNU opens them, and one that never opened ends the run before any
     line is written; under -s each opens when its turn comes, and one that
     never opened is left out. A failed read is reported, exit 1, and its
-    operand reads as ended.
+    operand reads as ended. In rows, a standard input never open
+    (``<&-``) beside a file that opened is refused before any read: that
+    file took descriptor 0, which GNU will not read as two inputs.
 
     Args:
         inputs (list[tuple[PathSpec, AsyncLineIterator]]): each operand,
@@ -58,6 +62,7 @@ async def _paste_stream(
             shares one.
         config (dict[str, JsonValue]): the ``paste`` engine's options.
         io (IOResult): where a failed read is reported.
+        unopened (bool): standard input has no descriptor at all.
     """
     errors: list[str] = []
 
@@ -101,6 +106,11 @@ async def _paste_stream(
         for path, reader in inputs:
             if not await opened(path, reader):
                 return
+        kinds = {is_stdin(path) for path, _ in inputs}
+        if unopened and kinds == {True, False}:
+            io.stderr = b"paste: standard input is closed\n"
+            io.exit_code = 1
+            return
         sources = list(dict.fromkeys(reader for _, reader in inputs))
         names = {reader: path for path, reader in reversed(inputs)}
         config["inputs"] = [sources.index(reader) for _, reader in inputs]

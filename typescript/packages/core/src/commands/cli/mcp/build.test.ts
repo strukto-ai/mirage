@@ -17,6 +17,7 @@ import { bearerConfig, servedMcp, TITLE, TOKEN } from '../../../../tests/fixture
 import { MCPConfig } from '../../../core/mcp/config.ts'
 import type * as constants from '../../../core/mcp/constants.ts'
 import { MAX_REPLY, MAX_TOOLS } from '../../../core/mcp/constants.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { buildCli, mcpCli, MCPToolsError, type MCPSource, type MCPTool } from './index.ts'
 
 const limits = vi.hoisted(() => ({ timeout: 0 }))
@@ -244,5 +245,55 @@ describe('mcpCli', () => {
     } finally {
       await fake.close()
     }
+  })
+})
+
+describe('buildCli with flags', () => {
+  it('gives each subcommand one option per argument', () => {
+    const cli = buildCli({ title: 'Items', tools: [tool('add_item')], flags: true })
+    const leaf = cli.spec.subcommands[0]
+    expect(leaf?.arguments.map((a) => [a.names, a.required])).toEqual([[['--name'], true]])
+  })
+
+  it('keeps the JSON string for a composed schema', () => {
+    const search: MCPTool = {
+      name: 'search',
+      description: 'Search.',
+      inputSchema: { type: 'object', allOf: [{ properties: { query: { type: 'string' } } }] },
+      annotations: {},
+    }
+    const cli = buildCli({ title: 'Items', tools: [search, tool('add_item')], flags: true })
+    const leaf = cli.spec.subcommands[0]
+    expect(leaf?.arguments.map((a) => [a.names, a.nargs])).toEqual([[['JSON'], '?']])
+    expect(cli.spec.epilog).toBe(
+      'Each subcommand takes its arguments as flags, except search, which ' +
+        "takes a single JSON string; a subcommand's --help shows its usage.",
+    )
+  })
+
+  it('refuses an argument with no option name', () => {
+    const odd: MCPTool = {
+      name: 'odd',
+      description: 'Odd.',
+      inputSchema: { properties: { '': { type: 'string' } } },
+      annotations: {},
+    }
+    expect(() => buildCli({ title: 'Items', tools: [odd], flags: true })).toThrow(
+      "tool 'odd': property '' has no option name of its own",
+    )
+  })
+})
+
+describe('SKILL.md', () => {
+  it.each([
+    { flags: false, note: 'takes its arguments as a single JSON string' },
+    { flags: true, note: 'takes its arguments as flags' },
+  ])('says how the subcommands take arguments (flags: $flags)', async ({ flags, note }) => {
+    const ws = new Workspace({})
+    ws.registerCli('items', buildCli({ title: 'Items', tools: [tool('add_item')], flags }), {
+      url: 'http://127.0.0.1:9/mcp',
+      flags,
+    })
+    expect(await ws.skillMd()).toContain(note)
   })
 })

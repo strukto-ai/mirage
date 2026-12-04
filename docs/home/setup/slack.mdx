@@ -38,7 +38,8 @@ Create a Slack app with a bot token. A user token is optional and only lets
        A channel it is not in answers `Permission denied`.
 
     The mount never posts. The [`slack`](/home/setup/cli/slack) CLI needs
-    `chat:write` for `send-message` and `files:write` for `upload-file`.
+    `chat:write` for `send-message` and `schedule-message`, `files:write` for
+    `upload-file`, and `im:write` and `mpim:write` for `open-conversation`.
   </Accordion>
   <Accordion title="Optional: user token for search">
     Slack's `search.messages` refuses bot tokens.
@@ -124,6 +125,8 @@ export SLACK_USER_TOKEN=xoxp-...
         chat.jsonl
         files/
           roadmap__F07AB12CD.pdf
+        threads/
+          1794816000.000100.jsonl
   dms/
     alice__D0AQDJ5FP9V/
       2026-11-16/
@@ -137,8 +140,10 @@ export SLACK_USER_TOKEN=xoxp-...
   `end_time` set another range.
 - A `chat.jsonl` line is one message as Slack's API returns it; `.user` is a
   user ID, resolved through `users/`.
-- `grep -w` with a `search_token` asks Slack's search which days match and
-  reads only those. Without them, `grep` reads the files.
+- A message's replies are in its thread's file, named by the message's `.ts`
+  and listed under its day. A day with no threads has no `threads` folder.
+- `grep -w` with a `search_token` asks Slack's search which days and threads
+  match and reads only those. Without them, `grep` reads the files.
 
 ## Sample runs
 

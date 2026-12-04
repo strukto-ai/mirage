@@ -12,9 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+import math
+from collections.abc import Sequence
+
+from mirage.commands.cli.types import FlagInput, FlagKind
+from mirage.commands.spec.constants import flag_kwarg_name
+from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.fs import fs_strerror
-from mirage.types import PathSpec
+from mirage.types import JsonValue, PathSpec
 from mirage.workspace.files import Files
 
 
@@ -28,6 +35,145 @@ def first_text(texts: list[str], label: str) -> str:
     if not texts or not texts[0]:
         raise ValueError(f"{label} is required")
     return texts[0]
+
+
+# The largest integer a double holds exactly; JSON.parse rounds past it.
+MAX_SAFE_INTEGER = 2**53 - 1
+
+
+def _whole(digits: str) -> int:
+    """Read a whole number, refusing one too large for a double, which
+    JSON.parse reads as Infinity.
+
+    Args:
+        digits (str): the number's digits.
+    """
+    _finite(digits)
+    value = int(digits)
+    if abs(value) > MAX_SAFE_INTEGER:
+        raise ValueError(f"{digits} is past the largest safe integer")
+    return value
+
+
+def _finite(constant: str) -> float | int:
+    """Refuse ``NaN``, ``Infinity`` and a number too large for a double,
+    which JSON cannot carry, and a whole number past ``MAX_SAFE_INTEGER``,
+    which JSON.parse rounds; read a whole number as an int, as JSON.parse
+    does, and any other as a float.
+
+    Args:
+        constant (str): the constant or number the parser met.
+    """
+    value = float(constant)
+    if not math.isfinite(value):
+        raise ValueError(f"{constant} is not a finite number")
+    if value.is_integer():
+        if abs(value) > MAX_SAFE_INTEGER:
+            raise ValueError(f"{constant} is past the largest safe integer")
+        return int(value)
+    return value
+
+
+def json_object(texts: list[str]) -> dict[str, JsonValue]:
+    """The one JSON object a leaf takes as its operand; ``{}`` without one.
+
+    Args:
+        texts (list[str]): positional operands as typed.
+
+    Raises:
+        ValueError: more than one operand, invalid JSON, or JSON that is
+            not an object; the message is the reason alone.
+    """
+    if len(texts) > 1:
+        raise ValueError("takes one JSON object")
+    value = _json_value(texts[0]) if texts else {}
+    if not isinstance(value, dict):
+        raise ValueError("JSON must be an object")
+    return value
+
+
+def _json_value(text: str) -> JsonValue:
+    """Read one JSON text under the rules ``_finite`` and ``_whole`` set.
+
+    Args:
+        text (str): the JSON text.
+
+    Raises:
+        ValueError: ``invalid JSON``, whatever the parser's reason.
+    """
+    try:
+        value: JsonValue = json.loads(
+            text,
+            parse_constant=_finite,
+            parse_float=_finite,
+            parse_int=_whole,
+        )
+    except (ValueError, RecursionError):
+        # The parser's own wording differs by host, so neither host prints it.
+        raise ValueError("invalid JSON") from None
+    return value
+
+
+def _flag_value(kind: FlagKind, text: str) -> JsonValue:
+    """One option value as the JSON value its kind reads it as.
+
+    Args:
+        kind (FlagKind): how the option reads its text.
+        text (str): the value as typed.
+    """
+    if kind == "int":
+        return _whole(text)
+    if kind == "float":
+        return _finite(text)
+    if kind == "json":
+        return _json_value(text)
+    if kind == "bool":
+        return text == "true"
+    return text
+
+
+def flag_object(
+    inputs: Sequence[FlagInput], flags: FlagView, texts: list[str]
+) -> dict[str, JsonValue]:
+    """The object a flag-mode leaf's options describe, keyed as its
+    schema spells each property; an option left out sets nothing.
+
+    A boolean is true by its option and false by its ``--no-`` option,
+    the last one typed winning, or reads ``true`` or ``false`` where it
+    has no ``--no-`` option; a repeated option is a list.
+
+    Args:
+        inputs (Sequence[FlagInput]): the leaf's options.
+        flags (FlagView): the parsed options, bound to the leaf's spec.
+        texts (list[str]): positional operands, which a leaf refuses.
+
+    Raises:
+        ValueError: an operand, a required boolean given neither way, or
+            a value its kind cannot read; the message is the reason alone.
+    """
+    if texts:
+        raise ValueError(f"unrecognized arguments: {' '.join(texts)}")
+    arguments: dict[str, JsonValue] = {}
+    for flag in inputs:
+        dest = flag_kwarg_name(flag.option)
+        if flag.negation is not None:
+            typed = flags.occurrences(dest, flag_kwarg_name(flag.negation))
+            if typed:
+                arguments[flag.key] = typed[-1][0] == dest
+            elif flag.required:
+                raise ValueError(
+                    f"option '{flag.option}' or '{flag.negation}' is required"
+                )
+            continue
+        words = flags.as_list(dest)
+        if not words:
+            continue
+        try:
+            values = [_flag_value(flag.kind, word) for word in words]
+        except ValueError as error:
+            raise ValueError(f"{flag.option}: {error}") from None
+        arguments[flag.key] = values if flag.many else values[-1]
+    return arguments
 
 
 async def read_operand(

@@ -32,7 +32,7 @@ export async function sendMessage(
   const threadTs = fl.asStr('thread_ts')
   const result =
     threadTs !== undefined && threadTs !== ''
-      ? await replyToThread(accessor, channel, threadTs, text)
+      ? await replyToThread(accessor, channel, threadTs, text, fl.asBool('reply_broadcast'))
       : await postMessage(accessor, channel, text)
   return [compactJsonBytes(result), new IOResult()]
 }

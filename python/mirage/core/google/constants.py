@@ -22,6 +22,7 @@ SHEETS_API_BASE = "https://sheets.googleapis.com/v4"
 GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1"
 CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3"
 FORMS_API_BASE = "https://forms.googleapis.com/v1"
+PEOPLE_API_BASE = "https://people.googleapis.com/v1"
 DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 TOKEN_BUFFER_SECONDS = 300
 # Drive takes 5 MB per request; past this, resumable in 256 KiB multiples.

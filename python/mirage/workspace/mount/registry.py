@@ -74,9 +74,11 @@ from mirage.types import (
 from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource
-from mirage.utils.path import norm_dir, owner_prefix
+from mirage.utils.key_prefix import mount_key
+from mirage.utils.path import norm_dir
 from mirage.utils.size import parse_limit
 from mirage.vfs.base import BaseVFS
+from mirage.vfs.bin import BinViewVFS
 from mirage.vfs.dev import DevVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import SessionAccess
@@ -126,6 +128,25 @@ class MountCommandUnsupported(Exception):
         self.backend = backend
         self.operand = operand
         super().__init__(f"{cmd_name}: {operand}: Operation not supported")
+
+
+def _owning_mount(mounts: list[MountEntry], path: str) -> MountEntry | None:
+    """The mount owning ``path`` by ``owner_prefix``'s rule, every lookup
+    of a file call going through it: a mount keeps its prefix in the form
+    the rule compares.
+
+    Args:
+        mounts (list[MountEntry]): the mounts that may own it.
+        path (str): an absolute virtual path.
+    """
+    target = norm_dir(path)
+    found: MountEntry | None = None
+    for mount in mounts:
+        if target.startswith(mount.prefix) and (
+            found is None or len(mount.prefix) > len(found.prefix)
+        ):
+            found = mount
+    return found
 
 
 class MountRegistry:
@@ -809,10 +830,22 @@ class MountRegistry:
 
     def try_mount_for(self, path: str) -> MountEntry | None:
         """The mount that handles this path, or None when none does."""
-        owner = owner_prefix((m.prefix for m in self.visible_mounts()), path)
-        if owner is None:
-            return None
-        return self.try_mount_for_prefix(owner)
+        return _owning_mount(self.visible_mounts(), path)
+
+    def mount_holding(self, path: str) -> MountEntry | None:
+        """The mount whose storage holds ``path``: the mount that shows
+        it, or, where that mount is a view leaving ``path`` to what lies
+        beneath, the mount beneath; None when no mount shows it.
+
+        Args:
+            path (str): an absolute virtual path.
+        """
+        entry = self.try_mount_for(path)
+        if entry is None or not isinstance(entry.vfs, BinViewVFS):
+            return entry
+        if not entry.vfs.leaves(mount_key(path, entry.prefix.rstrip("/"))):
+            return entry
+        return self.mount_beneath(entry, path) or entry
 
     def mount_beneath(self, entry: MountEntry, path: str) -> MountEntry | None:
         """The mount that would handle ``path`` were ``entry`` not mounted:
@@ -823,12 +856,9 @@ class MountRegistry:
             entry (MountEntry): the mount on top.
             path (str): an absolute virtual path under it.
         """
-        owner = owner_prefix(
-            (m.prefix for m in self.visible_mounts() if m is not entry), path
+        return _owning_mount(
+            [m for m in self.visible_mounts() if m is not entry], path
         )
-        if owner is None:
-            return None
-        return self.try_mount_for_prefix(owner)
 
     def is_exec_allowed(self) -> bool:
         for m in self._mounts:
@@ -892,6 +922,18 @@ class MountRegistry:
             and path_visible(visibility, m.prefix)
             and m.resolve_command(cmd_name) is not None
         ]
+
+    def serves_tree(self, cmd_name: str) -> bool:
+        """Whether some mount serves a command tree under ``cmd_name``,
+        visible or not: where none does, no invocation of the name walks
+        one, whichever mount it selects.
+
+        Args:
+            cmd_name (str): command name.
+        """
+        if self._root is not None and self._root.cli_for(cmd_name) is not None:
+            return True
+        return any(m.cli_for(cmd_name) is not None for m in self._mounts)
 
     def match_command_prefix(self, words: list[str]) -> int:
         """How many leading words form a registered command name.
@@ -967,11 +1009,9 @@ class MountRegistry:
         visible = self.visible_mounts(
             access.session_id if access is not None else None
         )
-        owner = owner_prefix(
-            (m.prefix for m in visible),
-            path_scopes[0].virtual if path_scopes else cwd,
+        mount = _owning_mount(
+            visible, path_scopes[0].virtual if path_scopes else cwd
         )
-        mount = next((m for m in visible if m.prefix == owner), None)
         if mount is not None and mount.resolve_command(cmd_name) is not None:
             return [mount]
         if mount is not None and path_scopes:
@@ -1196,6 +1236,14 @@ class MountRegistry:
         """
         self._anchor = entry
         self._rows = None
+
+    def is_anchor(self, entry: MountEntry) -> bool:
+        """Whether `entry` is the root the workspace added (``anchor_root``).
+
+        Args:
+            entry (MountEntry): the mount to ask about.
+        """
+        return entry is self._anchor
 
     @property
     def file_cache(self) -> FileCacheMixin | None:

@@ -17,6 +17,7 @@ import shutil
 
 from mirage.accessor.disk import DiskAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.disk.errors import disk_walk_error
 from mirage.core.disk.utils import resolve_inside
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -34,6 +35,8 @@ async def rm_r(accessor: DiskAccessor, path_spec: PathSpec) -> None:
 
     try:
         await run_blocking(remove)
+    except OSError as exc:
+        raise disk_walk_error(exc, str(p), path_spec.virtual) from exc
     finally:
         # Also when the walk raised: rmtree that fails part-way has
         # already removed entries, as on the object stores.

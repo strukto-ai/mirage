@@ -115,8 +115,12 @@ export function rowCommentDoesNotExist(id: string | null): Reply {
   return json(422, { error })
 }
 
-export function commentNotFound(): Reply {
-  return apiError(404, 'MODEL_ID_NOT_FOUND', 'Comment not found')
+export function badParentComment(): Reply {
+  return apiError(
+    422,
+    'INVALID_ROOT_ROW_COMMENT',
+    'The specified parent comment does not exist or is itself a reply.',
+  )
 }
 
 export function unknownField(name: string): Reply {

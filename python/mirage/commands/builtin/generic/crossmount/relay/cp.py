@@ -28,6 +28,7 @@ from mirage.commands.builtin.generic.crossmount.utils import (
 from mirage.commands.builtin.utils.links import (
     link_view,
     mount_view,
+    typed_link,
 )
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -155,6 +156,9 @@ async def run_cp(
         strategy=strategy,
         flags=parse_flags(fl),
         backend_key=storage_key,
+        link_at=(
+            partial(typed_link, links, cwd=cwd) if links is not None else None
+        ),
         copies=(
             TransferLinks(
                 links=links,

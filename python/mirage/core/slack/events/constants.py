@@ -14,6 +14,7 @@
 
 CHAT_FILE = "chat.jsonl"
 FILES_DIR = "files"
+THREADS_DIR = "threads"
 
 CHANNEL_LIST_EVENTS = frozenset(
     {

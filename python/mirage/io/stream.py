@@ -170,6 +170,14 @@ class OutputStream:
         eager (bool): pulling ahead reads nothing (a command with no
             input or file operands, ``seq``), so a pipe takes what fits
             in its buffer as a writer's own process would write it.
+        paced (bool): its bytes come on their own time (an interpreter, a
+            network body, a followed file), so the runner never marks it
+            ``steady``.
+        steady (bool): a pull waits on nothing but storage and the
+            command's input, so once its reader leaves a pipe goes on
+            pulling it into the room the pipe's buffer had, as a writer
+            process goes on writing (``pump``). Set by the handler runner
+            for a stream that is not ``paced``.
     """
 
     def __init__(
@@ -177,10 +185,14 @@ class OutputStream:
         source: AsyncIterator[bytes],
         close: Callable[[], Awaitable[None]],
         eager: bool = False,
+        paced: bool = False,
+        steady: bool = False,
     ) -> None:
         self._source = source
         self._close = close
         self.eager = eager
+        self.paced = paced
+        self.steady = steady
         self._pull: InlineAwait[bytes] | None = None
         self._closing: asyncio.Task[None] | None = None
 
@@ -223,6 +235,31 @@ class OutputStream:
         await settle(self._closing)
 
 
+def with_flags_of(
+    stream: ByteSource | None, source: AsyncIterator[bytes]
+) -> AsyncIterator[bytes]:
+    """``source``, which passes ``stream`` on, with the flags ``stream``
+    carries (``OutputStream.eager``, ``paced``, ``steady``), since it
+    writes as what it passes on does.
+
+    Args:
+        stream (ByteSource | None): what ``source`` passes on.
+        source (AsyncIterator[bytes]): the bytes; closing the result
+            closes it.
+    """
+    if not isinstance(stream, OutputStream) or not (
+        stream.eager or stream.paced or stream.steady
+    ):
+        return source
+    return OutputStream(
+        source,
+        partial(close_quietly, source),
+        eager=stream.eager,
+        paced=stream.paced,
+        steady=stream.steady,
+    )
+
+
 async def discard_streams(*streams: ByteSource | None) -> None:
     """Discard failed reads without changing normal early-close behavior."""
     for stream in streams:
@@ -237,6 +274,11 @@ async def discard_io(io: IOResult) -> None:
 
 
 def async_chain(streams: Iterable[ByteSource | None]) -> AsyncIterator[bytes]:
+    """The streams one after another, ``paced`` if any of them is.
+
+    Args:
+        streams (Iterable[ByteSource | None]): the parts; None is skipped.
+    """
     sources = list(streams)
 
     async def output() -> AsyncIterator[bytes]:
@@ -250,7 +292,14 @@ def async_chain(streams: Iterable[ByteSource | None]) -> AsyncIterator[bytes]:
         for source in sources:
             await close_quietly(source)
 
-    return OutputStream(output(), close)
+    return OutputStream(
+        output(),
+        close,
+        paced=any(
+            isinstance(source, OutputStream) and source.paced
+            for source in sources
+        ),
+    )
 
 
 async def feed(

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { voicedStderr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { command, type CommandFn, type Context } from '../../commands/config.ts'
@@ -29,11 +29,12 @@ import { LINE_EXECUTOR, type LineExecutorMixin } from '../../runtime/mixin.ts'
 import type { OutputFn, RunResult } from '../../runtime/types.ts'
 import { trees } from '../../test-utils.ts'
 import { parse } from '../../shell/parse/parse.ts'
-import { MountMode, type PathSpec } from '../../types.ts'
+import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { classifyParts } from '../expand/classify/parts.ts'
+import { Consumer } from '../lookup/types.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { admit, Admitted } from './admission.ts'
+import { admit, Admitted, loopCommandGate, loopCommandHeld } from './admission.ts'
 import { admitLine } from './explain.ts'
 
 const DEC = new TextDecoder()
@@ -1211,4 +1212,223 @@ describe('each redirect no command owns', () => {
       expect(asked).toHaveLength(2)
     },
   )
+})
+
+/** Refuses a test with a `2` among its words, and keeps every test's words it was asked about. */
+function refuseTwos(seen: string[][]) {
+  return {
+    preCommand: (ctx: CommandContext): Action | null => {
+      if (ctx.command !== '[' && ctx.command !== 'test') return null
+      seen.push([...ctx.argv])
+      return ctx.argv.includes('2') ? { kind: 'deny', reason: 'no twos' } : null
+    },
+  }
+}
+
+describe("a loop's test", () => {
+  it('needs no command when the gate answers nothing', async () => {
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    open.push(w)
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    const [ctx, asked, answers] = await loopCommandGate(
+      '[',
+      ['1', '-lt', '3', ']'],
+      session,
+      w.registry,
+      w.namespace,
+      null,
+    )
+    expect([ctx.command, ctx.argv, asked, answers]).toEqual(['[', ['1', '-lt', '3', ']'], null, []])
+  })
+
+  it('carries the answer of a policy that answers it', async () => {
+    const seen: string[][] = []
+    const w = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, policies: [refuseTwos(seen)] },
+    )
+    open.push(w)
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    const answer = await loopCommandGate('test', ['2', '=', '2'], session, w.registry, null, null)
+    expect(answer[1]?.kind).toBe('deny')
+    expect(answer[2]).toEqual([answer[1]])
+    expect(seen).toEqual([['2', '=', '2']])
+  })
+
+  it('is held for the command path where it must run it', async () => {
+    // A function shadowing the name, a post method watching a command's run,
+    // a machine named for the line, a stdout an `exec` bound, a limit on the
+    // command's output and a shell ignoring PIPE each take the command path,
+    // whatever the gate would say.
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const watched = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, policies: [{ postCommand: () => null }] },
+    )
+    const capped = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, commandLimits: { printf: new Limit({ maxBytes: 4 }) } },
+    )
+    open.push(w, watched, capped)
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    for (const name of ['[', 'test', 'echo', 'printf', ':', 'true', 'false']) {
+      expect(await loopCommandHeld(name, session, w.registry, undefined)).toBe(false)
+    }
+    session.execStdout = '/data/out'
+    expect(await loopCommandHeld('echo', session, w.registry, undefined)).toBe(true)
+    session.execStdout = null
+    await w.shell("trap '' PIPE")
+    expect(await loopCommandHeld('echo', session, w.registry, undefined)).toBe(true)
+    await w.shell('trap - PIPE')
+    expect(await loopCommandHeld('echo', session, w.registry, undefined)).toBe(false)
+    await w.shell('test() { :; }')
+    expect(await loopCommandHeld('test', session, w.registry, undefined)).toBe(true)
+    expect(
+      await loopCommandHeld('[', session, w.registry, {
+        bindings: {},
+        fallback: null,
+        machine: 'm',
+      }),
+    ).toBe(true)
+    const other = watched.sessionManager.get(watched.sessionManager.defaultId)
+    expect(await loopCommandHeld('[', other, watched.registry, undefined)).toBe(true)
+    const limited = capped.sessionManager.get(capped.sessionManager.defaultId)
+    expect(await loopCommandHeld('printf', limited, capped.registry, undefined)).toBe(true)
+    expect(await loopCommandHeld('echo', limited, capped.registry, undefined)).toBe(false)
+    const looped = await capped.shell("for i in 1; do printf '%s' abcdefgh; done")
+    const plain = await capped.shell("printf '%s' abcdefgh")
+    expect(plain.stdoutText).toBe('abcd')
+    expect([looped.stdoutText, looped.stderrText, looped.exitCode]).toEqual([
+      plain.stdoutText,
+      plain.stderrText,
+      plain.exitCode,
+    ])
+  })
+
+  it('holds a call the shell cannot frame for the command path', async () => {
+    // A call runs in the loop only while its name is a function there and no
+    // RETURN action or FUNCNEST asks for the frame the command path builds.
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    open.push(w)
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    await w.shell('f() { :; }')
+    const held = (name: string): Promise<boolean> =>
+      loopCommandHeld(name, session, w.registry, undefined, Consumer.FUNCTION)
+    expect(await held('f')).toBe(false)
+    expect(await held('echo')).toBe(true)
+    await w.shell("trap 'x=1' RETURN")
+    expect(await held('f')).toBe(true)
+    await w.shell('trap - RETURN; FUNCNEST=5')
+    expect(await held('f')).toBe(true)
+    await w.shell('unset FUNCNEST')
+    expect(await held('f')).toBe(false)
+  })
+
+  it('is admitted on the answer a dry gate handed over', async () => {
+    const seen: string[][] = []
+    const w = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, policies: [refuseTwos(seen)] },
+    )
+    open.push(w)
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    const words = ['2', '-lt', '3', ']']
+    const answer = await loopCommandGate('[', words, session, w.registry, null, null)
+    const verdict = await admit(
+      '[',
+      words,
+      words,
+      session,
+      w.registry,
+      null,
+      null,
+      [],
+      undefined,
+      null,
+      false,
+      new Set(),
+      false,
+      answer,
+    )
+    expect(verdict).not.toBeInstanceOf(Admitted)
+    if (verdict instanceof Admitted) return
+    expect([verdict.exitCode, DEC.decode(verdict.stderr)]).toEqual([126, '[: Permission denied\n'])
+    expect(seen).toEqual([words])
+  })
+
+  // bash rewrites `test` and `[` an alias names, inside a loop as anywhere:
+  // the loop leaves them to the command path.
+  it('runs an aliased test as its alias', async () => {
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    open.push(w)
+    await w.shell('shopt -s expand_aliases; alias test=false; alias [=false')
+    const ran = await w.shell(
+      'for i in 1; do test x; done; echo "test:$?"; ' +
+        'for i in 1; do [ x ]; done; echo "bracket:$?"; ' +
+        'i=0; while test $i -lt 2; do i=$((i+1)); done; echo "loop:$i"',
+    )
+    expect(DEC.decode(await materialize(ran.stdout))).toBe('test:1\nbracket:1\nloop:0\n')
+  })
+
+  it('asks a policy once about each test a loop runs', async () => {
+    // The loop evaluates a test the gate answers nothing; one it refuses runs
+    // as a command, whose gate reads the answer the loop got.
+    const seen: string[][] = []
+    const w = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, policies: [refuseTwos(seen)] },
+    )
+    open.push(w)
+    const ran = await w.shell('i=0; while [ $i -lt 4 ]; do i=$((i+1)); done; echo i=$i')
+    expect([
+      DEC.decode(await materialize(ran.stdout)),
+      DEC.decode(await materialize(ran.stderr)),
+      ran.exitCode,
+    ]).toEqual(['i=2\n', '[: Permission denied\n', 0])
+    expect(seen).toEqual([
+      ['0', '-lt', '4', ']'],
+      ['1', '-lt', '4', ']'],
+      ['2', '-lt', '4', ']'],
+    ])
+  })
+
+  it('runs unread where no policy watches its command', async () => {
+    // With no policy judging `[`, the loop asks once, and again only after
+    // it has let the host run something; the gate never reads a test.
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    open.push(w)
+    const policies = w.registry.policies
+    const watched = vi.spyOn(policies, 'watchesCommand')
+    const answered = vi.spyOn(policies, 'answers')
+    const ran = await w.shell('i=0; while [ $i -lt 200 ]; do i=$((i+1)); done; echo i=$i')
+    expect([DEC.decode(await materialize(ran.stdout)), ran.exitCode]).toEqual(['i=200\n', 0])
+    expect(watched.mock.calls.length).toBeGreaterThanOrEqual(1)
+    expect(watched.mock.calls.length).toBeLessThanOrEqual(30)
+    const tests = answered.mock.calls.filter(
+      ([method, ctx]) => method === 'preCommand' && 'command' in ctx && ctx.command === '[',
+    )
+    expect(tests.length).toBeLessThanOrEqual(1)
+  })
+
+  it('runs unread under a profile whose rules name other commands', async () => {
+    // A profile tree that refuses only rm watches no test, so the loop's gate
+    // never reads one, while rm itself is still refused.
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    open.push(w)
+    w.createSession('p', { profile: SessionProfile({ commands: { rm: 'deny' } }) })
+    const answered = vi.spyOn(w.registry.policies, 'answers')
+    const ran = await w.shell('i=0; while [ $i -lt 3 ]; do i=$((i+1)); done; echo i=$i', {
+      sessionId: 'p',
+    })
+    expect([DEC.decode(await materialize(ran.stdout)), ran.exitCode]).toEqual(['i=3\n', 0])
+    const tests = answered.mock.calls.filter(
+      ([method, ctx]) => method === 'preCommand' && 'command' in ctx && ctx.command === '[',
+    )
+    expect(tests.length).toBeLessThanOrEqual(1)
+    const refused = await w.shell('rm -f /data/x', { sessionId: 'p' })
+    expect([DEC.decode(await materialize(refused.stderr)), refused.exitCode]).toEqual([
+      'rm: Permission denied\n',
+      126,
+    ])
+  })
 })

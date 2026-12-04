@@ -76,6 +76,9 @@ export interface WalkFindDeps {
   // Receives the entry a -quit was reached on; the walk evaluates nothing
   // after it.
   stopped?: string[]
+  // Receives, for each entry an action reached, the places of the actions
+  // it reached, in order.
+  reached?: Map<string, readonly number[]>
   // The start point's stat when the caller has it, which is how a directory
   // only a mount below it makes still reports itself; absent stats it.
   root?: FileStat | null
@@ -144,21 +147,28 @@ async function isEmptyEntry(
   return st !== null && st.type === FileType.FILE && st.size === 0
 }
 
+// The most rows a walk hands over at once, about the 4 KiB findutils writes to
+// a pipe at a time.
+export const RUN_ROWS = 128
+
 /**
- * Walk readdir/stat under one start point, yielding each entry the
- * expression keeps as the walk reaches it. A directory's entries are visited
- * in name order, where findutils takes them in the order the directory lists
- * them, so the rows come in a tree walk's order: a directory, then what it
- * holds, or under -depth what it holds, then the directory. Each
- * entry is judged once, when it is reached: a -prune keeps the walk out of
- * the directory it holds for, a -quit ends the walk, and a reader that stops
- * reading stops the walk with it.
+ * Walk readdir/stat under one start point, yielding the entries the
+ * expression keeps as the walk reaches them, a run at a time. A run ends
+ * before the walk lists a directory, which can take a while and which a reader
+ * that stops never needs, once it is as long as `RUN_ROWS`, and where the walk
+ * met a failure, so what it collects or throws comes after the rows before it.
+ * A directory's entries are visited in name order, where findutils takes them
+ * in the order the directory lists them, so the rows come in a tree walk's
+ * order: a directory, then what it holds, or under -depth what it holds, then
+ * the directory. Each entry is judged once, when it is reached: a -prune keeps
+ * the walk out of the directory it holds for, a -quit ends the walk, and a
+ * reader that stops reading stops the walk with it.
  */
 export async function* walkFind(
   path: PathSpec,
   found: WalkFindDeps,
   options: FindArgs = {},
-): AsyncGenerator<string> {
+): AsyncGenerator<string[]> {
   const links = found.follow
   // The last directory read and its names: -empty and the walk each read a
   // directory, and whichever comes second takes what the first read.
@@ -230,7 +240,9 @@ export async function* walkFind(
       target,
     }
     const judged = needMtime && mtime === null ? failing : tree
-    const [kept, prunes] = verdict(entry, judged, options.minDepth, acts)
+    const reached: number[] = []
+    const [kept, prunes] = verdict(entry, judged, options.minDepth, acts, reached)
+    if (reached.length > 0) found.reached?.set(p, reached)
     if (prunes) pruned = p
     if (quits && quitFired(judged)) {
       quit = true
@@ -274,6 +286,10 @@ export async function* walkFind(
     }
     return [...children].sort((a, b) => compareCodePoints(rstripSlash(a), rstripSlash(b)))
   }
+  const failures = (): number =>
+    (found.unreadable?.length ?? 0) + (found.unstatted?.size ?? 0) + (found.loops?.length ?? 0)
+  let run: string[] = []
+  let told = 0
   let start: FileStat | null = found.root ?? null
   if (start === null) {
     try {
@@ -305,52 +321,87 @@ export async function* walkFind(
   } else {
     const kind = printfKind(start)
     const first = options.depthFirst !== true || kind !== 'd'
-    if (first && (await judge(rootPath, kind, 0, start))) yield rootPath
+    if (first && (await judge(rootPath, kind, 0, start))) run.push(rootPath)
     if (kind === 'd' && !quitted()) {
+      if (run.length > 0) {
+        yield run
+        run = []
+      }
       const left = (await entries(rootPath, 0)).reverse()
       frames.push({ path: rootPath, depth: 0, chain, left, judged: true, known: start })
     }
   }
-  while (frames.length > 0 && !quitted()) {
-    const frame = frames[frames.length - 1]
-    if (frame === undefined) break
-    const child = frame.left.pop()
-    if (child === undefined) {
-      frames.pop()
-      if (
-        options.depthFirst === true &&
-        frame.judged &&
-        (await judge(frame.path, 'd', frame.depth, frame.known))
-      )
-        yield frame.path
-      continue
-    }
-    // Classification is stat's job (an index lookup right after the readdir
-    // that populated it). The one in-band proof is a trailing slash on a cold
-    // listing: no backend renders a file with one.
-    const trimmed = child.endsWith('/') ? rstripSlash(child) : child
-    const found = child.endsWith('/') ? null : await statEntry(deps, trimmed)
-    const kind: PrintfKind = child.endsWith('/') ? 'd' : found === null ? 'f' : printfKind(found)
-    let inner = frame.chain
-    if (kind === 'd' && links != null) {
-      // Under -L a directory is the one it resolves to, and one already open
-      // above is find's file system loop: never a row, never entered.
-      const here = links.resolve(trimmed)
-      const ancestor = frame.chain.find(([, real]) => real === here)
-      if (ancestor !== undefined) {
-        deps.loops?.push([trimmed, ancestor[0]])
+  try {
+    while (frames.length > 0 && !quitted()) {
+      const frame = frames[frames.length - 1]
+      if (frame === undefined) break
+      const child = frame.left.pop()
+      if (child === undefined) {
+        frames.pop()
+        if (options.depthFirst === true && frame.judged) {
+          if (needEmpty && run.length > 0) {
+            yield run
+            run = []
+            told = failures()
+          }
+          if (await judge(frame.path, 'd', frame.depth, frame.known)) {
+            if (failures() !== told || run.length === RUN_ROWS) {
+              yield run
+              run = []
+              told = failures()
+            }
+            run.push(frame.path)
+          }
+        }
         continue
       }
-      inner = [...frame.chain, [trimmed, here] as const]
+      // Classification is stat's job (an index lookup right after the readdir
+      // that populated it). The one in-band proof is a trailing slash on a cold
+      // listing: no backend renders a file with one.
+      const trimmed = child.endsWith('/') ? rstripSlash(child) : child
+      const found = child.endsWith('/') ? null : await statEntry(deps, trimmed)
+      const kind: PrintfKind = child.endsWith('/') ? 'd' : found === null ? 'f' : printfKind(found)
+      let inner = frame.chain
+      if (kind === 'd' && links != null) {
+        // Under -L a directory is the one it resolves to, and one already open
+        // above is find's file system loop: never a row, never entered.
+        const here = links.resolve(trimmed)
+        const ancestor = frame.chain.find(([, real]) => real === here)
+        if (ancestor !== undefined) {
+          deps.loops?.push([trimmed, ancestor[0]])
+          continue
+        }
+        inner = [...frame.chain, [trimmed, here] as const]
+      }
+      const depth = frame.depth + 1
+      if (needEmpty && kind === 'd' && run.length > 0) {
+        yield run
+        run = []
+        told = failures()
+      }
+      const first = options.depthFirst !== true || kind !== 'd'
+      if (first && (await judge(trimmed, kind, depth, found))) {
+        if (failures() !== told || run.length === RUN_ROWS) {
+          yield run
+          run = []
+          told = failures()
+        }
+        run.push(trimmed)
+      }
+      if (kind === 'd' && !quitted()) {
+        if (run.length > 0) {
+          yield run
+          run = []
+        }
+        const left = (await entries(trimmed, depth)).reverse()
+        frames.push({ path: trimmed, depth, chain: inner, left, judged: true, known: found })
+      }
     }
-    const depth = frame.depth + 1
-    const first = options.depthFirst !== true || kind !== 'd'
-    if (first && (await judge(trimmed, kind, depth, found))) yield trimmed
-    if (kind === 'd' && !quitted()) {
-      const left = (await entries(trimmed, depth)).reverse()
-      frames.push({ path: trimmed, depth, chain: inner, left, judged: true, known: found })
-    }
+  } catch (err) {
+    if (run.length > 0) yield run
+    throw err
   }
+  if (run.length > 0) yield run
 }
 
 /**

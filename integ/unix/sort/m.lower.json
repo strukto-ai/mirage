@@ -306,6 +306,88 @@
         "m",
         "u"
       ]
+    },
+    {
+      "id": "sort_m_of_six_inputs_takes_ties_in_input_order",
+      "seq": 110000232,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box",
+        "databricks",
+        "databricks-prefix",
+        "hf",
+        "hf-prefix",
+        "sharepoint-prefix"
+      ],
+      "command": "mkdir -p /data/sort-many && printf '1,a\\n3,a\\n5,a\\n' > /data/sort-many/1 && printf '1,b\\n2,b\\n5,b\\n' > /data/sort-many/2 && printf '3,c\\n4,c\\n' > /data/sort-many/3 && printf '' > /data/sort-many/4 && printf '1,e\\n5,e\\n6,e\\n' > /data/sort-many/5 && printf '2,f\\n3,f\\n6,f\\n' > /data/sort-many/6 && sort -m -s -t, -k1,1n /data/sort-many/1 /data/sort-many/2 /data/sort-many/3 /data/sort-many/4 /data/sort-many/5 /data/sort-many/6",
+      "expect": {
+        "exit": 0,
+        "stdout": "1,a\n1,b\n1,e\n2,b\n2,f\n3,a\n3,c\n3,f\n4,c\n5,a\n5,b\n5,e\n6,e\n6,f\n",
+        "stderr": ""
+      },
+      "flags": [
+        "m",
+        "s",
+        "t",
+        "k"
+      ]
+    },
+    {
+      "id": "sort_m_u_of_six_inputs_keeps_the_first_input_of_a_tie",
+      "seq": 110000233,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box",
+        "databricks",
+        "databricks-prefix",
+        "hf",
+        "hf-prefix",
+        "sharepoint-prefix"
+      ],
+      "command": "mkdir -p /data/sort-many && printf '1,a\\n3,a\\n5,a\\n' > /data/sort-many/1 && printf '1,b\\n2,b\\n5,b\\n' > /data/sort-many/2 && printf '3,c\\n4,c\\n' > /data/sort-many/3 && printf '' > /data/sort-many/4 && printf '1,e\\n5,e\\n6,e\\n' > /data/sort-many/5 && printf '2,f\\n3,f\\n6,f\\n' > /data/sort-many/6 && sort -m -u -t, -k1,1n /data/sort-many/1 /data/sort-many/2 /data/sort-many/3 /data/sort-many/4 /data/sort-many/5 /data/sort-many/6",
+      "expect": {
+        "exit": 0,
+        "stdout": "1,a\n2,b\n3,a\n4,c\n5,a\n6,e\n",
+        "stderr": ""
+      },
+      "flags": [
+        "m",
+        "u",
+        "t",
+        "k"
+      ]
     }
   ]
 }

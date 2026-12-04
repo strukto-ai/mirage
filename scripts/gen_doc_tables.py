@@ -698,6 +698,7 @@ def vfs_md(
 # a CLI opens no connection.
 CLI_SAMPLES: dict[str, dict[str, JsonValue]] = {
     "airtable": {"token": "token"},
+    "hubspot": {"token": "token"},
     "discord": {"token": "token"},
     "gh": {"token": "token"},
     "gws": {

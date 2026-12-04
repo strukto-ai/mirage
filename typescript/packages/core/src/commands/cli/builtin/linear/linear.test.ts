@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { LinearAccessor } from '../../../../accessor/linear.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
-import type { ByteSource, IOResult } from '../../../../io/types.ts'
+import { materialize, type ByteSource, type IOResult } from '../../../../io/types.ts'
 import { LinearAccount } from '../../../../../tests/core/linear/account.ts'
 import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
@@ -347,6 +347,68 @@ describe('linear verbs', () => {
       { input: { title: 'A', teamId: 'TEAM1', description: 'given' } },
       { input: { title: 'B', teamId: 'TEAM1' } },
     ])
+  })
+
+  it('issue create sets the fields named', async () => {
+    const flags = {
+      team: 'ENG',
+      title: 'Notice',
+      assignee: 'alice@example.com',
+      priority: '2',
+      state: 'In Review',
+      label: ['chore'],
+      due_date: '2026-07-08',
+      parent: 'ENG-1',
+    }
+    const [out] = unwrap(await create(linear.accessor(), [], [], context({ flags })))
+    expect(JSON.parse(DEC.decode(await materialize(out)))).toMatchObject({
+      assignee_email: 'alice@example.com',
+      priority: 2,
+      state_id: 'ST2',
+      label_names: ['chore'],
+      due_date: '2026-07-08',
+      parent_key: 'ENG-1',
+    })
+  })
+
+  it.each([
+    ['alice', 'USER1'],
+    ['eve@example.com', 'U9'],
+    ['U9', 'U9'],
+    ['me', 'USER1'],
+  ])('issue update --assignee takes %s', async (assignee, assigned) => {
+    const named = context({ flags: { assignee } })
+    const issue = await json(await update(linear.accessor(), [], ['ENG-2'], named))
+    expect(issue.assignee_id).toBe(assigned)
+  })
+
+  it('never updates for an unknown assignee', async () => {
+    const named = context({ flags: { assignee: 'nobody' } })
+    await expect(update(linear.accessor(), [], ['ENG-2'], named)).rejects.toThrow('nobody')
+    expect(await linear.count('IssueUpdate')).toBe(0)
+  })
+
+  it.each(['in review', 'ST2', 'started'])('issue update --state takes %s', async (state) => {
+    const moved = context({ flags: { state } })
+    const issue = await json(await update(linear.accessor(), [], ['ENG-1'], moved))
+    expect(issue.state_id).toBe('ST2')
+  })
+
+  it('issue update sets and clears a due date', async () => {
+    const accessor = linear.accessor()
+    const dated = context({ flags: { due_date: '2026-07-08' } })
+    await update(accessor, [], ['ENG-1'], dated)
+    const cleared = context({ flags: { clear_due_date: true, clear_parent: true } })
+    await update(accessor, [], ['ENG-1'], cleared)
+    expect((await variablesOf('IssueUpdate')).map((v) => v.input)).toEqual([
+      { dueDate: '2026-07-08' },
+      { dueDate: null, parentId: null },
+    ])
+  })
+
+  it('issue transition looks only at the team of the issue', async () => {
+    const named = context({ flags: { state_name: 'Todo' } })
+    await expect(transition(linear.accessor(), [], ['FIN-9'], named)).rejects.toThrow()
   })
 
   it('add-label starts the list on an issue without labels', async () => {

@@ -409,6 +409,16 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /**
+   * On a machine that pauses, wait out a connect under way, which may be
+   * starting the machine: whether Mirage started it (`startedByMirage`) and
+   * what this workspace reached are known once it ends. A machine that never
+   * pauses waits for nothing. Mirrors Python's `MachineHandle.settled`.
+   */
+  async settled(): Promise<void> {
+    if (this.pauses) await Promise.allSettled([this.connecting])
+  }
+
+  /**
    * Remove the machine Mirage started for this handle, as its workspace is
    * deleted, and forget it; one the user brought stays, with the mounts the
    * workspace left there released (`releaseMounts`). A provider that starts
@@ -489,9 +499,10 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /**
-   * Connect once, validate the line, run it, then land what sshfs
-   * acknowledged, failing the run with a landing that failed. The machine
-   * has work from before it connects until the landing ends (`busyWith`).
+   * Refuse what needs nothing from the machine (`localRefusal`), then connect
+   * once, validate the line, run it, and land what sshfs acknowledged,
+   * failing the run with a landing that failed. The machine has work from
+   * before it connects until the landing ends (`busyWith`).
    *
    * @param argv the program and its arguments.
    * @param ctx the run's stdin, environment, cwd and signal.
@@ -507,7 +518,29 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     output: OutputFn,
     errors: OutputFn,
   ): Promise<RunResult> {
-    return this.busyWith(() => this.runHere(argv, ctx, binding, output, errors))
+    return this.localRefusal(ctx, binding, errors).then(
+      (refusal) => refusal ?? this.busyWith(() => this.runHere(argv, ctx, binding, output, errors)),
+    )
+  }
+
+  /**
+   * Refuse a run by the rules that need nothing from the machine
+   * (`MachineMounts.localRefusal`), before anything reaches it; null when it may
+   * go on. Mirrors Python's `MachineHandle.local_refusal`.
+   *
+   * @param ctx the run's cwd.
+   * @param binding the workspace the run serves.
+   * @param errors where a refusal says why.
+   */
+  localRefusal(
+    ctx: Context,
+    binding: WorkspaceBinding | null,
+    errors: OutputFn,
+  ): Promise<RunResult | null> {
+    // Served here rather than in the constructor, which runs before a
+    // subclass names itself.
+    if (this.mounts === null) this.serveMounts(this.config.mountType ?? null)
+    return this.mounts?.localRefusal(binding, ctx.cwd.virtual, errors) ?? Promise.resolve(null)
   }
 
   /** `run`'s body, inside its work. */
@@ -518,9 +551,6 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     output: OutputFn,
     errors: OutputFn,
   ): Promise<RunResult> {
-    // Served here rather than in the constructor, which runs before a
-    // subclass names itself.
-    if (this.mounts === null) this.serveMounts(this.config.mountType ?? null)
     const [lead, reason, voice] = missingProgram(argv[0] ?? '')
     try {
       await this.ensureConnected(ctx.signal)
@@ -859,12 +889,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /**
-   * Let the next run connect again, and read the machine's mounts again
-   * then: a connection that went may have taken them with it.
+   * Let the next run connect again, and serve the machine's mounts again
+   * then: a connection that went took their pipes with it
+   * (`MachineMounts.disconnected`).
    */
   protected disconnected(): void {
     this.connecting = null
-    this.mounts?.forget()
+    this.mounts?.disconnected()
     // What answers the next connect may be another machine (a sandbox started
     // anew), so its cgroups are asked again.
     this.cgroups = null
@@ -1055,11 +1086,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
 
   /**
    * Execute one of Mirage's own shell lines on the machine, as `/bin/sh
-   * -c`, and keep its answer whole for the caller.
+   * -c`, and keep its answer whole for the caller. The line's `PWD` is
+   * `cwd`: a session's `PWD` names a mount the machine may no longer be
+   * served, and the shell stats `PWD` as it starts.
    *
    * @param line the raw shell line.
    * @param stdin bytes piped into the line.
-   * @param env the merged environment.
+   * @param env the merged environment; its `PWD` is replaced.
    * @param cwd the working directory, passed through verbatim.
    * @param signal stops the line.
    * @param bounded hold what it keeps to the workspace's memory room, for a
@@ -1076,7 +1109,15 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     return this.busyWith(() =>
       answerOf(
         (output, errors) =>
-          this.execArgv(['/bin/sh', '-c', line], stdin, env, cwd, output, errors, signal),
+          this.execArgv(
+            ['/bin/sh', '-c', line],
+            stdin,
+            { ...env, PWD: cwd },
+            cwd,
+            output,
+            errors,
+            signal,
+          ),
         bounded,
       ),
     )
@@ -1279,7 +1320,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * included, is handed to the pause after.
    */
   async close(): Promise<void> {
-    if (this.pauses) await Promise.allSettled([this.connecting])
+    await this.settled()
     try {
       await this.mounts?.close()
     } finally {

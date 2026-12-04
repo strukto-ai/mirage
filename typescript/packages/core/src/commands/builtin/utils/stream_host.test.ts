@@ -13,13 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { enotsup } from '../../../errors/fs.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { CHUNK_SIZE } from '../../../io/cooperative.ts'
 import { MemoryExhausted } from '../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
-import { FileStat, FileType, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import type { Context } from '../../config.ts'
 import { Files } from '../../../workspace/files.ts'
@@ -306,7 +308,13 @@ describe('StreamHost', () => {
       calls.push(`${op} ${p.virtual}`)
       if (op === 'stat') {
         const modified = '2001-09-09T01:46:40+00:00'
-        const row = new FileStat({ name: 'f', type: FileType.FILE, modified, mode: 0o750 })
+        const row = new FileStat({
+          name: 'f',
+          type: FileType.FILE,
+          modified,
+          mode: 0o750,
+          size: p.virtual === '/unsized' ? null : 7,
+        })
         return [row, new IOResult()]
       }
       if (op === 'setattr') modes.set(p.virtual, kwargs.mode as number)
@@ -323,9 +331,12 @@ describe('StreamHost', () => {
     expect(stat.reply).toEqual({
       kind: 'file',
       mode: 0o750,
+      length: 7,
       mtime: 1_000_000_000,
       wall: 1_000_000_000,
     })
+    const unsized = await h.serve({ op: 'stat', path: '/unsized' }, new Uint8Array())
+    expect(unsized.reply).not.toHaveProperty('length')
     const chmod = await h.serve({ op: 'chmod', path: '/f', mode: 416 }, new Uint8Array())
     expect(chmod.reply).toEqual({})
     expect(modes.get('/f')).toBe(416)
@@ -361,4 +372,613 @@ describe('StreamHost', () => {
     expect(set.every((f) => typeof f.atime === 'string')).toBe(true)
     await h.close()
   })
+
+  // Every op that touches a file needs the workspace's files; outside one each
+  // is refused as fatal rather than run against nothing.
+  it.each([
+    [{ op: 'chmod', path: '/f', mode: 416 }],
+    [{ op: 'utime', path: '/f', mtime: 0 }],
+    [{ op: 'stat', path: '/f' }],
+    [{ op: 'unlink', path: '/f' }],
+    [{ op: 'readlink', path: '/f' }],
+    [{ op: 'copy', path: '/f', to: '/g' }],
+    [{ op: 'rename', path: '/f', to: '/g' }],
+  ])('refuses %j outside a workspace', async (request) => {
+    const h = host({})
+    const served = await h.serve(request, new Uint8Array())
+    expect(served.reply).toEqual({ fatal: 'file output requires a workspace' })
+  })
+
+  // A request missing the field its op reads, or an op it does not know, is a
+  // stream bug, never a file's failure.
+  it.each([
+    [{ op: 'read' }],
+    [{ op: 'fill' }],
+    [{ op: 'spool' }],
+    [{ op: 'emit' }],
+    [{ op: 'nope' }],
+  ])('refuses the malformed request %j', async (request) => {
+    await expect(host({}).serve(request, new Uint8Array())).rejects.toThrow(
+      /unknown stream request/,
+    )
+  })
+
+  // A window of a spool reads that many bytes past its skip and keeps the
+  // spool; one past its end, or of a spool never filled, is empty; a close
+  // with no descriptor lets go of nothing.
+  it('reads and emits windows of a spool', async () => {
+    const h = host({})
+    const none = new Uint8Array()
+    await h.serve({ op: 'spool', fd: 3 }, ENC.encode('held'))
+    const read = await h.serve({ op: 'read', fd: 9, spool: 3, skip: 1, size: 2 }, none)
+    expect(read).toEqual({ reply: {}, data: ENC.encode('el') })
+    expect(await h.serve({ op: 'read', fd: 9, spool: 3, skip: 9, size: 2 }, none)).toEqual({
+      reply: {},
+    })
+    expect(await h.serve({ op: 'read', fd: 9, spool: 7, size: 2 }, none)).toEqual({ reply: {} })
+    const window = await h.serve({ op: 'emit', fd: 3, skip: 2, size: 2 }, none)
+    expect(await materialize(window.output ?? null)).toEqual(ENC.encode('ld'))
+    const unheld = await h.serve({ op: 'emit', fd: 7, skip: 0, size: 2 }, none)
+    expect(unheld.output).toBeNull()
+    expect(await h.serve({ op: 'close' }, none)).toEqual({ reply: {} })
+    expect(await h.serve({ op: 'walls' }, none)).toEqual({ reply: { walls: [] } })
+  })
+
+  // Each op the mount refuses answers the failure's words and errno, which the
+  // stream words as the program does; a failure that is not the file's own
+  // propagates. A stat of a file with no time answers none.
+  it('answers what the mount refuses with its failure', async () => {
+    const calls: string[] = []
+    const dispatch = async (
+      op: string,
+      p: PathSpec,
+      args: readonly unknown[] = [],
+    ): Promise<[unknown, IOResult]> => {
+      await Promise.resolve()
+      calls.push(`${op} ${p.virtual}`)
+      if (p.virtual === '/broken') throw new Error('not a file failure')
+      if (p.virtual.startsWith('/ro')) throw Object.assign(new Error(p.virtual), { code: 'EACCES' })
+      if (op === 'stat') return [new FileStat({ name: 'f', type: FileType.FILE }), new IOResult()]
+      if (op === 'write' || op === 'append') await materialize(args[0] as ByteSource)
+      return [null, new IOResult()]
+    }
+    const ctx = {
+      stdin: null,
+      flags: {},
+      cwd: PathSpec.fromStrPath('/'),
+      vfs: new Files(dispatch, null, null, { logOps: false }),
+    } as unknown as Context
+    const h = new StreamHost([], () => parts(), ctx)
+    const none = new Uint8Array()
+    const denied = { error: 'Permission denied', errno: 'EACCES' }
+    for (const op of ['unlink', 'mkdir', 'stat', 'rmdir']) {
+      expect((await h.serve({ op, path: '/ro' }, none)).reply).toEqual(denied)
+    }
+    expect((await h.serve({ op: 'chmod', path: '/ro', mode: 416 }, none)).reply).toEqual(denied)
+    expect((await h.serve({ op: 'rename', path: '/ro', to: '/g' }, none)).reply).toEqual(denied)
+    expect((await h.serve({ op: 'write', path: '/ro', whole: true }, none)).reply).toEqual(denied)
+    await h.serve({ op: 'spool', fd: 5 }, ENC.encode('abc'))
+    const window = { op: 'write', path: '/ro', create: true, spool: 5, size: 2 }
+    expect((await h.serve(window, none)).reply).toEqual(denied)
+    expect(
+      (await h.serve({ op: 'write', path: '/ro2', append: true }, ENC.encode('x'))).reply,
+    ).toEqual({})
+    expect((await h.serve({ op: 'flush' }, none)).reply).toEqual({ ...denied, path: '/ro2' })
+    await h.serve({ op: 'write', path: '/ro3', append: true }, ENC.encode('x'))
+    const emptying = await h.serve({ op: 'write', path: '/out' }, ENC.encode('y'))
+    expect(emptying.reply).toEqual({ ...denied, path: '/ro3' })
+    expect((await h.serve({ op: 'rename', path: '/f', to: '/g' }, none)).reply).toEqual({})
+    expect(calls).toContain('rename /f')
+    expect((await h.serve({ op: 'copy', path: '/f', to: '/f' }, none)).reply).toEqual({})
+    expect((await h.serve({ op: 'stat', path: '/f' }, none)).reply).toEqual({
+      kind: 'file',
+      mode: 0o644,
+      mtime: null,
+    })
+    await expect(h.serve({ op: 'stat', path: '/broken' }, none)).rejects.toThrow(
+      'not a file failure',
+    )
+    await h.close()
+  })
+
+  // A failure that is not the file's own is the host's bug and propagates out
+  // of every op that writes, sets or moves, never worded as a file's.
+  it.each([
+    [{ op: 'write', path: '/broken', whole: true }],
+    [{ op: 'write', path: '/broken', create: true, spool: 1, size: 1 }],
+    [{ op: 'write', path: '/broken', append: true }],
+    [{ op: 'chmod', path: '/broken', mode: 416 }],
+    [{ op: 'rename', path: '/broken', to: '/g' }],
+  ])('lets a failure that is not the file own out of %j', async (request) => {
+    const dispatch = (op: string, p: PathSpec): Promise<[unknown, IOResult]> =>
+      p.virtual === '/broken' && op !== 'stat'
+        ? Promise.reject(new Error('not a file failure'))
+        : Promise.resolve([null, new IOResult()])
+    const ctx = {
+      stdin: null,
+      flags: {},
+      cwd: PathSpec.fromStrPath('/'),
+      vfs: new Files(dispatch, null, null, { logOps: false }),
+    } as unknown as Context
+    const h = new StreamHost([], () => parts(), ctx)
+    await h.serve({ op: 'spool', fd: 1 }, ENC.encode('x'))
+    await expect(
+      h.serve(request, ENC.encode('x')).then(() => h.serve({ op: 'flush' }, new Uint8Array())),
+    ).rejects.toThrow('not a file failure')
+  })
+
+  // A kept copy over a file whose stat fails otherwise than missing reports
+  // that failure; a store's copy failing otherwise than unsupported does too;
+  // a source with no mode keeps none, and a store that cannot set one is let
+  // be. A readlink of nothing is a miss, and a path op with no path acts on
+  // the cwd.
+  it('keeps a copy through what the store answers', async () => {
+    const calls: string[] = []
+    const dispatch = async (
+      op: string,
+      p: PathSpec,
+      args: readonly unknown[] = [],
+    ): Promise<[unknown, IOResult]> => {
+      await Promise.resolve()
+      calls.push(`${op} ${p.virtual}`)
+      if (op === 'write') await materialize(args[0] as ByteSource)
+      if (op === 'stat' && p.virtual === '/locked') {
+        throw Object.assign(new Error(p.virtual), { code: 'EACCES' })
+      }
+      if (op === 'stat' && (p.virtual === '/new' || p.virtual === '/none'))
+        return [null, new IOResult()]
+      if (op === 'stat') return [new FileStat({ name: 'f', type: FileType.FILE }), new IOResult()]
+      if (op === 'copy' && p.virtual === '/failing') {
+        throw Object.assign(new Error(p.virtual), { code: 'EACCES' })
+      }
+      if (op === 'setattr') throw enotsup('ram', op, p)
+      return [null, new IOResult()]
+    }
+    const ctx = {
+      stdin: null,
+      flags: {},
+      cwd: PathSpec.fromStrPath('/'),
+      vfs: new Files(dispatch, null, null, { logOps: false }),
+    } as unknown as Context
+    const h = new StreamHost([], () => parts(), ctx)
+    const none = new Uint8Array()
+    const locked = await h.serve({ op: 'copy', path: '/f', to: '/locked' }, none)
+    expect(locked.reply).toEqual({ error: 'Permission denied', errno: 'EACCES' })
+    const failing = await h.serve({ op: 'copy', path: '/failing', to: '/new' }, none)
+    expect(failing.reply.errno).toBe('EACCES')
+    expect((await h.serve({ op: 'copy', path: '/f', to: '/new' }, none)).reply).toEqual({})
+    expect(calls).toContain('copy /f')
+    const gone = await h.serve({ op: 'readlink', path: '/none' }, none)
+    expect(gone.reply).toEqual({ error: 'No such file or directory', errno: 'ENOENT' })
+    calls.length = 0
+    for (const op of ['unlink', 'mkdir', 'rmdir']) await h.serve({ op }, none)
+    expect(calls).toEqual(['unlink /', 'mkdir /', 'rmdir /'])
+    await h.serve({ op: 'write', path: '/pending', atomic: true }, ENC.encode('x'))
+    await h.close()
+  })
+
+  // GNU split refuses an output that is one of its inputs before it empties
+  // it; csplit is refused alike.
+  it('refuses a split output that is its input', async () => {
+    const dispatch = (): Promise<[unknown, IOResult]> => Promise.resolve([null, new IOResult()])
+    const ctx = {
+      stdin: null,
+      flags: {},
+      cwd: PathSpec.fromStrPath('/'),
+      vfs: new Files(dispatch, null, null, { logOps: false }),
+    } as unknown as Context
+    const h = new StreamHost([spec('/a.txt')], () => parts(), ctx, true, 'split')
+    const served = await h.serve({ op: 'write', path: '/a.txt', create: true }, new Uint8Array())
+    const line = "split: '/a.txt' would overwrite input; aborting\n"
+    expect(served.reply).toEqual({ error: line, line })
+  })
+})
+
+// Outputs from GNU coreutils 9.7, sed 4.9, mawk 1.3.4, tar 1.35, Info-ZIP
+// Zip 3.0 and UnZip 6.00, and util-linux hexdump (debian:stable-slim), each
+// line in a fresh directory with stderr merged into stdout: a stream's
+// diagnostics land among its output where the program writes them, ahead of
+// what its block-buffered standard output still holds. Mirrors
+// test_stream_host.py's GNU_STDERR_ORDER.
+it.each<[string, string, string, number]>([
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; sed p a missing b 2>&1; echo rc=$?",
+    "sed: can't read missing: No such file or directory\na\na\nb\nb\nrc=2\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; sed -n p a missing b 2>&1; echo rc=$?",
+    "sed: can't read missing: No such file or directory\na\nb\nrc=2\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; sed -s -n '$p' a missing b 2>&1; echo rc=$?",
+    "sed: can't read missing: No such file or directory\na\nb\nrc=2\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; sed -i p a missing b 2>&1; echo rc=$?; cat a b",
+    "sed: can't read missing: No such file or directory\nrc=2\na\na\nb\nb\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; od -c a missing a 2>&1; echo rc=$?",
+    'od: missing: No such file or directory\n0000000   a  \\n   a  \\n\n0000004\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; od -c missing a 2>&1; echo rc=$?",
+    'od: missing: No such file or directory\n0000000   a  \\n\n0000002\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; hexdump -C a missing a 2>&1; echo rc=$?",
+    'hexdump: missing: No such file or directory\n00000000  61 0a 61 0a                                       |a.a.|\n00000004\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; hexdump -C missing a 2>&1; echo rc=$?",
+    'hexdump: missing: No such file or directory\n00000000  61 0a                                             |a.|\n00000002\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'ab\\nac\\nb\\n' > s; look a s missing 2>&1; echo rc=$?",
+    "look: bad usage\nTry 'look --help' for more information.\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'ab\\nac\\nb\\n' > s; look a missing 2>&1; echo rc=$?",
+    'look: missing: No such file or directory\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf '1\\n2\\n3\\n' > s; csplit s 2 9 2>&1; echo rc=$?",
+    "csplit: '9': line number out of range\n2\n4\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "printf '1\\n2\\n3\\n' > s; csplit s 2 /x/ 2>&1; echo rc=$?",
+    "csplit: '/x/': match not found\n2\n4\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "printf '1\\n2\\n3\\n' > s; csplit -k s 2 9 2>&1; echo rc=$?; ls",
+    "csplit: '9': line number out of range\n2\n4\nrc=1\ns\nxx00\nxx01\n",
+    '',
+    0,
+  ],
+  [
+    "printf '1\\n2\\n3\\n' > s; split --verbose -l 1 s missing 2>&1; echo rc=$?",
+    "creating file 'missingaa'\ncreating file 'missingab'\ncreating file 'missingac'\nrc=0\n",
+    '',
+    0,
+  ],
+  [
+    'mkdir d; printf a > d/f; tar -cvf x.tar d missing 2>&1; echo rc=$?',
+    'd/\nd/f\ntar: missing: Cannot stat: No such file or directory\ntar: Exiting with failure status due to previous errors\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; printf a > d/f; tar -cvf x.tar missing d 2>&1; echo rc=$?',
+    'tar: missing: Cannot stat: No such file or directory\nd/\nd/f\ntar: Exiting with failure status due to previous errors\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; printf a > d/f; printf b > g; tar -cvf x.tar d missing g 2>&1; echo rc=$?',
+    'd/\nd/f\ntar: missing: Cannot stat: No such file or directory\ng\ntar: Exiting with failure status due to previous errors\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf a > d/f; tar -cf x.tar d; tar -tvf x.tar d missing 2>&1 | sed 's/ .* / /'; echo rc=$?",
+    'drwxr-xr-x d/\n-rw-r--r-- d/f\ntar: archive\ntar: errors\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; printf a > d/f; tar -cf x.tar d; tar -tf x.tar missing d 2>&1; echo rc=$?',
+    'd/\nd/f\ntar: missing: Not found in archive\ntar: Exiting with failure status due to previous errors\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; printf a > d/f; tar -cf x.tar d; rm -r d; tar -xvf x.tar d missing 2>&1; echo rc=$?',
+    'd/\nd/f\ntar: missing: Not found in archive\ntar: Exiting with failure status due to previous errors\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; printf a > d/f; tar -cf x.tar d; tar -cvf y.tar d missing; tar -tf y.tar 2>&1; echo rc=$?',
+    'd/\nd/f\nd/\nd/f\nrc=0\n',
+    'tar: missing: Cannot stat: No such file or directory\ntar: Exiting with failure status due to previous errors\n',
+    0,
+  ],
+  [
+    'mkdir d; printf a > d/f; tar -cf x.tar d; tar -Oxf x.tar missing d/f 2>&1; echo; echo rc=$?',
+    'atar: missing: Not found in archive\ntar: Exiting with failure status due to previous errors\n\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'printf a > f; printf b > g; zip -q a.zip f g; unzip -p a.zip f missing g 2>&1; echo; echo rc=$?',
+    'abcaution: filename not matched:  missing\n\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'printf a > f; printf b > g; zip -q a.zip f g; unzip -o a.zip f missing g 2>&1; echo rc=$?',
+    'Archive:  a.zip\n extracting: f                       \n extracting: g                       \ncaution: filename not matched:  missing\nrc=11\n',
+    '',
+    0,
+  ],
+  [
+    "printf a > f; printf b > g; zip -q a.zip f g; unzip -l a.zip f missing 2>&1 | sed 's/[0-9][0-9]-[0-9][0-9]-[0-9]* [0-9:]*/DATE/'; echo rc=$?",
+    'Archive:  a.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        1  20DATE   f\n---------                     -------\n        1                     1 file\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'printf a > f; printf b > g; zip -q a.zip f g; unzip -Z1 a.zip f missing 2>&1; echo rc=$?',
+    'f\ncaution: filename not matched:  missing\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'printf a > f; zip a.zip f missing 2>&1; echo rc=$?',
+    '\tzip warning: name not matched: missing\n  adding: f (stored 0%)\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'printf a > f; zip a.zip missing f 2>&1; echo rc=$?',
+    '\tzip warning: name not matched: missing\n  adding: f (stored 0%)\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'printf a > f; printf b > g; zip a.zip f missing g 2>&1; echo rc=$?',
+    '\tzip warning: name not matched: missing\n  adding: f (stored 0%)\n  adding: g (stored 0%)\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; cat f missing f 2>&1; echo rc=$?",
+    'a\ncat: missing: No such file or directory\na\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; head f missing f 2>&1; echo rc=$?",
+    "==> f <==\na\nhead: cannot open 'missing' for reading: No such file or directory\n\n==> f <==\na\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; tail f missing f 2>&1; echo rc=$?",
+    "==> f <==\na\ntail: cannot open 'missing' for reading: No such file or directory\n\n==> f <==\na\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; wc f missing f 2>&1; echo rc=$?",
+    '1 1 2 f\nwc: missing: No such file or directory\n1 1 2 f\n2 2 4 total\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; grep a f missing f 2>&1; echo rc=$?",
+    'f:a\ngrep: missing: No such file or directory\nf:a\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; ls f missing 2>&1; echo rc=$?",
+    "ls: cannot access 'missing': No such file or directory\nf\nrc=2\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; md5sum f missing f 2>&1; echo rc=$?",
+    '60b725f10c9c85c70d97880dfe8191b3  f\nmd5sum: missing: No such file or directory\n60b725f10c9c85c70d97880dfe8191b3  f\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; sort f missing 2>&1; echo rc=$?",
+    'sort: cannot read: missing: No such file or directory\nrc=2\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; nl f missing f 2>&1; echo rc=$?",
+    '     1\ta\nnl: missing: No such file or directory\n     2\ta\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; cut -c1 f missing f 2>&1; echo rc=$?",
+    'a\ncut: missing: No such file or directory\na\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; tr a b < f; cat missing 2>&1; echo rc=$?",
+    'b\ncat: missing: No such file or directory\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; stat -c %n f missing f 2>&1; echo rc=$?",
+    "f\nstat: cannot statx 'missing': No such file or directory\nf\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; du -b f missing f 2>&1; echo rc=$?",
+    "2\tf\ndu: cannot access 'missing': No such file or directory\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; awk '{print}' f missing f 2>&1; echo rc=$?",
+    'awk: cannot open "missing" (No such file or directory)\na\nrc=2\n',
+    '',
+    0,
+  ],
+  ["printf 'a\\n' > f; xxd f missing 2>&1; echo rc=$?", 'rc=0\n', '', 0],
+  [
+    "printf 'a\\n' > f; find f missing f 2>&1; echo rc=$?",
+    "f\nfind: 'missing': No such file or directory\nf\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; base64 f missing 2>&1; echo rc=$?",
+    "base64: extra operand 'missing'\nTry 'base64 --help' for more information.\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; rev f missing f 2>&1; echo rc=$?",
+    'rev: cannot open missing: No such file or directory\na\na\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; jq . f missing 2>&1; echo rc=$?",
+    'jq: parse error: Invalid numeric literal at line 2, column 0\nrc=5\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'a\\n' > d/f; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100; do printf '%050d\\n' $i; done > big; sed p big missing big 2>&1 | grep -n missing; echo rc=$?",
+    "161:00000000000000000000000000000000sed: can't read missing: No such file or directory\nrc=0\n",
+    '',
+    0,
+  ],
+  [
+    "mkdir d; for i in $(seq 1 200); do printf '%050d\\n' $i; done > big; od -c big missing 2>&1 | grep -n missing",
+    '630:od: missing: No such file or directory\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; for i in $(seq 1 200); do printf '%050d\\n' $i; done > big; cat big missing big 2>&1 | grep -n missing",
+    '201:cat: missing: No such file or directory\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; for i in $(seq 1 200); do printf '%050d\\n' $i; done > big; head -n 200 big missing big 2>&1 | grep -n missing",
+    "202:head: cannot open 'missing' for reading: No such file or directory\n",
+    '',
+    0,
+  ],
+  [
+    "mkdir d; for i in $(seq 1 200); do printf '%050d\\n' $i; done > big; grep 0 big missing big 2>&1 | grep -n missing",
+    '201:grep: missing: No such file or directory\n',
+    '',
+    0,
+  ],
+  [
+    'seq 1 5 > s; csplit s 2 3 9 2>&1; echo rc=$?',
+    "csplit: '9': line number out of range\n2\n2\n6\nrc=1\n",
+    '',
+    0,
+  ],
+  ['seq 1 5 > s; csplit s 2 4 2>&1; echo rc=$?', '2\n4\n4\nrc=0\n', '', 0],
+  [
+    'seq 1 5 > s; csplit s 2 /9/ 2>&1; echo rc=$?',
+    "csplit: '/9/': match not found\n2\n8\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    'seq 1 5 > s; csplit s /3/ /9/ 2>&1; echo rc=$?',
+    "csplit: '/9/': match not found\n4\n6\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "seq 1 5 > s; csplit s 2 '{9}' 2>&1; echo rc=$?",
+    "csplit: '2': line number out of range on repetition 2\n2\n4\n4\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    "seq 1 5 > s; csplit -k s 2 '{9}' 2>&1; echo rc=$?; ls",
+    "csplit: '2': line number out of range on repetition 2\n2\n4\n4\nrc=1\ns\nxx00\nxx01\nxx02\n",
+    '',
+    0,
+  ],
+  [
+    'seq 1 5 > s; csplit s 4 2 2>&1; echo rc=$?',
+    "csplit: line number '2' is smaller than preceding line number, 4\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    'seq 1 5 > s; csplit s 3 3 2>&1; echo rc=$?',
+    "csplit: warning: line number '3' is the same as preceding line number\n4\n0\n6\nrc=0\n",
+    '',
+    0,
+  ],
+  [
+    'seq 1 5 > s; csplit -s s 2 9 2>&1; echo rc=$?',
+    "csplit: '9': line number out of range\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    'seq 1 5 > s; csplit s 0 2>&1; echo rc=$?',
+    'csplit: 0: line number must be greater than zero\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    'seq 1 5 > s; csplit s 2 3 4 9 2>&1; echo rc=$?',
+    "csplit: '9': line number out of range\n2\n2\n2\n4\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    'seq 1 5 > s; csplit s /2/ /3/ /9/ 2>&1; echo rc=$?',
+    "csplit: '/9/': match not found\n2\n2\n6\nrc=1\n",
+    '',
+    0,
+  ],
+  [
+    'seq 1 5 > s; csplit s %2% /9/ 2>&1; echo rc=$?',
+    "csplit: '/9/': match not found\n8\nrc=1\n",
+    '',
+    0,
+  ],
+])('lands merged stderr where the program writes it: %s', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

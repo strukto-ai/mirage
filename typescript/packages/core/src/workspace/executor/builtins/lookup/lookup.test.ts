@@ -22,6 +22,10 @@ import { CLIRegistry } from '../../../cli/registry.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { SessionState } from '../../../session/session.ts'
 import { handleType, handleWhich } from './lookup.ts'
+import type { FileStat, PathSpec } from '../../../../types.ts'
+import { MountMode } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace.ts'
 import { ParseScope } from '../../../../shell/parse/scope.ts'
 
 // Mirrors python/tests/workspace/executor/builtins/lookup/test_handle.py.
@@ -307,5 +311,41 @@ describe('lookups that PATH answers', () => {
     ])
     const [out, io] = handleWhich(['tool', 'cat'], makeSession(), makeRegistry(), new Map(), files)
     expect([await body(out), io.exitCode]).toEqual(['/opt/bin/tool\n', 1])
+  })
+})
+
+/** A store that records each path it is asked to stat. */
+class Seen extends RAMVFS {
+  readonly statted: string[] = []
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    this.statted.push(path.virtual)
+    return super.stat(path)
+  }
+}
+
+// A builtin, keyword, alias or function is what `type` reports first, so
+// PATH is not searched for it; -a and -P still search, and -f looks past a
+// function to the file. Mirrors python's test_lookup.py.
+describe('type searching PATH', () => {
+  it('searches only for a name it may report as a file', async () => {
+    const data = new Seen()
+    const ws = new Workspace({ '/data': data }, { mode: MountMode.EXEC })
+    await ws.shell('PATH=/data/bin:/usr/bin; shopt -s expand_aliases; alias ll=ls; f() { :; }')
+    data.statted.length = 0
+    for (const line of ['type echo', 'type if', 'type ll', 'type f', 'type -t f']) {
+      expect((await ws.shell(line)).exitCode).toBe(0)
+    }
+    expect(data.statted).toEqual([])
+    for (const line of ['type -a echo', 'type -P echo', 'type -f f', 'type cat']) {
+      await ws.shell(line)
+    }
+    expect(data.statted).toEqual([
+      '/data/bin/echo',
+      '/data/bin/echo',
+      '/data/bin/f',
+      '/data/bin/cat',
+    ])
+    await ws.close()
   })
 })

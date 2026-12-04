@@ -39,6 +39,28 @@ B2SUM = CommandSpec(
     arguments=(Argument("-l", "--length"), *CHECKSUM.arguments)
 )
 
+# cksum reads each -a and -l itself, in the order typed, so its refusal of
+# one comes where coreutils 9.7 gives it.
+CKSUM = CommandSpec(
+    arguments=(
+        Argument("-a", "--algorithm"),
+        Argument("-l", "--length"),
+        Argument("--base64", action="store_true"),
+        Argument("--raw", action="store_true"),
+        Argument("--untagged", action="store_true"),
+        Argument("--debug", action="store_true"),
+        *CHECKSUM.arguments,
+    )
+)
+
+SUM = CommandSpec(
+    arguments=(
+        Argument("-r", action="store_true"),
+        Argument("-s", "--sysv", action="store_true"),
+        PATHS_OPERAND,
+    )
+)
+
 SPECS: dict[str, CommandSpec] = {
     "md5": CommandSpec(arguments=(PATHS_OPERAND,)),
     "diff": CommandSpec(
@@ -53,6 +75,7 @@ SPECS: dict[str, CommandSpec] = {
             Argument("--strip-trailing-cr", action="store_true"),
             Argument("--speed-large-files", action="store_true"),
             Argument("--horizon-lines", action="append"),
+            Argument("-d", "--minimal", action="store_true"),
             Argument("-a", "--text", action="store_true"),
             # The output styles; two different ones are refused.
             Argument("--normal", action="store_true"),
@@ -65,6 +88,17 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-U"),
             Argument("--unified", nargs="?", attached_only=True),
             Argument("-y", "--side-by-side", action="store_true"),
+            # A merged output, written by formats; one given twice must be
+            # the same format.
+            Argument("-D", "--ifdef", action="append"),
+            Argument("--line-format", action="append"),
+            Argument("--old-line-format", action="append"),
+            Argument("--new-line-format", action="append"),
+            Argument("--unchanged-line-format", action="append"),
+            Argument("--old-group-format", action="append"),
+            Argument("--new-group-format", action="append"),
+            Argument("--unchanged-group-format", action="append"),
+            Argument("--changed-group-format", action="append"),
             Argument("-W", "--width"),
             Argument("--left-column", action="store_true"),
             Argument("--suppress-common-lines", action="store_true"),
@@ -72,6 +106,7 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-F", "--show-function-line", action="append"),
             Argument("-t", "--expand-tabs", action="store_true"),
             Argument("-T", "--initial-tab", action="store_true"),
+            Argument("--tabsize", action="append"),
             Argument("-L", "--label", action="append"),
             Argument("--color", nargs="?", attached_only=True),
             Argument("-q", "--brief", action="store_true"),
@@ -81,6 +116,9 @@ SPECS: dict[str, CommandSpec] = {
             Argument("--no-dereference", action="store_true"),
             Argument("-x", "--exclude", action="append"),
             Argument("-X", "--exclude-from", type="path", action="append"),
+            Argument("-S", "--starting-file", action="append"),
+            Argument("--ignore-file-name-case", action="store_true"),
+            Argument("--no-ignore-file-name-case", action="store_true"),
             Argument("--from-file", type="path", action="append"),
             Argument("--to-file", type="path", action="append"),
             Argument("-s", "--report-identical-files", action="store_true"),
@@ -97,8 +135,18 @@ SPECS: dict[str, CommandSpec] = {
             PATH_OPERAND,
         )
     ),
+    "base32": CommandSpec(
+        arguments=(
+            Argument("-d", "--decode", action="store_true"),
+            Argument("-w", "--wrap"),
+            Argument("-i", "--ignore-garbage", action="store_true"),
+            PATH_OPERAND,
+        )
+    ),
     "md5sum": CHECKSUM,
     "b2sum": B2SUM,
+    "cksum": CKSUM,
+    "sum": SUM,
     "sha1sum": CHECKSUM,
     "sha224sum": CHECKSUM,
     "sha256sum": CHECKSUM,
@@ -131,10 +179,10 @@ SPECS: dict[str, CommandSpec] = {
     ),
     "patch": CommandSpec(
         arguments=(
-            Argument("-p"),
-            Argument("-R", action="store_true"),
-            Argument("-i", type="path"),
-            Argument("-N", action="store_true"),
+            Argument("-p", "--strip"),
+            Argument("-R", "--reverse", action="store_true"),
+            Argument("-i", "--input", type="path"),
+            Argument("-N", "--forward", action="store_true"),
             # Each -d changes directory from where the one before left it,
             # before anything is read, the operands and -i included.
             Argument("-d", "--directory", action="append"),

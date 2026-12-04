@@ -223,8 +223,6 @@ class Haystack:
         resolver (LinkResolver | None): the dispatcher a file the walk reached
             through a link is read through, since the link may lead onto a
             mount the operand's backend cannot read.
-        depth (int): how deep a walked entry lies below its operand, 1 for
-            the operand's own children; 0 for an operand.
     """
 
     virtual: str
@@ -232,7 +230,6 @@ class Haystack:
     stat: FileStat | None = None
     spec: PathSpec | None = None
     resolver: LinkResolver | None = None
-    depth: int = 0
 
 
 def _entry_name(entry: str) -> str:
@@ -261,6 +258,13 @@ def on_other_mount(root_of: MountRoot, home: str, path: str) -> bool:
 
 class IgnoreReader(Protocol):
     """How a walk reads ignore files."""
+
+    def scope_root(self, path: str) -> str:
+        """The highest directory to check for parent ignores.
+
+        Args:
+            path (str): the starting directory's virtual path.
+        """
 
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when it is not there.
@@ -329,8 +333,7 @@ async def dir_rules(
 async def root_stack(
     root: str, sources: IgnoreSources, reader: IgnoreReader
 ) -> IgnoreStack:
-    """The stack a walk of ``root`` starts from: the ignore files of every
-    directory above it, nearest first, when the sources read parents. With
+    """The parent ignore stack for ``root``, up to its mount root. With
     parents off a repository above still counts, so a ``.gitignore`` below
     it applies, as the ignore crate keeps its parents' ``.git`` while it
     drops their rules. Each is listed once, so a file no listing names
@@ -347,7 +350,8 @@ async def root_stack(
         return stack
     above: list[str] = []
     dir_ = root
-    while dir_ != "/":
+    boundary = reader.scope_root(root)
+    while dir_ not in ("/", boundary):
         dir_ = posixpath.dirname(dir_) or "/"
         above.append(dir_)
     for dir_ in reversed(above):
@@ -407,9 +411,7 @@ async def walk_haystacks(
     follow: bool = False,
     parallel: bool = False,
     ignore: tuple[IgnoreSources, IgnoreReader] | None = None,
-    entries: bool = False,
     notes: list[str] | None = None,
-    link_readdir: AsyncReaddirFn | None = None,
 ) -> AsyncIterator[Haystack]:
     """The files a walk of one directory operand searches, in walk order.
 
@@ -443,16 +445,10 @@ async def walk_haystacks(
             which words a failure without repeating the path.
         ignore (tuple[IgnoreSources, IgnoreReader] | None): the ignore
             files the walk reads and how; None reads none.
-        entries (bool): yield every entry the walk keeps, as fd lists
-            them: a directory before what it holds, a link the walk does
-            not follow (and under ``follow`` one that dangles) as the
-            link, and every file type, not regular files alone.
         notes (list[str] | None): collects ripgrep's word on a walked
             directory's ignore-file line that does not compile, which
             leaves the exit status alone; None logs it. A directory above
             the operand reports its own into ``warnings``, an error.
-        link_readdir (AsyncReaddirFn | None): lists a directory the walk
-            reached through a link; None lists it through ``resolver``.
     """
     walker = _Walker(
         readdir_fn,
@@ -467,9 +463,7 @@ async def walk_haystacks(
         shown_root == "",
         parallel,
         None if ignore is None else ignore[1],
-        entries,
         notes,
-        link_readdir,
     )
     stack = None if ignore is None else await root_stack(root, *ignore)
     if stack is not None:
@@ -502,11 +496,8 @@ class _Walker:
         implicit (bool): the operand is the implicit cwd.
         parallel (bool): ripgrep would walk with its parallel walker.
         reader (IgnoreReader | None): how ignore files are read.
-        entries (bool): yield every kept entry, not regular files alone.
         notes (list[str] | None): collects a walked directory's
             ignore-file lines that do not compile; None logs them.
-        link_readdir (AsyncReaddirFn | None): lists a directory reached
-            through a link; None lists it through ``resolver``.
     """
 
     readdir_fn: AsyncReaddirFn
@@ -521,44 +512,7 @@ class _Walker:
     implicit: bool
     parallel: bool
     reader: IgnoreReader | None = None
-    entries: bool = False
     notes: list[str] | None = None
-    link_readdir: AsyncReaddirFn | None = None
-
-    def link_entry(
-        self,
-        link: str,
-        shown: str,
-        depth: int,
-        rules: IgnoreStack | None,
-        ruled: str,
-    ) -> Haystack | None:
-        """A link as an entry of its own, when the walk lists entries
-        and its filters keep the link's name.
-
-        Args:
-            link (str): the link's virtual path.
-            shown (str): the link as printed.
-            depth (int): how deep the directory holding it is.
-            rules (IgnoreStack | None): that directory's ignore files.
-            ruled (str): the link's path as walked, which they match.
-        """
-        if not self.entries or self.resolver is None:
-            return None
-        files = Verdict.NONE if rules is None else rules.verdict(ruled, False)
-        if not self.walk.admits(
-            walk_candidate(shown, self.cwd),
-            posixpath.basename(link),
-            False,
-            files,
-        ):
-            return None
-        return Haystack(
-            link,
-            shown,
-            self.resolver.links.stat_at(link),
-            depth=depth + 1,
-        )
 
     async def rules(
         self,
@@ -664,7 +618,7 @@ class _Walker:
         resolver = self.resolver if linked else None
         try:
             if resolver is not None:
-                entries = await (self.link_readdir or resolver.readdir)(here)
+                entries = await resolver.readdir(here)
             else:
                 entries = await self.readdir_fn(here)
         except WALK_ERRORS as exc:
@@ -686,10 +640,6 @@ class _Walker:
                         child, shown, depth, chain, rules, ruled
                     ):
                         yield found
-                elif (
-                    link := self.link_entry(child, shown, depth, rules, ruled)
-                ) is not None:
-                    yield link
                 continue
             try:
                 if resolver is not None:
@@ -711,10 +661,6 @@ class _Walker:
                 if self.boundary is not None and self.boundary(child):
                     continue
                 if self.walk.admits(candidate, name, True, files):
-                    if self.entries:
-                        yield Haystack(
-                            child, shown, s, resolver=resolver, depth=depth + 1
-                        )
                     async for found in self.below(
                         child,
                         base,
@@ -726,12 +672,10 @@ class _Walker:
                         logical,
                     ):
                         yield found
-            elif (
-                s.type is FileType.FILE or self.entries
-            ) and self.walk.admits_file(candidate, name, s, files):
-                yield Haystack(
-                    child, shown, s, resolver=resolver, depth=depth + 1
-                )
+            elif s.type is FileType.FILE and self.walk.admits_file(
+                candidate, name, s, files
+            ):
+                yield Haystack(child, shown, s, resolver=resolver)
 
     async def through(
         self,
@@ -767,9 +711,6 @@ class _Walker:
             s = await resolver.stat(target)
         except WALK_ERRORS as exc:
             self.warn(walk_error_line(named, exc, self.parallel))
-            dangling = self.link_entry(link, shown, depth, rules, ruled)
-            if dangling is not None:
-                yield dangling
             return
         name = posixpath.basename(link)
         candidate = walk_candidate(shown, self.cwd)
@@ -783,10 +724,6 @@ class _Walker:
             if self.boundary is not None and self.boundary(target):
                 return
             if self.walk.admits(candidate, name, True, files):
-                if self.entries:
-                    yield Haystack(
-                        target, shown, s, resolver=resolver, depth=depth + 1
-                    )
                 async for found in self.below(
                     target,
                     target,
@@ -798,9 +735,7 @@ class _Walker:
                     ruled,
                 ):
                     yield found
-        elif (
-            s.type is FileType.FILE or self.entries
-        ) and self.walk.admits_file(candidate, name, s, files):
-            yield Haystack(
-                target, shown, s, resolver=resolver, depth=depth + 1
-            )
+        elif s.type is FileType.FILE and self.walk.admits_file(
+            candidate, name, s, files
+        ):
+            yield Haystack(target, shown, s, resolver=resolver)

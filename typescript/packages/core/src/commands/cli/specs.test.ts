@@ -36,6 +36,7 @@ const ENTRIES = [
   ['gws', 'gws'],
   ['hf', 'hf'],
   ['himalaya', 'himalaya'],
+  ['hubspot', 'hubspot'],
   ['linear', 'linear'],
   ['ntn', 'ntn'],
   ['office', 'office'],
@@ -105,6 +106,15 @@ describe('cli spec registry', () => {
 
   it('an unknown key names the known specs', () => {
     expect(() => cliSpecFor('spectest4')).toThrow(/known: /)
+  })
+})
+
+describe('the openapi name', () => {
+  it('is reserved for OpenAPI specs', () => {
+    expect(() => {
+      registerCliSpec(tree('openapi'))
+    }).toThrow(/openapiCli/)
+    expect(() => cliSpecFor('openapi')).toThrow(/openapiCli/)
   })
 })
 

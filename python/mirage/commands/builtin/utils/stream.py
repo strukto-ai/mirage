@@ -14,22 +14,33 @@
 
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
+from dataclasses import replace
 
 from mirage.commands.builtin.utils.constants import STDIN_HEADER_NAME
 from mirage.commands.builtin.utils.operands import normalized_read
-from mirage.io.async_line_iterator import AsyncLineIterator
+from mirage.errors.fs import ebadf, enoent
+from mirage.errors.types import BadDescriptorError
+from mirage.io.async_line_iterator import AsyncLineIterator, SharedInput
 from mirage.io.cooperative import chunks
 from mirage.io.stream import OutputStream, close_quietly, ensure_stream
-from mirage.io.types import ByteSource, materialize
+from mirage.io.types import (
+    ByteSource,
+    DeviceInput,
+    DirectoryInput,
+    SizedInput,
+    UnreadableInput,
+    materialize,
+)
 from mirage.rs.stream import OpenStream, close_stream, stream_output_chunks
 from mirage.shell.bytes import encode_text
-from mirage.shell.constants import STDIN_PATHS
+from mirage.shell.constants import NULL_DEVICE, PIPE_LINK, STDIN_PATHS
 from mirage.types import (
     FileStat,
     FileType,
     PathSpec,
     PolymorphicReadFn,
     ReadStreamFn,
+    StatFn,
 )
 
 
@@ -42,6 +53,134 @@ def resolve_source(stdin: ByteSource | None) -> AsyncIterator[bytes]:
     return ensure_stream(b"" if stdin is None else stdin)
 
 
+def stdin_unopened(stdin: ByteSource | None) -> bool:
+    """Whether standard input has no descriptor at all (``<&-``).
+
+    The first file such a command opens then takes descriptor 0, so a
+    ``-`` read while that file is still open reads it: GNU sort and mawk
+    keep it open at its end and find nothing more there, and GNU paste
+    refuses to read the one descriptor as two inputs.
+
+    Args:
+        stdin (ByteSource | None): the command's standard input.
+    """
+    return isinstance(stdin, UnreadableInput) and stdin.closed
+
+
+async def stdin_fstat(stdin: ByteSource | None) -> FileStat:
+    """What standard input is attached to, as fstat(0) answers: the file,
+    directory or device a redirect opened, as its own stat says; a
+    character device for no input at all, which reads as ``/dev/null``
+    does; and a FIFO for a pipe, or for a descriptor open for writing
+    only, which is the output's pipe.
+
+    Args:
+        stdin (ByteSource | None): the command's standard input.
+
+    Raises:
+        BadDescriptorError: no descriptor is open at all (``<&-``).
+    """
+    if isinstance(stdin, UnreadableInput):
+        if stdin.closed:
+            raise ebadf("-", unopened=True)
+        return FileStat(name="-", type=FileType.FIFO, size=0)
+    kind = FileType.FIFO
+    fstat = None
+    if stdin is None or isinstance(stdin, DeviceInput):
+        kind = FileType.CHAR_DEVICE
+        fstat = None if stdin is None else stdin.fstat
+    elif isinstance(stdin, DirectoryInput):
+        kind, fstat = FileType.DIRECTORY, stdin.fstat
+    elif isinstance(stdin, SizedInput):
+        kind, fstat = FileType.FILE, stdin.fstat
+    elif isinstance(stdin, SharedInput) and stdin.directory is not None:
+        kind, fstat = FileType.DIRECTORY, stdin.directory.fstat
+    elif isinstance(stdin, SharedInput) and stdin.fstat is not None:
+        kind, fstat = FileType.FILE, stdin.fstat
+    found = None if fstat is None else await fstat()
+    if found is not None:
+        return found
+    return FileStat(
+        name="-", type=kind, size=0 if kind is FileType.FIFO else None
+    )
+
+
+async def attached_stat(
+    stat: StatFn, stdin: ByteSource | None, path: PathSpec
+) -> FileStat:
+    """``stat``, with standard input's own names answering what its
+    descriptor has open, and a miss for no descriptor (``<&-``).
+
+    Args:
+        stat (StatFn): stats any other path.
+        stdin (ByteSource | None): the command's standard input.
+        path (PathSpec): the path.
+    """
+    if not is_stdin(path, dash=False):
+        return await stat(path)
+    try:
+        found = await stdin_fstat(stdin)
+    except BadDescriptorError as exc:
+        raise enoent(path) from exc
+    return replace(found, name=path.virtual.rsplit("/", 1)[-1])
+
+
+def stdin_target(stdin: ByteSource | None) -> str | None:
+    """Where descriptor 0's own entry (``/dev/fd/0``) leads: the file,
+    directory or device a redirect opened, its links resolved; the null
+    device for no input at all; a pipe's name for a pipe, or for a
+    descriptor open for writing only, which is the output's pipe; and
+    None for no descriptor at all (``<&-``).
+
+    Args:
+        stdin (ByteSource | None): the command's standard input.
+    """
+    if isinstance(stdin, UnreadableInput):
+        return None if stdin.closed else PIPE_LINK
+    if stdin is None:
+        return NULL_DEVICE
+    if isinstance(stdin, DeviceInput):
+        return stdin.path or NULL_DEVICE
+    if isinstance(stdin, (DirectoryInput, SizedInput)) and stdin.path:
+        return stdin.path
+    if isinstance(stdin, SharedInput):
+        if stdin.path:
+            return stdin.path
+        if stdin.directory is not None and stdin.directory.path:
+            return stdin.directory.path
+    return PIPE_LINK
+
+
+async def _reopened(
+    stdin: UnreadableInput, path: PathSpec
+) -> AsyncIterator[bytes]:
+    if stdin.closed:
+        raise enoent(path)
+    async for chunk in ensure_stream(b""):
+        yield chunk
+
+
+def stdin_by_name(
+    stdin: ByteSource | None, path: PathSpec
+) -> AsyncIterator[bytes] | None:
+    """Standard input as a command that opens it by name (``/dev/stdin``,
+    ``/dev/fd/0``) reads it.
+
+    open(2) of the descriptor's link opens its file anew: a descriptor
+    never open (``<&-``) is a file that is not there, and one open for
+    writing only (``0<&1``) opens again for reading, on an output the
+    line has written nothing to yet. None for any other input, which
+    reads as it does through the descriptor.
+
+    Args:
+        stdin (ByteSource | None): the command's standard input.
+        path (PathSpec): the name it opens.
+    """
+    if not isinstance(stdin, UnreadableInput) or path.raw_path == "-":
+        return None
+    return _reopened(stdin, path)
+
+
 def is_stdin(path: PathSpec, dash: bool = True) -> bool:
     """Whether an operand reads stdin.
 
@@ -52,7 +191,9 @@ def is_stdin(path: PathSpec, dash: bool = True) -> bool:
             as a file, so only ``/dev/stdin`` (or ``/dev/fd/0``) is stdin
             to them.
     """
-    return (dash and path.raw_path == "-") or path.virtual in STDIN_PATHS
+    return (dash and path.raw_path == "-") or (
+        path.virtual in STDIN_PATHS and path.walk_error is None
+    )
 
 
 def never_opened(
@@ -149,6 +290,9 @@ def stdin_stream(
         # Byte consumption stays lazy; only stdin needs a shared cursor.
         if not is_stdin(path, dash):
             return backend(path)
+        named = stdin_by_name(stdin, path)
+        if named is not None:
+            return named
         return source if sole else input_stream()
 
     return stream

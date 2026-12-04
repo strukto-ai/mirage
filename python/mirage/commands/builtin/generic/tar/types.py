@@ -39,13 +39,27 @@ class Member:
 
 
 @dataclass(frozen=True, slots=True)
+class Notice:
+    """A line the create pass said, and where among the members it goes.
+
+    Args:
+        line (str): the stderr line, carrying its ``tar: `` prefix and no
+            trailing newline.
+        before (int): how many members the pass had planned when it said
+            it; the writer says it before that member's name.
+    """
+
+    line: str
+    before: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class CreateResult:
     """What one ``tar -c`` pass decided, before anything is written.
 
     Args:
         members (tuple[Member, ...]): the entries to write, in order.
-        notices (tuple[str, ...]): stderr lines, each already carrying
-            its ``tar: `` prefix and no trailing newline.
+        notices (tuple[Notice, ...]): stderr lines, in the order said.
         exit_code (int): 0, or 2 when an operand could not be read.
         write (bool): whether to write an archive at all. False for the
             two refusals GNU makes before reading anything (no operands,
@@ -54,6 +68,6 @@ class CreateResult:
     """
 
     members: tuple[Member, ...]
-    notices: tuple[str, ...]
+    notices: tuple[Notice, ...]
     exit_code: int
     write: bool = True

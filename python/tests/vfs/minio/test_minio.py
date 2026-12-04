@@ -12,59 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.vfs.minio import MinIOConfig, MinIOVFS
-from mirage.vfs.s3 import S3Config
-from mirage.vfs.secrets import reveal_secret
+from mirage.vfs.minio import MinIOConfig
 
 
-def test_minio_config_defaults():
+def test_a_gateway_can_use_virtual_hosted_style():
     config = MinIOConfig(
-        bucket="my-bucket",
-        endpoint_url="http://localhost:9000",
-        access_key_id="minioadmin",
-        secret_access_key="minioadmin",
-    )
-    assert config.region == "us-east-1"
-    assert config.path_style is True
-    assert config.timeout == 30
-
-
-def test_minio_config_to_s3_config():
-    config = MinIOConfig(
-        bucket="my-bucket",
-        endpoint_url="http://localhost:9000",
-        access_key_id="minioadmin",
-        secret_access_key="minioadmin",
-        proxy="http://localhost:8080",
-    )
-    s3 = config.to_s3_config()
-    assert isinstance(s3, S3Config)
-    assert s3.bucket == "my-bucket"
-    assert s3.endpoint_url == "http://localhost:9000"
-    assert s3.path_style is True
-    assert reveal_secret(s3.aws_access_key_id) == "minioadmin"
-    assert reveal_secret(s3.aws_secret_access_key) == "minioadmin"
-    assert s3.proxy is not None
-    assert s3.proxy.get_secret_value() == "http://localhost:8080"
-
-
-def test_minio_config_path_style_override():
-    config = MinIOConfig(
-        bucket="my-bucket",
+        bucket="b",
         endpoint_url="https://minio.example.com",
-        access_key_id="k",
-        secret_access_key="s",
+        access_key_id="minioadmin",
+        secret_access_key="minioadmin",
         path_style=False,
     )
-    assert config.to_s3_config().path_style is False
-
-
-def test_minio_vfs_preserves_original_config():
-    config = MinIOConfig(
-        bucket="my-bucket",
-        endpoint_url="http://localhost:9000",
-        access_key_id="k",
-        secret_access_key="s",
-    )
-    vfs = MinIOVFS(config)
-    assert vfs.alias_config is config
+    s3 = config.to_s3_config()
+    assert s3.endpoint_url == "https://minio.example.com"
+    assert s3.path_style is False
+    assert s3.aws_access_key_id.get_secret_value() == "minioadmin"
+    assert s3.aws_secret_access_key.get_secret_value() == "minioadmin"

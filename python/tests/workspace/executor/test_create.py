@@ -30,7 +30,11 @@ from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.scope import _to_scope
-from mirage.workspace.executor.create import create_file, write_description
+from mirage.workspace.executor.create import (
+    create_file,
+    opened_stat,
+    write_description,
+)
 from mirage.workspace.session.session import SessionState
 
 
@@ -234,3 +238,46 @@ async def test_a_write_refused_unread_closes_what_feeds_it(append):
             OutputStream(_endless(), close),
         )
     assert closed == [True]
+
+
+@pytest.mark.asyncio
+async def test_an_opened_stat_asks_the_name_the_file_has_until_kept():
+    # Opening asks nothing. Each ask stats the name the file has now,
+    # which a rename moves. Once kept, every ask gets what was kept.
+    asked: list[str] = []
+
+    async def dispatch(op, path, **kwargs):
+        asked.append(f"{op} {path.virtual}")
+        return FileStat(name="f", type=FileType.FILE, size=len(asked)), None
+
+    fstat = opened_stat(dispatch, _to_scope("/data/f"), None)
+    assert asked == []
+    first = await fstat()
+    fstat.where = _to_scope("/data/g")
+    second = await fstat()
+    fstat.keep(second)
+    fstat.keep(None)
+    third = await fstat()
+    assert asked == ["stat /data/f", "stat /data/g"]
+    assert [row.size for row in (first, second, third) if row] == [1, 2, 2]
+
+
+@pytest.mark.asyncio
+async def test_an_opened_stat_names_the_file_its_links_lead_to():
+    async def dispatch(op, path, **kwargs):
+        return FileStat(name="f", type=FileType.FILE, size=1), None
+
+    def follow(path: str) -> str:
+        return path.replace("/data/link", "/data/real")
+
+    fstat = opened_stat(dispatch, _to_scope("/data/link"), follow)
+    assert fstat.where.virtual == "/data/real"
+
+
+@pytest.mark.asyncio
+async def test_an_opened_stat_answers_none_where_nothing_does():
+    async def dispatch(op, path, **kwargs):
+        raise FileNotFoundError(path.virtual)
+
+    fstat = opened_stat(dispatch, _to_scope("/data/gone"), None)
+    assert await fstat() is None

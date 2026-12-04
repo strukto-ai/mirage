@@ -18,6 +18,7 @@ ADAPTED = [
     ROOT / "licenses/third_party/gojq.txt",
     ROOT / "licenses/third_party/imara-diff.txt",
     ROOT / "licenses/third_party/jq.txt",
+    ROOT / "licenses/third_party/libbzip2-rs.txt",
     ROOT / "licenses/third_party/nfsserve.txt",
     ROOT / "licenses/third_party/officecli.txt",
     ROOT / "licenses/third_party/oniguruma.txt",
@@ -28,6 +29,7 @@ ADAPTED = [
     ROOT / "licenses/third_party/ripgrep.txt",
     ROOT / "licenses/third_party/unicode-data.txt",
     ROOT / "licenses/third_party/xxd.txt",
+    ROOT / "licenses/third_party/xz.txt",
     ROOT / "licenses/third_party/tree-sitter-bash-parser.txt",
 ]
 # The grammars ast-grep compiles in, whose crates ship no license file, so

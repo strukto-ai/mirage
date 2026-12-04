@@ -55,6 +55,20 @@
         "stdout": "3\n3\n",
         "stderr": "getconf: pathconf: /data/no-such-dir/..: No such file or directory\ngetconf: pathconf: : No such file or directory\n"
       }
+    },
+    {
+      "id": "getconf_answers_path_free_variables_for_a_missing_path",
+      "seq": 16100225,
+      "targets": [
+        "ram",
+        "disk"
+      ],
+      "command": "getconf PATH_MAX /data/no-such-dir; echo $?; getconf PIPE_BUF /data/no-such-dir; echo $?; getconf -a /data/no-such-dir | grep -E '^(PATH_MAX|NAME_MAX) '",
+      "expect": {
+        "exit": 0,
+        "stdout": "4096\n0\n4096\n0\nNAME_MAX                           \nPATH_MAX                           4096\n",
+        "stderr": ""
+      }
     }
   ]
 }

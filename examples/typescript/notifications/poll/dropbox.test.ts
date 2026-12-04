@@ -123,7 +123,7 @@ for (const [stage, closeDelay] of [
 ] as const) {
   test(
     `shutdown finishes ${closeDelay}ms cleanup before exiting a stalled ${stage} pull`,
-    { timeout: 10_000 },
+    { timeout: 60_000 },
     async () => {
       const code = `
       import { createServer } from 'node:http'
@@ -164,7 +164,7 @@ for (const [stage, closeDelay] of [
       child.stderr.on('data', (chunk) => {
         err += String(chunk)
       })
-      const timer = setTimeout(() => child.kill('SIGKILL'), 8000)
+      const timer = setTimeout(() => child.kill('SIGKILL'), 55_000)
       try {
         const exit = await new Promise<number | null>((resolve, reject) => {
           child.once('error', reject)

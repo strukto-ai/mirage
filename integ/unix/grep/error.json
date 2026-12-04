@@ -744,7 +744,7 @@
       "expect": {
         "exit": 1,
         "stdout": "",
-        "stderr": "gzip: option '--s' is ambiguous; possibilities: '--stdout' '--silent' '--synchronous' '--suffix'\nTry 'gzip --help' for more information.\n"
+        "stderr": "gzip: option '--s' is ambiguous; possibilities: '--stdout' '--silent' '--synchronous' '--suffix'\nTry `gzip --help' for more information.\n"
       }
     },
     {

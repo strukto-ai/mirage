@@ -742,15 +742,22 @@ impl Stream for Od {
         };
         if reply.error.is_some() {
             self.status = 1;
-            // A directory opens and reads as none, so it spends the skip.
-            if reply.names(&["EISDIR"]) {
+            // A directory opens and reads as none, so it spends the skip,
+            // as a standard input no read can use does.
+            if reply.read_after_open() {
                 self.opened = true;
                 if self.stage == Stage::Skip {
                     self.skip = 0;
                     self.start();
                 }
             }
-            self.stderr.extend(read_failure(b"od", &input.name, &reply));
+            // GNU names standard input so, typed as `-` or not.
+            let name: &[u8] = if input.name == b"-" {
+                b"'standard input'"
+            } else {
+                &input.name
+            };
+            self.stderr.extend(read_failure(b"od", name, &reply));
             return Ok(());
         }
         self.opened = true;

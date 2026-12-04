@@ -287,6 +287,13 @@ def discord_origin() -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
+def hubspot_origin() -> Iterator[str]:
+    """The integ HubSpot fake's origin, one fake for every test that asks."""
+    with serve("hubspot") as origin:
+        yield origin
+
+
+@pytest.fixture(scope="session")
 def slack_origin() -> Iterator[str]:
     """The integ Slack fake's origin, one fake for every test that asks."""
     with serve("slack") as origin:

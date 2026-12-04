@@ -1,0 +1,78 @@
+{/* BEGIN GENERATED CLI COMMANDS */}
+## Supported commands
+
+Run `hubspot <command> --help` for the supported flags and operands.
+This list is generated from Mirage's registered command tree.
+
+| Command | Description |
+| --- | --- |
+| `hubspot objects types` | List the object types |
+| `hubspot objects list` | List records |
+| `hubspot objects get` | Read records by ID |
+| `hubspot objects search` | Find records by their properties |
+| `hubspot objects count` | Count records |
+| `hubspot objects create` | Create records |
+| `hubspot objects update` | Change records, after a --dry-run |
+| `hubspot properties list` | List properties |
+| `hubspot properties get` | Read a property |
+| `hubspot properties options-list` | List the values a property allows |
+| `hubspot pipelines list` | List pipelines |
+| `hubspot pipelines get` | Read a pipeline |
+| `hubspot pipelines stages` | List a pipeline's stages |
+| `hubspot associations list` | List the records linked to one |
+| `hubspot associations create` | Link records |
+| `hubspot owners list` | List owners |
+| `hubspot activities list` | List a record's activities, newest first |
+{/* END GENERATED CLI COMMANDS */}
+
+## Usage
+
+### Find records
+
+```bash
+hubspot objects search --type contacts --filter "lastname~valdez"
+hubspot objects search --type deals --filter "amount>1000 AND dealstage=contractsent"
+hubspot objects get --type contacts 101 102 --properties email,phone
+hubspot associations list --from contacts:101 --to deals
+hubspot activities list --contact 101 --limit 10
+```
+
+Conditions in one `--filter` are joined by `AND`; a record that meets any one
+`--filter` is found.
+
+| Condition | Finds records whose property |
+| --- | --- |
+| `name=value`, `name!=value` | is, or is not, the value |
+| `name>value`, `>=`, `<`, `<=` | compares that way; dates are `YYYY-MM-DD` |
+| `name~word` | holds the whole word |
+| `name@=a,b`, `name@!=a,b` | is, or is not, one of the values |
+| `name`, `!name` | is set, or is empty |
+
+Rows print as JSONL. `--format json` adds the cursor of the next page at
+`meta.next`, for `--after`; `--format table` prints columns.
+
+### Change records
+
+```bash
+hubspot objects create --type notes --property hs_note_body="Keys handed over" --property hs_timestamp=2026-06-10T10:00:00Z
+hubspot associations create --from notes:501 --to contacts:101
+hubspot objects update --type deals 301 --property dealstage=closedwon --dry-run
+hubspot objects update --type deals 301 --property dealstage=closedwon --digest blast-29cfdd48b583 --confirm 301
+```
+
+An update needs a `--dry-run` first. Its result holds the `digest` to pass back,
+with the record ID, or the number of records, as `--confirm`. The digest stays
+valid for at least five minutes and only for the same change.
+
+`create`, `update` and `associations create` also read one JSON object per line
+from stdin, and print one result per line.
+
+## Behavior
+
+- The install carries the account, so `hubspot auth`, `whoami` and `upgrade`
+  do not exist. Other commands of HubSpot's CLI, such as `delete`, `workflows`
+  and `reports`, are not supported.
+- Bad flags and malformed input exit 2. A refused call, a missing record and a
+  partly failed write exit 1.
+- Reads retry `429`, `502`, `503` and `504`; writes retry only `429`, to avoid
+  repeating a write that may already have succeeded.

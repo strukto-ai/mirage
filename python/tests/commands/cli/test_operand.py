@@ -14,8 +14,17 @@
 
 import pytest
 
-from mirage.commands.cli.operand import ensure_dir, first_text, read_operand
-from mirage.types import PathSpec
+from mirage.commands.cli.operand import (
+    ensure_dir,
+    first_text,
+    flag_object,
+    json_object,
+    read_operand,
+)
+from mirage.commands.cli.types import FlagInput
+from mirage.commands.spec.flag_view import FlagBag, FlagView
+from mirage.commands.spec.types import FlagValue
+from mirage.types import JsonValue, PathSpec
 
 
 def _path(value: str) -> PathSpec:
@@ -100,3 +109,154 @@ async def test_ensure_dir_lets_a_refused_stat_or_mkdir_through():
     with pytest.raises(PermissionError):
         await ensure_dir(files, _path("/a/denied"))
     assert files.created == []
+
+
+def test_json_object_reads_one_object():
+    assert json_object(['{"b": [1, 2], "a": "x"}']) == {"b": [1, 2], "a": "x"}
+
+
+def test_json_object_reads_a_whole_number_float_as_an_int():
+    value = json_object(['{"a": 5.0, "b": 1e2, "c": 1.5}'])
+    assert value == {"a": 5, "b": 100, "c": 1.5}
+    assert [type(v) for v in value.values()] == [int, int, float]
+
+
+def test_json_object_keeps_the_largest_safe_integer():
+    assert json_object(['{"id": 9007199254740991}']) == {"id": 2**53 - 1}
+
+
+def test_json_object_without_an_operand_is_empty():
+    assert json_object([]) == {}
+
+
+@pytest.mark.parametrize(
+    "texts, reason",
+    [
+        (["{}", "{}"], "takes one JSON object"),
+        (["{nope"], "invalid JSON"),
+        (['{"n": NaN}'], "invalid JSON"),
+        (['{"n": 1e999}'], "invalid JSON"),
+        (['{"n": ' + "1" * 400 + "}"], "invalid JSON"),
+        (["[1]"], "JSON must be an object"),
+        (['{"id": 9007199254740993}'], "invalid JSON"),
+        (['{"n": 1e20}'], "invalid JSON"),
+        (["[" * 100_000 + "]" * 100_000], "invalid JSON"),
+    ],
+)
+def test_json_object_refuses(texts: list[str], reason: str):
+    with pytest.raises(ValueError) as caught:
+        json_object(texts)
+    assert str(caught.value) == reason
+
+
+INPUTS = (
+    FlagInput("--name", "name", "str"),
+    FlagInput("--count", "count", "int"),
+    FlagInput("--ratio", "ratio", "float"),
+    FlagInput("--tags", "tags", "str", many=True),
+    FlagInput("--meta", "meta", "json"),
+    FlagInput("--draft", "isDraft", "bool", negation="--no-draft"),
+)
+
+
+def _view(*typed: tuple[str, FlagValue]) -> FlagView:
+    bag: FlagBag[FlagValue] = FlagBag()
+    for dest, value in typed:
+        if dest == "tags":
+            bag.setdefault(dest, [])
+            bag[dest].append(value)
+        else:
+            bag[dest] = value
+        bag.occurrences.append((dest, value))
+    return FlagView(bag)
+
+
+def test_flag_object_reads_each_kind_under_its_property():
+    view = _view(
+        ("name", "pear"),
+        ("count", "7"),
+        ("ratio", "2.0"),
+        ("tags", "a"),
+        ("tags", "b,c"),
+        ("meta", '{"k": [1, null]}'),
+        ("draft", True),
+    )
+    assert flag_object(INPUTS, view, []) == {
+        "name": "pear",
+        "count": 7,
+        "ratio": 2,
+        "tags": ["a", "b,c"],
+        "meta": {"k": [1, None]},
+        "isDraft": True,
+    }
+
+
+def test_flag_object_leaves_out_what_was_not_typed():
+    assert flag_object(INPUTS, _view(), []) == {}
+
+
+@pytest.mark.parametrize(
+    "typed, value",
+    [
+        ((("draft", True), ("no_draft", True)), False),
+        ((("no_draft", True), ("draft", True)), True),
+    ],
+)
+def test_flag_object_takes_the_last_spelling_of_a_boolean(
+    typed: tuple[tuple[str, FlagValue], ...], value: JsonValue
+):
+    assert flag_object(INPUTS, _view(*typed), []) == {"isDraft": value}
+
+
+@pytest.mark.parametrize("word, value", [("true", True), ("false", False)])
+def test_flag_object_reads_a_boolean_without_a_negation_by_its_word(
+    word: str, value: bool
+):
+    inputs = (FlagInput("--draft", "isDraft", "bool"),)
+    assert flag_object(inputs, _view(("draft", word)), []) == {
+        "isDraft": value
+    }
+
+
+@pytest.mark.parametrize(
+    "inputs, typed, texts, reason",
+    [
+        (INPUTS, (), ["extra"], "unrecognized arguments: extra"),
+        (
+            (
+                FlagInput(
+                    "--draft",
+                    "d",
+                    "bool",
+                    negation="--no-draft",
+                    required=True,
+                ),
+            ),
+            (),
+            [],
+            "option '--draft' or '--no-draft' is required",
+        ),
+        (
+            INPUTS,
+            (("count", "9007199254740993"),),
+            [],
+            "--count: 9007199254740993 is past the largest safe integer",
+        ),
+        (
+            INPUTS,
+            (("ratio", "1e400"),),
+            [],
+            "--ratio: 1e400 is not a finite number",
+        ),
+        (INPUTS, (("meta", "{"),), [], "--meta: invalid JSON"),
+    ],
+)
+def test_flag_object_refuses(
+    inputs: tuple[FlagInput, ...],
+    typed: tuple[tuple[str, FlagValue], ...],
+    texts: list[str],
+    reason: str,
+):
+    with pytest.raises(ValueError) as caught:
+        flag_object(inputs, _view(*typed), texts)
+    assert str(caught.value) == reason

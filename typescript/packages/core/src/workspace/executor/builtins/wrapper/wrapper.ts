@@ -31,9 +31,16 @@ import type { Runtime } from '../../../../runtime/base.ts'
 import type { RouteDecision } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { Channel, type JobConsole } from '../../../../shell/console/index.ts'
-import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS, SIGHUP } from '../../../../shell/constants.ts'
+import {
+  CANNOT_EXECUTE_STATUS,
+  NOT_FOUND_STATUS,
+  SIGHUP,
+  SIGPIPE,
+} from '../../../../shell/constants.ts'
 import { shellJoin } from '../../../../shell/join.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
+import { brokenPipe } from '../../broken_pipe.ts'
+import { ignoredSignals } from '../../traps.ts'
 import {
   DEFAULT_NICENESS,
   LOWEST_PRIORITY,
@@ -70,6 +77,7 @@ function runProgram(
   traits: ProcessTraits,
   warned = '',
   sink?: JobConsole,
+  broken: [Uint8Array, number] | null = null,
 ): RedirectResult {
   const node = new ExecutionNode({ command: name })
   const [stdout, io] = lineOutput(
@@ -94,6 +102,7 @@ function runProgram(
     },
     0,
     sink,
+    broken,
   )
   return [stdout, io, node]
 }
@@ -152,7 +161,17 @@ export async function handleWrapper(
   const program = args.slice(answer.runsFrom)
   const wrapped = caller.process?.wrap(traits, line, execs(program, session, registry, routing))
   const worn = wrapped === true ? { ...traits, leads: false } : traits
-  return runProgram(executeFn, name, line, session, stdin, worn, warned, sink)
+  return runProgram(
+    executeFn,
+    name,
+    line,
+    session,
+    stdin,
+    worn,
+    warned,
+    sink,
+    ignoredSignals(session).has(SIGPIPE) ? brokenPipe(program, session) : null,
+  )
 }
 
 /**

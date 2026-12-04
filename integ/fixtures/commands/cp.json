@@ -1,0 +1,3813 @@
+{
+  "single_mount": [
+    ["printf a > f; cp -v f g; cat g", "'f' -> 'g'\na", "", 0],
+    ["printf a > f; printf b > g; cp -n f g; cat g", "b", "", 0],
+    [
+      "printf a > f; printf b > g; cp -i f g < /dev/null; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: overwrite 'g'? ",
+      0
+    ],
+    ["printf a > f; printf b > g; cp --backup f g; cat g g~", "ab", "", 0],
+    ["printf a > f; printf b > g; cp -b -S .orig f g; cat g.orig", "b", "", 0],
+    [
+      "printf a > f; printf b > g; cp --backup=numbered f g; cp --backup=numbered f g; ls",
+      "f\ng\ng.~1~\ng.~2~\n",
+      "",
+      0
+    ],
+    ["mkdir -p d/e; printf a > d/e/f; cp -r d d2; ls -R d2", "d2:\ne\n\nd2/e:\nf\n", "", 0],
+    [
+      "mkdir -p d/e; printf a > d/e/f; cp -rv d d2",
+      "'d' -> 'd2'\n'd/e' -> 'd2/e'\n'd/e/f' -> 'd2/e/f'\n",
+      "",
+      0
+    ],
+    ["mkdir d; cp d d2", "", "cp: -r not specified; omitting directory 'd'\n", 1],
+    [
+      "printf a > f; cp f nope/g",
+      "",
+      "cp: cannot create regular file 'nope/g': No such file or directory\n",
+      1
+    ],
+    ["printf a > f; mkdir t; cp -t t f; ls t", "f\n", "", 0],
+    ["printf a > f; mkdir t; cp -T f t", "", "cp: cannot overwrite directory 't' with non-directory 'f'\n", 1],
+    [
+      "mkdir -p a/b; printf a > a/b/f; mkdir t; cp --parents a/b/f t; ls -R t",
+      "t:\na\n\nt/a:\nb\n\nt/a/b:\nf\n",
+      "",
+      0
+    ],
+    ["printf a > f; cp f f", "", "cp: 'f' and 'f' are the same file\n", 1],
+    ["printf a > f; ln -s f l; cp -P l l2; ls -l l2 | cut -c1", "l\n", "", 0],
+    ["printf a > f; ln -s f l; cp l l2; ls -l l2 | cut -c1", "-\n", "", 0],
+    ["printf a > f; ln -s f l; cp -d l l2; readlink l2", "f\n", "", 0],
+    ["printf a > f; cp -s f s; readlink s", "f\n", "", 0],
+    ["printf a > f; chmod 600 f; cp -p f g; ls -l g | cut -c1-10", "-rw-------\n", "", 0],
+    ["printf a > f; chmod 600 f; cp f g; ls -l g | cut -c1-10", "-rw-------\n", "", 0],
+    ["cp", "", "cp: missing file operand\nTry 'cp --help' for more information.\n", 1],
+    [
+      "printf a > f; cp f",
+      "",
+      "cp: missing destination file operand after 'f'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    ["printf a > f; printf b > g; cp f g h", "", "cp: target 'h': No such file or directory\n", 1],
+    [
+      "mkdir d; printf a > f; cp -r f d d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot copy a directory, 'd', into itself, 'd/d'\n",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -u f g; cat g", "b", "", 0],
+    ["printf new > f; touch -d 2000-01-01 g; cp -u f g; cat g", "new", "", 0],
+    ["mkdir -p d/e; printf a > d/e/f; cp -a d d2; ls d2/e", "f\n", "", 0],
+    ["printf a > f; cp --attributes-only f g; wc -c < g", "0\n", "", 0],
+    ["printf a > f; mkdir d; cp -rT d e; ls -d e", "e\n", "", 0],
+    ["printf a > f; printf b > g; cp --remove-destination f g; cat g", "a", "", 0],
+    ["printf a > f; cp -f f g; cat g", "a", "", 0],
+    [
+      "mkdir d; printf a > f; cp f d/f; cp d/f d; echo rc=$?",
+      "rc=1\n",
+      "cp: 'd/f' and 'd/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > f; cp f f d; echo rc=$?; ls d",
+      "rc=0\nf\n",
+      "cp: warning: source file 'f' specified more than once\n",
+      0
+    ],
+    [
+      "mkdir a b t; printf 1 > a/x; printf 2 > b/x; cp a/x b/x t; echo rc=$?; cat t/x",
+      "rc=1\n1",
+      "cp: will not overwrite just-created 't/x' with 'b/x'\n",
+      0
+    ],
+    [
+      "mkdir -p t/d; printf a > d; cp d t; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 't/d' with non-directory 'd'\n",
+      0
+    ],
+    [
+      "mkdir d t; touch t/d; cp -r d t; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 't/d' with directory 'd'\n",
+      0
+    ],
+    [
+      "mkdir -p d/sub; cp -r d d/sub; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot copy a directory, 'd', into itself, 'd/sub/d'\n",
+      0
+    ],
+    ["printf a > f; cp -l f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    [
+      "printf a > f; mkdir d; cp -s f d/s; echo rc=$?",
+      "rc=1\n",
+      "cp: d/s: can make relative symbolic links only in current directory\n",
+      0
+    ],
+    ["printf a > f; echo y | cp -i f g; cat g", "a", "", 0],
+    ["printf a > f; printf b > g; echo y | cp -i f g; cat g", "a", "cp: overwrite 'g'? ", 0],
+    ["printf a > f; printf b > g; echo n | cp -i f g; echo rc=$?; cat g", "rc=1\nb", "cp: overwrite 'g'? ", 0],
+    ["mkdir -p d/e; printf a > d/e/f; ln -s e/f d/l; cp -a d d2; readlink d2/l", "e/f\n", "", 0],
+    [
+      "mkdir -p d/e; printf a > d/e/f; ln -s e/f d/l; cp -rL d d2; ls -l d2/l | cut -c1; cat d2/l",
+      "-\na",
+      "",
+      0
+    ],
+    ["mkdir -p d; printf a > d/f; ln -s d ld; cp -rH ld x; ls x", "f\n", "", 0],
+    ["printf a > f; printf b > g; printf c > g~; cp --backup=existing f g; ls", "f\ng\ng~\n", "", 0],
+    [
+      "printf a > f; printf b > g; printf c > g.~1~; cp --backup=existing f g; ls",
+      "f\ng\ng.~1~\ng.~2~\n",
+      "",
+      0
+    ],
+    ["printf a > f; printf b > g; cp --backup=simple f g; ls", "f\ng\ng~\n", "", 0],
+    [
+      "printf a > f; printf b > g; cp --backup=bogus f g; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for 'backup type'\nValid arguments are:\n  - 'none', 'off'\n  - 'simple', 'never'\n  - 'existing', 'nil'\n  - 'numbered', 't'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; cp -rv d d2; cp -rnv d d2; echo rc=$?",
+      "'d' -> 'd2'\n'd/f' -> 'd2/f'\n'd' -> 'd2/d'\n'd/f' -> 'd2/d/f'\nrc=0\n",
+      "",
+      0
+    ],
+    ["mkdir -p d/e; cp -r d/ d3; ls d3", "e\n", "", 0],
+    [
+      "printf a > f; cp f d/; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create regular file 'd/': Not a directory\n",
+      0
+    ],
+    ["mkdir d; printf a > f; cp f d/; ls d", "f\n", "", 0],
+    [
+      "printf a > f; cp -t nope f; echo rc=$?",
+      "rc=1\n",
+      "cp: target directory 'nope': No such file or directory\n",
+      0
+    ],
+    [
+      "printf a > f; cp --no-target-directory f d/; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create regular file 'd/': Not a directory\n",
+      0
+    ],
+    ["mkdir d; touch d/f; cp -r d/. e; ls e", "f\n", "", 0],
+    ["printf a > f; ln -s f l; cp -L l m; ls -l m | cut -c1", "-\n", "", 0],
+    [
+      "printf a > f; ln -s nope dl; cp dl x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot stat 'dl': No such file or directory\n",
+      0
+    ],
+    ["printf a > f; ln -s nope dl; cp -P dl x; readlink x", "nope\n", "", 0],
+    ["mkdir s; ln -s s ls; cp -r ls t; ls -l t | cut -c1", "l\n", "", 0],
+    [
+      "printf a > f; cp -v f f.bak f.bak2; echo rc=$?",
+      "rc=1\n",
+      "cp: target 'f.bak2': No such file or directory\n",
+      0
+    ],
+    [
+      "printf a > f; cp --debug f g",
+      "'f' -> 'g'\ncopy offload: yes, reflink: unsupported, sparse detection: no\n",
+      "",
+      0
+    ],
+    [
+      "printf '' > f; cp --debug f g",
+      "'f' -> 'g'\ncopy offload: unknown, reflink: unsupported, sparse detection: no\n",
+      "",
+      0
+    ],
+    ["printf a > f; cp --debug -l f g; echo rc=$?", "'f' -> 'g'\nrc=0\n", "", 0],
+    ["printf a > f; mkdir d; cp --remove-destination f d; echo rc=$?; ls d", "rc=0\nf\n", "", 0],
+    ["printf a > f; mkdir -p g; cp --remove-destination f g; echo rc=$?", "rc=0\n", "", 0],
+    [
+      "printf a > f; ln -s nope g; cp f g; echo rc=$?; ls",
+      "rc=1\nf\ng\n",
+      "cp: not writing through dangling symlink 'g'\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s nope g; cp -v f g; echo rc=$?",
+      "'f' -> 'g'\nrc=1\n",
+      "cp: not writing through dangling symlink 'g'\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s nope g; cp -f f g; echo rc=$?; readlink g",
+      "rc=1\nnope\n",
+      "cp: not writing through dangling symlink 'g'\n",
+      0
+    ],
+    ["printf a > f; ln -s nope g; cp --remove-destination f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    [
+      "mkdir d; ln -s nope g; cp -r d g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'g' with directory 'd'\n",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -bf f f; echo rc=$?; ls", "rc=0\nf\nf~\ng\n", "", 0],
+    ["printf a > f; cp --backup f f; echo rc=$?; ls", "rc=1\nf\n", "cp: 'f' and 'f' are the same file\n", 0],
+    ["printf a > f; cp -b f ./f; echo rc=$?; ls", "rc=1\nf\n", "cp: 'f' and './f' are the same file\n", 0],
+    ["mkdir d; printf a > d/f; cp -r d e; cp -rb d e; echo rc=$?; ls e", "rc=0\nd\nf\n", "", 0],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > e/d; cp -r d e; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'e/d' with directory 'd'\n",
+      0
+    ],
+    ["mkdir d; printf a > d/f; mkdir -p e/d; cp -rb d e; echo rc=$?; ls e", "rc=0\nd\n", "", 0],
+    [
+      "printf a > f; mkdir -p e/f; cp -b f e; echo rc=$?; ls e",
+      "rc=1\nf\n",
+      "cp: cannot create regular file 'e/f': Is a directory\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir -p e/f; cp f e; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'e/f' with non-directory 'f'\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir -p d; cp -T f d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'd' with non-directory 'f'\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir d; cp -T f d x; echo rc=$?",
+      "rc=1\n",
+      "cp: extra operand 'x'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir d; cp -t d; echo rc=$?",
+      "rc=1\n",
+      "cp: missing file operand\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["printf a > f; cp -t f f; echo rc=$?", "rc=1\n", "cp: target directory 'f': Not a directory\n", 0],
+    [
+      "printf a > f; cp --preserve=bogus f g; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--preserve'\nValid arguments are:\n  - 'mode'\n  - 'timestamps'\n  - 'ownership'\n  - 'links'\n  - 'context'\n  - 'xattr'\n  - 'all'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["printf a > f; cp --preserve=all f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    ["printf a > f; cp --preserve=mode,timestamps f g; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; cp --no-preserve=all f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    ["printf a > f; cp --preserve=xattr f g; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; cp --preserve f g; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; cp --preserve=m f g; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; cp --preserve=t f g; echo rc=$?", "rc=0\n", "", 0],
+    [
+      "mkdir d; ln -s . d/self; cp -rL d e; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot copy cyclic symbolic link 'd/self'\n",
+      0
+    ],
+    [
+      "mkdir d; ln -s nope d/l; cp -rL d e; echo rc=$?; ls e",
+      "rc=1\n",
+      "cp: cannot stat 'd/l': No such file or directory\n",
+      0
+    ],
+    ["printf a > f; cp f f f; echo rc=$?", "rc=1\n", "cp: target 'f': Not a directory\n", 0],
+    [
+      "mkdir d; printf a > f; cp f f d; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: source file 'f' specified more than once\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > f; cp -l f f d; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: source file 'f' specified more than once\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > f; printf b > d/f; cp -l f d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create hard link 'd/f' to 'f': File exists\n",
+      0
+    ],
+    ["mkdir d; printf a > f; printf b > d/f; cp -lf f d; echo rc=$?; cat d/f", "rc=0\na", "", 0],
+    ["mkdir d; cp -l d e; echo rc=$?", "rc=1\n", "cp: -r not specified; omitting directory 'd'\n", 0],
+    ["mkdir d; cp -rl d e; echo rc=$?; ls -d e", "rc=0\ne\n", "", 0],
+    ["mkdir d; printf a > d/f; cp -rl d e; echo rc=$?; cat e/f", "rc=0\na", "", 0],
+    [
+      "printf a > f; cp -s f g; cp -s f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create symbolic link 'g' to 'f': File exists\n",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -sf f g; echo rc=$?; readlink g", "rc=0\nf\n", "", 0],
+    [
+      "mkdir d; printf a > d/f; cp -rs d e; echo rc=$?",
+      "rc=1\n",
+      "cp: e/f: can make relative symbolic links only in current directory\n",
+      0
+    ],
+    ["printf a > f; mkdir d; cd d; cp -s ../f g; echo rc=$?", "rc=0\n", "", 0],
+    [
+      "printf a > f; cp --attributes-only f g; cp --attributes-only f g; echo rc=$?; wc -c < g",
+      "rc=0\n0\n",
+      "",
+      0
+    ],
+    ["printf a > f; printf bb > g; cp --attributes-only f g; echo rc=$?; cat g", "rc=0\nbb", "", 0],
+    ["mkdir d; printf a > d/f; cp -r --attributes-only d e; echo rc=$?; wc -c < e/f", "rc=0\n0\n", "", 0],
+    ["printf a > f; cp -n f f; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; printf b > g; cp -n -v f g; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; printf b > g; cp --update=none f g; echo rc=$?; cat g", "rc=0\nb", "", 0],
+    ["printf a > f; printf b > g; cp --update=all f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    ["printf a > f; printf b > g; cp --update=older f g; echo rc=$?; cat g", "rc=0\nb", "", 0],
+    [
+      "printf a > f; printf b > g; cp --update=bogus f g; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--update'\nValid arguments are:\n  - 'all'\n  - 'none'\n  - 'none-fail'\n  - 'older'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; cp --update=none-fail f g; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: not replacing 'g'\n",
+      0
+    ],
+    [
+      "mkdir -p a/b; printf a > a/b/f; cp --parents a/b/f nope; echo rc=$?",
+      "rc=1\n",
+      "cp: with --parents, the destination must be a directory\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "mkdir -p a/b t; printf a > a/b/f; cp --parents -v a/b/f t; echo rc=$?",
+      "a -> t/a\na/b -> t/a/b\n'a/b/f' -> 't/a/b/f'\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p a/b t; printf a > a/b/f; cp -r --parents a/b t; echo rc=$?; ls -R t",
+      "rc=0\nt:\na\n\nt/a:\nb\n\nt/a/b:\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p a/b t; printf a > a/b/f; cp --parents a/b/f a/b/f t; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: source file 'a/b/f' specified more than once\n",
+      0
+    ],
+    ["printf a > f; mkdir t; touch t/f; cp --parents f t; echo rc=$?", "rc=0\n", "", 0],
+    [
+      "printf a > f; cp --parents f g; echo rc=$?",
+      "rc=1\n",
+      "cp: with --parents, the destination must be a directory\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; cp -r d d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot copy a directory, 'd', into itself, 'd/d'\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; cp -r d ./d/; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot copy a directory, 'd', into itself, './d/d'\n",
+      0
+    ],
+    [
+      "mkdir d; cp -r d/ d/x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot copy a directory, 'd/', into itself, 'd/x'\n",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -i f g < /dev/null; echo rc=$?", "rc=1\n", "cp: overwrite 'g'? ", 0],
+    ["printf a > f; printf b > g; printf 'n\\n' | cp -iv f g; echo rc=$?", "rc=1\n", "cp: overwrite 'g'? ", 0],
+    [
+      "printf a > f; mkdir d; printf b > d/f; printf 'y\\n' | cp -iv f d; echo rc=$?; cat d/f",
+      "'f' -> 'd/f'\nrc=0\na",
+      "cp: overwrite 'd/f'? ",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > e/f; printf 'n\\n' | cp -ri d/. e; echo rc=$?; cat e/f",
+      "rc=1\nb",
+      "cp: overwrite 'e/./f'? ",
+      0
+    ],
+    ["mkdir d; printf a > d/f; mkdir e; printf b > e/f; cp -rn d/. e; echo rc=$?; cat e/f", "rc=0\nb", "", 0],
+    [
+      "mkdir d; printf a > d/f; mkdir -p e/f; cp -r d/. e; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'e/./f' with non-directory 'd/./f'\n",
+      0
+    ],
+    [
+      "mkdir -p d/f; mkdir e; printf b > e/f; cp -r d/. e; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'e/./f' with directory 'd/./f'\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir -p e/f; cp -rb d/. e; echo rc=$?; ls e",
+      "rc=1\nf\n",
+      "cp: cannot create regular file 'e/./f': Is a directory\n",
+      0
+    ],
+    ["mkdir -p d/f; mkdir e; printf b > e/f; cp -rb d/. e; echo rc=$?; ls e", "rc=0\nf\nf~\n", "", 0],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > e/f; cp -r --remove-destination d/. e; echo rc=$?; cat e/f",
+      "rc=0\na",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -r d/. e; echo rc=$?",
+      "rc=1\n",
+      "cp: not writing through dangling symlink 'e/./f'\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -rv d/. e; echo rc=$?",
+      "'d/./f' -> 'e/./f'\nrc=1\n",
+      "cp: not writing through dangling symlink 'e/./f'\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > e/f; cp -rv --backup=numbered d/. e; echo rc=$?; ls e",
+      "'d/./f' -> 'e/./f' (backup: 'e/./f.~1~')\nrc=0\nf\nf.~1~\n",
+      "",
+      0
+    ],
+    ["mkdir d; printf a > d/f; ln -s d l; cp -r l/ m; echo rc=$?; ls m", "rc=0\nf\n", "", 0],
+    ["mkdir d; printf a > d/f; cp -rv d/f d/g; echo rc=$?", "'d/f' -> 'd/g'\nrc=0\n", "", 0],
+    ["printf a > f; cp -rv f g; echo rc=$?", "'f' -> 'g'\nrc=0\n", "", 0],
+    ["printf a > f; cp -x f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    ["printf a > f; cp --one-file-system -r f g; echo rc=$?", "rc=0\n", "", 0],
+    [
+      "printf a > f; cp --strip-trailing-slashes f/ g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot stat 'f/': Not a directory\n",
+      0
+    ],
+    [
+      "printf a > f; cp --strip-trailing-slashes f g/; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create regular file 'g/': Not a directory\n",
+      0
+    ],
+    ["printf a > f; cp -s f f; echo rc=$?", "rc=1\n", "cp: 'f' and 'f' are the same file\n", 0],
+    ["printf a > f; cp -s f g; cp -sf f g; echo rc=$?; readlink g", "rc=0\nf\n", "", 0],
+    [
+      "printf a > f; ln -s f g; cp -s f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create symbolic link 'g' to 'f': File exists\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s f g; cp -sv f g; echo rc=$?",
+      "'f' -> 'g'\nrc=1\n",
+      "cp: cannot create symbolic link 'g' to 'f': File exists\n",
+      0
+    ],
+    ["printf a > f; ln -s f g; cp -sn f g; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; ln -s f g; cp -sb f g; echo rc=$?; ls; readlink g", "rc=0\nf\ng\ng~\nf\n", "", 0],
+    [
+      "printf a > f; printf b > g; cp -s f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create symbolic link 'g' to 'f': File exists\n",
+      0
+    ],
+    ["printf a > f; cp -nv f f; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; cp -i f f < /dev/null; echo rc=$?", "rc=1\n", "cp: 'f' and 'f' are the same file\n", 0],
+    ["printf a > f; cp -u f f; echo rc=$?", "rc=1\n", "cp: 'f' and 'f' are the same file\n", 0],
+    ["printf a > f; cp --update=none f f; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; cp --update=none-fail f f; echo rc=$?", "rc=1\n", "cp: not replacing 'f'\n", 0],
+    ["printf a > f; cp -bf f f; echo rc=$?; ls; cat f~", "rc=0\nf\nf~\na", "", 0],
+    ["printf a > f; cp -b f f; echo rc=$?; ls", "rc=1\nf\n", "cp: 'f' and 'f' are the same file\n", 0],
+    ["printf a > f; cp -bf -S .x f f; echo rc=$?; ls", "rc=0\nf\nf.x\n", "", 0],
+    ["printf a > f; cp -f --backup=numbered f f; echo rc=$?; ls", "rc=0\nf\nf.~1~\n", "", 0],
+    ["printf a > f; cp -bfv f f; echo rc=$?; ls", "'f' -> 'f~'\nrc=0\nf\nf~\n", "", 0],
+    ["printf a > f; cp -bf f ./f; echo rc=$?; ls", "rc=1\nf\n", "cp: 'f' and './f' are the same file\n", 0],
+    ["printf a > f; mkdir d; cd d; cp -bf ../f ../f; echo rc=$?; ls ..", "rc=0\nd\nf\nf~\n", "", 0],
+    [
+      "mkdir d; cp -rbf d d; echo rc=$?; ls",
+      "rc=1\nd\n",
+      "cp: cannot copy a directory, 'd', into itself, 'd/d'\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s f l; cp -bf l f; echo rc=$?; ls",
+      "rc=1\nf\nl\n",
+      "cp: 'l' and 'f' are the same file\n",
+      0
+    ],
+    ["printf a > f; ln -s f l; cp -bf f l; echo rc=$?; ls", "rc=0\nf\nl\nl~\n", "", 0],
+    ["printf a > f; cp -bf --remove-destination f f; echo rc=$?; ls", "rc=0\nf\nf~\n", "", 0],
+    [
+      "printf a > f; cp -f --backup=none f f; echo rc=$?; ls",
+      "rc=1\nf\n",
+      "cp: 'f' and 'f' are the same file\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; cp -l f g; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: cannot create hard link 'g' to 'f': File exists\n",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -lf f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    ["printf a > f; printf b > g; cp -ln f g; echo rc=$?; cat g", "rc=0\nb", "", 0],
+    ["printf a > f; printf b > g; cp -lb f g; echo rc=$?; ls; cat g", "rc=0\nf\ng\ng~\na", "", 0],
+    ["printf a > f; printf b > g; cp -l --remove-destination f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    [
+      "printf a > f; printf b > g; cp -lv f g; echo rc=$?",
+      "'f' -> 'g'\nrc=1\n",
+      "cp: cannot create hard link 'g' to 'f': File exists\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s f g; cp -l f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create hard link 'g' to 'f': File exists\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s nope g; cp -l f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create hard link 'g' to 'f': File exists\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > f; printf b > d/f; cp -lv f d; echo rc=$?",
+      "'f' -> 'd/f'\nrc=1\n",
+      "cp: cannot create hard link 'd/f' to 'f': File exists\n",
+      0
+    ],
+    [
+      "mkdir -p d e; printf a > d/f; printf b > e/f; cp -rl d/. e; echo rc=$?; cat e/f",
+      "rc=1\nb",
+      "cp: cannot create hard link 'e/./f' to 'd/./f': File exists\n",
+      0
+    ],
+    ["mkdir -p d e; printf a > d/f; printf b > e/f; cp -rlf d/. e; echo rc=$?; cat e/f", "rc=0\na", "", 0],
+    [
+      "mkdir d; printf a > d/f; mkdir -p e/d; ln -s nope e/d/f; cp -r d e; echo rc=$?",
+      "rc=1\n",
+      "cp: not writing through dangling symlink 'e/d/f'\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -rf d/. e; echo rc=$?; cat e/f",
+      "rc=1\n",
+      "cp: not writing through dangling symlink 'e/./f'\ncat: e/f: No such file or directory\n",
+      1
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -rb d/. e; echo rc=$?; ls e",
+      "rc=0\nf\nf~\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -rn d/. e; echo rc=$?",
+      "rc=1\n",
+      "cp: not writing through dangling symlink 'e/./f'\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -r --remove-destination d/. e; echo rc=$?; cat e/f",
+      "rc=0\na",
+      "",
+      0
+    ],
+    [
+      "mkdir -p d/g; mkdir e; ln -s nope e/g; cp -r d/. e; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'e/./g' with directory 'd/./g'\n",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -lfv f g; echo rc=$?", "'f' -> 'g'\nrc=0\n", "", 0],
+    ["printf a > f; ln -s nope g; cp -lf f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    ["printf a > f; ln -s nope g; cp -lfv f g; echo rc=$?", "'f' -> 'g'\nrc=0\n", "", 0],
+    ["printf a > f; ln -s f g; cp -lf f g; echo rc=$?; ls -l g | cut -c1", "rc=0\n-\n", "", 0],
+    ["printf a > f; ln -s nope g; cp -lb f g; echo rc=$?; ls", "rc=0\nf\ng\ng~\n", "", 0],
+    ["printf a > f; ln -s nope g; cp -ln f g; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; ln -s nope g; cp -l --remove-destination f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    [
+      "printf a > f; ln -s nope g; cp -i f g < /dev/null; echo rc=$?",
+      "rc=1\n",
+      "cp: not writing through dangling symlink 'g'\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s nope g; cp -n f g; echo rc=$?",
+      "rc=1\n",
+      "cp: not writing through dangling symlink 'g'\n",
+      0
+    ],
+    ["printf a > f; ln -s nope g; cp -b f g; echo rc=$?; ls", "rc=0\nf\ng\ng~\n", "", 0],
+    [
+      "printf a > f; cp -sv f nope/g; echo rc=$?",
+      "'f' -> 'nope/g'\nrc=1\n",
+      "cp: cannot create symbolic link 'nope/g' to 'f': No such file or directory\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir d; cp -sv f d; echo rc=$?",
+      "'f' -> 'd/f'\nrc=1\n",
+      "cp: d/f: can make relative symbolic links only in current directory\n",
+      0
+    ],
+    ["mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -rlf d/. e; echo rc=$?; cat e/f", "rc=0\na", "", 0],
+    [
+      "mkdir -p d e; printf a > d/f; printf b > e/f; cp -rlv d/. e; echo rc=$?",
+      "'d/./f' -> 'e/./f'\nrc=1\n",
+      "cp: cannot create hard link 'e/./f' to 'd/./f': File exists\n",
+      0
+    ],
+    [
+      "mkdir -p d e; printf a > d/f; printf b > e/f; cp -rlb d/. e; echo rc=$?; ls e; cat e/f",
+      "rc=0\nf\nf~\na",
+      "",
+      0
+    ],
+    ["mkdir -p d e; printf a > d/f; printf b > e/f; cp -rln d/. e; echo rc=$?; cat e/f", "rc=0\nb", "", 0],
+    [
+      "mkdir -p d e; printf a > d/f; printf b > e/f; cp -rl --remove-destination d/. e; echo rc=$?; cat e/f",
+      "rc=0\na",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -rl d/. e; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create hard link 'e/./f' to 'd/./f': File exists\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -rv --remove-destination d/. e; echo rc=$?",
+      "removed 'e/./f'\n'd/./f' -> 'e/./f'\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -rbv d/. e; echo rc=$?",
+      "'d/./f' -> 'e/./f' (backup: 'e/./f~')\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -ri d/. e < /dev/null; echo rc=$?",
+      "rc=1\n",
+      "cp: not writing through dangling symlink 'e/./f'\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s nope e/f; cp -r --backup=numbered d/. e; echo rc=$?; ls e",
+      "rc=0\nf\nf.~1~\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s ../d/f e/f; cp -r d/. e; echo rc=$?",
+      "rc=1\n",
+      "cp: 'd/./f' and 'e/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > g; ln -s ../g e/f; cp -r d/. e; echo rc=$?; cat g",
+      "rc=0\na",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > g; ln -s ../g e/f; cp -rl d/. e; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: cannot create hard link 'e/./f' to 'd/./f': File exists\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; ln -s g l; cp -l f l; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: cannot create hard link 'l' to 'f': File exists\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; ln -s g l; cp -lf f l; echo rc=$?; cat g; ls -l l | cut -c1",
+      "rc=0\nb-\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > g; ln -s ../g e/f; cp -rb d/. e; echo rc=$?; ls -l e | cut -c1 | tr -d '\\n'; echo; cat g",
+      "rc=0\nt-l\nb",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > g; ln -s ../g e/f; cp -r --remove-destination d/. e; echo rc=$?; cat g; ls -l e/f | cut -c1",
+      "rc=0\nb-\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > g; ln -s ../g e/f; cp -rn d/. e; echo rc=$?; cat g",
+      "rc=0\nb",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > g; ln -s ../g e/f; cp -rlf d/. e; echo rc=$?; cat g; ls -l e/f | cut -c1",
+      "rc=0\nb-\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > g; ln -s ../g e/f; cp -rlb d/. e; echo rc=$?; cat g; ls e",
+      "rc=0\nbf\nf~\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; printf b > g; ln -s ../g e/f; cp -rln d/. e; echo rc=$?; cat g",
+      "rc=0\nb",
+      "",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; ln -s g l; cp -lb f l; echo rc=$?; ls; cat g",
+      "rc=0\nf\ng\nl\nl~\nb",
+      "",
+      0
+    ],
+    ["printf a > f; printf b > g; ln -s g l; cp -ln f l; echo rc=$?; cat g", "rc=0\nb", "", 0],
+    [
+      "printf a > f; printf b > g; ln -s g l; cp -l --remove-destination f l; echo rc=$?; cat g; ls -l l | cut -c1",
+      "rc=0\nb-\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; ln -s nope g; cp -s f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create symbolic link 'g' to 'f': File exists\n",
+      0
+    ],
+    ["printf a > f; ln -s nope g; cp -sf f g; echo rc=$?; readlink g", "rc=0\nf\n", "", 0],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s ../d/f e/f; cp -rv d/. e; echo rc=$?",
+      "rc=1\n",
+      "cp: 'd/./f' and 'e/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s ../d/f e/f; cp -rl d/. e; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create hard link 'e/./f' to 'd/./f': File exists\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; mkdir e; ln -s ../d/f e/f; cp -rb d/. e; echo rc=$?; ls e",
+      "rc=0\nf\nf~\n",
+      "",
+      0
+    ],
+    ["printf a > f; ln -s f g; cp -lb f g; echo rc=$?; ls", "rc=0\nf\ng\ng~\n", "", 0],
+    [
+      "printf a > f; mkdir d; ln -s ../f d/f; cp -l f d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create hard link 'd/f' to 'f': File exists\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; cp -li f g < /dev/null; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: overwrite 'g'? ",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; echo y | cp -li f g; echo rc=$?; cat g",
+      "rc=0\na",
+      "cp: overwrite 'g'? ",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; cp -t . -T f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot combine --target-directory (-t) and --no-target-directory (-T)\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > f; cp -T -t d f; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot combine --target-directory (-t) and --no-target-directory (-T)\n",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -i f g; echo rc=$?; cat g", "rc=1\nb", "cp: overwrite 'g'? ", 0],
+    [
+      "printf a > f; ln -s f l; mkdir d; cp -PT l d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'd' with non-directory 'l'\n",
+      0
+    ],
+    ["printf a > f; printf b > g; ln -s f l; cp -P l g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    [
+      "printf a > f; printf b > g; ln -s f l; cp -P --remove-destination l g; echo rc=$?; readlink g",
+      "rc=0\nf\n",
+      "",
+      0
+    ],
+    ["printf a > f; printf b > g; ln -s f l; cp -Pf l g; echo rc=$?; readlink g", "rc=0\nf\n", "", 0],
+    ["printf a > f; printf b > g; ln -s f l; cp -Pb l g; echo rc=$?; readlink g; cat g~", "rc=0\nf\nb", "", 0],
+    [
+      "mkdir -p d x; printf a > d/f; cp --parents d/f x; echo rc=$?; find x | sort",
+      "rc=0\nx\nx/d\nx/d/f\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p d/e x; printf a > d/e/f; cp -r --parents d/e x; echo rc=$?; find x | sort",
+      "rc=0\nx\nx/d\nx/d/e\nx/d/e/f\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p d x; printf a > d/f; printf z > x/d; cp --parents d/f x; echo rc=$?",
+      "rc=1\n",
+      "cp: 'x/d' exists but is not a directory\n",
+      0
+    ],
+    ["printf a > f; cp -n f f; echo rc=$?", "rc=0\n", "", 0],
+    ["printf a > f; cp --attributes-only f g; echo rc=$?; wc -c < g", "rc=0\n0\n", "", 0],
+    ["printf a > f; printf bb > g; cp --attributes-only f g; echo rc=$?; cat g", "rc=0\nbb", "", 0],
+    ["mkdir d; printf a > d/f; ln -s f d/l; cp -r d x; echo rc=$?; readlink x/l", "rc=0\nf\n", "", 0],
+    [
+      "mkdir d; printf a > d/f; ln -s f d/l; mkdir -p x/d; ln -s nowhere x/d/l; cp -r d x; echo rc=$?; readlink x/d/l",
+      "rc=0\nf\n",
+      "",
+      0
+    ],
+    ["printf a > f; cp -i f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    ["mkdir d; printf a > f; cp -it d f; echo rc=$?; cat d/f", "rc=0\na", "", 0],
+    [
+      "printf a > f; printf b > g; printf 'y\\n' > ans; cp -i f g < ans; echo rc=$?; cat g",
+      "rc=0\na",
+      "cp: overwrite 'g'? ",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; printf 'n\\n' > ans; cp -iv f g < ans; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: overwrite 'g'? ",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; printf 'y\\n' > ans; cp -ib f g < ans; echo rc=$?; cat g g~",
+      "rc=0\nab",
+      "cp: overwrite 'g'? ",
+      0
+    ],
+    [
+      "mkdir d e; printf a > d/f; printf b > e/f; printf 'n\\n' > ans; cp -ri d/. e < ans; echo rc=$?; cat e/f",
+      "rc=1\nb",
+      "cp: overwrite 'e/./f'? ",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -u f g; echo rc=$?; cat g", "rc=0\nb", "", 0],
+    ["printf a > f; touch -d 2000-01-01 f; printf b > g; cp -u f g; echo rc=$?; cat g", "rc=0\nb", "", 0],
+    [
+      "printf a > f; printf b > g; cp --update=none-fail f g; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: not replacing 'g'\n",
+      0
+    ],
+    ["printf a > f; printf b > g; cp --update=older f g; echo rc=$?; cat g", "rc=0\nb", "", 0],
+    [
+      "printf a > f; mkdir d; cp -T f d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'd' with non-directory 'f'\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s f l; mkdir d; cp -PT l d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'd' with non-directory 'l'\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s f l; mkdir d; cp -PTb l d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create symbolic link 'd': File exists\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s nowhere l; mkdir d; cp -PT l d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'd' with non-directory 'l'\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s f l; mkdir -p x/l; cp -P l x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'x/l' with non-directory 'l'\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir -p x/f; cp f x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'x/f' with non-directory 'f'\n",
+      0
+    ],
+    [
+      "mkdir -p d/e x; printf a > d/e/f; printf z > x/d; cp --parents d/e/f x; echo rc=$?",
+      "rc=1\n",
+      "cp: 'x/d' exists but is not a directory\n",
+      0
+    ],
+    [
+      "mkdir -p d/e x/d; printf a > d/e/f; printf z > x/d/e; cp --parents d/e/f x; echo rc=$?",
+      "rc=1\n",
+      "cp: 'x/d/e' exists but is not a directory\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir -p d x/d/l; ln -s f d/l; cp -r d x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'x/d/l' with non-directory 'd/l'\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir -p d x/d/l; ln -s f d/l; cp -a d x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'x/d/l' with non-directory 'd/l'\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir -p d x/d/l; ln -s f d/l; cp -rb d x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create symbolic link 'x/d/l': File exists\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir -p d x/d/l; ln -s f d/l; cp -rv d x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'x/d/l' with non-directory 'd/l'\n",
+      0
+    ],
+    [
+      "printf a > f; cp --debug f g; echo rc=$?",
+      "'f' -> 'g'\ncopy offload: yes, reflink: unsupported, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; mkdir d; cp --debug f d; echo rc=$?",
+      "'f' -> 'd/f'\ncopy offload: yes, reflink: unsupported, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; setfattr -n user.k -v v f; cp --preserve=xattr f g; echo rc=$?; getfattr -d --absolute-names g | tail -n +2",
+      "rc=0\nuser.k=\"v\"\n\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; setfattr -n user.k -v v f; cp -a f g; echo rc=$?; getfattr -d --absolute-names g | tail -n +2",
+      "rc=0\nuser.k=\"v\"\n\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; setfattr -n user.k -v v f; cp f g; echo rc=$?; getfattr -d --absolute-names g | wc -l",
+      "rc=0\n0\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; touch -d 2001-02-03 f; cp --attributes-only -p f g; echo rc=$?; wc -c < g; ls -l --time-style=+%F g | cut -d' ' -f6",
+      "rc=0\n0\n2001-02-03\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p d x; printf a > d/f; cp --parents ./d/f x; echo rc=$?; find x | sort",
+      "rc=0\nx\nx/d\nx/d/f\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p d/e; printf a > d/e/f; mkdir x; cp -r d/. x; echo rc=$?; find x | sort",
+      "rc=0\nx\nx/e\nx/e/f\n",
+      "",
+      0
+    ],
+    ["mkdir -p d/e; printf a > d/e/f; cp -r d/ x; echo rc=$?; find x | sort", "rc=0\nx\nx/e\nx/e/f\n", "", 0],
+    [
+      "mkdir -p d/e x; printf a > d/e/f; cp -rT d x; echo rc=$?; find x | sort",
+      "rc=0\nx\nx/e\nx/e/f\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; printf a > f; cp -s f d/l; echo rc=$?",
+      "rc=1\n",
+      "cp: d/l: can make relative symbolic links only in current directory\n",
+      0
+    ],
+    ["mkdir d; printf a > f; cp -s /data/f d/l; echo rc=$?; readlink d/l", "rc=0\n/data/f\n", "", 0],
+    ["printf a > f; ln -s f l; cp -L l g; echo rc=$?; ls -l g | cut -c1", "rc=0\n-\n", "", 0],
+    ["printf a > f; ln -s f l; cp -H l g; echo rc=$?; ls -l g | cut -c1", "rc=0\n-\n", "", 0],
+    ["printf a > f; ln -s f l; cp -P l g; echo rc=$?; readlink g", "rc=0\nf\n", "", 0],
+    ["mkdir d; printf a > d/f; ln -s d l; cp -r l x; echo rc=$?; readlink x; ls x", "rc=0\nd\nf\n", "", 0],
+    ["mkdir d; printf a > d/f; ln -s d l; cp -rL l x; echo rc=$?; ls x", "rc=0\nf\n", "", 0],
+    ["mkdir d; printf a > d/f; ln -s d l; cp -rH l x; echo rc=$?; ls x", "rc=0\nf\n", "", 0],
+    [
+      "printf a > f; chmod 600 f; cp --no-preserve=mode f g; echo rc=$?; ls -l g | cut -c1-10",
+      "rc=0\n-rw-r--r--\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; chmod 600 f; cp -p --no-preserve=mode f g; echo rc=$?; ls -l g | cut -c1-10",
+      "rc=0\n-rw-r--r--\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; chmod 640 f; cp --preserve=mode f g; echo rc=$?; ls -l g | cut -c1-10",
+      "rc=0\n-rw-r-----\n",
+      "",
+      0
+    ],
+    ["printf a > f; cp --preserve=links f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    [
+      "printf a > f; cp --preserve=bogus f g; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--preserve'\nValid arguments are:\n  - 'mode'\n  - 'timestamps'\n  - 'ownership'\n  - 'links'\n  - 'context'\n  - 'xattr'\n  - 'all'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "printf a > f; cp --no-preserve=bogus f g; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--no-preserve'\nValid arguments are:\n  - 'mode'\n  - 'timestamps'\n  - 'ownership'\n  - 'links'\n  - 'context'\n  - 'xattr'\n  - 'all'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["printf a > f; mkdir d; cp -x f d; echo rc=$?; cat d/f", "rc=0\na", "", 0],
+    [
+      "printf a > f; cp --strip-trailing-slashes f g/; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create regular file 'g/': Not a directory\n",
+      0
+    ],
+    ["mkdir d; printf a > f; cp --strip-trailing-slashes f d/; echo rc=$?; cat d/f", "rc=0\na", "", 0],
+    ["printf a > f; printf b > g; cp --update=all f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    [
+      "printf a > f; printf b > g; cp --update=bogus f g; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--update'\nValid arguments are:\n  - 'all'\n  - 'none'\n  - 'none-fail'\n  - 'older'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "printf a > f; cp --backup=bogus f g; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for 'backup type'\nValid arguments are:\n  - 'none', 'off'\n  - 'simple', 'never'\n  - 'existing', 'nil'\n  - 'numbered', 't'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; cp --backup=numbered f g; cp --backup=numbered f g; echo rc=$?; ls",
+      "rc=0\nf\ng\ng.~1~\ng.~2~\n",
+      "",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -S .bak -b f g; echo rc=$?; ls", "rc=0\nf\ng\ng.bak\n", "", 0],
+    ["printf a > f; printf b > g; cp --backup=existing f g; echo rc=$?; ls", "rc=0\nf\ng\ng~\n", "", 0],
+    [
+      "printf a > f; printf b > g; printf c > g.~1~; cp --backup=existing f g; echo rc=$?; ls",
+      "rc=0\nf\ng\ng.~1~\ng.~2~\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; cp -r; echo rc=$?",
+      "rc=1\n",
+      "cp: missing file operand\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "printf a > f; cp f; echo rc=$?",
+      "rc=1\n",
+      "cp: missing destination file operand after 'f'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "printf a > f; cp -T f; echo rc=$?",
+      "rc=1\n",
+      "cp: missing destination file operand after 'f'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "printf a > f; cp -t; echo rc=$?",
+      "rc=1\n",
+      "cp: option requires an argument -- 't'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "printf a > f; cp -t nope f; echo rc=$?",
+      "rc=1\n",
+      "cp: target directory 'nope': No such file or directory\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; cp -t g f; echo rc=$?",
+      "rc=1\n",
+      "cp: target directory 'g': Not a directory\n",
+      0
+    ],
+    ["printf a > f; mkdir d; cp -s /data/f d; echo rc=$?; readlink d/f", "rc=0\n/data/f\n", "", 0],
+    [
+      "printf a > f; mkdir d; cp -s f d; echo rc=$?",
+      "rc=1\n",
+      "cp: d/f: can make relative symbolic links only in current directory\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir d; cp -sT /data/f d; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'd' with non-directory '/data/f'\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; cp -s /data/f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create symbolic link 'g' to '/data/f': File exists\n",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -sf /data/f g; echo rc=$?; readlink g", "rc=0\n/data/f\n", "", 0],
+    [
+      "printf a > f; printf b > g; cp -sb /data/f g; echo rc=$?; readlink g; cat g~",
+      "rc=0\n/data/f\nb",
+      "",
+      0
+    ],
+    [
+      "printf a > f; printf b > g; cp -s --remove-destination /data/f g; echo rc=$?; readlink g",
+      "rc=0\n/data/f\n",
+      "",
+      0
+    ],
+    ["printf a > f; cp -sv /data/f g; echo rc=$?", "'/data/f' -> 'g'\nrc=0\n", "", 0],
+    ["printf a > f; cp -s f g; echo rc=$?; readlink g", "rc=0\nf\n", "", 0],
+    [
+      "printf a > f; mkdir d; cp f f d; echo rc=$?; ls d",
+      "rc=0\nf\n",
+      "cp: warning: source file 'f' specified more than once\n",
+      0
+    ],
+    [
+      "mkdir d x; printf a > d/f; cp -r d d x; echo rc=$?; find x | sort",
+      "rc=0\nx\nx/d\nx/d/f\n",
+      "cp: warning: source directory 'd' specified more than once\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > f~; cp -b f~ f; echo rc=$?",
+      "rc=1\n",
+      "cp: backing up 'f' might destroy source;  'f~' not copied\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > f.bak; cp -b -S .bak f.bak f; echo rc=$?",
+      "rc=1\n",
+      "cp: backing up 'f' might destroy source;  'f.bak' not copied\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir d; printf b > d/f; cp -b --backup=numbered d/f f; cp -b --backup=numbered d/f f; echo rc=$?; ls",
+      "rc=0\nd\nf\nf.~1~\nf.~2~\n",
+      "",
+      0
+    ],
+    ["mkdir d; printf a > d/f; printf z > e; cp -rbT d e; echo rc=$?; ls; cat e~", "rc=0\nd\ne\ne~\nz", "", 0],
+    [
+      "mkdir d e; printf a > d/f; printf b > e/g; cp -rbT d e; echo rc=$?; ls; find e | sort",
+      "rc=0\nd\ne\ne\ne/f\ne/g\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; mkdir e; cp -bT f e; echo rc=$?; ls",
+      "rc=1\ne\nf\n",
+      "cp: cannot create regular file 'e': Is a directory\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; ln -s . d/self; cp -rL d x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot copy cyclic symbolic link 'd/self'\n",
+      0
+    ],
+    ["printf a > f; cp -l f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    ["printf a > f; mkdir d; cp -l f d; echo rc=$?; cat d/f", "rc=0\na", "", 0],
+    [
+      "printf a > f; printf b > g; cp -l f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create hard link 'g' to 'f': File exists\n",
+      0
+    ],
+    ["printf a > f; printf b > g; cp -lf f g; echo rc=$?; cat g", "rc=0\na", "", 0],
+    ["printf a > f; printf b > g; cp -lb f g; echo rc=$?; cat g g~", "rc=0\nab", "", 0],
+    [
+      "printf a > f; cp -l -s f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot make both hard and symbolic links\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --sparse=always a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    ["echo x > a; cp --sparse=auto a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    ["echo x > a; cp --sparse=never a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --sparse a b; echo rc=$?",
+      "rc=1\n",
+      "cp: ambiguous argument 'a' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse= a b; echo rc=$?",
+      "rc=1\n",
+      "cp: ambiguous argument '' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --sparse=al a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --sparse=a a b; echo rc=$?",
+      "rc=1\n",
+      "cp: ambiguous argument 'a' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --sparse always a b; echo rc=$?", "rc=0\n", "", 0],
+    ["echo x > a; cp --spar=always a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --reflink a b; cat b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\ncat: b: No such file or directory\n",
+      0
+    ],
+    ["echo x > a; cp --reflink=auto a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --reflink=always a b; cat b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\ncat: b: No such file or directory\n",
+      0
+    ],
+    ["echo x > a; cp --reflink=never a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --reflink=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink= a b; echo rc=$?",
+      "rc=1\n",
+      "cp: ambiguous argument '' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=always --sparse=always a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=always --sparse=auto a b; cat b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\ncat: b: No such file or directory\n",
+      0
+    ],
+    ["echo x > a; cp --reflink=auto --sparse=always a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --reflink --sparse=never a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --ref=never a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "mkdir s; echo x > s/f; mkdir t; ln -s t d; cp -r --keep-directory-symlink s/. d; ls -ld d | cut -c1; cat t/f; echo rc=$?",
+      "l\nx\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s/sub; echo x > s/sub/f; mkdir -p real; mkdir dst; ln -s ../real dst/sub; cp -r --keep-directory-symlink s/. dst; ls -ld dst/sub | cut -c1; cat real/f; echo rc=$?",
+      "l\nrc=1\n",
+      "cp: cannot overwrite non-directory 'dst/./sub' with directory 's/./sub'\ncat: real/f: No such file or directory\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub; echo x > s/sub/f; mkdir -p real; mkdir dst; ln -s ../real dst/sub; cp -r s/. dst; echo rc=$?; ls -ld dst/sub | cut -c1",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/./sub' with directory 's/./sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub; echo x > s/sub/f; mkdir dst; echo file > other; ln -s ../other dst/sub; cp -r --keep-directory-symlink s/. dst; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'dst/./sub' with directory 's/./sub'\n",
+      0
+    ],
+    ["echo x > a; cp --keep-directory-symlink a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    ["echo x > a; cp --keep-dir a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    ["echo x > a; cp -Z a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    ["echo x > a; cp --context a b; cat b; echo rc=$?", "x\nrc=0\n", "", 0],
+    [
+      "echo x > a; cp --context=foo a b; echo rc=$?; cat b",
+      "rc=0\nx\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp -Z --preserve=context a b; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot preserve security context without an SELinux-enabled kernel\n",
+      0
+    ],
+    ["echo x > a; cp -a -Z a b; echo rc=$?", "rc=0\n", "", 0],
+    [
+      "echo x > a; cp --preserve=context a b; echo rc=$?; cat b",
+      "rc=1\n",
+      "cp: cannot preserve security context without an SELinux-enabled kernel\ncat: b: No such file or directory\n",
+      1
+    ],
+    ["echo x > a; cp --no-preserve=context a b; echo rc=$?; cat b", "rc=0\nx\n", "", 0],
+    ["echo x > a; cp -aZ a b; echo rc=$?", "rc=0\n", "", 0],
+    [
+      "echo x > a; cp -Zfoo a b; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: invalid option -- 'o'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo --preserve=context a b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: cannot preserve security context without an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse=always --reflink=always -Z a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --sparse=always a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: unsupported, sparse detection: zeros\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=never a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: yes, reflink: unsupported, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; ln -s ../real dst/sub; cp -r --keep-directory-symlink s/sub dst; echo rc=$?; ls -ld dst/sub | cut -c1; ls real",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; ln -s ../real dst/sub; cp -r s/sub dst; echo rc=$?; ls -ld dst/sub | cut -c1; ls real",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; ln -s ../real dst/sub; cp -a --keep-directory-symlink s/. dst/; echo rc=$?; ls -ld dst/sub | cut -c1; ls real",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/./sub' with directory 's/./sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; ln -s \"$PWD/real\" dst/sub; cp -r --keep-directory-symlink s/. dst; echo rc=$?; ls -ld dst/sub | cut -c1; ls real",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/./sub' with directory 's/./sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; ln -s ../real dst/sub; cp -rv --keep-directory-symlink s/sub dst; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub dst; echo x > s/sub/f; ln -s missing dst/sub; cp -r --keep-directory-symlink s/sub dst; echo rc=$?; ls -ld dst/sub | cut -c1",
+      "rc=1\nl\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub dst; echo x > s/sub/f; echo file > other; ln -s ../other dst/sub; cp -r --keep-directory-symlink s/sub dst; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub real dst; echo x > s/sub/f; echo old > real/f; ln -s ../real dst/sub; cp -r --keep-directory-symlink s/sub dst; echo rc=$?; cat real/f",
+      "rc=1\nold\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s/sub/deep real/deep2 dst; echo x > s/sub/deep/f; ln -s ../real dst/sub; mkdir real/x; ln -s x real/deep; cp -r --keep-directory-symlink s/sub dst; echo rc=$?; ls real/x",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'dst/sub' with directory 's/sub'\n",
+      0
+    ],
+    [
+      "mkdir -p s real; echo x > s/f; ln -s real dst; cp -r --keep-directory-symlink s dst; echo rc=$?; ls -ld dst | cut -c1; find real | sort",
+      "rc=0\nl\nreal\nreal/s\nreal/s/f\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s real; echo x > s/f; ln -s real dst; cp -r s dst; echo rc=$?; ls -ld dst | cut -c1; find real | sort",
+      "rc=0\nl\nreal\nreal/s\nreal/s/f\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --sparse=never a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --sparse=auto a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: yes, reflink: unsupported, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=auto a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: yes, reflink: unsupported, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=never --sparse=always a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: zeros\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=never --sparse=never a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=auto --sparse=always a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: unsupported, sparse detection: zeros\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=auto --sparse=never a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --debug --reflink=always a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: unknown, reflink: unsupported, sparse detection: unknown\nrc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      ": > a; cp --debug a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: unknown, reflink: unsupported, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      ": > a; cp --debug --sparse=always a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: unsupported, sparse detection: zeros\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      ": > a; cp --debug --reflink=never a b; echo rc=$?",
+      "'a' -> 'b'\ncopy offload: avoided, reflink: no, sparse detection: no\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      ": > a; cp --reflink=always a b; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; cp --reflink=always a b; echo rc=$?; cat b",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; mkdir d; cp --reflink=always a d; echo rc=$?; ls d",
+      "rc=1\n",
+      "cp: failed to clone 'd/a' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s; echo x > s/f; echo y > s/g; cp -r --reflink=always s t; echo rc=$?; find t | sort",
+      "rc=1\nt\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\ncp: failed to clone 't/g' from 's/g': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; ln -s a l; cp --reflink=always -P l m; echo rc=$?; ls -l m | cut -c1",
+      "rc=0\nl\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=always --attributes-only a b; echo rc=$?; ls",
+      "rc=0\na\nb\n",
+      "",
+      0
+    ],
+    ["echo x > a; cp --reflink=always -l a b; echo rc=$?; ls", "rc=0\na\nb\n", "", 0],
+    ["echo x > a; cp --reflink=always -s a b; echo rc=$?; ls", "rc=0\na\nb\n", "", 0],
+    [
+      "echo x > a; cp -v --reflink=always a b; echo rc=$?",
+      "'a' -> 'b'\nrc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; echo x > c; cp --reflink=always a c d 2>&1; echo rc=$?",
+      "cp: target 'd': No such file or directory\nrc=1\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; echo x > c; mkdir d; cp --reflink=always a c d; echo rc=$?; ls d",
+      "rc=1\n",
+      "cp: failed to clone 'd/a' from 'a': Operation not supported\ncp: failed to clone 'd/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=always -n a b; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    ["echo x > a; echo y > b; cp --reflink=always -n a b; echo rc=$?; cat b", "rc=0\ny\n", "", 0],
+    [
+      "echo x > a; echo y > b; cp --reflink=always --backup a b; echo rc=$?; ls; cat b",
+      "rc=1\na\nb\ny\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    ["echo x > a; cp --sparse=always --reflink=never a b; echo rc=$?; cat b", "rc=0\nx\n", "", 0],
+    [
+      "echo x > a; cp --reflink=never --reflink=always a b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    ["echo x > a; cp --reflink=always --reflink=never a b; echo rc=$?; cat b", "rc=0\nx\n", "", 0],
+    [
+      "echo x > a; cp --sparse=never --sparse=auto --reflink a b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never --sparse=auto a b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo -v a b; echo rc=$?",
+      "'a' -> 'b'\nrc=0\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo --context=bar a b; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp -Z --context=foo a b; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context= a b; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; mkdir d; cp --context=foo a a d 2>&1; echo rc=$?",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: warning: source file 'a' specified more than once\nrc=0\n",
+      "",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo missing b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: cannot stat 'missing': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse=bogus --context=foo a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: missing file operand\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --contex=foo a b; echo rc=$?",
+      "rc=0\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context foo a; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: cannot stat 'foo': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink always a; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: cannot stat 'always': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=al a b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=a a b; echo rc=$?",
+      "rc=1\n",
+      "cp: ambiguous argument 'a' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --reflink=n a b; echo rc=$?; cat b", "rc=0\nx\n", "", 0],
+    ["echo x > a; cp --sparse=n a b; echo rc=$?; cat b", "rc=0\nx\n", "", 0],
+    [
+      "echo x > a; cp --sparse=auto --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink=bogus --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse=bogus --reflink=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --update=bogus --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--update'\nValid arguments are:\n  - 'all'\n  - 'none'\n  - 'none-fail'\n  - 'older'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --sparse=bogus --update=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp -l -s --sparse=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never -l -s a b; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot make both hard and symbolic links\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never a; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never --backup=bogus a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --backup=bogus --reflink --sparse=never a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never -t d -T a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never --preserve=context a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --preserve=context --reflink --sparse=never a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --reflink --sparse=never -b -n a b; echo rc=$?",
+      "rc=1\n",
+      "cp: --backup is mutually exclusive with -n or --update=none-fail\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --co a b; echo rc=$?",
+      "rc=1\n",
+      "cp: option '--co' is ambiguous; possibilities: '--copy-contents' '--context'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --con a b; echo rc=$?; ls", "rc=0\na\nb\n", "", 0],
+    [
+      "echo x > a; cp --c a b; echo rc=$?",
+      "rc=1\n",
+      "cp: option '--c' is ambiguous; possibilities: '--copy-contents' '--context'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --s=always a b; echo rc=$?",
+      "rc=1\n",
+      "cp: option '--s=always' is ambiguous; possibilities: '--sparse' '--strip-trailing-slashes' '--suffix' '--symbolic-link'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    ["echo x > a; cp --sp=always a b; echo rc=$?; ls", "rc=0\na\nb\n", "", 0],
+    [
+      "echo x > a; cp --re a b; echo rc=$?",
+      "rc=1\n",
+      "cp: option '--re' is ambiguous; possibilities: '--recursive' '--remove-destination' '--reflink'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --ref a b; echo rc=$?",
+      "rc=1\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    ["echo x > a; cp --k a b; echo rc=$?; ls", "rc=0\na\nb\n", "", 0],
+    [
+      "echo x > a; cp --context=foo a; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: missing destination file operand after 'a'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo -t nodir a; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target directory 'nodir': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo -l -s a b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: cannot make both hard and symbolic links\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo --reflink --sparse=never a b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo new > a; echo old > b; cp --remove-destination --reflink=always a b; echo rc=$?; ls; cat b",
+      "rc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\ncat: b: No such file or directory\n",
+      1
+    ],
+    [
+      "echo new > a; echo old > b; cp -v --remove-destination --reflink=always a b; echo rc=$?; ls",
+      "removed 'b'\n'a' -> 'b'\nrc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; echo old > b; cp -v --reflink=always a b; echo rc=$?; ls -l b | awk '{print $5}'",
+      "'a' -> 'b'\nrc=1\n0\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; echo old > b; cp -vb --reflink=always a b; echo rc=$?; ls; cat b",
+      "'a' -> 'b' (backup: 'b~')\n'b~' -> 'b' (unbackup)\nrc=1\na\nb\nold\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; echo old > b; cp -vb --remove-destination --reflink=always a b; echo rc=$?; ls; cat b",
+      "'a' -> 'b' (backup: 'b~')\n'b~' -> 'b' (unbackup)\nrc=1\na\nb\nold\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; cp -v --remove-destination --reflink=always a b; echo rc=$?; ls",
+      "'a' -> 'b'\nrc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; ln -s a l; cp -v --remove-destination --reflink=always a l; echo rc=$?; cat a; ls",
+      "removed 'l'\n'a' -> 'l'\nrc=1\ndata\na\n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; echo other > b; ln -s b l; cp -b --reflink=always a l; echo rc=$?; cat b; ls; readlink l",
+      "rc=1\nother\na\nb\nl\nb\n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; ln -s nowhere l; cp --reflink=always a l; echo rc=$?; ls",
+      "rc=1\na\nl\n",
+      "cp: not writing through dangling symlink 'l'\n",
+      0
+    ],
+    [
+      "echo data > a; ln -s nowhere l; cp --remove-destination --reflink=always a l; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -r --remove-destination --reflink=always s/. t; echo rc=$?; ls t",
+      "rc=1\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -rv --remove-destination --reflink=always s/. t; echo rc=$?; ls t",
+      "removed 't/./f'\n's/./f' -> 't/./f'\nrc=1\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -rvb --reflink=always s/. t; echo rc=$?; ls t; cat t/f",
+      "'s/./f' -> 't/./f' (backup: 't/./f~')\n't/./f~' -> 't/./f' (unbackup)\nrc=1\nf\nold\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; echo n2 > s/g; cp -rb --reflink=always s t; echo rc=$?; ls t t/s; cat t/f",
+      "rc=1\nt:\nf\ns\n\nt/s:\nold\n",
+      "cp: failed to clone 't/s/f' from 's/f': Operation not supported\ncp: failed to clone 't/s/g' from 's/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; ln -s f t/l; echo n2 > s/l; cp -r --remove-destination --reflink=always s/. t; echo rc=$?; ls t; cat t/f",
+      "rc=1\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\ncp: failed to clone 't/./l' from 's/./l': Operation not supported\ncat: t/f: No such file or directory\n",
+      1
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; ln -s f t/l; echo n2 > s/l; cp -rb --reflink=always s/. t; echo rc=$?; ls t; cat t/f; readlink t/l",
+      "rc=1\nf\nl\nold\nf\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\ncp: failed to clone 't/./l' from 's/./l': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; ln -s f t/l; echo n2 > s/l; cp -r --reflink=always s/. t; echo rc=$?; ls -l t | awk '{print $5, $9, $10, $11}'",
+      "rc=1\n   \n0 f  \n1 l -> f\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\ncp: failed to clone 't/./l' from 's/./l': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -b --reflink=always s/f t; echo rc=$?; ls t; cat t/f",
+      "rc=1\nf\nold\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp --remove-destination --reflink=always s/f t; echo rc=$?; ls t",
+      "rc=1\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp --backup=numbered --reflink=always s/f t; echo rc=$?; ls t; cat t/f",
+      "rc=1\nf\nold\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -b --reflink=always s/f t/f; echo new2 > s/f; cp -b s/f t/f; echo rc=$?; ls t; cat t/f t/f~",
+      "rc=0\nf\nf~\nnew2\nold\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -rbT --reflink=always s t; echo rc=$?; ls t; cat t/f; cat t/f~",
+      "rc=1\nf\nold\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\ncat: t/f~: No such file or directory\n",
+      1
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -rb --reflink=always s/. t; echo rc=$?; ls t; cat t/f; cat t/f~",
+      "rc=1\nf\nold\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\ncat: t/f~: No such file or directory\n",
+      1
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -r --reflink=always s/. t; echo rc=$?; ls -la t | awk '{print $5, $9}'; cat t/f",
+      "rc=1\n \n4096 .\n4096 ..\n0 f\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; cp -r --reflink=always s/. t; echo rc=$?; ls -la t | awk '{print $5, $9}'",
+      "rc=1\n \n4096 .\n4096 ..\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; echo old > b; cp -b --reflink=always a b; echo rc=$?; ls; cat b; cat b~",
+      "rc=1\na\nb\nold\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\ncat: b~: No such file or directory\n",
+      1
+    ],
+    [
+      "echo data > a; ln -s a l; cp --remove-destination --reflink=always a l; echo rc=$?; cat a; ls -l | awk '{print $1, $5, $9, $10, $11}'",
+      "rc=1\ndata\ntotal    \n-rw-r--r-- 5 a  \n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; ln -s a l; cp --reflink=always a l; echo rc=$?; cat a; ls -l | awk '{print $1, $5, $9, $10, $11}'",
+      "rc=1\ndata\ntotal    \n-rw-r--r-- 5 a  \nlrwxrwxrwx 1 l -> a\n",
+      "cp: 'a' and 'l' are the same file\n",
+      0
+    ],
+    [
+      "echo data > a; echo other > b; ln -s b l; cp --reflink=always a l; echo rc=$?; cat a; cat b; ls -l | awk '{print $1, $5, $9, $10, $11}'",
+      "rc=1\ndata\ntotal    \n-rw-r--r-- 5 a  \n-rw-r--r-- 0 b  \nlrwxrwxrwx 1 l -> b\n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; echo other > b; ln -s b l; cp --remove-destination --reflink=always a l; echo rc=$?; cat a; cat b; ls -l | awk '{print $1, $5, $9, $10, $11}'",
+      "rc=1\ndata\nother\ntotal    \n-rw-r--r-- 5 a  \n-rw-r--r-- 6 b  \n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; ln a h; cp --remove-destination --reflink=always a h; echo rc=$?; cat a; ls -l | awk '{print $1, $2, $5, $9}'",
+      "rc=1\ndata\ntotal 4  \n-rw-r--r-- 1 5 a\n",
+      "cp: failed to clone 'h' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rLbT --reflink=always s t; echo rc=$?; ls t; cat t/f",
+      "rc=1\nf\nold\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rLbv --reflink=always s/. t; echo rc=$?; ls t; cat t/f",
+      "'s/./f' -> 't/./f' (backup: 't/./f~')\n't/./f~' -> 't/./f' (unbackup)\nrc=1\nf\nold\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rL --reflink=always s/. t; echo rc=$?; ls -la t | awk '{print $5, $9}'; cat t/f",
+      "rc=1\n \n4096 .\n4096 ..\n0 f\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; cp -rLv --reflink=always s/. t; echo rc=$?; ls -la t | awk '{print $5, $9}'",
+      "'s/./f' -> 't/./f'\nrc=1\n \n4096 .\n4096 ..\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rLv --remove-destination --reflink=always s/. t; echo rc=$?; ls t",
+      "removed 't/./f'\n's/./f' -> 't/./f'\nrc=1\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s t/k real; echo new > real/g; ln -s ../real s/k; echo old > t/k/g; cp -rLbv --reflink=always s/. t; echo rc=$?; ls t/k; cat t/k/g",
+      "'s/./k/g' -> 't/./k/g' (backup: 't/./k/g~')\n't/./k/g~' -> 't/./k/g' (unbackup)\nrc=1\ng\nold\n",
+      "cp: failed to clone 't/./k/g' from 's/./k/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s t/k real; echo new > real/g; ln -s ../real s/k; echo old > t/k/g; cp -rL --reflink=always s/. t; echo rc=$?; ls -la t/k | awk '{print $5, $9}'",
+      "rc=1\n \n4096 .\n4096 ..\n0 g\n",
+      "cp: failed to clone 't/./k/g' from 's/./k/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s t/k real; echo new > real/g; ln -s ../real s/k; echo old > t/k/g; cp -rLv --remove-destination --reflink=always s/. t; echo rc=$?; ls t/k",
+      "removed 't/./k/g'\n's/./k/g' -> 't/./k/g'\nrc=1\n",
+      "cp: failed to clone 't/./k/g' from 's/./k/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p real t; echo new > real/g; ln -s real l; echo old > t/g; cp -rHbvT --reflink=always l t; echo rc=$?; ls t; cat t/g",
+      "'l/g' -> 't/g' (backup: 't/g~')\n't/g~' -> 't/g' (unbackup)\nrc=1\ng\nold\n",
+      "cp: failed to clone 't/g' from 'l/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s/d t/d real; echo new > real/g; ln -s ../../real/g s/d/g; echo old > t/d/g; cp -rLb --suffix=.bak --reflink=always s/. t; echo rc=$?; ls t/d; cat t/d/g",
+      "rc=1\ng\nold\n",
+      "cp: failed to clone 't/./d/g' from 's/./d/g': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; ln -s a l; echo old > b; cp -Lbv --reflink=always l b; echo rc=$?; ls; cat b",
+      "'l' -> 'b' (backup: 'b~')\n'b~' -> 'b' (unbackup)\nrc=1\na\nb\nl\nold\n",
+      "cp: failed to clone 'b' from 'l': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rb --reflink=always s/. t; echo rc=$?; ls -l t | awk '{print $1, $9, $10, $11}'; cat t/f~",
+      "rc=0\ntotal   \nlrwxrwxrwx f -> ../src\n-rw-r--r-- f~  \nold\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rLb --reflink=auto s/. t; echo rc=$?; ls t; cat t/f t/f~",
+      "rc=0\nf\nf~\nnew\nold\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s t/k real; echo new > src; ln -s ../src real/g; ln -s ../real s/k; echo old > t/k/g; cp -rLbv --reflink=always s/. t; echo rc=$?; ls t/k; cat t/k/g",
+      "'s/./k/g' -> 't/./k/g' (backup: 't/./k/g~')\n't/./k/g~' -> 't/./k/g' (unbackup)\nrc=1\ng\nold\n",
+      "cp: failed to clone 't/./k/g' from 's/./k/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s t/k real; echo new > src; ln -s ../src real/g; ln -s ../real s/k; echo old > t/k/g; cp -rLv --remove-destination --reflink=always s/. t; echo rc=$?; ls t/k",
+      "removed 't/./k/g'\n's/./k/g' -> 't/./k/g'\nrc=1\n",
+      "cp: failed to clone 't/./k/g' from 's/./k/g': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; cp --context=foo a b missing; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target 'missing': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; cp -Z a b missing; echo rc=$?",
+      "rc=1\n",
+      "cp: target 'missing': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; echo z > c; cp --context=foo a b c; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target 'c': Not a directory\n",
+      0
+    ],
+    [
+      "cp --context=foo; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: missing file operand\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; cp --context=foo -t missing a b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target directory 'missing': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo a missing/b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: cannot create regular file 'missing/b': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo nosuch b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: cannot stat 'nosuch': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; mkdir d; cp --context=foo a b d; echo rc=$?; ls d",
+      "rc=0\na\nb\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; cp --context=foo -T a b c; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: extra operand 'c'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "mkdir -p s/d; echo new > s/d/f; cp -rv --reflink=always s t; echo rc=$?; ls -R t",
+      "'s' -> 't'\n's/d' -> 't/d'\n's/d/f' -> 't/d/f'\nrc=1\nt:\nd\n\nt/d:\n",
+      "cp: failed to clone 't/d/f' from 's/d/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s/d; echo new > s/d/f; cp -r --reflink=always s t; echo rc=$?; find t | sort",
+      "rc=1\nt\nt/d\n",
+      "cp: failed to clone 't/d/f' from 's/d/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLv --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLv s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLb s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLb --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLbv --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLf s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLf --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLbf s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLbf --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLbfv --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --remove-destination s/. t; echo $?; ls t",
+      "1\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --remove-destination --reflink=always s/. t; echo $?; ls t",
+      "1\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLv --remove-destination --reflink=always s/. t; echo $?; ls t",
+      "1\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLn s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLn --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --update=none --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --update=none-fail --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: not replacing 't/./f'\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLu --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLu s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --attributes-only s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --attributes-only --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; echo y > s/g; cp -rL s/. t; echo $?; cat t/f t/g; ls t",
+      "1\nx\ny\nf\ng\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --reflink=auto s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rL s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rL --reflink=always s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rLb --reflink=always s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rLv --reflink=always s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s; echo x > f; ln -s ../f s/f; cp -rL --reflink=always s/. .; echo $?; cat f; ls",
+      "1\nx\nf\ns\n",
+      "cp: 's/./f' and '././f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s; echo x > f; ln -s ../f s/f; cp -rL s/. .; echo $?; cat f; ls",
+      "1\nx\nf\ns\n",
+      "cp: 's/./f' and '././f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -L --reflink=always s/f t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp --reflink=always s/f t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -L s/f t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -Lb --reflink=always s/f t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -Lbf --reflink=always s/f t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -L --remove-destination --reflink=always s/f t; echo $?; ls t",
+      "1\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; cp --reflink=always f f; echo $?; cat f",
+      "1\nx\n",
+      "cp: 'f' and 'f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; cp -bf --reflink=always f f; echo $?; cat f; ls",
+      "1\nx\nf\n",
+      "cp: failed to clone 'f~' from 'f': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > f; cp -bfv --reflink=always f f; echo $?; cat f; ls",
+      "'f' -> 'f~'\n1\nx\nf\n",
+      "cp: failed to clone 'f~' from 'f': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > f; ln -s f l; cp --reflink=always l f; echo $?; cat f",
+      "1\nx\n",
+      "cp: 'l' and 'f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; ln -s f l; cp --reflink=always f l; echo $?; cat f",
+      "1\nx\n",
+      "cp: 'f' and 'l' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLl s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLlv s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLi s/. t < /dev/null; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; echo y | cp -rLi s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLp s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --backup=numbered s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --update=all s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --update=older s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLT s t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL s t; echo $?; cat t/f; ls t t/s",
+      "0\nx\nt:\nf\ns\n\nt/s:\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL -t t s/.; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s r t; echo x > r/f; ln -s ../r s/d; ln -s ../r t/d; cp -rL s/. t; echo $?; cat r/f; ls t r",
+      "1\nx\nr:\nf\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s r t; echo x > r/f; ln -s ../r s/d; ln -s ../r t/d; cp -rL --reflink=always s/. t; echo $?; cat r/f; ls t r",
+      "1\nx\nr:\nf\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s r t; echo x > r/f; ln -s ../r/f s/f; ln -s ../r/f t/f; cp -rL s/. t; echo $?; cat r/f; ls t r",
+      "1\nx\nr:\nf\n\nt:\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s r t; echo x > r/f; ln -s ../r/f s/f; ln -s ../r/f t/f; cp -rL --reflink=always s/. t; echo $?; cat r/f; ls t r",
+      "1\nx\nr:\nf\n\nt:\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; echo z > t/d/g; ln -s ../t/d s/d; echo y > s/a; cp -rL s/. t; echo $?; cat t/d/f t/a; ls t t/d",
+      "1\nx\ny\nt:\na\nd\n\nt/d:\nf\ng\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s/k t/k; echo x > t/k/f; ln -s ../../t/k/f s/k/f; cp -rL s/. t; echo $?; cat t/k/f; ls t/k",
+      "1\nx\nf\n",
+      "cp: 's/./k/f' and 't/./k/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s/k t/k; echo x > t/k/f; ln -s ../../t/k/f s/k/f; cp -rL --reflink=always s/. t; echo $?; cat t/k/f; ls t/k",
+      "1\nx\nf\n",
+      "cp: 's/./k/f' and 't/./k/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d/e; echo x > t/d/e/f; ln -s ../t/d s/d; cp -rL --reflink=always s/. t; echo $?; cat t/d/e/f; ls -R t",
+      "1\nx\nt:\nd\n\nt/d:\ne\n\nt/d/e:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t r; echo x > t/f; mkdir r/q; ln -s ../../t/f r/q/f; ln -s ../r/q s/q; mkdir t/q; ln -s ../f t/q/f; cp -rL s/. t; echo $?; cat t/f; ls t t/q",
+      "1\nx\nt:\nf\nq\n\nt/q:\nf\n",
+      "cp: 's/./q/f' and 't/./q/f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; echo old > f~; cp -bf --reflink=always f f; echo $?; cat f f~; ls",
+      "1\nx\nf\nf~\n",
+      "cp: failed to clone 'f~' from 'f': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > f; cp --backup=numbered -f --reflink=always f f; echo $?; cat f; ls -a",
+      "1\nx\n.\n..\nf\n",
+      "cp: failed to clone 'f.~1~' from 'f': Operation not supported\n",
+      0
+    ],
+    ["echo x > f; cp -bf f f; echo $?; cat f f~; ls", "0\nx\nx\nf\nf~\n", "", 0],
+    [
+      "echo x > f; ln -s f l; cp -bf --reflink=always l f; echo $?; cat f; ls",
+      "1\nx\nf\nl\n",
+      "cp: 'l' and 'f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; ln -s f l; cp -bf --reflink=always f l; echo $?; cat f; ls",
+      "1\nx\nf\nl\n",
+      "cp: failed to clone 'l' from 'f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir d; echo x > d/f; cp -bf --reflink=always d/f d; echo $?; cat d/f; ls d",
+      "1\nx\nf\n",
+      "cp: 'd/f' and 'd/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir d; echo x > d/f; cp -bfv --reflink=always d/f d/f; echo $?; cat d/f; ls d",
+      "'d/f' -> 'd/f~'\n1\nx\nf\n",
+      "cp: failed to clone 'd/f~' from 'd/f': Operation not supported\n",
+      0
+    ],
+    ["echo x > f; cp -bf --reflink=auto f f; echo $?; cat f f~; ls", "0\nx\nx\nf\nf~\n", "", 0],
+    [
+      "mkdir -p s/d r t; echo x > s/d/f; ln -s ../r t/d; cp -r s/. t; echo $?; ls r t",
+      "1\nr:\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s/d r t; echo x > s/d/f; ln -s ../r t/d; cp -rL s/. t; echo $?; ls r t",
+      "1\nr:\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s q r t; echo x > q/f; ln -s ../q s/d; ln -s ../r t/d; cp -rL s/. t; echo $?; ls r t",
+      "1\nr:\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s q r t; echo x > q/f; ln -s ../q s/d; ln -s ../r t/d; cp -rLb s/. t; echo $?; ls r t",
+      "0\nr:\n\nt:\nd\nd~\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s q r t; echo x > q/f; ln -s ../q s/d; ln -s ../r t/d; cp -rL --remove-destination s/. t; echo $?; ls r t",
+      "1\nr:\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s q r t; echo x > q/f; ln -s ../q s/d; ln -s ../r t/d; cp -rLn s/. t; echo $?; ls r t",
+      "1\nr:\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rLn s/. t; echo $?; cat t/d/f; ls t t/d",
+      "0\nx\nt:\nd\n\nt/d:\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rL --update=none-fail s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: not replacing 't/./d/f'\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rLl s/. t; echo $?; cat t/d/f; ls t t/d",
+      "0\nx\nt:\nd\n\nt/d:\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rL --remove-destination s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLnv s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; echo x > d/f; cp -bf d/f d; echo $?; cat d/f; ls d",
+      "1\nx\nf\n",
+      "cp: 'd/f' and 'd/f' are the same file\n",
+      0
+    ],
+    ["mkdir d; echo x > d/f; cp -bf d/f d/f; echo $?; cat d/f; ls d", "0\nx\nf\nf~\n", "", 0],
+    [
+      "echo x > f; cp -bf f .; echo $?; cat f; ls",
+      "1\nx\nf\n",
+      "cp: 'f' and './f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; cp -bf ./f f; echo $?; cat f; ls",
+      "1\nx\nf\n",
+      "cp: './f' and 'f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; cp -bf f ./f; echo $?; cat f; ls",
+      "1\nx\nf\n",
+      "cp: 'f' and './f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; cp -bf -t . f; echo $?; cat f; ls",
+      "1\nx\nf\n",
+      "cp: 'f' and './f' are the same file\n",
+      0
+    ],
+    ["echo x > f; cp -bfT f f; echo $?; cat f; ls", "0\nx\nf\nf~\n", "", 0],
+    [
+      "mkdir d; echo x > d/f; cd d; cp -bf f ../d; echo $?; ls",
+      "1\nf\n",
+      "cp: 'f' and '../d/f' are the same file\n",
+      0
+    ]
+  ],
+  "cross_mount": [
+    ["printf a > f; cp -v f m/g; cat m/g", "'f' -> 'm/g'\na", "", 0],
+    ["printf a > f; cp f m; cat m/f", "a", "", 0],
+    ["printf a > m/f; cp m/f g; cat g", "a", "", 0],
+    ["printf a > f; printf b > m/g; cp -n f m/g; cat m/g", "b", "", 0],
+    [
+      "printf a > f; printf b > m/g; cp -i f m/g < /dev/null; echo rc=$?; cat m/g",
+      "rc=1\nb",
+      "cp: overwrite 'm/g'? ",
+      0
+    ],
+    ["printf a > f; printf b > m/g; echo y | cp -i f m/g; cat m/g", "a", "cp: overwrite 'm/g'? ", 0],
+    ["printf a > f; printf b > m/g; cp --backup f m/g; cat m/g m/g~", "ab", "", 0],
+    [
+      "printf a > f; printf b > m/g; cp --backup=numbered f m/g; cp --backup=numbered f m/g; ls m",
+      "g\ng.~1~\ng.~2~\n",
+      "",
+      0
+    ],
+    ["printf a > f; printf b > m/g; cp -bv f m/g; echo rc=$?", "'f' -> 'm/g' (backup: 'm/g~')\nrc=0\n", "", 0],
+    ["printf a > f; printf b > m/g; cp -u f m/g; cat m/g", "b", "", 0],
+    ["printf new > f; touch -d 2000-01-01 m/g; cp -u f m/g; cat m/g", "new", "", 0],
+    [
+      "printf a > f; printf b > m/g; cp --remove-destination -v f m/g; cat m/g",
+      "removed 'm/g'\n'f' -> 'm/g'\na",
+      "",
+      0
+    ],
+    ["printf a > f; chmod 600 f; cp -p f m/g; ls -l m/g | cut -c1-10", "-rw-------\n", "", 0],
+    ["printf a > f; chmod 640 f; cp f m/g; ls -l m/g | cut -c1-10", "-rw-r-----\n", "", 0],
+    [
+      "printf a > f; touch -d 2001-02-03 f; cp -p f m/g; ls -l --time-style=+%F m/g | awk '{print $6}'",
+      "2001-02-03\n",
+      "",
+      0
+    ],
+    ["mkdir -p d/e; printf a > d/e/f; cp -r d m; ls -R m/d", "m/d:\ne\n\nm/d/e:\nf\n", "", 0],
+    [
+      "mkdir -p d/e; printf a > d/e/f; cp -rv d m/d2",
+      "'d' -> 'm/d2'\n'd/e' -> 'm/d2/e'\n'd/e/f' -> 'm/d2/e/f'\n",
+      "",
+      0
+    ],
+    ["mkdir -p d/e; printf a > d/e/f; cp -a d m/d2; ls -R m/d2", "m/d2:\ne\n\nm/d2/e:\nf\n", "", 0],
+    ["mkdir -p d/e; printf a > d/e/f; ln -s e/f d/l; cp -a d m/d2; readlink m/d2/l", "e/f\n", "", 0],
+    [
+      "mkdir -p d/e; printf a > d/e/f; ln -s e/f d/l; cp -rL d m/d2; ls -l m/d2/l | cut -c1; cat m/d2/l",
+      "-\na",
+      "",
+      0
+    ],
+    ["mkdir -p d/e; printf a > d/e/f; ln -s e/f d/l; cp -r d m/d2; readlink m/d2/l", "e/f\n", "", 0],
+    ["mkdir -p d; printf a > d/f; mkdir -p m/d; printf b > m/d/f; cp -rn d m; cat m/d/f", "b", "", 0],
+    ["mkdir -p d; printf a > d/f; mkdir -p m/d; printf b > m/d/f; cp -r d m; cat m/d/f", "a", "", 0],
+    [
+      "mkdir -p d; printf a > d/f; mkdir -p m/d; printf b > m/d/f; cp -rb d m; ls m/d; cat m/d/f",
+      "f\nf~\na",
+      "",
+      0
+    ],
+    [
+      "mkdir -p d; printf a > d/f; mkdir -p m/d; printf b > m/d/f; cp -rv --backup=numbered d m; ls m/d",
+      "'d/f' -> 'm/d/f' (backup: 'm/d/f.~1~')\nf\nf.~1~\n",
+      "",
+      0
+    ],
+    ["mkdir -p d; printf a > d/f; mkdir -p m/d; printf b > m/d/f; cp -ru d m; cat m/d/f", "b", "", 0],
+    [
+      "mkdir -p d; printf a > d/f; mkdir -p m/d/f; cp -r d m; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'm/d/f' with non-directory 'd/f'\n",
+      0
+    ],
+    [
+      "mkdir -p d/f; mkdir -p m/d; printf b > m/d/f; cp -r d m; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'm/d/f' with directory 'd/f'\n",
+      0
+    ],
+    [
+      "mkdir -p d; printf a > d/f; mkdir -p m/d; ln -s nope m/d/f; cp -r d m; echo rc=$?",
+      "rc=1\n",
+      "cp: not writing through dangling symlink 'm/d/f'\n",
+      0
+    ],
+    [
+      "mkdir -p d; printf a > d/f; mkdir -p m/d; ln -s nope m/d/f; cp -rb d m; echo rc=$?; ls m/d",
+      "rc=0\nf\nf~\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p d; printf a > d/f; mkdir -p m/d; ln -s nope m/d/f; cp -r --remove-destination d m; echo rc=$?; cat m/d/f",
+      "rc=0\na",
+      "",
+      0
+    ],
+    [
+      "mkdir -p d; printf a > d/f; mkdir -p m/d; printf b > m/g; ln -s ../g m/d/f; cp -r d m; echo rc=$?; cat m/g",
+      "rc=0\na",
+      "",
+      0
+    ],
+    [
+      "mkdir -p d; printf a > d/f; mkdir -p m/d; printf b > m/g; ln -s ../g m/d/f; cp -rb d m; echo rc=$?; cat m/g; ls m/d",
+      "rc=0\nbf\nf~\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p d; printf a > d/f; mkdir -p m/d; printf b > m/d/f; printf 'n\\n' | cp -ri d m; echo rc=$?; cat m/d/f",
+      "rc=1\nb",
+      "cp: overwrite 'm/d/f'? ",
+      0
+    ],
+    [
+      "mkdir -p d; printf a > d/f; mkdir -p m/d; printf b > m/d/f; printf 'y\\n' | cp -ri d m; echo rc=$?; cat m/d/f",
+      "rc=0\na",
+      "cp: overwrite 'm/d/f'? ",
+      0
+    ],
+    [
+      "mkdir -p d; printf a > d/f; printf b > m/d; cp -r d m; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite non-directory 'm/d' with directory 'd'\n",
+      0
+    ],
+    ["mkdir -p d; printf a > d/f; printf b > m/d; cp -rb d m; echo rc=$?; ls m", "rc=0\nd\nd~\n", "", 0],
+    [
+      "printf a > f; mkdir -p m/f; cp f m; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot overwrite directory 'm/f' with non-directory 'f'\n",
+      0
+    ],
+    [
+      "printf a > f; mkdir -p m/f; cp -b f m; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create regular file 'm/f': Is a directory\n",
+      0
+    ],
+    [
+      "printf a > f; ln -s nope m/g; cp f m/g; echo rc=$?",
+      "rc=1\n",
+      "cp: not writing through dangling symlink 'm/g'\n",
+      0
+    ],
+    ["printf a > f; ln -s nope m/g; cp -b f m/g; echo rc=$?; ls m", "rc=0\ng\ng~\n", "", 0],
+    ["printf a > f; ln -s nope m/g; cp --remove-destination f m/g; echo rc=$?; cat m/g", "rc=0\na", "", 0],
+    ["printf a > f; printf b > g; ln -s ../g m/l; cp f m/l; echo rc=$?; cat g", "rc=0\na", "", 0],
+    [
+      "printf a > f; printf b > g; ln -s ../g m/l; cp -b f m/l; echo rc=$?; cat g; ls m",
+      "rc=0\nbl\nl~\n",
+      "",
+      0
+    ],
+    ["printf a > f; cp -s /data/f m/s; readlink m/s; cat m/s", "/data/f\na", "", 0],
+    [
+      "mkdir -p a/b; printf a > a/b/f; cp --parents a/b/f m; ls -R m",
+      "m:\na\n\nm/a:\nb\n\nm/a/b:\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p a/b; printf a > a/b/f; cp -r --parents a/b m; ls -R m",
+      "m:\na\n\nm/a:\nb\n\nm/a/b:\nf\n",
+      "",
+      0
+    ],
+    ["printf a > f; cp --attributes-only f m/g; wc -c < m/g", "0\n", "", 0],
+    ["printf a > f; printf bb > m/g; cp --attributes-only f m/g; cat m/g", "bb", "", 0],
+    ["mkdir -p d; printf a > d/f; cp -r --attributes-only d m; wc -c < m/d/f", "0\n", "", 0],
+    [
+      "printf a > f; cp f nope m; echo rc=$?; ls m",
+      "rc=1\nf\n",
+      "cp: cannot stat 'nope': No such file or directory\n",
+      0
+    ],
+    [
+      "printf a > f; cp f m/nope/g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create regular file 'm/nope/g': No such file or directory\n",
+      0
+    ],
+    ["mkdir d; cp d m; echo rc=$?", "rc=1\n", "cp: -r not specified; omitting directory 'd'\n", 0],
+    [
+      "mkdir -p d; cp -r d m/d/sub; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create directory 'm/d/sub': No such file or directory\n",
+      0
+    ],
+    [
+      "printf a > f; cp f f m; echo rc=$?; ls m",
+      "rc=0\nf\n",
+      "cp: warning: source file 'f' specified more than once\n",
+      0
+    ],
+    [
+      "mkdir -p a b; printf 1 > a/x; printf 2 > b/x; cp a/x b/x m; echo rc=$?; cat m/x",
+      "rc=1\n1",
+      "cp: will not overwrite just-created 'm/x' with 'b/x'\n",
+      0
+    ],
+    [
+      "mkdir -p d/e; printf a > d/e/f; ln -s . d/e/self; cp -rL d m/x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot copy cyclic symbolic link 'd/e/self'\n",
+      0
+    ],
+    [
+      "mkdir -p d; ln -s nope d/l; cp -rL d m/x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot stat 'd/l': No such file or directory\n",
+      0
+    ],
+    ["printf a > m/f; ln -s m/f l; cp l g; cat g", "a", "", 0],
+    ["printf a > m/f; ln -s m/f l; cp -P l g; readlink g", "m/f\n", "", 0],
+    ["mkdir -p m/d; printf a > m/d/f; ln -s m/d ld; cp -rH ld x; ls x", "f\n", "", 0],
+    ["mkdir -p m/d; printf a > m/d/f; ln -s m/d ld; cp -r ld x; ls -l x | cut -c1", "l\n", "", 0],
+    [
+      "printf a > f; cp -l f m/g; echo rc=$?; ls m",
+      "rc=1\n",
+      "cp: cannot create hard link 'm/g' to 'f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "printf a > f; cp -lv f m/g; echo rc=$?",
+      "'f' -> 'm/g'\nrc=1\n",
+      "cp: cannot create hard link 'm/g' to 'f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > m/g; cp -l f m/g; echo rc=$?; cat m/g",
+      "rc=1\nb",
+      "cp: cannot create hard link 'm/g' to 'f': File exists\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > m/g; cp -lf f m/g; echo rc=$?; cat m/g",
+      "rc=1\nb",
+      "cp: cannot create hard link 'm/g' to 'f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > m/g; cp -l --remove-destination f m/g; echo rc=$?; ls m",
+      "rc=1\n",
+      "cp: cannot create hard link 'm/g' to 'f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "printf a > f; printf b > m/g; cp -lb f m/g; echo rc=$?; ls m",
+      "rc=1\ng\n",
+      "cp: cannot create hard link 'm/g' to 'f': Invalid cross-device link\n",
+      0
+    ],
+    ["printf a > f; printf b > m/g; cp -ln f m/g; echo rc=$?; cat m/g", "rc=0\nb", "", 0],
+    [
+      "mkdir d; printf a > d/f; cp -rl d m; echo rc=$?; ls -R m",
+      "rc=1\nm:\nd\n\nm/d:\n",
+      "cp: cannot create hard link 'm/d/f' to 'd/f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir d; printf a > d/f; cp -rlv d m; echo rc=$?",
+      "'d' -> 'm/d'\n'd/f' -> 'm/d/f'\nrc=1\n",
+      "cp: cannot create hard link 'm/d/f' to 'd/f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "printf a > m/f; cp -l m/f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create hard link 'g' to 'm/f': Invalid cross-device link\n",
+      0
+    ],
+    ["mkdir d; printf a > d/f; cp -rx d m; echo rc=$?; ls -R m", "rc=0\nm:\nd\n\nm/d:\nf\n", "", 0],
+    [
+      "printf a > f; chmod 640 f; touch -d '2000-01-02 03:04:05' f; cp -a f m/g; stat -c '%a %Y' m/g",
+      "640 946782245\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; chmod 640 f; touch -d '2000-01-02 03:04:05' f; cp -p f m/g; stat -c '%a %Y' m/g",
+      "640 946782245\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; chmod 640 f; touch -d '2000-01-02 03:04:05' f; cp --preserve=mode f m/g; stat -c '%a' m/g",
+      "640\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; chmod 640 f; touch -d '2000-01-02 03:04:05' f; cp --preserve=timestamps f m/g; stat -c '%Y' m/g",
+      "946782245\n",
+      "",
+      0
+    ],
+    ["printf a > f; chmod 640 f; cp --preserve=all f m/g; stat -c '%a' m/g", "640\n", "", 0],
+    [
+      "mkdir -p d/e; printf a > d/e/f; chmod 750 d/e; touch -d '2000-01-02 03:04:05' d/e/f d/e d; cp -a d m; stat -c '%a %Y %n' m/d m/d/e m/d/e/f",
+      "755 946782245 m/d\n750 946782245 m/d/e\n644 946782245 m/d/e/f\n",
+      "",
+      0
+    ],
+    ["mkdir -p d/e; printf a > d/e/f; chmod 700 d/e; cp -r d m; stat -c '%a %n' m/d/e", "700 m/d/e\n", "", 0],
+    ["mkdir -p d/e; printf a > d/e/f; chmod 700 d/e; cp -rp d m; stat -c '%a %n' m/d/e", "700 m/d/e\n", "", 0],
+    ["printf a > f; cp --attributes-only -p f m/g; stat -c '%s' m/g", "0\n", "", 0],
+    ["printf a > f; printf bb > m/g; cp -p --attributes-only f m/g; cat m/g", "bb", "", 0],
+    ["mkdir d; printf a > d/f; cp -a --attributes-only d m; wc -c < m/d/f", "0\n", "", 0],
+    [
+      "mkdir -p d/s; printf a > d/s/f; cp -r --parents d/s m; ls -R m",
+      "m:\nd\n\nm/d:\ns\n\nm/d/s:\nf\n",
+      "",
+      0
+    ],
+    [
+      "printf a > f; cp -v --backup=simple f m/g; cp -v --backup=simple f m/g; ls m",
+      "'f' -> 'm/g'\n'f' -> 'm/g' (backup: 'm/g~')\ng\ng~\n",
+      "",
+      0
+    ],
+    ["mkdir d; printf a > d/f; printf b > m/d; cp -rb d m; ls m", "d\nd~\n", "", 0],
+    [
+      "printf a > f; cp --reflink=always f m/g; echo rc=$?; ls m",
+      "rc=1\n",
+      "cp: failed to clone 'm/g' from 'f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "printf a > f; printf old > m/g; cp -bv --reflink=always f m/g; echo rc=$?; ls m; cat m/g",
+      "'f' -> 'm/g' (backup: 'm/g~')\n'm/g~' -> 'm/g' (unbackup)\nrc=1\ng\nold",
+      "cp: failed to clone 'm/g' from 'f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > s/f; echo old > m/t/f; cp -rbv --reflink=always s/. m/t; echo rc=$?; ls m/t; cat m/t/f",
+      "'s/./f' -> 'm/t/./f' (backup: 'm/t/./f~')\n'm/t/./f~' -> 'm/t/./f' (unbackup)\nrc=1\nf\nold\n",
+      "cp: failed to clone 'm/t/./f' from 's/./f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > s/f; echo old > m/t/f; cp -rv --remove-destination --reflink=always s/. m/t; echo rc=$?; ls m/t",
+      "removed 'm/t/./f'\n's/./f' -> 'm/t/./f'\nrc=1\n",
+      "cp: failed to clone 'm/t/./f' from 's/./f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > s/f; echo old > m/t/f; cp -r --reflink=always s/. m/t; echo rc=$?; ls m/t; wc -c < m/t/f",
+      "rc=1\nf\n0\n",
+      "cp: failed to clone 'm/t/./f' from 's/./f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir -p s/d; echo new > s/d/f; cp -rv --reflink=always s m/t; echo rc=$?; ls -R m/t",
+      "'s' -> 'm/t'\n's/d' -> 'm/t/d'\n's/d/f' -> 'm/t/d/f'\nrc=1\nm/t:\nd\n\nm/t/d:\n",
+      "cp: failed to clone 'm/t/d/f' from 's/d/f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > src; ln -s ../src s/f; echo old > m/t/f; cp -rLbv --reflink=always s/. m/t; echo rc=$?; ls m/t; cat m/t/f",
+      "'s/./f' -> 'm/t/./f' (backup: 'm/t/./f~')\n'm/t/./f~' -> 'm/t/./f' (unbackup)\nrc=1\nf\nold\n",
+      "cp: failed to clone 'm/t/./f' from 's/./f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > src; ln -s ../src s/f; echo old > m/t/f; cp -rLv --remove-destination --reflink=always s/. m/t; echo rc=$?; ls m/t",
+      "removed 'm/t/./f'\n's/./f' -> 'm/t/./f'\nrc=1\n",
+      "cp: failed to clone 'm/t/./f' from 's/./f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir -p s m/t/k real; echo new > real/g; ln -s ../real s/k; echo old > m/t/k/g; cp -rLbv --reflink=always s/. m/t; echo rc=$?; ls m/t/k; cat m/t/k/g",
+      "'s/./k/g' -> 'm/t/./k/g' (backup: 'm/t/./k/g~')\n'm/t/./k/g~' -> 'm/t/./k/g' (unbackup)\nrc=1\ng\nold\n",
+      "cp: failed to clone 'm/t/./k/g' from 's/./k/g': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > src; ln -s ../src s/f; echo old > m/t/f; cp -rb --reflink=always s/. m/t; echo rc=$?; ls -l m/t | awk '{print $1, $9, $10, $11}'; cat m/t/f~",
+      "rc=0\ntotal   \nlrwxrwxrwx f -> ../src\n-rw-r--r-- f~  \nold\n",
+      "",
+      0
+    ],
+    ["printf a > f; cp --reflink=auto f m/g; echo rc=$?; cat m/g", "rc=0\na", "", 0],
+    [
+      "mkdir s; echo new > s/f; ln -s ../m/x s/l; echo far > m/x; echo old > g; mkdir t; cp -rL --reflink=always s/. t; echo rc=$?; ls t",
+      "rc=1\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\ncp: failed to clone 't/./l' from 's/./l': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "echo far > m/x; ln -s m/x l; cp --reflink=always l g; echo rc=$?; ls",
+      "rc=1\nl\nm\n",
+      "cp: failed to clone 'g' from 'l': Invalid cross-device link\n",
+      0
+    ]
+  ],
+  "refusals": [
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "printf a > f; cp f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "printf a > f; cp -v f g; echo rc=$?",
+      "'f' -> 'g'\nrc=1\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "printf a > f; printf b > h; cp f h g 2>&1; mkdir g; cp f h g; echo rc=$?; cat g/h",
+      "cp: target 'g': No such file or directory\nrc=1\nb",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/d/g", "EACCES"],
+        ["create", "/d/g", "EACCES"],
+        ["copy_to", "/d/g", "EACCES"]
+      ],
+      "mkdir d; printf a > f; cp f d/g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create regular file 'd/g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"]
+      ],
+      "printf a > f; printf b > h; mv h g; cp f g; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: cannot create regular file 'g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["readdir", "/d/e", "EACCES"]
+      ],
+      "mkdir -p d/e; printf a > d/e/f; printf b > d/g; cp -r d x; echo rc=$?; cat x/g",
+      "rc=1\nb",
+      "cp: cannot access 'd/e': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["mkdir", "/x/e", "EACCES"]
+      ],
+      "mkdir -p d/e x; printf a > d/e/f; cp -r d/e x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create directory 'x/e': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/d/f", "EACCES"],
+        ["copy", "/d/f", "EACCES"]
+      ],
+      "mkdir d; printf a > d/f; printf b > d/g; cp -r d x; echo rc=$?; ls x",
+      "rc=1\ng\n",
+      "cp: cannot open 'd/f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/d/f", "EACCES"],
+        ["copy", "/d/f", "EACCES"]
+      ],
+      "mkdir d; printf a > d/f; printf b > d/g; cp -rv d x; echo rc=$?",
+      "'d' -> 'x'\n'd/f' -> 'x/f'\n'd/g' -> 'x/g'\nrc=1\n",
+      "cp: cannot open 'd/f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/d/f", "EACCES"],
+        ["copy", "/d/f", "EACCES"]
+      ],
+      "mkdir d; printf a > d/f; cp -a d x; echo rc=$?; ls x",
+      "rc=1\n",
+      "cp: cannot open 'd/f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/x/f", "EACCES"],
+        ["copy_to", "/x/f", "EACCES"],
+        ["create", "/x/f", "EACCES"]
+      ],
+      "mkdir d x; printf a > d/f; cp d/f x/; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create regular file 'x/f': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/x/d/f", "EACCES"],
+        ["copy_to", "/x/d/f", "EACCES"],
+        ["create", "/x/d/f", "EACCES"]
+      ],
+      "mkdir -p d x/d; printf a > d/f; cp -r d x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create regular file 'x/d/f': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"]
+      ],
+      "printf a > f; printf b > h; mv h g; cp -f f g; echo rc=$?; cat g",
+      "rc=0\na",
+      "",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"]
+      ],
+      "printf a > f; printf b > h; mv h g; cp -u f g; echo rc=$?; cat g",
+      "rc=0\nb",
+      "",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"]
+      ],
+      "printf a > f; printf b > h; mv h g; cp -n f g; echo rc=$?; cat g",
+      "rc=0\nb",
+      "",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"]
+      ],
+      "printf a > f; printf b > h; mv h g; cp -b f g; echo rc=$?; cat g; ls",
+      "rc=0\naf\ng\ng~\n",
+      "",
+      0
+    ],
+    [
+      [
+        ["write", "/d/g", "EACCES"],
+        ["copy_to", "/d/g", "EACCES"],
+        ["truncate", "/d/g", "EACCES"],
+        ["unlink", "/d/g", "EACCES"],
+        ["create", "/d/g", "EACCES"]
+      ],
+      "mkdir d; printf a > f; printf b > h; mv h d/g; cp -f f d/g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot remove 'd/g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "printf a > f; printf b > g; cp -v f g h 2>&1; mkdir x; cp -v f g x; echo rc=$?",
+      "cp: target 'h': No such file or directory\n'f' -> 'x/f'\n'g' -> 'x/g'\nrc=1\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "printf a > f; cp -p f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "printf a > f; cp --preserve=all f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["stat", "/d/f", "EACCES"],
+        ["read", "/d/f", "EACCES"],
+        ["copy", "/d/f", "EACCES"],
+        ["readdir", "/d", "EACCES"],
+        ["read_tree", "/d", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir d; printf a > d/f; test -e .arm; cp d/f g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot stat 'd/f': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["stat", "/d/g", "EACCES"],
+        ["write", "/d/g", "EACCES"],
+        ["create", "/d/g", "EACCES"],
+        ["copy_to", "/d/g", "EACCES"],
+        ["readdir", "/d", "EACCES"],
+        ["read_tree", "/d", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir d; printf a > f; test -e .arm; cp f d/g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot stat 'd/g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["stat", "/d/g", "EACCES"],
+        ["write", "/d/g", "EACCES"],
+        ["create", "/d/g", "EACCES"],
+        ["copy_to", "/d/g", "EACCES"],
+        ["readdir", "/d", "EACCES"],
+        ["read_tree", "/d", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir d; printf a > f; test -e .arm; cp -u f d/g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot stat 'd/g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["stat", "/d/g", "EACCES"],
+        ["write", "/d/g", "EACCES"],
+        ["create", "/d/g", "EACCES"],
+        ["copy_to", "/d/g", "EACCES"],
+        ["readdir", "/d", "EACCES"],
+        ["read_tree", "/d", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir d; printf a > f; test -e .arm; cp -n f d/g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot stat 'd/g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["stat", "/d/f", "EACCES"],
+        ["readdir", "/d", "EACCES"],
+        ["read_tree", "/d", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir d; printf a > d/f; test -e .arm; cp -r d x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot access 'd': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["unlink", "/d/g", "EACCES"],
+        ["write", "/d/g", "EACCES"],
+        ["create", "/d/g", "EACCES"],
+        ["copy_to", "/d/g", "EACCES"],
+        ["truncate", "/d/g", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir d; printf a > f; printf b >> d/g; test -e .arm; cp --remove-destination f d/g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot remove 'd/g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["rename", "/d/g", "EACCES"],
+        ["rename_to", "/d/g~", "EACCES"],
+        ["create", "/d/g~", "EACCES"],
+        ["write", "/d/g~", "EACCES"],
+        ["copy_to", "/d/g~", "EACCES"],
+        ["unlink", "/d/g", "EACCES"],
+        ["write", "/d/g", "EACCES"],
+        ["copy_to", "/d/g", "EACCES"],
+        ["truncate", "/d/g", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir d; printf a > f; printf b >> d/g; test -e .arm; cp -b f d/g; echo rc=$?; ls d",
+      "rc=1\ng\n",
+      "cp: cannot backup 'd/g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["rename", "/g", "ENOTSUP"]
+      ],
+      "printf a > f; printf b > g; cp -b f g; echo rc=$?; cat g g~",
+      "rc=0\nab",
+      "",
+      0
+    ],
+    [
+      [
+        ["rename", "/g", "ENOTSUP"]
+      ],
+      "printf a > f; printf b > g; cp -bv f g; echo rc=$?; cat g g~",
+      "'f' -> 'g' (backup: 'g~')\nrc=0\nab",
+      "",
+      0
+    ],
+    [
+      [
+        ["mkdir", "/x/d", "EACCES"],
+        ["create", "/x/d", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir -p d x; printf a > d/f; test -e .arm; cp --parents d/f x; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot make directory 'x/d': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"]
+      ],
+      "printf b >> g; printf new | cp -f /dev/stdin g; echo rc=$?; cat g",
+      "rc=0\nnew",
+      "",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"]
+      ],
+      "printf b >> g; printf new | cp /dev/stdin g; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: cannot create regular file 'g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp --reflink=always a c t; echo rc=$?; ls t; cat t/a",
+      "rc=1\na\nold\n",
+      "cp: cannot create regular file 't/a': Permission denied\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp -v --reflink=always a c t; echo rc=$?; ls t",
+      "'a' -> 't/a'\n'c' -> 't/c'\nrc=1\na\n",
+      "cp: cannot create regular file 't/a': Permission denied\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp -f --reflink=always a c t; echo rc=$?; ls t",
+      "rc=1\n",
+      "cp: failed to clone 't/a' from 'a': Operation not supported\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp -fv --reflink=always a c t; echo rc=$?; ls t",
+      "'a' -> 't/a'\nremoved 't/a'\n'c' -> 't/c'\nrc=1\n",
+      "cp: failed to clone 't/a' from 'a': Operation not supported\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/b", "EACCES"],
+        ["copy_to", "/b", "EACCES"],
+        ["truncate", "/b", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "echo x > a; echo old > b; test -e .arm; cp --reflink=always a b; echo rc=$?; ls; cat b",
+      "rc=1\na\nb\nold\n",
+      "cp: cannot create regular file 'b': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/b", "EACCES"],
+        ["copy_to", "/b", "EACCES"],
+        ["truncate", "/b", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "echo x > a; echo old > b; test -e .arm; cp -f --reflink=always a b; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir s t; echo x > s/a; echo y > s/c; echo old > t/a; test -e .arm; cp -r --reflink=always s/. t; echo rc=$?; ls t; cat t/a",
+      "rc=1\na\nold\n",
+      "cp: cannot create regular file 't/./a': Permission denied\ncp: failed to clone 't/./c' from 's/./c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir s t; echo x > s/a; echo y > s/c; echo old > t/a; test -e .arm; cp -rfv --reflink=always s/. t; echo rc=$?; ls t",
+      "'s/./a' -> 't/./a'\nremoved 't/./a'\n's/./c' -> 't/./c'\nrc=1\n",
+      "cp: failed to clone 't/./a' from 's/./a': Operation not supported\ncp: failed to clone 't/./c' from 's/./c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp -bv --reflink=always a c t; echo rc=$?; ls t",
+      "'a' -> 't/a' (backup: 't/a~')\n't/a~' -> 't/a' (unbackup)\n'c' -> 't/c'\nrc=1\na\n",
+      "cp: failed to clone 't/a' from 'a': Operation not supported\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp -v --remove-destination --reflink=always a c t; echo rc=$?; ls t",
+      "removed 't/a'\n'a' -> 't/a'\n'c' -> 't/c'\nrc=1\n",
+      "cp: failed to clone 't/a' from 'a': Operation not supported\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir s t; echo x > src; ln -s ../src s/a; echo old > t/a; test -e .arm; cp -rL --reflink=always s/. t; echo rc=$?; ls t; cat t/a",
+      "rc=1\na\nold\n",
+      "cp: cannot create regular file 't/./a': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp a c t; echo rc=$?; ls t; cat t/c",
+      "rc=1\na\nc\ny\n",
+      "cp: cannot create regular file 't/a': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "echo a > f; echo b > g; test -e .arm; cp -fv f g; echo rc=$?; cat g",
+      "'f' -> 'g'\nremoved 'g'\nrc=0\na\n",
+      "",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "echo a > f; echo b > g; test -e .arm; cp -f f g; echo rc=$?; cat g",
+      "rc=0\na\n",
+      "",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp --reflink=always f g; echo rc=$?; cat g",
+      "rc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -v --reflink=always f g; echo rc=$?; cat g",
+      "'f' -> 'g'\nrc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -f --reflink=always f g; echo rc=$?; cat g",
+      "rc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -fv --reflink=always f g; echo rc=$?; cat g",
+      "'f' -> 'g'\nrc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -b --reflink=always f g; echo rc=$?; ls; cat g",
+      "rc=1\nf\ng\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -bv --reflink=always f g; echo rc=$?; ls; cat g",
+      "'f' -> 'g' (backup: 'g~')\n'g~' -> 'g' (unbackup)\nrc=1\nf\ng\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp --remove-destination --reflink=always f g; echo rc=$?; ls",
+      "rc=1\nf\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -v --remove-destination --reflink=always f g; echo rc=$?; ls",
+      "removed 'g'\n'f' -> 'g'\nrc=1\nf\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp --reflink=auto f g; echo rc=$?; cat g",
+      "rc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/s/f", "EACCES"],
+        ["copy", "/s/f", "EACCES"]
+      ],
+      "mkdir s t; echo x > s/f; echo old > t/f; cp -r --reflink=always s/. t; echo rc=$?; cat t/f",
+      "rc=1\nold\n",
+      "cp: cannot open 's/./f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/s/f", "EACCES"],
+        ["copy", "/s/f", "EACCES"]
+      ],
+      "mkdir s t; echo x > s/f; echo old > t/f; cp -rv --reflink=always s/. t; echo rc=$?; cat t/f",
+      "'s/./f' -> 't/./f'\nrc=1\nold\n",
+      "cp: cannot open 's/./f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "mkdir t; echo x > f; echo old > t/f; cp --reflink=always f t; echo rc=$?; cat t/f",
+      "rc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ]
+  ],
+  "cross_mount_refusals": [
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"]
+      ],
+      "printf a > m/f; printf b >> g; cp -f m/f g; echo rc=$?; cat g",
+      "rc=0\na",
+      "",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"]
+      ],
+      "printf a > m/f; printf b >> g; cp m/f g; echo rc=$?; cat g",
+      "rc=1\nb",
+      "cp: cannot create regular file 'g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/d/g", "EACCES"],
+        ["copy_to", "/d/g", "EACCES"],
+        ["truncate", "/d/g", "EACCES"],
+        ["unlink", "/d/g", "EACCES"],
+        ["create", "/d/g", "EACCES"]
+      ],
+      "mkdir d; printf a > m/f; printf b >> d/g; cp -f m/f d/g; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot remove 'd/g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/d/n", "EACCES"],
+        ["copy_to", "/d/n", "EACCES"],
+        ["create", "/d/n", "EACCES"]
+      ],
+      "mkdir d; printf a > m/f; cp -f m/f d/n; echo rc=$?",
+      "rc=1\n",
+      "cp: cannot create regular file 'd/n': Permission denied\n",
+      0
+    ]
+  ],
+  "stdin_links": [
+    ["echo hi > f; cp -P /dev/fd/0 y < f; echo rc=$?; readlink y", "rc=0\n/data/f\n", "", 0]
+  ]
+}

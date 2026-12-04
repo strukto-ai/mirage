@@ -2,6 +2,8 @@
 //! while a task runs on it, and the engine's answers as items, each shape
 //! spelled once for both hosts.
 
+use std::sync::Arc;
+
 use super::codec::Item;
 use super::control::{Control, Unwound};
 use super::declare::Declared;
@@ -17,6 +19,10 @@ use crate::vars::{Value, Var};
 /// it, the bytes its records held then standing in for the memory count.
 pub struct Held {
     shell: Option<Shell>,
+    /// The positional parameters and calls its last frame set, while a task
+    /// runs on it.
+    positional: Arc<Vec<Vec<u8>>>,
+    calls: Arc<Vec<Vec<Vec<u8>>>>,
     parked: usize,
     closed: bool,
 }
@@ -25,6 +31,8 @@ impl Held {
     pub fn new(shell: Shell) -> Self {
         Self {
             shell: Some(shell),
+            positional: Arc::default(),
+            calls: Arc::default(),
             parked: 0,
             closed: false,
         }
@@ -42,12 +50,18 @@ impl Held {
     /// Hand the shell to a task, None when one already has it.
     pub fn take(&mut self) -> Option<Shell> {
         let shell = self.shell.take()?;
+        self.positional = Arc::clone(&shell.positional);
+        self.calls = Arc::clone(&shell.calls);
         self.parked = shell.vars.held();
         Some(shell)
     }
 
-    /// The shell back from the task that ran on it.
-    pub fn give_back(&mut self, shell: Shell) {
+    /// The shell back from the task that ran on it, with the parameters its
+    /// owner last set: the host sends them again only when they change, and
+    /// the lists the task ran set those of the functions they called.
+    pub fn give_back(&mut self, mut shell: Shell) {
+        shell.positional = std::mem::take(&mut self.positional);
+        shell.calls = std::mem::take(&mut self.calls);
         self.shell = Some(shell);
     }
 
@@ -287,5 +301,26 @@ pub fn conversion_out(kept: &Result<Option<Vec<u8>>, arith::Error>) -> Item {
     match kept {
         Ok(text) => Item::opt(text.as_ref(), Item::text),
         Err(error) => Item::tuple([Item::text("error"), arith_error(error)]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vars::Store;
+
+    #[test]
+    fn a_shell_comes_back_with_the_parameters_its_owner_set() {
+        let mut shell = Shell::new(Store::new(Arc::new(|| 1)));
+        shell.positional = Arc::new(vec![b"top".to_vec()]);
+        let mut held = Held::new(shell);
+        let mut lent = held.take().unwrap();
+        lent.positional = Arc::default();
+        lent.calls = Arc::new(vec![vec![b"1".to_vec(), b"2".to_vec()]]);
+        lent.status = 3;
+        held.give_back(lent);
+        let shell = held.shell().unwrap();
+        assert_eq!(shell.params(), [b"top".to_vec()]);
+        assert_eq!(shell.status, 3);
     }
 }

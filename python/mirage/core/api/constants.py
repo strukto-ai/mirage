@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
+
 # Seconds a network request may stall, waiting to connect or between two
 # reads of its response, when its mount or account names no `timeout`.
 DEFAULT_TIMEOUT = 30
@@ -20,3 +22,8 @@ DEFAULT_TIMEOUT = 30
 # retries a 503 (Graph's) answers with what its retry met, a 404 once the
 # first attempt moved the item.
 RETRIED_ANSWERS = frozenset({404})
+
+# A header field name (RFC 9110 token) and a value with no control or
+# non-ASCII byte and no edge whitespace: what a configured header may carry.
+HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+HEADER_VALUE = re.compile(r"[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?")

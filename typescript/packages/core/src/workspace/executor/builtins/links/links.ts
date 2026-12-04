@@ -439,12 +439,14 @@ async function preparePair(
     }
     return [items, null]
   }
+  if (!links.isLink(src.virtual) && !links.isLink(dst.virtual)) return [items, null]
 
-  // Where the move lands: inside a directory destination (followed, so
-  // node-meta keys line up with the followed paths stat merges on), else
-  // the destination itself, replaced like rename(2). A destination a link
-  // loop stands in stats ELOOP, which mv reads as not a directory: the
-  // rename replaces the link itself (GNU 9.7).
+  // Where the move lands, read only when one end is a link (the generic
+  // mv stats a plain pair itself): inside a directory destination
+  // (followed, so node-meta keys line up with the followed paths stat
+  // merges on), else the destination itself, replaced like rename(2). A
+  // destination a link loop stands in stats ELOOP, which mv reads as not a
+  // directory: the rename replaces the link itself (GNU 9.7).
   let followed: string | null
   try {
     followed = links.follow(dst.virtual)

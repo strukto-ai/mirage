@@ -13,16 +13,21 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import aclosing
 from dataclasses import dataclass, field
 
-from mirage.errors.fs import ebadf
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import chunks
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import OutputStream
-from mirage.io.types import ByteSource
+from mirage.io.types import (
+    ByteSource,
+    DeviceInput,
+    DirectoryInput,
+    FstatFn,
+    OpenedStat,
+)
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole, OwnedStream, Terminal
 from mirage.shell.constants import (
@@ -160,25 +165,15 @@ def bad_descriptor_line(fd: int | str) -> bytes:
     return encode_text(f"{shell_voice()}{fd}: Bad file descriptor\n")
 
 
-async def unreadable_stdin() -> AsyncIterator[bytes]:
-    """Standard input that fails on its first read with EBADF.
-
-    bash opens a command whose stdin is closed (``<&-``) or duplicated
-    from a write-only descriptor (``0<&1``) all the same; the descriptor
-    exists, and only a read of it fails. A command that never reads
-    (``true 0<&1``) succeeds, and one that does reports
-    ``<cmd>: -: Bad file descriptor`` and exits 1, which is what the
-    chokepoint renders from the error this raises.
-    """
-    raise ebadf("-")
-    yield b""  # pragma: no cover - makes this an async generator
-
-
 class FileInput(SharedInput):
     def __init__(
-        self, description: "FileDescription", data: ByteSource
+        self,
+        description: "FileDescription",
+        data: ByteSource,
+        fstat: FstatFn,
+        path: str,
     ) -> None:
-        super().__init__(data, seekable=True)
+        super().__init__(data, seekable=True, fstat=fstat, path=path)
         self.description = description
 
     def dup(self) -> "FileInput":
@@ -213,6 +208,25 @@ class FileDescription:
     def where(self) -> PathSpec:
         """The file the description writes."""
         return self.scope if self.landed is None else self.landed
+
+
+def opened_stats(inputs: Iterable[ByteSource | None]) -> list[OpenedStat]:
+    """The stats of the files among ``inputs`` a ``<`` opened: a
+    file's, a device's, or a directory's, whether the input is the
+    directory or reads from it.
+
+    Args:
+        inputs (Iterable[ByteSource | None]): what descriptors read,
+            anything else among them passed over.
+    """
+    found = []
+    for source in inputs:
+        if isinstance(source, SharedInput) and source.directory is not None:
+            source = source.directory
+        if isinstance(source, (SharedInput, DeviceInput, DirectoryInput)):
+            if isinstance(source.fstat, OpenedStat):
+                found.append(source.fstat)
+    return found
 
 
 def output_target(output: str | FileDescription | None) -> str | None:

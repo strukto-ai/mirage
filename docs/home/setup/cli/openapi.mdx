@@ -1,0 +1,93 @@
+---
+title: From OpenAPI
+icon: code
+description: Install an API an OpenAPI 3 spec describes as one CLI, with Python or TypeScript.
+---
+
+Point Mirage at an OpenAPI 3 spec and each API operation becomes a command
+the agent can run, passing its inputs as one JSON object.
+
+Mirage skips an operation it can't turn into a working command. For
+example, it skips one that has no description (a one-line summary is not
+enough), or one that uploads a file as a multipart form. The rest of the
+API still installs. To reject the whole spec instead, set
+`unsupported: refuse`. The
+[Python](/python/cli/openapi#what-is-skipped-what-is-refused) and
+[TypeScript](/typescript/cli/openapi#what-is-skipped-what-is-refused) pages
+list every reason an operation is skipped.
+
+This installs the `licenses` and `meta` parts of GitHub's published spec,
+which need no token:
+
+```yaml workspace.yaml
+mounts:
+  /:
+    vfs: ram
+clis:
+  github:
+    cli: openapi
+    machine: in_process
+    config:
+      spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
+      base_url: https://api.github.com
+      tags: [licenses, meta]
+      headers:
+        User-Agent: my-agent
+```
+
+`mirage workspace create workspace.yaml` builds it on the server. In code,
+read the spec and register it on an existing `ws`:
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from mirage import openapi_cli
+
+    config = {
+        "spec": "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json",
+        "base_url": "https://api.github.com",
+        "tags": ["licenses", "meta"],
+        "headers": {"User-Agent": "my-agent"},
+    }
+    ws.register_cli("github", await openapi_cli(config), config)
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { openapiCli } from '@struktoai/mirage-node'
+
+    const config = {
+      spec: 'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json',
+      base_url: 'https://api.github.com',
+      tags: ['licenses', 'meta'],
+      headers: { 'User-Agent': 'my-agent' },
+    }
+    ws.registerCli('github', await openapiCli(config), config)
+    ```
+  </Tab>
+</Tabs>
+
+The operation with operationId `licenses/get` (`GET /licenses/{license}`,
+summary "Get a license") becomes the subcommand `licenses-get`:
+
+```bash
+github --help
+github licenses-get --help
+github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
+```
+
+With `flags: true` in the config, each subcommand takes flags instead of a
+single JSON string: `github licenses-get --license mit` rather than
+`github licenses-get '{"license": "mit"}'`. The SDK guides list how each
+schema type becomes a flag.
+
+## SDK guides
+
+<CardGroup cols={2}>
+  <Card title="Python" icon="/images/python-logo.svg" href="/python/cli/openapi">
+    Spec options, how operations become commands, and what is skipped or refused.
+  </Card>
+  <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/cli/openapi">
+    Spec options, how operations become commands, and what is skipped or refused.
+  </Card>
+</CardGroup>

@@ -74,7 +74,7 @@ function statOf(spec: PathSpec): Promise<FileStat> {
 }
 
 async function find(path: PathSpec, options: FindArgs = {}): Promise<string[]> {
-  return collected(walkFind(path, { readdir: readdirOf, stat: statOf }, options))
+  return (await collected(walkFind(path, { readdir: readdirOf, stat: statOf }, options))).flat()
 }
 
 describe('gmail core find', () => {

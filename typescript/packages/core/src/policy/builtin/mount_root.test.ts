@@ -17,7 +17,8 @@ import { describe, expect, it } from 'vitest'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import { MountRegistry } from '../../workspace/mount/registry.ts'
-import { MountRootPolicy, hasParentsFlag, lnFlagPresent } from './mount_root.ts'
+import { Workspace } from '../../workspace/workspace/workspace.ts'
+import { MountRootPolicy, lnFlagPresent } from './mount_root.ts'
 import { decisionOf, renderDeny } from '../policies.ts'
 import { CommandWord, type CommandContext, type Deny } from '../types.ts'
 import { WordKind } from '../../commands/spec/types.ts'
@@ -52,10 +53,7 @@ function ctx(
 describe('MountRootPolicy', () => {
   it.each([
     ['rm', 'Is a directory'],
-    ['rmdir', 'Device or resource busy'],
     ['mv', 'Device or resource busy'],
-    ['mkdir', 'File exists'],
-    ['touch', 'Is a directory'],
     ['ln', 'File exists'],
   ])('refuses %s on a mount root', (cmd, needle) => {
     // ln refuses a mount root only as the link NAME, which -T pins;
@@ -75,13 +73,12 @@ describe('MountRootPolicy', () => {
     expect(decisionOf(deny as Deny)).toBeNull()
   })
 
-  it('treats mkdir -p on a mount root as a no-op', () => {
-    const policy = new MountRootPolicy(registry())
-    for (const argv of [['-p'], ['--parents'], ['-pv']]) {
-      expect(policy.preCommand(ctx('mkdir', [path('/data')], argv))).toBeNull()
-    }
-    // A long flag containing p is not the shorthand cluster.
-    expect(policy.preCommand(ctx('mkdir', [path('/data')], ['--print']))).not.toBeNull()
+  it.each(['rmdir', 'mkdir', 'touch'])('leaves %s on a mount root to the command', (cmd) => {
+    // GNU answers each of their operands and goes on to the next, naming it
+    // as typed: the dispatcher refuses an rmdir of a mount root with EBUSY,
+    // mkdir finds the directory already there, and touch sets its times as
+    // any directory's. A refusal here would stop the whole line.
+    expect(new MountRootPolicy(registry()).preCommand(ctx(cmd, [path('/data')]))).toBeNull()
   })
 
   it('passes non-root paths and no paths', () => {
@@ -163,14 +160,6 @@ describe('MountRootPolicy', () => {
     expect(symbolic(['-S', 's', 'a', 'b'])).toBe(false)
     expect(symbolic(['--', '-s', 'b'])).toBe(false)
   })
-
-  it('hasParentsFlag spots the shorthand cluster', () => {
-    expect(hasParentsFlag(['-p'])).toBe(true)
-    expect(hasParentsFlag(['--parents'])).toBe(true)
-    expect(hasParentsFlag(['-pv'])).toBe(true)
-    expect(hasParentsFlag(['--print'])).toBe(false)
-    expect(hasParentsFlag(['x', '-r'])).toBe(false)
-  })
 })
 
 describe('MountRootPolicy: whole-mount archivers', () => {
@@ -245,4 +234,169 @@ describe('MountRootPolicy: whole-mount archivers', () => {
     )
     expect(deny).toBeNull()
   })
+
+  it('watches only the commands whose operands it reads', () => {
+    const policy = new MountRootPolicy(registry())
+    for (const command of ['rm', 'rmdir', 'mv', 'mkdir', 'touch', 'ln', 'tar', 'zip', 'cp']) {
+      expect(policy.watchesCommand(command, '')).toBe(true)
+    }
+    expect(policy.watchesCommand('[', '')).toBe(false)
+    expect(policy.watchesCommand('cat', '')).toBe(false)
+  })
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a fresh
+// directory with a tmpfs mounted at sub, which mirage mounts on its own:
+// rmdir, mkdir and touch answer each operand as typed and go on, a final `.`
+// or `..` is rmdir(2)'s own refusal, and a mount point's times are set as any
+// directory's. Mirrors test_mount_root.py.
+it.each([
+  [
+    'rmdir sub; echo rc=$?',
+    'rc=1\n',
+    "rmdir: failed to remove 'sub': Device or resource busy\n",
+    0,
+  ],
+  [
+    'rmdir sub/; echo rc=$?',
+    'rc=1\n',
+    "rmdir: failed to remove 'sub/': Device or resource busy\n",
+    0,
+  ],
+  [
+    'rmdir ./sub; echo rc=$?',
+    'rc=1\n',
+    "rmdir: failed to remove './sub': Device or resource busy\n",
+    0,
+  ],
+  [
+    'mkdir d; rmdir d/../sub; echo rc=$?',
+    'rc=1\n',
+    "rmdir: failed to remove 'd/../sub': Device or resource busy\n",
+    0,
+  ],
+  [
+    'mkdir d; rmdir d/..; echo rc=$?',
+    'rc=1\n',
+    "rmdir: failed to remove 'd/..': Directory not empty\n",
+    0,
+  ],
+  ['rmdir ..; echo rc=$?', 'rc=1\n', "rmdir: failed to remove '..': Directory not empty\n", 0],
+  ['rmdir .; echo rc=$?', 'rc=1\n', "rmdir: failed to remove '.': Invalid argument\n", 0],
+  ['cd sub; rmdir .; echo rc=$?', 'rc=1\n', "rmdir: failed to remove '.': Invalid argument\n", 0],
+  [
+    'cd sub; rmdir ..; echo rc=$?',
+    'rc=1\n',
+    "rmdir: failed to remove '..': Directory not empty\n",
+    0,
+  ],
+  [
+    'cd sub; rmdir ../sub; echo rc=$?',
+    'rc=1\n',
+    "rmdir: failed to remove '../sub': Device or resource busy\n",
+    0,
+  ],
+  [
+    'mkdir sub/e; rmdir sub/e/..; echo rc=$?',
+    'rc=1\n',
+    "rmdir: failed to remove 'sub/e/..': Directory not empty\n",
+    0,
+  ],
+  [
+    'rmdir -p sub; echo rc=$?',
+    'rc=1\n',
+    "rmdir: failed to remove 'sub': Device or resource busy\n",
+    0,
+  ],
+  [
+    'rm -r sub/..; echo rc=$?',
+    'rc=1\n',
+    "rm: refusing to remove '.' or '..' directory: skipping 'sub/..'\n",
+    0,
+  ],
+  ['rm -d sub; echo rc=$?', 'rc=1\n', "rm: cannot remove 'sub': Device or resource busy\n", 0],
+  [
+    'rm -rf sub; echo rc=$?; ls',
+    'rc=1\nsub\n',
+    "rm: cannot remove 'sub': Device or resource busy\n",
+    0,
+  ],
+  ['mv sub x; echo rc=$?', 'rc=1\n', "mv: cannot move 'sub' to 'x': Device or resource busy\n", 0],
+  [
+    'mkdir d; rmdir -v d/..; echo rc=$?',
+    "rmdir: removing directory, 'd/..'\nrc=1\n",
+    "rmdir: failed to remove 'd/..': Directory not empty\n",
+    0,
+  ],
+  ['mkdir d; rmdir --ignore-fail-on-non-empty d/..; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir sub; echo rc=$?', 'rc=1\n', "mkdir: cannot create directory 'sub': File exists\n", 0],
+  [
+    'mkdir ./sub/; echo rc=$?',
+    'rc=1\n',
+    "mkdir: cannot create directory './sub/': File exists\n",
+    0,
+  ],
+  [
+    'mkdir d; mkdir d/../sub; echo rc=$?',
+    'rc=1\n',
+    "mkdir: cannot create directory 'd/../sub': File exists\n",
+    0,
+  ],
+  ['touch sub; echo rc=$?', 'rc=0\n', '', 0],
+  ['touch ./sub; echo rc=$?', 'rc=0\n', '', 0],
+  [
+    'ln -sT x sub; echo rc=$?',
+    'rc=1\n',
+    "ln: failed to create symbolic link 'sub': File exists\n",
+    0,
+  ],
+  [
+    'ln -sT x ./sub; echo rc=$?',
+    'rc=1\n',
+    "ln: failed to create symbolic link './sub': File exists\n",
+    0,
+  ],
+  [
+    'mkdir e; rmdir sub e; echo rc=$?; ls',
+    'rc=1\nsub\n',
+    "rmdir: failed to remove 'sub': Device or resource busy\n",
+    0,
+  ],
+  [
+    'mkdir e; rmdir e sub; echo rc=$?; ls',
+    'rc=1\nsub\n',
+    "rmdir: failed to remove 'sub': Device or resource busy\n",
+    0,
+  ],
+  [
+    'mkdir e; mkdir sub e/f; echo rc=$?; ls e',
+    'rc=1\nf\n',
+    "mkdir: cannot create directory 'sub': File exists\n",
+    0,
+  ],
+  ['touch g sub h; echo rc=$?; ls', 'rc=0\ng\nh\nsub\n', '', 0],
+  [
+    'touch -d 2001-01-01 sub; echo rc=$?; ls -ld --time-style=+%F sub | cut -d" " -f6-',
+    'rc=0\n2001-01-01 sub\n',
+    '',
+    0,
+  ],
+  ['touch -c sub/; echo rc=$?', 'rc=0\n', '', 0],
+])('answers %s as a mount point does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace(
+    { '/data': new RAMVFS(), '/data/sub': new RAMVFS() },
+    { mode: MountMode.WRITE },
+  )
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

@@ -610,24 +610,37 @@ describe('find -exec isolation', () => {
     }
   })
 
-  it.each(['-exec touch marker \\;', '-print', '-delete'])(
-    'refuses a later test before %s has side effects',
-    async (action) => {
-      const ws = singleMountWs()
-      try {
-        await ws.shell('mkdir -p /w/d; touch /w/d/a.txt; cd /w')
-        const io = await ws.shell(`find d ${action} -name '*.txt' -print`)
-        expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([
-          '',
-          'find: -name: tests after actions are not supported\n',
-          1,
-        ])
-        expect((await ws.shell('test ! -e marker && test -e d/a.txt')).exitCode).toBe(0)
-      } finally {
-        await ws.close()
-      }
-    },
-  )
+  // GNU findutils 4.10.0 evaluates the expression for each entry and runs an
+  // action when the evaluation reaches it.
+  it.each([
+    [
+      "find d -print -name '*.txt' -printf 'T:%p\\n'",
+      'd\nd/a.txt\nT:d/a.txt\nd/b.txt\nT:d/b.txt\nd/sub\nd/sub/c.txt\nT:d/sub/c.txt\n',
+    ],
+    [
+      "find d -exec echo seen {} \\; -name 'a*' -print",
+      'seen d\nseen d/a.txt\nd/a.txt\nseen d/b.txt\nseen d/sub\nseen d/sub/c.txt\n',
+    ],
+    ["find d -exec false \\; -name 'a*' -print", ''],
+    ["find d -name 'a*' -print -o -name sub -printf 'S:%p\\n'", 'd/a.txt\nS:d/sub\n'],
+    ["find d -name sub -prune -printf 'P:%p\\n' -o -print", 'd\nd/a.txt\nd/b.txt\nP:d/sub\n'],
+    ['find d ! -print', 'd\nd/a.txt\nd/b.txt\nd/sub\nd/sub/c.txt\n'],
+    ['find d -print -quit -print', 'd\n'],
+    ['find d/a.txt -print -name b -print', 'd/a.txt\n'],
+    ["find d/a.txt -name b -print -o -printf 'O:%p\\n'", 'O:d/a.txt\n'],
+  ])('runs for a row the actions its evaluation reached: %s', async (line, stdout) => {
+    const ws = singleMountWs()
+    try {
+      await ws.shell(
+        "mkdir -p /w/d/sub; printf 'a\\n' > /w/d/a.txt; " +
+          "printf 'bb\\n' > /w/d/b.txt; printf x > /w/d/sub/c.txt; cd /w",
+      )
+      const io = await ws.shell(line)
+      expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([stdout, '', 0])
+    } finally {
+      await ws.close()
+    }
+  })
 })
 
 for (const nested of [false, true]) {

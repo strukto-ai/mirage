@@ -41,7 +41,7 @@ async function find(
   path: PathSpec,
   options: FindArgs = {},
 ): Promise<string[]> {
-  return collected(
+  const runs = await collected(
     walkFind(
       path,
       {
@@ -56,6 +56,7 @@ async function find(
       options,
     ),
   )
+  return runs.flat()
 }
 
 const STUB_TM = {} as TokenManager

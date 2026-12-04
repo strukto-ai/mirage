@@ -16,6 +16,7 @@ import { VersionHistory } from '../../cache/versions.ts'
 import type { DevicePipe } from '../../core/dev/pipe.ts'
 import { releaseInputs, type SharedInput } from '../../io/async_line_iterator.ts'
 import type { NetworkSetting } from '../../io/network.ts'
+import type { UnreadableInput } from '../../io/types.ts'
 import { commandLimitsToJSON, parseCommandLimits } from '../../policy/builtin/output_cap.ts'
 import type { AdmissionRules, Decision, HideReason, ProfileScripts } from '../../policy/types.ts'
 import {
@@ -544,6 +545,10 @@ export class SessionState {
   // statements runs the EXIT action where it stands, its redirections still
   // in place, as bash's reader does. Mirrors Python's `reads_input`.
   readsInput = false
+  // The shell has ended, by `exit` or `set -e`, its EXIT action run: a
+  // reader takes no further command from its input. Mirrors Python's
+  // `shell_exited`.
+  shellExited = false
   // The `trap ... ERR` and `trap ... RETURN` actions, '' for an ignored
   // one, and whether the running scope hides each: a child shell lists but
   // runs neither unless `set -E` / `set -T`, and a scope that sets one sees
@@ -684,7 +689,10 @@ export class SessionState {
   // is a closed descriptor whose writes drop. `execStdin` is the one
   // descriptor an `exec <` opened: every statement after it reads on
   // from where the one before stopped, across lines and into a child
-  // shell, which shares it as bash's fork shares fd 0. `execStdoutInput`
+  // shell, which shares it as bash's fork shares fd 0.
+  // `execStdinUnreadable` is what fd 0 gives once an `exec` left it
+  // unusable for reading: closed (`exec <&-`) or open for writing only
+  // (`exec 0<&1`). `execStdoutInput`
   // and `execStderrInput` are the read end a stream holds after `exec
   // 1<f` or `exec 1<&0`, which a dup shares the offset of.
   descriptors = new Map<number, Descriptor>()
@@ -695,7 +703,7 @@ export class SessionState {
   execStderrAppend = false
   execStderrInput: SharedInput | null = null
   execStdin: SharedInput | null = null
-  execStdinUnreadable = false
+  execStdinUnreadable: UnreadableInput | null = null
   // What fd 0 holds when it is not its own read end: CLOSED after `exec
   // <&-`, a writing stream's identity after `exec 0<&1`, so a later dup
   // from fd 0 copies that (`exec 2<&0` then writes to stdout) or is

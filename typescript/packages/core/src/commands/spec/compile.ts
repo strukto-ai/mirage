@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { FLOAT_VALUE, INT_VALUE } from './constants.ts'
+import { FLOAT_VALUE, INT_VALUE, flagKwargName } from './constants.ts'
 import { type Argument, type CommandSpec, type ValueType } from './types.ts'
 
 /** First short and long spelling, for dialects that display each separately. */
@@ -75,11 +75,8 @@ function argumentShapes(spec: CommandSpec): {
     }
 
     if (optional) {
-      if (arg.nargs === '*' || arg.nargs === '+') {
-        throw new Error('option nargs must be a fixed count, ? or REMAINDER')
-      }
-      if (arg.nargs === 'REMAINDER' && (arg.action !== 'store' || arg.type !== 'str')) {
-        throw new Error('a REMAINDER option stores its words as text')
+      if (arg.nargs === '*' || arg.nargs === '+' || arg.nargs === 'REMAINDER') {
+        throw new Error('option nargs must be a fixed count or ?')
       }
       if (arg.attachedOnly && arg.nargs !== '?') throw new Error('attachedOnly requires nargs ?')
       if (arg.providedBy.length > 0 || arg.textWhen.length > 0) {
@@ -120,10 +117,6 @@ function argumentShapes(spec: CommandSpec): {
  */
 export interface CompiledSpec {
   readonly nargsByDest: ReadonlyMap<string, number>
-  // Options that take every word after them up to a lone `;`, as find's
-  // -exec does, or the end of the line, as argparse's nargs=REMAINDER
-  // option does.
-  readonly restDests: ReadonlySet<string>
   readonly valueTypesByDest: ReadonlyMap<string, readonly ValueType[]>
   readonly detachedOptionalSpellings: ReadonlySet<string>
   readonly options: readonly Argument[]
@@ -188,6 +181,9 @@ export interface CompiledSpec {
   // Canonical spelling of the option that re-bases the path operands
   // after it (CommandSpec.operandBase, tar's -C).
   readonly baseDest: string | null
+  /** The kwarg name of each option's canonical spelling, the names a
+   * spec-bound `FlagView` reads. */
+  readonly flagNames: ReadonlySet<string>
 
   /** Canonical spelling for a typed spelling. */
   destOf(spelling: string): string
@@ -340,9 +336,6 @@ export function compileSpec(spec: CommandSpec): CompiledSpec {
   const compiled: CompiledSpec = {
     ...grammar,
     nargsByDest,
-    restDests: new Set(
-      grammar.options.filter((opt) => opt.nargs === 'REMAINDER').map((opt) => argumentDest(opt)),
-    ),
     valueTypesByDest,
     detachedOptionalSpellings,
     boolSpellings,
@@ -367,6 +360,7 @@ export function compileSpec(spec: CommandSpec): CompiledSpec {
     restKind: grammar.rest !== null ? grammar.rest.type : null,
     baseDest,
     remainder: grammar.rest?.nargs === 'REMAINDER',
+    flagNames: new Set(grammar.options.map((option) => flagKwargName(argumentDest(option)))),
     destOf(spelling: string): string {
       return dest.get(spelling) ?? spelling
     },

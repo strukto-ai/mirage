@@ -42,6 +42,9 @@ struct Config {
     /// The exported environment, each `name=value`.
     #[serde(default, deserialize_with = "crate::latin1_list")]
     environ: Vec<Vec<u8>>,
+    /// The workspace's memory room in bytes; none for no cap.
+    #[serde(default)]
+    memory: Option<u64>,
 }
 
 enum Awk {
@@ -69,6 +72,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         }
     };
     let setup = Setup {
+        memory: config.memory,
         operands: config.operands,
         assignments: config
             .assignments
@@ -94,8 +98,11 @@ impl Stream for Awk {
         Err(StreamError::new("awk reads its input through requests"))
     }
 
+    /// The run's end: what standard output still holds goes after the
+    /// diagnostic that ended it, as mawk flushes it on its way out.
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         if let Awk::Running(machine) = self {
+            machine.io.flush_block();
             out.append(&mut machine.io.out);
         }
         Ok(())
@@ -185,6 +192,14 @@ impl Stream for Awk {
             Awk::Running(machine) => err.append(&mut machine.io.err),
             Awk::Retiring { .. } => {}
             Awk::Refused(message) => err.append(message),
+        }
+    }
+
+    fn has_stderr(&self) -> bool {
+        match self {
+            Awk::Running(machine) => !machine.io.err.is_empty(),
+            Awk::Retiring { .. } => false,
+            Awk::Refused(message) => !message.is_empty(),
         }
     }
 }

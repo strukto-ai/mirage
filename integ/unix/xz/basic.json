@@ -15,6 +15,22 @@
         "stdout": "a.xz\nd\nhello xz\na\na.xz\nd\nhello xz\nrc=0\nrc=1\nrc=1\nrc=2\nrc=1\nrc=2\nrc=2\nrc=1\nrc=1\nrc=1\nrc=1\na\na.foo\na.xz\nd\nj.xz\nplain\nx\nrc=1\n",
         "stderr": "xz: /data/ez_x/a.xz: File exists\nxz: /data/ez_x/a: File exists\nxz: /data/ez_x/a.xz: File already has '.xz' suffix, skipping\nxz: /data/ez_x/nosuch: No such file or directory\nxz: /data/ez_x/d: Is a directory, skipping\nxz: /data/ez_x/plain: File format not recognized\nxz: /data/ez_x/j.xz: File format not recognized\nxz: /data/ez_x/j.xz: File format not recognized\nxz: (stdin): File format not recognized\n"
       }
+    },
+    {
+      "id": "xz_writes_and_reads_the_bytes_xz_does",
+      "seq": 16200029,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ez_xb; seq 300000 > /data/ez_xb/n; xz -k /data/ez_xb/n; md5sum < /data/ez_xb/n.xz; xz -T1 -c /data/ez_xb/n | md5sum; head -c 30000 /data/ez_xb/n.xz | xz -dc 2>/dev/null | wc -c; head -c 30000 /data/ez_xb/n.xz | xz -dcv 2>&1 >/dev/null; printf 'hello\\n' | xz -F lzma | md5sum; printf 'hello\\n' | xz -9e --check=sha256 | md5sum; rm -r /data/ez_xb",
+      "expect": {
+        "exit": 0,
+        "stdout": "55583d86cd3a9950ffd97d8558458f66  -\n131abb667f3b92b478710ec061100f91  -\n866897\n(stdin): 29.3 KiB / 846.6 KiB = 0.035\nxz: (stdin): Unexpected end of input\n(stdin): 29.3 KiB / 846.6 KiB = 0.035\nf58f86d1c9dbebac101bd06a970cf229  -\naa8a89842f09c27fbefda1c7058c6acf  -\n",
+        "stderr": ""
+      }
     }
   ]
 }

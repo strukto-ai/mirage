@@ -1,12 +1,11 @@
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 
 from mirage.commands.builtin.generic.decompress import SetAttrsFn
+from mirage.commands.builtin.generic.gzip import facts as facts
 from mirage.commands.builtin.generic.gzip import gzip_generic
 from mirage.commands.config import Context
-from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import (
-    LineFacts,
     PathSpec,
     PolymorphicReadFn,
     ReaddirFn,
@@ -49,19 +48,4 @@ async def gunzip_generic(
         readdir,
         set_attrs,
         command="gunzip",
-    )
-
-
-def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
-    """A gunzip line replaces its file operands unless ``-c``, ``-t`` or
-    ``-l``.
-
-    Args:
-        fl (FlagView): spec-validated view over the raw flag kwargs.
-        operands (Sequence[str | PathSpec]): the line's operands.
-    """
-    return LineFacts(
-        writes=len(operands) > 0
-        and not any(fl.as_bool(n) for n in ("stdout", "test", "list")),
-        reads_subtree=fl.as_bool("recursive"),
     )

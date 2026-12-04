@@ -12,47 +12,27 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
+import { runRamCommand, runTextCommand } from '../../../tests/fixtures/ram_command.ts'
 import { eacces, enoent } from '../../errors/fs.ts'
 import { zgrepGeneric } from '../../commands/builtin/generic/zgrep.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
 import { describe, expect, it } from 'vitest'
 import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { gzip } from '../../utils/compress.ts'
-const RAM_ZGREP = GENERIC_COMMANDS.filter((c) => c.name === 'zgrep' && c.filetype == null)
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
-async function runZgrep(
+function runZgrep(
   vfs: RAMVFS,
   paths: PathSpec[],
   texts: string[],
   flags: Record<string, string | boolean | number | string[]> = {},
   stdin: Uint8Array | null = null,
 ): Promise<{ out: string; exitCode: number }> {
-  const cmd = RAM_ZGREP[0]
-  if (cmd === undefined) throw new Error('zgrep not registered')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn((vfs as { accessor?: unknown }).accessor as never, paths, texts, {
-      stdin,
-      flags,
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return { out: '', exitCode: -1 }
-  const [out, ioResult] = result
-  const buf =
-    out === null
-      ? new Uint8Array()
-      : out instanceof Uint8Array
-        ? out
-        : await materialize(out as AsyncIterable<Uint8Array>)
-  return { out: DEC.decode(buf), exitCode: ioResult.exitCode }
+  return runTextCommand('zgrep', vfs, { paths, texts, flags, stdin })
 }
 
 describe('zgrep', () => {
@@ -304,20 +284,11 @@ it('under a UTF-8 locale leaves out a line no character owns', async () => {
     '/u.gz',
     await gzip(new Uint8Array([0x61, 0x31, 10, 0x61, 0xff, 10, 0x61, 0x32, 10])),
   )
-  const cmd = RAM_ZGREP[0]
-  if (cmd === undefined) throw new Error('zgrep not registered')
-  const path = PathSpec.fromStrPath('/u.gz')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn((vfs as { accessor?: unknown }).accessor as never, [path], ['a'], {
-      stdin: null,
-      flags: {},
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-      env: { LC_ALL: 'C.UTF-8' },
-    }),
-  )
-  if (result === null) throw new Error('zgrep answered nothing')
-  const [out, io] = result
-  expect(DEC.decode(await materialize(out as AsyncIterable<Uint8Array>))).toBe('a1\na2\n')
+  const io = await runRamCommand('zgrep', vfs, {
+    paths: [PathSpec.fromStrPath('/u.gz')],
+    texts: ['a'],
+    env: { LC_ALL: 'C.UTF-8' },
+  })
+  expect(await io.stdoutStr()).toBe('a1\na2\n')
   expect(DEC.decode(await io.materializeStderr())).toBe('grep: /u.gz: binary file matches\n')
 })

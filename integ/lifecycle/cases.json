@@ -15,6 +15,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -36,7 +37,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -73,6 +74,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -94,7 +96,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -142,6 +144,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -163,7 +166,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -223,6 +226,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -244,7 +248,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -283,7 +287,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -298,7 +302,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -313,6 +317,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -334,7 +339,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -355,7 +360,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -370,6 +375,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -391,7 +397,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -567,6 +573,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -588,7 +595,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -678,6 +685,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -699,7 +707,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -1267,7 +1275,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\nwork\n",
+              "stdout": "bin\ndev\nusr\nwork\n",
               "stderr": ""
             }
           }
@@ -2100,7 +2108,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           },
@@ -3102,7 +3110,18 @@
         },
         {
           "op": "exec",
-          "command": "echo 'source /a/s \"$@\" \"$@\"' > /a/s; (x=a; for i in 1 2 3 4 5 6 7 8 9 10; do x=$x$x; done; source /a/s \"$x\"); echo rc=$?",
+          "command": "(x=a; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19; do x=$x$x; done; f() { y=1; }; for w in a \"$x\"; do f \"$w\" \"$w\" \"$w\"; done; echo never); echo rc=$?",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "rc=2\n",
+              "stderr": "bash: xmalloc: cannot allocate 1572867 bytes (past max_env of 2097152 bytes, a mirage workspace setting)\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "echo 'source /a/s \"$@\" \"$@\"' > /a/s;(x=a; for i in 1 2 3 4 5 6 7 8 9 10; do x=$x$x; done; source /a/s \"$x\"); echo rc=$?",
           "expect": {
             "value": {
               "exit_code": 0,
@@ -3365,7 +3384,7 @@
         },
         {
           "op": "exec",
-          "command": "for ((i=0;i<9000;i++)); do :; done; echo BAD > /data/late",
+          "command": "for ((i=0;i<100000;i++)); do :; done; echo BAD > /data/late",
           "cancel_after_ms": 20,
           "expect": {
             "value": {
@@ -3494,7 +3513,7 @@
         },
         {
           "op": "exec",
-          "command": "(sleep 0.08; eval 'echo alive > /data/background') & for ((i=0;i<9000;i++)); do :; done",
+          "command": "(sleep 0.08; eval 'echo alive > /data/background') & for ((i=0;i<100000;i++)); do :; done",
           "cancel_after_ms": 20,
           "expect": {
             "value": {
@@ -3548,7 +3567,7 @@
           "steps": [
             {
               "op": "exec",
-              "command": "for ((i=0;i<3000;i++)); do :; done; echo done > /data/long"
+              "command": "for ((i=0;i<100000;i++)); do :; done; echo done > /data/long"
             },
             {
               "op": "exec",
@@ -7223,6 +7242,17 @@
               "exit_code": 1,
               "stdout": "",
               "stderr": "tar: more than 2 files in scope (walk_limit); narrow the path\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
+          "command": "diff /data/d /out/n; echo rc=$?; diff -r /data/d /out/n; echo rc=$?",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "Only in /out/n: c.txt\nOnly in /data/d: sub\nrc=1\nrc=2\n",
+              "stderr": "diff: more than 2 files in scope (walk_limit); narrow the path\n"
             }
           }
         },

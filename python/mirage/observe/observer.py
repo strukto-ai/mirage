@@ -1080,12 +1080,7 @@ class Observer:
         preserved, which the views never depend on (they filter by
         the session field).
 
-        Foreign-format entries (e.g. the TypeScript snapshot's
-        ExecutionRecord history, which has no ``type`` field and may
-        carry a non-JSON ``stdout``) are skipped: the views filter by
-        ``type`` so they are unusable here anyway, and keeping them
-        would break re-serialization. The TS loader skips Python's
-        entries symmetrically until the history port lands.
+        Only events with a recognized type are restored.
 
         Args:
             events (list[dict]): LogEntry dicts from StateKey.HISTORY.

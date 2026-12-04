@@ -80,7 +80,13 @@ from mirage.errors.fs import walk_refusal
 from mirage.errors.types import WalkLimitError
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import close_quietly, yield_bytes
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import (
+    ByteSource,
+    ClosedPipe,
+    IOResult,
+    UnreadableInput,
+    materialize,
+)
 from mirage.rs.scan import scanned
 from mirage.runtime.types import DispatchFn, ShellFn
 from mirage.shell.bytes import decode_text, encode_text, text_view
@@ -96,6 +102,7 @@ from mirage.types import (
 )
 from mirage.utils.compress import GzipDataError, gunzip_stream
 from mirage.view.types import MountView
+from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)
 
@@ -358,9 +365,10 @@ def parse_flags(fl: FlagView) -> RgFlags:
         )
         == "max_columns_preview",
         null=fl.as_bool("null"),
-        null_data=fl.as_bool("null_data"),
-        crlf=_last(fl, "crlf", "no_crlf") == "crlf"
-        and not fl.as_bool("null_data"),
+        # One line terminator, the last of the three typed: NUL, CRLF
+        # or LF (ripgrep 14.1.1).
+        null_data=_last(fl, "null_data", "crlf", "no_crlf") == "null_data",
+        crlf=_last(fl, "null_data", "crlf", "no_crlf") == "crlf",
         multiline=_last(fl, "multiline", "no_multiline", "stop_on_nonmatch")
         == "multiline",
         stats=_last(fl, "stats", "no_stats") == "stats",
@@ -497,15 +505,25 @@ async def ignore_rules(
 
 
 class _DispatchReader:
-    """How a walk reads the ignore files it meets, through the dispatcher
-    so a file on any mount is read.
+    """Read ignore files through the dispatcher and bound parent discovery.
 
     Args:
-        dispatch (DispatchFn): the workspace's dispatcher.
+        vfs (Files): the session's files.
+        top (str | None): the root of the mount the search's operand is
+            on, for a run over a mount nested in it.
     """
 
-    def __init__(self, dispatch: DispatchFn) -> None:
-        self._dispatch = dispatch
+    def __init__(self, vfs: Files, top: str | None) -> None:
+        self._vfs = vfs
+        self._top = top
+
+    def scope_root(self, path: str) -> str:
+        """The root of the mount the search started on.
+
+        Args:
+            path (str): the starting directory's virtual path.
+        """
+        return self._top or self._vfs.mount_of(path) or "/"
 
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when it is not there.
@@ -514,7 +532,7 @@ class _DispatchReader:
             path (str): the file's virtual path.
         """
         try:
-            data, _ = await self._dispatch("read", to_pathspec(path))
+            data, _ = await self._vfs.dispatch("read", to_pathspec(path))
             return await materialize(data)
         except FS_ERRORS as exc:
             logger.debug("no ignore file at %s: %s", path, exc)
@@ -527,7 +545,7 @@ class _DispatchReader:
             dir_ (str): the directory's virtual path.
         """
         try:
-            entries, _ = await self._dispatch("readdir", to_pathspec(dir_))
+            entries, _ = await self._vfs.dispatch("readdir", to_pathspec(dir_))
         except FS_ERRORS as exc:
             logger.debug("cannot list %s: %s", dir_, exc)
             return None
@@ -536,13 +554,17 @@ class _DispatchReader:
         )
 
 
-def ignore_reader(dispatch: DispatchFn | None) -> IgnoreReader | None:
-    """How a walk reads ignore files, None without a dispatcher.
+def ignore_reader(
+    vfs: Files | None, top: str | None = None
+) -> IgnoreReader | None:
+    """How a walk reads ignore files, None without the session's files.
 
     Args:
-        dispatch (DispatchFn | None): the workspace's dispatcher.
+        vfs (Files | None): the session's files.
+        top (str | None): the root of the mount the search's operand is
+            on, for a run over a mount nested in it.
     """
-    return None if dispatch is None else _DispatchReader(dispatch)
+    return None if vfs is None else _DispatchReader(vfs, top)
 
 
 def filters_files(f: RgFlags) -> bool:
@@ -650,6 +672,10 @@ async def rg_generic(
     Returns:
         tuple[ByteSource | None, IOResult]: Output stream and exit metadata.
     """
+    # ripgrep reads stdin through Rust's stdio, which takes a descriptor
+    # no read can use (`<&-`, `0<&1`) for one at its end.
+    if isinstance(stdin, UnreadableInput):
+        stdin = b""
     # Every `-` operand reads stdin through one cursor, as grep's do. With
     # no operand typed, the implicit one below is stdin's sole reader, so a
     # search that stops early closes the input.
@@ -734,7 +760,7 @@ async def rg_generic(
         boundary,
         link_resolver(ctx),
         stopped,
-        ignore_reader(dispatch_of(ctx)),
+        ignore_reader(ctx.vfs, ctx.scope_root),
         notes,
     )
     if f.sort not in (None, "none") and not (
@@ -742,7 +768,7 @@ async def rg_generic(
     ):
         listed = [h async for h in found]
         found = _replay(sort_haystacks(listed, f))
-    io = IOResult()
+    io = IOResult(closed_stdout=ClosedPipe())
     out = (
         _list_files(found, f, warnings, io, notes)
         if pat is None
@@ -843,6 +869,7 @@ async def _search_single(
         rd (Callable): the wrapped readdir.
         operand_stream (Callable): the operand's reader, stdin's for `-`.
     """
+    size: int | None = None
     if not is_stdin(p):
         # The probes below go by `virtual`, which cannot carry the walk's
         # verdict: the empty name would read as the cwd and walk it.
@@ -858,11 +885,12 @@ async def _search_single(
                 return _refused(walk_error_line(p.raw_path, exc), f)
         if s.type == FileType.DIRECTORY:
             return None
+        size = s.size
     name = printed_path(operand_name(p), f)
     label = (
         name if (f.with_filename or f.vimgrep) and not f.no_filename else None
     )
-    io = IOResult(exit_code=1)
+    io = IOResult(exit_code=1, closed_stdout=ClosedPipe())
     tally = Tally()
     return _written(
         _settled(
@@ -875,6 +903,7 @@ async def _search_single(
                 tally,
                 True,
                 is_stdin(p),
+                size,
             ),
             f,
             label,
@@ -893,7 +922,8 @@ async def _written(
     """A search's output as a pipe takes it. A reader that goes away has
     taken the last chunk; the search runs on to its next write, which the
     closed pipe refuses as ripgrep's is refused, and the search's own end
-    settles its status and what it reports.
+    settles its status and what it reports: ripgrep ignores SIGPIPE, so
+    that status stands (its ``ClosedPipe``).
 
     Args:
         chunks (AsyncGenerator[bytes, None]): the search's output, which
@@ -1358,6 +1388,7 @@ async def _search_all(
             damaged = False
             faults: list[GzipDataError] = []
             stdin = h.spec is not None and is_stdin(h.spec)
+            size = None if stdin or h.stat is None else h.stat.size
             try:
                 source = (
                     h.resolver.read(h.virtual)
@@ -1379,14 +1410,16 @@ async def _search_all(
                         warnings.append(refusal)
                         continue
                     source = yield_bytes(text)
+                    size = len(text)
                 elif (
                     f.search_zip
                     and h.virtual.endswith(GZIP_NAMES)
                     and not stdin
                 ):
                     source = _up_to_damage(gunzip_stream(source), faults)
+                    size = None
                 matches = stream_haystack(
-                    source, pat, f, name, label, tally, not walked, stdin
+                    source, pat, f, name, label, tally, not walked, stdin, size
                 )
                 try:
                     async for c in matches:

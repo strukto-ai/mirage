@@ -7,7 +7,9 @@ use super::compile::{
     RSTART, SUBSEP, Var,
 };
 use super::format::{Formatter, NumberText, Output, Print};
-use super::io::{Io, Next, Ordered, OutFile, OutPipe, Reader, Retired, STDERR_NAME, STDOUT_NAMES};
+use super::io::{
+    Io, Next, Ordered, OutFile, OutPipe, Reader, Retired, STDERR_NAME, STDIN_NAMES, STDOUT_NAMES,
+};
 use super::parser::{Cmp, GetlineKind, RedirKind};
 use super::text::no_memory;
 use super::text::{
@@ -29,6 +31,9 @@ const MAX_FIELDS: usize = 1 << 22;
 /// The most arguments a `print` argument list kept for reuse may hold
 /// room for.
 const SPARE_ARGS: usize = 64;
+
+/// Bytes an element costs beyond its key and value, measured as RSS growth per element.
+const ENTRY: usize = 180;
 
 #[derive(Default)]
 struct Slot {
@@ -290,10 +295,13 @@ impl Record {
         Ok(true)
     }
 
-    fn prepare_text(&mut self, ofs: &[u8], work: &mut u64) -> Result<bool, Vec<u8>> {
+    /// Rebuild the record's text from its fields, joined by OFS, if a field
+    /// changed.
+    fn prepare_text(&mut self, globals: &[Slot], work: &mut u64) -> Result<bool, Vec<u8>> {
         if !self.stale {
             return Ok(true);
         }
+        let ofs: &[u8] = &special(globals, OFS);
         let join = self.joining.get_or_insert_with(RecordJoin::default);
         if join.body.is_none() {
             while join.planned < self.fields.len() {
@@ -350,9 +358,20 @@ impl Record {
     }
 }
 
+/// The bytes a value adds to its element.
+fn weight(value: &Value) -> usize {
+    match value {
+        Value::Str(text) | Value::Strnum(text) => text.len(),
+        _ => 0,
+    }
+}
+
+/// The arrays, with the bytes each holds and their sum, bounded by the memory room.
 #[derive(Default)]
 struct Arrays {
     items: Vec<Ordered<Value>>,
+    held: Vec<usize>,
+    total: usize,
     free: Vec<usize>,
 }
 
@@ -360,13 +379,58 @@ impl Arrays {
     fn alloc(&mut self) -> usize {
         self.free.pop().unwrap_or_else(|| {
             self.items.push(Ordered::default());
+            self.held.push(0);
             self.items.len() - 1
         })
     }
 
     fn release(&mut self, id: usize) -> Retired<Value> {
         self.free.push(id);
+        self.retire(id)
+    }
+
+    fn retire(&mut self, id: usize) -> Retired<Value> {
+        self.total -= std::mem::take(&mut self.held[id]);
         self.items[id].retire()
+    }
+
+    fn credit(&mut self, id: usize, bytes: usize) {
+        self.held[id] -= bytes;
+        self.total -= bytes;
+    }
+
+    fn entry(&mut self, id: usize, key: &Text) -> &mut Value {
+        let Arrays {
+            items, held, total, ..
+        } = self;
+        let mut made = false;
+        let value = items[id].entry(key, || {
+            made = true;
+            Value::Uninit
+        });
+        if made {
+            held[id] += ENTRY + key.len();
+            *total += ENTRY + key.len();
+        }
+        value
+    }
+
+    fn insert(&mut self, id: usize, key: impl Into<Text>, value: Value) {
+        let key = key.into();
+        let made = ENTRY + key.len();
+        let mut cost = weight(&value);
+        match self.items[id].insert(key, value) {
+            Some(old) => self.credit(id, weight(&old)),
+            None => cost += made,
+        }
+        self.held[id] += cost;
+        self.total += cost;
+    }
+
+    fn remove(&mut self, id: usize, key: &[u8]) {
+        if let Some(old) = self.items[id].remove(key) {
+            self.credit(id, ENTRY + key.len() + weight(&old));
+        }
     }
 }
 
@@ -397,6 +461,24 @@ fn special(globals: &[Slot], index: u32) -> Cow<'_, [u8]> {
 
 fn num(truth: bool) -> Value {
     Value::Num(if truth { 1.0 } else { 0.0 })
+}
+
+/// The fatal line for an input that failed: mawk 1.3.4 names a file operand
+/// it could not open, but standard input, typed `-` or not (or read by
+/// `getline <` under one of `STDIN_NAMES`), opened already, so only its read
+/// failed.
+fn input_failure(name: &[u8], detail: &[u8]) -> Vec<u8> {
+    if name == b"-" {
+        return [b"awk: read error (".as_slice(), detail, b")"].concat();
+    }
+    [
+        b"awk: cannot open \"".as_slice(),
+        name,
+        b"\" (",
+        detail,
+        b")",
+    ]
+    .concat()
 }
 
 type Step = Result<(), Vec<u8>>;
@@ -591,7 +673,8 @@ impl Plan {
             | Op::Exit(true)
             | Op::Srand(true)
             | Op::Substr(false)
-            | Op::Store(Var::Nf | Var::Nr | Var::Fnr) => 1,
+            | Op::Store(Var::Nf | Var::Nr | Var::Fnr)
+            | Op::ArithAssignVar(..) => 1,
             _ => 0,
         };
         let text_operands = matches!(
@@ -606,6 +689,7 @@ impl Plan {
         let fields = match op {
             Op::Load(Var::Nf)
             | Op::IncDec(Var::Nf, ..)
+            | Op::ArithAssignVar(Var::Nf, _)
             | Op::LengthVar(Var::Nf)
             | Op::Arg(Var::Nf)
             | Op::SubVar(Var::Nf, _) => Fields::All,
@@ -650,7 +734,7 @@ impl Plan {
         };
         let compare = matches!(op, Op::Compare(_));
         let held = match op {
-            Op::IncDec(var, ..) => Held::Var(var),
+            Op::IncDec(var, ..) | Op::ArithAssignVar(var, _) => Held::Var(var),
             Op::NextMain | Op::EnterMain | Op::Getline(GetlineKind::Plain, _) => {
                 Held::Var(Var::Global(ARGC))
             }
@@ -715,12 +799,15 @@ pub(super) struct Machine {
     print_args: Vec<Value>,
     print_output: Output,
     print_bytes: Vec<u8>,
+    /// The bytes the arrays may hold, and the longest a concatenation may reach.
+    room: usize,
     pub(super) status: i32,
     pub(super) done: bool,
     pub(super) io: Io,
 }
 
 pub(super) struct Setup {
+    pub(super) memory: Option<u64>,
     pub(super) operands: Vec<Vec<u8>>,
     pub(super) assignments: Vec<(Vec<u8>, Vec<u8>)>,
     pub(super) fs: Option<Vec<u8>>,
@@ -761,6 +848,9 @@ impl Machine {
             print_args: Vec::new(),
             print_output: Output::default(),
             print_bytes: Vec::new(),
+            room: setup.memory.map_or(usize::MAX, |room| {
+                usize::try_from(room).unwrap_or(usize::MAX)
+            }),
             status: 0,
             done: false,
             io: Io::default(),
@@ -777,15 +867,17 @@ impl Machine {
             }
         }
         let argv = machine.array(Arr::Global(ARGV));
-        machine.arrays.items[argv].insert(b"0".to_vec(), string(b"awk".to_vec()));
+        machine
+            .arrays
+            .insert(argv, b"0".to_vec(), string(b"awk".to_vec()));
         for (position, operand) in setup.operands.iter().enumerate() {
             let key = (position + 1).to_string().into_bytes();
-            machine.arrays.items[argv].insert(key, strnum(operand.clone()));
+            machine.arrays.insert(argv, key, strnum(operand.clone()));
         }
         machine.globals[ARGC as usize].scalar = Some(Value::Num(setup.operands.len() as f64 + 1.0));
         let environ = machine.array(Arr::Global(ENVIRON));
         for (name, value) in setup.environ {
-            machine.arrays.items[environ].insert(name, strnum(value));
+            machine.arrays.insert(environ, name, strnum(value));
         }
         if let Some(fs) = setup.fs {
             machine.globals[FS as usize].scalar = Some(string(fs));
@@ -906,6 +998,10 @@ impl Machine {
                 self.salvage(message);
                 return;
             }
+            if self.arrays.total > self.room {
+                self.salvage(no_memory());
+                return;
+            }
         }
     }
 
@@ -942,11 +1038,7 @@ impl Machine {
         {
             return Ok(false);
         }
-        if (plan.record || index == Some(0))
-            && !self
-                .record
-                .prepare_text(&special(&self.globals, OFS), work)?
-        {
+        if (plan.record || index == Some(0)) && !self.record.prepare_text(&self.globals, work)? {
             return Ok(false);
         }
         if let Some(index) = index
@@ -1159,7 +1251,7 @@ impl Machine {
                                 SubTarget::Var(var) => self.store(var, string(result))?,
                                 SubTarget::Field(index) => self.set_field(index, result.into())?,
                                 SubTarget::Element(id, key) => {
-                                    self.arrays.items[id].insert(key, string(result))
+                                    self.arrays.insert(id, key, string(result))
                                 }
                                 SubTarget::Invalid => {
                                     return Err(b"awk: assignment to a non-lvalue".to_vec());
@@ -1183,8 +1275,11 @@ impl Machine {
                             }
                             SearchStep::Done(text) => {
                                 split.count += 1;
-                                self.arrays.items[split.array]
-                                    .insert(split.count.to_string().into_bytes(), strnum(text));
+                                self.arrays.insert(
+                                    split.array,
+                                    split.count.to_string().into_bytes(),
+                                    strnum(text),
+                                );
                                 split.view = None;
                                 *work = work.saturating_sub(16);
                             }
@@ -1610,6 +1705,33 @@ impl Machine {
             }
             Op::Load(Var::Nr) => self.stack.push(Value::Num(self.nr)),
             Op::Load(Var::Fnr) => self.stack.push(Value::Num(self.fnr)),
+            Op::Store(var @ (Var::Global(_) | Var::Local(_))) if len > 0 => {
+                let value = self.stack[len - 1].clone();
+                if let Some(slot) = self.slot(var) {
+                    slot.scalar = Some(value);
+                }
+            }
+            Op::IncDec(var @ (Var::Global(_) | Var::Local(_)), delta, pre) => {
+                let Some(slot) = self.slot(var) else {
+                    return false;
+                };
+                let current = slot.scalar.as_ref().map_or(0.0, Value::num);
+                slot.scalar = Some(Value::Num(current + delta));
+                self.stack
+                    .push(Value::Num(if pre { current + delta } else { current }));
+            }
+            Op::ArithAssignVar(var @ (Var::Global(_) | Var::Local(_)), sym) if len > 0 => {
+                let rhs = self.stack[len - 1].num();
+                let Some(slot) = self.slot(var) else {
+                    return false;
+                };
+                let lhs = slot.scalar.as_ref().map_or(0.0, Value::num);
+                let Ok(value) = arith(sym, lhs, rhs, true) else {
+                    return false;
+                };
+                slot.scalar = Some(Value::Num(value));
+                self.stack[len - 1] = Value::Num(value);
+            }
             Op::Pop => {
                 self.stack.pop();
             }
@@ -1617,6 +1739,7 @@ impl Machine {
                 let top = self.stack.last().cloned().unwrap_or(Value::Uninit);
                 self.stack.push(top);
             }
+            Op::Swap if len >= 2 => self.stack.swap(len - 1, len - 2),
             Op::Jump(to) => {
                 self.pc = to as usize;
                 return true;
@@ -1683,8 +1806,11 @@ impl Machine {
             Op::Uninit => self.stack.push(Value::Uninit),
             Op::MatchRecord(at) => {
                 self.record_text()?;
-                self.regexes.get(&self.code.strings[at as usize])?;
-                self.pending = Some(Pending::MatchRecord(at as usize));
+                let regex = self.regexes.get(&self.code.strings[at as usize])?;
+                match regex.test(&self.record.text, work) {
+                    SearchStep::Paused => self.pending = Some(Pending::MatchRecord(at as usize)),
+                    SearchStep::Done(found) => self.stack.push(num(found)),
+                }
             }
             Op::Load(var) => {
                 let value = self.load(var)?;
@@ -1694,6 +1820,13 @@ impl Machine {
                 let value = self.pop();
                 self.store(var, value.clone())?;
                 self.stack.push(value);
+            }
+            Op::ArithAssignVar(var, sym) => {
+                let rhs = self.pop().num();
+                let lhs = self.load(var)?.num();
+                let value = arith(sym, lhs, rhs, true)?;
+                self.store(var, Value::Num(value))?;
+                self.stack.push(Value::Num(value));
             }
             Op::IncDec(var, delta, pre) => {
                 let current = self.load(var)?.num();
@@ -1752,7 +1885,7 @@ impl Machine {
             Op::LoadElem(arr) => {
                 let key = self.pop_text();
                 let id = self.array(arr);
-                let value = self.arrays.items[id].entry(&key, || Value::Uninit).clone();
+                let value = self.arrays.entry(id, &key).clone();
                 let at = self.stack.len();
                 self.stack.push(value);
                 while self.loaded.last().is_some_and(|(slot, ..)| *slot >= at) {
@@ -1764,15 +1897,16 @@ impl Machine {
                 let value = self.pop();
                 let key = self.pop_text();
                 let id = self.array(arr);
-                self.arrays.items[id].insert(key, value.clone());
+                self.arrays.insert(id, key, value.clone());
                 self.stack.push(value);
             }
             Op::IncDecElem(arr, delta, pre) => {
                 let key = self.pop_text();
                 let id = self.array(arr);
-                let slot = self.arrays.items[id].entry(&key, || Value::Uninit);
+                let slot = self.arrays.entry(id, &key);
                 let current = slot.num();
-                *slot = Value::Num(current + delta);
+                let old = std::mem::replace(slot, Value::Num(current + delta));
+                self.arrays.credit(id, weight(&old));
                 self.stack
                     .push(Value::Num(if pre { current + delta } else { current }));
             }
@@ -1785,11 +1919,11 @@ impl Machine {
             Op::Delete(arr) => {
                 let key = self.pop_text();
                 let id = self.array(arr);
-                self.arrays.items[id].remove(&key);
+                self.arrays.remove(id, &key);
             }
             Op::DeleteAll(arr) => {
                 let id = self.array(arr);
-                self.pending = Some(Pending::Retire(self.arrays.items[id].retire()));
+                self.pending = Some(Pending::Retire(self.arrays.retire(id)));
             }
             Op::Pop => {
                 self.stack.pop();
@@ -1828,7 +1962,7 @@ impl Machine {
                 let right = self.pop_text();
                 let left = self.pop_text();
                 let len = left.len().saturating_add(right.len());
-                if len > MAX_HELD {
+                if len > MAX_HELD.min(self.room) {
                     return Err(no_memory());
                 }
                 self.pending = Some(Pending::String(StringWork::Join {
@@ -2080,7 +2214,7 @@ impl Machine {
             Op::SubElem(arr, global) => {
                 let key = self.pop_text();
                 let id = self.array(arr);
-                let subject = self.arrays.items[id].entry(&key, || Value::Uninit).clone();
+                let subject = self.arrays.entry(id, &key).clone();
                 self.substitute(subject, global, SubTarget::Element(id, key), work)?;
             }
             Op::SubValue(global) => {
@@ -2095,7 +2229,7 @@ impl Machine {
                 };
                 let subject = self.pop_text();
                 let id = self.array(arr);
-                let retired = self.arrays.items[id].retire();
+                let retired = self.arrays.retire(id);
                 self.pending = Some(Pending::Split(Box::new(FieldSplit {
                     subject,
                     separator,
@@ -2351,19 +2485,12 @@ impl Machine {
                     }
                     Next::End => self.io.main = None,
                     Next::Failed(detail) => {
-                        return Err([
-                            b"awk: cannot open \"".as_slice(),
-                            &self.main_name,
-                            b"\" (",
-                            &detail,
-                            b")",
-                        ]
-                        .concat());
+                        return Err(input_failure(&self.main_name, &detail));
                     }
                     Next::Busy => return Ok(None),
                     Next::Pending => {
-                        let request = main.read();
-                        self.io.read(request);
+                        let (request, waits) = (main.read(), main.descriptor);
+                        self.io.read(request, waits);
                         return Ok(None);
                     }
                 }
@@ -2396,7 +2523,8 @@ impl Machine {
 
     /// A plain getline reads the main input and counts NR and FNR; a file
     /// or a command does not, as in mawk 1.3.4. A file that cannot be read
-    /// answers -1 without a message.
+    /// answers -1 without a message, but standard input is open already, so
+    /// a read of it that fails ends the run, as mawk's does.
     fn getline(&mut self, kind: GetlineKind, target: bool, work: &mut u64) -> Step {
         match kind {
             GetlineKind::Plain => match self.next_main_record(work)? {
@@ -2418,11 +2546,16 @@ impl Machine {
                 match reader.next(&rs, &mut self.regexes, work)? {
                     Next::Busy => self.wait(0),
                     Next::Pending => {
-                        let request = reader.read();
-                        self.io.read(request);
+                        let (request, waits) = (reader.read(), reader.descriptor);
+                        self.io.read(request, waits);
                         self.wait(0)
                     }
                     next => {
+                        if let Next::Failed(detail) = &next
+                            && STDIN_NAMES.contains(&name.as_slice())
+                        {
+                            return Err(input_failure(b"-", detail));
+                        }
                         let failed = matches!(next, Next::Failed(_));
                         let record = match next {
                             Next::Record(text) => Some(text),
@@ -2464,8 +2597,8 @@ impl Machine {
                 match reader.next(&rs, &mut self.regexes, work)? {
                     Next::Busy => self.wait(0),
                     Next::Pending => {
-                        let request = reader.read();
-                        self.io.read(request);
+                        let (request, waits) = (reader.read(), reader.descriptor);
+                        self.io.read(request, waits);
                         self.wait(0)
                     }
                     next => {
@@ -2527,15 +2660,13 @@ impl Machine {
                 }
             }
         }
-        if !formatted
-            && count == 0
-            && !self
-                .record
-                .prepare_text(&special(&self.globals, OFS), work)?
-        {
+        if !formatted && count == 0 && !self.record.prepare_text(&self.globals, work)? {
             return self.wait(1);
         }
         self.stage = 0;
+        if !formatted && redirect.is_none() && self.print_direct(count, work) {
+            return Ok(());
+        }
         let base = self.stack.len() - count - usize::from(redirect.is_some());
         let mut args = std::mem::take(&mut self.print_args);
         args.extend(self.stack.drain(base..));
@@ -2566,6 +2697,55 @@ impl Machine {
             });
         }
         Ok(())
+    }
+
+    /// A `print` to standard output of text alone, written there at once
+    /// when the steps a `Print` and its output would spend are there: one
+    /// for each byte, 16 for each argument and 16 for the record's end.
+    fn print_direct(&mut self, count: usize, work: &mut u64) -> bool {
+        let base = self.stack.len() - count;
+        let args = &self.stack[base..];
+        if args
+            .iter()
+            .any(|value| matches!(value, Value::Num(_) | Value::Array(_)))
+        {
+            return false;
+        }
+        let ofs = special(&self.globals, OFS);
+        let ors = special(&self.globals, ORS);
+        let record = (count == 0).then(|| self.record.text());
+        let body = match record {
+            Some(text) => text.len(),
+            None => args
+                .iter()
+                .map(|value| value.text().map_or(0, |text| text.len()))
+                .fold(
+                    ofs.len().saturating_mul(count.saturating_sub(1)),
+                    usize::saturating_add,
+                ),
+        };
+        let len = body.saturating_add(ors.len());
+        let cost = len as u64 + 16 * (count.max(1) as u64 + 1);
+        if len > MAX_HELD || *work < cost {
+            return false;
+        }
+        *work -= cost;
+        match record {
+            Some(text) => self.io.stdout(text),
+            None => {
+                for (at, value) in args.iter().enumerate() {
+                    if at > 0 {
+                        self.io.stdout(&ofs);
+                    }
+                    if let Some(text) = value.text() {
+                        self.io.stdout(text);
+                    }
+                }
+            }
+        }
+        self.io.stdout(&ors);
+        self.stack.truncate(base);
+        true
     }
 
     fn emit(&mut self, body: &[u8], target: Option<&(RedirKind, Text)>) {
@@ -2684,7 +2864,7 @@ impl Machine {
                     self.io.push(Request::Flush { path: None });
                 }
             } else if STDOUT_NAMES.contains(&name.as_slice()) {
-                self.io.release();
+                self.io.flush_stdout();
             } else if self.io.files_out.contains(&name) {
                 self.io.send_file(&name);
                 self.io.push(Request::Flush {
@@ -2738,7 +2918,7 @@ impl Machine {
         if !self.io.files_out.is_empty() {
             self.io.push(Request::Flush { path: None });
         }
-        self.io.release();
+        self.io.flush_stdout();
         self.done = true;
         Ok(())
     }
@@ -2795,6 +2975,7 @@ mod tests {
         let mut machine = Machine::new(
             code,
             Setup {
+                memory: None,
                 operands: Vec::new(),
                 assignments: vec![(b"source".to_vec(), input)],
                 fs: None,

@@ -108,6 +108,7 @@ model DriveFile {
   // originalFilename.
   version          Int     @default(1)
   originalFilename String  @default("")
+  description      String  @default("")
   content          Bytes   @default("")
   driveId          String?
   seq              Int     @default(0)
@@ -489,6 +490,8 @@ model Event {
   endDateTime   String?
   endTimeZone   String?
   attendees     String?
+  // The other fields a caller set (visibility, reminders, ...), as JSON.
+  details       String  @default("{}")
   created       String
   updated       String
   seq           Int     @default(0)
@@ -547,4 +550,28 @@ model FormResponse {
 
   @@unique([tenant, formId, responseId])
   @@index([tenant, formId])
+}
+
+// `id` is the resource name (`people/c0001`), and `fields` every person field
+// as a caller writes it, read back whole: the fake searches a few of them and
+// answers the rest as they are.
+model Person {
+  tenant  String
+  id      String
+  source  String
+  fields  String @default("{}")
+  updated String
+  seq     Int    @default(0)
+
+  @@id([tenant, id])
+}
+
+model ContactGroup {
+  tenant  String
+  id      String
+  name    String
+  updated String
+  seq     Int    @default(0)
+
+  @@id([tenant, id])
 }

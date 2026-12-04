@@ -17,8 +17,10 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     Ok(task::spawn(|host| async move {
         match config.mode {
             Mode::Create => create::run(&host, &config).await,
-            Mode::List | Mode::Extract => read::run(&host, &config).await,
-            Mode::Append | Mode::Update | Mode::Delete => update::run(&host, &config).await,
+            Mode::List | Mode::Extract | Mode::Diff => read::run(&host, &config).await,
+            Mode::Append | Mode::Update | Mode::Delete | Mode::Catenate => {
+                update::run(&host, &config).await
+            }
         }
     }))
 }

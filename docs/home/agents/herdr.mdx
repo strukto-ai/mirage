@@ -17,6 +17,11 @@ the workspace's shell, command log, asks and lifecycle a key away. herdr
 still runs the agent and tracks its state; Mirage holds the files and runs
 the commands.
 
+<div className="my-6">
+  <img noZoom src="/images/agent-herdr-light.svg" alt="In herdr, enter opens Claude Code with mirage-bash, c opens Codex over codex-exec, s opens a shell over SSH, l shows the command log, and a, x, p and d answer asks and manage the workspace, all on one workspace on the Mirage server." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-herdr-dark.svg" alt="In herdr, enter opens Claude Code with mirage-bash, c opens Codex over codex-exec, s opens a shell over SSH, l shows the command log, and a, x, p and d answer asks and manage the workspace, all on one workspace on the Mirage server." className="hidden dark:block w-full" />
+</div>
+
 ## Install
 
 Install the Mirage CLI with its SSH extra and herdr 0.9 or later, then the
@@ -36,6 +41,8 @@ npm install -g @struktoai/mirage-cli ssh2
 ```bash
 herdr plugin install strukto-ai/mirage/plugins/herdr
 ```
+
+The plugin is listed in herdr's [plugin marketplace](https://herdr.dev/plugins).
 
 Bind its two actions in `~/.config/herdr/config.toml`:
 

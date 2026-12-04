@@ -257,10 +257,21 @@ export async function scanOperand(path: PathSpec, deps: ScanOperandDeps): Promis
     } else {
       entries.push({ namePath: base, kind: 'dir', stamped: path })
       if (deps.recurse) {
-        const [below, found, closed] = await subtree(path, base, base, deps)
-        for (const item of below) entries.push(item)
-        crossings = found
-        for (const item of unreadableProblems(closed)) problems.push(item)
+        try {
+          const [below, found, closed] = await subtree(path, base, base, deps)
+          for (const item of below) entries.push(item)
+          crossings = found
+          for (const item of unreadableProblems(closed)) problems.push(item)
+        } catch (err) {
+          if (!isFsError(err)) throw err
+          // The operand itself would not open: it is reported as a
+          // directory below it would be.
+          problems.push({
+            path: base,
+            reason: posixPhrase(classify(err) ?? 'EACCES'),
+            unreadable: true,
+          })
+        }
       }
     }
   }
@@ -294,21 +305,21 @@ export function linkTime(links: LinkView | null, name: string): number | null {
 
 /**
  * What an archive records of a file or a directory from its stat: its
- * modification time and permission bits, none where the backend keeps
- * neither; `path` is null for a link. Mirrors Python's `recorded_stamp`.
+ * modification time, permission bits and size, none where the backend keeps
+ * them not; `path` is null for a link. Mirrors Python's `recorded_stamp`.
  */
 export async function recordedStamp(
   stat: StatFn,
   path: PathSpec | null,
-): Promise<[number | null, number | null]> {
-  if (path === null) return [null, null]
+): Promise<[number | null, number | null, number | null]> {
+  if (path === null) return [null, null, null]
   let row: FileStat
   try {
     row = await stat(path)
   } catch (err) {
     if (!isFsError(err)) throw err
     console.debug(`no stamp for ${path.virtual}: ${String(err)}`)
-    return [null, null]
+    return [null, null, null]
   }
-  return [statEpoch(row.modified), posixMode(row) & 0o7777]
+  return [statEpoch(row.modified), posixMode(row) & 0o7777, row.size]
 }

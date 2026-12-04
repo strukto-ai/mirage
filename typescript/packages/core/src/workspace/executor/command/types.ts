@@ -52,6 +52,7 @@ export interface ParsedCommand {
   invalidFloatOptions: [string, string][]
   missingRequiredOptions: string[]
   oldOptionNeedsValue: string | null
+  oldOptionRefusal: string | null
   // Only a CLI reads these two: the display names of required operand
   // slots the line left empty, and the dests it actually typed in scan
   // order. Both feed a usage line rendered in another program's

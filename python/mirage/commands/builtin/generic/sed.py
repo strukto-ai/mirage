@@ -339,6 +339,7 @@ async def sed_generic(
         "null_data": parsed.null_data,
         "follow_symlinks": parsed.follow_symlinks,
         "debug": parsed.debug,
+        "unbuffered": parsed.unbuffered,
         "line_length": (
             None
             if parsed.line_length is None

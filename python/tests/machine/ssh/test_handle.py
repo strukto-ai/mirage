@@ -195,7 +195,9 @@ async def test_exec_line_dresses_the_line_and_threads_stdin():
     runtime = FakeSSHMachine(config={"host": "box"})
     result = await runtime.exec_line("wc -l", b"a\nb\n", {"E": "1"}, "/w")
     assert result.exit_code == 0
-    wrapped = wrap_line(("/bin/sh", "-c", "wc -l"), {"E": "1"}, "/w")
+    wrapped = wrap_line(
+        ("/bin/sh", "-c", "wc -l"), {"E": "1", "PWD": "/w"}, "/w"
+    )
     assert result.stdout == f"out:{wrapped}".encode()
     assert result.stderr == b"warn"
     assert runtime.calls[0][1] == b"a\nb\n"
@@ -634,6 +636,32 @@ async def test_dropped_connection_reconnects_before_next_command(monkeypatch):
     assert len(connections) == 1
     connections[0].close()
     await _line(runtime, "true")
+    assert len(connections) == 2
+    await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_connection_tells_the_mounts_before_reconnecting(
+    monkeypatch,
+):
+    connections: list[FakeConn] = []
+
+    async def connect(**kwargs):
+        conn = FakeConn()
+        connections.append(conn)
+        return conn
+
+    monkeypatch.setattr(asyncssh, "connect", connect)
+    runtime = FakeSSHMachine(config={"host": "box"})
+    told: list[int] = []
+    monkeypatch.setattr(
+        runtime, "_disconnected", lambda: told.append(len(connections))
+    )
+    await _line(runtime, "true")
+    assert told == []
+    connections[0].close()
+    await _line(runtime, "true")
+    assert told == [1]
     assert len(connections) == 2
     await runtime.close()
 

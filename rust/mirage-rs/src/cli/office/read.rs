@@ -320,6 +320,8 @@ pub(super) struct Grid {
     targets: Vec<(String, String)>,
     /// The charts its drawing holds.
     pub(super) charts: usize,
+    /// Parsed worksheet bytes charged to the book while this query grid is retained.
+    pub(super) retained_parse: u64,
     xml: Vec<u8>,
 }
 
@@ -340,6 +342,21 @@ fn attrs_of(tag: &Tag<'_>) -> Vec<(String, String)> {
 impl Grid {
     pub(super) async fn load(book: &mut Book<'_>, part: &str) -> Grid {
         let xml = book.part(part).await.unwrap_or_default();
+        Self::with_relationships(book, part, xml).await
+    }
+
+    pub(super) async fn load_retained(book: &mut Book<'_>, part: &str) -> Grid {
+        let before = book.held;
+        let old_cost = std::mem::replace(&mut book.tag_cost, super::package::TAG_COST);
+        let xml = book.keep(part).await.unwrap_or_default();
+        book.tag_cost = old_cost;
+        let retained = book.held - before;
+        let mut grid = Self::with_relationships(book, part, xml).await;
+        grid.retained_parse = retained;
+        grid
+    }
+
+    async fn with_relationships(book: &mut Book<'_>, part: &str, xml: Vec<u8>) -> Grid {
         let mut grid = Grid::read(xml);
         if let Some(rels) = book.part(&rels_of(part)).await {
             if !grid.links.is_empty() {
@@ -488,6 +505,37 @@ impl Grid {
             .and_then(|r| r.cells.iter().find(|c| c.col == col))
     }
 
+    pub(super) fn parsed_cost(&self) -> u64 {
+        self.xml.len() as u64 + super::book::opening_tags(&self.xml) * super::package::TAG_COST
+    }
+
+    // The calculator retains an address, input, and any memoized result.
+    // Shared strings and translated shared formulas can be much larger than
+    // the references that name them in this sheet's XML.
+    pub(super) fn input_cost(&self, doc: &Doc) -> u64 {
+        self.cells()
+            .filter(|c| !c.is_blank())
+            .map(|c| {
+                let formula = c.f.as_ref().map_or(0, |f| {
+                    if f.text.is_empty() && f.kind.as_deref() == Some("shared") {
+                        f.si.and_then(|si| self.shared_masters.get(&si))
+                            .and_then(|&(r, col)| self.rows[r].cells[col].f.as_ref())
+                            .map_or(0, |master| master.text.len().saturating_mul(8))
+                    } else {
+                        f.text.len()
+                    }
+                });
+                let text = doc
+                    .item(c)
+                    .map(|v| v.text.len())
+                    .or_else(|| c.inline.as_ref().map(String::len))
+                    .or_else(|| c.v.as_ref().map(String::len))
+                    .unwrap_or(0);
+                256 + (text + formula) as u64
+            })
+            .sum()
+    }
+
     /// The row indices the sheet holds, each once.
     pub(super) fn distinct_rows(&self) -> usize {
         let mut seen: Vec<u32> = self.rows.iter().map(|r| r.r).filter(|r| *r != 0).collect();
@@ -562,23 +610,23 @@ impl Doc {
             .get(cell.v.as_deref()?.trim().parse::<usize>().ok()?)
     }
 
-    pub(super) fn numeric_input(&self, cell: &CellData) -> Option<Result<f64, &'static str>> {
+    pub(super) fn numeric_input<'a>(&self, cell: &'a CellData) -> Option<Result<f64, &'a str>> {
         let v = cell.v.as_deref().unwrap_or_default();
         if cell.t.as_deref() == Some("e") {
-            return Some(Err(match v {
-                "#DIV/0!" => "#DIV/0!",
-                "#N/A" => "#N/A",
-                "#REF!" => "#REF!",
-                "#NUM!" => "#NUM!",
-                "#NAME?" => "#NAME?",
-                "#NULL!" => "#NULL!",
-                _ => "#VALUE!",
-            }));
+            return Some(Err(v));
         }
         if matches!(cell.t.as_deref(), None | Some("n")) {
             return numeric(v).map(Ok);
         }
         None
+    }
+
+    pub(super) fn stored_display(&self, cell: &CellData) -> String {
+        if cell.uncached() {
+            "#OCLI_NOTEVAL!".into()
+        } else {
+            self.display(cell)
+        }
     }
 
     /// What the cell shows.
@@ -597,7 +645,7 @@ impl Doc {
         if cell.t.as_deref() == Some("b") {
             return (if value == "1" { "TRUE" } else { "FALSE" }).to_string();
         }
-        if value.is_empty() && cell.f.is_some() {
+        if value.is_empty() && cell.f.is_some() && cell.computed.is_none() {
             return "#OCLI_NOTEVAL!".to_string();
         }
         if cell.t.is_none() {
@@ -642,7 +690,9 @@ impl Doc {
         {
             kind = "String";
         }
-        let shown = self.display(cell);
+        // OfficeCLI reports a freshly computed cell as the raw result. The
+        // number format still describes how a spreadsheet would render it.
+        let shown = cell.computed.clone().unwrap_or_else(|| self.display(cell));
         let mut node = Node::new(format!("/{sheet}/{at}"), "cell");
         node.text = Some(shown.clone());
         node.preview = Some(at.clone());
@@ -875,7 +925,7 @@ impl Doc {
             node.search = Some(
                 row.cells
                     .iter()
-                    .map(|c| self.display(c))
+                    .map(|c| self.stored_display(c))
                     .collect::<Vec<_>>()
                     .join(" "),
             );
@@ -1085,9 +1135,8 @@ fn element_text(xml: &[u8], name: &str) -> Option<String> {
 }
 
 impl Doc {
-    /// The workbook node: its document properties, settings, theme and
-    /// application properties, and its sheets.
-    pub(super) async fn workbook_node(&self, book: &mut Book<'_>, depth: usize) -> Node {
+    /// Workbook metadata, without opening individual worksheets.
+    pub(super) async fn workbook_properties(&self, book: &mut Book<'_>) -> Node {
         let mut node = Node::new("/", "workbook");
         let root = book
             .part("_rels/.rels")
@@ -1149,21 +1198,6 @@ impl Doc {
                 }
             }
         }
-        for entry in &self.sheets {
-            let mut grid = Grid::load(book, &entry.part).await;
-            if depth > 1 {
-                grid.calculate(self);
-            }
-            let mut sheet = Node::new(format!("/{}", entry.name), "sheet");
-            sheet.preview = Some(entry.name.clone());
-            sheet.child_count = grid.distinct_rows() + grid.charts;
-            if depth > 1 {
-                sheet.children = self.listing(&grid, &entry.name, depth - 1);
-                sheet.child_count = sheet.children.len();
-            }
-            node.children.push(sheet);
-        }
-        node.child_count = node.children.len();
         node
     }
 

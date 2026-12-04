@@ -16,13 +16,14 @@ import { byteView, decodeText } from '../../../shell/bytes.ts'
 import { isStdin } from '../utils/stream.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import { memoryRoom } from '../../../io/memory.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import type { PathSpec, ReadStreamFn } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { AWK_USAGE } from '../constants.ts'
 import { type AwkFlags } from './awk_types.ts'
 import { closeStream, openStream, serveRequests, type OpenStream } from '../../../rs/stream.ts'
-import { StreamHost } from '../utils/stream_host.ts'
+import { StreamHost, tellErrors } from '../utils/stream_host.ts'
 
 import { fsStrerror, isEnotdir, isMissingPath } from '../../../errors/fs.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
@@ -74,19 +75,27 @@ export function servedHere(ctx: Context, path: PathSpec): boolean {
   return rstripSlash(mounts.rootOf(path.virtual)) === home
 }
 
-/** Run the program, yielding standard output as it settles. */
+/**
+ * Run the program, yielding standard output as it settles; what it says on
+ * stderr goes to a reader keeping errors among the output before the chunk
+ * that follows it. Mirrors Python's `_awk_stream`.
+ */
 async function* awkStream(
   stream: OpenStream,
   host: StreamHost,
   io: IOResult,
   signal?: AbortSignal,
 ): AsyncIterable<Uint8Array> {
+  let told = 0
   try {
-    yield* serveRequests(stream, host, signal)
+    for await (const chunk of serveRequests(stream, host, signal)) {
+      told = await tellErrors(host.errors, told, io)
+      yield chunk
+    }
     io.exitCode = stream.status()
   } finally {
     try {
-      io.stderr = await host.errors.output()
+      io.stderr = await host.errors.output(told)
     } finally {
       try {
         await host.close()
@@ -104,7 +113,17 @@ export async function awkGeneric(
   stream: ReadStreamFn,
 ): Promise<CommandFnResult> {
   const f = parseFlags(ctx)
-  const host = new StreamHost(paths, stream, ctx, true, '', (path) => servedHere(ctx, path))
+  const host = new StreamHost(
+    paths,
+    stream,
+    ctx,
+    true,
+    '',
+    (path) => servedHere(ctx, path),
+    false,
+    undefined,
+    true,
+  )
   let program: string
   if (f.programFiles.length > 0) {
     const pieces: string[] = []
@@ -130,12 +149,14 @@ export async function awkGeneric(
   // An empty operand names no file and mawk skips it, as it does an
   // operand ARGV no longer holds; a `var=value` operand is assigned when
   // the input reaches it. FILENAME reports the operand as typed.
+  const limit = memoryRoom()
   const engine = await openStream('awk', {
     program: byteView(program),
     operands: paths.map((p) => byteView(p.rawPath)),
     assignments: f.assignments.map((a) => byteView(a)),
     fs: f.fieldSeparator === null ? null : byteView(f.fieldSeparator),
     environ: Object.entries(ctx.env ?? {}).map(([name, value]) => byteView(`${name}=${value}`)),
+    ...(limit === null ? {} : { memory: limit }),
   })
   if (!engine.busy()) {
     const stderr = engine.takeStderr()

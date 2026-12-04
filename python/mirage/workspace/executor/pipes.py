@@ -105,7 +105,10 @@ from mirage.workspace.executor.traps import (
     start_job_traps,
 )
 from mirage.workspace.frame import PipeWriter
-from mirage.workspace.node.program import StatementRecorder
+from mirage.workspace.node.program import (
+    StatementRecorder,
+    recorded_launch,
+)
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
 
@@ -188,6 +191,7 @@ async def handle_pipe(
             buffer_bytes,
             while_paused,
             sink,
+            ordered=i == len(commands) - 1,
         )
         for i in range(len(commands))
     ]
@@ -373,6 +377,9 @@ async def handle_pipe(
         stdin,
         *(pipe.stream() for pipe in pipes[:-1]),
     ]
+    substitutions = context.substitution_pipes()
+    for pipe, read in zip(pipes, inputs):
+        pipe.reads(read, substitutions)
     writers = _stage_writers(
         commands,
         inputs,
@@ -708,8 +715,14 @@ async def handle_subshell(
         is_bg = is_backgrounded(child)
         armed = err_trap_armed(session)
         if is_bg:
-            try:
-                stdout, io, last_exec = await handle_background(
+            launched, merged_io = await recorded_launch(
+                session,
+                sink,
+                session.terminal,
+                all_stdout,
+                merged_io,
+                partial(
+                    handle_background,
                     execute_node,
                     child,
                     None,
@@ -719,24 +732,26 @@ async def handle_subshell(
                     call_stack,
                     handed,
                     decisions,
-                )
-            except ExitSignal as sig:
+                ),
+            )
+            if isinstance(launched, ExitSignal):
                 # A job the subshell cannot fork ends the subshell
                 # only, its status the subshell's.
                 merged_io = await merged_io.merge(
                     IOResult(
-                        exit_code=sig.contained_code,
-                        stderr=sig.stderr or None,
+                        exit_code=launched.contained_code,
+                        stderr=launched.stderr or None,
                     )
                 )
-                merged_io.exit_code = sig.contained_code
-                record_status(session, sig.contained_code)
+                merged_io.exit_code = launched.contained_code
+                record_status(session, launched.contained_code)
                 last_exec = ExecutionNode(
                     command="()",
-                    exit_code=sig.contained_code,
-                    stderr=sig.stderr,
+                    exit_code=launched.contained_code,
+                    stderr=launched.stderr,
                 )
                 break
+            stdout, io, last_exec = launched
             merged_io = await merged_io.merge(io)
             # Seed $? for later body commands (mirrors program loop).
             record_status(session, io.exit_code)

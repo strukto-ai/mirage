@@ -86,27 +86,91 @@ class TaskHost(Protocol):
         self,
         index: int,
         test: bool,
+        whole: bool,
         start: int,
-        pending: int | None,
+        pending: tuple[int, int | None] | None,
         framed: bool,
         said: list[str | bytes],
+        nodes: list[ShellNode],
+        call: tuple[str, list[str], ShellNode] | None,
     ) -> tuple[int, str, int, bool]:
         """Run a list of statements on the shell the task lent.
 
         Args:
             index (int): which of the construct's lists.
-            test (bool): its status decides a branch.
+            test (bool): its status decides a branch, or it runs inside
+                a list whose status does.
+            whole (bool): what it leaves joins the construct's result
+                whole; of a loop's test only what it wrote does.
             start (int): the first statement, those before it having
                 run on the shell.
-            pending (int | None): what those left in ``$?``, to record.
+            pending (tuple[int, int | None] | None): what those left, to
+                record: ``$?``, and ``PIPESTATUS`` when they set it.
             framed (bool): the construct reads the session, so the host
                 frames the shell again once the list has run.
             said (list[str | bytes]): what the construct said since the
                 last list, which goes out first.
+            nodes (list[ShellNode]): the statements to run in place of
+                list ``index``'s, from the first to run, when the list is
+                one the construct found inside its own (a ``case`` arm's).
+            call (tuple[str, list[str], ShellNode] | None): the
+                function, the words and the statement of a call whose body
+                the construct ran up to ``start``, which runs on from
+                there as a call of its own.
 
         Returns:
             Its status, the tag and levels of what unwinds, and whether
             ``set -e`` is ending the shell.
+        """
+        ...
+
+    async def admit(
+        self, name: str, words: list[str], node: ShellNode | None
+    ) -> tuple[bool, bool]:
+        """Whether a command the construct runs itself may run there, on
+        the shell the task lent: false runs the statement on the host; and
+        whether a policy watches it: an admitted command none watches lets
+        every command of its name run unasked until the host runs
+        something.
+
+        Args:
+            name (str): the command's name.
+            words (list[str]): its words, expanded.
+            node (ShellNode | None): its statement, None for one of a
+                function body the construct runs.
+        """
+        ...
+
+    async def call(
+        self, name: str, words: list[str], node: ShellNode | None
+    ) -> tuple[str | None, bool, int]:
+        """The definition a call the construct runs itself runs there, on
+        the shell the task lent: None runs the statement on the host;
+        whether a policy watches it: a definition none watches runs every
+        call of its name unasked until the host runs something;
+        and the bytes the session holds beside its variables as a call
+        counts them under max_env, which the shell checks the call's
+        words against.
+
+        Args:
+            name (str): the function's name.
+            words (list[str]): the call's words, expanded.
+            node (ShellNode | None): its statement, None for one in a
+                substitution the construct runs.
+        """
+        ...
+
+    def read(self) -> bytes | None:
+        """Read the next line of the construct's input when all of it has
+        arrived, running nothing; None for a ``read`` that waits for it."""
+        ...
+
+    async def land(self, stdout: bytes) -> None:
+        """Land what the commands the construct ran itself wrote, where
+        its statements write, after what they wrote before.
+
+        Args:
+            stdout (bytes): what they wrote.
         """
         ...
 
@@ -170,11 +234,12 @@ async def drive(
         records = host.session.vars
         shown = host.session.visibility
         while (ask := task.step()) is not None:
+            if ask[0] == "read":
+                task.answer_read(host.read())
+                continue
             held = records.shell
             match ask[0]:
-                case "pause":
-                    records.shell = ask[-1]
-                case "subscript" | "run":
+                case "pause" | "land" | "subscript" | "run" | "admit" | "call":
                     records.shell = ask[1]
                 case _:
                     records.shell = ask[1].fork()
@@ -185,6 +250,14 @@ async def drive(
                 case "run":
                     failed = partial(
                         task.answer_ran, ask[1], 0, "stop", 0, False
+                    )
+                case "admit":
+                    # A host that failed to say stops the construct, as a
+                    # failed run does, with the shell back.
+                    failed = partial(task.answer_admitted, ask[1], None)
+                case "call":
+                    failed = partial(
+                        task.answer_called, ask[1], None, failed=True
                     )
                 case _:
                     failed = task.answer_failed
@@ -224,22 +297,56 @@ async def drive(
                         shell,
                         index,
                         test,
+                        whole,
                         start,
                         pending,
                         framed,
                         said,
+                        nodes,
+                        call,
                     ):
                         answer = partial(
                             task.answer_ran,
                             shell,
                             *await host.run(
-                                index, test, start, pending, framed, said
+                                index,
+                                test,
+                                whole,
+                                start,
+                                pending,
+                                framed,
+                                said,
+                                nodes,
+                                call,
                             ),
                         )
+                    case ("admit", shell, name, words, node):
+                        answer = partial(
+                            task.answer_admitted,
+                            shell,
+                            *await host.admit(name, words, node),
+                        )
+                    case ("call", shell, name, words, node):
+                        answer = partial(
+                            task.answer_called,
+                            shell,
+                            *await host.call(name, words, node),
+                        )
+                    case ("land", _, stdout):
+                        await host.land(stdout)
+                        answer = task.answer_landed
                     case ("pause", _):
                         await task_turn()
                         await while_paused()
-                        answer = task.answer_resumed
+                        # The clock it goes on at, and whether a signal's
+                        # trap waits for the next statement to end.
+                        session = host.session
+                        answer = partial(
+                            task.answer_resumed,
+                            int(system_now() * MICROS),
+                            bool(session.pending_signals)
+                            and not session.signal_trap_running,
+                        )
             except BaseException as exc:
                 failure = exc
                 answer = failed

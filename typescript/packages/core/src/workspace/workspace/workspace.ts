@@ -656,9 +656,11 @@ export class Workspace {
       // would stamp on it exactly the combination the verdict refuses. It
       // is snapshotted like any other mount, so that stray policy came
       // back as a refusal on restore.
-      this.registry.mount('/', new RAMVFS(), options.mode ?? MountMode.READ, DEFAULT_READ_SPEC, {
-        write: WritePolicy.UNCONDITIONAL,
-      })
+      this.registry.anchorRoot(
+        this.registry.mount('/', new RAMVFS(), options.mode ?? MountMode.READ, DEFAULT_READ_SPEC, {
+          write: WritePolicy.UNCONDITIONAL,
+        }),
+      )
       this.syntheticRootAnchor = true
     }
     for (const [name, doc] of Object.entries(this.profiles)) {
@@ -1297,6 +1299,7 @@ export class Workspace {
     return Object.freeze({
       ...processes,
       depth: session.processDepth,
+      pid: session.bashPid,
       spawn: (request: SpawnRequest) => {
         processes.checkSpawn()
         const child = session.fork()
@@ -2374,6 +2377,7 @@ export class Workspace {
       write: resolvedWrite,
     })
     prepareAddedMount(this.registry, m, previous)
+    this.namespace.mountAdded(m.prefix)
     m.treesChanged = () => {
       this.treesChanged()
     }
@@ -3216,7 +3220,11 @@ export class Workspace {
       write: args.writeDefault,
     }
     const ws = new this(mounts, mergedOptions) as InstanceType<T>
-    if (args.anchored === true) ws.syntheticRootAnchor = true
+    if (args.anchored === true) {
+      ws.syntheticRootAnchor = true
+      const root = ws.registry.rootMount
+      if (root !== null) ws.registry.anchorRoot(root)
+    }
     for (const override of Object.values(overrides)) {
       ws.sharedMounts.add(override instanceof Mount ? override.vfs : override)
     }

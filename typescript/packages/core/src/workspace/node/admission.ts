@@ -35,6 +35,7 @@ import {
   policyDenied,
   decisionOf,
   renderCommandDeny,
+  resolveLimit,
   Scope,
 } from '../../policy/index.ts'
 import { callOf } from '../../policy/decisions.ts'
@@ -43,10 +44,13 @@ import { ioReach, ioRefusal, namingRules, notAllowed } from '../../policy/match/
 import { commandRoute, settled } from '../../policy/policies.ts'
 import { type CommandNode, CommandWord, type EntryGate } from '../../policy/types.ts'
 import type { Encoded } from '../../rs/policy.ts'
+import type { Runtime } from '../../runtime/base.ts'
+import type { RouteDecision } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { getParts, getRedirects, getText, literalWord } from '../../shell/helpers.ts'
 import type { Redirect, TSNodeLike } from '../../shell/types.ts'
 import { NodeType, RedirectKind } from '../../shell/types.ts'
+import { SIGPIPE } from '../../shell/constants.ts'
 import { shellVoice } from '../../shell/voice.ts'
 import { Follow, PathSpec, type LineFacts, type PolicyDecision } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
@@ -60,6 +64,7 @@ import { followPaths } from '../executor/builtins/links/links.ts'
 import { contextWords, linePaths, readLine } from '../executor/command/reading.ts'
 import { reachesService } from '../executor/command/cli.ts'
 import type { LineReading } from '../executor/command/types.ts'
+import { ignoredSignals } from '../executor/traps.ts'
 import {
   CWD_DEFAULT_RAW,
   defaultCwdOperand,
@@ -708,23 +713,28 @@ export async function admit(
   unread: ReadonlySet<string> = new Set(),
   // Ask the profile's rules alone, as `gate` takes it.
   rulesOnly = false,
+  // What `gate` said about this run already, asked dry by a construct that
+  // evaluated the command itself and handed it over, which is read in place
+  // of asking again; null asks it.
+  gated: readonly [CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]] | null = null,
 ): Promise<Refused | Admitted> {
-  const gated = await gate(
-    name,
-    args,
-    operands,
-    session,
-    registry,
-    namespace,
-    stdin,
-    redirects,
-    intrinsic,
-    unread,
-    false,
-    rulesOnly,
-    claimant?.occurrence.source ?? '',
-  )
-  const [ctx, asked, answers] = gated
+  const [ctx, asked, answers] =
+    gated ??
+    (await gate(
+      name,
+      args,
+      operands,
+      session,
+      registry,
+      namespace,
+      stdin,
+      redirects,
+      intrinsic,
+      unread,
+      false,
+      rulesOnly,
+      claimant?.occurrence.source ?? '',
+    ))
   const action = await resolved(ctx, asked, registry, signal, claimant)
   if (action === null) {
     const granted = session.decisions
@@ -788,6 +798,92 @@ export async function admitTest(
     throw new CondRefused(verdict.stderr, verdict.exitCode, verdict.decision)
   }
   return verdict
+}
+
+/**
+ * Whether a command the shell runs itself inside a loop (a test, `echo`,
+ * `printf`, `:`, `true`, `false`, or a call of a function) takes the command
+ * path whatever the gate says: the session holds an alias, which may rewrite
+ * it, an `exec` bound its stdout, where a write goes through the bound
+ * descriptor, a limit caps its output, which the command path applies
+ * (`guardIO`), the shell ignores PIPE, where a write to a closed pipe fails
+ * the command rather than the shell, the name does not resolve to `consumer`
+ * where the line is placed, a machine is named for it, or a post method
+ * watches a command's run. A call also takes it when a RETURN action would
+ * run as it returns or `FUNCNEST` limits its nesting. Mirrors Python's
+ * loop_command_held.
+ */
+export async function loopCommandHeld(
+  name: string,
+  session: SessionState,
+  registry: MountRegistry,
+  routing: RouteDecision<Runtime> | undefined,
+  consumer: Consumer = Consumer.SESSION,
+): Promise<boolean> {
+  if (
+    consumer === Consumer.FUNCTION &&
+    ((session.returnTrap !== null && session.returnTrap !== '') ||
+      session.env.FUNCNEST !== undefined)
+  ) {
+    return true
+  }
+  if (Object.keys(session.aliasView ?? session.aliases).length > 0 || session.aliasMarks.size > 0)
+    return true
+  if (session.execStdout !== null) return true
+  if (session.terminalOutput) {
+    const limit = resolveLimit(name, [], null, null, registry.commandLimits, session.commandLimits)
+    if (limit !== null && (limit.maxLines !== null || limit.maxBytes !== null)) return true
+  }
+  if (ignoredSignals(session).has(SIGPIPE)) return true
+  if ((routing?.machine ?? null) !== null) return true
+  if (lookup(name, session, registry, routing) !== consumer) return true
+  const policies = registry.policies
+  const sessionId = session.sessionId
+  return (
+    (await policies.wantsFor('postCommand', sessionId)) ||
+    (await policies.wantsFor('postExecute', sessionId))
+  )
+}
+
+/**
+ * The gate's answer, asked dry as the command path asks it, about a command
+ * the shell runs itself inside a loop, one no check of `loopCommandHeld`
+ * sends down the command path. A command the gate answers nothing runs in the
+ * loop; one it answers runs on the command path, whose gate reads this answer
+ * rather than asking again (`admit`'s `gated`). `words` are the words after
+ * its name, expanded, as the command takes them (a test's `]` included).
+ * Mirrors Python's loop_command_gate.
+ */
+export async function loopCommandGate(
+  name: string,
+  words: readonly string[],
+  session: SessionState,
+  registry: MountRegistry,
+  namespace: Namespace | null,
+  claimant: Claimant | null,
+): Promise<[CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]]> {
+  const classified = await classifiedWords(
+    name,
+    words,
+    session,
+    registry,
+    words.map(() => true),
+  )
+  return gate(
+    name,
+    words,
+    classified.slice(1),
+    session,
+    registry,
+    namespace,
+    null,
+    [],
+    false,
+    new Set(),
+    false,
+    false,
+    claimant?.occurrence.source ?? '',
+  )
 }
 
 /**

@@ -506,6 +506,61 @@
         "stdout": "Piped note\nShip it\nFixed in the last build.\nContrast needs another pass.\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "at_cli_record_list_fields_sorted",
+      "seq": 110000280,
+      "targets": ["cli-airtable"],
+      "command": "airtable record list --base appRoadmapBase001 --table tblFeatures000001 --field Name --field Priority --sort Priority:desc --sort Name --max-records 4 | jq -c .fields; airtable record list --base appRoadmapBase001 --table tblFeatures000001 --field Nope; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"Name\":\"Full-text search\",\"Priority\":5}\n{\"Name\":\"Rate limiter\",\"Priority\":5}\n{\"Name\":\"Audit log\",\"Priority\":4}\n{\"Name\":\"SSO login\",\"Priority\":4}\nrc=1\n",
+        "stderr": "airtable record list: Airtable API error (GET /appRoadmapBase001/tblFeatures000001): HTTP 422: UNKNOWN_FIELD_NAME: Unknown field name: \"Nope\"\n"
+      }
+    },
+    {
+      "id": "at_cli_comment_reply",
+      "seq": 110000281,
+      "targets": ["cli-airtable"],
+      "command": "c=$(airtable comment add --base appRoadmapBase001 --table tblFeatures000001 recFeat0000000003 --text 'Who is on this?' | jq -r .comment_id); airtable comment add --base appRoadmapBase001 --table tblFeatures000001 recFeat0000000003 --text 'Me' --parent \"$c\" | jq -r .text; airtable comment add --base appRoadmapBase001 --table tblFeatures000001 recFeat0000000003 --text 'Me' --parent comNope; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "Me\nrc=1\n",
+        "stderr": "airtable comment add: Airtable API error (POST /appRoadmapBase001/tblFeatures000001/recFeat0000000003/comments): HTTP 422: INVALID_REQUEST_UNKNOWN: Invalid request: parameter validation failed. Check your request data.\n"
+      }
+    },
+    {
+      "id": "at_create_typecast",
+      "seq": 110000299,
+      "targets": ["cli-airtable"],
+      "command": "airtable record create --base appRoadmapBase001 --table tblFeatures000001 --typecast --fields '{\"Name\":\"Typecast\",\"Priority\":\"7\"}' | jq -c '[.fields.Name,.fields.Priority]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"Typecast\",7]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "at_cli_comment_reply_to_no_comment",
+      "seq": 110000302,
+      "targets": ["cli-airtable"],
+      "command": "r='--base appRoadmapBase001 --table tblFeatures000001 recFeat0000000003'; c=$(airtable comment add $r --text 'Any news?' | jq -r .comment_id); a=$(airtable comment add $r --text 'Not yet' --parent \"$c\" | jq -r .comment_id); for parent in comZZZZZZZZZZZZZZ \"$a\"; do airtable comment add $r --text 'Me' --parent \"$parent\"; echo rc=$?; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\n",
+        "stderr": "airtable comment add: Airtable API error (POST /appRoadmapBase001/tblFeatures000001/recFeat0000000003/comments): HTTP 422: INVALID_ROOT_ROW_COMMENT: The specified parent comment does not exist or is itself a reply.\nairtable comment add: Airtable API error (POST /appRoadmapBase001/tblFeatures000001/recFeat0000000003/comments): HTTP 422: INVALID_ROOT_ROW_COMMENT: The specified parent comment does not exist or is itself a reply.\n"
+      }
+    },
+    {
+      "id": "at_cli_date_formulas",
+      "seq": 110000540,
+      "targets": ["cli-airtable"],
+      "command": "f() { airtable record list --base appRoadmapBase001 --table tblFeatures000001 --formula \"$1\" | jq -r .fields.Name | sort | head -n 3; echo --; }; f \"IS_AFTER({Due}, '2026-07-01')\"; f \"IS_BEFORE({Due}, DATEADD('2026-06-01', 1, 'month'))\"; f \"DATETIME_DIFF({Due}, '2026-06-30', 'days') = 1\"; f \"AND({Due}, WEEKDAY({Due}) = 3)\"; f \"DATESTR({Kickoff}) = '2026-06-01'\"; f \"REGEX_MATCH({Name}, '^CSV')\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "SSO login\n--\nDark mode\nFull-text search\nOnboarding tour\n--\nCSV export\n--\nCSV export\nDark mode\nSSO login\n--\nCSV export\n--\nCSV export\n--\n",
+        "stderr": ""
+      }
     }
   ]
 }

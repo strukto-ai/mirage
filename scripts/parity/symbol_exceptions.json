@@ -1,5 +1,5 @@
 {
- "baseline": 703,
+ "baseline": 701,
  "modules": {
   "commands/cli/builtin/ast_grep/engine": {
    "typescript_only": {
@@ -179,7 +179,6 @@
   },
   "commands/builtin/generic/diff": {
    "python_only": {
-    "_side": "Python read callbacks are awaitable and partial binds an absent-or-read input factory; TypeScript closures provide a lazy ByteSource.",
     "_output": "Python wraps the stored output in an OutputStream in a helper; TypeScript builds it where it returns."
    }
   },
@@ -236,7 +235,8 @@
   },
   "concurrency/worker": {
    "python_only": {
-    "HEADER": "Python frames pickle requests over process pipes; Web Workers use structured messages."
+    "HEADER": "Python frames pickle requests over process pipes; Web Workers use structured messages.",
+    "_reap": "A sync `with` can close the worker on another event loop than the one that spawned its subprocess, whose pipes answer only there, so the drain is handed back to that loop; a TypeScript worker lives on its host's one event loop."
    },
    "typescript_only": {
     "Port": "Browser and Node worker transports share this private typed interface.",
@@ -401,8 +401,7 @@
     "keysInOrder": "a JSON.stringify replacer that sorts object keys, so two views compare equal whatever order their mappings were built in; Python compares the view tuples directly, and dict equality already ignores key order.",
     "pipeServers": "the file server each transport's import registered (registerPipeServer); Python imports the transport's server module on the first mount (pipe_server).",
     "registerPipeServer": "a host opts into serving files by importing mount/sftp or mount/fsproto, each registering its server for its transport, since a bundle that cannot run ssh2 (the browser) must not import mount/sftp; Python imports the server module directly.",
-    "sleep": "asyncio.sleep in Python.",
-    "within": "asyncio.wait_for in Python."
+    "sleep": "asyncio.sleep in Python."
    }
   },
   "machine/constants": {
@@ -476,6 +475,13 @@
   "workspace/executor/redirect": {
    "typescript_only": {
     "runRedirects": "Extracted body wrapped by redirect ownership cleanup; Python uses a single try/finally body."
+   }
+  },
+  "core/gmail/send": {
+   "typescript_only": {
+    "filenameParameter": "A part of the MIME text Python's email package writes.",
+    "textPart": "A part of the MIME text Python's email package writes.",
+    "wrappedBase64": "A part of the MIME text Python's email package writes."
    }
   },
   "core/hf_hub/client": {
@@ -575,11 +581,6 @@
   "commands/builtin/general/curl": {
    "typescript_only": {
     "UNRESERVED": "TypeScript percent-encodes --data-urlencode by hand against RFC 3986's unreserved set, since encodeURIComponent also keeps !'()*; Python's quote(safe=\"\") keeps exactly that set already."
-   }
-  },
-  "workspace/executor/background": {
-   "typescript_only": {
-    "JobCopy": "A JS promise cannot be cancelled, so a TypeScript job races each write it passes on against its kill signal; Python's cancelled job task unwinds at the same await on its own."
    }
   },
   "cli/session": {
@@ -778,7 +779,15 @@
   "utils/yaml": {
    "python_only": {
     "_YamlLoader": "PyYAML needs a SafeLoader subclass to recognize exponent-only floats without changing yaml.safe_load globally; TypeScript's yaml package already uses YAML 1.2 exponent resolution. Both loaders read the shared YAML scalar fixture.",
-    "_YamlDumper": "PyYAML quotes a string on dump by the dumper's resolvers, so a SafeDumper subclass shares the loader's; TypeScript sets the same rules with YAML 1.1 stringify options in dumpYaml."
+    "_YamlDumper": "PyYAML quotes a string on dump by the dumper's resolvers, so a SafeDumper subclass shares the loader's; TypeScript sets the same rules with YAML 1.1 stringify options in dumpYaml.",
+    "MAX_ALIAS_COUNT": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "MAX_ALIAS_WALK": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "_Aliases": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "_EXCESSIVE": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "_MERGE": "PyYAML flattens merge keys, again for each one in a mapping, and accepts repeated keys; yaml@2 refuses any repeated key, so Python refuses a mapping with several merge keys before construction.",
+    "_one_merge": "PyYAML flattens merge keys, again for each one in a mapping, and accepts repeated keys; yaml@2 refuses any repeated key, so Python refuses a mapping with several merge keys before construction.",
+    "_children": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "_shares": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts."
    }
   },
   "utils/dates": {
@@ -789,7 +798,7 @@
   },
   "config": {
    "python_only": {
-    "build_mcp_clis": "Python's to_workspace_kwargs is sync, so the MCP servers a config names are listed in this separate async step after resolve_secrets; the TypeScript buildCliEntries is async and awaits mcpCli inline."
+    "build_source_clis": "Python's to_workspace_kwargs is sync, so the MCP servers a config names are listed in this separate async step after resolve_secrets; the TypeScript buildCliEntries is async and awaits mcpCli inline."
    },
    "typescript_only": {
     "validateIndexValues": "Python checks an index block's values through its pydantic models (str url and key_prefix, StrictFloat ttl); the TypeScript loader has no model for the block, so it checks the values by hand at the same entry point.",
@@ -871,9 +880,28 @@
     "CappedStream": "An httpx2 response hook can replace response.stream only with an AsyncByteStream, so Python's reply cap is a class; TypeScript pipes the fetch body through a TransformStream built inline in replyCap."
    }
   },
-  "commands/cli/mcp/call": {
+  "commands/cli/operand": {
    "python_only": {
+    "MAX_SAFE_INTEGER": "TypeScript reads the same bound from Number.isSafeInteger; python names it for its two checks.",
     "_whole": "json.loads reads whole numbers through parse_int, apart from floats; the TypeScript JSON.parse reviver sees both as numbers in finite."
+   }
+  },
+  "core/openapi/config": {
+   "typescript_only": {
+    "parseOpenAPIConfig": "A pydantic model validates itself (OpenAPIConfig.model_validate); a zod schema parses through parseConfigWithSchema in vfs/secrets, which a command may not import."
+   }
+  },
+  "core/openapi/spec": {
+   "typescript_only": {
+    "Doc": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "codePoints": "A JavaScript string's length counts UTF-16 units; the schema budget charges text in code points, which Python's len already counts.",
+    "decodedPart": "decodeURIComponent throws on a part that is not valid UTF-8, where python's unquote keeps it; TypeScript names the guard.",
+    "isDoc": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "listOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "operationIdOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "readYamlWith": "Core reads YAML specs only through a reader a host gives it, so a Cloudflare Worker that reads only JSON specs carries no YAML parser; Python has no bundle to keep small and reads YAML with PyYAML directly.",
+    "textOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "yamlParse": "Core reads YAML specs only through a reader a host gives it, so a Cloudflare Worker that reads only JSON specs carries no YAML parser; Python has no bundle to keep small and reads YAML with PyYAML directly."
    }
   },
   "core/mcp/config": {
@@ -981,7 +1009,9 @@
    "typescript_only": {
     "isStaleWrite": "TypeScript errors are FsError objects tagged by code, so a stale write is read through a type guard, as isEfbig reads EFBIG; Python catches StaleWriteError by class.",
     "isLandedMove": "TypeScript errors are FsError objects tagged by field, so a landed move is read through a type guard, as isDotWalkError reads dotWalk; Python reads StaleWriteError.landed off the class.",
-    "unnamedFsError": "TypeScript tags a code onto an Error that names no path (S3's DeleteObjects refusal names a key, not a path); Python raises the built-in PermissionError without a filename."
+    "unnamedFsError": "TypeScript tags a code onto an Error that names no path (S3's DeleteObjects refusal names a key, not a path); Python raises the built-in PermissionError without a filename.",
+    "isReadFailure": "TypeScript errors are FsError objects tagged by code, so a read that failed after the open is told by its code in READ_FAILURES; Python's READ_FAILURES is a tuple of OSError classes a caller tests with isinstance.",
+    "isEbadf": "TypeScript errors are FsError objects tagged by code, so a read from a closed or write-only descriptor is read through a type guard, as isEfbig reads EFBIG; Python catches BadDescriptorError by class."
    },
    "python_only": {
     "numbered": "pathlib reads an OSError's errno to tell a missing path from a broken one, so the Python file adapter renumbers an error a third-party mount raised without one; a TypeScript error carries its code, which is what node callers read."
@@ -1298,6 +1328,7 @@
     "Func": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import.",
     "FuncType": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import.",
     "ValType": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import.",
+    "engine_config": "The trap setting every wasmtime engine in the process must share; a JS host has no wasmtime.",
     "wasmtime": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import.",
     "wasmtime_func": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import.",
     "wasmtime_slab": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import."
@@ -1763,6 +1794,12 @@
     "pdfModule": "The PDF Wasm module, which the TypeScript host loads on first use; Python's native module has pdftotext and pdfinfo built in."
    }
   },
+  "commands/cli/builtin/office/run": {
+   "typescript_only": {
+    "catalog": "officecli's help catalog, which the TypeScript host loads from its own Wasm module on first use; Python's native module has it built in.",
+    "officeCatalog": "officecli's help catalog, which the TypeScript host loads from its own Wasm module on first use; Python's native module has it built in."
+   }
+  },
   "commands/cli/walk": {
    "typescript_only": {
     "GRAMMARS": "TypeScript keeps each leaf's parse grammar in a WeakMap keyed by the leaf, as compileSpec keeps its tables; Python keeps it on the leaf itself, since a frozen dataclass key would hash every field on every parse."
@@ -2004,6 +2041,19 @@
   "workspace/mount/registry": {
    "typescript_only": {
     "WriteOut": "TypeScript names the function type of the dispatcher's landing of a stage; Python annotates the registry field and set_write_out inline as a Callable."
+   }
+  },
+  "policy/mixin": {
+   "typescript_only": {
+    "COMMAND_SCOPED": "TypeScript has no multiple inheritance, so a policy implements the mixin's interface and carries this Symbol.for brand, which survives two loaded copies of the package. Python detects the mixin with isinstance.",
+    "SESSION_SCOPED": "TypeScript has no multiple inheritance, so a policy implements the mixin's interface and carries this Symbol.for brand, which survives two loaded copies of the package. Python detects the mixin with isinstance.",
+    "isCommandScoped": "The type guard that reads the brand, TypeScript's stand-in for Python's isinstance check on the mixin.",
+    "isSessionScoped": "The type guard that reads the brand, TypeScript's stand-in for Python's isinstance check on the mixin."
+   }
+  },
+  "runtime/table": {
+   "typescript_only": {
+    "ENGINE_RUNTIMES": "The in-process engines the node and browser hosts register through runtime/engines (see the layout exception for runtime/engines); Python's table builds QuickJS in and has no Pyodide."
    }
   }
  }

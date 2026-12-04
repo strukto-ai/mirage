@@ -314,12 +314,16 @@ def test_mkdir_inside_mount_is_allowed():
 # ── touch ─────────────────────────────────────────
 
 
-def test_touch_refuses_mount_root():
+def test_touch_sets_the_times_of_a_mount_root():
+    # A mount root is a directory that is already there, and GNU touch
+    # sets a directory's times as any file's.
     async def go():
         ws = _ws_two_mounts()
-        r = await _exec(ws, "touch /r2")
-        assert r.exit_code == 1
-        assert b"Is a directory" in (r.stderr or b"")
+        r = await _exec(ws, "touch -d 2001-02-03 /r2")
+        assert r.exit_code == 0
+        assert (r.stderr or b"") == b""
+        r = await _exec(ws, "ls -ld --time-style=+%F /r2")
+        assert b" 2001-02-03 /r2" in (r.stdout or b"")
 
     _run(go())
 

@@ -33,9 +33,11 @@ import {
 } from '@struktoai/mirage-browser'
 import {
   bindMount,
+  casesOf,
   compare,
   runCase,
   type Case,
+  type CaseFile,
   type ExecWorkspace,
 } from '../runners/typescript/execution.ts'
 import substitutionScope from '../bash/cmdsub/scope.json'
@@ -83,7 +85,7 @@ function equal(actual: unknown, expected: unknown): void {
 async function shell(
   ws: Workspace,
   command: string,
-  options: Parameters<Workspace['shell']>[1] = {},
+  options: Omit<Parameters<Workspace['shell']>[1], 'stream'> = {},
 ): Promise<[number, string, string]> {
   const result = await ws.shell(command, options)
   return [result.exitCode, result.stdoutText, result.stderrText]
@@ -129,7 +131,7 @@ function battery(): [string, Check][] {
     pipelineStatus,
   ]
   return files.flatMap((file) =>
-    (file.cases as unknown as Case[]).map((c): [string, Check] => [
+    casesOf(file as CaseFile).map((c): [string, Check] => [
       c.id,
       async (ws) => {
         const bound = bindMount(c, '/data')
@@ -179,11 +181,10 @@ function docsOf(c: Case): { fixture: string; files: string[]; maxMemory?: number
 }
 
 /**
- * The office CLI's corpus cases, each on a workspace of its own with its
- * target's mounts and the Office files the page's server serves seeded.
+ * Run each document case in a fresh workspace with its target's files and limits.
  */
-function officeBattery(): [string, Check][] {
-  return (officeCorpus.cases as unknown as Case[]).map((c): [string, Check] => [
+function documentBattery(file: CaseFile, clis: CLI[]): [string, Check][] {
+  return casesOf(file).map((c): [string, Check] => [
     c.id,
     async () => {
       const docs = docsOf(c)
@@ -195,43 +196,7 @@ function officeBattery(): [string, Check][] {
         },
       )
       try {
-        ws.registerCli(OFFICECLI.spec.name, OFFICECLI)
-        for (const name of docs.files) {
-          const response = await fetch(`/${docs.fixture}/${name}`)
-          if (!response.ok)
-            throw new Error(`/${docs.fixture}/${name} answered ${String(response.status)}`)
-          const stdin = new Uint8Array(await response.arrayBuffer())
-          equal(await shell(ws, `tee /docs/${name} > /dev/null`, { stdin }), [0, '', ''])
-        }
-        const run = await runCase(ws as unknown as ExecWorkspace, c)
-        equal(compare(c, run.exitCode, run.out, run.err, run.elapsed, run.checkOut), [])
-      } finally {
-        await ws.close()
-      }
-    },
-  ])
-}
-
-/**
- * The pdftotext and pdfinfo corpus cases, each on a workspace of its own
- * with its target's mounts and the PDF files the page's server serves
- * seeded.
- */
-function pdfBattery(): [string, Check][] {
-  return (pdfCorpus.cases as unknown as Case[]).map((c): [string, Check] => [
-    c.id,
-    async () => {
-      const docs = docsOf(c)
-      const ws = new Workspace(
-        { '/scratch': new RAMVFS(), '/docs': new RAMVFS() },
-        {
-          mode: MountMode.WRITE,
-          ...(docs.maxMemory !== undefined ? { maxMemory: docs.maxMemory } : {}),
-        },
-      )
-      try {
-        ws.registerCli('pdftotext', PDFTOTEXT)
-        ws.registerCli('pdfinfo', PDFINFO)
+        for (const cli of clis) ws.registerCli(cli.spec.name, cli)
         for (const name of docs.files) {
           const response = await fetch(`/${docs.fixture}/${name}`)
           if (!response.ok)
@@ -803,8 +768,8 @@ const CHECKS: [string, Check][] = [
     },
   ],
   ...battery(),
-  ...officeBattery(),
-  ...pdfBattery(),
+  ...documentBattery(officeCorpus as CaseFile, [OFFICECLI]),
+  ...documentBattery(pdfCorpus as CaseFile, [PDFTOTEXT, PDFINFO]),
 ]
 
 /**

@@ -86,4 +86,10 @@ describe('detectScope', () => {
     expect(detectScope('/nope').kind).toBe(INVALID)
     expect(detectScope('/nope/deeper').kind).toBe(INVALID)
   })
+
+  it('classifies the threads dir and a thread', () => {
+    const folder = '/channels/general__C001/2024-04-10/threads'
+    expect(detectScope(folder).kind).toBe('threads')
+    expect(detectScope(`${folder}/1712707260.000001.jsonl`).kind).toBe('thread')
+  })
 })

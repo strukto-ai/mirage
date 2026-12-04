@@ -54,6 +54,18 @@ describe('strtod', () => {
     ['1e400', Infinity],
     ['-inf', -Infinity],
     ['Infinity', Infinity],
+    // Values from Python's float.fromhex, which test_strtod.py's host reads
+    // hex floats with: a zero mantissa, one below the smallest subnormal,
+    // ties to even either way, one bit past a tie, a subnormal tie, and a
+    // carry past the largest double.
+    ['0x0p5', 0],
+    ['0x1p-1080', 0],
+    ['0x1.00000000000008p0', 1],
+    ['0x1.00000000000018p0', 1.0000000000000004],
+    ['0x1.000000000000081p0', 1.0000000000000002],
+    ['0x1.8p-1074', 1e-323],
+    ['0x3p-1075', 1e-323],
+    ['0x1.fffffffffffff8p1023', Infinity],
   ])('rounds %j once to the nearest double', (text, value) => {
     expect(double(text)).toBe(value)
   })

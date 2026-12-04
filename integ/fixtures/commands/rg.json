@@ -1,0 +1,710 @@
+[
+  {
+    "files": {
+      "/tmp/a.txt": "hello world\nfoo bar\nhello again"
+    },
+    "cases": [
+      ["single file match", "/tmp/a.txt", "hello", {"line_number": true}, ["1:hello world", "3:hello again"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "hello world\nfoo bar"
+    },
+    "cases": [
+      ["no match", "/tmp/a.txt", "xyz", {"line_number": true}, []]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "hello",
+      "/tmp/sub/b.txt": "hello world"
+    },
+    "cases": [
+      ["recursive default", "/tmp", "hello", {"line_number": true}, ["/tmp/a.txt:1:hello", "/tmp/sub/b.txt:1:hello world"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/sub/b.txt": "x\nhello\ny"
+    },
+    "cases": [
+      ["recursive with line numbers", "/tmp", "hello", {"line_number": true}, ["/tmp/sub/b.txt:2:hello"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "foo",
+      "/tmp/sub/b.txt": "bar"
+    },
+    "cases": [
+      ["recursive no match", "/tmp", "xyz", {"line_number": true}, []]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "Hello World\nhello world\nHELLO"
+    },
+    "cases": [
+      ["ignore case matches", "/tmp/a.txt", "hello", {"line_number": true, "ignore_case": true}, ["1:Hello World", "2:hello world", "3:HELLO"]],
+      ["ignore case off", "/tmp/a.txt", "hello", {"line_number": true}, ["2:hello world"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "hello\nworld\nhello again"
+    },
+    "cases": [
+      ["invert match", "/tmp/a.txt", "hello", {"line_number": true, "invert_match": true}, ["2:world"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "hello\nhello again"
+    },
+    "cases": [
+      ["invert all match", "/tmp/a.txt", "hello", {"line_number": true, "invert_match": true}, []]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "foo\nbar\nfoo baz"
+    },
+    "cases": [
+      ["line numbers default true", "/tmp/a.txt", "foo", {"line_number": true}, ["1:foo", "3:foo baz"]],
+      ["line numbers disabled", "/tmp/a.txt", "foo", {}, ["foo", "foo baz"]],
+      ["count only", "/tmp/a.txt", "foo", {"line_number": true, "count": true}, ["2"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "bar\nbaz"
+    },
+    "cases": [
+      ["count only zero", "/tmp/a.txt", "foo", {"line_number": true, "count": true}, []],
+      ["files only no match", "/tmp/a.txt", "foo", {"line_number": true, "files_with_matches": true}, []],
+      ["lists the matchless file", "/tmp/a.txt", "foo", {"line_number": true, "files_without_match": true}, ["/tmp/a.txt"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "foo\nbar"
+    },
+    "cases": [
+      ["files only match", "/tmp/a.txt", "foo", {"line_number": true, "files_with_matches": true}, ["/tmp/a.txt"]],
+      ["a matching file is not listed", "/tmp/a.txt", "foo", {"line_number": true, "files_without_match": true}, []]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "hello",
+      "/tmp/sub/b.txt": "world"
+    },
+    "cases": [
+      ["files only recursive", "/tmp", "hello", {"line_number": true, "files_with_matches": true}, ["/tmp/a.txt"]],
+      ["walk lists only the matchless files", "/tmp", "hello", {"line_number": true, "files_without_match": true}, ["/tmp/sub/b.txt"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "a.b\nacb\na*b"
+    },
+    "cases": [
+      ["fixed string dots", "/tmp/a.txt", "a.b", {"line_number": true, "fixed_strings": true}, ["1:a.b"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "a*b\nacb\nab"
+    },
+    "cases": [
+      ["fixed string star", "/tmp/a.txt", "a*b", {"line_number": true, "fixed_strings": true}, ["1:a*b"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "foo\nfoobar\nfoo baz"
+    },
+    "cases": [
+      ["whole word matches", "/tmp/a.txt", "foo", {"line_number": true, "word_regexp": true}, ["1:foo", "3:foo baz"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "foobar\nbarfoo"
+    },
+    "cases": [
+      ["whole word no match", "/tmp/a.txt", "foo", {"line_number": true, "word_regexp": true}, []]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "hello world\nfoo hello bar"
+    },
+    "cases": [
+      ["only matching", "/tmp/a.txt", "hello", {"line_number": true, "only_matching": true}, ["1:hello", "2:hello"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "abc123def\nno digits here"
+    },
+    "cases": [
+      ["only matching regex", "/tmp/a.txt", "\\d+", {"line_number": true, "only_matching": true}, ["1:123"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "foo\nfoo\nfoo\nfoo"
+    },
+    "cases": [
+      ["max count limits", "/tmp/a.txt", "foo", {"line_number": true, "max_count": "2"}, ["1:foo", "2:foo"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "foo\nbar\nfoo"
+    },
+    "cases": [
+      ["max count more than matches", "/tmp/a.txt", "foo", {"line_number": true, "max_count": "10"}, ["1:foo", "3:foo"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/src/a.py": "hello",
+      "/tmp/src/b.txt": "hello"
+    },
+    "cases": [
+      ["file type py", "/tmp", "hello", {"line_number": true, "type": ["py"]}, ["/tmp/src/a.py:1:hello"]],
+      ["glob pattern match", "/tmp", "hello", {"line_number": true, "glob": ["*.py"]}, ["/tmp/src/a.py:1:hello"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/src/a.txt": "hello"
+    },
+    "cases": [
+      ["file type no match", "/tmp", "hello", {"line_number": true, "type": ["py"]}, []],
+      ["glob pattern no match", "/tmp", "hello", {"line_number": true, "glob": ["*.py"]}, []]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "hello"
+    },
+    "cases": [
+      ["file type single file", "/tmp/a.txt", "hello", {"line_number": true, "type": ["py"]}, ["1:hello"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/.hidden.txt": "hello",
+      "/tmp/visible.txt": "hello"
+    },
+    "cases": [
+      ["hidden files excluded by default", "/tmp", "hello", {"line_number": true}, ["/tmp/visible.txt:1:hello"]],
+      ["hidden files included", "/tmp", "hello", {"line_number": true, "hidden": true}, ["/tmp/.hidden.txt:1:hello", "/tmp/visible.txt:1:hello"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/.hdir/a.txt": "hello"
+    },
+    "cases": [
+      ["hidden dirs excluded by default", "/tmp", "hello", {"line_number": true}, []],
+      ["hidden dirs included", "/tmp", "hello", {"line_number": true, "hidden": true}, ["/tmp/.hdir/a.txt:1:hello"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "Hello\nhello\nHELLO\nworld"
+    },
+    "cases": [
+      ["ignore case with count", "/tmp/a.txt", "hello", {"line_number": true, "ignore_case": true, "count": true}, ["3"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "A.B\na.b\nacb"
+    },
+    "cases": [
+      ["fixed string with ignore case", "/tmp/a.txt", "a.b", {"line_number": true, "fixed_strings": true, "ignore_case": true}, ["1:A.B", "2:a.b"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "foo\nbar\nbaz"
+    },
+    "cases": [
+      ["invert with line numbers", "/tmp/a.txt", "bar", {"line_number": true, "invert_match": true}, ["1:foo", "3:baz"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/d/x.txt": "a1b2c\n"
+    },
+    "cases": [
+      ["every match on the line", "/tmp/d", "[0-9]", {"only_matching": true}, ["/tmp/d/x.txt:1", "/tmp/d/x.txt:2"]],
+      ["line numbers repeat per match", "/tmp/d", "[0-9]", {"line_number": true, "only_matching": true}, ["/tmp/d/x.txt:1:1", "/tmp/d/x.txt:1:2"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/d/y.txt": "ab\n"
+    },
+    "cases": [
+      ["empty matches print under the label", "/tmp/d", "[0-9]*", {"only_matching": true}, ["/tmp/d/y.txt:", "/tmp/d/y.txt:", "/tmp/d/y.txt:"]],
+      ["count counts every match", "/tmp/d", "[0-9]*", {"line_number": true, "only_matching": true, "count": true}, ["/tmp/d/y.txt:3"]],
+      ["directory of empty matches reports selection", "/tmp/d", "[0-9]*", {"only_matching": true}, ["/tmp/d/y.txt:", "/tmp/d/y.txt:", "/tmp/d/y.txt:"], 0],
+      ["directory with no match leaves the status alone", "/tmp/d", "[0-9]", {"only_matching": true}, [], 1]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/d/z.txt": "1a22b\n"
+    },
+    "cases": [
+      ["an empty match right after a match is skipped", "/tmp/d", "[0-9]*", {"only_matching": true}, ["/tmp/d/z.txt:1", "/tmp/d/z.txt:22", "/tmp/d/z.txt:"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/f1": "abc\ndefabc\nabc abc\n"
+    },
+    "cases": [
+      ["single file prints the line start offset", "/tmp/f1", "abc", {"byte_offset": true}, ["0:abc", "4:defabc", "11:abc abc"]],
+      ["single file prints the match offset under o", "/tmp/f1", "abc", {"only_matching": true, "byte_offset": true}, ["0:abc", "7:abc", "11:abc", "15:abc"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/f1": "abc\ndefabc\n"
+    },
+    "cases": [
+      ["field order is line then byte", "/tmp/f1", "abc", {"line_number": true, "byte_offset": true}, ["1:0:abc", "2:4:defabc"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/f5": "caf\u00e9 abc\nx\u00e9y abc\n"
+    },
+    "cases": [
+      ["offsets count bytes not characters", "/tmp/f5", "abc", {"only_matching": true, "byte_offset": true}, ["6:abc", "15:abc"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/d/x.txt": "abc\ndefabc\n"
+    },
+    "cases": [
+      ["walk keeps the filename ahead of the fields", "/tmp/d", "abc", {"line_number": true, "byte_offset": true}, ["/tmp/d/x.txt:1:0:abc", "/tmp/d/x.txt:2:4:defabc"]],
+      ["a count carries no offset", "/tmp/d", "abc", {"line_number": true, "count": true, "byte_offset": true}, ["/tmp/d/x.txt:2"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/y.txt": "ab\n"
+    },
+    "cases": [
+      ["single file of empty matches reports selection", "/tmp/y.txt", "[0-9]*", {"only_matching": true}, ["", "", ""], 0]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/crlf.txt": "a\r\nb\r\n"
+    },
+    "cases": [
+      ["carriage return stays in the line", "/tmp/crlf.txt", "zzz", {"line_number": true, "invert_match": true}, ["1:a\r", "2:b\r"]],
+      ["carriage return counts toward the byte offset", "/tmp/crlf.txt", "b", {"byte_offset": true}, ["3:b\r"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/ab.txt": "a\nb\n"
+    },
+    "cases": [
+      ["the terminator does not open a last empty line", "/tmp/ab.txt", "zzz", {"invert_match": true, "count": true}, ["2"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/vt.txt": "a\u000bb\n"
+    },
+    "cases": [
+      ["a vertical tab does not end a line", "/tmp/vt.txt", "zzz", {"line_number": true, "invert_match": true}, ["1:a\u000bb"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/m.txt": "a\nab\nb\n"
+    },
+    "cases": [
+      ["single file prints nothing", "/tmp/m.txt", "a", {"line_number": true, "max_count": "0"}, [], 1],
+      ["single file counts nothing", "/tmp/m.txt", "a", {"line_number": true, "max_count": "0", "count": true}, []],
+      ["single file names nothing", "/tmp/m.txt", "a", {"line_number": true, "max_count": "0", "files_with_matches": true}, []]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/m0/x.txt": "a\nab\n"
+    },
+    "cases": [
+      ["a walk prints nothing", "/tmp/m0", "a", {"line_number": true, "max_count": "0"}, []]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/ov.txt": "abc\ndef\n"
+    },
+    "cases": [
+      ["single file prints the line whole", "/tmp/ov.txt", "abc", {"line_number": true, "only_matching": true, "invert_match": true}, ["2:def"], 0],
+      ["single file counts no matches", "/tmp/ov.txt", "abc", {"line_number": true, "only_matching": true, "invert_match": true, "count": true}, ["0"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/ovd/x.txt": "abc\ndef\n"
+    },
+    "cases": [
+      ["a walk prints the line whole", "/tmp/ovd", "abc", {"line_number": true, "only_matching": true, "invert_match": true}, ["/tmp/ovd/x.txt:2:def"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/inv.bin": {"hex": "ff0a610a"}
+    },
+    "cases": [
+      ["line offset counts one byte", "/tmp/inv.bin", "a", {"byte_offset": true}, ["2:a"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/inv2.bin": {"hex": "ff610a"}
+    },
+    "cases": [
+      ["match offset counts one byte", "/tmp/inv2.bin", "a", {"only_matching": true, "byte_offset": true}, ["1:a"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/f5.txt": "caf\u00e9 abc\nx\u00e9y abc\n"
+    },
+    "cases": [
+      ["a multibyte character counts its bytes", "/tmp/f5.txt", "abc", {"only_matching": true, "byte_offset": true}, ["6:abc", "15:abc"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/inv3.bin": {"hex": "ff610a"}
+    },
+    "cases": [
+      ["a printed line replaces a smuggled byte", "/tmp/inv3.bin", "a", {"byte_offset": true}, ["0:\udcffa"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/m.txt": "a\nab\n"
+    },
+    "cases": [
+      ["single unlabelled operand", "/tmp/m.txt", "a", {"line_number": true, "files_with_matches": true}, ["/tmp/m.txt"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/mw/x.txt": "a1\na2\na3\n"
+    },
+    "cases": [
+      ["one line per file", "/tmp/mw", "a", {"line_number": true, "max_count": "1"}, ["/tmp/mw/x.txt:1:a1"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/mw2/x.txt": "a1\na2\na3\n"
+    },
+    "cases": [
+      ["two lines per file", "/tmp/mw2", "a", {"line_number": true, "max_count": "2"}, ["/tmp/mw2/x.txt:1:a1", "/tmp/mw2/x.txt:2:a2"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/mw3/x.txt": "a1\na2\n",
+      "/tmp/mw3/y.txt": "a3\na4\n"
+    },
+    "cases": [
+      ["the limit restarts for each file", "/tmp/mw3", "a", {"line_number": true, "max_count": "1"}, ["/tmp/mw3/x.txt:1:a1", "/tmp/mw3/y.txt:1:a3"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "foo\nfoo"
+    },
+    "cases": [
+      ["the later of it and count wins", "/tmp/a.txt", "foo", {"line_number": true, "files_without_match": true, "count": true}, ["2"]],
+      ["the later of it and count wins", "/tmp/a.txt", "foo", {"line_number": true, "count": true, "files_without_match": true}, []]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/a.txt": "bar"
+    },
+    "cases": [
+      ["m0 lists nothing", "/tmp/a.txt", "foo", {"line_number": true, "max_count": "0", "files_without_match": true}, []]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/w/a.txt": "x\nhit\ny\n",
+      "/tmp/w/b.txt": "hit\nz\n"
+    },
+    "cases": [
+      ["labels every line and separates files", "/tmp/w", "hit", {"line_number": true, "after_context": "1"}, ["/tmp/w/a.txt:2:hit", "/tmp/w/a.txt-3-y", "--", "/tmp/w/b.txt:1:hit", "/tmp/w/b.txt-2-z"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/w/a.txt": "hit\n",
+      "/tmp/w/b.txt": "miss\n",
+      "/tmp/w/c.txt": "hit\n"
+    },
+    "cases": [
+      ["a file with nothing printed adds no separator", "/tmp/w", "hit", {"line_number": true, "after_context": "1"}, ["/tmp/w/a.txt:1:hit", "--", "/tmp/w/c.txt:1:hit"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/w/a.txt": "hit\n",
+      "/tmp/w/b.txt": "hit\n"
+    },
+    "cases": [
+      ["counts take no separator", "/tmp/w", "hit", {"line_number": true, "after_context": "1", "count": true}, ["/tmp/w/a.txt:1", "/tmp/w/b.txt:1"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/.in": "b\n"
+    },
+    "cases": [
+      ["a named file is searched", "/tmp/.in", "b", {"line_number": true, "glob": ["*.rs"]}, ["1:b"]],
+      ["a named file is searched", "/tmp/.in", "b", {"line_number": true}, ["1:b"]]
+    ]
+  },
+  {
+    "files": {
+      "/tmp/w/in": "b\n",
+      "/tmp/w/.hid.rs": "b\n"
+    },
+    "cases": [
+      ["a walked file is still filtered", "/tmp/w", "b", {"line_number": true, "type": ["rust"]}, ["/tmp/w/.hid.rs:1:b"]]
+    ]
+  },
+  {
+    "files": {
+      "/db/a.txt": "Graph\nplain\nGraph again\n",
+      "/db/b.txt": "nothing here\n"
+    },
+    "directories": {
+      "/db": ["/db/a.txt", "/db/b.txt"]
+    },
+    "stats": {
+      "/db/a.txt": {"name": "a.txt", "size": 24},
+      "/db/b.txt": {"name": "b.txt", "size": 13},
+      "/db": {"name": "db"}
+    },
+    "cases": [
+      ["prints path:count per matching file and omits zero-count files", "/db", "Graph", {"count": true}, ["/db/a.txt:2"]],
+      ["prints a bare count for a single file with matches", "/db/a.txt", "Graph", {"count": true}, ["2"]],
+      ["returns nothing for a single file without matches", "/db/b.txt", "Graph", {"count": true}, []],
+      ["still prefixes content matches with the file path in directory walks", "/db", "Graph", {}, ["/db/a.txt:Graph", "/db/a.txt:Graph again"]]
+    ]
+  },
+  {
+    "files": {
+      "/log/app.log": "error: disk full\nwarning: low memory\ninfo: all good\nerror: timeout\nnote: done\n",
+      "/log/far.txt": "hit\na\nb\nc\nhit\n"
+    },
+    "directories": {
+      "/log": ["/log/app.log", "/log/far.txt"]
+    },
+    "stats": {
+      "/log/app.log": {"name": "app.log", "size": 78},
+      "/log/far.txt": {"name": "far.txt", "size": 14},
+      "/log": {"name": "log"}
+    },
+    "cases": [
+      ["renders after-context lines", "/log/app.log", "warning", {"after_context": "1"}, ["warning: low memory", "info: all good"]],
+      ["merges adjacent context groups without a separator", "/log/app.log", "error", {"before_context": "1", "after_context": "1"}, ["error: disk full", "warning: low memory", "info: all good", "error: timeout", "note: done"]],
+      ["labels context lines with a dash under -n", "/log/app.log", "warning", {"line_number": true, "after_context": "1"}, ["2:warning: low memory", "3-info: all good"]],
+      ["separates distant groups with --", "/log/far.txt", "hit", {"after_context": "1"}, ["hit", "a", "--", "hit"]],
+      ["respects maxCount with context", "/log/app.log", "error", {"max_count": "1", "before_context": "1", "after_context": "1"}, ["error: disk full", "warning: low memory"]],
+      ["prints labelled context on directory walks", "/log", "warning", {"after_context": "1"}, ["/log/app.log:warning: low memory", "/log/app.log-info: all good"]],
+      ["drops per-file labels", "/log", "warning", {"no_filename": true}, ["warning: low memory"]],
+      ["keeps paths for -l", "/log", "warning", {"no_filename": true, "files_with_matches": true}, ["/log/app.log"]]
+    ]
+  },
+  {
+    "files": {
+      "/num/one.txt": "ab\n",
+      "/num/two.txt": "a1b2c\n",
+      "/num/three.txt": "a1b\n"
+    },
+    "directories": {},
+    "stats": {
+      "/num/one.txt": {"name": "one.txt", "size": 3},
+      "/num/two.txt": {"name": "two.txt", "size": 6},
+      "/num/three.txt": {"name": "three.txt", "size": 4}
+    },
+    "cases": [
+      ["prints each empty match and counts it", "/num/one.txt", "[0-9]*", {"only_matching": true}, ["", "", ""]],
+      ["prints each empty match and counts it", "/num/one.txt", "[0-9]*", {"only_matching": true, "count": true}, ["3"]],
+      ["prints every non-empty match on the line", "/num/two.txt", "[0-9]", {"only_matching": true}, ["1", "2"]],
+      ["prints the empty matches around a non-empty one", "/num/three.txt", "[0-9]*", {"only_matching": true}, ["", "1", ""]]
+    ]
+  },
+  {
+    "files": {
+      "/off/f1.txt": "abc\ndefabc\nabc abc\n",
+      "/off/f5.txt": "caf\u00e9 abc\nx\u00e9y abc\n",
+      "/off/empty.txt": "ab\n"
+    },
+    "directories": {
+      "/off": ["/off/f1.txt"]
+    },
+    "stats": {
+      "/off/f1.txt": {"name": "f1.txt", "size": 19},
+      "/off/f5.txt": {"name": "f5.txt", "size": 17},
+      "/off/empty.txt": {"name": "empty.txt", "size": 3},
+      "/off": {"name": "off"}
+    },
+    "cases": [
+      ["prints the line start offset", "/off/f1.txt", "abc", {"byte_offset": true}, ["0:abc", "4:defabc", "11:abc abc"]],
+      ["prints the match offset under -o", "/off/f1.txt", "abc", {"only_matching": true, "byte_offset": true}, ["0:abc", "7:abc", "11:abc", "15:abc"]],
+      ["keeps GNU field order, line number then byte offset", "/off/f1.txt", "abc", {"line_number": true, "byte_offset": true}, ["1:0:abc", "2:4:defabc", "3:11:abc abc"]],
+      ["counts bytes rather than characters", "/off/f5.txt", "abc", {"only_matching": true, "byte_offset": true}, ["6:abc", "15:abc"]],
+      ["puts the filename ahead of the fields in a walk", "/off", "abc", {"line_number": true, "byte_offset": true}, ["/off/f1.txt:1:0:abc", "/off/f1.txt:2:4:defabc", "/off/f1.txt:3:11:abc abc"]],
+      ["carries no offset in a count", "/off", "abc", {"count": true, "byte_offset": true}, ["/off/f1.txt:3"]]
+    ]
+  },
+  {
+    "files": {
+      "/off/f1.txt": "abc\ndefabc\nabc abc\n",
+      "/off/f5.txt": "caf\u00e9 abc\nx\u00e9y abc\n",
+      "/off/empty.txt": "ab\n"
+    },
+    "directories": {
+      "/off": ["/off/empty.txt"]
+    },
+    "stats": {
+      "/off/f1.txt": {"name": "f1.txt", "size": 19},
+      "/off/f5.txt": {"name": "f5.txt", "size": 17},
+      "/off/empty.txt": {"name": "empty.txt", "size": 3},
+      "/off": {"name": "off"}
+    },
+    "cases": [
+      ["exits 0 for a directory whose only matches are empty", "/off", "[0-9]*", {"only_matching": true}, ["/off/empty.txt:", "/off/empty.txt:", "/off/empty.txt:"], 0],
+      ["leaves the status alone when nothing was selected", "/off", "[0-9]", {"only_matching": true}, [], 1],
+      ["exits 0 for a single file whose only match is empty", "/off/empty.txt", "[0-9]*", {"only_matching": true}, ["", "", ""], 0]
+    ]
+  },
+  {
+    "files": {
+      "/raw/crlf.txt": "a\r\nb\r\n",
+      "/raw/ab.txt": "a\nb\n",
+      "/raw/vt.txt": "a\u000bb\n",
+      "/raw/inv.bin": {"hex": "ff0a610a"},
+      "/raw/inv2.bin": {"hex": "ff610a"},
+      "/raw/m.txt": "a\nab\nb\n",
+      "/rawmw/x.txt": "a1\na2\n",
+      "/rawmw/y.txt": "a3\na4\n",
+      "/raw/ov.txt": "abc\ndef\n",
+      "/raw/f5.txt": "caf\u00e9 abc\nx\u00e9y abc\n"
+    },
+    "directories": {
+      "/raw": ["/raw/crlf.txt", "/raw/ab.txt", "/raw/vt.txt", "/raw/inv.bin", "/raw/inv2.bin", "/raw/m.txt", "/rawmw/x.txt", "/rawmw/y.txt", "/raw/ov.txt", "/raw/f5.txt"],
+      "/rawdir": ["/raw/ov.txt"],
+      "/rawmw": ["/rawmw/x.txt", "/rawmw/y.txt"]
+    },
+    "stats": {
+      "/raw/crlf.txt": {"name": "crlf.txt", "size": 6},
+      "/raw/ab.txt": {"name": "ab.txt", "size": 4},
+      "/raw/vt.txt": {"name": "vt.txt", "size": 4},
+      "/raw/inv.bin": {"name": "inv.bin", "size": 4},
+      "/raw/inv2.bin": {"name": "inv2.bin", "size": 3},
+      "/raw/m.txt": {"name": "m.txt", "size": 7},
+      "/rawmw/x.txt": {"name": "x.txt", "size": 6},
+      "/rawmw/y.txt": {"name": "y.txt", "size": 6},
+      "/raw/ov.txt": {"name": "ov.txt", "size": 8},
+      "/raw/f5.txt": {"name": "f5.txt", "size": 19},
+      "/raw": {"name": "/raw"},
+      "/rawdir": {"name": "/rawdir"},
+      "/rawmw": {"name": "/rawmw"}
+    },
+    "cases": [
+      ["keeps a carriage return in the line", "/raw/crlf.txt", "zzz", {"invert_match": true, "line_number": true}, ["1:a\r", "2:b\r"]],
+      ["counts a carriage return toward the byte offset", "/raw/crlf.txt", "b", {"byte_offset": true}, ["3:b\r"]],
+      ["does not open a last empty line for the terminator", "/raw/ab.txt", "zzz", {"invert_match": true, "count": true}, ["2"]],
+      ["does not end a line at a vertical tab", "/raw/vt.txt", "zzz", {"invert_match": true, "line_number": true}, ["1:a\u000bb"]],
+      ["prints nothing", "/raw/m.txt", "a", {"max_count": "0"}, [], 1],
+      ["counts nothing", "/raw/m.txt", "a", {"max_count": "0", "count": true}, []],
+      ["names nothing", "/raw/m.txt", "a", {"max_count": "0", "files_with_matches": true}, []],
+      ["prints nothing from a walk", "/rawdir", "a", {"max_count": "0"}, []],
+      ["prints the line whole", "/raw/ov.txt", "abc", {"only_matching": true, "invert_match": true}, ["def"], 0],
+      ["counts no matches", "/raw/ov.txt", "abc", {"only_matching": true, "invert_match": true, "count": true}, ["0"]],
+      ["prints the line whole from a walk", "/rawdir", "abc", {"only_matching": true, "invert_match": true}, ["/raw/ov.txt:def"]],
+      ["counts one byte for a line offset", "/raw/inv.bin", "a", {"byte_offset": true}, ["2:a"]],
+      ["counts one byte for a match offset", "/raw/inv2.bin", "a", {"byte_offset": true, "only_matching": true}, ["1:a"]],
+      ["counts the bytes of a multi-byte character", "/raw/f5.txt", "abc", {"byte_offset": true, "only_matching": true}, ["6:abc", "15:abc"]],
+      ["keeps a smuggled byte in the printed line", "/raw/inv2.bin", "a", {"byte_offset": true}, ["0:\udcffa"]],
+      ["answers with the path for a single unlabelled operand", "/raw/m.txt", "a", {"files_with_matches": true}, ["/raw/m.txt"]],
+      ["prints one line per file", "/rawmw", "a", {"max_count": "1", "line_number": true}, ["/rawmw/x.txt:1:a1", "/rawmw/y.txt:1:a3"]],
+      ["prints two lines per file", "/rawmw", "a", {"max_count": "2", "line_number": true}, ["/rawmw/x.txt:1:a1", "/rawmw/x.txt:2:a2", "/rawmw/y.txt:1:a3", "/rawmw/y.txt:2:a4"]],
+      ["lists a matchless file and not a matching one", "/raw/m.txt", "zzz", {"files_without_match": true}, ["/raw/m.txt"]],
+      ["lists a matchless file and not a matching one", "/raw/m.txt", "a", {"files_without_match": true}, []],
+      ["yields to a later -c and lists nothing under -m0", "/raw/m.txt", "a", {"files_without_match": true, "count": true}, ["2"]],
+      ["yields to a later -c and lists nothing under -m0", "/raw/m.txt", "a", {"count": true}, ["2"]],
+      ["yields to a later -c and lists nothing under -m0", "/raw/m.txt", "a", {"count": true, "files_without_match": true}, []],
+      ["yields to a later -c and lists nothing under -m0", "/raw/m.txt", "zzz", {"files_without_match": true, "max_count": "0"}, []]
+    ]
+  },
+  {
+    "files": {
+      "/w/a.txt": "x\nhit\ny\n",
+      "/w/b.txt": "miss\n",
+      "/w/c.txt": "hit\nz\n"
+    },
+    "directories": {
+      "/w": ["/w/a.txt", "/w/b.txt", "/w/c.txt"]
+    },
+    "stats": {
+      "/w/a.txt": {"name": "a.txt"},
+      "/w/b.txt": {"name": "b.txt"},
+      "/w/c.txt": {"name": "c.txt"},
+      "/w": {"name": "w"}
+    },
+    "cases": [
+      ["labels every line and separates the files that print", "/w", "hit", {"after_context": "1", "line_number": true}, ["/w/a.txt:2:hit", "/w/a.txt-3-y", "--", "/w/c.txt:1:hit", "/w/c.txt-2-z"]],
+      ["gives counts no separator", "/w", "hit", {"after_context": "1", "count": true}, ["/w/a.txt:1", "/w/c.txt:1"]]
+    ]
+  },
+  {
+    "files": {
+      "/t/.in": "b\n",
+      "/t/w/in": "b\n",
+      "/t/w/.h.rs": "b\n"
+    },
+    "directories": {
+      "/t/w": ["/t/w/in", "/t/w/.h.rs"]
+    },
+    "stats": {
+      "/t/.in": {"name": ".in"},
+      "/t/w/in": {"name": "in"},
+      "/t/w/.h.rs": {"name": ".h.rs"},
+      "/t/w": {"name": "w"}
+    },
+    "cases": [
+      ["searches a named file", "/t/.in", "b", {"line_number": true, "type": ["rust"]}, ["1:b"]],
+      ["searches a named file", "/t/.in", "b", {"line_number": true, "glob": ["*.rs"]}, ["1:b"]],
+      ["searches a named file", "/t/.in", "b", {"line_number": true}, ["1:b"]],
+      ["still filters a walked file", "/t/w", "b", {"type": ["rust"]}, ["/t/w/.h.rs:b"]]
+    ]
+  }
+]

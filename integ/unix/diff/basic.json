@@ -104,6 +104,146 @@
         "gdrive-folder",
         "box"
       ]
+    },
+    {
+      "id": "diff_merged_formats_and_directory_options",
+      "seq": 615006,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_diff/p /data/mo_diff/q; printf 'a\\nb\\n' > /data/mo_diff/x; printf 'a\\nc\\n' > /data/mo_diff/y; echo 1 > /data/mo_diff/p/A; echo 2 > /data/mo_diff/q/a; echo 3 > /data/mo_diff/p/b; diff -D FOO /data/mo_diff/x /data/mo_diff/y; diff --old-line-format='-%L' --new-line-format='+%L' --unchanged-line-format=' %L' /data/mo_diff/x /data/mo_diff/y; diff --changed-group-format='%dn %dN:%<%>' --unchanged-group-format='' /data/mo_diff/x /data/mo_diff/y; diff -d --tabsize=4 -t /data/mo_diff/x /data/mo_diff/y; diff --ignore-file-name-case -q /data/mo_diff/p /data/mo_diff/q; echo rc=$?; diff -S b /data/mo_diff/p /data/mo_diff/q; echo rc=$?; diff -D FOO /data/mo_diff/p /data/mo_diff/q; echo rc=$?; diff -D FOO -D BAR /data/mo_diff/x /data/mo_diff/y; echo rc=$?; diff -u --line-format=%L /data/mo_diff/x /data/mo_diff/y; echo rc=$?; rm -r /data/mo_diff",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\n a\n-b\n+c\n1 1:b\nc\n2c2\n< b\n---\n> c\nFiles /data/mo_diff/p/A and /data/mo_diff/q/a differ\nOnly in /data/mo_diff/p: b\nrc=1\nOnly in /data/mo_diff/p: b\nrc=1\nrc=2\nrc=2\nrc=2\n",
+        "stderr": "diff: -D option not supported with directories\ndiff: conflicting -D option value '#ifndef BAR\n%<#endif /* ! BAR */\n'\ndiff: Try 'diff --help' for more information.\ndiff: conflicting output style options\ndiff: Try 'diff --help' for more information.\n"
+      }
+    },
+    {
+      "id": "diff_changed_group_format_minimal_and_wide_tabs",
+      "seq": 615013,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_diff2; printf 'a\\n' > /data/mo_diff2/x; printf 'a\\nb\\n' > /data/mo_diff2/y; diff --changed-group-format=ADDED /data/mo_diff2/x /data/mo_diff2/y; echo; diff --unchanged-group-format=U --changed-group-format='<%<|%>>' /data/mo_diff2/x /data/mo_diff2/y; echo; (yes r | head -65536; echo A) > /data/mo_diff2/p; (echo A; yes r | head -65536) > /data/mo_diff2/q; diff -d /data/mo_diff2/p /data/mo_diff2/q; echo rc=$?; printf 'a\\tb\\n' > /data/mo_diff2/t; printf 'a\\tc\\n' > /data/mo_diff2/u; diff -t --tabsize=65536 /data/mo_diff2/t /data/mo_diff2/u | wc -c; rm -r /data/mo_diff2",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nADDED\nU<|b\n>\n0a1\n> A\n65537d65537\n< A\nrc=1\n131088\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_from_file_reads_a_shared_stdin_once_and_compares_at_any_tabsize",
+      "seq": 615021,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_dfs; printf 'a\\nb\\n' > /data/mo_dfs/x; printf 'a\\nb\\n' | diff --from-file=- -y - /data/mo_dfs/x; echo rc=$?; printf 'a\\nb\\n' | diff --from-file=- -y --suppress-common-lines - /data/mo_dfs/x; echo rc=$?; printf 'a\\tb\\n' > /data/mo_dfs/t; printf 'a%65535sb\\n' '' > /data/mo_dfs/u; diff --tabsize=70000 -E /data/mo_dfs/t /data/mo_dfs/u > /dev/null; echo rc=$?; printf 'a%69999sb\\n' '' > /data/mo_dfs/u; diff --tabsize=70000 -E /data/mo_dfs/t /data/mo_dfs/u > /dev/null; echo rc=$?; rm -r /data/mo_dfs",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\t\t\t\t\t\t\t\ta\nb\t\t\t\t\t\t\t\tb\nrc=2\nrc=0\nrc=1\nrc=0\n",
+        "stderr": "diff: -: Bad file descriptor\n"
+      }
+    },
+    {
+      "id": "diff_reads_a_missing_operand_beside_a_directory_as_empty_and_folds_names_after_excludes",
+      "seq": 615025,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_dn/p; echo a > /data/mo_dn/p/x; diff -N /data/mo_dn/p /data/mo_dn/missing; echo rc=$?; echo y > /data/mo_dn/p/A; echo y > /data/mo_dn/a; diff --ignore-file-name-case -x a /data/mo_dn/p /data/mo_dn/a; echo rc=$?; rm -r /data/mo_dn",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff -N /data/mo_dn/p/x /data/mo_dn/missing/x\n1d0\n< a\nrc=1\nrc=2\n",
+        "stderr": "diff: /data/mo_dn/p/a: No such file or directory\n"
+      }
     }
   ]
 }

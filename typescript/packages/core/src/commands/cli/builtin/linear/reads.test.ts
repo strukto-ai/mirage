@@ -119,6 +119,7 @@ it('lists users across every team once and gets one by email', async () => {
   expect((await json(await reads.userGet(accessor, [], ['eve@example.com'], context()))).name).toBe(
     'Eve',
   )
+  expect((await json(await reads.userGet(accessor, [], ['me'], context()))).name).toBe('Alice')
   await expect(reads.userGet(accessor, [], ['nobody@example.com'], context())).rejects.toThrow(
     'nobody@example.com',
   )

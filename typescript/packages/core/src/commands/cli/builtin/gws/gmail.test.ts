@@ -26,6 +26,8 @@ import { replyAll } from './gmail/reply_all.ts'
 import { triage } from './gmail/triage.ts'
 import { googleApiAccessor } from './index.ts'
 
+const NO_EXTRAS = { to: '', cc: '', bcc: '', attachments: [] }
+
 const mocks = vi.hoisted(() => ({
   listMessages: vi.fn(),
   getMessageRaw: vi.fn(),
@@ -78,7 +80,12 @@ it('send builds the message from its flags', async () => {
       ),
     ),
   ).toEqual({ id: 'sent1' })
-  expect(mocks.sendMessage.mock.calls[0]?.slice(1)).toEqual(['bob@example.com', 'Hello', 'Hi Bob!'])
+  expect(mocks.sendMessage.mock.calls[0]?.slice(1)).toEqual([
+    'bob@example.com',
+    'Hello',
+    'Hi Bob!',
+    NO_EXTRAS,
+  ])
 })
 
 it('read fetches the processed message', async () => {
@@ -121,9 +128,27 @@ it('triage reads a message without headers or a snippet as blank', async () => {
 })
 
 it.each([
-  ['reply', reply, mocks.replyMessage, { message_id: 'm1', body: 'ok' }, ['m1', 'ok']],
-  ['reply-all', replyAll, mocks.replyAllMessage, { message_id: 'm1', body: 'all' }, ['m1', 'all']],
-  ['forward', forward, mocks.forwardMessage, { message_id: 'm1', to: 'c@x' }, ['m1', 'c@x']],
+  [
+    'reply',
+    reply,
+    mocks.replyMessage,
+    { message_id: 'm1', body: 'ok', to: 'd@x' },
+    ['m1', 'ok', { ...NO_EXTRAS, to: 'd@x' }],
+  ],
+  [
+    'reply-all',
+    replyAll,
+    mocks.replyAllMessage,
+    { message_id: 'm1', body: 'all' },
+    ['m1', 'all', NO_EXTRAS],
+  ],
+  [
+    'forward',
+    forward,
+    mocks.forwardMessage,
+    { message_id: 'm1', to: 'c@x', body: 'fyi' },
+    ['m1', 'c@x', 'fyi', NO_EXTRAS],
+  ],
 ] as const)('%s names the message', async (_name, leaf, client, given, sent) => {
   client.mockResolvedValue({ id: 'sent' })
   expect(await json(await leaf(GMAIL, [], [], flags({ ...given })))).toEqual({ id: 'sent' })

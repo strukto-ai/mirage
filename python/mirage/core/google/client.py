@@ -40,6 +40,7 @@ from mirage.core.google.constants import (
     GMAIL_API_BASE,
     MAX_BACKOFF,
     MAX_RETRIES,
+    PEOPLE_API_BASE,
     RATE_LIMIT_REASONS,
     RETRY_STATUSES,
     SHEETS_API_BASE,
@@ -197,6 +198,11 @@ def calendar_base(token_manager: "TokenManager") -> str:
 def forms_base(token_manager: "TokenManager") -> str:
     base = token_manager.config.api_base
     return f"{base}/v1" if base else FORMS_API_BASE
+
+
+def people_base(token_manager: "TokenManager") -> str:
+    base = token_manager.config.api_base
+    return f"{base}/v1" if base else PEOPLE_API_BASE
 
 
 async def refresh_access_token(

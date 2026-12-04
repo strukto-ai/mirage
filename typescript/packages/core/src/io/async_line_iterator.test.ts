@@ -23,7 +23,7 @@ import {
 import { chunks } from './cooperative.ts'
 import { MemoryExhausted } from './errors.ts'
 import { MemoryBudget, runWithMemory } from './memory.ts'
-import { DeviceInput, materialize } from './types.ts'
+import { DeviceInput, DirectoryInput, materialize } from './types.ts'
 
 async function* fromChunks(chunks: Uint8Array[]): AsyncIterable<Uint8Array> {
   await Promise.resolve()
@@ -44,6 +44,41 @@ describe('AsyncLineIterator', () => {
     const lines: string[] = []
     for await (const line of it) lines.push(decode(line))
     expect(lines).toEqual(['foo', 'bar', 'baz'])
+  })
+
+  it('reads a ready line only once all of it has arrived', async () => {
+    const it = new AsyncLineIterator(fromChunks([encode('a\n\nb\\\nc\nd'), encode('e\n')]))
+    const ready = (): string | null => {
+      const line = it.readyLine()
+      return line === null ? null : decode(line)
+    }
+    expect(ready()).toBeNull()
+    expect(decode((await it.readline()) ?? new Uint8Array())).toBe('a')
+    expect(ready()).toBe('')
+    // A backslash may carry the line on, which the reader decides.
+    expect(ready()).toBeNull()
+    expect(decode((await it.readline()) ?? new Uint8Array())).toBe('b\\')
+    expect(ready()).toBe('c')
+    expect(ready()).toBeNull()
+    expect(it.position).toBe(8)
+    expect(decode((await it.readline()) ?? new Uint8Array())).toBe('de')
+    expect(ready()).toBeNull()
+  })
+
+  it('leaves a ready line holding a NUL', async () => {
+    const it = new AsyncLineIterator(fromChunks([encode('a\nb\\\0\nc\n')]))
+    await it.readline()
+    expect(it.readyLine()).toBeNull()
+    expect(decode((await it.readline()) ?? new Uint8Array())).toBe('b\\\0')
+    expect(decode(it.readyLine() ?? new Uint8Array())).toBe('c')
+  })
+
+  it('leaves a ready line past the memory left', async () => {
+    const it = new AsyncLineIterator(fromChunks([encode('a\nabcdefgh\nb\n')]))
+    await it.readline()
+    const ready = (): Promise<Uint8Array | null> => Promise.resolve(it.readyLine())
+    expect(await runWithMemory(new MemoryBudget(4, () => 0), ready)).toBeNull()
+    expect(decode((await ready()) ?? new Uint8Array())).toBe('abcdefgh')
   })
 
   it('reassembles lines across chunk boundaries', async () => {
@@ -235,6 +270,16 @@ describe('SharedInput', () => {
     expect(decode(await materialize(shared))).toBe('c\n')
   })
 
+  // `exec 3< d` then `<&3`: the copy still names the directory, so a command
+  // reading it reports EISDIR and knows which directory it is.
+  it('keeps the directory of a descriptor through a dup', () => {
+    const directory = new DirectoryInput('/data/d')
+    const shared = new SharedInput(directory)
+    expect(shared.directory).toBe(directory)
+    expect(shared.dup().directory).toBe(directory)
+    expect(new SharedInput(encode('x')).dup().directory).toBeNull()
+  })
+
   it('leaves the rest when a reader stops early', async () => {
     const shared = new SharedInput(fromChunks([encode('a\n'), encode('b\n')]))
     const reader = chunks(shared)
@@ -280,4 +325,54 @@ it('lets go of a long line it read', async () => {
   expect((lines as unknown as { buf: Uint8Array }).buf.byteLength).toBe(4)
   expect(decode((await lines.readline()) ?? new Uint8Array())).toBe('end')
   expect((lines as unknown as { buf: Uint8Array }).buf.buffer.byteLength).toBe(0)
+})
+
+// Mirrors Python's test_a_close_that_failed_is_tried_again_by_the_last_owner.
+it('tries a close that failed again when the last owner lets go', async () => {
+  let closes = 0
+  const input: AsyncIterator<Uint8Array> = {
+    next: () => Promise.resolve({ done: true, value: undefined }),
+    return: () => {
+      closes += 1
+      return closes === 1
+        ? Promise.reject(new Error('busy'))
+        : Promise.resolve({ done: true, value: undefined })
+    },
+  }
+  const reader = new AsyncLineIterator(input)
+  await expect(reader.discard()).rejects.toThrow('busy')
+  await reader.release()
+  expect(closes).toBe(2)
+})
+
+// Mirrors Python's
+// test_a_deferred_close_that_failed_is_tried_again_by_the_last_owner.
+it('tries a close that failed behind a pull again when the last owner lets go', async () => {
+  let open = (): void => undefined
+  const gate = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  let returns = 0
+  const input: AsyncIterator<Uint8Array> = {
+    next: async () => {
+      await gate
+      return { done: false, value: new TextEncoder().encode('a\n') }
+    },
+    return: () => {
+      returns += 1
+      return returns === 1
+        ? Promise.reject(new Error('close'))
+        : Promise.resolve({ done: true, value: undefined })
+    },
+  }
+  const reader = new AsyncLineIterator(input)
+  const pending = reader.readline()
+  await reader.discard()
+  open()
+  await pending.catch(() => null)
+  await vi.waitFor(() => {
+    expect(returns).toBe(1)
+  })
+  await reader.release()
+  expect(returns).toBe(2)
 })

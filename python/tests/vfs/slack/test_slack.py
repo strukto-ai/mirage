@@ -48,10 +48,10 @@ def test_vfs_accessor(config):
 
 def test_vfs_commands_registered(config):
     vfs = SlackVFS(config)
-    # 79 native (the whole generic factory set, whose writers answer
+    # 80 native (the whole generic factory set, whose writers answer
     # ENOTSUP at the op Slack lacks, + md5sum/sha1sum/sha384sum/sha512sum);
     # acting on Slack moved to the slack CLI
-    assert len(mount_commands(vfs)) == 83
+    assert len(mount_commands(vfs)) == 90
 
 
 @pytest.mark.asyncio

@@ -16,19 +16,34 @@ export const SEALED = new WeakSet<ArrayBufferLike>()
 /** One reader and bounded asynchronous writes. Closing either endpoint wakes writers. */
 export class BytePipe {
   /**
+   * The pipes the writer may read: its stdin, the `<( )` files of the command
+   * writing now and those open where the pipe was made.
+   */
+  readonly feeders: BytePipe[] = []
+  /** The writer reads an input that is no pipe of a shell line, which may wait on anything. */
+  fedUnsteadily = false
+
+  /**
    * @param capacity The most bytes held before a write waits.
    * @param polled The two ends sit in different requests on an edge runtime,
    * where a wake from one request would run the waiter inside it, so a waiter
    * looks for a change on its own timer instead, every 10 ms.
+   * @param gate Awaited before each write and read, to hold a paused job.
+   * @param shell A pipe between two commands of a shell line, which a
+   * steadily fed writer goes on filling once its reader left (`runsOn`), as a
+   * writer process fills a kernel pipe.
    */
   constructor(
-    private readonly capacity = CAPACITY,
+    readonly capacity = CAPACITY,
     private readonly polled = false,
     private readonly gate: (() => Promise<void> | null) | null = null,
+    private readonly shell = false,
   ) {
     if (!Number.isSafeInteger(capacity) || capacity < CHUNK_SIZE)
       throw new Error('pipe capacity must be an integer from 16384 to 9007199254740991')
   }
+  private steadyWriter = false
+  private written = false
   private chunks: Uint8Array[] = []
   private bytes = 0
   private ended = false
@@ -36,6 +51,7 @@ export class BytePipe {
   private reading = false
   private waiting = false
   private delivered = 0
+  private given = 0
   private accepted = 0
   private failure: Error | undefined
   private wake: (() => void)[] = []
@@ -46,6 +62,38 @@ export class BytePipe {
 
   get closedReader(): boolean {
     return this.readerClosed
+  }
+
+  /**
+   * Whether what reaches this pipe waits on no clock or program: its writer
+   * is one command writing a steady stream (`beginWriter`), from no input but
+   * pipes that are steadily fed in turn. Mirrors Python's steadily_fed.
+   */
+  steadilyFed(): boolean {
+    return (
+      this.steadyWriter &&
+      !this.fedUnsteadily &&
+      this.feeders.every((feeder) => feeder.steadilyFed())
+    )
+  }
+
+  /**
+   * Note a command starting to write here. The first one's stream says
+   * whether the writer is steady (`OutputStream.steady`); a second one means
+   * the writer runs several commands, which may wait between them on a clock
+   * or an input, so it is steady no more. Mirrors Python's begin_writer.
+   */
+  beginWriter(steady: boolean): void {
+    this.steadyWriter = steady && !this.written
+    this.written = true
+  }
+
+  /**
+   * Whether the writer goes on once the reader left, into the room the buffer
+   * had: a shell's pipe, steadily fed. Mirrors Python's runs_on.
+   */
+  runsOn(): boolean {
+    return this.shell && this.steadilyFed()
   }
 
   private notify(): void {
@@ -82,7 +130,7 @@ export class BytePipe {
       while (this.bytes + length > this.capacity && !this.readerClosed && !this.ended)
         await this.changed(signal)
       if (signal?.aborted === true) throw makeAbortError(signal)
-      if (this.readerClosed || this.ended) throw new PipeClosed()
+      if (this.readerClosed || this.ended) throw new PipeClosed(start)
       const piece = data.subarray(start, start + length)
       const lent = SEALED.has(data.buffer) && data.buffer.byteLength <= 2 * this.capacity
       const chunk = lent ? piece : new Uint8Array(piece)
@@ -108,6 +156,11 @@ export class BytePipe {
   /** Wait until the reader consumes accepted writes or closes. */
   async drain(): Promise<void> {
     while (this.accepted < this.delivered && !this.readerClosed) await this.changed()
+  }
+
+  /** Wait until the reader has been handed every accepted write, or closes: unlike `drain`, not until it comes back for more. */
+  async handed(): Promise<void> {
+    while (this.given < this.delivered && !this.readerClosed) await this.changed()
   }
 
   /** Close the writer, preserving buffered bytes and a late failure. */
@@ -176,6 +229,8 @@ export class BytePipe {
           this.notify()
           const held = this.gate?.() ?? null
           if (held !== null) await held
+          this.given += taken.length
+          this.notify()
           yield this.merged(taken)
           this.accepted += taken.length
           this.notify()

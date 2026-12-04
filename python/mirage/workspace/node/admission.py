@@ -41,6 +41,7 @@ from mirage.policy import (
     decision_of,
     policy_denied,
     render_command_deny,
+    resolve_limit,
 )
 from mirage.policy.builtin.permissions import PermissionsPolicy
 from mirage.policy.decisions import call_of
@@ -55,7 +56,9 @@ from mirage.policy.match import (
 from mirage.policy.policies import command_route, settled
 from mirage.policy.types import CommandNode
 from mirage.rs.policy import Encoded
+from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.bytes import encode_text
+from mirage.shell.constants import SIGPIPE
 from mirage.shell.helpers import (
     get_parts,
     get_redirects,
@@ -92,6 +95,7 @@ from mirage.workspace.executor.command.routing import (
     routed_operands,
 )
 from mirage.workspace.executor.command.types import LineReading
+from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.expand.classify import classify_parts
 from mirage.workspace.expand.classify.path import classify_bare_path
 from mirage.workspace.expand.spec_hints import (
@@ -787,6 +791,12 @@ async def admit(
     intrinsic: bool = False,
     unread: frozenset[str] = frozenset(),
     rules_only: bool = False,
+    gated: (
+        tuple[
+            CommandContext, Deny | Ask | None, tuple[Deny | Ask | Route, ...]
+        ]
+        | None
+    ) = None,
 ) -> Refused | Admitted:
     """The command plane's admission of one command: the policy chain,
     then the decisions.
@@ -834,21 +844,26 @@ async def admit(
             takes them.
         rules_only (bool): ask the profile's rules alone, as ``gate``
             takes it.
+        gated (tuple | None): what ``gate`` said about this run already,
+            asked dry by a construct that evaluated the command itself
+            and handed it over, which is read in place of asking again;
+            None asks it.
     """
-    gated = await gate(
-        name,
-        args,
-        operands,
-        session,
-        registry,
-        namespace,
-        stdin,
-        redirects,
-        intrinsic=intrinsic,
-        unread=unread,
-        rules_only=rules_only,
-        line=claimant.occurrence.source if claimant is not None else "",
-    )
+    if gated is None:
+        gated = await gate(
+            name,
+            args,
+            operands,
+            session,
+            registry,
+            namespace,
+            stdin,
+            redirects,
+            intrinsic=intrinsic,
+            unread=unread,
+            rules_only=rules_only,
+            line=claimant.occurrence.source if claimant is not None else "",
+        )
     ctx, asked, answers = gated
     action = await resolved(ctx, asked, registry, cancel, claimant)
     if action is None:
@@ -1078,6 +1093,105 @@ async def admit_test(
     if isinstance(verdict, Refused):
         raise CondRefused(verdict.stderr, verdict.exit_code, verdict.decision)
     return verdict
+
+
+async def loop_command_held(
+    name: str,
+    session: SessionState,
+    registry: MountRegistry,
+    routing: RouteDecision[RuntimeIdentity] | None,
+    consumer: Consumer = Consumer.SESSION,
+) -> bool:
+    """Whether a command the shell runs itself inside a loop (a test,
+    ``echo``, ``printf``, ``:``, ``true``, ``false``, or a call of a
+    function) takes the command path whatever the gate says: the session
+    holds an alias, which may rewrite it, an ``exec`` bound its stdout,
+    where a write goes through the bound descriptor, a limit caps its
+    output, which the command path applies (``guard_io``), the shell
+    ignores PIPE, where a write to a closed pipe fails the command rather
+    than the shell, the name does not resolve to ``consumer`` where the
+    line is placed, a machine is named for it, or a post method watches a
+    command's run. A call also takes it when a RETURN action would run as
+    it returns or ``FUNCNEST`` limits its nesting.
+
+    Args:
+        name (str): the command's name.
+        session (SessionState): the session running the line.
+        registry (MountRegistry): registry holding the policies and the
+            CLI installs.
+        routing (RouteDecision | None): the line's placement.
+        consumer (Consumer): what the name must resolve to: the shell's
+            own builtin, or a function.
+    """
+    if consumer is Consumer.FUNCTION and (
+        session.return_trap or session.env.get("FUNCNEST") is not None
+    ):
+        return True
+    if session.aliases or session._alias_view or session._alias_marks:
+        return True
+    if session.exec_stdout is not None:
+        return True
+    if session.terminal_output:
+        limit = resolve_limit(
+            name,
+            workspace_limits=registry.command_limits,
+            profile_limits=session.command_limits,
+        )
+        if limit is not None and (
+            limit.max_lines is not None or limit.max_bytes is not None
+        ):
+            return True
+    if SIGPIPE in ignored_signals(session):
+        return True
+    if routing is not None and routing.machine is not None:
+        return True
+    if lookup(name, session, registry, routing) is not consumer:
+        return True
+    policies = registry.policies
+    sid = session.session_id
+    return await policies.wants_for(
+        "post_command", sid
+    ) or await policies.wants_for("post_execute", sid)
+
+
+async def loop_command_gate(
+    name: str,
+    words: list[str],
+    session: SessionState,
+    registry: MountRegistry,
+    namespace: Namespace | None,
+    claimant: Claimant | None,
+) -> tuple[CommandContext, Deny | Ask | None, tuple[Deny | Ask | Route, ...]]:
+    """The gate's answer, asked dry as the command path asks it, about a
+    command the shell runs itself inside a loop, one no check of
+    ``loop_command_held`` sends down the command path. A command the gate
+    answers nothing runs in the loop; one it answers runs on the command
+    path, whose gate reads this answer rather than asking again
+    (``admit``'s ``gated``).
+
+    Args:
+        name (str): the command's name.
+        words (list[str]): the words after its name, expanded, as the
+            command takes them (a test's ``]`` included).
+        session (SessionState): the session running the line.
+        registry (MountRegistry): registry holding the policies and the
+            CLI installs.
+        namespace (Namespace | None): the link table.
+        claimant (Claimant | None): the command and its line, None
+            outside a line.
+    """
+    classified = await classified_words(
+        name, words, session, registry, [True] * len(words)
+    )
+    return await gate(
+        name,
+        words,
+        classified[1:],
+        session,
+        registry,
+        namespace,
+        line=claimant.occurrence.source if claimant is not None else "",
+    )
 
 
 def _word_hints(

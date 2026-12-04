@@ -48,7 +48,11 @@ and runs conformance after.
   `linear:conformance` against the pinned real CLI; the shared battery
   exercises the remaining Linear and Trello commands. `server/mcp/main.ts` is a stateless
   streamable-HTTP MCP server for the `cli-mcp` target (built in code) and
-  `cli-mcp-yaml` (built through the YAML loader), shared by both hosts.
+  `cli-mcp-yaml` (built through the YAML loader), shared by both hosts. `server/openapi/main.ts`
+  serves a spec and answers each call with what it received, for `cli-openapi` and
+  `cli-openapi-yaml` the same way. `cli-mcp-flags` (in code) and `cli-openapi-flags`
+  (through the YAML loader) install the same servers with `flags: true`, each
+  subcommand taking one option per argument.
 - `access/`: every way into a workspace (in-app, HTTP, the CLI, MCP over
   HTTP and `mirage mcp`, RPC over HTTP and `mirage rpc`, SSH) under every
   deployment (`dev`, the CLI's own daemon; `token` and `jwt`, the server as a
@@ -539,6 +543,7 @@ flowchart LR
     PY["python/**<br/>minus server, cli, agents, environments"] --> battery & hosting
     SRV["python/mirage/server"] --> hosting
     TSX["typescript/**<br/>core · node · browser"] --> ts & battery & hosting & cloudflare & database
+    QJS["Shared Git option and usage tables and QuickJS guest script in the Python package"] --> ts & battery & hosting & cloudflare & database & runtime
     SRVTS["server package"] --> ts & hosting & cloudflare
     CFP["cloudflare package"] --> cloudflare
     IN["integ/**<br/>minus each job's own directory"] --> ts & battery & hosting & cloudflare
@@ -551,16 +556,16 @@ flowchart LR
     CA["store capacity,<br/>the RAM mutators<br/>and store"] --> fuse
     RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/server/monty_remote"] --> runtime
     ts --> J2["integ-ts"]
-    battery --> J3["integ-shared-py (3) · integ-shared-ts (2)<br/>integ-shared-parity · integ-selftests<br/>integ-facets with wandb · integ-shell-coverage"]
-    hosting --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy"]
-    cloudflare --> CLOUDFLARE["integ-cloudflare<br/>four isolated workerd jobs:<br/>RAM · Drive · Drive folder · other targets"]
+    battery --> J3["integ-shared-py (3) · integ-shared-ts (2)<br/>integ-shared-parity · integ-shell-coverage"]
+    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, then the facets"]
+    hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy<br/>database: mongodb · postgres · chroma · qdrant on both hosts"]
+    cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
     SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts in three jobs · goldens · parity<br/>the shared shards skip these six"]
     battery --> J4["integ-data<br/>integ-tidb-filesystem with the event batteries"]
-    database --> J5["integ-database"]
     observability --> J6["integ-observability"]
     fuse --> J7["integ-fuse · integ-fuse-windows<br/>integ-fskit-macos"]
-    runtime --> J8["integ-runtime (9 legs)<br/>integ-sandboxes: e2b · microsandbox · kubernetes"]
+    runtime --> J8["integ-runtime (7 legs)<br/>integ-sandboxes: e2b · microsandbox · kubernetes"]
 ```
 
 The same wiring from the side of a change. Every library file under
@@ -593,6 +598,8 @@ additional jobs:
 
 Shared TypeScript fixtures under `packages/*/tests/` remain covered by the
 whole-host TypeScript filters, since integration runners import some of them.
+Both hosts' `vfs/google_app` modules, which serve Docs, Sheets and Slides,
+match their existing source filters, including `shared_full`.
 The `src/clis/` entries that install ast-grep, gh, office and the PDF tools
 (in `core`, `node`, `browser` and `cloudflare`) use the same filters: the ts job
 reaches them through the runners and Node's entry points, the browser job
@@ -664,7 +671,8 @@ access corpus checks progress over HTTP SSE and the CLI's stdio relay.
 
 Qdrant's shared query shapes (`core/qdrant/types.py` and `types.ts`) are
 covered by the Python backend glob and the broad TypeScript filter, so
-changes to those types also select the database job.
+changes to those types also select the database battery, which runs in
+`integ-hosting`.
 
 LanceDB's shared query shapes (`core/lancedb/types.py` and `types.ts`) stay
 under the whole-host `hosting` and `ts` filters, whose jobs run the embedded
@@ -717,8 +725,8 @@ building TypeScript; append `python` or `typescript` to select one host.
 
 `integ-cloudflare` runs the corpus's targets for every built-in CLI on the
 Cloudflare host: git on RAM, gh and github, gws and the Google mounts, hf,
-himalaya and email, slack, discord, ntn, linear, trello, airtable, mcp, tvly,
-and search over dify and mem0. `cloudflare/run.ts` starts their fakes through the
+himalaya and email, slack, discord, ntn, linear, trello, airtable, hubspot, mcp,
+tvly, and search over dify and mem0. `cloudflare/run.ts` starts their fakes through the
 launcher (the mcp fake as a process of its own), starts the Cloudflare test
 worker under `wrangler dev`, builds each target's mounts and CLIs as a config
 the way the node adapters build instances, and sends every line over the
@@ -733,6 +741,8 @@ few that check a size a warm cache already knows are named in `cloudflare/run.ts
 and counted apart, and any other `clear_cache` failure fails the run.
 Run it locally with `cd integ && pnpm exec tsx cloudflare/run.ts`, optionally naming
 target ids, after building TypeScript and generating the fakes' Prisma clients.
+CI names two groups a job (`--group gdrive --group ram`): each runs on a worker
+of its own, side by side, against the one set of fakes.
 
 `hosting/tracking.json` also runs on both HTTP hosts, in foreground and
 background modes. It joins job records with policy denials,

@@ -180,6 +180,7 @@ seconds unless set; `0` or `null` lifts it.
 A workspace's `max_memory`, a [size](/home/configuration/workspace#sizes),
 bounds the files in its RAM mounts and each object a command builds while it
 runs: a `$( )` capture, a `read` value, a file read whole, a `jq -s` input,
+what `awk`'s arrays hold,
 the parts an `officecli` document links to (and, in a Word document or a deck,
 their parsed elements), a stream `pdftotext` decodes, or a Monty, Pyodide or QuickJS program's memory. Such an object must fit in what
 the RAM files leave. It is 96 MB unless set; `null` lifts it. Commands running
@@ -188,7 +189,8 @@ their sum. The read cache has its own [limit](/home/infrastructure/file-cache).
 
 - A write that would pass it fails with `Disk quota exceeded`.
 - A command whose object passes it fails with `<command>: memory exhausted`,
-  and the line goes on. A capture or `read` that passes it ends the line with
+  and the line goes on; `awk` stops as mawk does, with `awk: out of memory`
+  and exit 2. A capture or `read` that passes it ends the line with
   `line: memory exhausted` and exit 1.
 - A `python3` run raises `MemoryError`, and a `node` run gets
   `InternalError: out of memory`.

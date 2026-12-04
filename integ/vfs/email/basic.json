@@ -496,7 +496,7 @@
       "command": "file /mail/INBOX/2026-01-05/Q2_Budget_Review__1/notes.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/mail/INBOX/2026-01-05/Q2_Budget_Review__1/notes.txt: text\n",
+        "stdout": "/mail/INBOX/2026-01-05/Q2_Budget_Review__1/notes.txt: ASCII text\n",
         "stderr": ""
       }
     },
@@ -509,7 +509,7 @@
       "command": "file /mail/INBOX/2026-01-05/Q2_Budget_Review__1/budget.csv",
       "expect": {
         "exit": 0,
-        "stdout": "/mail/INBOX/2026-01-05/Q2_Budget_Review__1/budget.csv: csv\n",
+        "stdout": "/mail/INBOX/2026-01-05/Q2_Budget_Review__1/budget.csv: ASCII text\n",
         "stderr": ""
       }
     },

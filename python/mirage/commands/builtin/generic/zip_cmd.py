@@ -214,8 +214,8 @@ async def zip_generic(
             # Info-ZIP never stores the archive it is writing.
             if read is not None and read.virtual == archive.virtual:
                 continue
-            mtime, mode = (
-                (link_time(links, entry.name_path), None)
+            mtime, mode, size = (
+                (link_time(links, entry.name_path), None, None)
                 if entry.kind == "link"
                 else await recorded_stamp(stat, read or entry.stamped)
             )
@@ -228,6 +228,7 @@ async def zip_generic(
                 "mtime": None if mtime is None else local_seconds(mtime, zone),
                 "utc": mtime,
                 "mode": mode,
+                "size": size,
                 "source": byte_view(entry.name_path),
             }
             if read is not None:

@@ -552,6 +552,8 @@ pub(crate) struct Reply {
     pub(crate) kind: Option<String>,
     /// The permission bits a stat found, where the host keeps them.
     pub(crate) mode: Option<u32>,
+    /// The length of the file a stat found, where the host knows it.
+    pub(crate) length: Option<u64>,
     /// The modification time a stat found, where the host keeps one.
     pub(crate) mtime: Option<i64>,
     /// That time as the session's wall clock reads it, counted in seconds
@@ -592,6 +594,12 @@ impl Reply {
         self.errno
             .as_deref()
             .is_some_and(|errno| conditions.contains(&errno))
+    }
+
+    /// Whether the input opened and only its read failed: a directory,
+    /// or a standard input no read can use (`<&-`, `0<&1`).
+    pub(crate) fn read_after_open(&self) -> bool {
+        self.names(&["EISDIR", "EBADF"])
     }
 }
 

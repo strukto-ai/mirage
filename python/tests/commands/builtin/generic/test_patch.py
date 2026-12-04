@@ -98,3 +98,650 @@ def test_patch_R(env):
     env.run("patch -R -p1 -i /data/fix.patch")
     result = env.run("cat /data/f.txt")
     assert "hello" in result
+
+
+GNU_PATCH = [
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch f < p; "
+        "cat f",
+        "patching file f\na\nx\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -R g < p; "
+        "cat g",
+        "patching file g\na\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch --dry-run f < p; "
+        "cat f",
+        "checking file f\na\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -o out f < p; "
+        "cat out",
+        "patching file out (read from f)\na\nx\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -i p f; "
+        "cat f",
+        "patching file f\na\nx\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -b f < p; "
+        "cat f.orig",
+        "patching file f\na\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch f < p; "
+        "patch f < p; "
+        "echo rc=$?",
+        "patching file f\n"
+        "patching file f\n"
+        "Reversed (or previously applied) patch detected!  Assume -R? [n] \n"
+        "Apply anyway? [n] \n"
+        "Skipping patch.\n"
+        "1 out of 1 hunk ignored -- saving rejects to file f.rej\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -N f < p; "
+        "patch -N f < p; "
+        "echo rc=$?",
+        "patching file f\n"
+        "patching file f\n"
+        "Reversed (or previously applied) patch detected!  Skipping patch.\n"
+        "1 out of 1 hunk ignored -- saving rejects to file f.rej\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "patch nope < /dev/null; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'junk\\n' > p; patch f < p; echo rc=$?",
+        "rc=2\n",
+        "patch: **** Only garbage was found in the patch input.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -s f < p; "
+        "cat f",
+        "a\nx\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; patch -i nope f; echo rc=$?",
+        "rc=2\n",
+        "patch: **** Can't open patch file nope : No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; printf 'a\\n' > f; patch -i d f; echo rc=$?",
+        "rc=2\n",
+        "patch: **** read error : Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch f p; "
+        "cat f",
+        "patching file f\na\nx\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch f p extra; "
+        "echo rc=$?",
+        "rc=2\n",
+        "patch: extra: extra operand\n"
+        "patch: Try 'patch --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > g; "
+        "diff -u /dev/null g > p; "
+        "rm g; "
+        "patch < p; "
+        "echo rc=$?; "
+        "cat g",
+        "patching file g\nrc=0\na\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "diff -u f /dev/null > p; "
+        "patch -E < p; "
+        "echo rc=$?; "
+        "ls",
+        "patching file f\nrc=0\np\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "diff -u f /dev/null > p; "
+        "patch < p; "
+        "echo rc=$?; "
+        "ls; "
+        "wc -c < f",
+        "patching file f\nrc=0\np\n",
+        "bash: line 1: f: No such file or directory\n",
+        1,
+    ),
+    (
+        "mkdir d; "
+        "printf 'a\\nb\\nc\\n' > d/f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u d/f g > p; "
+        "patch -d d -p0 f < p; "
+        "echo rc=$?; "
+        "cat d/f",
+        "patching file f\nrc=0\na\nx\nc\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p a/x b/x; "
+        "printf '1\\n' > a/x/f; "
+        "printf '2\\n' > b/x/f; "
+        "diff -u a/x/f b/x/f > p; "
+        "mkdir -p c/x; "
+        "printf '1\\n' > c/x/f; "
+        "cd c; "
+        "patch -p1 < ../p; "
+        "echo rc=$?; "
+        "cat x/f",
+        "patching file x/f\nrc=0\n2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -o - f < p",
+        "a\nx\nc\n",
+        "patching file - (read from f)\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -b -z .bak f < p; "
+        "cat f.bak",
+        "patching file f\na\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -b -V numbered f < p; "
+        "ls",
+        "patching file f\nf\nf.~1~\ng\np\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -B pre/ f < p; "
+        "echo rc=$?",
+        "patching file f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -R f < p; "
+        "echo rc=$?",
+        "patching file f\n"
+        "Unreversed patch detected!  Ignore -R? [n] \n"
+        "Apply anyway? [n] \n"
+        "Skipping patch.\n"
+        "1 out of 1 hunk ignored -- saving rejects to file f.rej\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -f -R f < p; "
+        "echo rc=$?",
+        "patching file f\n"
+        "Hunk #1 FAILED at 1.\n"
+        "1 out of 1 hunk FAILED -- saving rejects to file f.rej\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -t f < p; "
+        "patch -t f < p; "
+        "echo rc=$?",
+        "patching file f\n"
+        "patching file f\n"
+        "Reversed (or previously applied) patch detected!  Assuming -R.\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch --forward f < p; "
+        "patch --forward f < p; "
+        "echo rc=$?",
+        "patching file f\n"
+        "patching file f\n"
+        "Reversed (or previously applied) patch detected!  Skipping patch.\n"
+        "1 out of 1 hunk ignored -- saving rejects to file f.rej\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nb\\nc\\n' > f; "
+        "printf 'a b\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "printf 'a  b\\nb\\nc\\n' > f; "
+        "patch -l f < p; "
+        "echo rc=$?; "
+        "cat f",
+        "patching file f\nrc=0\na  b\nx\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n4\\n5\\n6\\n' > f; "
+        "printf '1\\n2\\nX\\n4\\n5\\n6\\n' > g; "
+        "diff -u f g > p; "
+        "printf '0\\n1\\n2\\n3\\n4\\n5\\n6\\n' > f; "
+        "patch f < p; "
+        "echo rc=$?; "
+        "cat f",
+        "patching file f\n"
+        "Hunk #1 succeeded at 2 with fuzz 1 (offset 1 line).\n"
+        "rc=0\n"
+        "0\n"
+        "1\n"
+        "2\n"
+        "X\n"
+        "4\n"
+        "5\n"
+        "6\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n4\\n5\\n6\\n' > f; "
+        "printf '1\\n2\\nX\\n4\\n5\\n6\\n' > g; "
+        "diff -u f g > p; "
+        "printf '1\\nZ\\n3\\n4\\n5\\n6\\n' > f; "
+        "patch -F0 f < p; "
+        "echo rc=$?",
+        "patching file f\n"
+        "Hunk #1 FAILED at 1.\n"
+        "1 out of 1 hunk FAILED -- saving rejects to file f.rej\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n4\\n5\\n6\\n' > f; "
+        "printf '1\\n2\\nX\\n4\\n5\\n6\\n' > g; "
+        "diff -u f g > p; "
+        "printf '1\\nZ\\n3\\n4\\n5\\n6\\n' > f; "
+        "patch -F3 f < p; "
+        "echo rc=$?; "
+        "cat f",
+        "patching file f\n"
+        "Hunk #1 succeeded at 1 with fuzz 3.\n"
+        "rc=0\n"
+        "1\n"
+        "Z\n"
+        "X\n"
+        "4\n"
+        "5\n"
+        "6\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch --verbose f < p | head -3",
+        "Hmm...  Looks like a unified diff to me...\n"
+        "The text leading up to this was:\n"
+        "--------------------------\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch --quiet f < p; "
+        "echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -u f < p; "
+        "cat f",
+        "patching file f\na\nx\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch --bogus f < p; "
+        "echo rc=$?",
+        "rc=2\n",
+        "patch: unrecognized option '--bogus'\n"
+        "patch: Try 'patch --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -p x f < p; "
+        "echo rc=$?",
+        "rc=2\n",
+        "patch: **** strip count x is not a number\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "mkdir d; "
+        "patch d < p; "
+        "echo rc=$?",
+        "File d is not a regular file -- refusing to patch\n"
+        "1 out of 1 hunk ignored -- saving rejects to file d.rej\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "ln -s f l; "
+        "patch l < p; "
+        "echo rc=$?; "
+        "cat f",
+        "File l is not a regular file -- refusing to patch\n"
+        "1 out of 1 hunk ignored -- saving rejects to file l.rej\n"
+        "rc=1\n"
+        "a\n"
+        "b\n"
+        "c\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch nope < p; "
+        "echo rc=$?",
+        "patching file nope\n"
+        "Hunk #1 FAILED at 1.\n"
+        "Cannot stat file nope, skipping backup\n"
+        "1 out of 1 hunk FAILED -- saving rejects to file nope.rej\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "sed -i 's#^+++ g#+++ f#' p; "
+        "patch < p; "
+        "echo rc=$?; "
+        "cat f",
+        "patching file f\nrc=0\na\nx\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'diff --git a/f b/f\\nold mode 100644\\nnew mode 100755\\n' > p; "
+        "printf 'a\\n' > f; "
+        "patch -p1 < p; "
+        "echo rc=$?; "
+        "ls -l f | cut -c1-10",
+        "patching file f\nrc=0\n-rwxr-xr-x\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "printf 'diff --git a/f b/g\\nsimilarity index 100%%\\nrename from f\\n"
+        "rename to g\\n' > p; "
+        "patch -p1 < p; "
+        "echo rc=$?; "
+        "ls",
+        "patching file g (renamed from f)\nrc=0\ng\np\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'diff --git a/f b/f\\ndeleted file mode 100644\\n--- a/f\\n"
+        "+++ /dev/null\\n@@ -1,2 +0,0 @@\\n-a\\n-b\\n' > p; "
+        "patch -p1 < p; "
+        "echo rc=$?; "
+        "ls",
+        "patching file f\nrc=0\np\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'diff --git a/n b/n\\nnew file mode 100644\\n--- /dev/null\\n"
+        "+++ b/n\\n@@ -0,0 +1 @@\\n+x\\n' > p; "
+        "patch -p1 < p; "
+        "echo rc=$?; "
+        "cat n",
+        "patching file n\nrc=0\nx\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "printf 'a\\nb\\nc\\n' > h; "
+        "diff -u h g >> p; "
+        "patch < p; "
+        "echo rc=$?",
+        "patching file f\npatching file h\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "printf -- '--- f\\n+++ f\\n@@ -1 +1 @@\\n-a\\n+b\\n"
+        "\\\\ No newline at end of file\\n' > p; "
+        "patch f < p; "
+        "echo rc=$?; "
+        "od -c f | head -1",
+        "patching file f\nrc=0\n0000000   b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch --dry-run -R f < p; "
+        "echo rc=$?",
+        "checking file f\n"
+        "Unreversed patch detected!  Ignore -R? [n] \n"
+        "Apply anyway? [n] \n"
+        "Skipping patch.\n"
+        "1 out of 1 hunk ignored\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch --reject-file=- f < p; "
+        "echo rc=$?",
+        "patching file f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -o out f < p; "
+        "patch -o out f < p; "
+        "echo rc=$?; "
+        "cat out",
+        "patching file out (read from f)\n"
+        "patching file out (read from f)\n"
+        "rc=0\n"
+        "a\n"
+        "x\n"
+        "c\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch -o nope/out f < p; "
+        "echo rc=$?",
+        "rc=2\n",
+        "patch: **** Can't create file nope/out : No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch --reverse g < p; "
+        "cat g",
+        "patching file g\na\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch --input=p f; "
+        "cat f",
+        "patching file f\na\nx\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g > p; "
+        "patch --input p --strip 0 f; "
+        "cat f",
+        "patching file f\na\nx\nc\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_PATCH)
+async def test_patch_answers_as_gnu_patch_does(line, stdout, stderr, status):
+    # Outputs from GNU patch 2.8 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

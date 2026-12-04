@@ -13,14 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { compileSpec } from '../../../commands/spec/compile.ts'
-import { flagKwargName } from '../../../commands/spec/constants.ts'
+import {
+  BZIP2_FAMILY,
+  STANDARD_SPELLINGS,
+  flagKwargName,
+} from '../../../commands/spec/constants.ts'
 import { parseCommand, parseToKwargs } from '../../../commands/spec/parser.ts'
+import { shortFirstFlag } from '../../../commands/spec/standard.ts'
 import {
   ambiguousOptionError,
-  clapBuiltin,
-  clapInvalidValue,
-  clapMissingValue,
-  clapUnknownOption,
   invalidArgumentError,
   invalidFloatError,
   invalidIntError,
@@ -88,6 +89,18 @@ function takeSpelling(
   const taken = spellings.get(rstripSlash(value) || '/')?.shift()
   if (taken !== undefined) return taken
   return scopeMap.get(value) ?? synthesizePathSpec(value, rawPath, cwd)
+}
+
+/** A BZIP2_FAMILY program's refusal, as its own flag scan finds it: the
+ * word that scan stops at, or none. Mirrors Python's `_short_first_refusal`. */
+function shortFirstRefusal(
+  spec: CommandSpec,
+  argv: readonly string[],
+  cmdName: string,
+): [string[], string[]] {
+  const stop = shortFirstFlag(spec, argv, STANDARD_SPELLINGS[cmdName] ?? {})
+  if (stop === null || stop[1]) return [[], []]
+  return [[stop[0]], ['invalid']]
 }
 
 export function parseFlags(
@@ -198,14 +211,18 @@ export function parseFlags(
         texts.push(value)
       }
     })
+    const [invalidOptions, optionErrorKinds] =
+      parsed.builtin && BZIP2_FAMILY.has(cmdName)
+        ? shortFirstRefusal(spec, argv, cmdName)
+        : [parsed.invalidOptions, parsed.optionErrorKinds]
     return {
       paths,
       texts,
       flagKwargs,
       warnings: parsed.warnings,
-      invalidOptions: parsed.invalidOptions,
+      invalidOptions,
       ambiguousOptions: parsed.ambiguousOptions,
-      optionErrorKinds: parsed.optionErrorKinds,
+      optionErrorKinds,
       needsValueOptions: parsed.needsValueOptions,
       invalidValueOptions: parsed.invalidValueOptions,
       ambiguousValueOptions: parsed.ambiguousValueOptions,
@@ -213,6 +230,7 @@ export function parseFlags(
       invalidFloatOptions: parsed.invalidFloatOptions,
       missingRequiredOptions: parsed.missingRequiredOptions,
       oldOptionNeedsValue: parsed.oldOptionNeedsValue,
+      oldOptionRefusal: parsed.oldOptionRefusal,
       missingRequiredOperands: parsed.missingRequiredOperands,
       typedDests: parsed.typedDests,
       builtin: parsed.builtin,
@@ -241,6 +259,7 @@ export function parseFlags(
     invalidFloatOptions: [],
     missingRequiredOptions: [],
     oldOptionNeedsValue: null,
+    oldOptionRefusal: null,
     missingRequiredOperands: [],
     typedDests: [],
     builtin: false,
@@ -264,6 +283,11 @@ export function optionError(cmdName: string, parsed: ParsedCommand): [Uint8Array
   if (parsed.oldOptionNeedsValue !== null) {
     return oldOptionError(cmdName, parsed.oldOptionNeedsValue, builtin)
   }
+  // head and tail read their first word as an obsolete count before
+  // getopt runs, so what they refuse there outranks the scan too.
+  if (parsed.oldOptionRefusal !== null) {
+    return [new TextEncoder().encode(`${parsed.oldOptionRefusal}\n`), 1]
+  }
   // The first refusal on the line, whichever check made it: GNU stops at
   // the first offending token, so `grep --c --bogus` reports the
   // ambiguity, the reversed line reports --bogus, and `numfmt --from=bad
@@ -273,16 +297,7 @@ export function optionError(cmdName: string, parsed: ParsedCommand): [Uint8Array
   // "unexpected_value" share invalidOptions: a boolean long handed a value
   // is not an unrecognized option, and getopt_long words it differently
   // (`grep --byte-offset=2`).
-  const clap = clapBuiltin(cmdName, builtin)
   for (const kind of parsed.optionErrorKinds) {
-    if (clap && kind === 'invalid')
-      return clapUnknownOption(cmdName, parsed.invalidOptions[0] ?? '')
-    if (clap && kind === 'needs_value')
-      return clapMissingValue(cmdName, parsed.needsValueOptions[0] ?? '')
-    if (clap && kind === 'value') {
-      const badValue = parsed.invalidValueOptions[0]
-      if (badValue !== undefined) return clapInvalidValue(cmdName, badValue[0], badValue[1])
-    }
     if (kind === 'ambiguous') {
       const ambiguous = parsed.ambiguousOptions[0]
       if (ambiguous !== undefined) return ambiguousOptionError(cmdName, ...ambiguous, builtin)

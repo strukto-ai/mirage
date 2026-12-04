@@ -29,13 +29,11 @@ import {
   PYTHON_GROUP,
   WHOLE_LINE,
 } from './constants.ts'
-import { QuickJsRuntime } from './js/quickjs/runtime.ts'
 import { LanguageRuntime } from './language.ts'
 import { isLineExecutor, isProcessExecutor, type LineExecutorMixin } from './mixin.ts'
 import { RemoteRuntime } from './machine/runtime.ts'
 import { remoteUrl, type MontyConfig } from './python/monty/config.ts'
 import { MontyRuntime } from './python/monty/index.ts'
-import { PyodideRuntime } from './python/pyodide/runtime.ts'
 import { WorkspaceRuntime } from './workspace.ts'
 
 // Null prototype: runtime names come from config, and a name like
@@ -50,9 +48,7 @@ const NAMED: Record<
     (new (options?: RuntimeOptions<never>) => Runtime) & Pick<typeof Runtime, 'configFields'>
   >,
   {
-    pyodide: PyodideRuntime,
     monty: MontyRuntime,
-    quickjs: QuickJsRuntime,
     workspace: WorkspaceRuntime,
     remote: RemoteRuntime,
   },
@@ -61,13 +57,23 @@ const NAMED: Record<
 // The runtimes @struktoai/mirage-node registers when it is imported.
 const NODE_RUNTIMES: readonly string[] = ['local', 'sandlock']
 
-/** Why a name a config may carry is not registered here, and where it lives. */
-const RUNTIME_HINTS: Record<string, string> = {
+// The in-process engines `runtime/engines` registers for the node and browser hosts.
+const ENGINE_RUNTIMES: readonly string[] = ['pyodide', 'quickjs']
+
+/** Why a name a config may carry is not registered here, and where it lives; a host may word its own. */
+export const RUNTIME_HINTS: Record<string, string> = {
   ...Object.fromEntries(
     NODE_RUNTIMES.map((name) => [
       name,
       "a host machine's programs run through @struktoai/mirage-node; import that package " +
         "to register them. Browser worlds run 'monty', 'pyodide' and 'quickjs' in process",
+    ]),
+  ),
+  ...Object.fromEntries(
+    ENGINE_RUNTIMES.map((name) => [
+      name,
+      `runtime '${name}' runs on the node and browser hosts; import @struktoai/mirage-node ` +
+        'or @struktoai/mirage-browser to register it',
     ]),
   ),
   wasi:
@@ -108,7 +114,11 @@ export type MachineSpecs = Record<string, MachineSpec> | readonly (MachineHandle
 // when they load, so `registerRuntime` can refuse to shadow one the way
 // the VFS and CLI registries refuse a builtin name. A package's own
 // registration is the first under its name; any later one shadows it.
-const BUILTIN_RUNTIMES: ReadonlySet<string> = new Set([...Object.keys(NAMED), ...NODE_RUNTIMES])
+const BUILTIN_RUNTIMES: ReadonlySet<string> = new Set([
+  ...Object.keys(NAMED),
+  ...NODE_RUNTIMES,
+  ...ENGINE_RUNTIMES,
+])
 
 /**
  * Register a runtime class under a config name. Host-side only, like

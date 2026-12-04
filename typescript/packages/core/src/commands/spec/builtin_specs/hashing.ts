@@ -34,11 +34,41 @@ const B2SUM = new CommandSpec({
   arguments: [new Argument(['-l', '--length']), ...CHECKSUM.arguments],
 })
 
+// cksum reads each -a and -l itself, in the order typed, so its refusal of
+// one comes where coreutils 9.7 gives it.
+const CKSUM = new CommandSpec({
+  arguments: [
+    new Argument(['-a', '--algorithm']),
+    new Argument(['-l', '--length']),
+    new Argument('--base64', { action: 'store_true' }),
+    new Argument('--raw', { action: 'store_true' }),
+    new Argument('--untagged', { action: 'store_true' }),
+    new Argument('--debug', { action: 'store_true' }),
+    ...CHECKSUM.arguments,
+  ],
+})
+
+const SUM = new CommandSpec({
+  arguments: [
+    new Argument('-r', { action: 'store_true' }),
+    new Argument(['-s', '--sysv'], { action: 'store_true' }),
+    PATHS_OPERAND,
+  ],
+})
+
 export const SPECS: Record<string, CommandSpec> = {
   base64: new CommandSpec({
     arguments: [
       new Argument(['-d', '--decode'], { action: 'store_true' }),
       new Argument('-D', { action: 'store_true' }),
+      new Argument(['-w', '--wrap']),
+      new Argument(['-i', '--ignore-garbage'], { action: 'store_true' }),
+      PATH_OPERAND,
+    ],
+  }),
+  base32: new CommandSpec({
+    arguments: [
+      new Argument(['-d', '--decode'], { action: 'store_true' }),
       new Argument(['-w', '--wrap']),
       new Argument(['-i', '--ignore-garbage'], { action: 'store_true' }),
       PATH_OPERAND,
@@ -70,6 +100,7 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument('--strip-trailing-cr', { action: 'store_true' }),
       new Argument('--speed-large-files', { action: 'store_true' }),
       new Argument('--horizon-lines', { action: 'append' }),
+      new Argument(['-d', '--minimal'], { action: 'store_true' }),
       new Argument(['-a', '--text'], { action: 'store_true' }),
       // The output styles; two different ones are refused.
       new Argument('--normal', { action: 'store_true' }),
@@ -82,6 +113,17 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument('-U'),
       new Argument('--unified', { nargs: '?', attachedOnly: true }),
       new Argument(['-y', '--side-by-side'], { action: 'store_true' }),
+      // A merged output, written by formats; one given twice must be the
+      // same format.
+      new Argument(['-D', '--ifdef'], { action: 'append' }),
+      new Argument('--line-format', { action: 'append' }),
+      new Argument('--old-line-format', { action: 'append' }),
+      new Argument('--new-line-format', { action: 'append' }),
+      new Argument('--unchanged-line-format', { action: 'append' }),
+      new Argument('--old-group-format', { action: 'append' }),
+      new Argument('--new-group-format', { action: 'append' }),
+      new Argument('--unchanged-group-format', { action: 'append' }),
+      new Argument('--changed-group-format', { action: 'append' }),
       new Argument(['-W', '--width']),
       new Argument('--left-column', { action: 'store_true' }),
       new Argument('--suppress-common-lines', { action: 'store_true' }),
@@ -89,6 +131,7 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument(['-F', '--show-function-line'], { action: 'append' }),
       new Argument(['-t', '--expand-tabs'], { action: 'store_true' }),
       new Argument(['-T', '--initial-tab'], { action: 'store_true' }),
+      new Argument('--tabsize', { action: 'append' }),
       new Argument(['-L', '--label'], { action: 'append' }),
       new Argument('--color', { nargs: '?', attachedOnly: true }),
       new Argument(['-q', '--brief'], { action: 'store_true' }),
@@ -98,6 +141,9 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument('--no-dereference', { action: 'store_true' }),
       new Argument(['-x', '--exclude'], { action: 'append' }),
       new Argument(['-X', '--exclude-from'], { action: 'append', type: 'path' }),
+      new Argument(['-S', '--starting-file'], { action: 'append' }),
+      new Argument('--ignore-file-name-case', { action: 'store_true' }),
+      new Argument('--no-ignore-file-name-case', { action: 'store_true' }),
       new Argument(['--from-file'], { action: 'append', type: 'path' }),
       new Argument(['--to-file'], { action: 'append', type: 'path' }),
       new Argument(['-s', '--report-identical-files'], { action: 'store_true' }),
@@ -121,12 +167,14 @@ export const SPECS: Record<string, CommandSpec> = {
   }),
   md5sum: CHECKSUM,
   b2sum: B2SUM,
+  cksum: CKSUM,
+  sum: SUM,
   patch: new CommandSpec({
     arguments: [
-      new Argument('-p'),
-      new Argument('-R', { action: 'store_true' }),
-      new Argument('-i', { type: 'path' }),
-      new Argument('-N', { action: 'store_true' }),
+      new Argument(['-p', '--strip']),
+      new Argument(['-R', '--reverse'], { action: 'store_true' }),
+      new Argument(['-i', '--input'], { type: 'path' }),
+      new Argument(['-N', '--forward'], { action: 'store_true' }),
       // Each -d changes directory from where the one before left it, before
       // anything is read, the operands and -i included.
       new Argument(['-d', '--directory'], { action: 'append' }),

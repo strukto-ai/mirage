@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from mirage.bridge.sync import handed
 from mirage.concurrency.worker import Worker
 
 
@@ -50,3 +51,23 @@ async def test_failed_stop_retains_child_and_refuses_more_work(monkeypatch):
     finally:
         monkeypatch.setattr(process, "kill", kill)
         await worker.close(retry=True)
+
+
+def test_a_stop_on_another_loop_kills_and_hands_the_reap_back():
+    # A sync `with Workspace` exiting inside a running loop closes on the
+    # bridge's loop while the process belongs to the loop that spawned it,
+    # whose pipes answer only there: awaiting them from the closing loop
+    # failed the close, so the kill lands now and the spawning loop reaps.
+    owner = asyncio.new_event_loop()
+    worker = Worker()
+    try:
+        owner.run_until_complete(worker.call(time.monotonic))
+        process = worker._process
+        assert process is not None
+        asyncio.run(worker.close())
+        assert worker._process is None
+        owner.run_until_complete(handed())
+        assert process.returncode is not None
+    finally:
+        owner.run_until_complete(worker.close())
+        owner.close()

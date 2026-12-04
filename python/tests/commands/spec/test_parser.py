@@ -1389,6 +1389,29 @@ def test_tape_records_each_operand_among_the_options():
     ]
 
 
+def test_tape_records_tars_operands_among_its_positional_options():
+    parsed = parse_command(
+        SPECS["tar"],
+        ["-cf", "a.tar", "--no-recursion", "d", "--recursion", "e"],
+        "/",
+        "tar",
+    )
+    assert [
+        entry
+        for entry in parsed.flags.occurrences
+        if entry[0] in ("", "--no-recursion", "--recursion")
+    ] == [
+        ("--no-recursion", True),
+        ("", "d"),
+        ("--recursion", True),
+        ("", "e"),
+    ]
+    listed = parse_command(
+        SPECS["tar"], ["-f", "a.tar", "d", "-t"], "/", "tar"
+    )
+    assert listed.texts() == ["d"]
+
+
 def test_tape_records_a_dash_number_where_it_was_typed():
     parsed = parse_command(
         SPECS["grep"], ["-C0", "-2", "-n1", "x", "f"], "/", "grep"
@@ -2105,6 +2128,33 @@ def test_fixed_nargs_store_replaces_the_previous_list(nargs, words, expected):
     assert parsed.option_error_kinds == []
 
 
+@pytest.mark.parametrize(
+    "words, needs",
+    [
+        (["-p", "4", "5"], ["p"]),
+        (["--point", "4"], ["--point"]),
+        (["-p4", "5"], ["p"]),
+        (["-vp", "4", "5"], ["p"]),
+        (["-vp4"], ["p"]),
+    ],
+)
+def test_fixed_nargs_short_of_its_values_needs_a_value(words, needs):
+    # A fixed-width option the line runs out on before its last value is
+    # refused as one missing its argument, typed alone, with a value
+    # attached, or at the end of a cluster.
+    spec = CommandSpec(
+        arguments=(
+            Argument("-p", "--point", nargs=3),
+            Argument("-v", action="store_true"),
+        )
+    )
+    parsed = parse_command(spec, words, "/")
+    assert (parsed.option_error_kinds, parsed.needs_value_options) == (
+        ["needs_value"],
+        needs,
+    )
+
+
 def test_fixed_nargs_extend_and_path_classification():
     spec = CommandSpec(
         arguments=(Argument("--files", nargs=2, action="extend", type="path"),)
@@ -2237,60 +2287,4 @@ def test_word_paths_name_a_directory_for_a_dash_given_to_cp_t():
         None,
         "/d/-",
         "/d/a",
-    ]
-
-
-def test_a_remainder_option_takes_the_words_up_to_a_lone_semicolon():
-    parsed = parse_command(
-        SPECS["fd"],
-        [
-            "-t",
-            "f",
-            "core",
-            "src",
-            "-x",
-            "ast-grep",
-            "outline",
-            "{}",
-            "--items",
-            "all",
-        ],
-        "/",
-    )
-    assert parsed.flags["--exec"] == [
-        "ast-grep",
-        "outline",
-        "{}",
-        "--items",
-        "all",
-    ]
-    assert parsed.texts() == ["core"]
-    assert parsed.paths() == ["/src"]
-    ended = parse_command(
-        SPECS["fd"], ["-x", "echo", "{}", ";", "pat", "-H"], "/"
-    )
-    assert ended.flags["--exec"] == ["echo", "{}"]
-    assert ended.flags["--hidden"] is True
-    assert ended.texts() == ["pat"]
-
-
-def test_a_remainder_option_in_a_short_cluster_and_with_no_words():
-    clustered = parse_command(SPECS["fd"], ["-Hx", "echo"], "/")
-    assert clustered.flags["--hidden"] is True
-    assert clustered.flags["--exec"] == ["echo"]
-    assert parse_command(SPECS["fd"], ["-X"], "/").flags["--exec-batch"] == []
-
-
-def test_each_remainder_occurrence_and_a_clap_operand_keep_their_place():
-    parsed = parse_command(
-        SPECS["fd"],
-        ["-x", "echo", "a", ";", "pat", "-x", "echo", "b", ";", "src"],
-        "/",
-        "fd",
-    )
-    assert parsed.flags.occurrences == [
-        ("--exec", ["echo", "a"]),
-        ("", "pat"),
-        ("--exec", ["echo", "b"]),
-        ("", "src"),
     ]

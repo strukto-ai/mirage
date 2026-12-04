@@ -14,6 +14,7 @@
 // Mirrors python/tests/commands/builtin/generic/test_gzip.py.
 
 import { expect, it } from 'vitest'
+import { compressionCases } from '../../../../tests/fixtures/compression.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { Files } from '../../../workspace/files.ts'
@@ -24,6 +25,8 @@ import { gzipGeneric } from './gzip.ts'
 import { gunzip } from '../../../utils/compress.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { materialize } from '../../../io/types.ts'
+
+compressionCases('gzip')
 
 it.each([false, true])('compression skips suffixes or reports late errors: %s', async (skipped) => {
   const reads: string[] = []

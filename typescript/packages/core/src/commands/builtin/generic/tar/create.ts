@@ -36,7 +36,7 @@ import {
   SELF_DUMP,
   USAGE_HINT,
 } from './constants.ts'
-import type { CreateResult, Member } from './types.ts'
+import type { CreateResult, Member, Notice } from './types.ts'
 
 /** One --exclude or -X pattern and how it was asked to match. Mirrors Python's Exclusion. */
 export interface Exclusion {
@@ -46,7 +46,12 @@ export interface Exclusion {
 }
 
 function refusal(notices: string[]): CreateResult {
-  return { members: [], notices, exitCode: CREATE_ERROR_EXIT, write: false }
+  return {
+    members: [],
+    notices: notices.map((line) => ({ line, before: 0 })),
+    exitCode: CREATE_ERROR_EXIT,
+    write: false,
+  }
 }
 
 // Whether GNU's `--exclude` pattern matches this member name. GNU's
@@ -111,22 +116,24 @@ export function stripPrefix(spelled: string): [string, string] {
     const prefix = segments.slice(0, last + 1).join('/')
     return [rest, rest !== '' ? `${prefix}/` : prefix]
   }
-  if (spelled.startsWith('/')) return [lstripSlash(spelled), '/']
+  if (spelled.startsWith('/')) {
+    const name = lstripSlash(spelled)
+    return [name, spelled.slice(0, spelled.length - name.length)]
+  }
   return [spelled, '']
 }
 
-// GNU's notice for a prefix it refused to store.
-function removingLeading(prefix: string): string {
-  return `tar: Removing leading \`${prefix}' from member names`
+// GNU's notice for a prefix it refused to store: from member names, or from
+// the hard link targets GNU records a file's name as.
+function removingLeading(prefix: string, what = 'member names'): string {
+  return `tar: Removing leading \`${prefix}' from ${what}`
 }
 
-// Announce a removed prefix the first time this run drops it. Emitted in
-// place rather than collected and prepended, because GNU interleaves
-// these with the per-operand errors in operand order.
-function announcePrefix(prefix: string, dropped: string[], notices: string[]): void {
-  if (prefix === '' || dropped.includes(prefix)) return
-  dropped.push(prefix)
-  notices.push(removingLeading(prefix))
+// Where a path falls in a walk that lists a directory before what it holds
+// and siblings sorted: its components joined by NUL, which sorts below every
+// character a name holds, so they compare in turn.
+function walkKey(path: string): string {
+  return rstripSlash(path).split('/').join('\0')
 }
 
 // The name tar records for a path spelled as the operand was typed. The
@@ -180,7 +187,8 @@ export async function checkDirectories(
  * itself and then its subtree. GNU walks a directory operand rather than
  * refusing it, and mirage now does too; the one deliberate divergence is
  * ordering, since GNU emits siblings in readdir order (filesystem-dependent)
- * and this sorts them, the same choice `du` already documents.
+ * and this sorts them, the same choice `du` already documents. Each notice
+ * goes where the walk met its cause, among the members' names.
  */
 export async function planCreate(
   paths: readonly PathSpec[],
@@ -204,26 +212,50 @@ export async function planCreate(
     // What reading the -T lists already said, and the status it came to.
     leading?: readonly string[]
     leadingStatus?: number
+    // The archive goes through a compressor, which hides it from the walk's
+    // check that it is not its own member.
+    compressed?: boolean
+    // Opens the archive empty before the walk, as GNU does, so the walk
+    // meets it; absent for one that already stands.
+    makeArchive?: () => Promise<void>
+    // For each operand, whether its subtree goes in with it; one typed
+    // after --no-recursion goes in alone, one past the end with its subtree.
+    recursion?: readonly boolean[]
   },
 ): Promise<CreateResult> {
   if (paths.length === 0 && deps.allowEmpty !== true) return refusal([EMPTY_ARCHIVE, USAGE_HINT])
   const absolute = deps.absolute === true
   const directoryErrors = await checkDirectories(deps.directories ?? [], deps.isDir, deps.stat)
   if (directoryErrors.length > 0) return refusal(directoryErrors)
+  if (deps.makeArchive !== undefined) await deps.makeArchive()
   const members: Member[] = []
-  const notices: string[] = [...(deps.leading ?? [])]
+  const notices: Notice[] = (deps.leading ?? []).map((line) => ({ line, before: 0 }))
   const dropped: string[] = []
   let exitCode = deps.leadingStatus ?? 0
-  for (const path of paths) {
+  // GNU records the name a file goes by, the first time it meets the file,
+  // for a run that may meet it twice: one naming more than one operand or
+  // following links. It says once for each prefix such a name lost.
+  const linking = paths.length > 1 || deps.dereference
+  const linked: string[] = []
+  const known = new Set<string>()
+  const say = (line: string): void => {
+    notices.push({ line, before: members.length })
+  }
+  const announce = (spelled: string): void => {
+    const prefix = absolute ? '' : stripPrefix(spelled)[1]
+    if (prefix === '' || dropped.includes(prefix)) return
+    dropped.push(prefix)
+    say(removingLeading(prefix))
+  }
+  for (const [index, path] of paths.entries()) {
     if (path.walkError !== null) {
       // The walk refused the operand before tar ran (the empty name, a
       // link loop), so nothing is there to scan; the prefix it would strip
       // is still announced first, as for any operand it cannot stat.
-      if (path.rawPath === '') notices.push(EMPTY_MEMBER)
+      if (path.rawPath === '') say(EMPTY_MEMBER)
       const trimmed = rstripSlash(path.rawPath)
-      if (!absolute)
-        announcePrefix(stripPrefix(trimmed === '' ? path.rawPath : trimmed)[1], dropped, notices)
-      notices.push(cannot(path.rawPath, 'stat', String(fsStrerror(walkRefusal(path)))))
+      announce(trimmed === '' ? path.rawPath : trimmed)
+      say(cannot(path.rawPath, 'stat', String(fsStrerror(walkRefusal(path)))))
       exitCode = CREATE_ERROR_EXIT
       continue
     }
@@ -240,7 +272,7 @@ export async function planCreate(
       links: deps.links ?? null,
       mounts: deps.mounts ?? null,
       dereference: deps.dereference,
-      recurse: true,
+      recurse: deps.recursion?.[index] ?? true,
     })
     // GNU announces the prefix it refuses to store before it reports what
     // it could not read, and keeps both in operand order — a later
@@ -248,39 +280,49 @@ export async function planCreate(
     // The operand's own spelling carries the prefix even when nothing
     // under it can be archived, which is why `tar -cf a.tar sub/../missing`
     // still announces `sub/../`.
-    if (!absolute) announcePrefix(stripPrefix(raw)[1], dropped, notices)
+    announce(raw)
     // Each name is then stripped on its own, so one operand can owe two
     // notices: `tar -cf a.tar ..` drops `..` from the directory and `../`
     // from everything under it.
-    const named = scan.entries.map((entry) => {
-      const spelled = respellOne(entry.namePath, base, raw)
-      if (!absolute) announcePrefix(stripPrefix(spelled)[1], dropped, notices)
-      return [memberName(spelled, entry.kind, absolute), spelled, entry] as const
-    })
+    const closed = new Set(
+      scan.problems.filter((problem) => problem.unreadable === true).map((problem) => problem.path),
+    )
+    const named = scan.entries
+      .filter((entry) => entry.kind !== 'dir' || !closed.has(entry.namePath))
+      .map((entry) => {
+        const spelled = respellOne(entry.namePath, base, raw)
+        return [memberName(spelled, entry.kind, absolute), spelled, entry] as const
+      })
+    const heard: [string, string][] = []
     for (const problem of scan.problems) {
       const shown = respellOne(problem.path, base, raw)
       // A link followed onto another mount is a crossing too, which
       // --one-file-system leaves unreported, as in GNU.
       if (deps.oneFileSystem === true && problem.reason === OTHER_FILESYSTEM) continue
+      let line: string
       if (problem.unreadable === true) {
-        // A directory the walk could not open: GNU names it, keeps its
-        // entry, and fails the run.
-        notices.push(cannot(shown, 'open', problem.reason ?? ''))
+        // A directory the walk could not open: GNU names it, leaves it out
+        // of the archive, and fails the run.
+        line = cannot(shown, 'open', problem.reason ?? '')
         exitCode = CREATE_ERROR_EXIT
-        continue
+      } else if (problem.fatal !== true) {
+        line = `tar: ${shown}: ${problem.reason ?? ''}`
+      } else {
+        line = cannot(shown, 'stat', problem.reason ?? '')
+        exitCode = CREATE_ERROR_EXIT
       }
-      if (problem.fatal !== true) {
-        notices.push(`tar: ${shown}: ${problem.reason ?? ''}`)
-        continue
-      }
-      notices.push(cannot(shown, 'stat', problem.reason ?? ''))
-      exitCode = CREATE_ERROR_EXIT
+      heard.push([walkKey(problem.path), line])
     }
-    if (scan.missing) continue
+    if (scan.missing) {
+      for (const [, line] of heard) say(line)
+      continue
+    }
     for (const crossing of deps.oneFileSystem === true ? [] : scan.crossings) {
       const shown = memberName(respellOne(crossing, base, raw), 'dir', absolute)
-      notices.push(`tar: ${shown}: ${OTHER_FILESYSTEM}`)
+      heard.push([walkKey(crossing), `tar: ${shown}: ${OTHER_FILESYSTEM}`])
     }
+    heard.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    let told = 0
     const keep = new Set(
       pruned(
         named.map(([name]) => name),
@@ -288,10 +330,21 @@ export async function planCreate(
       ),
     )
     for (const [name, spelled, entry] of named) {
+      const key = walkKey(entry.namePath)
+      for (let next = heard[told]; next !== undefined && next[0] < key; next = heard[told]) {
+        say(next[1])
+        told += 1
+      }
+      announce(spelled)
       if (!keep.has(name)) continue
       const read = entry.read ?? null
-      if (deps.archive.rawPath !== '-' && read !== null && read.virtual === deps.archive.virtual) {
-        notices.push(`tar: ${name}: ${SELF_DUMP}`)
+      if (
+        deps.compressed !== true &&
+        deps.archive.rawPath !== '-' &&
+        read !== null &&
+        read.virtual === deps.archive.virtual
+      ) {
+        say(`tar: ${spelled}: ${SELF_DUMP}`)
         continue
       }
       const [recorded, mode] = await recordedStamp(deps.stat, read ?? entry.stamped ?? null)
@@ -306,7 +359,17 @@ export async function planCreate(
         mtime,
         mode,
       })
+      const source = read !== null ? read.virtual : entry.namePath
+      if (linking && entry.kind === 'file' && !known.has(source)) {
+        known.add(source)
+        const lost = absolute ? '' : stripPrefix(spelled)[1]
+        if (lost !== '' && !linked.includes(lost)) {
+          linked.push(lost)
+          say(removingLeading(lost, 'hard link targets'))
+        }
+      }
     }
+    for (const [, line] of heard.slice(told)) say(line)
   }
   return { members, notices, exitCode, write: true }
 }

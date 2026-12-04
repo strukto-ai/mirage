@@ -15,6 +15,118 @@
         "stdout": "bzip2: Bad flag `--bogus'\nbunzip2: Bad flag `-Z'\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "bzip2_test_refuses_a_typed_c",
+      "seq": 16200030,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ez_bt; printf 'hello\\n' | bzip2 -ct; echo rc=$?; printf 'hello\\n' | bzip2 | bzcat -t; echo rc=$?; printf 'hello\\n' > /data/ez_bt/f; bzip2 /data/ez_bt/f; bzcat -t /data/ez_bt/f.bz2; echo rc=$?; bzcat -t - < /data/ez_bt/f.bz2; echo rc=$?; rm -r /data/ez_bt",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=0\nrc=1\nrc=0\n",
+        "stderr": "bzip2: -c and -t cannot be used together.\nbzcat: -c and -t cannot be used together.\n"
+      }
+    },
+    {
+      "id": "bzip2_reads_every_flag_before_it_acts",
+      "seq": 16200031,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ez_hv; printf x > /data/ez_hv/f; bzip2 -kx 2>&1 | head -1; bzip2 --bogus -x 2>&1 | head -1; bzip2 -x --bogus 2>&1 | head -1; bzip2 --bogus --help 2>&1 | head -1; echo rc=${PIPESTATUS[0]}; bzip2 --help --bogus >/dev/null 2>&1; echo rc=$?; bzip2 -x -V 2>&1 | head -1; echo rc=${PIPESTATUS[0]}; bzip2 --bogus -V >/dev/null 2>&1; echo rc=$?; bzip2 -- -V; echo rc=$?; bzip2 -V -- >/dev/null 2>&1; echo rc=$?; bzip2 --vers 2>&1 | head -1; echo rc=${PIPESTATUS[0]}; bzip2 -V 2>/dev/null | wc -c; bzip2 -V 2>&1 >/dev/null | head -c1 | wc -c; bzip2 -L 2>/dev/null | wc -c; bzip2 -h 2>/dev/null | wc -c; bzcat -h 2>&1 >/dev/null | head -c1 | wc -c; bzip2 -V /data/ez_hv/f >/dev/null 2>&1; echo rc=$?; bzip2 /data/ez_hv/f -h >/dev/null 2>&1; echo rc=$?; ls /data/ez_hv; rm -r /data/ez_hv",
+      "expect": {
+        "exit": 0,
+        "stdout": "bzip2: Bad flag `-kx'\nbzip2: Bad flag `-x'\nbzip2: Bad flag `-x'\nbzip2: Bad flag `--bogus'\nrc=1\nrc=0\nbzip2: Bad flag `-x'\nrc=1\nrc=0\nrc=1\nrc=0\nbzip2: Bad flag `--vers'\nrc=1\n0\n1\n0\n0\n1\nrc=0\nrc=0\nf\n",
+        "stderr": "bzip2: Can't open input file -V: No such file or directory.\n"
+      }
+    },
+    {
+      "id": "bzip2_names_an_input_before_its_output",
+      "seq": 16200034,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/eb_vo; printf 'hello\\n' | bzip2 -v 2>&1 | od -c | head -2; printf 'hello\\n' | bzip2 | bzip2 -dcv 2>&1; printf 'hello\\n' | bzip2 | bzcat -v 2>&1; printf 'hello\\n' > /data/eb_vo/f; bzip2 /data/eb_vo/f; printf x > /data/eb_vo/g; bzip2 -dcv /data/eb_vo/f.bz2 /data/eb_vo/g /data/eb_vo/f.bz2 2>&1; echo rc=$?; rm -r /data/eb_vo",
+      "expect": {
+        "exit": 0,
+        "stdout": "0000000           (   s   t   d   i   n   )   :       B   Z   h   9   1\n0000020   A   Y   &   S   Y 301 300 200 342  \\0  \\0 001   A  \\0  \\0 020\n  (stdin): hello\ndone\n  (stdin): hello\ndone\n  /data/eb_vo/f.bz2: hello\ndone\n  /data/eb_vo/g:     not a bzip2 file.\n  /data/eb_vo/f.bz2: hello\ndone\nrc=2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "bzip2_ignores_trailing_garbage_after_a_stream",
+      "seq": 16200039,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/eb_tg; printf 'hello\\n' | bzip2 > /data/eb_tg/h.bz2; { cat /data/eb_tg/h.bz2; printf junk; } > /data/eb_tg/j.bz2; bzip2 -t /data/eb_tg/j.bz2; echo rc=$?; bzip2 -tq /data/eb_tg/j.bz2 /data/eb_tg/missing.bz2; echo rc=$?; bzip2 -tv /data/eb_tg/j.bz2 /data/eb_tg/h.bz2; bzip2 -dcv /data/eb_tg/j.bz2 /data/eb_tg/h.bz2 2>&1; echo rc=$?; bzip2 -dv /data/eb_tg/j.bz2; echo rc=$?; ls /data/eb_tg; cat /data/eb_tg/j; rm -r /data/eb_tg",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\nrc=1\n  /data/eb_tg/j.bz2: \nbzip2: /data/eb_tg/j.bz2: trailing garbage after EOF ignored\ndone\n  /data/eb_tg/h.bz2: hello\nhello\ndone\nrc=0\nrc=0\nh.bz2\nj\nhello\n",
+        "stderr": "bzip2: /data/eb_tg/j.bz2: trailing garbage after EOF ignored\nbzip2: /data/eb_tg/j.bz2: bzip2: Can't open input /data/eb_tg/missing.bz2: No such file or directory.\n  /data/eb_tg/j.bz2: trailing garbage after EOF ignored\nok\n  /data/eb_tg/h.bz2: ok\n  /data/eb_tg/j.bz2: \nbzip2: /data/eb_tg/j.bz2: trailing garbage after EOF ignored\ndone\n"
+      }
+    },
+    {
+      "id": "bzip2_vv_gives_an_account_of_each_block",
+      "seq": 16200040,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/eb_vv; printf 'hello\\n' > /data/eb_vv/h; bzip2 -kvv /data/eb_vv/h 2>&1; bzip2 -tvv /data/eb_vv/h.bz2; bzip2 -dcvvv /data/eb_vv/h.bz2 2>&1; head -c 30 /data/eb_vv/h.bz2 > /data/eb_vv/c.bz2; printf '\\0' >> /data/eb_vv/c.bz2; tail -c +32 /data/eb_vv/h.bz2 >> /data/eb_vv/c.bz2; bzip2 -tvv /data/eb_vv/c.bz2; echo rc=$?; seq 3000 | bzip2 -vv 2>&1 >/dev/null; : > /data/eb_vv/e; bzip2 -zvv /data/eb_vv/e; echo rc=$?; ls /data/eb_vv; rm -r /data/eb_vv",
+      "expect": {
+        "exit": 0,
+        "stdout": "  /data/eb_vv/h: \n    block 1: crc = 0xc1c080e2, combined CRC = 0xc1c080e2, size = 6\n    final combined CRC = 0xc1c080e2\n    0.143:1, 56.000 bits/byte, -600.00% saved, 6 in, 42 out.\n  /data/eb_vv/h.bz2: \n    [1: huff+mtf rt+rld {0xc1c080e2, 0xc1c080e2}]\n    combined CRCs: stored = 0xc1c080e2, computed = 0xc1c080e2hello\n\n    done\nrc=2\n  (stdin): \n    block 1: crc = 0x56dae338, combined CRC = 0x56dae338, size = 13895\n    final combined CRC = 0x56dae338\n    3.901:1,  2.051 bits/byte, 74.37% saved, 13893 in, 3561 out.\nrc=0\nc.bz2\ne.bz2\nh\nh.bz2\n",
+        "stderr": "  /data/eb_vv/h.bz2: \n    [1: huff+mtf rt+rld]\n    ok\n  /data/eb_vv/c.bz2: \n    [1: huff+mtf rt+rld]data integrity (CRC) error in data\n\nYou can use the `bzip2recover' program to attempt to recover\ndata from undamaged sections of corrupted files.\n\n  /data/eb_vv/e: \n    final combined CRC = 0x00000000\n    no data compressed.\n"
+      }
+    },
+    {
+      "id": "bzip2_writes_output_as_bzip2_buffers_it",
+      "seq": 16200041,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/eb_wr; seq 200000 | bzip2 -1 > /data/eb_wr/s.bz2; bzip2 -dcvv /data/eb_wr/s.bz2 2>&1 | grep -abn 'huff\\|done' | head -6; head -c 100000 /data/eb_wr/s.bz2 > /data/eb_wr/t.bz2; bzip2 -dc /data/eb_wr/t.bz2 2>/dev/null | wc -c; printf '%049d' 0 > /data/eb_wr/z; seq 100000 >> /data/eb_wr/z; bzip2 -1 < /data/eb_wr/z > /data/eb_wr/z.bz2; head -c 23941 /data/eb_wr/z.bz2 | bzip2 -dc 2>/dev/null | wc -c; bzip2 -dcvv /data/eb_wr/z.bz2 2>&1 | grep -abo 'huff+mtf\\|rt+rld\\|]' | head -5; seq 100000 | head -c 7000 | bzip2 > /data/eb_wr/a.bz2; { head -c 10 /data/eb_wr/a.bz2; printf '\\377\\377\\377\\377'; tail -c +15 /data/eb_wr/a.bz2; } > /data/eb_wr/c.bz2; bzip2 -dc /data/eb_wr/c.bz2 2>/dev/null | wc -c; { cat /data/eb_wr/a.bz2; printf junk; } > /data/eb_wr/aj.bz2; bzip2 -dc /data/eb_wr/aj.bz2 2>&1 | grep -abo 'bzip2: '; rm -r /data/eb_wr",
+      "expect": {
+        "exit": 0,
+        "stdout": "2:22:    [1: huff+mtf rt+rld1\n17555:94255:    [2: huff+mtf rt+rld553\n33940:192584:    [3: huff+mtf rt+rld937\n51008:295009:    [4: huff+mtf rt+rld51004\n67393:393338:    [5: huff+mtf rt+rld67388\n83778:491667:    [6: huff+mtf rt+rld83772\n495000\n100000\n30:huff+mtf\n39:rt+rld\n94253:]\n94263:huff+mtf\n98368:rt+rld\n5000\n4097:bzip2: \n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "bzip2_tests_an_input_that_will_not_open",
+      "seq": 16200042,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/eb_no; printf 'hello\\n' | bzip2 > /data/eb_no/h.bz2; bzip2 -t /data/eb_no/missing.bz2; echo rc=$?; bzip2 -tv /data/eb_no/missing.bz2 /data/eb_no/h.bz2; echo rc=$?; bzip2 -d /data/eb_no/missing.bz2; echo rc=$?; bzip2 -tvv < /data/eb_no/h.bz2; rm -r /data/eb_no",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\n",
+        "stderr": "bzip2: Can't open input /data/eb_no/missing.bz2: No such file or directory.\nbzip2: Can't open input /data/eb_no/missing.bz2: No such file or directory.\n  /data/eb_no/h.bz2:       ok\nbzip2: Can't open input file /data/eb_no/missing.bz2: No such file or directory.\n  (stdin): \n    [1: huff+mtf rt+rld]\n    ok\n"
+      }
     }
   ]
 }

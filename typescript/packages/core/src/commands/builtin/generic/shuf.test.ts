@@ -17,7 +17,9 @@ import { specOf } from '../../spec/builtins.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { CHUNK_SIZE } from '../../../io/cooperative.ts'
 import { closeQuietly } from '../../../io/stream.ts'
-import { PathSpec } from '../../../types.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import type { Context } from '../../config.ts'
 import { parseFlags as parseLineFlags } from '../../../workspace/executor/command/flags.ts'
@@ -780,5 +782,43 @@ it.each([
   } finally {
     close.mockRestore()
     debug.mockRestore()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_shuf.py.
+it.each([
+  ['seq 5 > r; shuf -n 0 -e a b', '', '', 0],
+  ['seq 5 > r; shuf -i 5-1; echo rc=$?', 'rc=1\n', "shuf: invalid input range: '5-1'\n", 0],
+  ['seq 5 > r; shuf -i x; echo rc=$?', 'rc=1\n', "shuf: invalid input range: 'x'\n", 0],
+  ['shuf nope; echo rc=$?', 'rc=1\n', 'shuf: nope: No such file or directory\n', 0],
+  ['seq 5 > r; shuf -n x -e a; echo rc=$?', 'rc=1\n', "shuf: invalid line count: 'x'\n", 0],
+  ['seq 5 > r; shuf -e; echo rc=$?', 'rc=0\n', '', 0],
+  [
+    'shuf -i 1-3 -e a; echo rc=$?',
+    'rc=1\n',
+    "shuf: cannot combine -e and -i options\nTry 'shuf --help' for more information.\n",
+    0,
+  ],
+  ['shuf -e a b c | sort', 'a\nb\nc\n', '', 0],
+  ['shuf -n 1 -e a', 'a\n', '', 0],
+  ['shuf -e /data/x', '/data/x\n', '', 0],
+  ['shuf -e a -n 1', 'a\n', '', 0],
+  ['shuf -n 0 -e a b', '', '', 0],
+  ['shuf -e', '', '', 0],
+  ['shuf -r -n 2 -e a', 'a\na\n', '', 0],
+])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
   }
 })

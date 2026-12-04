@@ -40,13 +40,15 @@ from mirage.commands.spec.constants import (
     flag_kwarg_name,
 )
 from mirage.commands.spec.flag_view import FlagBag
-from mirage.commands.spec.oldstyle import expand_old_style
+from mirage.commands.spec.oldstyle import (
+    expand_obsolete_count,
+    expand_old_style,
+)
 from mirage.commands.spec.types import (
     Argument,
     Attached,
     CommandSpec,
     ParsedFlagValue,
-    UsageStyle,
     ValueType,
     WordKind,
 )
@@ -197,6 +199,10 @@ class ParsedArgs:
     # cluster's argument needs before argp ever validates a letter, so
     # `tar Qf` and `tar fQ` both name f, not Q.
     old_option_needs_value: str | None = None
+    # What head or tail says of an obsolete count it cannot take
+    # (`head -2x`, a count tail cannot hold), exit 1. It outranks every
+    # scan refusal: the program reads its first word before getopt runs.
+    old_option_refusal: str | None = None
     # Whether ``spec`` is the builtin's own grammar (is_builtin_grammar).
     builtin: bool = False
     # What a line of this parse does (``line_facts``), kept beside the
@@ -318,9 +324,7 @@ def _set_value_flag(
     and argparse's ``type=`` do, so ``numfmt --to=bogus --to=si`` is
     refused for ``bogus`` although the bag keeps only ``si``, and
     ``--from=bad1 --to=bad2`` names ``bad1``. Only what the environment
-    or a default fills in afterwards is checked after the scan. The tape
-    keeps a REMAINDER option's words as one occurrence, so two ``fd -x``
-    commands on one line stay two.
+    or a default fills in afterwards is checked after the scan.
 
     Args:
         flags (dict): parsed flag bag, updated in place.
@@ -336,10 +340,7 @@ def _set_value_flag(
         for part in ([value] if isinstance(value, str) else value)
     ]
     if isinstance(flags, FlagBag):
-        if name in cs.rest_dests:
-            flags.occurrences.append((name, list(stored)))
-        else:
-            flags.occurrences.extend((name, part) for part in stored)
+        flags.occurrences.extend((name, part) for part in stored)
     if name in cs.multiple_dests:
         previous = flags.get(name)
         if isinstance(previous, list):
@@ -640,7 +641,14 @@ def parse_command(
     # line, so classification, routing and dispatch all scan the same
     # dashed words; scan_origins maps each of them back to the caller's
     # argv slot (every synthesized token to the cluster's own slot).
-    old = expand_old_style(cs, argv) if spec.old_option_style else None
+    builtin = is_builtin_grammar(cmd_name, spec)
+    old = (
+        expand_old_style(cs, argv)
+        if spec.old_option_style
+        else expand_obsolete_count(cmd_name, argv)
+        if builtin and cmd_name in constants.OBSOLETE_COUNTS
+        else None
+    )
     scan_argv = old.argv if old is not None else argv
     scan_origins = old.origins if old is not None else list(range(len(argv)))
 
@@ -680,7 +688,6 @@ def parse_command(
     option_error_kinds: list[str] = []
     refusals = _Refusals(kinds=option_error_kinds)
     needs_value_options: list[str] = []
-    builtin = is_builtin_grammar(cmd_name, spec)
     # Who owns a dashed word the spec does not declare. The caller
     # already answered that by which reader it called.
     if unknown_is_operand:
@@ -704,6 +711,7 @@ def parse_command(
         digit_options = False
         equals_values = False
         in_order_operands = False
+        taped_operands = False
         spelled_words: frozenset[str] = frozenset()
         letter_options = False
         negative_numbers = False
@@ -741,6 +749,7 @@ def parse_command(
         digit_options = builtin and cmd_name in constants.DIGIT_OPTIONS
         equals_values = builtin and cmd_name in constants.EQUALS_SHORT_VALUES
         in_order_operands = builtin and cmd_name in constants.IN_ORDER_OPERANDS
+        taped_operands = builtin and cmd_name in constants.TAPED_OPERANDS
         spelled_words = (
             constants.SPELLED_WORDS.get(cmd_name, frozenset())
             if builtin
@@ -772,20 +781,11 @@ def parse_command(
             flags.occurrences.append((constants.REFUSED, word))
         return own_loop
 
-    # clap's validator names the earliest typed of two conflicting
-    # arguments, an operand among them (fd 10.2.0's path and
-    # --strip-cwd-prefix), so a clap program's operands keep their place.
-    clap_order = (
-        not unknown_is_operand
-        and builtin
-        and spec.usage_style is UsageStyle.CLAP
-    )
-
     def record_operand(word: str) -> None:
         raw_args.append(word)
         raw_indices.append(scan_origins[i])
         raw_bases.append(base)
-        if in_order_operands or own_loop or clap_order:
+        if in_order_operands or own_loop or taped_operands:
             flags.occurrences.append((constants.OPERAND, word))
 
     def record_values(
@@ -809,27 +809,6 @@ def parse_command(
         if attached is not None:
             record_attached(spelling, attached, kinds[0])
         return detached + 1
-
-    def arity_of(spelling: str, attached: bool) -> int | None:
-        """The words an option takes: its fixed nargs, or for a
-        REMAINDER option every word up to a lone ``;`` or the end."""
-        name = cs.dest_of(spelling)
-        if name not in cs.rest_dests:
-            return cs.nargs_by_dest.get(name)
-        end = i + 1
-        while end < len(scan_argv) and scan_argv[end] != ";":
-            end += 1
-        return end - i - 1 + attached
-
-    def past_rest(spelling: str, at: int) -> int:
-        """Step over the ``;`` that ended a REMAINDER option's words."""
-        if (
-            cs.dest_of(spelling) in cs.rest_dests
-            and at < len(scan_argv)
-            and scan_argv[at] == ";"
-        ):
-            return at + 1
-        return at
 
     def record_attached(
         spelling: str, value: str, kind: ValueType | None = None
@@ -943,16 +922,8 @@ def parse_command(
                     i += 1
                     continue
             etok = spelling if eq == -1 else spelling + tok[eq:]
-            arity = arity_of(spelling, eq != -1)
-            if cs.dest_of(spelling) in cs.rest_dests and arity is not None:
-                i = past_rest(
-                    spelling,
-                    i
-                    + record_values(
-                        spelling, arity, tok[eq + 1 :] if eq != -1 else None
-                    ),
-                )
-            elif etok in cs.long_bool_spellings:
+            arity = cs.nargs_by_dest.get(cs.dest_of(spelling))
+            if etok in cs.long_bool_spellings:
                 if (
                     etok in cs.detached_optional_spellings
                     and i + 1 < len(scan_argv)
@@ -1102,7 +1073,7 @@ def parse_command(
                 continue
             matched_value = False
             for vf in cs.value_spellings:
-                arity = arity_of(vf, len(tok) > len(vf))
+                arity = cs.nargs_by_dest.get(cs.dest_of(vf))
                 if (
                     arity is not None
                     and tok.startswith(vf)
@@ -1111,11 +1082,7 @@ def parse_command(
                     fixed_attached = tok[len(vf) :]
                     remaining = arity - bool(fixed_attached)
                     if i + remaining < len(scan_argv):
-                        i = past_rest(
-                            vf,
-                            i
-                            + record_values(vf, arity, fixed_attached or None),
-                        )
+                        i += record_values(vf, arity, fixed_attached or None)
                     else:
                         needs_value_options.append(vf[1:])
                         option_error_kinds.append("needs_value")
@@ -1217,15 +1184,13 @@ def parse_command(
             mixed = _match_mixed_cluster(tok, cs)
             if mixed is not None:
                 cluster_bools, vflag, attached = mixed
-                arity = arity_of(vflag, attached is not None)
+                arity = cs.nargs_by_dest.get(cs.dest_of(vflag))
                 if arity is not None:
                     remaining = arity - (attached is not None)
                     for name in cluster_bools:
                         _set_bool_flag(flags, cs, name)
                     if i + remaining < len(scan_argv):
-                        i = past_rest(
-                            vflag, i + record_values(vflag, arity, attached)
-                        )
+                        i += record_values(vflag, arity, attached)
                     else:
                         needs_value_options.append(vflag[1:])
                         option_error_kinds.append("needs_value")
@@ -1602,6 +1567,7 @@ def parse_command(
         typed_dests=typed_dests,
         env_dests=env_dests,
         old_option_needs_value=old.needs_value if old is not None else None,
+        old_option_refusal=old.refusal if old is not None else None,
         builtin=builtin,
     )
     if parses is not None:

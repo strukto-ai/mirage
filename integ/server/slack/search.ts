@@ -14,9 +14,9 @@
 
 import type { Ctx, JsonValue, Reply } from '../kit/typescript/index.ts'
 import type { C } from './config.ts'
-import { parseQuery, withinDates } from './query.ts'
+import { matchesWords, parseQuery, withinDates } from './query.ts'
 import type { ParsedQuery } from './query.ts'
-import { channels, filesContaining, messagesContaining, sharesOf, users } from './store.ts'
+import { channels, filesSharedIn, messagesBy, sharesOf, users } from './store.ts'
 import type { MessageRow } from './store.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
 import { argsOf, fail, holderOf, reactionsOf, requestToken, seenBy } from './wire.ts'
@@ -30,6 +30,8 @@ interface Scope {
   count: number
   display: (id: string) => string
   isPrivate: (id: string) => boolean
+  // Whether the query leaves the conversation out, with `-in:`.
+  leftOut: (id: string) => boolean
   // Whether the token's holder sees the conversation, so search may name it.
   seen: (id: string) => boolean
   userName: Map<string, string>
@@ -101,6 +103,7 @@ async function scopeOf(ctx: Ctx<C>): Promise<Scope> {
       const ch = byId.get(id)
       return ch === undefined || ch.isPrivate || ch.kind !== 'channel'
     },
+    leftOut: (id) => parsed.notIn.some((name) => name === id || name === display(id)),
     seen: (id) => {
       const ch = byId.get(id)
       return ch !== undefined && seenBy(holder, ch)
@@ -118,7 +121,7 @@ async function scopeOf(ctx: Ctx<C>): Promise<Scope> {
 function searchText(text: string, names: Map<string, string>): string {
   return text
     .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s.,!?;:)])/g, '$1$2')
-    .replace(/<@([A-Z0-9]+)>/g, (mention: string, id: string) => {
+    .replace(/<@([A-Z0-9_]+)>/g, (mention: string, id: string) => {
       const name = names.get(id)
       return name === undefined ? mention : `<@${id}|${name}>`
     })
@@ -126,15 +129,20 @@ function searchText(text: string, names: Map<string, string>): string {
 
 export async function searchMessages(ctx: Ctx<C>): Promise<Reply> {
   if (!userToken(ctx)) return fail('not_allowed_token_type')
+  const way = argsOf(ctx).get('sort_dir') ?? 'desc'
+  if (way !== 'asc' && way !== 'desc') return fail('invalid_arguments')
   const s = await scopeOf(ctx)
   const rows: MessageRow[] =
     s.fromMissing || s.channelMissing
       ? []
-      : await messagesContaining(ctx.sql, ctx.tenant, s.parsed.literal, s.channelId, s.fromUserId)
+      : await messagesBy(ctx.sql, ctx.tenant, s.channelId, s.fromUserId)
   const matches = rows
     .filter(
       (m) =>
         s.seen(m.channelId) &&
+        matchesWords([m.text], s.parsed) &&
+        !s.parsed.notFrom.some((who) => who === m.userId || who === s.userName.get(m.userId)) &&
+        !s.leftOut(m.channelId) &&
         m.text !== '' &&
         m.subtype !== 'channel_join' &&
         m.subtype !== 'channel_leave' &&
@@ -142,10 +150,14 @@ export async function searchMessages(ctx: Ctx<C>): Promise<Reply> {
           reactionsOf(m.reactionsJson).some((r) => r.name === s.parsed.reaction)) &&
         withinDates(Number(m.ts), s.parsed),
     )
+    // Newest first, whichever `sort` is asked for, unless `sort_dir` turns it.
+    .sort((a, b) => (Number(a.ts) - Number(b.ts)) * (way === 'asc' ? 1 : -1))
     .map((m) => ({
       type: 'message',
       ...(m.subtype ? { subtype: m.subtype } : {}),
-      permalink: `${ctx.url.origin}/archives/${m.channelId}/p${m.ts.replace('.', '')}`,
+      permalink:
+        `${ctx.url.origin}/archives/${m.channelId}/p${m.ts.replace('.', '')}` +
+        (m.threadTs ? `?thread_ts=${m.threadTs}` : ''),
       user: m.userId,
       username: s.userName.get(m.userId) ?? m.userId,
       ts: m.ts,
@@ -174,10 +186,14 @@ export async function searchFiles(ctx: Ctx<C>): Promise<Reply> {
     s.parsed.fromId !== undefined ||
     s.parsed.reaction !== undefined
       ? []
-      : await filesContaining(ctx.sql, ctx.tenant, s.parsed.literal, s.channelId)
+      : await filesSharedIn(ctx.sql, ctx.tenant, s.channelId)
   const later = await sharesOf(ctx.sql, ctx.tenant)
   const matches: JsonValue[] = []
-  for (const f of rows.filter((row) => withinDates(row.timestamp, s.parsed))) {
+  for (const f of rows.filter(
+    (row) =>
+      withinDates(row.timestamp, s.parsed) &&
+      matchesWords([row.name, row.title, row.content], s.parsed),
+  )) {
     // Every message that shares the file and the holder sees: its upload,
     // then each later share, grouped by channel under public or private.
     const posts = [
@@ -188,7 +204,14 @@ export async function searchFiles(ctx: Ctx<C>): Promise<Reply> {
     ].filter((post) => s.seen(post.channelId))
     // A scoped search finds the file only through a post the holder sees in
     // that channel, never through its posts elsewhere.
-    if (!posts.some((post) => s.channelId === undefined || post.channelId === s.channelId)) continue
+    if (
+      !posts.some(
+        ({ channelId }) =>
+          (s.channelId === undefined || channelId === s.channelId) && !s.leftOut(channelId),
+      )
+    ) {
+      continue
+    }
     const shares: Record<string, Record<string, JsonValue[]>> = {}
     for (const post of posts) {
       const kind = s.isPrivate(post.channelId) ? 'private' : 'public'
@@ -223,6 +246,7 @@ export async function searchFiles(ctx: Ctx<C>): Promise<Reply> {
 export async function searchAll(ctx: Ctx<C>): Promise<Reply> {
   if (!userToken(ctx)) return fail('not_allowed_token_type')
   const messages = await searchMessages(ctx)
+  if ((messages.body as Record<string, JsonValue>).ok === false) return messages
   const files = await searchFiles(ctx)
   return {
     status: 200,

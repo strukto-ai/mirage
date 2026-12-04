@@ -300,10 +300,6 @@ class Overrides:
         iglobs (Sequence[str]): the ``--iglob`` values, which ripgrep adds
             after every ``-g`` whatever order the line gave them.
         case_insensitive (bool): --glob-case-insensitive.
-        root (str): where an anchored glob starts, cut off each path as
-            the ignore crate cuts a matcher's root: fd roots ``-E`` at its
-            first search path; empty for ripgrep, whose paths already
-            start at the cwd.
     """
 
     def __init__(
@@ -311,13 +307,11 @@ class Overrides:
         globs: Sequence[str],
         iglobs: Sequence[str],
         case_insensitive: bool,
-        root: str = "",
     ) -> None:
         parsed = [override_glob(g, case_insensitive) for g in globs]
         parsed += [override_glob(g, True) for g in iglobs]
         self._globs = tuple(g for g in parsed if g is not None)
         self._keeps = any(g.keep for g in self._globs)
-        self._root = root
 
     def verdict(self, path: str, is_dir: bool) -> Verdict:
         """What the globs say about one walked path.
@@ -328,7 +322,6 @@ class Overrides:
         """
         if not self._globs:
             return Verdict.NONE
-        path = _stripped(path, self._root)
         for glob in reversed(self._globs):
             if glob.dir_only and not is_dir:
                 continue
@@ -337,21 +330,6 @@ class Overrides:
         if self._keeps and not is_dir:
             return Verdict.IGNORE
         return Verdict.NONE
-
-
-def _stripped(path: str, root: str) -> str:
-    """``path`` with ``root`` cut off its front as the ignore crate's
-    ``strip`` cuts it: byte for byte, never off a bare file name, and not
-    at all for an empty or ``.`` root.
-
-    Args:
-        path (str): the path as matched.
-        root (str): the matcher's root.
-    """
-    if root in ("", ".") or "/" not in path or not path.startswith(root):
-        return path
-    rest = path[len(root) :]
-    return rest[1:] if rest.startswith("/") else rest
 
 
 class IgnoreRules:
@@ -409,17 +387,16 @@ class IgnoreSources:
             unless ``require_git`` is off.
         exclude (bool): the repository's ``.git/info/exclude``.
         dot (bool): the ``.ignore`` files and the tool's own file.
-        custom (str | None): the tool's own file (``.rgignore``,
-            ``.fdignore``).
+        custom (str | None): the tool's own file (``.rgignore``).
         parents (bool): the files in the directories above the walk's root.
         require_git (bool): read git's files only inside a repository.
         bom (bool): drop a byte order mark opening a file, as the ignore
             crate has since ripgrep 14.1.1 shipped (ast-grep 0.51.3 does).
         parents_by_name (bool): match an entry against the files above the
             walk's root by its name joined to the root, wherever in the walk
-            it sits, as the ignore crate did when ripgrep 14.1.1 and fd
-            10.2.0 shipped (0.4.23); the one ast-grep 0.51.3 ships matches
-            the entry's whole path.
+            it sits, as the ignore crate did when ripgrep 14.1.1 shipped
+            (0.4.23); the one ast-grep 0.51.3 ships matches the entry's
+            whole path.
     """
 
     vcs: bool

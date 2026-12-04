@@ -56,6 +56,23 @@ impl ShellTree {
             .map(|refusal| (refusal.at, refusal.status))
     }
 
+    /// Whether bash's reader takes another line before it runs the line:
+    /// it ended inside a construct, a quote or a heredoc's body, or on a
+    /// line continuation.
+    #[getter]
+    fn reads_on(&self) -> bool {
+        self.tree.reads_on()
+    }
+
+    /// The heredoc whose body the line ended in: its delimiter, and whether
+    /// a line's leading tabs go before it is compared; None outside one.
+    #[getter]
+    fn awaits<'py>(&self, py: Python<'py>) -> Option<(Bound<'py, PyBytes>, bool)> {
+        self.tree
+            .awaited()
+            .map(|(delimiter, dash)| (PyBytes::new(py, delimiter), dash))
+    }
+
     /// What the nodes read: the line with its heredoc bodies folded in and
     /// its line continuations dropped.
     #[getter]

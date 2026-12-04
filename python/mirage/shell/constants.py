@@ -49,6 +49,12 @@ SHELL_ARGV0 = "mirage"
 # any directory, and which which, type and command -v report.
 BIN_PREFIX = "/usr/bin"
 
+# Debian's /bin, a link to usr/bin, so `/bin/ls` and a PATH that reaches
+# /bin find what /usr/bin holds. Every namespace starts with it unless
+# something already stands at /bin (``Namespace.ensure_loaded``).
+BIN_LINK = "/bin"
+BIN_LINK_TARGET = "usr/bin"
+
 # The PATH a session starts with: the one Debian's login, Docker images
 # and E2B hand root, so `echo "$PATH"` reads as it does on a machine.
 DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -102,6 +108,28 @@ DESCRIPTOR_PATHS = {"/dev/stdin": 0, "/dev/stdout": 1, "/dev/stderr": 2}
 DESCRIPTOR_FOLDER = "/dev/fd/"
 # The paths an operand names standard input by.
 STDIN_PATHS = frozenset({"/dev/stdin", "/dev/fd/0"})
+# The link that names standard input, and what it links to on Linux:
+# the descriptor's own entry, which names whatever standard input has
+# open.
+STDIN_LINK = "/dev/stdin"
+STDIN_LINK_TARGET = "/proc/self/fd/0"
+# The descriptor's own entry as an operand names it: a link to what the
+# descriptor has open, and no entry at all when none is.
+STDIN_ENTRY = "/dev/fd/0"
+# What standard input is when no input was given: the null device.
+NULL_DEVICE = "/dev/null"
+# What the descriptor's entry names a pipe by, as Linux names one by its
+# inode; mirage's pipes have none, so every one is the same.
+PIPE_LINK = "pipe:[0]"
+# The size Linux reports for a descriptor's entry, whatever it names.
+DESCRIPTOR_LINK_SIZE = 64
+# The links a walk through standard input's names meets on Linux:
+# /dev/fd points at the running process's descriptor folder, and
+# /proc/self at that process's own folder under /proc.
+DESCRIPTOR_FOLDER_LINK = "/dev/fd"
+DESCRIPTOR_FOLDER_TARGET = "/proc/self/fd"
+PROC_ROOT = "/proc"
+PROC_SELF = "/proc/self"
 
 # Builtins that read and write no file of their own, so a write
 # redirect on one can wait for their output: nothing they do can see a

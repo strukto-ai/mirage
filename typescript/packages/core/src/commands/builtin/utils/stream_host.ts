@@ -53,7 +53,7 @@ import { quoteText } from '../../quote.ts'
 import { callerStream } from '../generic_bind/dispatch.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { dispatchOf, linkLocation, linksOf, mountsOf } from './links.ts'
-import { isStdin, rangedStream, resolveSource } from './stream.ts'
+import { isStdin, rangedStream, resolveSource, stdinByName, stdinUnopened } from './stream.ts'
 
 // The operands a program reads its standard input by: `-`, and the paths that
 // name descriptor 0.
@@ -94,7 +94,11 @@ function failure(err: unknown): Record<string, util.JSONType> {
  * resolved them; `unbuffered`: the stream read no further into standard
  * input than it used, so what it hands back the next command reads;
  * `sized`: an operand's length where a read may open past the bytes it
- * skips (`fileSize`), absent opening every input at its start.
+ * skips (`fileSize`), absent opening every input at its start;
+ * `keepsOpen`: the command keeps each file it opened open after reading it
+ * to its end, as mawk does, so with standard input never open the first
+ * such file holds descriptor 0 and a `-` read after it finds nothing
+ * (`stdinUnopened`).
  * Mirrors Python's StreamHost.
  */
 export class StreamHost {
@@ -108,6 +112,8 @@ export class StreamHost {
   private readonly spools = new Map<number, ByteSpool>()
   private readonly outputs = new Map<string, ByteWriter>()
   private readonly lengths = new Map<string, number | null>()
+  private readonly reuses: boolean
+  private taken = false
 
   constructor(
     private readonly operands: readonly PathSpec[],
@@ -122,12 +128,20 @@ export class StreamHost {
     private readonly local: (path: PathSpec) => boolean = () => true,
     private readonly unbuffered = false,
     private readonly sized?: (p: PathSpec) => Promise<number | null>,
+    keepsOpen = false,
   ) {
+    this.reuses = keepsOpen && stdinUnopened(ctx.stdin ?? null)
     this.stdin = resolveSource(ctx.stdin)[Symbol.asyncIterator]()
     this.shared = ctx.stdin instanceof SharedInput ? ctx.stdin : undefined
   }
 
-  async *stdinView(): AsyncIterable<Uint8Array> {
+  async *stdinView(name: PathSpec | null = null): AsyncIterable<Uint8Array> {
+    if (this.taken) return
+    const named = name === null ? null : stdinByName(this.ctx.stdin ?? null, name)
+    if (named !== null) {
+      yield* named
+      return
+    }
     const shared = this.shared
     if (shared !== undefined) {
       // Shared input arrives whole and is cut here, so what the stream
@@ -154,9 +168,22 @@ export class StreamHost {
     const dispatch = dispatchOf(this.ctx)
     if (dispatch === undefined && !local) throw enoent(name)
     const path = PathSpec.fromStrPath(name, undefined, this.ctx.cwd)
-    yield* local || dispatch === undefined
-      ? this.stream(path)
-      : callerStream(dispatch, this.caller, path)
+    const source = (
+      local || dispatch === undefined
+        ? this.stream(path)
+        : callerStream(dispatch, this.caller, path)
+    )[Symbol.asyncIterator]()
+    try {
+      const first = await source.next()
+      this.taken ||= this.reuses
+      if (first.done === true) return
+      yield first.value
+      for (let next = await source.next(); next.done !== true; next = await source.next()) {
+        yield next.value
+      }
+    } finally {
+      await source.return?.()
+    }
   }
 
   /**
@@ -176,7 +203,7 @@ export class StreamHost {
       this.operand(name, operand) ??
       (asOperand ? PathSpec.fromStrPath(name, undefined, this.ctx.cwd) : undefined)
     if (path !== undefined) {
-      if (isStdin(path, this.dash)) return this.stdinView()
+      if (isStdin(path, this.dash)) return this.stdinView(path)
       return this.readPath(path, this.local(path))
     }
     if (STDIN_NAMES.has(name)) return this.stdinView()
@@ -569,10 +596,12 @@ export class StreamHost {
     }
     if (op !== 'stat' || found === null || found === undefined) return { reply: {} }
     const row = found as FileStat
+    const kind = row.type === FileType.DIRECTORY ? 'dir' : 'file'
     return {
       reply: {
-        kind: row.type === FileType.DIRECTORY ? 'dir' : 'file',
+        kind,
         mode: posixMode(row) & 0o7777,
+        ...(kind === 'file' && row.size !== null ? { length: row.size } : {}),
         ...this.stamp(row.modified),
       },
     }
@@ -749,8 +778,9 @@ export class StreamHost {
 /**
  * Run a stream that reaches files through `host`, yielding its output as it
  * settles; output closed early still lets what it wrote to its files land.
- * `open` opens it on the module that carries it, the main one by default.
- * Mirrors Python's `hosted_stream`.
+ * What it says on stderr goes to a reader keeping errors among the output
+ * before the chunk that follows it. `open` opens it on the module that
+ * carries it, the main one by default. Mirrors Python's `hosted_stream`.
  */
 export async function* hostedStream(
   kind: string,
@@ -767,8 +797,12 @@ export async function* hostedStream(
   // no Wasm handle.
   const engine = await open(kind, config)
   let closed = true
+  let told = 0
   try {
-    yield* serveRequests(engine, host, signal)
+    for await (const chunk of serveRequests(engine, host, signal)) {
+      told = await tellErrors(host.errors, told, io)
+      yield chunk
+    }
     closed = false
   } catch (err) {
     closed = false
@@ -778,9 +812,21 @@ export async function* hostedStream(
       if (closed && engine.cancel()) await drain(serveRequests(engine, host, signal))
       io.exitCode = engine.status()
     } finally {
-      io.stderr = await host.errors.output()
+      io.stderr = await host.errors.output(told)
       await host.close()
       engine.close()
     }
   }
+}
+
+/**
+ * Hand `io` what `errors` gained past `told` when a reader keeps errors among
+ * the output; where the bytes still to go start. Mirrors Python's
+ * `tell_errors`.
+ */
+export async function tellErrors(errors: ByteSpool, told: number, io: IOResult): Promise<number> {
+  const size = errors.size
+  if (io.stderrPieces === null || size === told) return told
+  io.addStderr(await errors.read(told, size - told))
+  return size
 }

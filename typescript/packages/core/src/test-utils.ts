@@ -20,10 +20,12 @@ import type { Handed } from './vfs/types.ts'
 import type { NamespaceLinks, OpKwargs } from './view/types.ts'
 import type { MountRow } from './workspace/types.ts'
 import type { Measured, WriteContext } from './cache/types.ts'
-import { type FileStat, MountMode, PathSpec, type Visibility } from './types.ts'
+import { type FileStat, FileType, MountMode, PathSpec, type Visibility } from './types.ts'
 import { BaseVFS } from './vfs/base.ts'
 import { RAMVFS } from './vfs/ram/ram.ts'
 import { stripSlash } from './utils/slash.ts'
+import { mountedPath } from './utils/key_prefix.ts'
+import { ancestors } from './utils/path.ts'
 import { makeResolveGlob } from './utils/glob_walk.ts'
 import type { Accessor } from './accessor/base.ts'
 import { setMountGate } from './context/session_context.ts'
@@ -31,7 +33,7 @@ import { MountEntry } from './workspace/mount/mount.ts'
 import { Workspace } from './workspace/workspace/workspace.ts'
 import { Files, type FilesOptions } from './workspace/files.ts'
 import { NamespaceReader } from './workspace/dispatcher/reader.ts'
-import { enotsup } from './errors/fs.ts'
+import { enotsup, fsError } from './errors/fs.ts'
 import { IOResult, type ByteSource } from './io/types.ts'
 import type { DispatchFn } from './runtime/types.ts'
 import type { RAMAccessor } from './accessor/ram.ts'
@@ -463,4 +465,219 @@ export function line(
     subtree: facts.subtree,
     moveTarget: facts.moveTarget,
   }
+}
+
+// One fault: the op (`rename_to` and `copy_to` for the destination of a rename
+// or a copy, Python's spelling for every op), the path below the mount, and
+// the errno name it raises (`EACCES`).
+type Fault = readonly [op: string, path: string, code: string]
+
+const FILE_OPS = ['read', 'write', 'append', 'truncate', 'copy', 'copy_to'] as const
+
+/**
+ * A RAM mount that fails chosen ops at chosen paths, as a store that refuses
+ * them would. The calls that span a tree meet a fault inside it as a store
+ * does: readTree answers null over a readdir refused below, so the command
+ * walks to it; `mkdir -p` asks for each name it makes; rmR takes what it can
+ * and throws the first refusal, at the entry refused. The faults name each
+ * path as the line's setup leaves it, so a file renamed onto a path keeps that
+ * path's faults; a fault on a file's own ops is its mode, and leaves with a
+ * file removed or renamed away. An `arm` fault holds the others back until the
+ * line stats its path, which answers its errno: the point where GNU's line ran
+ * its chmod, so the setup before it meets no fault. Twin of Python's
+ * `tests/fixtures/fault_ram.FaultRAM`, so one table of faults drives both
+ * hosts.
+ */
+export class FaultRAM extends RAMVFS {
+  private readonly faults: Map<string, string>
+
+  private arm: readonly [path: string, code: string] | null
+
+  constructor(faults: readonly Fault[] = []) {
+    super()
+    this.faults = new Map(faults.map(([op, path, code]) => [`${op} ${path}`, code]))
+    const arm = faults.find(([op]) => op === 'arm')
+    this.arm = arm === undefined ? null : [arm[1], arm[2]]
+  }
+
+  private refusal(op: string, path: PathSpec): Error | null {
+    if (this.arm !== null) return null
+    const code = this.faults.get(`${op} ${faultKey(path)}`)
+    return code === undefined ? null : fsError(path, code)
+  }
+
+  private carry(key: string, to: string | null): void {
+    if (this.arm !== null) return
+    for (const op of FILE_OPS) {
+      const code = this.faults.get(`${op} ${key}`)
+      this.faults.delete(`${op} ${key}`)
+      if (code !== undefined && to !== null) this.faults.set(`${op} ${to}`, code)
+    }
+  }
+
+  private within(path: PathSpec, ops: readonly string[]): boolean {
+    const key = faultKey(path)
+    const base = key.replace(/\/+$/, '')
+    if (this.arm !== null) return false
+    return [...this.faults.keys()].some((fault) => {
+      const [op = '', at = ''] = fault.split(' ', 2)
+      return ops.includes(op) && (at === key || at.startsWith(`${base}/`))
+    })
+  }
+
+  private async take(path: PathSpec, isDir: boolean, failed: unknown[]): Promise<boolean> {
+    let children: FileStat[]
+    try {
+      if (!isDir) {
+        await this.unlink(path)
+        return true
+      }
+      children = await this.readdir(path)
+    } catch (err) {
+      failed.push(err)
+      return false
+    }
+    let cleared = true
+    for (const child of children) {
+      const entry = mountedPath(path, `${faultKey(path).replace(/\/+$/, '')}/${child.name}`)
+      const taken = await this.take(entry, child.type === FileType.DIRECTORY, failed)
+      cleared = cleared && taken
+    }
+    if (!cleared) return false
+    try {
+      await this.rmdir(path)
+    } catch (err) {
+      failed.push(err)
+      return false
+    }
+    return true
+  }
+
+  private checked<T>(op: string, path: PathSpec, run: () => Promise<T>): Promise<T> {
+    const refusal = this.refusal(op, path)
+    return refusal === null ? run() : Promise.reject(refusal)
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    const refusal = this.refusal('read', path)
+    if (refusal !== null) return Promise.reject(refusal)
+    return super.read(path, handed, offset, size, signal)
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    if (this.arm !== null && faultKey(path) === this.arm[0]) {
+      const code = this.arm[1]
+      this.arm = null
+      return Promise.reject(fsError(path, code))
+    }
+    return this.checked('stat', path, () => super.stat(path))
+  }
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    return this.checked('readdir', path, () => super.readdir(path))
+  }
+
+  override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
+    return this.checked('read_tree', path, () =>
+      this.checked('readdir', path, () =>
+        this.within(path, ['readdir']) ? Promise.resolve(null) : super.readTree(path, handed),
+      ),
+    )
+  }
+
+  override write(
+    path: PathSpec,
+    data: ByteSource,
+    signal?: AbortSignal,
+    handed?: Handed,
+    atomic = false,
+  ): Promise<void> {
+    return this.checked('write', path, () => super.write(path, data, signal, handed, atomic))
+  }
+
+  override batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
+    const refusal = files.map(([path]) => this.refusal('write', path)).find((e) => e !== null)
+    return refusal === undefined ? super.batchWrite(files) : Promise.reject(refusal)
+  }
+
+  override pwrite(
+    path: PathSpec,
+    data: Uint8Array,
+    offset: number,
+    handed?: Handed,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return this.checked('write', path, () => super.pwrite(path, data, offset, handed, signal))
+  }
+
+  override append(
+    path: PathSpec,
+    data: ByteSource,
+    handed?: Handed,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return this.checked('append', path, () => super.append(path, data, handed, signal))
+  }
+
+  override create(path: PathSpec): Promise<void> {
+    return this.checked('create', path, () => super.create(path))
+  }
+
+  override unlink(path: PathSpec): Promise<void> {
+    return this.checked('unlink', path, async () => {
+      await super.unlink(path)
+      this.carry(faultKey(path), null)
+    })
+  }
+
+  override async mkdir(path: PathSpec, parents = false): Promise<void> {
+    if (!parents) return this.checked('mkdir', path, () => super.mkdir(path, parents))
+    for (const key of [...ancestors(faultKey(path)), faultKey(path)]) {
+      const name = mountedPath(path, key)
+      if (!(await super.exists(name))) await this.checked('mkdir', name, () => Promise.resolve())
+    }
+    return super.mkdir(path, parents)
+  }
+
+  override rmdir(path: PathSpec): Promise<void> {
+    return this.checked('rmdir', path, () => super.rmdir(path))
+  }
+
+  override rmR(path: PathSpec): Promise<void> {
+    return this.checked('rm_r', path, async () => {
+      if (!this.within(path, ['readdir', 'rmdir', 'unlink'])) return super.rmR(path)
+      const failed: unknown[] = []
+      await this.take(path, true, failed)
+      if (failed.length > 0) throw failed[0]
+    })
+  }
+
+  override rename(src: PathSpec, dst: PathSpec): Promise<void> {
+    return this.checked('rename', src, () =>
+      this.checked('rename_to', dst, async () => {
+        await super.rename(src, dst)
+        this.carry(faultKey(src), faultKey(dst))
+      }),
+    )
+  }
+
+  override copy(src: PathSpec, dst: PathSpec, signal?: AbortSignal): Promise<void> {
+    return this.checked('copy', src, () =>
+      this.checked('copy_to', dst, () => super.copy(src, dst, signal)),
+    )
+  }
+
+  override truncate(path: PathSpec, length: number, noCreate = false): Promise<void> {
+    return this.checked('truncate', path, () => super.truncate(path, length, noCreate))
+  }
+}
+
+function faultKey(path: PathSpec): string {
+  return `/${stripSlash(path.vfsPath)}`
 }

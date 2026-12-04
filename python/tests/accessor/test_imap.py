@@ -274,8 +274,9 @@ async def test_a_server_that_says_bye_while_idle_is_not_alive():
     try:
         client = await IMAPClient.connect("127.0.0.1", port, False, 30)
         assert (await client.login("u", "p")).result == "OK"
-        await asyncio.sleep(0.1)
-        assert not client.alive
+        async with asyncio.timeout(5):
+            while client.alive:
+                await asyncio.sleep(0.01)
         await client.close()
     finally:
         server.close()

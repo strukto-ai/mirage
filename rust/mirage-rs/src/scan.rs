@@ -48,6 +48,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
 /// The grammar that reads `command`'s options.
 fn grammar(command: &str) -> Result<Grammar, StreamError> {
     Ok(match command {
+        "base32" => crate::base32::scan,
         "base64" => crate::base64::scan,
         "cmp" => crate::cmp::scan,
         "du" => crate::du::scan,

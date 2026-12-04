@@ -10,7 +10,9 @@ from mirage.commands.builtin.generic.cat import (
 from mirage.commands.config import Context
 from mirage.errors.fs import efbig
 from mirage.io.types import materialize
-from mirage.types import FileStat, FileType, PathSpec
+from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from tests.commands.builtin.conftest import TrackedSource as _Tracked
 
 
@@ -124,3 +126,31 @@ async def test_display_lines_closes_its_source_when_its_reader_stops():
     assert await out.__anext__() == b"     1\ta\n     2\tb\n"
     await out.aclose()
     assert src.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stderr"),
+    [
+        (
+            "mkdir d; cat /dev/stdin < d; echo rc=$?",
+            "cat: /dev/stdin: Is a directory\n",
+        ),
+        ("mkdir d; cat - < d; echo rc=$?", "cat: -: Is a directory\n"),
+    ],
+)
+async def test_a_directory_on_stdin_is_named_as_the_operand_spells_it(
+    line, stderr
+):
+    # GNU coreutils 9.7 (debian:stable-slim) names the failed read by the
+    # operand as typed, `/dev/stdin` too, a lone operand as any other.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            "rc=1\n",
+            stderr,
+        )
+    finally:
+        await ws.close()

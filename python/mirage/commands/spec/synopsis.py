@@ -22,9 +22,12 @@
 SYNOPSES: dict[str, str] = {
     "arch": "arch [OPTION]...",
     "b2sum": "b2sum [OPTION]... [FILE]...",
+    "cksum": "cksum [OPTION]... [FILE]...",
+    "base32": "base32 [OPTION]... [FILE]",
     "base64": "base64 [OPTION]... [FILE]",
     "basename": "basename NAME [SUFFIX]",
     "bunzip2": "bunzip2 [OPTION]... [FILE]...",
+    "bzcat": "bzcat [OPTION]... [FILE]...",
     "bzip2": "bzip2 [OPTION]... [FILE]...",
     "cat": "cat [OPTION]... [FILE]...",
     "chgrp": "chgrp [OPTION]... GROUP FILE...",
@@ -55,6 +58,7 @@ SYNOPSES: dict[str, str] = {
     "gunzip": "gunzip [OPTION]... [FILE]...",
     "gzip": "gzip [OPTION]... [FILE]...",
     "head": "head [OPTION]... [FILE]...",
+    "hd": "hd [options] <file>...",
     "hexdump": "hexdump [options] <file>...",
     "hostid": "hostid [OPTION]",
     "hostname": "hostname [-b] {hostname|-F file}         set host name "
@@ -93,6 +97,7 @@ SYNOPSES: dict[str, str] = {
     "sha256sum": "sha256sum [OPTION]... [FILE]...",
     "sha384sum": "sha384sum [OPTION]... [FILE]...",
     "sha512sum": "sha512sum [OPTION]... [FILE]...",
+    "sum": "sum [OPTION]... [FILE]...",
     "shuf": "shuf [OPTION]... [FILE]",
     "sleep": "sleep NUMBER[SUFFIX]...",
     "sort": "sort [OPTION]... [FILE]...",
@@ -103,6 +108,17 @@ SYNOPSES: dict[str, str] = {
     "tac": "tac [OPTION]... [FILE]...",
     "tail": "tail [OPTION]... [FILE]...",
     "tar": "tar [OPTION...] [FILE]...",
+    "tree": (
+        "tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]"
+    ),
     "tee": "tee [OPTION]... [FILE]...",
     "free": "free [OPTION]...",
     "uptime": "uptime [OPTION]...",
@@ -121,6 +137,7 @@ SYNOPSES: dict[str, str] = {
     "unexpand": "unexpand [OPTION]... [FILE]...",
     "uniq": "uniq [OPTION]... [INPUT [OUTPUT]]",
     "unlink": "unlink FILE",
+    "unlzma": "unlzma [OPTION]... [FILE]...",
     "unxz": "unxz [OPTION]... [FILE]...",
     "users": "users [OPTION]... [FILE]",
     "vdir": "vdir [OPTION]... [FILE]...",
@@ -128,6 +145,7 @@ SYNOPSES: dict[str, str] = {
     "who": "who [OPTION]... [ FILE | ARG1 ARG2 ]",
     "xargs": "xargs [OPTION]... COMMAND [INITIAL-ARGS]...",
     "xz": "xz [OPTION]... [FILE]...",
+    "xzcat": "xzcat [OPTION]... [FILE]...",
     "yes": "yes [STRING]...",
     "zcat": "zcat [OPTION]... [FILE]...",
     "zcmp": "zcmp [OPTION]... FILE1 [FILE2]",

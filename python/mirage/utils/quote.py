@@ -54,8 +54,10 @@ NAMED_ESCAPES = {
 SHELL_QUOTED_COMMANDS: frozenset[str] = frozenset(
     {
         "b2sum",
+        "base32",
         "base64",
         "cat",
+        "cksum",
         "comm",
         "csplit",
         "cut",
@@ -79,6 +81,7 @@ SHELL_QUOTED_COMMANDS: frozenset[str] = frozenset(
         "sort",
         "split",
         "strings",
+        "sum",
         "tee",
         "tsort",
         "unexpand",

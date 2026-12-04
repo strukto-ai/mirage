@@ -272,6 +272,10 @@ class RemoteRuntime(
             if binding is not None and binding.mount_prefixes is not None
             else []
         )
+        if ctx.vfs is not None and any(text in reads for text in texts):
+            refusal = await handle.local_refusal(ctx, binding, errors)
+            if refusal is not None:
+                return refusal
         try:
             for at, text in enumerate(texts):
                 if ctx.vfs is None or text not in reads:

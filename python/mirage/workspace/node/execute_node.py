@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
@@ -45,11 +46,11 @@ from mirage.io import IOResult
 from mirage.io.async_line_iterator import share
 from mirage.io.errors import PipeClosed
 from mirage.io.types import ByteSource
-from mirage.policy import HandOff, PolicyDenied
+from mirage.policy import Claimant, HandOff, PolicyDenied
 from mirage.shell.barrier import BarrierPolicy, apply_barrier
 from mirage.shell.bytes import encode_text
 from mirage.shell.call_stack import CallStack
-from mirage.shell.console import JobConsole
+from mirage.shell.console import Channel, JobConsole
 from mirage.shell.constants import (
     SIGPIPE,
     SIGPIPE_STATUS,
@@ -101,6 +102,10 @@ from mirage.workspace.executor.background import (
     start_shell,
     tell,
 )
+from mirage.workspace.executor.broken_pipe import (
+    broken_pipe,
+    writer_words,
+)
 from mirage.workspace.executor.builtins import handle_test, handle_unset
 from mirage.workspace.executor.builtins.alias import alias_mark, alias_view
 from mirage.workspace.executor.builtins.exec import install_exec_redirects
@@ -110,8 +115,10 @@ from mirage.workspace.executor.builtins.shared import (
     is_valid_name,
     result,
 )
+from mirage.workspace.executor.command.functions import run_shell_function
 from mirage.workspace.executor.command.types import ExecuteNodeOpts
 from mirage.workspace.executor.control import (
+    CallResume,
     LoopSignal,
     Unwinding,
     execute_body,
@@ -146,12 +153,17 @@ from mirage.workspace.expand import (
 from mirage.workspace.expand.globs import glob_options, resolve_globs
 from mirage.workspace.expand.node import expand_arith
 from mirage.workspace.expand.types import ExecuteFn
+from mirage.workspace.frame import DryGate
+from mirage.workspace.lookup import Consumer
+from mirage.workspace.lookup.types import FunctionTarget
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.node.admission import (
     admit_redirect,
     admit_test,
     is_bare_exec,
+    loop_command_gate,
+    loop_command_held,
 )
 from mirage.workspace.node.assignment import execute_assignment
 from mirage.workspace.node.command_dispatch import execute_command
@@ -174,6 +186,8 @@ from mirage.workspace.session.state import (
     session_arith,
 )
 from mirage.workspace.types import ExecutionNode
+
+logger = logging.getLogger(__name__)
 
 STREAMING_KINDS = frozenset(
     {
@@ -670,6 +684,7 @@ async def _run_redirected(
             stdin,
             expand=expand,
             guard=_redirect_gate(context, registry, namespace),
+            follow=namespace.session_links(context.session).follow,
         )
     # A heredoc's operator line reads the routed stdout, so then it is
     # returned rather than written. A simple command expands its words
@@ -861,7 +876,7 @@ async def execute_node(
     run = partial(_execute_node_body, deps, node, context, stdin, call_stack)
     # The node's own `<(...)` files go when it ends, so a command still
     # reading one is read out first.
-    process_subs = ProcessSubScope(context, deps.registry, job_table)
+    process_subs = ProcessSubScope(context, deps.registry, job_table, sink)
     previous = context.frame.process_sub
     context.frame.process_sub = process_subs.open
     writers = context.frame.writers
@@ -881,7 +896,10 @@ async def execute_node(
                 stdout, io, exec_node = await shallow(run())
                 if context.frame.diagnostics:
                     err = diagnostic_stderr(node, context)
-                    io.stderr = err + await io.materialize_stderr()
+                    if sink is None:
+                        io.stderr = err + await io.materialize_stderr()
+                    else:
+                        await sink.emit(Channel.STDERR, err)
                     exec_node.stderr = err + (exec_node.stderr or b"")
                 # A child it reaped is told of after its stderr, with the
                 # jobs a signal ended meanwhile, as bash tells once it
@@ -1148,6 +1166,102 @@ async def _run_arith(
     return result(text, exit_code=0 if value != 0 else 1)
 
 
+async def _loop_command_admitted(
+    deps: ExecuteNodeDeps,
+    context: EvaluationContext,
+    claimants: dict[tuple[int, int], Claimant | None],
+    name: str,
+    words: list[str],
+    node: TSNodeLike | None,
+    consumer: Consumer,
+) -> tuple[bool, bool]:
+    """Whether a command a construct runs on the shell itself may run
+    there, as the line's placement reads it: the gate answers nothing
+    about it, or no policy watches it at all, which the second answer
+    says. One the gate answers goes to the host with that answer, which
+    its own gate reads rather than asking again; one of a function body
+    the construct runs goes to the host whenever a policy watches it.
+
+    Args:
+        deps (ExecuteNodeDeps): what the construct runs against.
+        context (EvaluationContext): the evaluation's session and frame.
+        claimants (dict[tuple[int, int], Claimant | None]): each
+            command's claimant by its statement's span, found once for
+            the construct.
+        name (str): the command's name.
+        words (list[str]): its words, expanded.
+        node (TSNodeLike | None): its statement, None for one of a
+            function body.
+        consumer (Consumer): what the name must resolve to: the shell's
+            own builtin, or a function the construct calls.
+    """
+    session = context.session
+    registry = deps.registry
+    if await loop_command_held(
+        name, session, registry, context.frame.routing, consumer
+    ):
+        return False, True
+    if not await registry.policies.watches_command(name, session.session_id):
+        return True, False
+    if node is None:
+        return False, True
+    span = (node.start_byte, node.end_byte)
+    if span in claimants:
+        claimant = claimants[span]
+    else:
+        claimant = claimants[span] = claimant_for(node, deps.handed)
+    answer = await loop_command_gate(
+        name, words, session, registry, deps.namespace, claimant
+    )
+    _, asked, answers = answer
+    if asked is None and not answers:
+        return True, True
+    context.frame.dry_gate = DryGate((name, *words), claimant, answer)
+    return False, True
+
+
+async def _resume_call(
+    deps: ExecuteNodeDeps,
+    recurse: Callable[..., Awaitable[RedirectResult]],
+    context: EvaluationContext,
+    stdin: ByteSource | None,
+    cs: CallStack,
+    name: str,
+    words: list[str],
+    node: TSNodeLike,
+    start: int,
+) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
+    """Run on from statement ``start`` a call of the function ``name``
+    whose body a construct ran on the shell up to there, as the command
+    path runs the call, in a frame of its own called from ``node``.
+
+    Args:
+        deps (ExecuteNodeDeps): what the construct runs against.
+        recurse (Callable): the plain execute_node recursion.
+        context (EvaluationContext): the evaluation's session and frame.
+        stdin (ByteSource | None): the construct's input.
+        cs (CallStack): shell call stack.
+        name (str): the function's name.
+        words (list[str]): the call's words, expanded.
+        node (TSNodeLike): the call's statement.
+        start (int): the body's first statement to run.
+    """
+    session = context.session
+    source = session.functions[name]
+    session._line_node = node
+    return await run_shell_function(
+        deps,
+        recurse,
+        name,
+        FunctionTarget(source, session.function_site(name, source)),
+        [name, *words],
+        context,
+        stdin,
+        cs,
+        start,
+    )
+
+
 async def _run_for(
     deps: ExecuteNodeDeps,
     kind: NodeKind,
@@ -1156,6 +1270,7 @@ async def _run_for(
     context: EvaluationContext,
     stdin: ByteSource | None,
     cs: CallStack,
+    resume_call: CallResume,
 ) -> RedirectResult:
     """Run a ``for`` or ``select`` over its expanded words.
 
@@ -1168,6 +1283,7 @@ async def _run_for(
         context (EvaluationContext): the evaluation's session and frame.
         stdin (ByteSource | None): input stream.
         cs (CallStack): shell call stack.
+        resume_call (CallResume): runs on a call the shell stopped in.
     """
     session = context.session
     execute_fn = deps.execute_fn
@@ -1213,7 +1329,17 @@ async def _run_for(
                 sink=deps.sink,
             )
         return await handle_for(
-            run_body, var, classified, head, body, context, execute_fn, cs
+            run_body,
+            var,
+            classified,
+            head,
+            body,
+            context,
+            execute_fn,
+            cs,
+            admit_command=partial(_loop_command_admitted, deps, context, {}),
+            resume_call=resume_call,
+            stdin=stdin,
         )
 
 
@@ -1484,34 +1610,53 @@ async def _execute_node_body(
             return ran if sink is None else await drained(sink, *ran)
         except PipeClosed:
             # SIGPIPE ends a program alone; a builtin or a function writes
-            # as the shell, which dies, unless the shell ignores PIPE: then
-            # the write fails, the command says so and ends with 1, and the
-            # shell goes on. What the head expanded to decides (`$cmd`
-            # naming printf is the shell's); a command that never expanded
-            # (an alias) leaves it to its caller.
+            # as the shell, which dies. When the shell ignores PIPE the
+            # write fails instead: a builtin says so as the shell and ends
+            # with 1, a program in its own words with its own status
+            # (`broken_pipe`), and the shell goes on. What the head
+            # expanded to decides (`$cmd` naming printf is the shell's); a
+            # command that never expanded (an alias) leaves it to its
+            # caller.
             if expanded.words is None:
                 raise
-            if not forks(node, session, expanded.words):
-                if SIGPIPE not in ignored_signals(session):
+            program = forks(node, session, expanded.words)
+            if SIGPIPE not in ignored_signals(session):
+                if not program:
                     raise
-                failed = (
+                return (
                     None,
-                    IOResult(
-                        exit_code=1,
-                        stderr=builtin_error(
-                            expanded.words[0], "write error: Broken pipe"
-                        ),
+                    IOResult(exit_code=SIGPIPE_STATUS),
+                    ExecutionNode(
+                        command=get_text(node), exit_code=SIGPIPE_STATUS
                     ),
-                    ExecutionNode(command=get_text(node), exit_code=1),
                 )
-                return failed if sink is None else await drained(sink, *failed)
-            return (
-                None,
-                IOResult(exit_code=SIGPIPE_STATUS),
-                ExecutionNode(
-                    command=get_text(node), exit_code=SIGPIPE_STATUS
-                ),
+            stderr, status = (
+                broken_pipe(expanded.words, session)
+                if program
+                else (
+                    builtin_error(
+                        writer_words(expanded.words, session)[0],
+                        "write error: Broken pipe",
+                    ),
+                    1,
+                )
             )
+            failed = (
+                None,
+                IOResult(exit_code=status, stderr=stderr or None),
+                ExecutionNode(command=get_text(node), exit_code=status),
+            )
+            if sink is None:
+                return failed
+            try:
+                return await drained(sink, *failed)
+            except PipeClosed:
+                # Its stderr is the closed pipe too (`{ echo; } 2>&1`):
+                # the message is lost, as bash's is.
+                logger.debug(
+                    "%s: its stderr is the closed pipe", expanded.words[0]
+                )
+                return None, IOResult(exit_code=status), failed[2]
 
     if scope == ScopeKind.PIPELINE:
         # `! a | b` parses as pipeline(negated_command(a), b), and a
@@ -1564,10 +1709,20 @@ async def _execute_node_body(
     if kind == NodeKind.COMPOUND:
         return await run_body(list(node.named_children))
 
+    admit_loop_command = partial(_loop_command_admitted, deps, context, {})
+    resume_loop_call = partial(_resume_call, deps, recurse, context, stdin, cs)
+
     if kind == NodeKind.IF:
         branches, else_body = get_if_branches(node)
         return await handle_if(
-            run_body, branches, else_body, context, execute_fn, cs
+            run_body,
+            branches,
+            else_body,
+            context,
+            execute_fn,
+            cs,
+            admit_command=admit_loop_command,
+            resume_call=resume_loop_call,
         )
 
     if scope == ScopeKind.REPEATED:
@@ -1575,12 +1730,27 @@ async def _execute_node_body(
             exprs, body = get_cfor_parts(node)
             with cs.loop():
                 return await handle_cfor(
-                    run_body, exprs, body, context, execute_fn, cs
+                    run_body,
+                    exprs,
+                    body,
+                    context,
+                    execute_fn,
+                    cs,
+                    admit_command=admit_loop_command,
+                    resume_call=resume_loop_call,
+                    stdin=stdin,
                 )
 
         if kind in (NodeKind.FOR, NodeKind.SELECT):
             return await _run_for(
-                deps, kind, node, run_body, context, stdin, cs
+                deps,
+                kind,
+                node,
+                run_body,
+                context,
+                stdin,
+                cs,
+                resume_loop_call,
             )
         test, body = get_while_parts(node)
         with cs.loop():
@@ -1592,6 +1762,9 @@ async def _execute_node_body(
                 execute_fn,
                 cs,
                 until=kind == NodeKind.UNTIL,
+                admit_command=admit_loop_command,
+                resume_call=resume_loop_call,
+                stdin=stdin,
             )
 
     if kind == NodeKind.CASE:
@@ -1600,7 +1773,14 @@ async def _execute_node_body(
         word_node = get_case_word(node)
         word = await expand_node(word_node, context, execute_fn, cs)
         return await handle_case(
-            run_body, word, get_case_items(node), context, execute_fn, cs
+            run_body,
+            word,
+            get_case_items(node),
+            context,
+            execute_fn,
+            cs,
+            admit_command=admit_loop_command,
+            resume_call=resume_loop_call,
         )
 
     if scope == ScopeKind.DEFERRED:
@@ -1647,6 +1827,7 @@ async def _execute_node_body(
             session,
             name="[[",
             admit=admitted,
+            stdin=stdin,
         )
 
     if kind == NodeKind.NEGATED:

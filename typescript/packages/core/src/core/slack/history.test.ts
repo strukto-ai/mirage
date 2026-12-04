@@ -14,8 +14,14 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
-import { HISTORY, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
-import { fetchRecentMessages, getHistoryJsonl } from './history.ts'
+import { HISTORY, REPLIES, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
+import {
+  fetchRecentMessages,
+  fetchThreadMessages,
+  getHistoryJsonl,
+  getThreadJsonl,
+} from './history.ts'
+import { replyToThread } from './post.ts'
 
 let origin = ''
 let workspace: SlackWorkspace
@@ -118,4 +124,43 @@ describe('fetchRecentMessages', () => {
     ])
     expect(await workspace.count(HISTORY)).toBe(1)
   })
+})
+
+it('reads a thread from its parent to its newest replies', async () => {
+  const accessor = workspace.accessor()
+  for (const text of ['one', 'two']) await replyToThread(accessor, 'C1', DEPLOY, text)
+  const thread = await fetchThreadMessages(accessor, 'C1', DEPLOY)
+  expect(thread.map((m) => m.text)).toEqual(['the deploy is done at acme', 'one', 'two'])
+  expect(await fetchThreadMessages(accessor, 'C1', DEPLOY, 1)).toMatchObject([{ text: 'two' }])
+})
+
+it("asks for nothing of a thread past the mount's end", async () => {
+  // A reply sent now is past a mount that ends with 2025.
+  await replyToThread(workspace.accessor(), 'C1', DEPLOY, 'late')
+  const scoped = workspace.accessor({ endTime: '2026-01-01T00:00:00Z' })
+  expect(texts(await getThreadJsonl(scoped, 'C1', DEPLOY))).toEqual(['the deploy is done at acme'])
+  expect(await workspace.run.params('GET', REPLIES)).toMatchObject([
+    { latest: '1767225600.000000' },
+  ])
+})
+
+it('reads a thread past one page whole', async () => {
+  // Slack opens every page with the parent, and loses a reply at a page's end
+  // when only `oldest` bounds it.
+  const accessor = workspace.accessor()
+  const sent: string[] = []
+  for (let n = 0; n < 205; n++) {
+    sent.push(String((await replyToThread(accessor, 'C1', DEPLOY, `reply ${String(n)}`)).ts))
+  }
+  const thread = await fetchThreadMessages(accessor, 'C1', DEPLOY, 300)
+  expect(thread.map((m) => m.ts)).toEqual([DEPLOY, ...sent])
+  const later = await fetchThreadMessages(accessor, 'C1', DEPLOY, 300, sent[0])
+  expect(later.map((m) => m.ts)).toEqual(sent.slice(1))
+})
+
+it('keeps recent messages within their bounds', async () => {
+  const accessor = workspace.accessor()
+  const found = (await fetchRecentMessages(accessor, 'C1', 100)).map((m) => String(m.ts))
+  const between = await fetchRecentMessages(accessor, 'C1', 100, found[0], found[2])
+  expect(between.map((m) => m.ts)).toEqual([found[1]])
 })

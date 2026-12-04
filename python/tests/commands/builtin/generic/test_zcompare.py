@@ -70,3 +70,86 @@ async def test_zcmp_zdiff(line, stdout, stderr, code):
     assert await io.stdout_str() == stdout
     assert await io.stderr_str() == stderr
     assert io.exit_code == code
+
+
+GNU_ZCOMPARE = [
+    (
+        "printf 'a\\n' > f; "
+        "printf 'b\\n' > g; "
+        "gzip -k f g; "
+        "zcmp f.gz g.gz; "
+        "echo rc=$?",
+        "/dev/fd/5 - differ: char 1, line 1\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; gzip -k f; zcmp f.gz f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "printf 'b\\n' > g; "
+        "gzip -k f g; "
+        "zdiff f.gz g.gz; "
+        "echo rc=$?",
+        "1c1\n< a\n---\n> b\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; gzip -k f; zdiff f.gz f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; gzip -k f; zdiff -u f.gz f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "printf 'b\\n' > g; "
+        "gzip -k f g; "
+        "zdiff f.gz g.gz | head -1; "
+        "zcmp -s f.gz g.gz; "
+        "echo rc=$?",
+        "1c1\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; gzip f; zcmp f.gz; echo rc=$?",
+        "rc=2\n",
+        "cmp: f: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; zdiff f nope.gz; echo rc=$?",
+        "rc=2\n",
+        "/usr/bin/zdiff: 96: cannot open nope.gz: No such file\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_ZCOMPARE)
+async def test_zcompare_answers_as_gzip_does(line, stdout, stderr, status):
+    # Outputs from gzip 1.13 and diffutils 3.10 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

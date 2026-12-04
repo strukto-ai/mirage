@@ -24,6 +24,7 @@ from pydantic import BaseModel, SecretStr
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.cli.builtin.gws import GWS
 from mirage.commands.cli.mcp import mcp_cli
+from mirage.commands.cli.openapi import openapi_cli
 from mirage.commands.cli.specs import register_cli_spec, unregister_cli_spec
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import Context
@@ -46,6 +47,8 @@ from mirage.workspace.snapshot import to_state_dict
 from mirage.workspace.snapshot.keys import CLIKey, ScriptKey, StateKey
 from mirage.workspace.snapshot.utils import FORMAT_VERSION
 from tests.fixtures.mcp_server import API_KEY, TITLE, TOKEN, served_mcp
+from tests.fixtures.openapi_server import TITLE as OPENAPI_TITLE
+from tests.fixtures.openapi_server import served_openapi
 
 
 def _load(*args, **kwargs):
@@ -892,6 +895,7 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
                 "token": REDACTED_SECRET,
                 "name": auth.get("name"),
             },
+            "flags": False,
         }
         assert entry[CLIKey.MCP]["title"] == TITLE
         assert entry[CLIKey.MCP]["tools"][0]["input_schema"] == {
@@ -977,3 +981,95 @@ async def test_copy_rebuilds_a_registered_runtime_by_the_key_it_names():
     finally:
         await ws.close()
         NAMED.pop("py-engine", None)
+
+
+@pytest.mark.asyncio
+async def test_an_openapi_cli_loads_offline_with_its_token_redacted(tmp_path):
+    path = tmp_path / "snap.tar"
+    async with served_openapi() as fake:
+        config = {
+            "spec": fake.spec_url,
+            "base_url": fake.url,
+            "auth": {"type": "bearer", "token": "s3cr3t-token"},
+            "headers": {"X-Tenant": "s3cr3t-tenant"},
+        }
+        ws = Workspace({"/data": RAMVFS()})
+        ws.register_cli("items", await openapi_cli(config), config)
+        await ws.snapshot(str(path))
+        await ws.close()
+        assert b"s3cr3t-token" not in path.read_bytes()
+        assert b"s3cr3t-tenant" not in path.read_bytes()
+        with tarfile.open(path) as tf:
+            entry = json.loads(tf.extractfile("manifest.json").read())[
+                StateKey.CLIS
+            ][0]
+        assert entry[CLIKey.CONFIG]["auth"]["token"] == REDACTED_SECRET
+        saved = entry[CLIKey.OPENAPI]
+        assert saved["title"] == OPENAPI_TITLE
+        assert [op["name"] for op in saved["operations"]] == [
+            "list-items",
+            "create-item",
+            "replace-item",
+        ]
+        fetched = len(fake.spec_auth)
+        restored = await Workspace.load(str(path), clis={"items": config})
+        try:
+            help_io = await restored.shell("items --help")
+            handlers = restored.clis()["items"].cli.handlers
+            writes = (
+                handlers["list-items"].write,
+                handlers["create-item"].write,
+            )
+            called = await restored.shell(
+                """items replace-item '{"id__path": "a b", "id": "x"}'"""
+            )
+        finally:
+            await restored.close()
+    assert len(fake.spec_auth) == fetched
+    assert writes == (False, True)
+    assert OPENAPI_TITLE in help_io.stdout.decode()
+    seen = json.loads(called.stdout)
+    assert (seen["path"], seen["body"]) == ("/items/a%20b", "id=x")
+    assert seen["headers"]["authorization"] == "Bearer s3cr3t-token"
+
+
+@pytest.mark.asyncio
+async def test_a_flag_mode_cli_loads_back_taking_options(tmp_path):
+    path = tmp_path / "snap.tar"
+    async with served_mcp() as mcp_fake, served_openapi() as api_fake:
+        mcp_config = {
+            "url": mcp_fake.url,
+            "auth": {"type": "bearer", "token": TOKEN},
+        }
+        api_config = {"spec": api_fake.spec_url, "base_url": api_fake.url}
+        ws = Workspace({"/data": RAMVFS()})
+        ws.register_cli(
+            "fx", await mcp_cli({**mcp_config, "flags": True}), mcp_config
+        )
+        ws.register_cli(
+            "items",
+            await openapi_cli({**api_config, "flags": True}),
+            api_config,
+        )
+        await ws.snapshot(str(path))
+        await ws.close()
+        with tarfile.open(path) as tf:
+            entries = json.loads(tf.extractfile("manifest.json").read())[
+                StateKey.CLIS
+            ]
+        restored = await Workspace.load(
+            str(path), clis={"fx": mcp_config, "items": api_config}
+        )
+        try:
+            added = await restored.shell("fx add-item --name pear")
+            called = await restored.shell(
+                "items replace-item --id-path a --id x"
+            )
+        finally:
+            await restored.close()
+    saved = {e[CLIKey.NAME]: e for e in entries}
+    assert saved["fx"][CLIKey.MCP]["flags"] is True
+    assert saved["items"][CLIKey.OPENAPI]["flags"] is True
+    assert (added.exit_code, added.stdout) == (0, b"added pear\n")
+    assert called.exit_code == 0
+    assert json.loads(called.stdout)["body"] == "id=x"

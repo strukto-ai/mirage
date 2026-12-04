@@ -116,8 +116,8 @@ export class ProcessTable {
    * runs (the session's `$$`, the shell its programs run in); a caller that
    * passes it has nothing left to do first, so the runner then starts at
    * once, unless a runner started before it has yet to begin: runners begin
-   * in the order they were started, so a job's redirect lands before the
-   * line that started it reads the file. `parent` is the pid of the runner
+   * in the order they were started, so none started later runs ahead of one
+   * started before it. `parent` is the pid of the runner
    * this one is a child of, and `line` the line it runs for, its parent's
    * when absent. `ignores` are the signals the
    * runner ignores, which stop neither it nor what it started. `pid` is the

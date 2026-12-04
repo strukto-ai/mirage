@@ -22,6 +22,7 @@ from mirage.core.google.client import (
     drive_base,
     forms_base,
     gmail_base,
+    people_base,
     sheets_base,
     slides_base,
 )
@@ -95,6 +96,59 @@ GWS_METHODS: tuple[GwsMethod, ...] = (
         needs_body=True,
     ),
     GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "get",
+        "GET",
+        "/spreadsheets/{spreadsheetId}/values/{range}",
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "update",
+        "PUT",
+        "/spreadsheets/{spreadsheetId}/values/{range}",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "append",
+        "POST",
+        "/spreadsheets/{spreadsheetId}/values/{range}:append",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "clear",
+        "POST",
+        "/spreadsheets/{spreadsheetId}/values/{range}:clear",
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "batchGet",
+        "GET",
+        "/spreadsheets/{spreadsheetId}/values:batchGet",
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "batchUpdate",
+        "POST",
+        "/spreadsheets/{spreadsheetId}/values:batchUpdate",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "batchClear",
+        "POST",
+        "/spreadsheets/{spreadsheetId}/values:batchClear",
+        needs_body=True,
+    ),
+    GwsMethod(
         "slides",
         "presentations",
         "get",
@@ -130,9 +184,7 @@ GWS_METHODS: tuple[GwsMethod, ...] = (
         needs_body=True,
         placement="parents",
     ),
-    GwsMethod(
-        "drive", "files", "update", "PATCH", "/files/{fileId}", needs_body=True
-    ),
+    GwsMethod("drive", "files", "update", "PATCH", "/files/{fileId}"),
     GwsMethod(
         "drive",
         "files",
@@ -249,6 +301,102 @@ GWS_METHODS: tuple[GwsMethod, ...] = (
         "/users/{userId}/messages/{messageId}/attachments/{id}",
     ),
     GwsMethod(
+        "gmail",
+        "users",
+        "getProfile",
+        "GET",
+        "/users/{userId}/profile",
+    ),
+    GwsMethod(
+        "gmail",
+        "users labels",
+        "create",
+        "POST",
+        "/users/{userId}/labels",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "gmail",
+        "users labels",
+        "delete",
+        "DELETE",
+        "/users/{userId}/labels/{id}",
+    ),
+    GwsMethod(
+        "gmail",
+        "users labels",
+        "get",
+        "GET",
+        "/users/{userId}/labels/{id}",
+    ),
+    GwsMethod(
+        "gmail",
+        "users labels",
+        "patch",
+        "PATCH",
+        "/users/{userId}/labels/{id}",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "gmail",
+        "users messages",
+        "batchModify",
+        "POST",
+        "/users/{userId}/messages/batchModify",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "gmail",
+        "users messages",
+        "modify",
+        "POST",
+        "/users/{userId}/messages/{id}/modify",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "gmail",
+        "users messages",
+        "untrash",
+        "POST",
+        "/users/{userId}/messages/{id}/untrash",
+    ),
+    GwsMethod(
+        "gmail",
+        "users threads",
+        "get",
+        "GET",
+        "/users/{userId}/threads/{id}",
+    ),
+    GwsMethod(
+        "gmail",
+        "users threads",
+        "list",
+        "GET",
+        "/users/{userId}/threads",
+    ),
+    GwsMethod(
+        "gmail",
+        "users threads",
+        "modify",
+        "POST",
+        "/users/{userId}/threads/{id}/modify",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "gmail",
+        "users threads",
+        "trash",
+        "POST",
+        "/users/{userId}/threads/{id}/trash",
+    ),
+    GwsMethod(
+        "gmail",
+        "users threads",
+        "untrash",
+        "POST",
+        "/users/{userId}/threads/{id}/untrash",
+    ),
+    GwsMethod(
         "calendar", "calendarList", "list", "GET", "/users/me/calendarList"
     ),
     GwsMethod(
@@ -283,12 +431,24 @@ GWS_METHODS: tuple[GwsMethod, ...] = (
     GwsMethod(
         "calendar",
         "events",
+        "update",
+        "PUT",
+        "/calendars/{calendarId}/events/{eventId}",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "calendar",
+        "events",
         "delete",
         "DELETE",
         "/calendars/{calendarId}/events/{eventId}",
     ),
     GwsMethod(
         "calendar", "freebusy", "query", "POST", "/freeBusy", needs_body=True
+    ),
+    GwsMethod("calendar", "settings", "list", "GET", "/users/me/settings"),
+    GwsMethod(
+        "calendar", "settings", "get", "GET", "/users/me/settings/{setting}"
     ),
     GwsMethod(
         "forms",
@@ -319,6 +479,96 @@ GWS_METHODS: tuple[GwsMethod, ...] = (
         "GET",
         "/forms/{formId}/responses/{responseId}",
     ),
+    GwsMethod("people", "people", "get", "GET", "/{+resourceName}"),
+    GwsMethod("people", "people", "getBatchGet", "GET", "/people:batchGet"),
+    GwsMethod(
+        "people", "people", "searchContacts", "GET", "/people:searchContacts"
+    ),
+    GwsMethod(
+        "people",
+        "people",
+        "createContact",
+        "POST",
+        "/people:createContact",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "people",
+        "people",
+        "updateContact",
+        "PATCH",
+        "/{+resourceName}:updateContact",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "people",
+        "people",
+        "deleteContact",
+        "DELETE",
+        "/{+resourceName}:deleteContact",
+    ),
+    GwsMethod(
+        "people",
+        "people",
+        "listDirectoryPeople",
+        "GET",
+        "/people:listDirectoryPeople",
+    ),
+    GwsMethod(
+        "people",
+        "people",
+        "searchDirectoryPeople",
+        "GET",
+        "/people:searchDirectoryPeople",
+    ),
+    GwsMethod(
+        "people",
+        "people connections",
+        "list",
+        "GET",
+        "/{+resourceName}/connections",
+    ),
+    GwsMethod("people", "otherContacts", "list", "GET", "/otherContacts"),
+    GwsMethod(
+        "people", "otherContacts", "search", "GET", "/otherContacts:search"
+    ),
+    GwsMethod(
+        "people",
+        "otherContacts",
+        "copyOtherContactToMyContactsGroup",
+        "POST",
+        "/{+resourceName}:copyOtherContactToMyContactsGroup",
+        needs_body=True,
+    ),
+    GwsMethod("people", "contactGroups", "list", "GET", "/contactGroups"),
+    GwsMethod("people", "contactGroups", "get", "GET", "/{+resourceName}"),
+    GwsMethod(
+        "people",
+        "contactGroups",
+        "create",
+        "POST",
+        "/contactGroups",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "people",
+        "contactGroups",
+        "update",
+        "PUT",
+        "/{+resourceName}",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "people", "contactGroups", "delete", "DELETE", "/{+resourceName}"
+    ),
+    GwsMethod(
+        "people",
+        "contactGroups members",
+        "modify",
+        "POST",
+        "/{+resourceName}/members:modify",
+        needs_body=True,
+    ),
 )
 
 
@@ -342,4 +592,5 @@ SERVICE_BASES: dict[str, Callable[[TokenManager], str]] = {
     "gmail": gmail_base,
     "calendar": calendar_base,
     "forms": forms_base,
+    "people": people_base,
 }

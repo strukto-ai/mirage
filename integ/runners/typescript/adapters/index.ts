@@ -88,6 +88,7 @@ import {
   OCIVFS,
   OFFICECLI,
   OneDriveVFS,
+  openapiCli,
   OneNoteVFS,
   OutlookVFS,
   PathSpec,
@@ -114,6 +115,7 @@ import {
   TiDBFilesystemVFS,
   TRELLO,
   TrelloVFS,
+  HUBSPOT,
   TVLY,
   WasabiVFS,
   Workspace,
@@ -322,18 +324,20 @@ function installLocalClis(
 }
 
 /**
- * Install a `mcp` target's CLIs from the shared fake MCP server, whose tool
- * list is read once, when the target opens.
+ * Install an `openapi` target's CLIs from the shared fake API, whose spec is
+ * read once, when the target opens.
  */
-async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
-  const url = process.env.MCP_URL
-  if (!url) throw new Error('mcp target requires MCP_URL')
+async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> {
+  const url = process.env.OPENAPI_URL
+  if (!url) throw new Error('openapi target requires OPENAPI_URL')
+  const spec = `${url}/openapi.json`
+  const flags = target.cli_flags === true ? { flags: true } : {}
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
     const clis = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { cli: 'mcp', machine: 'in_process', config: { url, auth } },
+        { cli: 'openapi', machine: 'in_process', config: { spec, base_url: url, auth, ...flags } },
       ]),
     )
     const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, clis }))
@@ -342,7 +346,34 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
     }
     return
   }
-  const config = { url, auth: { type: 'bearer', token: 'integ-token' } }
+  const config = { spec, base_url: url, auth: { type: 'bearer', token: 'integ-token' }, ...flags }
+  const cli = await openapiCli(config)
+  for (const name of target.clis ?? []) ws.registerCli(name, cli, config)
+}
+
+/**
+ * Install a `mcp` target's CLIs from the shared fake MCP server, whose tool
+ * list is read once, when the target opens.
+ */
+async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
+  const url = process.env.MCP_URL
+  if (!url) throw new Error('mcp target requires MCP_URL')
+  const flags = target.cli_flags === true ? { flags: true } : {}
+  if (target.cli_door === 'yaml') {
+    const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
+    const clis = Object.fromEntries(
+      (target.clis ?? []).map((name) => [
+        name,
+        { cli: 'mcp', machine: 'in_process', config: { url, auth, ...flags } },
+      ]),
+    )
+    const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, clis }))
+    for (const [name, [cli, config]] of Object.entries(options.clis ?? {})) {
+      ws.registerCli(name, cli, config)
+    }
+    return
+  }
+  const config = { url, auth: { type: 'bearer', token: 'integ-token' }, ...flags }
   const cli = await mcpCli(config)
   for (const name of target.clis ?? []) ws.registerCli(name, cli, config)
 }
@@ -359,6 +390,15 @@ async function installTavily(ws: Workspace): Promise<{ close: () => Promise<void
   const { API_KEY } = await import('../../../server/tavily/config.ts')
   const server = await startKitFake(tavilyFake)
   ws.registerCli('tvly', TVLY, { api_key: API_KEY, base_url: server.endpoint })
+  return server
+}
+
+/** Install `hubspot` against the HubSpot kit fake, as `tvly` above. */
+async function installHubSpot(ws: Workspace): Promise<{ close: () => Promise<void> }> {
+  const { hubspotFake } = await import('../../../server/hubspot/fake.ts')
+  const { TOKEN } = await import('../../../server/hubspot/config.ts')
+  const server = await startKitFake(hubspotFake)
+  ws.registerCli('hubspot', HUBSPOT, { token: TOKEN, base_url: server.endpoint })
   return server
 }
 
@@ -467,10 +507,13 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
   })
   installLocalClis(ws, target)
   if (target.service === 'mcp') await installMcpClis(ws, target)
+  if (target.service === 'openapi') await installOpenapiClis(ws, target)
   const tavily = target.service === 'tavily' ? await installTavily(ws) : null
+  const hubspot = target.service === 'hubspot' ? await installHubSpot(ws) : null
   const cleanup = async (): Promise<void> => {
     await ws.close()
     await tavily?.close()
+    await hubspot?.close()
     // Battery keys must not accumulate in the shared redis db.
     await store?.execution(ws.workspaceId).clear()
     await store?.close()

@@ -68,7 +68,7 @@
         "opfs",
         "console-redis"
       ],
-      "command": "sleep 5 & p=$!; j=$(jobs -p); test \"$p\" = \"$j\" && echo pid-ok; kill \"$p\"; wait \"$p\" 2>/dev/null || :",
+      "command": "sleep 5 & p=$!; j=$(jobs -p); test \"$p\" = \"$j\" && echo pid-ok || echo \"p=$p j=$j\"; kill \"$p\"; wait \"$p\" 2>/dev/null || :",
       "expect": {
         "exit": 0,
         "stdout": "pid-ok\n",
@@ -642,6 +642,51 @@
       "expect": {
         "exit": 0,
         "stdout": "T\n137\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "console_a_substitution_forgets_ended_jobs",
+      "seq": 509064,
+      "targets": [
+        "ram",
+        "opfs",
+        "console-redis"
+      ],
+      "command": "false & sleep 0.1; sleep 5 & j=$(jobs; jobs -p | wc -l); echo \"$j\"; kill $!; wait; jobs >/dev/null",
+      "expect": {
+        "exit": 0,
+        "stdout": "[2]+  Running                 sleep 5 &\n1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "console_a_substitution_lists_a_killed_job",
+      "seq": 509065,
+      "targets": [
+        "ram",
+        "opfs",
+        "console-redis"
+      ],
+      "command": "sleep 5 & sleep 6 & kill %1; sleep 0.1; j=$(jobs); echo \"$j\"; kill %2; wait; jobs >/dev/null",
+      "expect": {
+        "exit": 0,
+        "stdout": "[1]-  Terminated              sleep 5\n[2]+  Running                 sleep 6 &\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "console_a_nested_substitution_lists_its_callers_job",
+      "seq": 509066,
+      "targets": [
+        "ram",
+        "opfs",
+        "console-redis"
+      ],
+      "command": "true & sleep 0.1; x=$(sleep 4 & y=$(jobs -p); echo \"$y\" | wc -w; kill $!); echo \"$x\"; wait; jobs >/dev/null",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
         "stderr": ""
       }
     }

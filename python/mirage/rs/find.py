@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone, tzinfo
 from typing import Literal
@@ -51,6 +51,7 @@ from mirage.core.generic.types import (
     Quit,
     Regex,
     RowActionKind,
+    SameFile,
     Size,
     TrueNode,
     Type,
@@ -84,9 +85,11 @@ class FindExpr:
     the actions to what came back. A time test also sits in the tree as an
     ``Mtime`` node: only one in the top-level ``-a`` chain narrows the
     time window, and the tree decides the rest per entry, as it decides
-    where a ``-prune`` after one fires. ``newer`` holds ``-newer``
-    reference operands as typed, which the executor resolves against the
-    dispatcher before it binds the expression.
+    where a ``-prune`` after one fires. Only the tests that stand before
+    the chain's first action bound every row, since a row that reached
+    an action is kept whatever a later test says. ``newer`` holds
+    ``-newer`` reference operands as typed, which the executor resolves
+    against the dispatcher before it binds the expression.
 
     Args:
         tree (PredNode): the predicate tree.
@@ -377,6 +380,7 @@ def _action(raw: dict[str, JsonValue]) -> FindAction:
             argv=tuple(text_view(_str(w)) for w in _array(raw["argv"])),
             batch=_flag(raw["batch"]),
             in_dir=_flag(raw["dir"]),
+            ask=_flag(raw["ask"]),
         )
     if kind == "printf":
         parts: list[PrintfPart] = []
@@ -427,6 +431,22 @@ class _Binding:
     ids: Ids = field(default_factory=Ids)
     window: tuple[float | None, float | None] | None = None
     fs_type: str | None = None
+    same: Sequence[str] = ()
+    real: Callable[[str], tuple[str, ...]] | None = None
+
+
+def _acts(raw: dict[str, JsonValue]) -> bool:
+    """Whether a parsed node holds an action.
+
+    Args:
+        raw (dict[str, JsonValue]): the node as mirage-rs answered it.
+    """
+    op = _str(raw["op"])
+    if op == "not":
+        return _acts(_object(raw["kid"]))
+    if op in ("and", "or"):
+        return any(_acts(_object(kid)) for kid in _array(raw["kids"]))
+    return op == "action"
 
 
 def _node(
@@ -489,14 +509,26 @@ def _node(
     if op == "not":
         return Not(_node(_object(raw["kid"]), binding, False))
     if op in ("and", "or"):
-        # Only a test every match must pass is in the top-level -a chain.
+        # Only a test every match must pass is in the top-level -a chain,
+        # ahead of its first action: a row that reached one is a match
+        # whatever a later test answers.
         top = top and op == "and"
-        kids = [
-            _node(_object(kid), binding, top) for kid in _array(raw["kids"])
-        ]
+        kids: list[PredNode] = []
+        for kid in _array(raw["kids"]):
+            top = top and not _acts(_object(kid))
+            kids.append(_node(_object(kid), binding, top))
         return And(kids) if op == "and" else Or(kids)
     if op == "action":
-        return Action(_action_kind(_str(raw["kind"])), _flag(raw["batch"]))
+        return Action(
+            _action_kind(_str(raw["kind"])),
+            _flag(raw["batch"]),
+            _int(raw["index"]),
+        )
+    if op == "samefile":
+        index = _int(raw["index"])
+        if index >= len(binding.same):
+            return Not(TrueNode())
+        return SameFile(binding.same[index], binding.real)
     return _time_node(op, raw, binding, top)
 
 
@@ -647,23 +679,36 @@ class FindParse:
         """The ``-newer`` references, as typed, in expression order."""
         return [text_view(_str(ref)) for ref in _array(self.values["newer"])]
 
-    def date_refusal(self) -> tuple[int, UsageError] | None:
+    @property
+    def samefile(self) -> list[tuple[str, int]]:
+        """The ``-samefile`` references, as typed, in expression order,
+        each with how many ``-newer`` references precede it."""
+        named = [_array(entry) for entry in _array(self.values["samefile"])]
+        return [(text_view(_str(ref)), _int(before)) for ref, before in named]
+
+    @property
+    def follow(self) -> bool:
+        """Whether the expression holds ``-follow``."""
+        return _flag(self.values["follow"])
+
+    def date_refusal(self) -> tuple[int, int, UsageError] | None:
         """The first ``-newermt`` text that is no date, in expression order.
 
-        GNU reads ``-newer`` and ``-newermt`` left to right, so the
-        references typed before that date are statted first and their
-        error, if any, is the one reported.
+        GNU reads ``-newer``, ``-samefile`` and ``-newermt`` left to
+        right, so the references typed before that date are statted first
+        and their error, if any, is the one reported.
 
         Returns:
-            How many ``-newer`` references precede the date, with GNU's
-            refusal of it; None when every date reads.
+            How many ``-newer`` and how many ``-samefile`` references
+            precede the date, with GNU's refusal of it; None when every
+            date reads.
         """
         for entry in _array(self.values["dates"]):
-            date, before = _array(entry)
+            date, before, same_before = _array(entry)
             try:
                 parse_newermt(text_view(_str(date)), self.utf8)
             except UsageError as exc:
-                return _int(before), exc
+                return _int(before), _int(same_before), exc
         return None
 
     def bind(
@@ -673,6 +718,8 @@ class FindParse:
         env: Mapping[str, str] | None = None,
         ids: Ids | None = None,
         fs_type: str | None = None,
+        same_files: Sequence[str] = (),
+        real: Callable[[str], tuple[str, ...]] | None = None,
     ) -> FindExpr:
         """The expression with its time tests resolved.
 
@@ -691,6 +738,12 @@ class FindParse:
             ids (Ids | None): the session's user database, which
                 ``-user`` and ``-group`` look a name up in and whose ids
                 an entry that reports no owner has; root's by default.
+            same_files (Sequence[str]): where each ``-samefile``
+                reference leads, in order; empty leaves every
+                ``-samefile`` a test that never holds.
+            real (Callable[[str], tuple[str, ...]] | None): the paths
+                an entry is, as ``-samefile`` compares it; None compares
+                its own path.
 
         Raises:
             UsageError: a ``-newermt`` text that is no date, or a
@@ -703,6 +756,8 @@ class FindParse:
             utf8=self.utf8 or utf8_locale(env),
             ids=Ids() if ids is None else ids,
             fs_type=fs_type,
+            same=same_files,
+            real=real,
         )
         tree = _node(_object(self.values["tree"]), binding)
         window = binding.window or (None, None)

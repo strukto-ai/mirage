@@ -843,6 +843,41 @@
         "stderr": ""
       },
       "note": "GNU sed 4.9 (debian:stable-slim) names the byte it read as the command, in either locale."
+    },
+    {
+      "id": "sed_names_an_unreadable_input_ahead_of_its_output",
+      "seq": 30500001,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && mkdir -p sedord && printf 'a\\n' > sedord/a && cd sedord && printf 'b\\n' > b && sed p a missing b 2>&1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "sed: can't read missing: No such file or directory\na\na\nb\nb\nrc=2\n",
+        "stderr": ""
+      }
     }
   ]
 }

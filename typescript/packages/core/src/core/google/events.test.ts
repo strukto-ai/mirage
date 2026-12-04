@@ -13,14 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { GDocsAccessor } from '../../accessor/gdocs.ts'
 import { PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { MIME } from '../gdocs/constants.ts'
 import { makeFilename } from '../../vfs/gdocs/doc_entry.ts'
+import { GDocsVFS } from '../../vfs/gdocs/gdocs.ts'
 import { serve, type JsonValue } from '../../../tests/fixtures/kit_fake.ts'
 import { GoogleAccount } from '../../../tests/core/google/account.ts'
-import { appDeltaHook } from './events.ts'
 
 const ROOT = new PathSpec({
   virtual: '/gdocs',
@@ -81,11 +80,7 @@ describe('google app delta hook', () => {
   it('places each changed doc where the app lists it', async () => {
     const old = await account.create('Plan', MIME)
     const sheet = await account.create('Budget', SHEET)
-    const hook = appDeltaHook(
-      new GDocsAccessor({ tokenManager: account.tokenManager() }),
-      MIME,
-      makeFilename,
-    )
+    const hook = new GDocsVFS(account.config()).deltaHook()
     const baseline = await hook.pull(ROOT, null)
 
     let since = await pageToken()

@@ -28,7 +28,7 @@ from mirage.io.async_line_iterator import (
 from mirage.io.cooperative import chunks
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
-from mirage.io.types import DeviceInput, materialize
+from mirage.io.types import DeviceInput, DirectoryInput, materialize
 
 
 async def _chunks(parts: list[bytes]):
@@ -184,6 +184,43 @@ async def test_reads_of_every_kind_share_one_offset_into_a_chunk():
 
 
 @pytest.mark.asyncio
+async def test_ready_line_reads_only_a_line_that_has_arrived():
+    it = AsyncLineIterator(_chunks([b"a\n\nb\\\nc\nd", b"e\n"]))
+    assert it.ready_line() is None
+    assert await it.readline() == b"a"
+    assert it.ready_line() == b""
+    # A backslash may carry the line on, which the reader decides.
+    assert it.ready_line() is None
+    assert await it.readline() == b"b\\"
+    assert it.ready_line() == b"c"
+    assert it.ready_line() is None
+    assert it.position == 8
+    assert await it.readline() == b"de"
+    assert it.ready_line() is None
+
+
+@pytest.mark.asyncio
+async def test_ready_line_leaves_a_line_holding_a_nul():
+    it = AsyncLineIterator(_chunks([b"a\nb\\\0\nc\n"]))
+    assert await it.readline() == b"a"
+    assert it.ready_line() is None
+    assert await it.readline() == b"b\\\0"
+    assert it.ready_line() == b"c"
+
+
+@pytest.mark.asyncio
+async def test_ready_line_leaves_a_line_past_the_memory_left():
+    it = AsyncLineIterator(_chunks([b"a\nabcdefgh\nb\n"]))
+    assert await it.readline() == b"a"
+
+    async def ready() -> bytes | None:
+        return it.ready_line()
+
+    assert await run_with_memory(MemoryBudget(4, lambda: 0), ready()) is None
+    assert await ready() == b"abcdefgh"
+
+
+@pytest.mark.asyncio
 async def test_read_chars_stops_at_the_delimiter():
     it = AsyncLineIterator(_chunks([b"ab:cd"]))
     data, complete = await it.read_chars(4, b":")
@@ -220,6 +257,16 @@ async def test_a_dup_is_another_descriptor_on_the_same_offset():
     assert await shared.lines.readline() == b"a"
     assert await copy.lines.readline() == b"b"
     assert await materialize(shared) == b"c\n"
+
+
+def test_a_descriptor_on_a_directory_keeps_it_through_a_dup():
+    # `exec 3< d` then `<&3`: the copy still names the directory, so a
+    # command reading it reports EISDIR and knows which directory it is.
+    directory = DirectoryInput("/data/d")
+    shared = SharedInput(directory)
+    assert shared.directory is directory
+    assert shared.dup().directory is directory
+    assert SharedInput(b"x").dup().directory is None
 
 
 @pytest.mark.asyncio
@@ -413,6 +460,36 @@ async def test_a_deferred_close_that_fails_leaves_the_pull_its_chunk(caplog):
 
 
 @pytest.mark.asyncio
+async def test_a_deferred_close_that_failed_is_tried_again_by_the_last_owner():
+    gate, waiting = asyncio.Event(), asyncio.Event()
+    closes: list[bool] = []
+
+    class Input:
+        def __aiter__(self) -> "Input":
+            return self
+
+        async def __anext__(self) -> bytes:
+            waiting.set()
+            await gate.wait()
+            return b"a\n"
+
+        async def aclose(self) -> None:
+            closes.append(True)
+            if len(closes) == 1:
+                raise ValueError("close")
+
+    reader = AsyncLineIterator(Input())
+    pending = asyncio.create_task(reader.readline())
+    await waiting.wait()
+    await reader.discard()
+    gate.set()
+    assert await pending == b"a"
+    assert closes == [True]
+    await reader.release()
+    assert closes == [True, True]
+
+
+@pytest.mark.asyncio
 async def test_a_second_discard_during_the_close_leaves_it_to_finish():
     gate, waiting, closing, closed = (asyncio.Event() for _ in range(4))
 
@@ -438,6 +515,29 @@ async def test_a_second_discard_during_the_close_leaves_it_to_finish():
     await reader.discard()
     closed.set()
     assert await pending == b"b"
+
+
+@pytest.mark.asyncio
+async def test_a_close_that_failed_is_tried_again_by_the_last_owner():
+    closes: list[bool] = []
+
+    class Input:
+        def __aiter__(self) -> "Input":
+            return self
+
+        async def __anext__(self) -> bytes:
+            raise StopAsyncIteration
+
+        async def aclose(self) -> None:
+            closes.append(True)
+            if len(closes) == 1:
+                raise ValueError("busy")
+
+    reader = AsyncLineIterator(Input())
+    with pytest.raises(ValueError):
+        await reader.discard()
+    await reader.release()
+    assert closes == [True, True]
 
 
 @pytest.mark.asyncio

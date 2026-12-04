@@ -35,6 +35,9 @@ _GZIP_ARGUMENTS = (
     Argument("-S", "--suffix"),
     Argument("-t", "--test", action="store_true"),
     Argument("-v", "--verbose", action="store_true"),
+    Argument("-h", action="store_true"),
+    Argument("-L", "--license", action="store_true"),
+    Argument("-V", action="store_true"),
     Argument("--rsyncable", action="store_true"),
     Argument("--synchronous", action="store_true"),
     Argument("-1", "--fast", action="store_true"),
@@ -43,10 +46,25 @@ _GZIP_ARGUMENTS = (
     PATHS_OPERAND,
 )
 
+_XZ_FILTERS = (
+    "lzma1",
+    "lzma2",
+    "x86",
+    "powerpc",
+    "ia64",
+    "arm",
+    "armthumb",
+    "arm64",
+    "sparc",
+    "riscv",
+    "delta",
+)
+
 _XZ_ARGUMENTS = (
     Argument("-z", "--compress", action="store_true"),
     Argument("-d", "--decompress", "--uncompress", action="store_true"),
     Argument("-t", "--test", action="store_true"),
+    Argument("-l", "--list", action="store_true"),
     Argument("-k", "--keep", action="store_true"),
     Argument("-f", "--force", action="store_true"),
     Argument("-c", "--stdout", "--to-stdout", action="store_true"),
@@ -60,6 +78,22 @@ _XZ_ARGUMENTS = (
     Argument("-C", "--check"),
     Argument("-F", "--format"),
     Argument("-S", "--suffix"),
+    Argument("-Q", "--no-warn", action="store_true"),
+    Argument("--single-stream", action="store_true"),
+    Argument("--ignore-check", action="store_true"),
+    Argument("--robot", action="store_true"),
+    Argument("--block-size"),
+    Argument("--block-list"),
+    Argument("--filters"),
+    *(Argument(f"--filters{n}") for n in range(1, 10)),
+    Argument("--filters-help", action="store_true"),
+    *(
+        Argument(f"--{name}", nargs="?", attached_only=True)
+        for name in _XZ_FILTERS
+    ),
+    Argument("-h", action="store_true"),
+    Argument("-H", "--long-help", action="store_true"),
+    Argument("-V", action="store_true"),
     PATHS_OPERAND,
 )
 
@@ -79,6 +113,9 @@ _BZIP2_ARGUMENTS = (
     Argument("--repetitive-fast", action="store_true"),
     Argument("--repetitive-best", action="store_true"),
     Argument("--exponential", action="store_true"),
+    Argument("-h", action="store_true"),
+    Argument("-L", "--license", action="store_true"),
+    Argument("-V", action="store_true"),
     PATHS_OPERAND,
 )
 
@@ -100,10 +137,12 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-r", "--append", action="store_true"),
             Argument("-u", "--update", action="store_true"),
             Argument("--delete", action="store_true"),
+            Argument("-d", "--diff", action="store_true"),
+            Argument("-A", "--catenate", action="store_true"),
             Argument("-z", "--gzip", action="store_true"),
             Argument("-j", "--bzip2", action="store_true"),
             Argument("-J", "--xz", action="store_true"),
-            Argument("-v", "--verbose", action="store_true"),
+            Argument("-v", "--verbose", action="count"),
             # -h archives what a symlink points at instead of the link.
             Argument("-h", "--dereference", action="store_true"),
             Argument("-O", "--to-stdout", action="store_true"),
@@ -141,17 +180,21 @@ SPECS: dict[str, CommandSpec] = {
             Argument("--one-top-level", nargs="?", attached_only=True),
             Argument("--exclude", action="append"),
             Argument("--one-file-system", action="store_true"),
-            # Only -c reads the rest operands from the filesystem. Under -t
-            # and -x each one is a member selector matched against names
-            # inside the archive (the same mode split MountRootPolicy keys
-            # on), so those lines keep them textual, exactly as unzip's
-            # member patterns are.
+            # Each holds for the operands typed after it: one that follows
+            # --no-recursion names itself and nothing under it.
+            Argument("--recursion", action="store_true"),
+            Argument("--no-recursion", action="store_true"),
+            # Only -c, and -A for the archives it adds, reads the rest
+            # operands from the filesystem. Under -t, -x and -d each one is
+            # a member selector matched against names inside the archive
+            # (the same mode split MountRootPolicy keys on), so those lines
+            # keep them textual, exactly as unzip's member patterns are.
             Argument(
                 "paths",
                 type="path",
                 nargs="*",
                 metavar="",
-                text_when=("-x", "-t", "--delete"),
+                text_when=("-x", "-t", "--delete", "-d"),
             ),
         ),
     ),
@@ -246,6 +289,21 @@ SPECS: dict[str, CommandSpec] = {
     "unxz": CommandSpec(
         description="Decompress .xz files.", arguments=_XZ_ARGUMENTS
     ),
+    "xzcat": CommandSpec(
+        description="Decompress .xz files to standard output.",
+        arguments=_XZ_ARGUMENTS,
+    ),
+    "lzma": CommandSpec(
+        description="Compress or decompress .lzma files.",
+        arguments=_XZ_ARGUMENTS,
+    ),
+    "unlzma": CommandSpec(
+        description="Decompress .lzma files.", arguments=_XZ_ARGUMENTS
+    ),
+    "lzcat": CommandSpec(
+        description="Decompress .lzma files to standard output.",
+        arguments=_XZ_ARGUMENTS,
+    ),
     "bzip2": CommandSpec(
         description="Compress or decompress .bz2 files.",
         arguments=_BZIP2_ARGUMENTS,
@@ -253,6 +311,11 @@ SPECS: dict[str, CommandSpec] = {
     ),
     "bunzip2": CommandSpec(
         description="Decompress .bz2 files.",
+        arguments=_BZIP2_ARGUMENTS,
+        allow_abbrev=False,
+    ),
+    "bzcat": CommandSpec(
+        description="Decompress .bz2 files to standard output.",
         arguments=_BZIP2_ARGUMENTS,
         allow_abbrev=False,
     ),

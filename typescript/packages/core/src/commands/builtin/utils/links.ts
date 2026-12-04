@@ -16,15 +16,27 @@ import { chunks } from '../../../io/cooperative.ts'
 import type { Context } from '../../config.ts'
 import type { FollowOperands, LinkView, MountView } from '../../../view/types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import type { FileStat, Limit } from '../../../types.ts'
+import { FileStat, FileType, LINK_TARGET_KEY, type Limit, type StatFn } from '../../../types.ts'
+import {
+  DESCRIPTOR_FOLDER_LINK,
+  DESCRIPTOR_FOLDER_TARGET,
+  DESCRIPTOR_LINK_SIZE,
+  PROC_ROOT,
+  PROC_SELF,
+  STDIN_ENTRY,
+  STDIN_LINK,
+  STDIN_LINK_TARGET,
+  STDIN_PATHS,
+} from '../../../shell/constants.ts'
 import { type Caller, currentCaller } from '../../../context/session_context.ts'
 import { PathSpec } from '../../../types.ts'
-import { eloop, isEnoent, isEnotdir } from '../../../errors/fs.ts'
-import type { ByteSource } from '../../../io/types.ts'
+import { enoent, eloop, isEnoent, isEnotdir } from '../../../errors/fs.ts'
+import { UnreadableInput, type ByteSource } from '../../../io/types.ts'
 import { CycleError, posixNormpath, resolvePath } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { type Files, operandsOf, readerOf } from '../../../workspace/files.ts'
 import { resolvePathStat } from './paths.ts'
+import { stdinTarget } from './stream.ts'
 
 /**
  * Where a name stands as lstat reaches it: every link above its final name
@@ -293,6 +305,81 @@ export function crossesMounts(ctx: Context): boolean {
 export function mountRoot(ctx: Context): string {
   const mount = ctx.vfs === undefined ? null : servingMount(ctx.vfs)
   return mount === null ? '' : rstripSlash(mount[0])
+}
+
+/**
+ * The row of the link an operand naming standard input is, as lstat answers
+ * it on Linux: `/dev/stdin` is root's link to the descriptor's own entry, and
+ * that entry (`/dev/fd/0`) a link to what the descriptor has open, which only
+ * its owner may follow, and only as the descriptor was opened; null for any
+ * other operand, or one whose walk failed. Throws ENOENT for the
+ * descriptor's entry with no descriptor open (`<&-`). Mirrors Python's
+ * stdin_link.
+ */
+export function stdinLink(path: PathSpec, stdin: ByteSource | null): FileStat | null {
+  if (!STDIN_PATHS.has(path.virtual) || path.walkError !== null) return null
+  if (path.virtual !== STDIN_ENTRY) {
+    return new FileStat({
+      name: path.rawPath,
+      type: FileType.SYMLINK,
+      size: STDIN_LINK_TARGET.length,
+      mode: 0o777,
+      uid: 0,
+      gid: 0,
+      extra: { [LINK_TARGET_KEY]: STDIN_LINK_TARGET },
+    })
+  }
+  const target = stdinTarget(stdin)
+  if (target === null) throw enoent(path)
+  return new FileStat({
+    name: path.rawPath,
+    type: FileType.SYMLINK,
+    size: DESCRIPTOR_LINK_SIZE,
+    mode: stdin instanceof UnreadableInput ? 0o300 : 0o500,
+    uid: 0,
+    gid: 0,
+    extra: { [LINK_TARGET_KEY]: target },
+  })
+}
+
+/**
+ * The link hops and stats a canonicalizing walk (`realpath`, `readlink -f`)
+ * takes through standard input's names, laid out as on Linux: `/dev/stdin`
+ * points at `/proc/self/fd/0` and `/dev/fd` at `/proc/self/fd`, `/proc/self`
+ * at the process running the command (`pid`), and that process's descriptor 0
+ * at what it has open (`stdinTarget`), at nothing with none open. The
+ * process's folder, its descriptor folder and `/proc` stand as directories,
+ * so a closed descriptor walks to `/proc/PID/fd/0`, a missing name in a
+ * folder that is there, and a pipe to `pipe:[0]` beside it. `readlink` is the
+ * namespace's hop, null while it holds no link. Mirrors Python's stdin_walk.
+ */
+export function stdinWalk(
+  readlink: ((path: string) => string | null) | null,
+  stat: StatFn,
+  stdin: ByteSource | null,
+  pid: number,
+): [(path: string) => string | null, StatFn] {
+  const own = `${PROC_ROOT}/${String(pid)}`
+  const folder = `${own}/fd`
+  const entry = `${folder}/0`
+  const hops = new Map<string, string>([
+    [STDIN_LINK, STDIN_LINK_TARGET],
+    [DESCRIPTOR_FOLDER_LINK, DESCRIPTOR_FOLDER_TARGET],
+    [PROC_SELF, String(pid)],
+  ])
+  const folders = new Set([PROC_ROOT, own, folder])
+  const hop = (path: string): string | null => {
+    if (path === entry) return stdinTarget(stdin)
+    return hops.get(path) ?? (readlink === null ? null : readlink(path))
+  }
+  const walked: StatFn = async (path) => {
+    if (!folders.has(path.virtual)) return stat(path)
+    return new FileStat({
+      name: path.virtual.slice(path.virtual.lastIndexOf('/') + 1),
+      type: FileType.DIRECTORY,
+    })
+  }
+  return [hop, walked]
 }
 
 /**

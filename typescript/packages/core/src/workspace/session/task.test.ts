@@ -17,7 +17,7 @@ import { YieldBudget } from '../../io/yield_budget.ts'
 import type { Action } from '../../policy/index.ts'
 import { SESSION_SCOPED } from '../../policy/mixin.ts'
 import type { PolicyMethod } from '../../policy/types.ts'
-import { ShellTask } from '../../rs/shell.ts'
+import { type Ask, ShellTask } from '../../rs/shell.ts'
 import { DEFAULT_VISIBILITY } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -118,6 +118,198 @@ describe('drive', () => {
     try {
       const result = await ws.shell('SECONDS=0; echo "$(sleep 3)$SECONDS"')
       expect(DEC.decode(result.stdout)).toBe('3\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // A loop that runs in the shell alone sees time go on: each pause the host
+  // answers brings the clock it went on at.
+  it('brings the clock to a quick loop at each pause', async () => {
+    const clock = new ManualClock(1_000_000)
+    const ws = new Workspace({}, { clock })
+    try {
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const run = YieldBudget.prototype.run
+      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+        clock.advance(1)
+        return run.call(this)
+      })
+      const result = await ws.shell(
+        'SECONDS=0; i=0; while (( SECONDS < 1 )); do i=$((i+1)); done; echo done',
+      )
+      expect(DEC.decode(result.stdout)).toBe('done\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // The pause tells the loop a signal's trap waits, and the next list runs on
+  // the host, which runs the trap.
+  it('runs a trap while a quick loop spins', async () => {
+    const ws = new Workspace({})
+    try {
+      // The subshell sets its trap before it sends the signal to itself, so it
+      // waits on no clock.
+      const result = await ws.shell(
+        "( trap 'stop=1' USR1; stop=0; n=0; me=$BASHPID; " +
+          'kill -USR1 $me & while (( !stop )); do n=$((n+1)); done; ' +
+          'wait; echo stopped ); echo "done:$?"',
+      )
+      expect(DEC.decode(result.stdout)).toBe('stopped\ndone:0\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // A host that fails to admit a test answers as a failed run does: the
+  // construct stops, nothing after the test runs, and the failure is the
+  // line's.
+  it('stops the loop a failed admission was asked for', async () => {
+    const ws = new Workspace({})
+    try {
+      await ws.shell('i=0')
+      const policies = ws.registry.policies
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const wantsFor = policies.wantsFor
+      let armed = true
+      vi.spyOn(policies, 'wantsFor').mockImplementation(function (
+        this: typeof policies,
+        ...args: Parameters<typeof wantsFor>
+      ) {
+        if (armed && args[0] === 'postCommand') {
+          armed = false
+          return Promise.reject(new Error('no gate'))
+        }
+        return wantsFor.apply(this, args)
+      })
+      const failed = await ws.shell('while [ $i -lt 3 ]; do i=$((i+1)); done; echo after')
+      expect([DEC.decode(failed.stdout), DEC.decode(failed.stderr), failed.exitCode]).toEqual([
+        '',
+        'no gate\n',
+        1,
+      ])
+      vi.restoreAllMocks()
+      const result = await ws.shell('echo $i')
+      expect(DEC.decode(result.stdout)).toBe('0\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('lands what a loop writes itself where its statements write', async () => {
+    // echo and printf run in the shell, and what they write lands in order
+    // with what the host runs: through a pipe, a capture, a job's console and
+    // the line's own output, stderr kept in its place.
+    const ws = new Workspace({})
+    const lines: [string, string][] = [
+      ['for i in $(seq 40); do echo $i; done | wc -l', '40\n'],
+      ["x=$(for i in 1 2 3; do printf '%s,' $i; done); echo $x", '1,2,3,\n'],
+      ['for i in 1 2; do echo $i; done & wait', '1\n2\n'],
+      ['for i in 1 2; do echo a$i; echo b$i >&2; done 2>&1', 'a1\nb1\na2\nb2\n'],
+      ['printf \'%s\\n\' x y | while read l; do echo "<$l>"; done', '<x>\n<y>\n'],
+      ['for i in 1; do :; true; false; done; echo $?', '1\n'],
+      ["for i in 1; do echo -e 'a\\tb'; printf '%d\\n' 07; done", 'a\tb\n7\n'],
+    ]
+    try {
+      for (const [line, expected] of lines) {
+        const result = await ws.shell(line)
+        expect(DEC.decode(result.stdout), line).toBe(expected)
+        expect(DEC.decode(result.stderr), line).toBe('')
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('runs a function call itself', async () => {
+    // The body runs in the shell on the call's words: no list goes to the
+    // host, and `$_` holds the call's last word after it.
+    const step = vi.spyOn(ShellTask.prototype, 'step')
+    const ws = new Workspace({})
+    try {
+      const result = await ws.shell(
+        'f() { r=$(( $1 * 2 )); echo "$#:$1:$*"; }; for i in 1 2; do f $i z; done; echo "$r:$_"',
+      )
+      expect(DEC.decode(result.stdout)).toBe('2:1:1 z\n2:2:2 z\n4:z\n')
+      const runs = step.mock.results.filter((r) => (r.value as Ask | null)?.[0] === 'run')
+      expect(runs).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('reads the lines that arrived itself', async () => {
+    // The host runs the first read, which waits for the input, and the last,
+    // which finds its end; the shell takes the lines between.
+    const step = vi.spyOn(ShellTask.prototype, 'step')
+    const ws = new Workspace({})
+    try {
+      const result = await ws.shell(
+        "printf '%s\\n' 'a 1 x' 'b 2' '' 'c 3' | while read k v; do echo \"$k=$v\"; done",
+      )
+      expect(DEC.decode(result.stdout)).toBe('a=1 x\nb=2\n=\nc=3\n')
+      const runs = step.mock.results
+        .map((r) => r.value as Ask | null)
+        .filter((ask): ask is Extract<Ask, { 0: 'run' }> => ask?.[0] === 'run')
+      expect(runs.map((ask) => ask[2])).toEqual([0, 0])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('runs a substitution itself', async () => {
+    // Its statements run in a child shell, so nothing they assign is seen
+    // after it; one that cannot run there sends the whole statement to the
+    // host.
+    const step = vi.spyOn(ShellTask.prototype, 'step')
+    const ws = new Workspace({})
+    const runs = (): number =>
+      step.mock.results.filter((r) => (r.value as Ask | null)?.[0] === 'run').length
+    try {
+      const result = await ws.shell(
+        'f() { n=$(( $1 * 2 )); echo $n; }; n=0; ' +
+          'for i in 1 2; do x=$(f $i); echo "$n $x $(false) $?"; done',
+      )
+      expect(DEC.decode(result.stdout)).toBe('0 2  1\n0 4  1\n')
+      expect(runs()).toBe(0)
+      const hosted = await ws.shell('for i in 1; do x=$(echo $i | cat); done; echo $x')
+      expect(DEC.decode(hosted.stdout)).toBe('1\n')
+      expect(runs()).toBe(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('runs a call on from the statement the loop stopped at', async () => {
+    // A word that expands to a pattern sends the rest of the body to the
+    // host, which runs the call on from there in a frame of its own, the
+    // statements before it run once.
+    const step = vi.spyOn(ShellTask.prototype, 'step')
+    const ws = new Workspace({})
+    try {
+      const result = await ws.shell(
+        'f() { n=$(( n + 1 )); x=$1; echo $x; y=$#; }; ' +
+          'for i in \'q*\'; do f "$i" b; done; echo $n $x $y',
+      )
+      expect(DEC.decode(result.stdout)).toBe('q*\n1 q* 2\n')
+      const runs = step.mock.results
+        .map((r) => r.value as Ask | null)
+        .filter((ask): ask is Extract<Ask, { 0: 'run' }> => ask?.[0] === 'run')
+        .map((ask) => [ask[5], ask[10]?.slice(0, 2)])
+      expect(runs).toEqual([[2, ['f', ['q*', 'b']]]])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('stops a loop whose reader left at its next landing', async () => {
+    // Nothing but the pipe ends the loop: once head has its line, the next
+    // landing finds the reader gone, as bash's loop dies of SIGPIPE.
+    const ws = new Workspace({})
+    try {
+      const result = await ws.shell('while :; do echo y; done | head -n 1; echo "${PIPESTATUS[@]}"')
+      expect(DEC.decode(result.stdout)).toBe('y\n141 0\n')
     } finally {
       await ws.close()
     }

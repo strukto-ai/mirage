@@ -26,8 +26,17 @@
 // substring against the stored text/name/title/content -- data-driven, so the
 // same fake answers any query, not just the fixture's exact wording. Names
 // (#channel / @user) are resolved to ids server-side, like real Slack.
+import { holdsWords, stem } from '../kit/typescript/index.ts'
+
+const WORDS = /[\p{L}\p{N}]+/gu
+
 export interface ParsedQuery {
-  literal: string
+  // Words or quoted phrases a match holds, and ones it must not.
+  wanted: { text: string; quoted: boolean }[]
+  unwanted: string[]
+  // The channels and people left out, by name or by mention.
+  notIn: string[]
+  notFrom: string[]
   channelName?: string
   dmName?: string
   fromName?: string
@@ -40,7 +49,9 @@ export interface ParsedQuery {
 
 const TOKEN_RE = /"([^"]*)"|(\S+)/g
 
-const PREFIXES: [string, keyof ParsedQuery][] = [
+type Single = 'channelName' | 'dmName' | 'fromName' | 'after' | 'before' | 'on'
+
+const PREFIXES: [string, Single][] = [
   ['in:#', 'channelName'],
   ['in:@', 'dmName'],
   ['in:', 'channelName'],
@@ -63,11 +74,34 @@ function tokenize(query: string): { value: string; quoted: boolean }[] {
   return tokens
 }
 
+const MONTHS =
+  'january february march april may june july august september october november december'.split(' ')
+
+// The days around a month, the latest of its name to have begun, or around a year:
+// what `during:` takes besides a day.
+function around(value: string): { after: string; before: string } | null {
+  const month = MONTHS.indexOf(value.toLowerCase())
+  if (month === -1 && !/^\d{4}$/.test(value)) return null
+  const now = new Date()
+  const year =
+    month === -1 ? Number(value) : now.getUTCFullYear() - (month > now.getUTCMonth() ? 1 : 0)
+  const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
+  return {
+    after: day(Date.UTC(year, Math.max(month, 0), 0)),
+    before: day(month === -1 ? Date.UTC(year + 1, 0, 1) : Date.UTC(year, month + 1, 1)),
+  }
+}
+
 export function parseQuery(query: string): ParsedQuery {
-  const terms: string[] = []
-  const out: ParsedQuery = { literal: '' }
+  const out: ParsedQuery = { wanted: [], unwanted: [], notIn: [], notFrom: [] }
   for (const { value, quoted } of tokenize(query)) {
-    const mention = quoted ? null : /^from:<@([A-Z0-9]+)>$/.exec(value)
+    const not = quoted ? null : /^-(?:(in|from):)?([^\s-].*)$/.exec(value)
+    if (not !== null) {
+      const list = not[1] === 'in' ? out.notIn : not[1] === 'from' ? out.notFrom : out.unwanted
+      list.push(not[1] === undefined ? not[2]! : not[2]!.replace(/^[<#@]+|>$/g, ''))
+      continue
+    }
+    const mention = quoted ? null : /^from:<@([A-Z0-9_]+)>$/.exec(value)
     if (mention !== null) {
       delete out.fromName
       out.fromId = mention[1]!
@@ -76,6 +110,11 @@ export function parseQuery(query: string): ParsedQuery {
     const reaction = quoted ? null : /^has::([^:\s]+):$/.exec(value)
     if (reaction !== null) {
       out.reaction = reaction[1]!
+      continue
+    }
+    const span = !quoted && value.startsWith('during:') ? around(value.slice(7)) : null
+    if (span !== null) {
+      Object.assign(out, span)
       continue
     }
     // Order matters: `from:@x` must be tried before `from:x`, which is why
@@ -88,10 +127,62 @@ export function parseQuery(query: string): ParsedQuery {
       if (key === 'fromName') delete out.fromId
       continue
     }
-    terms.push(value)
+    if (quoted || !IGNORED.has(value.toLowerCase())) out.wanted.push({ text: value, quoted })
   }
-  out.literal = terms.join(' ')
   return out
+}
+
+// The words Slack's search passes over, `OR` among them: each was tried on real
+// Slack. Every other word must match.
+const IGNORED = new Set(
+  (
+    'a an and are as at be but by for if in into is it no not of on or such that the their ' +
+    'then there these they this to was with'
+  ).split(' '),
+)
+
+// The other words Slack finds a message by: a word with punctuation in it written
+// as one (`esign`, `1475`), and the letters, or three digits and more, of a word
+// that mixes them (`43B` by `B`, never `3B` or `43`). Tried on real Slack.
+function pieces(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/\s+/)
+    .flatMap((part) => {
+      const words = part.match(WORDS) ?? []
+      return [words.join(''), ...words.flatMap((word) => word.match(/\p{L}+|\p{N}{3,}/gu) ?? [])]
+    })
+}
+
+function unmixed(text: string): string {
+  return text.replace(/\p{L}(?=\p{N})|\p{N}(?=\p{L})/gu, '$& ')
+}
+
+function holdsAnyForm(text: string, phrase: string): boolean {
+  if (holdsWords(text, phrase, stem)) return true
+  const asked = phrase.toLowerCase().match(WORDS) ?? []
+  return asked.length === 1
+    ? pieces(text).some((one) => stem(one) === stem(asked[0]!))
+    : holdsWords(unmixed(text), unmixed(phrase), stem)
+}
+
+// Slack looks for each word on its own, in any of `texts` and any of its forms
+// (`reply` finds `replied`, and `parent` finds `parental`), for a quoted phrase
+// as it is written, and for words that start as `rep*` does.
+export function matchesWords(texts: string[], parsed: ParsedQuery): boolean {
+  const found = (phrase: string, quoted: boolean): boolean =>
+    texts.some((text) => {
+      if (quoted) {
+        return holdsWords(text, phrase) && text.toLowerCase().includes(phrase.toLowerCase())
+      }
+      if (!phrase.endsWith('*')) return holdsAnyForm(text, phrase)
+      const start = phrase.slice(0, -1).toLowerCase()
+      return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((w) => w.startsWith(start))
+    })
+  return (
+    parsed.wanted.every((term) => found(term.text, term.quoted)) &&
+    !parsed.unwanted.some((word) => found(word, false))
+  )
 }
 
 function dayStartEpoch(date: string): number {

@@ -16,6 +16,7 @@ import importlib.metadata
 import logging
 
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
+from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.types import CLI
 from mirage.utils.loader import load_attr
 
@@ -38,6 +39,7 @@ BUILTIN_CLI_SPECS: dict[str, str] = {
     "gws": "mirage.commands.cli.builtin.gws:GWS",
     "hf": "mirage.commands.cli.builtin.hf:HF",
     "himalaya": "mirage.commands.cli.builtin.himalaya:HIMALAYA",
+    "hubspot": "mirage.commands.cli.builtin.hubspot:HUBSPOT",
     "linear": "mirage.commands.cli.builtin.linear:LINEAR",
     "ntn": "mirage.commands.cli.builtin.ntn:NTN",
     "officecli": "mirage.commands.cli.builtin.office:OFFICECLI",
@@ -78,7 +80,7 @@ def _load_entry_point_clis() -> None:
         if (
             ep.name in CLI_SPECS
             or ep.name in BUILTIN_CLI_SPECS
-            or ep.name == MCP_CLI
+            or ep.name in (MCP_CLI, OPENAPI_CLI)
         ):
             logger.debug("entry point %r shadowed by existing CLI", ep.name)
             continue
@@ -95,6 +97,11 @@ def register_cli_spec(spec: CLI) -> None:
         raise ValueError(
             f"CLI spec {MCP_CLI!r} is reserved for MCP servers; build one "
             "with mcp_cli"
+        )
+    if spec.spec.name == OPENAPI_CLI:
+        raise ValueError(
+            f"CLI spec {OPENAPI_CLI!r} is reserved for OpenAPI specs; build "
+            "one with openapi_cli"
         )
     if spec.spec.name in CLI_SPECS or spec.spec.name in BUILTIN_CLI_SPECS:
         raise ValueError(f"CLI spec {spec.spec.name!r} is already registered")
@@ -114,7 +121,8 @@ def unregister_cli_spec(name: str) -> None:
 
 def known_cli_names() -> list[str]:
     """Every name ``cli_spec_for`` resolves without a reference:
-    registered, builtin and installed. ``mcp`` is not one; it is built
+    registered, builtin and installed. ``mcp`` and ``openapi`` are not;
+    each is built
     from its server."""
     _load_entry_point_clis()
     return sorted({*CLI_SPECS, *BUILTIN_CLI_SPECS, *_ENTRY_POINT_SPECS})
@@ -137,6 +145,11 @@ def cli_spec_for(name: str) -> CLI:
     if name == MCP_CLI:
         raise ValueError(
             f"cli {MCP_CLI!r} is built from its server: await mcp_cli(config)"
+        )
+    if name == OPENAPI_CLI:
+        raise ValueError(
+            f"cli {OPENAPI_CLI!r} is built from its spec: await "
+            "openapi_cli(config)"
         )
     if name in CLI_SPECS:
         return CLI_SPECS[name]

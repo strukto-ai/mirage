@@ -18,7 +18,9 @@ import { MemoryExhausted } from '../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { ensureStream } from '../../../io/stream.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
-import { FileStat, FileType, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { headGeneric as generic, parseFlags } from './head.ts'
@@ -333,4 +335,253 @@ describe('head refuses a count before reading any operand', () => {
     if (parsed instanceof IOResult) throw new Error('head refused a count')
     expect([parsed.lines, parsed.bytesMode]).toEqual([3, -2048])
   })
+})
+
+// GNU coreutils 9.7 (debian:stable-slim): `-` on a file leaves what head did
+// not take for the next reader, and on a directory the failed read is
+// reported after the header. Mirrors test_head.py.
+it.each([
+  ["printf 'first\\nsecond\\n' > a; { head -n 1 -; cat; } < a", 'first\nsecond\n', '', 0],
+  ["printf 'first\\nsecond\\n' > a; exec 3< a; head -n 1 - <&3; cat <&3", 'first\nsecond\n', '', 0],
+  [
+    'mkdir d; exec 3< d; head -n 1 - <&3; echo rc=$?',
+    'rc=1\n',
+    "head: error reading 'standard input': Is a directory\n",
+    0,
+  ],
+  [
+    'mkdir d; exec 3< d; head -n 1 - a <&3; echo rc=$?',
+    '==> standard input <==\nrc=1\n',
+    "head: error reading 'standard input': Is a directory\nhead: cannot open 'a' for reading: No such file or directory\n",
+    0,
+  ],
+])('reads shared stdin for %s as GNU head does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a fresh
+// directory.
+it.each([
+  ["printf '1\\n2\\n3\\n' > f; head -2 f; echo rc=$?", '1\n2\nrc=0\n', '', 0],
+  [
+    "printf '1\\n2\\n3\\n' > f; head -2 f f; echo rc=$?",
+    '==> f <==\n1\n2\n\n==> f <==\n1\n2\nrc=0\n',
+    '',
+    0,
+  ],
+  ["printf '1\\n2\\n3\\n' > f; head -2 -q f f; echo rc=$?", '1\n2\n1\n2\nrc=0\n', '', 0],
+  [
+    "printf '1\\n2\\n3\\n' > f; head -q -2 f f; echo rc=$?",
+    'rc=1\n',
+    "head: invalid trailing option -- 2\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    "printf '1\\n2\\n3\\n' > f; head -n 1 -2 f; echo rc=$?",
+    'rc=1\n',
+    "head: invalid trailing option -- 2\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  ["printf '1\\n2\\n3\\n' > f; head -2 -n 1 f; echo rc=$?", '1\nrc=0\n', '', 0],
+  ["printf '1\\n2\\n3\\n' > f; head -2c f; echo; echo rc=$?", '1\n\nrc=0\n', '', 0],
+  ["printf '1\\n2\\n3\\n' > f; head -2b f; echo rc=$?", '1\n2\n3\nrc=0\n', '', 0],
+  ["printf '1\\n2\\n3\\n' > f; head -2l f; echo rc=$?", '1\n2\nrc=0\n', '', 0],
+  ["printf '1\\n2\\n3\\n' > f; head -2k f; echo rc=$?", '1\n2\n3\nrc=0\n', '', 0],
+  [
+    "printf '1\\n2\\n3\\n' > f; head -2x f; echo rc=$?",
+    'rc=1\n',
+    "head: invalid trailing option -- x\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  ["printf '1\\n2\\n3\\n' > f; head -2q f f; echo rc=$?", '1\n2\n1\n2\nrc=0\n', '', 0],
+  ["printf '1\\n2\\n3\\n' > f; head -2v f; echo rc=$?", '==> f <==\n1\n2\nrc=0\n', '', 0],
+  [
+    "printf '1\\n2\\n3\\n' > f; head -1 -2 f; echo rc=$?",
+    'rc=1\n',
+    "head: invalid trailing option -- 2\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  ["printf '1\\n2\\n3\\n' > f; head -2cq f f; echo; echo rc=$?", '1\n1\n\nrc=0\n', '', 0],
+  ["printf '1\\n2\\n3\\n' > f; head -2z f; echo rc=$?", '1\n2\n3\nrc=0\n', '', 0],
+  [
+    "printf '1\\n2\\n3\\n' > f; head +2 f; echo rc=$?",
+    '==> f <==\n1\n2\n3\nrc=1\n',
+    "head: cannot open '+2' for reading: No such file or directory\n",
+    0,
+  ],
+  [
+    "printf '1\\n2\\n3\\n' > f; head -q2 f; echo rc=$?",
+    'rc=1\n',
+    "head: invalid trailing option -- 2\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    "printf '1\\n2\\n3\\n' > f; head -- -2 f; echo rc=$?",
+    '==> f <==\n1\n2\n3\nrc=1\n',
+    "head: cannot open '-2' for reading: No such file or directory\n",
+    0,
+  ],
+  ["printf '1\\n2\\n3\\n' > f; head -2m f; echo rc=$?", '1\n2\n3\nrc=0\n', '', 0],
+  ["printf '1\\n2\\n3\\n' > f; head -99999999999999999999 f; echo rc=$?", '1\n2\n3\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2bc f | wc -c; echo rc=$?', '2\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2cb f | wc -c; echo rc=$?', '1024\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2kc f | wc -c; echo rc=$?', '2\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2k f | wc -c; echo rc=$?', '2048\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2b f | wc -c; echo rc=$?', '1024\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -1m f | wc -c; echo rc=$?', '8893\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2qc f | wc -c; echo rc=$?', '2\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2lc f | wc -c; echo rc=$?', '2\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2cl f | wc -c; echo rc=$?', '4\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2bk f | wc -c; echo rc=$?', '2048\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2kb f | wc -c; echo rc=$?', '1024\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2zz f | wc -c; echo rc=$?', '8893\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2vq f; echo rc=$?', '1\n2\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2qv f; echo rc=$?', '==> f <==\n1\n2\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2 -- f; echo rc=$?', '1\n2\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -2 f --; echo rc=$?', '1\n2\nrc=0\n', '', 0],
+  [
+    'seq 1 2000 > f; head -2n f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- n\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -2c3 f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- 3\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  ['seq 1 2000 > f; head -2 -c 3 f; echo; echo rc=$?', '1\n2\nrc=0\n', '', 0],
+  [
+    'seq 1 2000 > f; head -c 3 -2 f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- 2\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  ['seq 1 2000 > f; head -2 f -q f | wc -l; echo rc=$?', '4\nrc=0\n', '', 0],
+  [
+    'seq 1 2000 > f; head -2 f -3; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- 3\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  ['seq 1 2000 > f; head -0 f; echo rc=$?', 'rc=0\n', '', 0],
+  ['seq 1 2000 > f; head -02 f; echo rc=$?', '1\n2\nrc=0\n', '', 0],
+  [
+    'seq 1 2000 > f; head -2K f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- K\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -2M f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- M\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -2g f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- g\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -2B f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- B\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -2L f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- L\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -2Q f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- Q\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -2- f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- -\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -2.5 f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- .\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -x2 f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid option -- 'x'\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -2 --bogus f; echo rc=$?',
+    'rc=1\n',
+    "head: unrecognized option '--bogus'\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head --bogus -2 f; echo rc=$?',
+    'rc=1\n',
+    "head: unrecognized option '--bogus'\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -2x --bogus f; echo rc=$?',
+    'rc=1\n',
+    "head: invalid trailing option -- x\nTry 'head --help' for more information.\n",
+    0,
+  ],
+  ['seq 1 2000 > f; head -18446744073709551616 f | wc -l; echo rc=$?', '2000\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -18446744073709551616c f | wc -l; echo rc=$?', '2000\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -9999999999999999999b f | wc -l; echo rc=$?', '2000\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -99999999999999999999b f | wc -l; echo rc=$?', '2000\nrc=0\n', '', 0],
+  ['seq 1 2000 > f; head -n -2 f | wc -l; echo rc=$?', '1998\nrc=0\n', '', 0],
+  [
+    'seq 1 2000 > f; head - 2 f; echo rc=$?',
+    '==> standard input <==\n\n==> f <==\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\nrc=1\n',
+    "head: cannot open '2' for reading: No such file or directory\n",
+    0,
+  ],
+  [
+    'seq 1 2000 > f; head -- -2; echo rc=$?',
+    'rc=1\n',
+    "head: cannot open '-2' for reading: No such file or directory\n",
+    0,
+  ],
+  ['seq 1 2000 | head -3; echo rc=$?', '1\n2\n3\nrc=0\n', '', 0],
+  ['seq 1 2000 | head -3 -; echo rc=$?', '1\n2\n3\nrc=0\n', '', 0],
+])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

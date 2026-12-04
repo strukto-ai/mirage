@@ -1,14 +1,14 @@
 ---
 title: GWS CLI in Python
 sidebarTitle: GWS
-description: "Supported Google Workspace API methods and helpers for seven services."
+description: "Supported Google Workspace API methods and helpers for eight services."
 icon: /images/google-logo.svg
 ---
 
 import Reference from '/snippets/cli/gws.mdx'
 import License from '/snippets/cli/license/gws.mdx'
 
-Use Google Drive, Sheets, Docs, Slides, Calendar, Forms and Gmail through one command tree. Mirage implements a subset of the [Google Workspace CLI (`gws`)](https://github.com/googleworkspace/cli), with selected API methods and helpers for mail, spreadsheet ranges and document text.
+Use Google Drive, Sheets, Docs, Slides, Calendar, Forms, People and Gmail through one command tree. Mirage implements a subset of the [Google Workspace CLI (`gws`)](https://github.com/googleworkspace/cli), with selected API methods and helpers for mail, spreadsheet ranges and document text.
 
 ## Setup
 
@@ -42,7 +42,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `gws` installed.
     **`gws`**
 
     ```text
-    usage: gws [-h] {drive,sheets,docs,slides,calendar,forms,gmail} ...
+    usage: gws [-h] {drive,sheets,docs,slides,calendar,forms,people,gmail} ...
 
     Google Workspace API commands
 
@@ -53,6 +53,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `gws` installed.
       slides    Google slides API commands
       calendar  Google calendar API commands
       forms     Google forms API commands
+      people    Google people API commands
       gmail     Google gmail API commands
 
     options:
@@ -73,7 +74,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `gws` installed.
     ## `gws`
 
     ```text
-    usage: gws [-h] {drive,sheets,docs,slides,calendar,forms,gmail} ...
+    usage: gws [-h] {drive,sheets,docs,slides,calendar,forms,people,gmail} ...
 
     Google Workspace API commands
 
@@ -84,6 +85,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `gws` installed.
       slides    Google slides API commands
       calendar  Google calendar API commands
       forms     Google forms API commands
+      people    Google people API commands
       gmail     Google gmail API commands
 
     options:

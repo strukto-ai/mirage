@@ -32,7 +32,9 @@ from mirage.workspace import Workspace
 from tests.fixtures.vfs_io import install, replaces
 
 
-def _rows_from_its_own_find(rows: bool = True):
+def _rows_from_its_own_find(
+    rows: bool = True, places: tuple[int, ...] | None = None
+):
     @command("find", vfs="ram", spec=SPECS["find"])
     async def find(accessor, paths, texts, opts):
         found = [
@@ -44,7 +46,9 @@ def _rows_from_its_own_find(rows: bool = True):
         ]
         body = "".join(f"{row.raw_path}\n" for row in found).encode()
         return body, IOResult(
-            records=[PathRecord(path) for path in found] if rows else None
+            records=[PathRecord(path, actions=places) for path in found]
+            if rows
+            else None
         )
 
     return find
@@ -113,6 +117,20 @@ async def test_each_mount_answers_for_its_own_part():
         )
         result = await ws.shell("find / -maxdepth 1 -name usr")
         assert await result.materialize_stdout() == b"/usr\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_row_keeps_the_actions_it_reached_across_mounts():
+    # The mount below answers that its row reached the second action alone;
+    # the rows of the walk above it reached both.
+    ws = await _workspace(_rows_from_its_own_find(places=(1,)))
+    try:
+        result = await ws.shell("find /a -printf 'A:%p\\n' -printf 'B:%p\\n'")
+        assert await result.materialize_stdout() == (
+            b"A:/a\nB:/a\nA:/a/d\nB:/a/d\nA:/a/d/f\nB:/a/d/f\nB:/a/n/own\n"
+        )
     finally:
         await ws.close()
 

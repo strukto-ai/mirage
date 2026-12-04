@@ -13,25 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { GSheetsAccessor } from '../../accessor/gsheets.ts'
-import { TokenManager } from '../../core/google/client.ts'
-import type { GoogleConfig } from '../../core/google/config.ts'
-import { appDeltaHook } from '../../core/google/events.ts'
-import { filesContaining as googleFilesContaining } from '../../core/google/search.ts'
 import { MIME } from '../../core/gsheets/constants.ts'
-import { read as gsheetsRead } from '../../core/gsheets/read.ts'
-import { readdir as gsheetsReaddir } from '../../core/gsheets/readdir.ts'
-import { rename as gsheetsRename } from '../../core/gsheets/rename.ts'
-import { stat as gsheetsStat } from '../../core/gsheets/stat.ts'
-import { unlink as gsheetsUnlink } from '../../core/gsheets/unlink.ts'
-import type { DeltaHook } from '../../events/base.ts'
-import type { FileStat, PathSpec } from '../../types.ts'
-import { VFSName, type DirListing } from '../../types.ts'
+import { read } from '../../core/gsheets/read.ts'
+import { readdir } from '../../core/gsheets/readdir.ts'
+import { rename } from '../../core/gsheets/rename.ts'
+import { stat } from '../../core/gsheets/stat.ts'
+import { unlink } from '../../core/gsheets/unlink.ts'
+import type { PathSpec } from '../../types.ts'
+import { VFSName } from '../../types.ts'
 import { SHEETS_WORDS } from '../../utils/generated/google_vocabulary.ts'
 import { sliceWindow } from '../../utils/ranges.ts'
-import { BaseVFS } from '../base.ts'
-import type { RedactedSchema } from '../secrets.ts'
-import type { ConfigState, Handed } from '../types.ts'
-import { GSheetsConfig } from './config.ts'
+import { type GoogleApp, GoogleAppVFS } from '../google_app.ts'
+import type { Handed } from '../types.ts'
+import type { GSheetsConfig } from './config.ts'
 import { makeFilename } from './sheet_entry.ts'
 
 export const VFS_MD = `\`\`\`text
@@ -53,43 +47,23 @@ export const VFS_MD = `\`\`\`text
 - On a \`write\` path, \`rm\` a file to delete it from Drive, or \`mv\` it to a
   new \`<title>\` with the same folder, date and id to rename it.`
 
-export class GSheetsVFS extends BaseVFS {
+const APP: GoogleApp<GSheetsAccessor> = {
+  mime: MIME,
+  vocabulary: SHEETS_WORDS,
+  makeFilename,
+  readdir,
+  stat,
+  unlink,
+  rename,
+}
+
+export class GSheetsVFS extends GoogleAppVFS<GSheetsAccessor> {
   override readonly name: string = VFSName.GSHEETS
-  override readonly cachesReads: boolean = true
-  override readonly indexTtl: number = 86_400
-  // Reads stamp listing metadata; a fresh stat checks Drive by file ID.
-  override readonly readRevalidatable: boolean = true
   override vfsMd: string = VFS_MD
-  override readonly wholeWordSearch: boolean = true
-  override readonly searchNeedsWalkLimit: boolean = true
-  readonly config: GSheetsConfig
-  override readonly accessor: GSheetsAccessor
-
-  constructor(config: GSheetsConfig) {
-    super()
-    this.config = config
-    const tm = new TokenManager(config)
-    this.accessor = new GSheetsAccessor({ tokenManager: tm })
-  }
-
-  override readonly handed = {
-    unlink: ['entry'],
-    rename: ['entry'],
-  } as const
-
   override readonly renderers: Readonly<Record<string, string>> = { '.gsheet.json': 'readSheet' }
 
-  override filesContaining(
-    path: PathSpec,
-    text: string,
-    opts: { wholeWord: boolean; ignoreCase: boolean },
-  ): Promise<PathSpec[] | null> {
-    if (!opts.wholeWord || this.walkLimit < 0) return Promise.resolve(null)
-    return googleFilesContaining(this.accessor, gsheetsReaddir, MIME, SHEETS_WORDS, text, [path])
-  }
-
-  override readdir(path: PathSpec): Promise<FileStat[] | DirListing> {
-    return gsheetsReaddir(this.accessor, path)
+  constructor(config: GSheetsConfig) {
+    super(config, GSheetsAccessor, APP)
   }
 
   /** Render the file as the JSON its `.gsheet.json` name holds. */
@@ -99,27 +73,7 @@ export class GSheetsVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<Uint8Array> {
-    const data = await gsheetsRead(this.accessor, path)
+    const data = await read(this.accessor, path)
     return offset === 0 && size === null ? data : sliceWindow(data, offset, size)
-  }
-
-  override stat(path: PathSpec): Promise<FileStat> {
-    return gsheetsStat(this.accessor, path)
-  }
-
-  override unlink(path: PathSpec, handed?: Handed): Promise<void> {
-    return gsheetsUnlink(this.accessor, path, handed?.entry)
-  }
-
-  override rename(src: PathSpec, dst: PathSpec, handed?: Handed): Promise<void> {
-    return gsheetsRename(this.accessor, src, dst, handed?.entry ?? null)
-  }
-
-  override deltaHook(): DeltaHook {
-    return appDeltaHook(this.accessor, MIME, makeFilename)
-  }
-
-  override getState(): Promise<ConfigState<RedactedSchema<typeof GoogleConfig>>> {
-    return Promise.resolve(this.configState(GSheetsConfig, this.config))
   }
 }

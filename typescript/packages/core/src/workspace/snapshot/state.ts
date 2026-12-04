@@ -18,7 +18,9 @@ import { CacheEntry } from '../../cache/file/entry.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { tokenOrNull } from '../../cache/file/utils.ts'
-import { buildCli } from '../../commands/cli/mcp/build.ts'
+import { buildCli as buildMcpCli } from '../../commands/cli/mcp/build.ts'
+import { buildCli as buildOpenapiCli } from '../../commands/cli/openapi/build.ts'
+import type { Location } from '../../core/openapi/types.ts'
 import { cliSpecFor } from '../../commands/cli/specs.ts'
 import { CLI, type CLIInit } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
@@ -56,9 +58,9 @@ import {
 } from '../../execution/serde.ts'
 import { LineId, ProcessId } from '../../execution/types.ts'
 import type { ShellVar } from '../../shell/variable.ts'
-import type { JsonObject } from '../../types.ts'
 import {
   DEFAULT_READ_SPEC,
+  type JsonObject,
   MountMode,
   type ReadSpec,
   VFSName,
@@ -95,7 +97,7 @@ import { SessionState, varsFromFields, varsToFields } from '../session/session.t
 import { setCwd } from '../session/shell_dirs.ts'
 import type { MountArgs } from './config.ts'
 import { indexConfigDump, restoreIndexConfig } from './config.ts'
-import { MCPKey } from './keys.ts'
+import { MCPKey, OpenAPIKey } from './keys.ts'
 import { captureFingerprints, liveOnlyMountPrefixes } from './drift.ts'
 import { readRegular } from './fs.ts'
 import type {
@@ -234,7 +236,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
   const fingerprints: FingerprintEntrySnapshot[] = captureFingerprints(ws.records, ws.registry)
   const liveOnly = liveOnlyMountPrefixes(ws.registry)
   const nodes: Record<string, NodeMetaSnapshot> = {}
-  for (const [path, meta] of ws.namespace.nodes) nodes[path] = metaToFields(meta)
+  for (const [path, meta] of ws.namespace.storedNodes()) nodes[path] = metaToFields(meta)
   return {
     version: FORMAT_VERSION,
     io: { buffer_bytes: ws.registry.io.bufferBytes },
@@ -285,7 +287,7 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
   const flat = entry.flat === true
   const source = entry.mcp
   if (source !== undefined) {
-    const built = buildCli({
+    const tree: CLIInit = buildMcpCli({
       title: source[MCPKey.TITLE],
       tools: source[MCPKey.TOOLS].map((tool) => ({
         name: tool[MCPKey.NAME],
@@ -293,9 +295,33 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
         inputSchema: tool[MCPKey.INPUT_SCHEMA],
         annotations: tool[MCPKey.ANNOTATIONS],
       })),
+      flags: source[MCPKey.FLAGS] === true,
     })
-    const tree: CLIInit = built
-    return flat ? new CLI({ ...tree, flat: true }) : built
+    return new CLI({ ...tree, flat })
+  }
+  const described = entry.openapi
+  if (described !== undefined) {
+    const tree: CLIInit = buildOpenapiCli({
+      title: described[OpenAPIKey.TITLE],
+      operations: described[OpenAPIKey.OPERATIONS].map((op) => ({
+        name: op[OpenAPIKey.NAME],
+        operationId: op[OpenAPIKey.OPERATION_ID],
+        description: op[OpenAPIKey.DESCRIPTION],
+        method: op[OpenAPIKey.METHOD],
+        path: op[OpenAPIKey.PATH],
+        inputSchema: op[OpenAPIKey.INPUT_SCHEMA],
+        bindings: op[OpenAPIKey.BINDINGS].map(([key, location, name, style, explode]) => ({
+          key,
+          location: location as Location,
+          name,
+          style,
+          explode,
+        })),
+        body: op[OpenAPIKey.BODY],
+      })),
+      flags: described[OpenAPIKey.FLAGS] === true,
+    })
+    return new CLI({ ...tree, flat })
   }
   if (entry.script === undefined) {
     if (!flat) return entry.spec
@@ -361,6 +387,32 @@ function cliSnapshot(name: string, install: CLIInstall): CLISnapshot {
         [MCPKey.INPUT_SCHEMA]: { ...tool.inputSchema },
         [MCPKey.ANNOTATIONS]: { ...tool.annotations },
       })),
+      [MCPKey.FLAGS]: source.flags === true,
+    }
+  }
+  const described = install.cli.openapi
+  if (described !== null) {
+    entry[CLIKey.OPENAPI] = {
+      [OpenAPIKey.TITLE]: described.title,
+      [OpenAPIKey.OPERATIONS]: described.operations.map((op) => ({
+        [OpenAPIKey.NAME]: op.name,
+        [OpenAPIKey.OPERATION_ID]: op.operationId,
+        [OpenAPIKey.DESCRIPTION]: op.description,
+        [OpenAPIKey.METHOD]: op.method,
+        [OpenAPIKey.PATH]: op.path,
+        [OpenAPIKey.INPUT_SCHEMA]: { ...op.inputSchema },
+        [OpenAPIKey.BINDINGS]: op.bindings.map(
+          (b): [string, string, string, string | null, boolean] => [
+            b.key,
+            b.location,
+            b.name,
+            b.style,
+            b.explode,
+          ],
+        ),
+        [OpenAPIKey.BODY]: op.body,
+      })),
+      [OpenAPIKey.FLAGS]: described.flags === true,
     }
   }
   return entry
@@ -753,7 +805,7 @@ export async function applyStateDict(
   // bare while restored ones carry every workspace env entry.
   if (seed !== null) ws.sessionManager.restoreSeed(seed)
   restoreCache(ws, state)
-  await restoreHistory(ws, state)
+  await ws.observer.loadEvents((state.history as JsonObject[] | null | undefined) ?? [])
   await restoreJobs(ws, state)
   restoreRecords(ws, state)
   await restoreNodes(ws, state)
@@ -870,14 +922,6 @@ function restoreCache(ws: WorkspaceLike, state: WorkspaceStateDict): void {
       }),
     )
   }
-}
-
-async function restoreHistory(ws: WorkspaceLike, state: WorkspaceStateDict): Promise<void> {
-  // Always load (loadEvents clears first): a snapshot with empty history
-  // still rewinds the recorder, same as the cache clear. Foreign-format
-  // entries (e.g. a Python snapshot's different history shape) are skipped
-  // inside loadEvents.
-  await ws.observer.loadEvents((state.history as JsonObject[] | undefined) ?? [])
 }
 
 /**

@@ -264,9 +264,14 @@ jobs:
         working-directory: typescript
         run: pnpm -r --filter ./packages/core --filter ./packages/node --filter ./packages/browser build
 
+      # `files` leaves the source maps out of a tarball, and pnpm 10 pays for
+      # each one it leaves out: packing core, which builds 3,800 of them,
+      # took 100 to 140 s of this job, and takes 2 s once they are gone. The
+      # tarball holds the same files either way, and nothing below reads a map.
       - name: Pack tarballs
         working-directory: typescript
         run: |
+          find packages/core/dist packages/node/dist packages/browser/dist -name '*.map' -delete
           mkdir -p "$RUNNER_TEMP/minimal"
           pnpm --filter @struktoai/mirage-core pack --pack-destination "$RUNNER_TEMP/minimal"
           pnpm --filter @struktoai/mirage-node pack --pack-destination "$RUNNER_TEMP/minimal"

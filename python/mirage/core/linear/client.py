@@ -19,7 +19,7 @@
 
 import json
 from enum import Enum
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, Required, TypedDict
 
 import aiohttp
 
@@ -48,6 +48,7 @@ from mirage.core.linear.queries import (
     TEAM_MEMBERS_QUERY,
     TEAM_PROJECTS_QUERY,
     USER_LOOKUP_QUERY,
+    VIEWER_QUERY,
 )
 from mirage.errors.fs import enoent, is_aborting
 from mirage.vfs.secrets import reveal_secret
@@ -294,6 +295,17 @@ async def resolve_issue_id(
     return found
 
 
+async def get_viewer(accessor: LinearAccessor) -> dict[str, Any]:
+    """The user the installed key acts as.
+
+    Args:
+        accessor (LinearAccessor): the install's Linear handle.
+    """
+    data = await graphql_request(accessor, VIEWER_QUERY, {})
+    viewer: dict[str, Any] = data["viewer"]
+    return viewer
+
+
 async def resolve_user_id(
     accessor: LinearAccessor,
     assignee_id: str | None = None,
@@ -313,20 +325,27 @@ async def resolve_user_id(
     return found
 
 
-class IssueCreateInput(TypedDict):
-    teamId: str
-    title: str
-    description: NotRequired[str]
+class IssueFields(TypedDict, total=False):
+    """The fields a create and an update both set, as Linear names them."""
 
-
-class IssueUpdateInput(TypedDict, total=False):
-    title: str
-    description: str
     stateId: str
     assigneeId: str
     priority: int
-    projectId: str
     labelIds: list[str]
+    dueDate: str | None
+    parentId: str | None
+
+
+class IssueCreateInput(IssueFields):
+    teamId: Required[str]
+    title: Required[str]
+    description: NotRequired[str]
+
+
+class IssueUpdateInput(IssueFields, total=False):
+    title: str
+    description: str
+    projectId: str
 
 
 async def issue_create(
@@ -335,10 +354,15 @@ async def issue_create(
     team_id: str,
     title: str,
     description: str | None,
+    fields: IssueFields | None = None,
 ) -> dict[str, Any]:
     if not team_id:
         raise ValueError("teamId is required")
-    input_payload: IssueCreateInput = {"title": title, "teamId": team_id}
+    input_payload: IssueCreateInput = {
+        **(fields or {}),
+        "title": title,
+        "teamId": team_id,
+    }
     if description:
         input_payload["description"] = description
     data = await graphql_request(
@@ -363,8 +387,9 @@ async def issue_update(
     priority: int | None = None,
     project_id: str | None = None,
     label_ids: list[str] | None = None,
+    fields: IssueFields | None = None,
 ) -> dict[str, Any]:
-    payload: IssueUpdateInput = {}
+    payload: IssueUpdateInput = {**(fields or {})}
     if title is not None:
         payload["title"] = title
     if description is not None:

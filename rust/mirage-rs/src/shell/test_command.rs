@@ -401,7 +401,7 @@ impl Parser<'_> {
         if first == b'\\' {
             la += 1;
             let next = get(la);
-            if (is_space(next) || next == b'"') && next != b'\r' && next != b'\n' {
+            if (is_space(next) || next == b'"') && next != b'\n' {
                 la += 1;
             } else {
                 return None;

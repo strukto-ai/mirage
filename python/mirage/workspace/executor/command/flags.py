@@ -22,14 +22,12 @@ from mirage.commands.spec import (
     parse_to_kwargs,
 )
 from mirage.commands.spec.compile import compile_spec
+from mirage.commands.spec.constants import BZIP2_FAMILY, STANDARD_SPELLINGS
 from mirage.commands.spec.flag_view import FlagBag
+from mirage.commands.spec.standard import short_first_flag
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import (
     ambiguous_option_error,
-    clap_builtin,
-    clap_invalid_value,
-    clap_missing_value,
-    clap_unknown_option,
     invalid_argument_error,
     invalid_float_error,
     invalid_int_error,
@@ -39,6 +37,7 @@ from mirage.commands.spec.usage import (
     unexpected_value_error,
     unknown_option_error,
 )
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.path import dotted_spelling, resolve_path
 from mirage.workspace.executor.command.types import ParsedCommand
@@ -254,14 +253,18 @@ def parse_flags(
                 )
             else:
                 texts.append(value)
+        refused = parsed.invalid_options
+        refused_kinds = parsed.option_error_kinds
+        if parsed.builtin and cmd_name in BZIP2_FAMILY:
+            refused, refused_kinds = _short_first_refusal(spec, argv, cmd_name)
         return ParsedCommand(
             paths,
             texts,
             flag_kwargs,
             parsed.warnings,
-            parsed.invalid_options,
+            refused,
             parsed.ambiguous_options,
-            parsed.option_error_kinds,
+            refused_kinds,
             parsed.needs_value_options,
             parsed.invalid_value_options,
             parsed.ambiguous_value_options,
@@ -273,6 +276,7 @@ def parse_flags(
             parsed.typed_dests,
             parsed.builtin,
             parsed.env_dests,
+            parsed.old_option_refusal,
         )
 
     # No spec: separate by type
@@ -281,6 +285,23 @@ def parse_flags(
     return ParsedCommand(
         paths, texts, {}, [], [], [], [], [], [], [], [], [], []
     )
+
+
+def _short_first_refusal(
+    spec: CommandSpec, argv: list[str], cmd_name: str
+) -> tuple[list[str], list[str]]:
+    """A BZIP2_FAMILY program's refusal, as its own flag scan finds it:
+    the word that scan stops at, or none.
+
+    Args:
+        spec (CommandSpec): the registered spec.
+        argv (list[str]): the words after the command name.
+        cmd_name (str): the program.
+    """
+    stop = short_first_flag(spec, argv, STANDARD_SPELLINGS.get(cmd_name, {}))
+    if stop is None or stop[1]:
+        return [], []
+    return [stop[0]], ["invalid"]
 
 
 def option_error(
@@ -308,6 +329,10 @@ def option_error(
         return old_option_error(
             cmd_name, parsed.old_option_needs_value, builtin
         )
+    # head and tail read their first word as an obsolete count before
+    # getopt runs, so what they refuse there outranks the scan too.
+    if parsed.old_option_refusal is not None:
+        return encode_text(parsed.old_option_refusal + "\n"), 1
     # The first refusal on the line, whichever check made it: GNU stops
     # at the first offending token, so `grep --c --bogus` reports the
     # ambiguity, the reversed line reports --bogus, and `numfmt
@@ -317,15 +342,7 @@ def option_error(
     # and "unexpected_value" share invalid_options: a boolean long handed
     # a value is not an unrecognized option, and getopt_long words it
     # differently (`grep --byte-offset=2`).
-    clap = clap_builtin(cmd_name, builtin)
     for kind in parsed.option_error_kinds:
-        if clap and kind == "invalid":
-            return clap_unknown_option(cmd_name, parsed.invalid_options[0])
-        if clap and kind == "needs_value":
-            return clap_missing_value(cmd_name, parsed.needs_value_options[0])
-        if clap and kind == "value":
-            option, value, _ = parsed.invalid_value_options[0]
-            return clap_invalid_value(cmd_name, option, value)
         if kind == "ambiguous":
             token, candidates = parsed.ambiguous_options[0]
             return ambiguous_option_error(cmd_name, token, candidates, builtin)

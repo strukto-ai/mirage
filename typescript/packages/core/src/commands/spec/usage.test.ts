@@ -15,13 +15,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   ambiguousOptionError,
-  clapBuiltin,
-  clapConflict,
-  clapInvalidValue,
-  clapMissingValue,
-  clapShown,
-  clapUnknownOption,
-  jaro,
   extraOperandError,
   missingOperandError,
   invalidFloatError,
@@ -598,76 +591,32 @@ describe('rgUnknownFlag', () => {
     expect(similarRgFlags('colo')).toEqual(['color', 'colors'])
     expect(similarRgFlags('pcr')).toEqual([])
   })
-})
 
-describe('clap refusals for a builtin', () => {
-  it.each([
-    ['foo', 'follow', 0.833],
-    ['hid', 'hidden', 0.833],
-    ['zzz', 'hidden', 0],
-  ])('jaro(%s, %s) ranks clap suggestions', (a, b, score) => {
-    expect(Math.round(jaro(a, b) * 1000) / 1000).toBe(score)
-  })
-
-  it.each([
-    [
-      '--hid',
-      "tip: a similar argument exists: '--hidden'",
-      'Usage: fd --hidden [pattern] [path]...',
-    ],
-    [
-      '--zzz',
-      "tip: to pass '--zzz' as a value, use '-- --zzz'",
-      'Usage: fd [OPTIONS] [pattern] [path]...',
-    ],
-    ['Z', "tip: to pass '-Z' as a value, use '-- -Z'", 'Usage: fd [OPTIONS] [pattern] [path]...'],
-  ])('fd refuses %s in clap words', (token, tip, usage) => {
-    const [stderr, code] = clapUnknownOption('fd', token)
-    const name = token.startsWith('-') ? token : `-${token}`
-    expect(new TextDecoder().decode(stderr)).toBe(
-      `error: unexpected argument '${name}' found\n\n  ${tip}\n\n${usage}\n\nFor more information, try '--help'.\n`,
-    )
-    expect(code).toBe(2)
-  })
-
-  it('refuses a missing or unlisted value', () => {
-    const [missing, code] = clapMissingValue('fd', '--max-depth')
-    expect(new TextDecoder().decode(missing)).toBe(
-      "error: a value is required for '--max-depth <depth>' but none was supplied\n\nFor more information, try '--help'.\n",
-    )
-    expect(code).toBe(2)
-    const [invalid] = clapInvalidValue('fd', '-c', 'bogus')
-    expect(new TextDecoder().decode(invalid)).toBe(
-      "error: invalid value 'bogus' for '--color <when>'\n  [possible values: auto, always, never]\n\nFor more information, try '--help'.\n",
-    )
-    expect(clapBuiltin('fd', true)).toBe(true)
-    expect(clapBuiltin('fd', false)).toBe(false)
-    expect(clapBuiltin('rg', true)).toBe(false)
+  // A name shorter than a 3-gram is padded with `!`, which no flag of
+  // ripgrep's holds, so it is never suggested anything.
+  it('suggests nothing for a name shorter than a 3-gram', () => {
+    expect(similarRgFlags('tx')).toEqual([])
   })
 })
 
-describe('clap names and conflicts', () => {
-  it.each([
-    ['unrestricted', '--unrestricted...'],
-    ['exec', '--exec <cmd>...'],
-    ['strip_cwd_prefix', '--strip-cwd-prefix[=<when>]'],
-    ['args_1', '-1'],
-    ['max_results', '--max-results <count>'],
-    ['paths', '[path]...'],
-  ])('names %s as its display does', (name, shown) => {
-    expect(clapShown('fd', name)).toBe(shown)
-  })
+// bzip2 and its aliases call an unknown flag bad, name it as typed and print
+// their usage after it, exit 1.
+it.each([
+  ['bzip2', 'x', "bzip2: Bad flag `-x'\n"],
+  ['bunzip2', '--bogus', "bunzip2: Bad flag `--bogus'\n"],
+])('refuses an unknown %s flag as bad', (cmd, token, line) => {
+  const [message, code] = unknownOptionError(cmd, token)
+  const text = td.decode(message)
+  expect([text.slice(0, line.length), code]).toEqual([line, 1])
+  expect(text.slice(line.length)).toMatch(new RegExp(`^Usage: ${cmd} `))
+})
 
-  it('refuses arguments that cannot be used together', () => {
-    expect(
-      clapConflict('fd', '--quiet', ['--max-results <count>'], ['quiet', 'text', 'paths']),
-    ).toBe(
-      "the argument '--quiet' cannot be used with '--max-results <count>'\n\n" +
-        'Usage: fd --quiet <pattern> <path>...',
-    )
-    expect(clapConflict('fd', '-1', ['--exec <cmd>...', '--list-details'], ['args_1'])).toBe(
-      "the argument '-1' cannot be used with:\n  --exec <cmd>...\n  --list-details\n\n" +
-        'Usage: fd -1 [pattern] [path]...',
-    )
-  })
+// tree names a short option missing its argument as an option, a long one as
+// typed, exit 1.
+it.each([
+  ['L', 'tree: Missing argument to -L option.\n'],
+  ['--filelimit', 'tree: Missing argument to --filelimit\n'],
+])('refuses tree %s without its argument', (token, stderr) => {
+  const [message, code] = missingValueError('tree', token)
+  expect([td.decode(message), code]).toEqual([stderr, 1])
 })

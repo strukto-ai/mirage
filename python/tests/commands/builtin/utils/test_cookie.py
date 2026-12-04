@@ -59,6 +59,8 @@ def _lines(jar: CookieJar) -> list[str]:
         ("Fri, 01 Jan 2027 00:00:00 GMT-0800", 1798761600),
         ("Fri, 01 Jan-0800 2027", 1798790400),
         ("Jan 01 2027 -1200", 1798804800),
+        # A second time of day is passed over; the first one stands.
+        ("Fri, 01 Jan 2027 00:00:00 12:00:00 GMT", 1798761600),
     ],
 )
 def test_parse_date_reads(text, epoch):
@@ -76,6 +78,9 @@ def test_parse_date_reads(text, epoch):
         "notadate",
         "Fri, 01 Jan 2027 00:00:00 +1401",
         "Fri, 01 Jan 2027 00:00:00 +12",
+        # A third short number, or a second year, is one number too many.
+        "Fri, 01 Jan 27 08 2027",
+        "Fri, 01 Jan 2027 2027 GMT",
     ],
 )
 def test_parse_date_refuses(text):

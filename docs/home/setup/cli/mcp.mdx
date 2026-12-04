@@ -62,6 +62,11 @@ issues search-issues --help
 issues search-issues '{"query": "login bug"}'
 ```
 
+With `flags: true` in the config, each subcommand takes flags instead of a
+single JSON string: `issues search-issues --query 'login bug'` rather than
+`issues search-issues '{"query": "login bug"}'`. The SDK guides list how each
+schema type becomes a flag.
+
 ## Flat
 
 With `flat: true`, each tool is a command of its own. `issues` then names the

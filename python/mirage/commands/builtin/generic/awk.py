@@ -7,13 +7,14 @@ from mirage.commands.builtin.constants import AWK_USAGE
 from mirage.commands.builtin.generic.awk_types import AwkFlags
 from mirage.commands.builtin.utils.links import mount_view
 from mirage.commands.builtin.utils.stream import is_stdin
-from mirage.commands.builtin.utils.stream_host import StreamHost
+from mirage.commands.builtin.utils.stream_host import StreamHost, tell_errors
 from mirage.commands.constants import ROOT_CWD
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.fs import fs_strerror
+from mirage.io.memory import memory_room
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.stream import (
     OpenStream,
@@ -97,21 +98,25 @@ def served_here(vfs: Files | None, mount_prefix: str, path: PathSpec) -> bool:
 async def _awk_stream(
     stream: OpenStream, host: StreamHost, io: IOResult
 ) -> AsyncIterator[bytes]:
-    """Run the program, yielding standard output as it settles.
+    """Run the program, yielding standard output as it settles; what it
+    says on stderr goes to a reader keeping errors among the output
+    before the chunk that follows it.
 
     Args:
         stream (OpenStream): the awk engine.
         host (StreamHost): serves the files and commands it reaches.
         io (IOResult): receives the exit status and stderr.
     """
+    told = 0
     try:
         async with aclosing(serve_requests(stream, host)) as output:
             async for chunk in output:
+                told = await tell_errors(host.errors, told, io)
                 yield chunk
         io.exit_code = stream.status()
     finally:
         try:
-            io.stderr = await host.errors.output()
+            io.stderr = await host.errors.output(told)
         finally:
             try:
                 await host.close()
@@ -186,6 +191,7 @@ async def awk_generic(
     # An empty operand names no file and mawk skips it, as it does an
     # operand ARGV no longer holds; a `var=value` operand is assigned
     # when the input reaches it. FILENAME reports the operand as typed.
+    limit = memory_room()
     engine = open_stream(
         "awk",
         {
@@ -201,6 +207,7 @@ async def awk_generic(
                 byte_view(f"{name}={value}")
                 for name, value in (env or {}).items()
             ],
+            **({} if limit is None else {"memory": limit}),
         },
     )
     if not engine.busy():
@@ -213,6 +220,7 @@ async def awk_generic(
         cwd,
         shell,
         local=partial(served_here, vfs, mount_prefix),
+        keeps_open=True,
     )
     io = IOResult()
     return _awk_stream(engine, host, io), io

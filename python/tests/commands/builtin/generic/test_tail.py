@@ -726,19 +726,42 @@ async def test_a_reader_that_stops_at_the_header_closes_the_first_read():
 
 @pytest.mark.asyncio
 async def test_follow_reports_a_first_print_that_fails_partway():
+    # A count of lines to skip reports the read error and drops the file;
+    # under -n +1 the same error ends tail (see the next test).
     async def read(p: PathSpec) -> AsyncIterator[bytes]:
-        yield b"a\n"
+        yield b"a\nb\n"
         raise efbig(p)
 
-    fs = _Growing({"/d/log": b"a\n"})
+    fs = _Growing({"/d/log": b"a\nb\n"})
     stream, io = await _tail_generic(
-        _paths("/d/log"), [], _follow_opts(lines="+1"), fs.stat, read
+        _paths("/d/log"), [], _follow_opts(lines="+2"), fs.stat, read
     )
-    assert b"".join(await _drain_for(stream, 0.1)) == b"a\n"
+    assert b"".join(await _drain_for(stream, 0.1)) == b"b\n"
     assert io.stderr == (
         b"tail: error reading '/d/log': File too large\n"
         b"tail: no files remaining\n"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [{"lines": "+1"}, {"bytes": "+1"}])
+async def test_follow_ends_at_a_read_error_in_a_one_pass_print(count):
+    # GNU reads a byte count, or -n +1, in one pass, and a read error there
+    # exits 1 at once: the next operand never prints and nothing is
+    # followed, so no `no files remaining` either.
+    async def read(p: PathSpec) -> AsyncIterator[bytes]:
+        if p.virtual == "/d/log":
+            yield b"a\n"
+            raise efbig(p)
+        yield b"other\n"
+
+    fs = _Growing({"/d/log": b"a\n", "/d/other": b"other\n"})
+    stream, io = await _tail_generic(
+        _paths("/d/log", "/d/other"), [], _follow_opts(**count), fs.stat, read
+    )
+    assert b"".join(await _drain_for(stream, 0.1)) == b"==> /d/log <==\na\n"
+    assert io.stderr == b"tail: error reading '/d/log': File too large\n"
+    assert io.exit_code == 1
 
 
 @pytest.mark.asyncio
@@ -844,11 +867,6 @@ async def test_follow_name_with_retry_waits_for_a_directory_to_be_replaced():
         fs.read_range,
     )
     assert stream is not None
-    assert io.stderr == (
-        b"tail: error reading '/d/dir': Is a directory\n"
-        b"tail: /d/dir: cannot follow end of this type of "
-        b"file\n"
-    )
 
     async def replace() -> None:
         await asyncio.sleep(0.06)
@@ -858,7 +876,11 @@ async def test_follow_name_with_retry_waits_for_a_directory_to_be_replaced():
     chunks = await _drain_for(stream, 0.2)
     await grower
     assert b"".join(chunks) == b"born\n"
-    assert io.stderr.endswith(b"tail: '/d/dir' has become accessible\n")
+    assert io.stderr == (
+        b"tail: error reading '/d/dir': Is a directory\n"
+        b"tail: /d/dir: cannot follow end of this type of file\n"
+        b"tail: '/d/dir' has become accessible\n"
+    )
 
 
 @pytest.mark.asyncio
@@ -1498,3 +1520,1037 @@ def test_tail_v(env):
     env.create_file("a.txt", b"aaa\n")
     result = env.run("tail -v /data/a.txt")
     assert "aaa" in result
+
+
+GNU_TAIL = [
+    (
+        "seq 20 > f; tail f",
+        "11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n",
+        "",
+        0,
+    ),
+    (
+        "seq 20 > f; tail -n 3 f",
+        "18\n19\n20\n",
+        "",
+        0,
+    ),
+    (
+        "seq 20 > f; tail -n +18 f",
+        "18\n19\n20\n",
+        "",
+        0,
+    ),
+    (
+        "seq 20 > f; tail -c 6 f",
+        "19\n20\n",
+        "",
+        0,
+    ),
+    (
+        "seq 20 > f; tail -c +48 f",
+        "\n20\n",
+        "",
+        0,
+    ),
+    (
+        "seq 20 > f; seq 3 > g; tail -n 2 f g",
+        "==> f <==\n19\n20\n\n==> g <==\n2\n3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 20 > f; seq 3 > g; tail -q -n 1 f g",
+        "20\n3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 20 > f; tail -v -n 1 f",
+        "==> f <==\n20\n",
+        "",
+        0,
+    ),
+    (
+        "seq 5 > f; tail -n 0 f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "tail nope; echo rc=$?",
+        "rc=1\n",
+        "tail: cannot open 'nope' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "seq 20 > f; tail -n x f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid number of lines: 'x'\n",
+        0,
+    ),
+    (
+        "seq 20 > f; tail -3 f",
+        "18\n19\n20\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\0b\\0c\\0' > f; tail -z -n 1 f | od -c | head -1",
+        "0000000   c  \\0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 20 > f; tail -n 3 < f",
+        "18\n19\n20\n",
+        "",
+        0,
+    ),
+    (
+        "seq 5 > f; tail -c 0 f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 5 > f; tail -n -2 f",
+        "4\n5\n",
+        "",
+        0,
+    ),
+    (
+        "seq 5 > f; tail --lines=2 f",
+        "4\n5\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; tail d; echo rc=$?",
+        "rc=1\n",
+        "tail: error reading 'd': Is a directory\n",
+        0,
+    ),
+    (
+        "seq 5 > f; tail -c 2K f | wc -c",
+        "10\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; tail -c 2 f; echo",
+        "bc\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -n 1 f nope; echo rc=$?",
+        "==> f <==\n3\nrc=1\n",
+        "tail: cannot open 'nope' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "seq 3 > f; tail --bytes=+2 f",
+        "\n2\n3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -f --pid=999999 f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -F --pid=999999 -n 1 f; echo rc=$?",
+        "3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "tail -f nope; echo rc=$?",
+        "rc=1\n",
+        "tail: cannot open 'nope' for reading: No such file or directory\n"
+        "tail: no files remaining\n",
+        0,
+    ),
+    (
+        "mkdir d; tail -f d; echo rc=$?",
+        "rc=1\n",
+        "tail: error reading 'd': Is a directory\n"
+        "tail: d: cannot follow end of this type of file; giving up on this name\n"
+        "tail: no files remaining\n",
+        0,
+    ),
+    (
+        "seq 3 | tail -f -n 1; echo rc=$?",
+        "3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail --retry -n 1 f; echo rc=$?",
+        "3\nrc=0\n",
+        "tail: warning: --retry ignored; --retry is useful only when following\n",
+        0,
+    ),
+    (
+        "seq 3 > f; tail --pid=1 -n 1 f; echo rc=$?",
+        "3\nrc=0\n",
+        "tail: warning: PID ignored; --pid=PID is useful only when following\n",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -s 0.1 -n 1 f; echo rc=$?",
+        "3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -s x -f f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid number of seconds: 'x'\n",
+        0,
+    ),
+    (
+        "seq 3 > f; tail --max-unchanged-stats=x -f f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid maximum number of unchanged stats between opens: 'x'\n",
+        0,
+    ),
+    (
+        "seq 3 > f; tail --pid=x -f f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid PID: 'x'\n",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -n 1 -c 2 f",
+        "3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -c 2 -n 1 f",
+        "3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -c +x f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid number of bytes: '+x'\n",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -n 99999999999999999999 f",
+        "1\n2\n3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -c 99999999999999999999 f | wc -c",
+        "6\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -n +0 f",
+        "1\n2\n3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -c +0 f",
+        "1\n2\n3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -n 1 f f",
+        "==> f <==\n3\n\n==> f <==\n3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -n 1 - < f",
+        "3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -n 1 -- - f < f",
+        "==> standard input <==\n3\n\n==> f <==\n3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -1 f",
+        "3\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 > f; tail -n 2 --zero-terminated f | od -c | head -1",
+        "0000000   1  \\n   2  \\n   3  \\n\n",
+        "",
+        0,
+    ),
+    (
+        "seq 10 > f; tail -n 2 --quiet f",
+        "9\n10\n",
+        "",
+        0,
+    ),
+    (
+        "seq 10 > f; tail -n 2 --silent f f",
+        "9\n10\n9\n10\n",
+        "",
+        0,
+    ),
+    (
+        "seq 10 > f; tail -n 2 --verbose f",
+        "==> f <==\n9\n10\n",
+        "",
+        0,
+    ),
+    (
+        "seq 10 > f; tail --follow=name --pid=999999 -n 1 f; echo rc=$?",
+        "10\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 10 > f; tail --follow=descriptor --pid=999999 -n 1 f; echo rc=$?",
+        "10\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 10 > f; tail --follow=bogus f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid argument 'bogus' for '--follow'\n"
+        "Valid arguments are:\n"
+        "  - 'descriptor'\n"
+        "  - 'name'\n"
+        "Try 'tail --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 10 > f; tail -n 1 nope f; echo rc=$?",
+        "==> f <==\n10\nrc=1\n",
+        "tail: cannot open 'nope' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > f; tail -n 1 f; echo",
+        "b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; tail -c 1 f | od -c | head -1",
+        "0000000  \\n\n",
+        "",
+        0,
+    ),
+    (
+        "printf '' > f; tail -n 3 f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 100000 > f; tail -n 2 f",
+        "99999\n100000\n",
+        "",
+        0,
+    ),
+    (
+        "seq 100000 > f; tail -c 7 f",
+        "100000\n",
+        "",
+        0,
+    ),
+    (
+        "seq 100000 > f; tail -n +99999 f",
+        "99999\n100000\n",
+        "",
+        0,
+    ),
+    (
+        "seq 100000 | tail -n 2",
+        "99999\n100000\n",
+        "",
+        0,
+    ),
+    (
+        "seq 100000 | tail -c 7",
+        "100000\n",
+        "",
+        0,
+    ),
+    (
+        "seq 100000 | tail -n +99999",
+        "99999\n100000\n",
+        "",
+        0,
+    ),
+    (
+        "stat; echo rc=$?",
+        "rc=1\n",
+        "stat: missing operand\nTry 'stat --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir d; tail -f < d; echo rc=$?",
+        "rc=1\n",
+        (
+            "tail: error reading 'standard input': Is a directory\n"
+            "tail: 'standard input': cannot follow end of this type of "
+            "file; giving up on this name\n"
+            "tail: no files remaining\n"
+        ),
+        0,
+    ),
+    (
+        "mkdir d; tail -c1 -f < d; echo rc=$?",
+        "rc=1\n",
+        "tail: error reading 'standard input': Is a directory\n",
+        0,
+    ),
+    (
+        "mkdir d; printf 'x\\n' > f; tail -c1 f d nosuch; echo rc=$?",
+        ("==> f <==\n\n\n==> d <==\nrc=1\n"),
+        "tail: error reading 'd': Is a directory\n",
+        0,
+    ),
+    (
+        "mkdir d; printf 'x\\n' > f; tail -c1 - f < d; echo rc=$?",
+        ("==> standard input <==\nrc=1\n"),
+        "tail: error reading 'standard input': Is a directory\n",
+        0,
+    ),
+    (
+        "mkdir d; printf 'x\\n' > f; tail -n +2 - f < d; echo rc=$?",
+        ("==> standard input <==\n\n==> f <==\nrc=1\n"),
+        "tail: error reading 'standard input': Is a directory\n",
+        0,
+    ),
+    (
+        "mkdir d; tail -f - nosuch < d; echo rc=$?",
+        ("==> standard input <==\nrc=1\n"),
+        (
+            "tail: error reading 'standard input': Is a directory\n"
+            "tail: 'standard input': cannot follow end of this type of "
+            "file; giving up on this name\n"
+            "tail: cannot open 'nosuch' for reading: "
+            "No such file or directory\n"
+            "tail: no files remaining\n"
+        ),
+        0,
+    ),
+    (
+        "mkdir d; tail -f --retry < d; echo rc=$?",
+        "rc=1\n",
+        (
+            "tail: warning: --retry only effective for the initial open\n"
+            "tail: error reading 'standard input': Is a directory\n"
+            "tail: 'standard input': cannot follow end of this type of file\n"
+            "tail: no files remaining\n"
+        ),
+        0,
+    ),
+    (
+        "mkdir 'a b'; tail -f 'a b'; echo rc=$?",
+        "rc=1\n",
+        (
+            "tail: error reading 'a b': Is a directory\n"
+            "tail: 'a b': cannot follow end of this type of "
+            "file; giving up on this name\n"
+            "tail: no files remaining\n"
+        ),
+        0,
+    ),
+    (
+        "mkdir d; printf 'x\\n' > f; timeout 0.5 tail -f f - < d; echo rc=$?",
+        ("==> f <==\nx\n\n==> standard input <==\nrc=124\n"),
+        (
+            "tail: error reading 'standard input': Is a directory\n"
+            "tail: 'standard input': cannot follow end of this type of "
+            "file; giving up on this name\n"
+        ),
+        0,
+    ),
+    (
+        "mkdir d; printf 'x\\n' > f; tail -c1 -f d nosuch f; echo rc=$?",
+        ("==> d <==\nrc=1\n"),
+        "tail: error reading 'd': Is a directory\n",
+        0,
+    ),
+    (
+        "mkdir d; tail -c0 -f < d; echo rc=$?",
+        "rc=1\n",
+        "tail: error reading 'standard input': Is a directory\n",
+        0,
+    ),
+    (
+        "mkdir d; tail -f nosuch - < d; echo rc=$?",
+        ("==> standard input <==\nrc=1\n"),
+        (
+            "tail: cannot open 'nosuch' for reading: "
+            "No such file or directory\n"
+            "tail: error reading 'standard input': Is a directory\n"
+            "tail: 'standard input': cannot follow end of this type of "
+            "file; giving up on this name\n"
+            "tail: no files remaining\n"
+        ),
+        0,
+    ),
+    (
+        "mkdir d e; printf 'x\\n' > f; timeout 0.5 tail -f d e f; echo rc=$?",
+        ("==> d <==\n\n==> e <==\n\n==> f <==\nx\nrc=124\n"),
+        (
+            "tail: error reading 'd': Is a directory\n"
+            "tail: d: cannot follow end of this type of "
+            "file; giving up on this name\n"
+            "tail: error reading 'e': Is a directory\n"
+            "tail: e: cannot follow end of this type of "
+            "file; giving up on this name\n"
+        ),
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' | tail +2; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +2 f; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +2l f; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abcdef' > f; tail +3c f; echo; echo rc=$?",
+        "cdef\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '%s\\n' 1 2 3 4 5 6 7 8 9 10 11 12 > f; tail + f; echo rc=$?",
+        "10\n11\n12\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; printf 'a\\nb\\n' > g; tail "
+        "+2 f g; echo rc=$?",
+        "==> f <==\n1\n2\n3\n\n==> g <==\na\nb\nrc=1\n",
+        "tail: cannot open '+2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -n 1 +2 f; echo rc=$?",
+        "==> f <==\n3\nrc=1\n",
+        "tail: cannot open '+2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +2 -q f; echo rc=$?",
+        "1\n2\n3\nrc=1\n",
+        "tail: cannot open '+2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -q +2 f; echo rc=$?",
+        "1\n2\n3\nrc=1\n",
+        "tail: cannot open '+2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; printf 'x\\n' > +2; tail +2 f; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\ny\\n' > +2; tail +2; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +2b f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +2x f; echo rc=$?",
+        "==> f <==\n1\n2\n3\nrc=1\n",
+        "tail: cannot open '+2x' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +0 f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +1 f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +9 f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -- +2 f; echo rc=$?",
+        "==> f <==\n1\n2\n3\nrc=1\n",
+        "tail: cannot open '+2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +2 -- f; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' | tail +2 -; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +99999999999999999999 f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid number: '+99999999999999999999': Num"
+        "erical result out of range\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +2 f f; echo rc=$?",
+        "==> f <==\n1\n2\n3\n\n==> f <==\n1\n2\n3\nrc=1\n",
+        "tail: cannot open '+2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2 f; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2 f f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +2c f; echo rc=$?",
+        "\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +2 -n 1 f; echo rc=$?",
+        "==> f <==\n3\nrc=1\n",
+        "tail: cannot open '+2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +2 -c 1 f; echo rc=$?",
+        "==> f <==\n\nrc=1\n",
+        "tail: cannot open '+2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail + 2 f; echo rc=$?",
+        "==> f <==\n1\n2\n3\nrc=1\n",
+        "tail: cannot open '+' for reading: No such file or directory\n"
+        "tail: cannot open '2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail +-2 f; echo rc=$?",
+        "==> f <==\n1\n2\n3\nrc=1\n",
+        "tail: cannot open '+-2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2l f; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abcdef' > f; tail -3c f; echo; echo rc=$?",
+        "def\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2b f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2x f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2 -q f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -q -2 f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2 -n 1 f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -n 1 -2 f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2 -- f; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -- -2 f; echo rc=$?",
+        "==> f <==\n1\n2\n3\nrc=1\n",
+        "tail: cannot open '-2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' | tail -2 -; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' | tail -2; echo rc=$?",
+        "2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2q f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -q2 f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2 f -q; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2 -q -v f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -1 -2 f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 1\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -12 f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -99999999999999999999 f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid number: '-99999999999999999999': Num"
+        "erical result out of range\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -c f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid number of bytes: 'f'\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -l f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -b f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2 f g; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -v -2 f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2 --verbose f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail --verbose -2 f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2c -q f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2c f f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -0 f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; tail -2 f --; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail +c f | wc -c; echo rc=$?",
+        "8884\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail +l f | wc -l; echo rc=$?",
+        "1991\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail +b f | wc -c; echo rc=$?",
+        "3774\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -2 -- | wc -l; echo rc=$?",
+        "0\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -x2 f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid option -- 'x'\n"
+        "Try 'tail --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -x -2 f; echo rc=$?",
+        "rc=1\n",
+        "tail: invalid option -- 'x'\n"
+        "Try 'tail --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -2 -x f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail --bogus -2 f; echo rc=$?",
+        "rc=1\n",
+        "tail: unrecognized option '--bogus'\n"
+        "Try 'tail --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -2 --bogus f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -2 --bogus; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail +2 --bogus; echo rc=$?",
+        "rc=1\n",
+        "tail: unrecognized option '--bogus'\n"
+        "Try 'tail --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -2c f | wc -c; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail +1996l f; echo rc=$?",
+        "1996\n1997\n1998\n1999\n2000\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -2B f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -2k f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -2fl f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -2ff f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -2cl f; echo rc=$?",
+        "rc=1\n",
+        "tail: option used in invalid context -- 2\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -02 f; echo rc=$?",
+        "1999\n2000\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail +02 f | wc -l; echo rc=$?",
+        "1999\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -18446744073709551615 f | wc -l; echo rc=$?",
+        "2000\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -18446744073709551616 f | wc -l; echo rc=$?",
+        "0\nrc=0\n",
+        "tail: invalid number: '-18446744073709551616': Num"
+        "erical result out of range\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -36028797018963968b f | wc -l; echo rc=$?",
+        "0\nrc=0\n",
+        "tail: invalid number: '-36028797018963968b'\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail -n 99999999999999999999 f | wc -l; echo rc=$?",
+        "2000\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; tail - f | wc -l; echo rc=$?",
+        "13\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 | tail - | wc -l; echo rc=$?",
+        "10\nrc=0\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_TAIL)
+async def test_tail_answers_as_gnu_coreutils_does(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

@@ -32,7 +32,7 @@ from mirage.concurrency.limiter import run_blocking
 from mirage.config import (
     WorkspaceConfig,
     _load_profile_policy,
-    build_mcp_clis,
+    build_source_clis,
     config_state_store,
     resolve_secrets,
 )
@@ -387,7 +387,7 @@ async def _construct(
         config = config.model_copy(update={"store": None})
     resolved = await run_with_network(rule, resolve_secrets(config))
     kwargs = resolved.to_workspace_kwargs(
-        mcp_clis=await run_with_network(rule, build_mcp_clis(resolved))
+        source_clis=await run_with_network(rule, build_source_clis(resolved))
     )
     kwargs["workspace_id"] = workspace_id
     kwargs["daemon_id"] = daemon_id

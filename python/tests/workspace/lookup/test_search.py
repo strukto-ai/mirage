@@ -12,11 +12,23 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
+
 import pytest
 
-from mirage.types import MountMode
+from mirage.policy import Deny
+from mirage.policy.base import Policy
+from mirage.runtime.types import RunAnswer
+from mirage.types import FileStat, FileType, MountMode, PathSpec, WritePolicy
+from mirage.vfs.machine.config import MachineVFSConfig
+from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.lookup.search import search_path
+from mirage.workspace.mount import Mount
+from mirage.workspace.session import SessionState
+from tests.fixtures.machine import ScriptedMachine, on
+from tests.fixtures.machine_files import FakeFiles
 
 # A script that may run in /data/bin, and one without an execute bit in
 # /data/off, both named `tool`.
@@ -425,4 +437,298 @@ async def test_find_execdir_across_mounts_refuses_a_relative_entry():
     )
     assert out[0] == "" and out[2] == 1
     assert out[1].startswith("find: The relative path 'bin' is included")
+    await ws.close()
+
+
+def executable(files: FakeFiles):
+    """An answer from ``files`` that stats each file as executable.
+
+    Args:
+        files (FakeFiles): the machine's files.
+    """
+
+    def answer(line: str, data: bytes | None) -> RunAnswer:
+        done = files.answer(line, data)
+        return replace(done, stdout=done.stdout.replace(b"f 644", b"f 755"))
+
+    return answer
+
+
+class Spy(ScriptedMachine):
+    """A machine that counts its connects and records each argv.
+
+    Args:
+        files (FakeFiles): the machine's files.
+    """
+
+    def __init__(self, files: FakeFiles) -> None:
+        super().__init__("dev", executable(files))
+        self.connects = 0
+        self.argvs: list[tuple[str, ...]] = []
+
+    async def connect(self) -> None:
+        self.connects += 1
+
+    async def _exec_argv(self, argv, stdin, env, cwd, output, errors):
+        self.argvs.append(argv)
+        return await super()._exec_argv(argv, stdin, env, cwd, output, errors)
+
+
+class NoCatOrPytest(Policy):
+    async def pre_command(self, ctx):
+        if ctx.command in ("cat", "pytest"):
+            return Deny(reason="refused")
+        return None
+
+
+async def _on_machine(
+    policies=(), files=None, captures=None
+) -> tuple[Workspace, Spy]:
+    """A workspace whose root is a machine holding its own grep and
+    pytest in /usr/local/bin, and ``files``, with a store at /workspace
+    the machine never saw.
+
+    Args:
+        policies (Sequence[Policy]): the workspace's policies.
+        files (dict[str, bytes] | None): more files the machine holds.
+        captures (list[str] | None): what the machine's runtime
+            captures; None for its default.
+    """
+    dev = Spy(
+        FakeFiles(
+            {
+                "/usr/local/bin/grep": b"x",
+                "/usr/local/bin/pytest": b"x",
+                **(files or {}),
+            }
+        )
+    )
+    if captures is not None:
+        dev.captures = captures
+    ws = Workspace(
+        {"/": MachineVFS(MachineVFSConfig(root="/")), "/workspace": RAMVFS()},
+        mode=MountMode.WRITE,
+        policies=list(policies),
+        **on(dev),
+    )
+    await ws.shell(
+        "cd /workspace && echo hi > setup.py && echo foo > file"
+        " && mkdir bin && printf 'echo mine\\n' > bin/grep"
+        " && chmod +x bin/grep"
+    )
+    return ws, dev
+
+
+def _stats(dev: Spy) -> list[tuple[str, ...]]:
+    """The stats the machine was sent, one remote ``find`` each.
+
+    Args:
+        dev (Spy): the machine.
+    """
+    return [argv for argv in dev.argvs if "-maxdepth 0" in " ".join(argv)]
+
+
+async def _run_in(ws: Workspace, cmd: str) -> tuple[str, str, int]:
+    """Stdout, stderr and exit code of a line run from /workspace.
+
+    Args:
+        ws (Workspace): the workspace.
+        cmd (str): the line.
+    """
+    io = await ws.shell(cmd, cwd="/workspace")
+    return await io.stdout_str(), await io.stderr_str(), io.exit_code
+
+
+# A bare name never looks on a machine's mount for its file: the machine
+# searches its own PATH for what it runs, and Mirage's own programs live in
+# /usr/bin, so the commands Mirage runs, and the builtins that look them up,
+# leave the machine asleep, a grep of the machine's own in /usr/local/bin
+# notwithstanding.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cmd,out",
+    [
+        ("cat setup.py", "hi\n"),
+        ("grep foo file", "foo\n"),
+        ("which cat", "/usr/bin/cat\n"),
+        ("type cat", "cat is /usr/bin/cat\n"),
+        ("type echo", "echo is a shell builtin\n"),
+        ("command -v cat", "/usr/bin/cat\n"),
+        ("command -p cat setup.py", "hi\n"),
+        ("hash cat", ""),
+        ("env cat setup.py", "hi\n"),
+        ("echo setup.py | xargs cat", "hi\n"),
+        ("timeout 5 cat setup.py", "hi\n"),
+        ("find . -name setup.py -exec cat {} \\;", "hi\n"),
+        ("nice cat setup.py", "hi\n"),
+    ],
+)
+async def test_a_mirage_command_never_wakes_the_machine_on_path(cmd, out):
+    ws, dev = await _on_machine()
+    assert await _run_in(ws, cmd) == (out, "", 0)
+    assert (dev.connects, dev.argvs) == (0, [])
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cmd", ["cat setup.py", "pytest tests/"])
+async def test_a_refused_command_never_wakes_the_machine(cmd):
+    ws, dev = await _on_machine([NoCatOrPytest()])
+    out, err, code = await _run_in(ws, cmd)
+    assert (out, code) == ("", 126)
+    assert err.endswith("Permission denied\n")
+    assert (dev.connects, dev.argvs) == (0, [])
+    await ws.close()
+
+
+# A program only the machine runs is left to the machine's own search: it
+# connects to run it, and stats nothing on the way.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cmd", ["pytest tests/", "pip list", "make"])
+async def test_a_machine_program_runs_without_a_search_of_the_machine(cmd):
+    ws, dev = await _on_machine()
+    assert await _run_in(ws, cmd) == ("ran\n", "", 0)
+    assert dev.connects == 1
+    assert _stats(dev) == []
+    assert dev.argvs[-1][-len(cmd.split()) :] == tuple(cmd.split())
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_program_on_path_still_runs_beside_a_machine():
+    ws, dev = await _on_machine()
+    assert await _run_in(ws, "PATH=/workspace/bin:$PATH grep foo file") == (
+        "mine\n",
+        "",
+        0,
+    )
+    assert await _run_in(ws, "PATH=/empty grep foo file") == (
+        "",
+        "bash: line 1: grep: command not found\n",
+        127,
+    )
+    assert (dev.connects, dev.argvs) == (0, [])
+    await ws.close()
+
+
+# A program named by its path is the machine's to run, as before.
+@pytest.mark.asyncio
+async def test_a_machine_program_named_by_its_path_runs_on_the_machine():
+    ws, dev = await _on_machine()
+    assert await _run_in(ws, "/usr/local/bin/grep foo file") == (
+        "ran\n",
+        "",
+        0,
+    )
+    assert dev.argvs[-1][-3:] == ("/usr/local/bin/grep", "foo", "file")
+    await ws.close()
+
+
+# A file on PATH that may not run does not stop the machine that takes
+# the name: the machine runs it, searching its own PATH.
+@pytest.mark.asyncio
+async def test_a_file_that_may_not_run_leaves_the_name_to_the_machine():
+    ws, dev = await _on_machine()
+    await _run_in(ws, "mkdir off && echo x > off/pytest")
+    assert await _run_in(ws, "PATH=/workspace/off:$PATH pytest -q") == (
+        "ran\n",
+        "",
+        0,
+    )
+    assert dev.argvs[-1][-2:] == ("pytest", "-q")
+    await ws.close()
+
+
+# A name a machine takes by name is the machine's to search for on its
+# own PATH: a PATH without /usr/bin, where Mirage's python3 is not, still
+# runs it there.
+@pytest.mark.asyncio
+async def test_a_name_a_machine_takes_is_its_own_to_find_on_path():
+    ws, dev = await _on_machine(
+        files={"/tmp/venv/bin/python3": b"x"},
+        captures=["@python", "@external"],
+    )
+    assert await _run_in(ws, "PATH=/tmp/venv/bin python3 -V") == (
+        "ran\n",
+        "",
+        0,
+    )
+    assert dev.argvs[-1][-2:] == ("python3", "-V")
+    assert _stats(dev) == []
+    await ws.close()
+
+
+# A folder under /usr/bin that the view leaves to the machine's disk is
+# the machine's own: it is not searched, and Mirage's grep runs.
+@pytest.mark.asyncio
+async def test_a_machine_folder_under_usr_bin_never_wakes_the_machine():
+    ws, dev = await _on_machine(files={"/usr/bin/vendor/grep": b"x"})
+    assert await _run_in(
+        ws, "PATH=/usr/bin/vendor:/usr/bin grep foo file"
+    ) == (
+        "foo\n",
+        "",
+        0,
+    )
+    assert (dev.connects, dev.argvs) == (0, [])
+    await ws.close()
+
+
+# A relative file the user puts in the shell's table is read where it
+# lies, on a machine too.
+@pytest.mark.asyncio
+async def test_a_relative_file_hash_names_on_a_machine_is_kept():
+    ws, dev = await _on_machine(files={"/tmp/d/tool": b"x"})
+    io = await ws.shell("hash -p ./tool t; hash -t t; t", cwd="/tmp/d")
+    assert (await io.stdout_str(), io.exit_code) == ("./tool\nran\n", 0)
+    await ws.close()
+
+
+# A link of Mirage's own on PATH to a file on the machine is the user's
+# pick: the file it leads to runs, as on main.
+@pytest.mark.asyncio
+async def test_a_link_on_path_to_a_machine_file_still_runs_it():
+    ws, dev = await _on_machine(files={"/opt/tools/hello.sh": b"x"})
+    await _run_in(ws, "ln -s /opt/tools/hello.sh bin/hello")
+    assert await _run_in(ws, "PATH=/workspace/bin:$PATH hello") == (
+        "ran\n",
+        "",
+        0,
+    )
+    assert dev.argvs[-1][-1:] == ("x",)
+    await ws.close()
+
+
+# RAM says at once which of PATH's directories hold nothing under a name, but
+# not for a mount whose commands stage what they write.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "write,asked",
+    [
+        (WritePolicy.UNCONDITIONAL, ["/data/bin/tool"]),
+        (WritePolicy.STAGED, ["/data/none/tool", "/data/bin/tool"]),
+    ],
+)
+async def test_a_ram_directory_without_the_name_is_asked_nothing(write, asked):
+    ws = Workspace({"data": Mount(RAMVFS(), write=write)}, mode=MountMode.EXEC)
+    await ws.shell(SETUP)
+    stats: list[str | PathSpec] = []
+
+    async def stat(path: str | PathSpec) -> FileStat | None:
+        stats.append(path)
+        if path != "/data/bin/tool":
+            return None
+        return FileStat(name="tool", type=FileType.FILE, mode=0o755)
+
+    found = await search_path(
+        "tool",
+        SessionState(session_id="s"),
+        ws._registry,
+        stat,
+        None,
+        "/data/none:/data/bin",
+    )
+
+    assert [file.path for file in found] == ["/data/bin/tool"]
+    assert stats == asked
     await ws.close()

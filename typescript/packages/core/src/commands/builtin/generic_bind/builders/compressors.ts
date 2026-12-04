@@ -12,10 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { PathSpec } from '../../../../types.ts'
 import type { CommandFn } from '../../../config.ts'
+import type { FlagView } from '../../../spec/flag_view.ts'
 import { bzip2Generic } from '../../generic/bzip2.ts'
 import { compressorFacts } from '../../generic/compressor.ts'
-import { xzGeneric } from '../../generic/xz.ts'
+import { MODES, xzGeneric } from '../../generic/xz.ts'
 import { linkResolver } from '../../utils/links.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'
@@ -23,8 +25,13 @@ import { commandFiles } from '../files.ts'
 const GENERICS: ReadonlyMap<string, typeof xzGeneric> = new Map([
   ['xz', xzGeneric],
   ['unxz', xzGeneric],
+  ['xzcat', xzGeneric],
+  ['lzma', xzGeneric],
+  ['unlzma', xzGeneric],
+  ['lzcat', xzGeneric],
   ['bzip2', bzip2Generic],
   ['bunzip2', bzip2Generic],
+  ['bzcat', bzip2Generic],
 ])
 
 function compressor(command: string, generic: typeof xzGeneric): CommandFn {
@@ -50,6 +57,10 @@ function compressor(command: string, generic: typeof xzGeneric): CommandFn {
 export const BUILDERS: readonly GenericCommand[] = [...GENERICS].map(([name, generic]) => ({
   name,
   write: true,
-  facts: compressorFacts,
+  facts:
+    generic === xzGeneric
+      ? (fl: FlagView, operands: readonly (string | PathSpec)[]) =>
+          compressorFacts(fl, operands, MODES)
+      : compressorFacts,
   fn: compressor(name, generic),
 }))

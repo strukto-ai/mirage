@@ -41,6 +41,9 @@ const mv: CommandFn = async (_accessor, paths, _texts, ctx) => {
       : transferLinksOf(links, ctx.vfs.dispatch, ctx.cwd.virtual),
     ctx.stdin,
     mounts === undefined ? undefined : (p: string) => mounts.isRoot(p),
+    undefined,
+    undefined,
+    mounts === undefined ? undefined : (p: string) => mounts.rootOf(p),
   )
 }
 

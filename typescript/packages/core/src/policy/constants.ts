@@ -35,6 +35,22 @@ export const DEFAULT_ASK_REASON = 'no standing approval'
 export const METADATA_OPS: ReadonlySet<string> = new Set(['stat', 'exists'])
 
 /**
+ * The commands the mount-root rule judges: its preCommand returns at once for
+ * any other, so its watchesCommand can never miss one.
+ */
+export const MOUNT_ROOT_COMMANDS: ReadonlySet<string> = new Set([
+  'rm',
+  'rmdir',
+  'mv',
+  'mkdir',
+  'touch',
+  'ln',
+  'tar',
+  'zip',
+  'cp',
+])
+
+/**
  * The methods a profile's policy names programs for, the pre_ four
  * answered before the action runs and the post_ four after it: the Policy
  * interface's spelling to the document's.

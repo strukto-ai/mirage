@@ -1138,9 +1138,10 @@ export interface SearchQuery {
 }
 
 // What the kernel walk answers for a path it cannot resolve at all: the
-// empty name (POSIX never resolves a null pathname) or a symlink loop.
+// empty name (POSIX never resolves a null pathname), a symlink loop, or a
+// slash after a name that leads to no directory (`/dev/stdin/` on a file).
 // Mirrors Python's WalkErrno.
-export type WalkErrno = 'ENOENT' | 'ELOOP'
+export type WalkErrno = 'ENOENT' | 'ELOOP' | 'ENOTDIR'
 
 export class PathSpec {
   readonly virtual: string

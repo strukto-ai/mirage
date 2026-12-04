@@ -9,7 +9,7 @@ from mirage.commands.builtin.generic.tar import (
     strip_prefix,
 )
 from mirage.commands.builtin.generic.tar.create import Exclusion
-from mirage.commands.builtin.generic.tar.types import CreateResult
+from mirage.commands.builtin.generic.tar.types import CreateResult, Notice
 from mirage.types import (
     ContentType,
     FileStat,
@@ -88,11 +88,15 @@ class _Tree:
 
 
 async def _plan(
-    tree: _Tree, paths, dereference: bool = False, **options
+    tree: _Tree,
+    paths,
+    dereference: bool = False,
+    archive: str = "/out.tar",
+    **options,
 ) -> CreateResult:
     return await plan_create(
         paths,
-        archive=_spec("/out.tar"),
+        archive=_spec(archive),
         exclude=None,
         dereference=dereference,
         stat=tree.stat,
@@ -144,6 +148,8 @@ STRIP_PREFIX_ROWS = [
     ("./file", "./file", ""),
     # Nothing survives the traversal; `member_name` supplies the name.
     ("sub/..", "", "sub/.."),
+    # The whole run of leading slashes goes, and is named as typed.
+    ("//data/g", "data/g", "//"),
 ]
 
 
@@ -162,8 +168,9 @@ async def test_create_announces_a_prefix_and_plans_what_it_could_stat():
     )
     assert plan.exit_code == 2
     assert plan.notices == (
-        "tar: Removing leading `../' from member names",
-        "tar: nope: Cannot stat: No such file or directory",
+        Notice("tar: Removing leading `../' from member names", 0),
+        Notice("tar: Removing leading `../' from hard link targets", 1),
+        Notice("tar: nope: Cannot stat: No such file or directory", 1),
     )
     assert _names(plan) == ["file"]
 
@@ -188,7 +195,7 @@ async def test_dereference_reports_a_dangling_link_and_exits_two():
     links = _links({"/d/bad": "/d/nope"})
     plan = await _plan(tree, [_raw("/d", "d")], dereference=True, links=links)
     assert plan.exit_code == 2
-    assert any("tar: d/bad: Cannot stat" in line for line in plan.notices)
+    assert any("tar: d/bad: Cannot stat" in n.line for n in plan.notices)
 
 
 @pytest.mark.asyncio
@@ -198,17 +205,20 @@ async def test_create_stops_at_a_nested_mount_and_says_so():
     plan = await _plan(tree, [_raw("/d", "d")], mounts=mounts)
     assert plan.exit_code == 0
     assert plan.notices == (
-        "tar: d/nested/: file is on a different filesystem; not dumped",
+        Notice(
+            "tar: d/nested/: file is on a different filesystem; not dumped",
+            3,
+        ),
     )
     # The mountpoint stays an entry; only its contents are left out.
     assert _names(plan) == ["d/", "d/a.txt", "d/nested/"]
 
 
 @pytest.mark.asyncio
-async def test_create_reports_a_directory_it_may_not_open_and_keeps_it():
-    # Pinned on GNU tar 1.35 (debian:stable-slim) over a mode-000
-    # directory: "Cannot open: Permission denied", named as the operand was
-    # typed, its own entry kept, exit 2.
+async def test_create_reports_a_directory_it_may_not_open_and_leaves_it_out():
+    # Pinned on GNU tar 1.35 (debian:stable-slim) as an unprivileged user
+    # over a mode-000 directory: "Cannot open: Permission denied", named
+    # as the operand was typed, no entry of its own, exit 2.
     tree = _Tree(
         {"/d/a.txt": b"x", "/d/sealed/s": b"s"}, dirs=("/d", "/d/sealed")
     )
@@ -216,7 +226,146 @@ async def test_create_reports_a_directory_it_may_not_open_and_keeps_it():
     plan = await _plan(tree, [_raw("/d", "/d")])
     assert plan.exit_code == 2
     assert plan.notices == (
-        "tar: Removing leading `/' from member names",
-        "tar: /d/sealed: Cannot open: Permission denied",
+        Notice("tar: Removing leading `/' from member names", 0),
+        Notice("tar: /d/sealed: Cannot open: Permission denied", 2),
     )
-    assert _names(plan) == ["d/", "d/a.txt", "d/sealed/"]
+    assert _names(plan) == ["d/", "d/a.txt"]
+
+
+@pytest.mark.asyncio
+async def test_create_places_each_notice_where_the_walk_met_it():
+    # GNU tar 1.35 (debian:stable-slim), `tar -cvf x.tar d missing g`:
+    # d/, d/f, the missing operand's line, then g.
+    tree = _Tree({"/d/f": b"a", "/g": b"b"}, dirs=("/d",))
+    plan = await _plan(
+        tree, [_raw("/d", "d"), _raw("/missing", "missing"), _raw("/g", "g")]
+    )
+    assert plan.notices == (
+        Notice("tar: missing: Cannot stat: No such file or directory", 2),
+    )
+    assert _names(plan) == ["d/", "d/f", "g"]
+
+
+@pytest.mark.asyncio
+async def test_create_places_a_closed_directory_among_its_siblings():
+    # GNU names a directory it may not open where the walk meets it,
+    # between the siblings before and after it.
+    tree = _Tree(
+        {"/d/a": b"a", "/d/m/s": b"s", "/d/z": b"z"}, dirs=("/d", "/d/m")
+    )
+    tree.closed = ("/d/m",)
+    plan = await _plan(tree, [_raw("/d", "d")])
+    assert plan.notices == (
+        Notice("tar: d/m: Cannot open: Permission denied", 2),
+    )
+    assert _names(plan) == ["d/", "d/a", "d/z"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operands,dereference,expected",
+    [
+        # One operand and no -h: GNU records no name and says nothing.
+        ([("/g", "/g")], False, ()),
+        # The same file twice: recorded the first time only, so only the
+        # prefix its first name lost is said.
+        (
+            [("/g", "/g"), ("/g", "../g")],
+            False,
+            (
+                Notice("tar: Removing leading `/' from member names", 0),
+                Notice("tar: Removing leading `/' from hard link targets", 1),
+                Notice("tar: Removing leading `../' from member names", 1),
+            ),
+        ),
+        # Two files: each recorded, each prefix said once.
+        (
+            [("/g", "/g"), ("/h", "../h")],
+            False,
+            (
+                Notice("tar: Removing leading `/' from member names", 0),
+                Notice("tar: Removing leading `/' from hard link targets", 1),
+                Notice("tar: Removing leading `../' from member names", 1),
+                Notice(
+                    "tar: Removing leading `../' from hard link targets", 2
+                ),
+            ),
+        ),
+        # -h follows links, so one operand is enough.
+        (
+            [("/g", "/g")],
+            True,
+            (
+                Notice("tar: Removing leading `/' from member names", 0),
+                Notice("tar: Removing leading `/' from hard link targets", 1),
+            ),
+        ),
+    ],
+    ids=["one_operand", "one_file_twice", "two_files", "dereference"],
+)
+async def test_create_says_once_which_prefix_a_recorded_name_lost(
+    operands: list[tuple[str, str]],
+    dereference: bool,
+    expected: tuple[Notice, ...],
+):
+    tree = _Tree({"/g": b"b", "/h": b"c"})
+    plan = await _plan(
+        tree, [_raw(v, r) for v, r in operands], dereference=dereference
+    )
+    if not expected:
+        assert [n.line for n in plan.notices] == [
+            "tar: Removing leading `/' from member names"
+        ]
+        return
+    assert plan.notices == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "compressed,names,notices",
+    [
+        (
+            False,
+            ["d/", "d/f"],
+            (
+                Notice(
+                    "tar: d/x.tar: archive cannot contain itself; not dumped",
+                    2,
+                ),
+            ),
+        ),
+        # Through a compressor the archive is a pipe to tar, which stores
+        # the file as it stands.
+        (True, ["d/", "d/f", "d/x.tar"], ()),
+    ],
+    ids=["plain", "compressed"],
+)
+async def test_create_leaves_the_archive_out_of_itself_unless_compressed(
+    compressed: bool, names: list[str], notices: tuple[Notice, ...]
+):
+    tree = _Tree({"/d/f": b"a", "/d/x.tar": b""}, dirs=("/d",))
+    plan = await _plan(
+        tree, [_raw("/d", "d")], archive="/d/x.tar", compressed=compressed
+    )
+    assert _names(plan) == names
+    assert plan.notices == notices
+
+
+@pytest.mark.asyncio
+async def test_create_opens_the_archive_before_the_walk_and_not_on_a_refusal():
+    tree = _Tree({"/d/f": b"a"}, dirs=("/d",))
+    seen: list[str] = []
+
+    async def make() -> None:
+        tree.files["/d/x.tar"] = b""
+        seen.append("made")
+
+    refused = await _plan(tree, [], archive="/d/x.tar", make_archive=make)
+    assert not refused.write and seen == []
+    plan = await _plan(
+        tree, [_raw("/d", "d")], archive="/d/x.tar", make_archive=make
+    )
+    assert seen == ["made"]
+    assert [n.line for n in plan.notices] == [
+        "tar: d/x.tar: archive cannot contain itself; not dumped"
+    ]

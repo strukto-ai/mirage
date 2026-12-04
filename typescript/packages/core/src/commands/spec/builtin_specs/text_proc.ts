@@ -152,7 +152,9 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument(['-i', '--input-range'], { action: 'append' }),
       new Argument(['-o', '--output'], { action: 'append', type: 'path' }),
       new Argument('--random-source', { action: 'append', type: 'path' }),
-      PATHS_OPERAND,
+      // -e makes every operand a line to shuffle, wherever it sits, so those
+      // are words rather than files (coreutils 9.7).
+      new Argument('paths', { metavar: '', type: 'path', nargs: '*', textWhen: ['--echo'] }),
     ],
   }),
   sort: new CommandSpec({
@@ -182,6 +184,14 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument('--files0-from', { type: 'path' }),
       new Argument('--batch-size', { action: 'append' }),
       new Argument('--compress-program', { action: 'append' }),
+      new Argument('--sort', { action: 'append' }),
+      new Argument('--debug', { action: 'store_true' }),
+      // mirage sorts in memory under the workspace's own budget, so a
+      // buffer size and a thread count are checked and dropped, and a
+      // temporary directory is never opened.
+      new Argument(['-S', '--buffer-size'], { action: 'append' }),
+      new Argument('--parallel', { action: 'append' }),
+      new Argument(['-T', '--temporary-directory'], { action: 'append' }),
       PATHS_OPERAND,
     ],
   }),

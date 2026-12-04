@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
 use regex_syntax::hir::{
-    Class as HirClass, ClassBytes, ClassBytesRange, ClassUnicode, ClassUnicodeRange, Hir,
+    Class as HirClass, ClassBytes, ClassBytesRange, ClassUnicode, ClassUnicodeRange, Hir, HirKind,
 };
 
 use super::parse::{Class, Item, Set, Unit};
@@ -16,32 +16,53 @@ pub(crate) enum Members {
     Chars(ClassUnicode),
 }
 
-/// A class's members under a UTF-8 locale: the Unicode 16.0 tables
-/// scripts/gen_unicode_classes.py draws from Unicode's properties as the
-/// C.UTF-8 locale does.
+/// Resolves a Unicode character class against regex-syntax's property tables.
+pub(crate) fn unicode_set(pattern: &str) -> Option<ClassUnicode> {
+    match regex_syntax::Parser::new().parse(pattern).ok()?.into_kind() {
+        HirKind::Class(HirClass::Unicode(set)) => Some(set),
+        _ => None,
+    }
+}
+
+fn ranges(table: &[(u32, u32)]) -> ClassUnicode {
+    ClassUnicode::new(table.iter().map(|&(lo, hi)| {
+        ClassUnicodeRange::new(char::from_u32(lo).unwrap(), char::from_u32(hi).unwrap())
+    }))
+}
+
+fn difference(class: Class, except: Class) -> ClassUnicode {
+    let mut set = unicode_class(class).clone();
+    set.difference(unicode_class(except));
+    set
+}
+
+fn extended_case(property: &str, extra: &[(u32, u32)]) -> ClassUnicode {
+    let mut set = unicode_set(property).expect("known Unicode case property");
+    set.union(&ranges(extra));
+    set
+}
+
+/// The C.UTF-8 POSIX classes, including the non-ASCII decimal digits that
+/// count as letters and the titlecase letters with single-character mappings.
 fn unicode_class(class: Class) -> &'static ClassUnicode {
     static TABLES: [OnceLock<ClassUnicode>; 12] = [const { OnceLock::new() }; 12];
-    let (index, table) = match class {
-        Class::Alnum => (0, classes::ALNUM),
-        Class::Alpha => (1, classes::ALPHA),
-        Class::Blank => (2, classes::BLANK),
-        Class::Cntrl => (3, classes::CNTRL),
-        Class::Digit => (4, classes::DIGIT),
-        Class::Graph => (5, classes::GRAPH),
-        Class::Lower => (6, classes::LOWER),
-        Class::Print => (7, classes::PRINT),
-        Class::Punct => (8, classes::PUNCT),
-        Class::Space => (9, classes::SPACE),
-        Class::Upper => (10, classes::UPPER),
-        Class::Xdigit => (11, classes::XDIGIT),
-    };
-    TABLES[index].get_or_init(|| {
-        ClassUnicode::new(table.iter().filter_map(|&(low, high)| {
-            Some(ClassUnicodeRange::new(
-                char::from_u32(low)?,
-                char::from_u32(high)?,
-            ))
-        }))
+    TABLES[class as usize].get_or_init(|| match class {
+        Class::Alnum => unicode_set(r"[\p{Alphabetic}\p{Nd}]").unwrap(),
+        Class::Alpha => difference(Class::Alnum, Class::Digit),
+        Class::Blank => ranges(classes::BLANK),
+        Class::Cntrl => unicode_set(r"[\p{Cc}\p{Zl}\p{Zp}]").unwrap(),
+        Class::Digit | Class::Xdigit => ClassUnicode::new(
+            class
+                .ranges()
+                .iter()
+                .map(|&(lo, hi)| ClassUnicodeRange::new(char::from(lo), char::from(hi))),
+        ),
+        Class::Graph => difference(Class::Print, Class::Blank),
+        Class::Print => ranges(classes::PRINT),
+        Class::Punct => difference(Class::Graph, Class::Alnum),
+        Class::Space => ranges(classes::SPACE),
+        Class::Lower => extended_case(r"\p{Lowercase}", classes::LOWER_EXTRA),
+        Class::Upper => extended_case(r"\p{Uppercase}", classes::UPPER_EXTRA),
     })
 }
 
@@ -216,6 +237,8 @@ pub(crate) fn same_letter(a: char, b: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use sha2::{Digest, Sha256};
+
     use super::*;
 
     #[test]
@@ -234,6 +257,77 @@ mod tests {
         // A titlecase letter is upper, and the Latin ones lower too.
         assert!(is(Class::Upper, '\u{1C5}') && is(Class::Lower, '\u{1C5}'));
         assert!(is(Class::Upper, '\u{1F88}') && !is(Class::Lower, '\u{1F88}'));
+    }
+
+    /// Digests of the UTF-8 members of each class, in code point order,
+    /// from the standalone Unicode 16.0 tables. A regex-syntax upgrade must
+    /// still agree with the C.UTF-8 locale pinned in the command corpus.
+    #[test]
+    fn all_utf8_class_members_match_the_locale() {
+        for (class, expected) in [
+            (
+                Class::Alnum,
+                "00ac93a5068b6b3608ae22944a22c8d8df7dbd375e62aad23e348d26c8f26fe9",
+            ),
+            (
+                Class::Alpha,
+                "c94ae4fb409bb49eec50a57c2e1180722798989f267d93e01f36dffc5b81236b",
+            ),
+            (
+                Class::Blank,
+                "bcb1e900f172325ff4383dc18697092e4421d198f3338ba025b69fd8ed0b1673",
+            ),
+            (
+                Class::Cntrl,
+                "fbb54d6b9bff491a3b6d5393223a269e31b309f0362ed1d57ac6342a64e82ea4",
+            ),
+            (
+                Class::Digit,
+                "84d89877f0d4041efb6bf91a16f0248f2fd573e6af05c19f96bedb9f882f7882",
+            ),
+            (
+                Class::Graph,
+                "3eaec3d87cdb2ed6d18724598e30344ed442b358ad07c1542ffde8c88660bb92",
+            ),
+            (
+                Class::Lower,
+                "38347d9041c2f5a5b87ef5a614a854fb1ced068fa8adf6b9ce796bfe42f44a86",
+            ),
+            (
+                Class::Print,
+                "dcc56ff9474045d210b076fe5485e0d5293d1ea6c4ecb6221857ebaee0c4fff2",
+            ),
+            (
+                Class::Punct,
+                "198eccd11ba3b1111554cd3661e00831de12b1c8ee6162b36a8d895f58bf14f3",
+            ),
+            (
+                Class::Space,
+                "85b0791e028174ff290b16e76356590b2789f725d2b8be0d38f277beaf5c4c92",
+            ),
+            (
+                Class::Upper,
+                "23a51dc7526ef2793c0cf5242e3f072c147f39a4e0378d95f3c58595e55747e8",
+            ),
+            (
+                Class::Xdigit,
+                "4fb0115e6ea0cf1b0a23557d183c4743d2b396969ce97530980df29a733ad8c1",
+            ),
+        ] {
+            let members: String = unicode_class(class)
+                .ranges()
+                .iter()
+                .flat_map(|range| range.start()..=range.end())
+                .collect();
+            assert_eq!(
+                Sha256::digest(members.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>(),
+                expected,
+                "{class:?}"
+            );
+        }
     }
 
     fn set(negated: bool, items: Vec<Item>) -> Set {

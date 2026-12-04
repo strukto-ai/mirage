@@ -166,6 +166,30 @@ export function createdLines(names: string[]): string[] {
   return names.map((name) => `mkdir: created directory '${name}'`)
 }
 
+/**
+ * The operand with the walk -p takes through its typed names. The operand's
+ * own walk followed the links in front of it, a dangling one to its missing
+ * target, where -p would make that target. GNU's -p enters each typed name
+ * instead, and a dangling link there exists (EEXIST), so the typed spelling
+ * is the walk it takes; a dotted operand already carries one. Mirrors
+ * Python's _typed_walk.
+ */
+function typedWalk(path: PathSpec, parents: boolean, cwd: PathSpec): PathSpec {
+  if (!parents || path.dotted !== null || path.rawPath === '') return path
+  const typed = PathSpec.fromStrPath(path.rawPath, undefined, cwd).virtual
+  if (norm(typed) === norm(path.virtual)) return path
+  return new PathSpec({
+    virtual: path.virtual,
+    directory: path.directory,
+    vfsPath: path.vfsPath,
+    pattern: path.pattern,
+    resolved: path.resolved,
+    rawPath: path.rawPath,
+    dotted: typed,
+    walkError: path.walkError,
+  })
+}
+
 export async function makeDirectory(
   mkdir: (path: PathSpec, parents?: boolean) => Promise<void>,
   path: PathSpec,
@@ -235,12 +259,13 @@ const mkdir: CommandFn = async (_accessor, paths, _texts, ctx) => {
     ctx.vfs === undefined
       ? null
       : { stat: dispatchStat(ctx.vfs.dispatch), follow: linkFollow(links) }
-  for (const p of resolved) {
-    const collision = await mkdirLinkRefusal(p, links, { parents })
+  for (const operand of resolved) {
+    const collision = await mkdirLinkRefusal(operand, links, { parents })
     if (collision.taken) {
       if (collision.message !== null) errors.push(collision.message)
       continue
     }
+    const p = typedWalk(operand, parents, ctx.cwd)
     const names = verbose ? await createdNames(p, parents, links, probe) : []
     const existed = mode !== null && (await entryKind(files.stat, p)).exists
     const failed = await makeDirectory(files.mkdir, p, parents, mountRoot(ctx), links, probe)

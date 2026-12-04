@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use crate::number;
 use crate::request::Opening;
-use crate::{Stream, StreamError, constants::DRAIN_STEPS, parse_config};
+use crate::{Held, Stream, StreamError, constants::DRAIN_STEPS, parse_config};
 
 use self::exec::{Machine, Options};
 use self::io::Input;
@@ -67,6 +67,9 @@ struct Config {
     /// --debug.
     #[serde(default)]
     debug: bool,
+    /// -u: each line goes out as it is written, not a block at a time.
+    #[serde(default)]
+    unbuffered: bool,
     /// -i's SUFFIX, none when it keeps no backup.
     #[serde(default, deserialize_with = "crate::latin1_opt")]
     suffix: Option<Vec<u8>>,
@@ -95,6 +98,27 @@ struct Sed {
     machine: Machine,
     /// Whether the script names a `w` file, refused or not.
     writes: bool,
+    /// The output not yet out, held as GNU sed's block-buffered standard
+    /// output holds it unless -u, so a file it cannot read is named ahead
+    /// of what it wrote since the last whole block.
+    held: Option<Held>,
+}
+
+impl Sed {
+    /// What the script wrote since the last call, to `out` as its standard
+    /// output lets it go; `end` flushes it all.
+    fn hand_on(&mut self, out: &mut Vec<u8>, end: bool) {
+        let Some(held) = &mut self.held else {
+            self.machine.hand_on(out);
+            return;
+        };
+        let mut fresh = Vec::new();
+        self.machine.hand_on(&mut fresh);
+        held.put(&fresh, out);
+        if end {
+            held.flush(out);
+        }
+    }
 }
 
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
@@ -153,7 +177,12 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             (Machine::refusing(refusal, wfiles, config.cwd), writes)
         }
     };
-    Ok(Box::new(Sed { machine, writes }))
+    let held = (!config.unbuffered).then(Held::default);
+    Ok(Box::new(Sed {
+        machine,
+        writes,
+        held,
+    }))
 }
 
 impl Stream for Sed {
@@ -162,7 +191,7 @@ impl Stream for Sed {
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.machine.hand_on(out);
+        self.hand_on(out, true);
         Ok(())
     }
 
@@ -172,7 +201,8 @@ impl Stream for Sed {
 
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         self.machine.run(DRAIN_STEPS);
-        self.machine.hand_on(out);
+        let waits = self.machine.waits();
+        self.hand_on(out, waits);
         Ok(())
     }
 
@@ -194,6 +224,10 @@ impl Stream for Sed {
 
     fn take_stderr(&mut self, err: &mut Vec<u8>) {
         self.machine.take_stderr(err);
+    }
+
+    fn has_stderr(&self) -> bool {
+        self.machine.has_stderr()
     }
 
     fn request(&mut self, data: &mut Vec<u8>) -> Option<Vec<u8>> {

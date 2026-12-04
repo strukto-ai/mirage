@@ -20,7 +20,14 @@ import { fileURLToPath } from 'node:url'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { resolveReadSpec } from '@struktoai/mirage-core/workspace/mount/read_policy'
 import type { ReadSpec } from '@struktoai/mirage-node'
-import { undecodable, type Case, type ExecWorkspace, type ScenarioStep } from './execution.ts'
+import {
+  casesOf,
+  undecodable,
+  type Case,
+  type CaseFile,
+  type ExecWorkspace,
+  type ScenarioStep,
+} from './execution.ts'
 
 // integ/runtime holds the runtime suite (its own schema and runners,
 // integ/runtime/run.{py,ts} + cli.sh), not battery cases; keep it out.
@@ -122,6 +129,7 @@ export interface Target {
   mail?: string
   calendar?: string
   forms?: string
+  people?: string
   // Documents that carry tabs, seeded through /reset extras because the
   // Docs API cannot create a tab.
   docs?: string
@@ -154,6 +162,9 @@ export interface Target {
   // 'yaml' builds the target's MCP CLIs through the workspace config
   // loader, header auth; else in code, bearer. Only the mcp opener consults it.
   cli_door?: 'yaml'
+  // Installs the target's MCP or OpenAPI CLIs taking one option per argument
+  // instead of one JSON object. Only the mcp and openapi openers consult it.
+  cli_flags?: boolean
   // Scope an installed account CLI to this mount's folder, so the CLI and
   // the mount are pointed at the same place.
   cli_scope?: string
@@ -307,12 +318,10 @@ export function loadCases(root: string): Case[] {
     }
     for (const file of files) {
       const rel = relative(root, file)
-      const data = JSON.parse(readFileSync(file, 'utf8')) as {
-        targets?: string[]
-        cases: (Omit<Case, 'targets'> & { targets?: string[] })[]
-      }
-      for (const c of data.cases) {
-        cases.push({ targets: data.targets ?? [], ...c, _source: rel })
+      const data = JSON.parse(readFileSync(file, 'utf8')) as CaseFile
+      for (const c of casesOf(data)) {
+        c._source = rel
+        cases.push(c)
       }
     }
   }

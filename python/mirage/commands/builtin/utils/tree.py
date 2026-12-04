@@ -38,6 +38,7 @@ _REPORTED_BY_WALK = (
     FsCondition.ENOTDIR,
     FsCondition.ELOOP,
     FsCondition.EACCES,
+    FsCondition.EPERM,
 )
 
 ReadTree = Callable[..., Awaitable[dict[str, FileStat] | None]]
@@ -45,7 +46,10 @@ WalkCall = Callable[..., Awaitable[Any]]
 
 
 async def before_full_walk(
-    dispatch: DispatchFn | None, path: PathSpec, command: str
+    dispatch: DispatchFn | None,
+    path: PathSpec,
+    command: str,
+    exit_code: int = 1,
 ) -> None:
     """Let the mount that owns ``path`` refuse a command about to read
     every file under it.
@@ -55,13 +59,15 @@ async def before_full_walk(
     directory (missing, not one, a link loop) itself, and one it cannot
     list, which its walk meets as GNU's does. The mount refuses with a
     ValueError, which becomes the command's own error, ``command:
-    message`` and exit 1, on one mount or across several.
+    message`` and its trouble status, on one mount or across several.
 
     Args:
         dispatch (DispatchFn | None): the command's dispatcher; None
             leaves no mount to ask.
         path (PathSpec): the directory about to be walked.
         command (str): the command that walks it.
+        exit_code (int): the command's status for trouble: 1, or 2 for
+            one whose 1 says its operands differ.
 
     Raises:
         UsageError: the mount refused the walk.
@@ -75,7 +81,7 @@ async def before_full_walk(
     except UsageError:
         raise
     except ValueError as exc:
-        raise UsageError(f"{command}: {exc}", exit_code=1) from exc
+        raise UsageError(f"{command}: {exc}", exit_code=exit_code) from exc
     except OSError as exc:
         if classify(exc) not in _REPORTED_BY_WALK:
             raise

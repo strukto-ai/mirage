@@ -19,6 +19,7 @@ import { CycleError } from '../../utils/path.ts'
 import { classifyBarePath } from '../expand/classify/index.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
+import type { NamespaceReader } from '../dispatcher/reader.ts'
 import { mergeOverlayStat } from '../mount/namespace/overlay.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { quoteArg } from '../../utils/quote.ts'
@@ -82,6 +83,66 @@ export async function referenceStat(
  * seconds and null, or an empty list and the error line for the first
  * reference that does not exist.
  */
+/**
+ * The paths an entry is, as `-samefile` compares it with where its
+ * reference leads: the entry with every link above its name followed, and
+ * under a walk that follows links (`-L`, `-follow`) where the name leads
+ * too. The first stays in, since a link that leads nowhere is itself, as
+ * GNU's stat falls back to it. Mirrors Python's `entry_paths`.
+ */
+export function entryPaths(
+  links: NamespaceReader,
+  follow: boolean,
+): (virtual: string) => readonly string[] {
+  return (virtual) => {
+    const own = links.followParent(virtual)
+    return follow ? [links.follow(virtual), own] : [own]
+  }
+}
+
+/**
+ * Where each `-samefile FILE` reference leads. No backend numbers its
+ * files, so one file is one path: the reference with every link above its
+ * name followed, and the name too under `-H` or `-L` unless it leads
+ * nowhere, as GNU's stat falls back to the link. A reference that does not
+ * exist is GNU's error, exit 1, and no walk runs; so is a symlink loop
+ * under a policy that follows. Returns the paths and null, or an empty
+ * list and, for the first reference that does not exist, its place among
+ * them and the error line. Mirrors Python's `resolve_same_files`.
+ */
+export async function resolveSameFiles(
+  refs: readonly string[],
+  registry: MountRegistry,
+  cwd: string,
+  statPath: StatPath,
+  namespace: Namespace | null = null,
+  follow = false,
+  utf8 = false,
+): Promise<[string[], [number, Uint8Array] | null]> {
+  const links = namespace === null ? null : namespace.sessionLinks()
+  const paths: string[] = []
+  for (const [place, ref] of refs.entries()) {
+    if (ref === '') return [[], [place, missingReferenceLine(ref, utf8)]]
+    const scope = classifyBarePath(ref, registry, cwd)
+    const virtual = typeof scope === 'string' ? ref : scope.virtual
+    try {
+      const stat = await referenceStat(virtual, statPath, namespace, follow)
+      if (stat === null) return [[], [place, missingReferenceLine(ref, utf8)]]
+      if (links === null) {
+        paths.push(virtual)
+        continue
+      }
+      let led = follow ? links.follow(virtual) : null
+      if (led === null || (await statPath(led)) === null) led = links.followParent(virtual)
+      paths.push(led)
+    } catch (err) {
+      if (err instanceof CycleError) return [[], [place, loopReferenceLine(ref, utf8)]]
+      throw err
+    }
+  }
+  return [paths, null]
+}
+
 export async function resolveNewerRefs(
   refs: readonly string[],
   registry: MountRegistry,
@@ -93,6 +154,7 @@ export async function resolveNewerRefs(
 ): Promise<[number[], Uint8Array | null]> {
   const times: number[] = []
   for (const ref of refs) {
+    if (ref === '') return [[], missingReferenceLine(ref, utf8)]
     const scope = classifyBarePath(ref, registry, cwd)
     const virtual = typeof scope === 'string' ? ref : scope.virtual
     let stat: FileStat | null

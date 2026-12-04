@@ -1456,6 +1456,148 @@
         "stderr": "sed: read error on stdin: Bad file descriptor\n"
       },
       "note": "A closed stdin is never a file sed failed to open: reading it is the read-error panic, exit 4, while the look-ahead of $ only peeks it and reads it as the end. Pinned in debian:stable-slim."
+    },
+    {
+      "id": "shell_stdin_readlink_names_what_fd0_has_open",
+      "seq": 15800200,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "(printf 'hi\\n' > /data/sio-fdl; readlink /dev/stdin; readlink /dev/fd/0 < /data/sio-fdl; readlink /dev/fd/0 < /dev/null; readlink /dev/fd/0 <&-; echo rc=$?; rm /data/sio-fdl)",
+      "expect": {
+        "exit": 0,
+        "stdout": "/proc/self/fd/0\n/data/sio-fdl\n/dev/null\nrc=1\n",
+        "stderr": ""
+      },
+      "note": "/dev/stdin always links to /proc/self/fd/0; /dev/fd/0 links to what the descriptor has open and is missing when fd 0 is closed. Pinned in debian:stable-slim."
+    },
+    {
+      "id": "shell_stdin_canonical_walk_goes_through_fd0",
+      "seq": 15800201,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "(printf 'hi\\n' > /data/sio-fdl; readlink -f /dev/stdin < /data/sio-fdl; realpath /dev/stdin < /dev/null; readlink -e /dev/fd/0 < /data/sio-fdl; readlink -f /dev/stdin <&- | sed 's#/proc/[0-9]*/#/proc/PID/#'; readlink -e /dev/stdin <&-; echo rc=$?; rm /data/sio-fdl)",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/sio-fdl\n/dev/null\n/data/sio-fdl\n/proc/PID/fd/0\nrc=1\n",
+        "stderr": ""
+      },
+      "note": "readlink -f and realpath walk /dev/stdin to /proc/self/fd/0 and on to what is open; a closed descriptor walks to /proc/PID/fd/0, a missing name -e refuses. Pinned in debian:stable-slim."
+    },
+    {
+      "id": "shell_stdin_ls_lists_fd0_as_its_link",
+      "seq": 15800202,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "(ls -l /dev/stdin | cut -c1-10; ls -l /dev/fd/0 < /dev/null | cut -c1-10; ls -lL /dev/fd/0 < /dev/null | cut -c1-10; ls /dev/fd/0 <&-; echo rc=$?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "lrwxrwxrwx\nlr-x------\ncrw-rw-rw-\nrc=2\n",
+        "stderr": "ls: cannot access '/dev/fd/0': No such file or directory\n"
+      },
+      "note": "ls -l lists /dev/stdin as root's lrwxrwxrwx link and /dev/fd/0 as the owner's lr-x------ link; -L lands on the device; with fd 0 closed the entry is gone. Pinned in debian:stable-slim."
+    },
+    {
+      "id": "shell_stdin_stat_names_fd0_link_target",
+      "seq": 15800203,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "(printf 'hi\\n' > /data/sio-fdl; stat -c '%N %F' /dev/stdin; stat -c '%N %F' /dev/fd/0 < /data/sio-fdl; stat -c %N /dev/fd/0 <&-; echo rc=$?; rm /data/sio-fdl)",
+      "expect": {
+        "exit": 0,
+        "stdout": "'/dev/stdin' -> '/proc/self/fd/0' symbolic link\n'/dev/fd/0' -> '/data/sio-fdl' symbolic link\nrc=1\n",
+        "stderr": "stat: cannot statx '/dev/fd/0': No such file or directory\n"
+      },
+      "note": "stat %N shows each link's target; /dev/fd/0 with fd 0 closed cannot be statted. Pinned in debian:stable-slim."
+    },
+    {
+      "id": "shell_stdin_file_describes_fd0_link",
+      "seq": 15800204,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "(file /dev/stdin; file /dev/fd/0 < /dev/null; file /dev/fd/0 <&-)",
+      "expect": {
+        "exit": 0,
+        "stdout": "/dev/stdin: symbolic link to /proc/self/fd/0\n/dev/fd/0: symbolic link to /dev/null\n/dev/fd/0: cannot open `/dev/fd/0' (No such file or directory)\n",
+        "stderr": ""
+      },
+      "note": "file describes both names as symbolic links to their targets and cannot open /dev/fd/0 with fd 0 closed. Pinned in debian:stable-slim."
+    },
+    {
+      "id": "shell_stdin_test_and_find_see_links",
+      "seq": 15800205,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "(test -L /dev/stdin; echo $?; test -L /dev/fd/0 < /dev/null; echo $?; test -L /dev/fd/0 <&-; echo $?; test -h /dev/stdin <&-; echo $?; find /dev/stdin -maxdepth 0 -type l; find /dev/fd/0 -maxdepth 0 -type l < /dev/null)",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\n0\n1\n0\n/dev/stdin\n/dev/fd/0\n",
+        "stderr": ""
+      },
+      "note": "test -L and find -type l see both names as links, /dev/stdin even with fd 0 closed, /dev/fd/0 only while open. Pinned in debian:stable-slim."
+    },
+    {
+      "id": "shell_stdin_cp_p_copies_fd0_link",
+      "seq": 15800206,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "(printf 'hi\\n' > /data/sio-fdl; cp -P /dev/fd/0 /data/sio-fdl-link < /data/sio-fdl; readlink /data/sio-fdl-link; rm /data/sio-fdl /data/sio-fdl-link)",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/sio-fdl\n",
+        "stderr": ""
+      },
+      "note": "cp -P copies /dev/fd/0 as a link to the file standard input has open. Pinned in debian:stable-slim."
+    },
+    {
+      "id": "stdin_is_named_only_through_folders_that_exist",
+      "seq": 110000302,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "printf abc > /data/sdot; cat /data/sdot/../../dev/stdin < /data/sdot; echo rc=$?; cat /data/../dev/stdin < /data/sdot; echo; wc -c /nope/../dev/stdin < /data/sdot; echo rc=$?; rm /data/sdot",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nabc\nrc=1\n",
+        "stderr": "cat: /data/sdot/../../dev/stdin: Not a directory\nwc: /nope/../dev/stdin: No such file or directory\n"
+      }
+    },
+    {
+      "id": "stdin_names_are_followed_under_L",
+      "seq": 110000303,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "printf abc > /data/sfol; find -L /dev/stdin -type f < /data/sfol; du -bL /dev/stdin < /data/sfol; test -L /dev/stdin/.; echo rc=$?; rm /data/sfol",
+      "expect": {
+        "exit": 0,
+        "stdout": "/dev/stdin\n3\t/dev/stdin\nrc=1\n",
+        "stderr": ""
+      }
     }
   ]
 }

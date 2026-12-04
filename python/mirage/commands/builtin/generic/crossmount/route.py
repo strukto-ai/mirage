@@ -65,10 +65,17 @@ def _made_by_command(result: CrossResult) -> CrossResult:
     if stream is None or isinstance(stream, (bytes, bytearray)):
         return result
     caller = current_caller()
+    eager, paced, steady = (
+        (stream.eager, stream.paced, stream.steady)
+        if isinstance(stream, OutputStream)
+        else (False, False, False)
+    )
     return OutputStream(
         with_caller(stream, caller),
         functools.partial(awaits_as(caller, close_quietly), stream),
-        eager=isinstance(stream, OutputStream) and stream.eager,
+        eager=eager,
+        paced=paced,
+        steady=steady,
     ), io
 
 
@@ -132,7 +139,7 @@ async def handle_cross_mount(
         follow (FollowOperands | None): The line's operand resolution,
             which a walk through the dispatcher's globs take.
         shell (ShellFn | None): runs a nested line in the session, for
-            the RELAY generic that runs commands of its own (fd -x).
+            the RELAY generic that runs commands of its own (rg --pre).
     """
     native = run_single
     input_source = resolve_source(stdin)

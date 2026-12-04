@@ -58,6 +58,27 @@ export const DESCRIPTOR_PATHS: Readonly<Record<string, number>> = {
 export const DESCRIPTOR_FOLDER = '/dev/fd/'
 // The paths an operand names standard input by.
 export const STDIN_PATHS: ReadonlySet<string> = new Set(['/dev/stdin', '/dev/fd/0'])
+// The link that names standard input, and what it links to on Linux: the
+// descriptor's own entry, which names whatever standard input has open.
+export const STDIN_LINK = '/dev/stdin'
+export const STDIN_LINK_TARGET = '/proc/self/fd/0'
+// The descriptor's own entry as an operand names it: a link to what the
+// descriptor has open, and no entry at all when none is.
+export const STDIN_ENTRY = '/dev/fd/0'
+// What standard input is when no input was given: the null device.
+export const NULL_DEVICE = '/dev/null'
+// What the descriptor's entry names a pipe by, as Linux names one by its
+// inode; mirage's pipes have none, so every one is the same.
+export const PIPE_LINK = 'pipe:[0]'
+// The size Linux reports for a descriptor's entry, whatever it names.
+export const DESCRIPTOR_LINK_SIZE = 64
+// The links a walk through standard input's names meets on Linux: /dev/fd
+// points at the running process's descriptor folder, and /proc/self at that
+// process's own folder under /proc.
+export const DESCRIPTOR_FOLDER_LINK = '/dev/fd'
+export const DESCRIPTOR_FOLDER_TARGET = '/proc/self/fd'
+export const PROC_ROOT = '/proc'
+export const PROC_SELF = '/proc/self'
 
 // Builtins that read and write no file of their own, so a write redirect on
 // one can wait for their output: nothing they do can see a target emptied
@@ -97,6 +118,12 @@ export const SHELL_ARGV0 = 'mirage'
 // file here (the /usr/bin view mount), which PATH reaches as it reaches any
 // directory, and which which, type and command -v report.
 export const BIN_PREFIX = '/usr/bin'
+
+// Debian's /bin, a link to usr/bin, so `/bin/ls` and a PATH that reaches /bin
+// find what /usr/bin holds. Every namespace starts with it unless something
+// already stands at /bin (`Namespace.ensureLoaded`).
+export const BIN_LINK = '/bin'
+export const BIN_LINK_TARGET = 'usr/bin'
 
 // The PATH a session starts with: the one Debian's login, Docker images and
 // E2B hand root, so `echo "$PATH"` reads as it does on a machine.

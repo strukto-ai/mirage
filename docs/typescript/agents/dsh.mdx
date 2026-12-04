@@ -21,6 +21,11 @@ npm install @struktoai/mirage-dsh @struktoai/mirage-node @deepseek-ai/cordis@~4.
 
 ## What is wired to what
 
+<div className="my-6">
+  <img noZoom src="/images/agent-dsh-light.svg" alt="dsh's ctx.fs, ctx.shell, ctx.subprocess and ctx.spillStore services are Mirage plugins that share one workspace through MirageService." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-dsh-dark.svg" alt="dsh's ctx.fs, ctx.shell, ctx.subprocess and ctx.spillStore services are Mirage plugins that share one workspace through MirageService." className="hidden dark:block w-full" />
+</div>
+
 | Mirage plugin | dsh service | Used by |
 | --- | --- | --- |
 | `MirageService` | `ctx.mirage` | The one workspace the plugins below share |

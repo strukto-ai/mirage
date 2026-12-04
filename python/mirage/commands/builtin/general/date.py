@@ -126,6 +126,16 @@ def exclusive_error() -> UsageError:
     )
 
 
+def set_and_print_error() -> UsageError:
+    """GNU's refusal of -s beside -d, -f, -r or --resolution, a usage
+    error."""
+    return UsageError(
+        "date: the options to print and set the time may not be used "
+        f"together\n{usage_hint(CommandName.DATE)}",
+        usage_exit_code(CommandName.DATE),
+    )
+
+
 async def _named(expression: str, zone: tzinfo) -> datetime | None:
     """The moment one ``-d`` or ``-f`` expression names, or None.
 
@@ -276,13 +286,16 @@ async def date(
     none.
 
     An operand without ``+`` sets the clock, GNU's
-    ``MMDDhhmm[[CC]YY][.ss]``: mirage has no clock to set, so it prints
-    the date it names and refuses the setting, as GNU does for a user
-    without the privilege. Beside ``-d`` it is a usage error.
+    ``MMDDhhmm[[CC]YY][.ss]``, as ``-s`` does with a ``-d`` string:
+    mirage has no clock to set, so it prints the date it names and
+    refuses the setting, as GNU does for a user without the privilege.
+    Beside ``-d`` the operand is a usage error, and ``-s`` beside an
+    option that names dates to print.
     """
     fl = FlagView(ctx.flags, spec=SPECS["date"])
     u = fl.as_bool("utc") or fl.as_bool("universal")
     d = fl.as_str("date")
+    to_set = fl.as_str("set")
     reference = fl.as_path("reference")
     datefile = fl.as_path("file")
     resolution = fl.as_bool("resolution")
@@ -292,6 +305,8 @@ async def date(
     named = [d is not None, reference is not None, datefile is not None]
     if sum(named) + resolution > 1:
         raise exclusive_error()
+    if to_set is not None and (any(named) or resolution):
+        raise set_and_print_error()
     if len(texts) > 1:
         raise extra_operand_error(CommandName.DATE, texts[1])
     setting = texts[0] if texts else None
@@ -300,7 +315,9 @@ async def date(
             return _multiple_formats()
         formats.append(setting[1:])
         setting = None
-    elif setting is not None and (any(named) or resolution):
+    elif setting is not None and (
+        any(named) or resolution or to_set is not None
+    ):
         raise lacks_plus_error(setting)
     zone = timezone.utc if u else zone_from_env(ctx.env)
     if datefile is not None:
@@ -315,6 +332,11 @@ async def date(
         if placed is None:
             return invalid_date(setting)
         dt = placed
+    elif to_set is not None:
+        parsed_set = await _named(to_set, zone)
+        if parsed_set is None:
+            return invalid_date(to_set)
+        dt = parsed_set
     elif d is not None:
         # GNU ACCEPTS an empty (or blank) expression, exit 0: with no
         # item at all it names today at midnight. Measured on coreutils
@@ -341,6 +363,6 @@ async def date(
     # --resolution names one nanosecond past the epoch.
     tick = 1 if resolution else None
     out = async_chain([strftime_stream(dt, fmt, nanosecond=tick), b"\n"])
-    if setting is not None:
+    if setting is not None or to_set is not None:
         return out, IOResult(exit_code=1, stderr=CANNOT_SET)
     return out, IOResult()

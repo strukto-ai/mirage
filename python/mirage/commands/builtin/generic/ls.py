@@ -22,6 +22,7 @@ from mirage.commands.builtin.utils.links import (
     links_of,
     mounts_of,
     owed_names,
+    stdin_link,
 )
 from mirage.commands.builtin.utils.operands import at_offsets, say
 from mirage.commands.builtin.utils.output import (
@@ -938,14 +939,21 @@ def _as_operand(s: FileStat, path: PathSpec) -> FileStat:
     return replace(s, name=path.raw_path)
 
 
-def _link_row(path: PathSpec, links: LinkView | None) -> FileStat | None:
+def _link_row(
+    path: PathSpec, links: LinkView | None, stdin: ByteSource | None
+) -> FileStat | None:
     """The row for an operand that is itself a symlink, else None, named
     with the operand's own spelling like every other ls row.
 
     Args:
         path (PathSpec): the operand being listed.
         links (LinkView | None): the namespace's symlink facts.
+        stdin (ByteSource | None): standard input, which the links
+            naming it lead to.
     """
+    standing = stdin_link(path, stdin)
+    if standing is not None:
+        return standing
     if links is None:
         return None
     row = links.stat_at(path.virtual)
@@ -983,8 +991,8 @@ async def _mount_row(
     ``drwxr-xr-x`` under ``-l``, and offers it to ``-R`` as something to
     descend. GNU lists a file that happens to be a mountpoint as an
     ordinary file row (pinned on coreutils 9.7 over a ``mount --bind``
-    of one file onto another). Directory is the fallback for a caller
-    with no dispatcher, which is the only thing that absence can mean.
+    of one file onto another). A names-only listing or a caller with no
+    dispatcher uses a synthetic directory row.
 
     Args:
         directory (PathSpec): the directory being listed.
@@ -998,20 +1006,22 @@ async def _mount_row(
     return FileStat(name=name, type=FileType.DIRECTORY)
 
 
-def _stat_failed_row(entry: str) -> FileStat:
-    """The row for an entry the listing named but its stat could not describe.
+def _entry_row(
+    name: str, *, directory: bool = False, stat_failed: bool = False
+) -> FileStat:
+    """Build a row using the name and optional slash from a listing.
 
-    GNU keeps it, since readdir is what named it, and ``?`` stands for
-    every fact only the stat knows; its type is a directory's when the
-    listing slash-marked it, and unknown otherwise.
+    If stat failed, GNU keeps the name and uses ``?`` for metadata.
 
     Args:
-        entry (str): the entry path from the backend readdir.
+        name (str): the entry's name.
+        directory (bool): readdir marked the entry with a trailing slash.
+        stat_failed (bool): stat was attempted and failed.
     """
     return FileStat(
-        name=entry.rstrip("/").rsplit("/", 1)[-1],
-        type=(FileType.DIRECTORY if entry.endswith("/") else FileType.FILE),
-        extra={formatting.STAT_FAILED_KEY: True},
+        name=name,
+        type=FileType.DIRECTORY if directory else FileType.FILE,
+        extra={formatting.STAT_FAILED_KEY: True} if stat_failed else {},
     )
 
 
@@ -1029,14 +1039,11 @@ async def _stat_entries(
     spell: Callable[[str], str] = str,
     ignore: Sequence[str] = (),
 ) -> tuple[list[FileStat], list[LsWarning]]:
-    """Stat every name in a directory, plus the mounts below it.
+    """Build a row for each visible name, including child mounts.
 
-    An entry whose stat fails keeps its row and never fails the whole
-    directory, whatever the error: a dropped connection on a mount
-    whose stat is a request costs that entry alone, as any failed stat
-    does in a GNU listing. It is reported, and the exit is 1, only
-    when the listing prints something the stat supplies
-    (``stat_needed``). One entry at a time, as GNU stats them.
+    Stat entries one at a time, as GNU does. A failed entry stat never
+    fails the whole directory. The entry keeps its row and yields a
+    minor warning.
 
     Args:
         path (PathSpec): the directory being listed.
@@ -1060,8 +1067,7 @@ async def _stat_entries(
         stat_path (StatPath | None): dispatcher-backed stat, which is
             the only way to learn a child mount's real type. See
             ``_mount_row``.
-        stat_needed (bool): the listing prints something an entry's
-            stat supplies, so a failed one is reported. See
+        stat_needed (bool): the listing uses entry metadata. See
             ``stat_needed``.
         spell (Callable[[str], str]): an entry's path as the operand
             spelled it, for a diagnostic.
@@ -1074,7 +1080,13 @@ async def _stat_entries(
         followed_stat, stat, links if deref else None
     )
     for entry in names:
-        if ignore and ignored(ignore, entry.rstrip("/").rsplit("/", 1)[-1]):
+        trimmed = entry.rstrip("/")
+        name = trimmed.rsplit("/", 1)[-1]
+        if (not all_files and name.startswith(".")) or ignored(ignore, name):
+            continue
+        directory = entry.endswith("/")
+        if not stat_needed:
+            stats.append(_entry_row(name, directory=directory))
             continue
         entry_spec = PathSpec(
             virtual=entry,
@@ -1087,18 +1099,14 @@ async def _stat_entries(
         except Exception as exc:
             if not is_entry_error(exc):
                 raise
-            s = _stat_failed_row(entry)
-            if not all_files and s.name.startswith("."):
-                continue
-            stats.append(s)
-            if not stat_needed:
-                logger.debug("ls: stat %s: %r", entry, exc)
-                continue
+            stats.append(
+                _entry_row(name, directory=directory, stat_failed=True)
+            )
             # An entry below an operand is never a command-line arg, so
             # GNU treats it as a minor problem (exit 1).
             warnings.append(
                 LsWarning(
-                    f"ls: cannot access '{spell(entry.rstrip('/'))}': "
+                    f"ls: cannot access '{spell(trimmed)}': "
                     f"{strerror_of(exc)}",
                     False,
                 )
@@ -1106,13 +1114,13 @@ async def _stat_entries(
             continue
         if not all_files and s.name.startswith("."):
             continue
-        if deref and stat_needed and s.type is FileType.SYMLINK:
+        if deref and s.type is FileType.SYMLINK:
             # -L reports what each link leads to; one leading nowhere is
             # listed by name and reported, a minor problem (exit 1), where
             # the listing stats an entry at all.
             warnings.append(
                 LsWarning(
-                    f"ls: cannot access '{spell(entry.rstrip('/'))}': "
+                    f"ls: cannot access '{spell(trimmed)}': "
                     f"{posix_phrase(FsCondition.ENOENT)}",
                     False,
                 )
@@ -1127,7 +1135,9 @@ async def _stat_entries(
         if ignored(ignore, name):
             continue
         seen.add(name)
-        stats.append(await _mount_row(path, name, stat_path))
+        stats.append(
+            await _mount_row(path, name, stat_path if stat_needed else None)
+        )
     return stats, warnings
 
 
@@ -1152,6 +1162,7 @@ async def probe_operand(
     spell: Callable[[str], str] | None = None,
     budget: WalkBudget | None = None,
     ignore: Sequence[str] = (),
+    stdin: ByteSource | None = None,
 ) -> tuple[Operand, list[LsWarning]]:
     """List one directory and report whether it turned out to be one.
 
@@ -1176,7 +1187,7 @@ async def probe_operand(
             child-mount rows no backend can supply.
         time_kind (LsTimeKind): which timestamp ``-t`` compares.
         group_dirs_first (bool): ``--group-directories-first``.
-        stat_needed (bool): report an entry whose stat failed. See
+        stat_needed (bool): the listing uses entry metadata. See
             ``stat_needed``.
         quote (Quote | None): how a name prints, for
             ``--sort=width``; None for as it is.
@@ -1187,7 +1198,12 @@ async def probe_operand(
             but not opened.
         ignore (Sequence[str]): the patterns a listed name is left out
             by.
+        stdin (ByteSource | None): standard input, which the links
+            naming it lead to.
     """
+    # The operand is quoted as typed; a directory below it as the operand
+    # spelled it.
+    shown = path.raw_path if spell is None else spell(path.virtual)
     if spell is None:
         spell = functools.partial(
             respell_one, original=path.virtual, raw=path.raw_path
@@ -1199,7 +1215,7 @@ async def probe_operand(
         # The table's readdir opens what a link leads to, as opendir(3)
         # does, so a link the line left unresolved is asked first: the
         # router already resolved every one this ls follows.
-        link_row = _link_row(path, links)
+        link_row = _link_row(path, links, stdin)
         if link_row is not None:
             return Operand(path, link_row, []), warnings
     limit = None if budget is None else budget.listing_limit(path.virtual)
@@ -1219,11 +1235,11 @@ async def probe_operand(
                 and command_line_arg
                 and not follow_args
             ):
-                link_row = _link_row(path, links)
+                link_row = _link_row(path, links, stdin)
                 if link_row is not None:
                     return Operand(path, link_row, []), warnings
             refusal = LsWarning(
-                f"ls: cannot access '{path.raw_path}': {fs_strerror(exc)}",
+                f"ls: cannot access '{shown}': {fs_strerror(exc)}",
                 command_line_arg,
             )
             if command_line_arg:
@@ -1256,7 +1272,8 @@ async def probe_operand(
                 else "cannot access"
             )
             refusal = LsWarning(
-                f"ls: {verb} '{path.raw_path}': {reason}", command_line_arg
+                f"ls: {verb} '{shown}': {reason}",
+                command_line_arg,
             )
             if command_line_arg and verb == "cannot access":
                 warnings.append(refusal)
@@ -1316,6 +1333,7 @@ async def _operand_row(
     stat: StatFn,
     links: LinkView | None,
     child_mounts: ChildMounts | None,
+    stdin: ByteSource | None = None,
 ) -> FileStat | LsWarning:
     """The row ``ls -d`` prints for one operand, or why it cannot.
 
@@ -1325,8 +1343,10 @@ async def _operand_row(
         links (LinkView | None): the namespace's symlink facts.
         child_mounts (ChildMounts | None): session-filtered child-mount
             names, which make a path no backend serves a directory.
+        stdin (ByteSource | None): standard input, which the links
+            naming it lead to.
     """
-    link_row = _link_row(path, links)
+    link_row = _link_row(path, links, stdin)
     if link_row is not None:
         return link_row
     try:
@@ -1386,6 +1406,17 @@ async def _sort_operands(
             keys, sort_by, reverse, time_kind=time_kind, quote=quote
         )
     ]
+
+
+def _canonical(links: LinkView | None, virtual: str) -> str:
+    """The path GNU's ``--hyperlink`` points an entry at: its own with
+    every link on the way resolved, a missing target included.
+
+    Args:
+        links (LinkView | None): the namespace's symlink facts.
+        virtual (str): the entry's absolute virtual path.
+    """
+    return links.resolve(virtual) if links is not None else virtual
 
 
 def _hyperlinked(name: str, virtual: str) -> str:
@@ -1457,7 +1488,10 @@ def _decorated_names(
             name = " " + name
         target = e.extra.get(LINK_TARGET_KEY)
         if long and e.type is FileType.SYMLINK and isinstance(target, str):
-            name += " -> " + (target if quote is None else quote(target))
+            shown = target if quote is None else quote(target)
+            if hrefs is not None:
+                shown = _hyperlinked(shown, hrefs[i])
+            name += " -> " + shown
         out.append(name)
     return out
 
@@ -1472,14 +1506,14 @@ def stat_needed(
     indicator: LsIndicator,
     group_dirs_first: bool,
 ) -> bool:
-    """Whether GNU's ls would stat a listed entry to print this listing.
+    """Stat entries only when the listing needs metadata.
 
-    That is when a failed stat reaches stderr: the long format, a time
-    or size sort, ``-i``, ``-s``, ``-Z`` and ``--hyperlink`` read the stat,
-    and ``-R``, ``-F`` and ``--group-directories-first`` read the type,
-    which a mirage listing never carries, as a readdir without d_type
-    does not. A plain listing prints the names readdir gave and nothing
-    else. Mirrors TS ``statNeeded``.
+    A plain listing prints the names from readdir. This also decides
+    whether a failed entry stat reaches stderr. The long format, time
+    and size sorts, ``-i``, ``-s``, ``-Z`` and ``--hyperlink`` read metadata.
+    ``-R``, indicators such as ``-F``, and
+    ``--group-directories-first`` need the actual entry type.
+    Mirrors TS ``statNeeded``.
 
     Args:
         long (bool): the long format (``-l``, ``-g``, ``-o``, ``-n``).
@@ -1708,6 +1742,7 @@ async def ls(
     program: str = "ls",
     zero: bool = False,
     dired: bool = False,
+    stdin: ByteSource | None = None,
 ) -> tuple[ByteSource, IOResult]:
     results: list[str] = []
     warnings: list[LsWarning] = []
@@ -1739,7 +1774,7 @@ async def ls(
         rows: list[FileStat] = []
         row_hrefs: list[str] = []
         for p in paths:
-            row = await _operand_row(p, stat, links, child_mounts)
+            row = await _operand_row(p, stat, links, child_mounts, stdin)
             if isinstance(row, LsWarning):
                 warnings.append(row)
                 continue
@@ -1758,7 +1793,11 @@ async def ls(
             row_hrefs = [row_hrefs[i] for i in order]
         render(
             rows,
-            hrefs=row_hrefs if hyperlink else None,
+            hrefs=(
+                [_canonical(links, p) for p in row_hrefs]
+                if hyperlink
+                else None
+            ),
             targets=await link_targets(
                 rows, row_hrefs, links, long, indicator
             ),
@@ -1796,6 +1835,7 @@ async def ls(
         stat_needed=needed,
         quote=quote,
         ignore=ignore,
+        stdin=stdin,
     )
     operands: list[Operand] = []
     budgets: dict[int, WalkBudget] = {}
@@ -1894,6 +1934,16 @@ async def ls(
     async def with_dots(
         dir_spec: PathSpec, entries: list[FileStat], found: list[LsWarning]
     ) -> list[FileStat]:
+        """Add dot rows, keeping ``..`` synthetic across mount boundaries.
+
+        GNU stats a parent across mounts. Here the synthetic row avoids
+        contacting another backend to list this directory.
+
+        Args:
+            dir_spec (PathSpec): directory being listed.
+            entries (list[FileStat]): listed entries.
+            found (list[LsWarning]): warnings from this listing.
+        """
         dots = []
         prefix = mount_prefix_of(dir_spec.virtual, dir_spec.vfs_path)
         for name in (".", ".."):
@@ -1901,10 +1951,10 @@ async def ls(
                 continue
             target = posixpath.normpath(posixpath.join(dir_spec.virtual, name))
             row = FileStat(name=name, type=FileType.DIRECTORY)
-            # Only the namespace can stat a parent outside this mount;
-            # otherwise keep the synthetic directory row.
             if needed and (
-                stat_path is not None or under_path(target, prefix)
+                mounts.root_of(dir_spec.virtual) == mounts.root_of(target)
+                if mounts is not None
+                else stat_path is not None or under_path(target, prefix)
             ):
                 try:
                     if stat_path is not None:
@@ -1925,7 +1975,7 @@ async def ls(
                         row = replace(found_row, name=name)
                 except (OSError, ValueError) as exc:
                     logger.debug("ls: stat %s: %r", target, exc)
-                    row = _stat_failed_row(name)
+                    row = _entry_row(name, stat_failed=True)
                     found.append(
                         LsWarning(
                             f"ls: cannot access '{name}': {_err_text(exc)}",
@@ -1952,7 +2002,11 @@ async def ls(
         row_paths = [o.path.virtual for o in operands if o.row is not None]
         render(
             rows,
-            hrefs=row_paths if hyperlink else None,
+            hrefs=(
+                [_canonical(links, p) for p in row_paths]
+                if hyperlink
+                else None
+            ),
             targets=await link_targets(
                 rows, row_paths, links, long, indicator
             ),
@@ -1980,9 +2034,12 @@ async def ls(
                         operand.path.raw_path,
                     )
                     lines.headers.add(len(results))
-                    results.append(
-                        f"{header if quote is None else quote(header)}:"
-                    )
+                    shown = header if quote is None else quote(header)
+                    if hyperlink:
+                        shown = _hyperlinked(
+                            shown, _canonical(links, dir_spec.virtual)
+                        )
+                    results.append(f"{shown}:")
                 if long or columns.blocks:
                     results.append(
                         formatting.ls_total(entries, columns, human)
@@ -1992,7 +2049,11 @@ async def ls(
                 ]
                 render(
                     entries,
-                    hrefs=entry_paths if hyperlink else None,
+                    hrefs=(
+                        [_canonical(links, p) for p in entry_paths]
+                        if hyperlink
+                        else None
+                    ),
                     targets=await link_targets(
                         entries, entry_paths, links, long, indicator
                     ),
@@ -2115,6 +2176,7 @@ async def ls_generic(
         stat_path=vfs_stat_path(ctx.vfs),
         identity=identity_of(ctx),
         program=program,
+        stdin=ctx.stdin,
         **(ls_options(ctx.flags, ctx.env) if options is None else options),
     )
 

@@ -79,26 +79,7 @@ pub(crate) fn json_text(data: &[u8]) -> Text<'_> {
     match std::str::from_utf8(data) {
         Ok(text) => Text::Text(text),
         Err(_) => {
-            let table = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            let mut encoded = String::new();
-            for chunk in data.chunks(3) {
-                let a = chunk[0];
-                let b = chunk.get(1).copied().unwrap_or(0);
-                let c = chunk.get(2).copied().unwrap_or(0);
-                encoded.push(char::from(table[usize::from(a >> 2)]));
-                encoded.push(char::from(table[usize::from((a & 3) << 4 | b >> 4)]));
-                encoded.push(if chunk.len() > 1 {
-                    char::from(table[usize::from((b & 15) << 2 | c >> 6)])
-                } else {
-                    '='
-                });
-                encoded.push(if chunk.len() > 2 {
-                    char::from(table[usize::from(c & 63)])
-                } else {
-                    '='
-                });
-            }
-            Text::Bytes(encoded)
+            Text::Bytes(String::from_utf8(crate::base64::encode(data)).expect("ASCII base64"))
         }
     }
 }

@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
-import { on } from 'node:events'
+import { on, once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -66,6 +66,7 @@ const FAKES = {
   dify: { port: 5102 },
   mem0: { port: 5103 },
   tavily: { port: 5111 },
+  hubspot: { port: 5113 },
   gws: { port: 19999 },
 }
 // The mcp CLI's fake, a process of its own as CI runs it.
@@ -357,6 +358,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
   },
   mcp: (target) => {
     const url = env('MCP_URL')
+    const flags = target.cli_flags === true ? { flags: true } : {}
     const auth =
       target.cli_door === 'yaml'
         ? { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
@@ -366,7 +368,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       clis: Object.fromEntries(
         (target.clis ?? []).map((name) => [
           name,
-          { cli: 'mcp', machine: 'in_process', config: { url, auth } },
+          { cli: 'mcp', machine: 'in_process', config: { url, auth, ...flags } },
         ]),
       ),
     })
@@ -391,6 +393,15 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       mounts: mounts(target, () => ({})),
       ...(target.clis?.includes('tvly') === true
         ? { clis: { tvly: { cli: 'tvly', machine: 'in_process', config } } }
+        : {}),
+    }
+  },
+  hubspot: async (target) => {
+    const config = { token: 'pat-integ', base_url: env('HUBSPOT_URL') }
+    return {
+      mounts: mounts(target, () => ({})),
+      ...(target.clis?.includes('hubspot') === true
+        ? { clis: { hubspot: { cli: 'hubspot', machine: 'in_process', config } } }
         : {}),
     }
   },
@@ -458,11 +469,12 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
 // which a Cloudflare workspace reached over the API does not offer here. A
 // `clear_cache` case still runs, against warm caches: skipping it would skip
 // the write it may make, and every later golden counts on that write.
-// Cases whose object outgrows a Worker's 128 MB, where jq refuses it as it
-// refuses one past a workspace's max_memory: they pass only with that refusal.
+// Cases whose object outgrows a Worker's 128 MB, where jq or awk refuses it as
+// it refuses one past a workspace's max_memory: they pass only with that refusal.
 const OVER_ISOLATE_MEMORY = new Set([
   'jq_from_entries_builds_a_large_object',
   'jq_del_of_every_key',
+  'awk_a_large_array_leaves_the_next_stream_whole',
 ])
 // The `clear_cache` cases that check a size before its first read, which a
 // warm cache already knows: they pass only with that size known.
@@ -744,6 +756,22 @@ function selectTargets(runnable: Target[], args: string[]): Target[] {
   return targets
 }
 
+/**
+ * The selections that run side by side, each on a worker of its own: one a
+ * `--group` when the arguments are groups and nothing else, otherwise the
+ * one selection the arguments are.
+ */
+function lanes(args: string[]): string[][] {
+  const groups = args.filter((_, at) => at % 2 === 1)
+  const paired =
+    args.length > 2 &&
+    args.length % 2 === 0 &&
+    args.every((arg, at) => at % 2 === 1 || arg === '--group')
+  if (!paired) return [args]
+  if (new Set(groups).size !== groups.length) throw new Error('a Cloudflare group is named twice')
+  return groups.map((group) => ['--group', group])
+}
+
 function plan(
   runnable: Target[],
   cases: Case[],
@@ -778,6 +806,14 @@ function checkGroups(runnable: Target[], cases: Case[]): void {
     ),
   )
   assert.throws(() => selectTargets([], []))
+  assert.deepEqual(lanes([]), [[]])
+  assert.deepEqual(lanes(['ram', 'gdrive']), [['ram', 'gdrive']])
+  assert.deepEqual(lanes(['--group', 'ram']), [['--group', 'ram']])
+  assert.deepEqual(lanes(['--group', 'ram', '--group', 'rest']), [
+    ['--group', 'ram'],
+    ['--group', 'rest'],
+  ])
+  assert.throws(() => lanes(['--group', 'ram', '--group', 'ram']))
   const targetIds = new Set<string>()
   const inventory = new Map<string, string[]>()
   for (const group of GROUPS) {
@@ -827,8 +863,17 @@ async function workerAddress(child: ChildProcess, signal: AbortSignal): Promise<
   throw new Error('the Cloudflare worker exited before announcing its address')
 }
 
-/** The Cloudflare test worker under `wrangler dev` and its live address. */
-async function startCloudflare(): Promise<{ child: ChildProcess; base: string }> {
+/**
+ * The address of the Cloudflare test worker, started under `wrangler dev`.
+ * The worker keeps its D1 database and Durable Objects under `state`: two
+ * workers side by side would share Wrangler's default directory. Its
+ * inspector takes any free port. Wrangler otherwise looks for a free one
+ * from 9229 up before it builds and binds it after, so two workers started
+ * together chose the same port and the second ended on `Address already in
+ * use`. The child joins `started` as it starts, so the run ends every worker
+ * it started, whether or not that worker ever answered.
+ */
+async function startCloudflare(state: string, started: ChildProcess[]): Promise<string> {
   const child = spawn(
     join(cloudflare, 'node_modules/.bin/wrangler'),
     [
@@ -840,6 +885,10 @@ async function startCloudflare(): Promise<{ child: ChildProcess; base: string }>
       '0',
       '--ip',
       '127.0.0.1',
+      '--inspector-port',
+      '0',
+      '--persist-to',
+      state,
     ],
     {
       cwd: cloudflare,
@@ -847,6 +896,7 @@ async function startCloudflare(): Promise<{ child: ChildProcess; base: string }>
       env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
     },
   )
+  started.push(child)
   // Two minutes in all, each probe five seconds of it: a worker that fails
   // to build leaves wrangler dev holding the probe.
   const startup = AbortSignal.timeout(120_000)
@@ -855,7 +905,7 @@ async function startCloudflare(): Promise<{ child: ChildProcess; base: string }>
     while (child.exitCode === null && child.signalCode === null) {
       const signal = AbortSignal.any([startup, AbortSignal.timeout(5_000)])
       try {
-        if ((await fetch(`${base}/v1/health`, { signal })).ok) return { child, base }
+        if ((await fetch(`${base}/v1/health`, { signal })).ok) return base
       } catch {
         // Wrangler bound its port, but the worker may still be building.
       }
@@ -874,6 +924,17 @@ async function startCloudflare(): Promise<{ child: ChildProcess; base: string }>
   }
 }
 
+/**
+ * Ends a worker and returns once it has ended. Wrangler ends workerd before
+ * it exits, in milliseconds; one that has not in ten seconds is killed.
+ */
+async function stop(child: ChildProcess): Promise<void> {
+  if (!child.kill()) return
+  const limit = setTimeout(() => child.kill('SIGKILL'), 10_000)
+  await once(child, 'exit')
+  clearTimeout(limit)
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const runnable = [...loadTargets(root).values()].filter(runsHere)
@@ -882,22 +943,22 @@ async function main(): Promise<void> {
     checkGroups(runnable, loadCases(root))
     return
   }
-  const selected = plan(runnable, loadCases(root), args)
+  const corpus = loadCases(root)
+  const planned = lanes(args).map((lane) => plan(runnable, corpus, lane))
   const dir = mkdtempSync(join(tmpdir(), 'mirage-integ-cloudflare-'))
   let fakes: ChildProcess | null = null
   let mcp: ChildProcess | null = null
-  let worker: ChildProcess | null = null
+  const workers: ChildProcess[] = []
   let passed = 0
   let failed = 0
   let skipped = 0
   let warm = 0
   let lost = 0
   let heavy = 0
-  try {
-    fakes = await startFakes(dir)
-    mcp = await startMcp()
-    const { child, base } = await startCloudflare()
-    worker = child
+  // One lane: its targets, one after another, on the worker at `base`. The
+  // lanes share the fakes. Google Workspace's is the one two groups reach,
+  // and each target opens a run of its own there.
+  const runLane = async (selected: ReturnType<typeof plan>, base: string): Promise<void> => {
     for (const { target, cases } of selected) {
       const config = await OPENERS[target.service ?? '']!(target)
       // A session's inline permissions document rides in as a profile of its
@@ -995,7 +1056,9 @@ async function main(): Promise<void> {
             passed++
           } else if (
             OVER_ISOLATE_MEMORY.has(c.id) &&
-            diffs.some((d) => d.includes('jq: memory exhausted'))
+            diffs.some(
+              (d) => d.includes('jq: memory exhausted') || d.includes('awk: out of memory'),
+            )
           ) {
             heavy++
           } else if (ran && COLD_CACHE.has(c.id)) {
@@ -1012,12 +1075,30 @@ async function main(): Promise<void> {
       }
       console.log(`ok ${target.id}`)
     }
+  }
+  let lanesEnded: PromiseSettledResult<void>[] = []
+  try {
+    fakes = await startFakes(dir)
+    mcp = await startMcp()
+    // Each lane runs to its end, as it did in a job of its own: one that
+    // fails takes nothing from the other's results, and none is still
+    // running when the workers go.
+    lanesEnded = await Promise.allSettled(
+      planned.map(async (selected, lane) => {
+        await runLane(selected, await startCloudflare(join(dir, `state-${String(lane)}`), workers))
+      }),
+    )
   } finally {
-    worker?.kill()
+    // A worker writes its state under `dir` until it ends, so the directory
+    // goes after it has.
+    await Promise.all(workers.map(stop))
     mcp?.kill()
     fakes?.kill()
     rmSync(dir, { recursive: true, force: true })
   }
+  const errors = lanesEnded.flatMap((lane) => (lane.status === 'rejected' ? [lane.reason] : []))
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) throw new AggregateError(errors, 'the Cloudflare lanes failed')
   console.log(
     `\ncloudflare: ${String(passed)} passed, ${String(failed)} failed, ${String(skipped)} skipped, ` +
       `${String(warm)} cold-cache checks unmet on a warm cache, ` +

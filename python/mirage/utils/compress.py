@@ -23,7 +23,7 @@ from contextlib import aclosing
 
 from pydantic import BaseModel, ConfigDict
 
-from mirage.io.stream import close_quietly
+from mirage.io.stream import close_quietly, yield_bytes
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import (
     OpenStream,
@@ -50,7 +50,10 @@ class GzipDataError(ValueError):
     header, before it would create an output file or read a body; on
     stdin that ends the run, as gzip exits there. The reasons are gzip's
     own lines, the program name and any leading newline included, since
-    gunzip, zcat, zgrep and tar's child all run gzip.
+    gunzip, zcat, zgrep and tar's child all run gzip. ``progress`` holds,
+    for each reason, the input an xz decoder had taken and the output it
+    had made when it said it, which ``xz -v`` frames the line with; None
+    for a line xz says bare. Other codecs leave it empty.
 
     Args:
         reasons (tuple[str, ...]): gzip's diagnostic lines, each with
@@ -61,6 +64,8 @@ class GzipDataError(ValueError):
             failure are whole members.
         first_header (bool): whether the failure lies in the first
             member's header.
+        progress (tuple[tuple[int, int] | None, ...]): each reason's
+            input and output counts, or None.
     """
 
     def __init__(
@@ -70,6 +75,7 @@ class GzipDataError(ValueError):
         exit_code: int = 1,
         keeps_output: bool = False,
         first_header: bool = False,
+        progress: tuple[tuple[int, int] | None, ...] = (),
     ) -> None:
         super().__init__("\n".join(reasons))
         self.reasons = reasons
@@ -77,6 +83,7 @@ class GzipDataError(ValueError):
         self.exit_code = exit_code
         self.keeps_output = keeps_output
         self.first_header = first_header
+        self.progress = progress
 
     def render(self, label: str) -> str:
         """gzip's lines for the failure, the input named ``label``.
@@ -96,6 +103,28 @@ class GzipFailure(BaseModel):
     exit_code: int
     keeps_output: bool
     first_header: bool
+    progress: list[tuple[int, int] | None]
+
+
+class CodecNotes(BaseModel):
+    """What a codec's program has written since it was last asked: its
+    output's writes in order, each run of one size as the size and how
+    many, and on standard error bzip2 -vv's account of its blocks, each
+    piece with the bytes of output written before it.
+
+    Attributes:
+        writes (list[tuple[int, int]]): each run's size and count.
+        said (list[tuple[int, str]]): each piece and the bytes written
+            before it.
+    """
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+    writes: list[tuple[int, int]] = []
+    said: list[tuple[int, str]] = []
+
+
+class _CodecReport(CodecNotes):
+    failure: GzipFailure | None = None
 
 
 class GzipFacts(BaseModel):
@@ -122,16 +151,31 @@ class GzipFacts(BaseModel):
     size: int = 0
 
 
-def _failure(stream: OpenStream) -> GzipDataError | None:
-    if not stream.status():
+def _failure(
+    stream: OpenStream, on_notes: Callable[[CodecNotes], None] | None
+) -> GzipDataError | None:
+    """The codec's failure not yet raised, its notes told first.
+
+    Args:
+        stream (OpenStream): the codec.
+        on_notes (Callable | None): hears what its program wrote.
+    """
+    said = stream.take_stderr()
+    if not said:
         return None
-    failure = GzipFailure.model_validate_json(stream.take_stderr())
+    report = _CodecReport.model_validate_json(said)
+    if on_notes is not None and (report.writes or report.said):
+        on_notes(CodecNotes(writes=report.writes, said=report.said))
+    failure = report.failure
+    if failure is None:
+        return None
     return GzipDataError(
         tuple(failure.reasons),
         failure.fatal,
         failure.exit_code,
         failure.keeps_output,
         failure.first_header,
+        tuple(failure.progress),
     )
 
 
@@ -164,8 +208,9 @@ def _output(
     stream: OpenStream,
     data: bytes,
     on_facts: Callable[[GzipFacts], None] | None,
+    on_notes: Callable[[CodecNotes], None] | None,
 ) -> Iterator[bytes]:
-    failure = _failure(stream)
+    failure = _failure(stream, on_notes)
     if data:
         yield data
     if failure is not None:
@@ -176,6 +221,7 @@ async def _codec_stream(
     source: AsyncIterator[bytes],
     config: Mapping[str, JsonValue],
     on_facts: Callable[[GzipFacts], None] | None = None,
+    on_notes: Callable[[CodecNotes], None] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     stream = open_stream("compress", config)
 
@@ -188,9 +234,9 @@ async def _codec_stream(
             stream_output_chunks(stream, input_chunks(), owns_stream=False)
         ) as parts:
             async for data in parts:
-                for part in _output(stream, data, on_facts):
+                for part in _output(stream, data, on_facts, on_notes):
                     yield part
-        if failure := _failure(stream):
+        if failure := _failure(stream, on_notes):
             raise _raised(stream, failure, on_facts)
         _facts(stream, on_facts)
     except StreamRefusal as exc:
@@ -259,7 +305,11 @@ async def gunzip_stream(
 
 
 async def encode_stream(
-    source: AsyncIterator[bytes], codec: str, level: int
+    source: AsyncIterator[bytes],
+    codec: str,
+    level: int,
+    options: Mapping[str, JsonValue] | None = None,
+    on_notes: Callable[[CodecNotes], None] | None = None,
 ) -> AsyncIterator[bytes]:
     """Compress with ``xz`` or ``bzip2``.
 
@@ -267,17 +317,61 @@ async def encode_stream(
         source (AsyncIterator[bytes]): uncompressed chunks.
         codec (str): the format.
         level (int): the preset, -1 for the format's default.
+        options (Mapping[str, JsonValue] | None): the format's other
+            settings, such as xz's check, -e and thread count.
+        on_notes (Callable | None): hears, before the output they cover,
+            the writes bzip2 makes and what it says of its blocks.
     """
     result = _codec_stream(
-        source, {"operation": "encode", "format": codec, "level": level}
+        source,
+        {
+            "operation": "encode",
+            "format": codec,
+            "level": level,
+            **(options or {}),
+        },
+        on_notes=on_notes,
     )
     async with aclosing(result):
         async for part in result:
             yield part
 
 
+async def describe_encoder(
+    codec: str,
+    level: int,
+    threads: int,
+    options: Mapping[str, JsonValue] | None = None,
+) -> list[str]:
+    """What ``xz -vv`` says of its encoder before it reads any input:
+    the filter chain, the threads a threaded encoder may use, and the
+    memory the encoder and a decoder of its output need.
+
+    Args:
+        codec (str): the format written: ``xz``, ``lzma`` or ``raw``.
+        level (int): the preset, -1 for the default.
+        threads (int): the threads a threaded encoder may use.
+        options (Mapping[str, JsonValue] | None): ``extreme`` (-e) and
+            ``threaded``, whether the .xz encoder is the threaded one.
+    """
+    config: dict[str, JsonValue] = {
+        "operation": "describe",
+        "format": codec,
+        "level": level,
+        "threads": threads,
+        **(options or {}),
+    }
+    parts = [part async for part in _codec_stream(yield_bytes(b""), config)]
+    return b"".join(parts).decode().splitlines()
+
+
 async def decode_stream(
-    source: AsyncIterator[bytes], codec: str, test: bool = False
+    source: AsyncIterator[bytes],
+    codec: str,
+    test: bool = False,
+    options: Mapping[str, JsonValue] | None = None,
+    on_facts: Callable[[GzipFacts], None] | None = None,
+    on_notes: Callable[[CodecNotes], None] | None = None,
 ) -> AsyncIterator[bytes]:
     """Decompress ``xz`` or ``bzip2``.
 
@@ -285,9 +379,24 @@ async def decode_stream(
         source (AsyncIterator[bytes]): compressed chunks.
         codec (str): the format.
         test (bool): whether the input is only checked.
+        options (Mapping[str, JsonValue] | None): the format's other
+            settings, such as xz's -dcf passthrough.
+        on_facts (Callable | None): hears, once the input is decoded or
+            its output stands, the input xz's decoder took as
+            ``compressed``; bzip2 tells nothing.
+        on_notes (Callable | None): hears, before the output they cover,
+            the writes bzip2 makes and what it says of its blocks.
     """
     result = _codec_stream(
-        source, {"operation": "decode", "format": codec, "test": test}
+        source,
+        {
+            "operation": "decode",
+            "format": codec,
+            "test": test,
+            **(options or {}),
+        },
+        on_facts,
+        on_notes,
     )
     async with aclosing(result):
         async for part in result:

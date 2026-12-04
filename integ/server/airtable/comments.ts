@@ -23,7 +23,6 @@ import type { RecordRow, UserRow, World } from './store.ts'
 import {
   badOffset,
   bodyOf,
-  commentNotFound,
   guard,
   intParam,
   invalidRequest,
@@ -37,6 +36,7 @@ import {
   refuse,
   resumeAt,
   rowCommentDoesNotExist,
+  badParentComment,
 } from './wire.ts'
 import type { JsonObject } from './wire.ts'
 import { mintId } from './writes.ts'
@@ -154,7 +154,9 @@ export const createComment = guard(async (ctx: Ctx<C>): Promise<Reply> => {
   requireComment(world)
   const all = await commentsOf(ctx, rec.id)
   const parentId = typeof parent === 'string' ? parent : null
-  if (parentId !== null && !all.some((c) => c.id === parentId)) return refuse(commentNotFound())
+  if (parentId !== null && !all.some((c) => c.id === parentId && c.parentCommentId === null)) {
+    return refuse(badParentComment())
+  }
   const row: CommentRow = {
     id: mintId(ctx, 'com'),
     recordId: rec.id,

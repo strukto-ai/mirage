@@ -22,164 +22,88 @@ class BlobAllocator {
   readonly blobs: Record<string, Uint8Array | string> = {}
   private readonly counters = new Map<string, number>()
 
-  alloc(category: string): string {
-    const i = this.counters.get(category) ?? 0
-    this.counters.set(category, i + 1)
-    return `${category}/${String(i)}.bin`
+  add(directory: string, data: Uint8Array | string, name?: string): JsonObject {
+    if (name === undefined) {
+      const index = this.counters.get(directory) ?? 0
+      this.counters.set(directory, index + 1)
+      name = `${String(index)}.bin`
+    }
+    const path = `${directory}/${name}`
+    this.blobs[path] = data
+    return { [BLOB_REF_KEY]: path }
   }
 }
 
 /**
- * The state as a JSON-safe manifest plus the bytes it referenced.
- *
- * The manifest IS the state, minus the four keys that hold bytes: those
- * are rewritten with blob references and everything else rides through
- * untouched. It is built that way round on purpose. An allowlist of keys
- * silently dropped whatever it forgot from every tar snapshot while
- * leaving in-memory snapshots (which never pass through here) green,
- * which is exactly how installed CLIs went missing. A disk mount's files
- * ride as host paths, read only when the tar is written.
+ * Mount files, cache data and job output become archive members. Disk
+ * files are read from their host paths when the tar is written. All
+ * other state, including the observer's JSON history, passes through.
  */
 export function splitManifestAndBlobs(
   state: JsonObject,
 ): [JsonObject, Record<string, Uint8Array | string>] {
-  const a = new BlobAllocator()
+  const archive = new BlobAllocator()
   const cache = (state[StateKey.CACHE] as JsonObject | undefined) ?? {}
   const cacheEntries = (cache[CacheKey.ENTRIES] as JsonObject[] | undefined) ?? []
   const jobs = (state[StateKey.JOBS] as JsonObject[] | undefined) ?? []
   const mounts = (state[StateKey.MOUNTS] as JsonObject[] | undefined) ?? []
 
   const manifest: JsonObject = { ...state }
-  manifest[StateKey.HISTORY] = historyToManifest(state[StateKey.HISTORY], a)
-  manifest[StateKey.MOUNTS] = mounts.map((m) => mountToManifest(m, a))
+  manifest[StateKey.HISTORY] ??= null
+  manifest[StateKey.MOUNTS] = mounts.map((m) => mountToManifest(m, archive))
   manifest[StateKey.CACHE] = {
     ...cache,
-    [CacheKey.ENTRIES]: cacheEntries.map((e) => cacheEntryToManifest(e, a)),
+    [CacheKey.ENTRIES]: cacheEntries.map((e) => cacheEntryToManifest(e, archive)),
   }
-  manifest[StateKey.JOBS] = jobs.map((j) => jobToManifest(j, a))
+  manifest[StateKey.JOBS] = jobs.map((j) => jobToManifest(j, archive))
 
-  return [manifest, a.blobs]
+  return [manifest, archive.blobs]
 }
 
 /** One cache entry with its data stashed as a blob reference. */
-function cacheEntryToManifest(entry: JsonObject, a: BlobAllocator): JsonObject {
-  const e = { ...entry }
-  const data = e[CacheKey.DATA]
+function cacheEntryToManifest(entry: JsonObject, archive: BlobAllocator): JsonObject {
+  const fields = { ...entry }
+  const data = entry[CacheKey.DATA]
   if (data instanceof Uint8Array) {
-    const tarPath = 'cache/blobs/' + a.alloc('_cache')
-    a.blobs[tarPath] = data
-    e[CacheKey.DATA] = { [BLOB_REF_KEY]: tarPath }
+    fields[CacheKey.DATA] = archive.add('cache/blobs/_cache', data)
   }
-  return e
+  return fields
 }
 
 /** One job with its streams stashed as blob references. */
-function jobToManifest(job: JsonObject, a: BlobAllocator): JsonObject {
-  const j = { ...job }
-  for (const f of [JobKey.STDOUT, JobKey.STDERR] as const) {
-    const data = j[f]
-    if (data instanceof Uint8Array && data.byteLength > 0) {
-      const tarPath = 'jobs/blobs/' + a.alloc('_jobs')
-      a.blobs[tarPath] = data
-      j[f] = { [BLOB_REF_KEY]: tarPath }
-    } else if (data instanceof Uint8Array) {
-      j[f] = ''
+function jobToManifest(job: JsonObject, archive: BlobAllocator): JsonObject {
+  const fields = { ...job }
+  for (const channel of [JobKey.STDOUT, JobKey.STDERR] as const) {
+    const data = job[channel]
+    if (data instanceof Uint8Array) {
+      fields[channel] = data.byteLength > 0 ? archive.add('jobs/blobs/_jobs', data) : ''
     }
   }
-  return j
+  return fields
 }
 
-function mountToManifest(mount: JsonObject, a: BlobAllocator): JsonObject {
-  const idx = mount[MountKey.INDEX] as number
-  const ps = { ...(mount[MountKey.VFS_STATE] as JsonObject) }
-  const ptype = ps[VFSStateKey.TYPE] as string
-  const files = (ps[VFSStateKey.FILES] as Record<string, Uint8Array> | undefined) ?? {}
-  if (ptype === VFSName.RAM || ptype === VFSName.OPFS) {
-    ps[VFSStateKey.FILES] = stashBlobs(
-      files,
-      a,
-      `_ram${String(idx)}`,
-      `mounts/${String(idx)}/files`,
-    )
-  } else if (ptype === VFSName.DISK) {
-    ps[VFSStateKey.FILES] = Object.fromEntries(
-      Object.entries(files).map(([rel, data]) => {
-        const tarPath = `mounts/${String(idx)}/files/${rel}`
-        a.blobs[tarPath] = data
-        return [rel, { [BLOB_REF_KEY]: tarPath }]
-      }),
-    )
-  } else if (ptype === VFSName.REDIS) {
-    ps[VFSStateKey.FILES] = stashBlobs(
-      files,
-      a,
-      `_redis${String(idx)}`,
-      `mounts/${String(idx)}/data`,
-    )
-  } else if (ptype === VFSName.SQL) {
-    ps[VFSStateKey.FILES] = stashBlobs(
-      files,
-      a,
-      `_sql${String(idx)}`,
-      `mounts/${String(idx)}/files`,
+function mountToManifest(mount: JsonObject, archive: BlobAllocator): JsonObject {
+  const index = mount[MountKey.INDEX] as number
+  const vfs = { ...(mount[MountKey.VFS_STATE] as JsonObject) }
+  const type = vfs[VFSStateKey.TYPE]
+  if (
+    type === VFSName.RAM ||
+    type === VFSName.OPFS ||
+    type === VFSName.DISK ||
+    type === VFSName.REDIS ||
+    type === VFSName.SQL
+  ) {
+    const folder = type === VFSName.REDIS ? 'data' : 'files'
+    const directory = `mounts/${String(index)}/${folder}`
+    const files = (vfs[VFSStateKey.FILES] ?? {}) as Record<string, Uint8Array | string>
+    vfs[VFSStateKey.FILES] = Object.fromEntries(
+      Object.entries(files).map(([key, data]) => [
+        key,
+        archive.add(directory, data, type === VFSName.DISK ? key : undefined),
+      ]),
     )
   }
-  return { ...mount, [MountKey.VFS_STATE]: ps }
-}
-
-function stashBlobs(
-  files: Record<string, Uint8Array>,
-  a: BlobAllocator,
-  category: string,
-  tarDir: string,
-): Record<string, JsonObject> {
-  return Object.fromEntries(
-    Object.entries(files).map(([key, data]) => {
-      const slot = a.alloc(category).split('/').pop() ?? ''
-      const tarPath = `${tarDir}/${slot}`
-      a.blobs[tarPath] = data
-      return [key, { [BLOB_REF_KEY]: tarPath }]
-    }),
-  )
-}
-
-function historyToManifest(records: unknown, a: BlobAllocator): unknown {
-  if (records === null || records === undefined) return null
-  if (!Array.isArray(records)) return records
-  const out: JsonObject[] = []
-  for (const r of records as JsonObject[]) {
-    const rd: JsonObject = { ...r }
-    for (const f of ['stdout', 'stdin', 'stderr'] as const) {
-      const data = rd[f]
-      if (data instanceof Uint8Array && data.byteLength > 0) {
-        const tarPath = 'history/blobs/' + a.alloc('_history')
-        a.blobs[tarPath] = data
-        rd[f] = { [BLOB_REF_KEY]: tarPath }
-      } else if (data instanceof Uint8Array) {
-        rd[f] = ''
-      }
-    }
-    if ('tree' in rd) rd.tree = nodeToManifest(rd.tree, a)
-    out.push(rd)
-  }
-  return out
-}
-
-function nodeToManifest(node: unknown, a: BlobAllocator): unknown {
-  if (!isPlainObject(node)) return node
-  const out: JsonObject = { ...node }
-  const data = out.stderr
-  if (data instanceof Uint8Array && data.byteLength > 0) {
-    const tarPath = 'history/blobs/' + a.alloc('_history')
-    a.blobs[tarPath] = data
-    out.stderr = { [BLOB_REF_KEY]: tarPath }
-  } else if (data instanceof Uint8Array) {
-    out.stderr = ''
-  }
-  if (Array.isArray(out.children)) {
-    out.children = (out.children as unknown[]).map((c) => nodeToManifest(c, a))
-  }
-  return out
+  return { ...mount, [MountKey.VFS_STATE]: vfs }
 }
 
 export function resolveManifest(

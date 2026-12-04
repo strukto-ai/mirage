@@ -78,9 +78,15 @@ Here is an example of launching Mirage inside an application:
 ```python
 ws = Workspace(
     {
-        "/s3":    (S3VFS(S3Config(bucket="my-bucket")), MountMode.WRITE),
-        "/slack": (SlackVFS(SlackConfig(token=slack_bot_token)), MountMode.EXEC),
-        "/gmail": (GmailVFS(GmailConfig(**google_credentials)), MountMode.READ),
+        "/s3": (S3VFS(S3Config(bucket="my-bucket")), MountMode.WRITE),
+        "/slack": (
+            SlackVFS(SlackConfig(token=slack_bot_token)),
+            MountMode.EXEC,
+        ),
+        "/gmail": (
+            GmailVFS(GmailConfig(**google_credentials)),
+            MountMode.READ,
+        ),
     },
     # Install the Slack CLI, run by name and listed by `man` and `which` like any program
     clis={"slack": (SLACK, {"token": slack_bot_token})},
@@ -94,7 +100,12 @@ ws = Workspace(
     # python runs in process on monty, or on the e2b sandbox
     machines={
         "py": {"provider": "in_process", "runtime": "monty"},
-        "box": {"provider": "e2b", "sandbox_id": sandbox_id, "mount_type": "ssh", "captures": ["python", "python3"]},
+        "box": {
+            "provider": "e2b",
+            "sandbox_id": sandbox_id,
+            "mount_type": "ssh",
+            "captures": ["python", "python3"],
+        },
     },
     # route the underlying computation: numpy lines run on the machine, the rest on monty
     route_policy=lambda ctx: "box" if "numpy" in ctx.line else None,
@@ -107,7 +118,9 @@ alice = await ws.session("alice", profile="analyst")
 await alice.shell("grep -rlw invoice /s3 /slack /gmail")
 
 # run a script that lives in Slack on monty, file the report into S3
-await alice.shell("python3 /slack/channels/general__C0123/2026-10-21/files/report__F0456.py > /s3/report.txt")
+await alice.shell(
+    "python3 /slack/channels/general__C0123/2026-10-21/files/report__F0456.py > /s3/report.txt"
+)
 
 # numpy is not in monty, so the route policy sends this line to e2b
 await alice.shell("python3 -c 'import numpy; print(numpy.arange(10).sum())'")
@@ -261,12 +274,15 @@ def deletes(path):
         code = open(path).read()
     except OSError:
         return False
-    return any(call in code for call in ("os.remove", "os.unlink", "shutil.rmtree"))
+    return any(
+        call in code for call in ("os.remove", "os.unlink", "shutil.rmtree")
+    )
 
 
 def pre_command(ctx):
     if ctx["command"] == "rm" or (
-        ctx["command"].startswith("python") and any(deletes(p) for p in ctx["paths"])
+        ctx["command"].startswith("python")
+        and any(deletes(p) for p in ctx["paths"])
     ):
         return {"kind": "deny", "reason": "deleting files is disabled"}
 ```
@@ -279,7 +295,12 @@ ws = Workspace(
     profiles={
         "analyst": {
             "policy": {
-                "pre_command": [{"script": ScriptSource(Path("guard.py").read_text()), "runtime": "monty"}],
+                "pre_command": [
+                    {
+                        "script": ScriptSource(Path("guard.py").read_text()),
+                        "runtime": "monty",
+                    }
+                ],
             },
         },
     },

@@ -83,7 +83,8 @@ async function seedGwsApps(base: string, entries: GwsAppEntry[]): Promise<void> 
         body: JSON.stringify({ properties: { title: entry.name } }),
       })
       const id = sheet.spreadsheetId as string
-      await gwsJson(`${base}/v4/spreadsheets/${id}/values/Sheet1:append`, {
+      const append = 'values/Sheet1:append?valueInputOption=USER_ENTERED'
+      await gwsJson(`${base}/v4/spreadsheets/${id}/${append}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ values: entry.rows ?? [] }),
@@ -195,6 +196,8 @@ export async function seedGwsWorld(
   if (target.epoch !== undefined) reset.epoch = target.epoch
   if (calendar?.calendars !== undefined) extras.calendars = calendar.calendars
   if (forms !== undefined) extras.forms = forms
+  const people = gwsManifest<unknown[]>(target.people)
+  if (people !== undefined) extras.people = people
   // A multi-tab document is the third such state: the Docs API has no
   // request that creates a tab, so one cannot be seeded through the editor
   // APIs the way the single-tab `apps` docs are.

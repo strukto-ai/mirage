@@ -367,9 +367,8 @@
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nrc=0\nrc=1\nrc=1\n",
-        "stderr": "cat: -: Bad file descriptor\ncat: -: Bad file descriptor\ncat: -: Bad file descriptor\n"
-      },
-      "note": "bash also prints `cat: closing standard input: Bad file descriptor` after the first line, cat's close of an already-closed fd 0; mirage's cat has no descriptor to close and prints the read failure only."
+        "stderr": "cat: -: Bad file descriptor\ncat: closing standard input: Bad file descriptor\ncat: -: Bad file descriptor\ncat: -: Bad file descriptor\n"
+      }
     },
     {
       "id": "exec_unwritable_stderr_keeps_a_commands_own_status",
@@ -541,6 +540,76 @@
         "stderr": "bash: line 1: extn.txt: Operation not supported\n"
       },
       "note": "Opening a missing append descriptor refuses without native create-only and leaves no file. Ordinary output creation and opening an existing append descriptor still succeed."
+    },
+    {
+      "id": "exec_input_is_the_file_it_opened",
+      "seq": 110000304,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( printf abc > /data/exin; exec < /data/exin; stat -c '%F %s' -; test -f /dev/stdin; echo rc=$? ); rm /data/exin",
+      "expect": {
+        "exit": 0,
+        "stdout": "regular file 3\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "an_input_keeps_the_file_it_opened",
+      "seq": 110000307,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( printf abc > /data/exkeep; exec < /data/exkeep; rm /data/exkeep; printf longer > /data/exkeep; stat -c '%F %s' -; test -f /dev/stdin; echo rc=$?; rm /data/exkeep ); printf abc > /data/exgone; { rm /data/exgone; stat -c '%F %s' -; wc -c; } < /data/exgone; printf abc > /data/exlive; : > /data/exother; { rm /data/exother; printf def >> /data/exlive; stat -c %s -; } < /data/exlive; rm /data/exlive",
+      "expect": {
+        "exit": 0,
+        "stdout": "regular file 3\nrc=0\nregular file 3\n3\n6\n",
+        "stderr": ""
+      }
     }
   ]
 }

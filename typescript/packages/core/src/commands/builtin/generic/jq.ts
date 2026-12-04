@@ -492,7 +492,15 @@ export async function jqGeneric(
   const operands = [...paths]
   const names = operands.map(inputName)
   if (operands.length === 0 && ctx.stdin !== null) {
-    operands.push(PathSpec.fromStrPath('/dev/stdin'))
+    // The descriptor itself, as `-` reads it, never its link reopened.
+    operands.push(
+      new PathSpec({
+        virtual: '/dev/stdin',
+        directory: '/dev/',
+        vfsPath: 'dev/stdin',
+        rawPath: '-',
+      }),
+    )
     names.push(STDIN_NAME)
   }
   let options = planned

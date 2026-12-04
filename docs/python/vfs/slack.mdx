@@ -152,6 +152,8 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
             chat.jsonl              # messages for that date
             files/                  # attachments shared that day
               <name>__<F-id>.<ext>  # cat downloads the bytes
+            threads/                # only on a day with threads
+              <ts>.jsonl            # one thread, parent first
       dms/
         <user-name>__<dm-id>/
           <yyyy-mm-dd>/
@@ -168,10 +170,14 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
     - `chat.jsonl` holds one message per line (`.text`, `.user`, `.ts`,
       `.files`). `.user` is a user id (`U…`); match it against
       `users/<username>__<user-id>.json`.
+    - `chat.jsonl` holds a thread's reply only if it was also sent to the
+      channel; a message with `.reply_count` has its thread in
+      `threads/<ts>.jsonl`, under the parent's day. A time range keeps the
+      threads whose parent it holds.
     - Without `start_time`/`end_time`, a channel lists the 90 days up to its
       newest message; a date glob finds earlier days.
     - Unless `walk_limit` is -1, `grep -rw` and `rg -w` read only the days
-      Slack search names; `files/` is always read.
+      and threads Slack search names; `files/` is always read.
 
     Time scope: `start_time=unbounded` (inclusive), `end_time=unbounded` (exclusive); explicit paths and globs cannot escape it.
 
@@ -189,7 +195,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
 
     | Path | Limitations |
     | --- | --- |
-    | `/<path>` | Read only: no command changes files. Without `-w`, `grep -r` and `rg` read every file. `slack` answers only for `channels/*/*/chat.jsonl` and `dms/*/*/chat.jsonl`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+    | `/<path>` | Read only: no command changes files. Without `-w`, `grep -r` and `rg` read every file. `slack` answers only for `channels/*/*/chat.jsonl`, `channels/*/*/threads/*.jsonl`, `dms/*/*/chat.jsonl` and `dms/*/*/threads/*.jsonl`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
 
     Run `man <cmd>` or `<cmd> --help` for one command's usage.
   </Tab>
@@ -218,6 +224,8 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
             chat.jsonl              # messages for that date
             files/                  # attachments shared that day
               <name>__<F-id>.<ext>  # cat downloads the bytes
+            threads/                # only on a day with threads
+              <ts>.jsonl            # one thread, parent first
       dms/
         <user-name>__<dm-id>/
           <yyyy-mm-dd>/
@@ -234,10 +242,14 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
     - `chat.jsonl` holds one message per line (`.text`, `.user`, `.ts`,
       `.files`). `.user` is a user id (`U…`); match it against
       `users/<username>__<user-id>.json`.
+    - `chat.jsonl` holds a thread's reply only if it was also sent to the
+      channel; a message with `.reply_count` has its thread in
+      `threads/<ts>.jsonl`, under the parent's day. A time range keeps the
+      threads whose parent it holds.
     - Without `start_time`/`end_time`, a channel lists the 90 days up to its
       newest message; a date glob finds earlier days.
     - Unless `walk_limit` is -1, `grep -rw` and `rg -w` read only the days
-      Slack search names; `files/` is always read.
+      and threads Slack search names; `files/` is always read.
 
     Time scope: `start_time=unbounded` (inclusive), `end_time=unbounded` (exclusive); explicit paths and globs cannot escape it.
 
@@ -255,7 +267,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Slack mounted at `/<path>`.
 
     | Path | Limitations |
     | --- | --- |
-    | `/<path>` | Read only: no command changes files. Without `-w`, `grep -r` and `rg` read every file. `slack` answers only for `channels/*/*/chat.jsonl` and `dms/*/*/chat.jsonl`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+    | `/<path>` | Read only: no command changes files. Without `-w`, `grep -r` and `rg` read every file. `slack` answers only for `channels/*/*/chat.jsonl`, `channels/*/*/threads/*.jsonl`, `dms/*/*/chat.jsonl` and `dms/*/*/threads/*.jsonl`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
 
     Run `man <cmd>` or `<cmd> --help` for one command's usage.
     ````

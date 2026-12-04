@@ -24,15 +24,63 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, Generic, Literal, Protocol, TypeVar
 
+from mirage.errors.fs import ebadf, fs_error
+from mirage.errors.types import FsCondition
 from mirage.io.cooperative import chunks
 from mirage.io.memory import check_memory
-from mirage.types import PathSpec, PolicyDecision, Producer
+from mirage.types import FileStat, PathSpec, PolicyDecision, Producer
 
 ByteSource = bytes | AsyncIterator[bytes]
 StreamName = Literal["stdout", "stderr"]
 # What a result said on stderr, newest piece first, each linked to what
 # came before it, so another piece links on without copying the rest.
 Said = tuple[bytes, "Said | None"]
+# What fstat answers of the file a redirect opened standard input on,
+# asked only by a command that wants it; None when nothing answers there.
+FstatFn = Callable[[], Awaitable[FileStat | None]]
+
+
+class OpenedStat:
+    """What fstat answers for the file a redirect opened, as a
+    descriptor holds the file and not its name: the stat of the name the
+    file has now (``where``, which the dispatcher moves along a rename
+    the line makes), read as asked, so what changes the file shows; and
+    once the line removes the file or renames another over it, the stat
+    it had just before (``keep``). Asking costs a stat and opening none,
+    so an input no command asks about adds no op.
+
+    Args:
+        stat (Callable[[PathSpec], Awaitable[FileStat | None]]): stats a
+            name.
+        where (PathSpec): the name the redirect opened, its links
+            followed.
+    """
+
+    def __init__(
+        self,
+        stat: Callable[[PathSpec], Awaitable[FileStat | None]],
+        where: PathSpec,
+    ) -> None:
+        self._stat = stat
+        self.where = where
+        self._kept = False
+        self._found: FileStat | None = None
+
+    async def __call__(self) -> FileStat | None:
+        if self._kept:
+            return self._found
+        return await self._stat(self.where)
+
+    def keep(self, found: FileStat | None) -> None:
+        """Answer ``found`` from now on, the file's name gone; the first
+        one kept stays.
+
+        Args:
+            found (FileStat | None): the file's stat while it had the
+                name.
+        """
+        if not self._kept:
+            self._found, self._kept = found, True
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +96,76 @@ class DeviceInput(bytes):
     command that asks whether a file, FIFO or socket is attached that none
     is: ripgrep asks before it searches stdin rather than the working
     directory (grep_cli::is_readable_stdin).
+
+    Args:
+        fstat (FstatFn | None): the device's stat, as fstat answers it;
+            None when nothing says which device.
+        path (str | None): the device the redirect opened, its links
+            resolved, which descriptor 0's own link names; None when
+            nothing says which.
     """
+
+    fstat: FstatFn | None
+    path: str | None
+
+    def __new__(
+        cls, fstat: FstatFn | None = None, path: str | None = None
+    ) -> "DeviceInput":
+        made = super().__new__(cls)
+        made.fstat = fstat
+        made.path = path
+        return made
+
+
+class DirectoryInput(AsyncIterator[bytes]):
+    """Standard input redirected from a directory (``< dir``).
+
+    open(2) lets a directory open for reading and every read of it fails,
+    so each pull raises EISDIR on standard input's name, which the command
+    reports as its own read error; and it tells a command that asks what
+    is attached that a directory is, without a read, as GNU diff's fstat
+    learns it, and which one, so an operand naming it is the same file.
+
+    Args:
+        path (str | None): the directory, its links resolved; None when
+            nothing says which.
+        fstat (FstatFn | None): the directory's stat, as fstat answers
+            it; None when nothing says which.
+    """
+
+    def __init__(
+        self, path: str | None = None, fstat: FstatFn | None = None
+    ) -> None:
+        self.path = path
+        self.fstat = fstat
+
+    async def __anext__(self) -> bytes:
+        raise fs_error("-", FsCondition.EISDIR)
+
+
+class UnreadableInput(AsyncIterator[bytes]):
+    """Standard input on a descriptor no read can use: one open for
+    writing only (``0<&1``), or none at all (``<&-``).
+
+    Every pull raises EBADF on standard input's name, which the command
+    reports as its own read error, however often it reads. With no
+    descriptor at all the fstat a command takes of what is attached and
+    the close it makes after reading fail too, which it reports in its
+    own words (``cat: closing standard input``); ``read`` says whether
+    this command pulled, so it has something to close.
+
+    Args:
+        closed (bool): no descriptor is open, rather than one open for
+            writing only.
+    """
+
+    def __init__(self, closed: bool) -> None:
+        self.closed = closed
+        self.read = False
+
+    async def __anext__(self) -> bytes:
+        self.read = True
+        raise ebadf("-", unopened=self.closed)
 
 
 class PipeEnd(Protocol):
@@ -90,6 +207,37 @@ class PipeStream(AsyncIterator[bytes]):
         self._stream = stream
         self.path = path
         self.end = end
+
+    async def __anext__(self) -> bytes:
+        return await anext(self._stream)
+
+    async def aclose(self) -> None:
+        closer = getattr(self._stream, "aclose", None)
+        if closer is not None:
+            await closer()
+
+
+class SizedInput(AsyncIterator[bytes]):
+    """Standard input read from a regular file, cut into pieces on its way
+    to a command, which still answers the file's stat as ``fstat`` does
+    (``wc < file`` sizes its columns by it).
+
+    Args:
+        stream (AsyncIterator[bytes]): the pieces.
+        fstat (FstatFn): the file's stat.
+        path (str | None): the file, its links resolved, which descriptor
+            0's own link names; None when nothing says which.
+    """
+
+    def __init__(
+        self,
+        stream: AsyncIterator[bytes],
+        fstat: FstatFn,
+        path: str | None = None,
+    ) -> None:
+        self._stream = stream
+        self.fstat = fstat
+        self.path = path
 
     async def __anext__(self) -> bytes:
         return await anext(self._stream)
@@ -156,6 +304,10 @@ class PathRecord:
             column order.
         modified (str | None): du's time for the entry under ``--time``,
             as its walk read it.
+        actions (tuple[int, ...] | None): the places, in find's list of
+            actions, of the ones the row reached, in the order it
+            reached them; None for a row of an expression that prints by
+            itself.
     """
 
     path: PathSpec
@@ -163,6 +315,7 @@ class PathRecord:
     size: int | None = None
     values: tuple[int, ...] = ()
     modified: str | None = None
+    actions: tuple[int, ...] | None = None
 
 
 class PathRow(Protocol):

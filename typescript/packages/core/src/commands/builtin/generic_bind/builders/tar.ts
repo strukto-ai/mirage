@@ -14,7 +14,7 @@
 
 import type { FileStat, PathSpec } from '../../../../types.ts'
 import { fileStreamOp, statOp } from '../../generic/crossmount/utils.ts'
-import { facts, parseFlags, tarGeneric } from '../../generic/tar/tar.ts'
+import { facts, matched, parseFlags, tarGeneric } from '../../generic/tar/tar.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
@@ -23,10 +23,18 @@ import { isDirOf, relayIsDirOf, walkOf } from '../archive_io.ts'
 import { dispatchOf } from '../../utils/links.ts'
 
 const tar: CommandFn = async (_accessor, paths, texts, ctx) => {
-  const parsed = parseFlags(ctx.flags)
-  if (parsed instanceof IOResult) return [null, parsed]
+  const typed = parseFlags(ctx.flags)
+  if (typed instanceof IOResult) return [null, typed]
   const files = commandFiles(ctx, paths)
-  const resolved = await resolveOrEmpty(files, paths)
+  // A word at a time, so a glob's matches stay with the word typed.
+  const resolved: PathSpec[] = []
+  const counts: number[] = []
+  for (const path of paths) {
+    const found = await resolveOrEmpty(files, [path])
+    resolved.push(...found)
+    counts.push(found.length)
+  }
+  const parsed = matched(typed, counts)
   const dispatch = dispatchOf(ctx)
   if (dispatch === undefined) throw new TypeError('tar: no workspace files')
   const walk = walkOf(files, dispatch, 'tar')

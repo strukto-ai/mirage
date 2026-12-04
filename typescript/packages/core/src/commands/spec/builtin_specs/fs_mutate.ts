@@ -92,6 +92,14 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument(['-s', '--symbolic-link'], { action: 'store_true' }),
       new Argument('--remove-destination', { action: 'store_true' }),
       new Argument('--attributes-only', { action: 'store_true' }),
+      new Argument('--sparse'),
+      new Argument('--reflink', { nargs: '?', attachedOnly: true }),
+      // coreutils 9.7 takes this and still refuses a directory over a link
+      // to one, so it changes nothing here either.
+      new Argument('--keep-directory-symlink', { action: 'store_true' }),
+      // -Z takes no context of its own; --context may name one.
+      new Argument('-Z', { action: 'store_true' }),
+      new Argument('--context', { nargs: '?', attachedOnly: true }),
       PATHS_OPERAND,
     ],
   }),

@@ -143,6 +143,14 @@ impl<'h> Book<'h> {
         self.inflate(name).await.map(|(data, _)| data)
     }
 
+    pub(super) async fn reserve(&mut self, bytes: u64) {
+        self.held = self.held.saturating_add(bytes);
+        self.spool
+            .host
+            .ask(Request::Memory { size: self.held })
+            .await;
+    }
+
     /// A part's bytes, kept: what they and the elements they open cost is
     /// added to what the book holds.
     pub(super) async fn keep(&mut self, name: &str) -> Option<Vec<u8>> {
@@ -159,7 +167,13 @@ impl<'h> Book<'h> {
             return None;
         }
         if let Some(data) = self.changed.get(&key(name)) {
-            let cost = data.len() as u64;
+            let cost = data.len() as u64 + self.tag_cost * opening_tags(data);
+            self.spool
+                .host
+                .ask(Request::Memory {
+                    size: self.held + cost,
+                })
+                .await;
             return Some((data.clone(), cost));
         }
         let entry = self.entry(name)?.clone();

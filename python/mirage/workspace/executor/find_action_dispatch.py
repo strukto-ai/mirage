@@ -37,6 +37,7 @@ from mirage.commands.builtin.utils.identity import Identity
 from mirage.commands.builtin.utils.links import link_view
 from mirage.context import (
     current_caller,
+    get_current_evaluation,
     get_current_session,
     reset_caller,
     set_program_invocation,
@@ -48,7 +49,8 @@ from mirage.core.generic.find import depth_first_order
 from mirage.errors.classify import is_entry_error
 from mirage.errors.fs import ebusy, enoent, enotempty, strerror_of
 from mirage.errors.posix import posix_phrase
-from mirage.errors.types import FsCondition
+from mirage.errors.types import BadDescriptorError, FsCondition
+from mirage.execution.process.table import ProcessTable
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.stream import (
     OutputStream,
@@ -57,7 +59,7 @@ from mirage.io.stream import (
     ensure_stream,
     materialize,
 )
-from mirage.io.types import ByteSource, IOResult, OutputState
+from mirage.io.types import ByteSource, IOResult, OutputState, UnreadableInput
 from mirage.rs.find import FindExpr
 from mirage.rs.stream import OpenStream, close_stream
 from mirage.runtime.types import DispatchFn
@@ -71,6 +73,8 @@ from mirage.utils.quote import quote_arg, shell_quote_always
 from mirage.utils.timezone import zone_from_env
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
+from mirage.workspace.evaluation import EvaluationContext
+from mirage.workspace.executor.fork import fork_command
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.lookup.constants import SHELL_ONLY_BUILTINS
@@ -81,6 +85,8 @@ from mirage.workspace.mount import MountRegistry
 from mirage.workspace.session import SessionState
 
 logger = logging.getLogger(__name__)
+
+_CANNOT_FORK = b"find: cannot fork: Resource temporarily unavailable\n"
 
 
 def exec_words(action: ExecAction, paths: list[str]) -> list[str]:
@@ -237,6 +243,44 @@ def exec_dir(path: str) -> tuple[str, str]:
     return head or "/", "./" + name
 
 
+def ok_prompt(action: ExecAction, path: str) -> bytes:
+    """What ``-ok`` and ``-okdir`` ask on stderr before a run: the head
+    word as typed, ``...``, and the row as find printed it, both
+    unquoted and with no newline, so ``-okdir`` names ``d/a.txt`` too.
+
+    Args:
+        action (ExecAction): the action.
+        path (str): the row as find printed it.
+    """
+    return encode_text(f"< {action.argv[0]} ... {path} > ? ")
+
+
+async def ok_answer(stdin: SharedStdin | None, kept: bytearray) -> bool:
+    """Read one answer to an ``-ok`` question off find's own input, as
+    GNU's find reads it: a line from its buffered reader, which keeps
+    what a read brought past the line for the next question and gives
+    none of it back, so nothing after find reads it. A line starting
+    ``y`` or ``Y`` agrees; any other line, the end of the input or an
+    input find cannot read (``<&-``) declines.
+
+    Args:
+        stdin (SharedStdin | None): find's own input, None for none.
+        kept (bytearray): what earlier reads brought past their line.
+    """
+    while b"\n" not in kept and stdin is not None:
+        try:
+            chunk = await anext(stdin)
+        except StopAsyncIteration:
+            break
+        except BadDescriptorError as exc:
+            logger.debug("find -ok cannot read its input: %s", exc)
+            break
+        kept.extend(chunk)
+    line, _, rest = bytes(kept).partition(b"\n")
+    kept[:] = rest
+    return line[:1] in (b"y", b"Y")
+
+
 async def _run_exec(
     execute_fn: ExecuteFn,
     session: SessionState | None,
@@ -247,10 +291,11 @@ async def _run_exec(
     links: NamespaceReader | None,
     action: ExecAction,
     paths: list[str],
-    stdin: SharedStdin | None,
+    stdin: ByteSource | None,
     where: str | None = None,
     utf8: bool = False,
     sink: JobConsole | None = None,
+    processes: ProcessTable | None = None,
 ) -> IOResult:
     """Start one ``-exec`` invocation, its output passed on as the child
     writes it (``line_output``).
@@ -260,8 +305,10 @@ async def _run_exec(
     counts as a failed run. That is decided by looking the head word up
     before the line runs (GNU fails in ``execvp``), never from the exit
     status: a program that exists and exits 127 keeps its own stderr and
-    is just a failed run. The run's status, read once its stdout has
-    ended, is the action's truth value.
+    is just a failed run. The run is a process find forks, a child of
+    find's own (``fork_command``), and one a signal ends is GNU's
+    ``find: 'cmd' terminated by signal N``, a failed run too. The run's
+    status, read once its stdout has ended, is the action's truth value.
 
     Args:
         execute_fn (ExecuteFn): runs a line in the session.
@@ -274,13 +321,17 @@ async def _run_exec(
         links (NamespaceReader | None): the session's links.
         action (ExecAction): the action.
         paths (list[str]): the match, or every match for a batched run.
-        stdin (SharedStdin | None): find's own input, one cursor shared
-            by every child; None keeps the ambient stdin.
+        stdin (ByteSource | None): find's own input, one cursor shared
+            by every child, or none at all for an ``-ok`` run; None keeps
+            the ambient stdin.
         where (str | None): ``-execdir``'s directory as printed, which the
             run enters first; None runs where find does.
         utf8 (bool): the line runs under a UTF-8 locale.
         sink (JobConsole | None): where find's statement writes, which
             each run's stderr goes to in order with its stdout.
+        processes (ProcessTable | None): the workspace's processes, which
+            the run joins as a child of find's; None runs the line as
+            find's own.
     """
     # GNU substitutes the matches into the words and only then hands
     # them to execvp, so the head looked up is the substituted one:
@@ -309,12 +360,21 @@ async def _run_exec(
     line = ("command " if shadowed else "") + shell_join(words)
     if where is not None:
         line = f"cd -- {shell_join([where])} && {line}"
-    # find stays its process and forks each program as a child of it.
-    process = current_caller().process
-    if process is not None:
-        process.one_command = False
+    context = get_current_evaluation()
+    if (
+        processes is None
+        or session is None
+        or context is None
+        or context.session is not session
+    ):
+        # Without the workspace's processes there is none to fork from,
+        # and find runs the line as its own.
+        process = current_caller().process
+        if process is not None:
+            process.one_command = False
+        context = None
 
-    async def run(relay: JobConsole) -> IOResult:
+    async def execute(relay: JobConsole) -> IOResult:
         token = (
             set_program_invocation(session) if session is not None else None
         )
@@ -326,9 +386,61 @@ async def _run_exec(
             if token is not None:
                 reset_caller(token)
 
+    async def run(relay: JobConsole) -> IOResult:
+        if context is None or processes is None:
+            return await execute(relay)
+        held: list[IOResult] = []
+
+        async def command(evaluation: EvaluationContext) -> int:
+            token = set_program_invocation(evaluation.session)
+            try:
+                held.append(
+                    await execute_fn(
+                        f"( {line} )",
+                        session_id=session_id,
+                        stdin=stdin,
+                        sink=relay,
+                    )
+                )
+            finally:
+                reset_caller(token)
+            return held[0].exit_code
+
+        try:
+            code, signaled = await fork_command(
+                context, processes, line, command, in_place=True
+            )
+        except BlockingIOError:
+            return IOResult(exit_code=1, stderr=_CANNOT_FORK)
+        io = held[0] if held else IOResult()
+        io.exit_code = code
+        if signaled is not None:
+            io.stderr = await materialize(io.stderr) + encode_text(
+                f"find: {quote_arg(head, utf8)} terminated by signal "
+                f"{signaled}\n"
+            )
+        return io
+
     stdout, io = line_output(run, sink=sink)
     io.stdout = stdout
     return io
+
+
+def _past_failure(
+    chain: list[tuple[int, FindAction | None]], place: int
+) -> int:
+    """Where a row's chain takes up once the ``-delete`` at ``place`` has
+    failed: past the ``ELSE_PLACE`` that names it, or the chain's end
+    when the row reaches nothing more.
+
+    Args:
+        chain (list[tuple[int, FindAction | None]]): the row's steps.
+        place (int): the place of the ``-delete`` that failed.
+    """
+    for at in range(len(chain) - 1):
+        if chain[at][0] == find_types.ELSE_PLACE and chain[at + 1][0] == place:
+            return at + 2
+    return len(chain)
 
 
 async def _delete_row(
@@ -807,20 +919,26 @@ async def _apply_find_actions(
     stdin: ByteSource | None = None,
     starts: list[PathSpec] | None = None,
     sink: JobConsole | None = None,
+    processes: ProcessTable | None = None,
 ) -> ByteSource | None:
     """Apply find's actions (-exec / -delete / -print0 / -ls / -printf)
     to its rows.
 
-    Per-VFS find handlers only emit matched paths. This dispatcher
-    layer re-reads the actions off the expression and applies them per
-    match, in the order they were written, the way GNU's implicit ``-a``
-    chain runs: each per-match ``-exec`` runs in turn and the first that
+    Per-VFS find handlers only emit matched paths, each with the
+    places of the actions its evaluation reached. This dispatcher layer
+    reads the actions off the expression and applies to each match the
+    ones it reached, in the order it reached them, the way GNU's
+    evaluation runs: each per-match ``-exec`` runs in turn and the first that
     fails ends the chain for that match, so a later ``-print`` (or
     ``-ls``, ``-print0``, ``-printf``, ``-delete``) sees only the
     matches every earlier ``-exec`` accepted (``-exec grep -q x {} ";"
     -print``), and ``-exec echo {} ";" -print -exec echo again {} ";"``
     alternates the three per match. A batched ``-exec ... {} +``
-    collects the match at its position and runs once after the walk; a
+    collects the match at its position and runs once after the walk; an
+    ``-ok`` or ``-okdir`` asks on stderr before each run (``ok_prompt``),
+    reads the answer off find's own input (``ok_answer``) and runs only
+    on a yes, with no standard input of its own, a no being false as a
+    failing run is; a
     failing batch is find's exit 1, as is a row it could not delete,
     list or stat for a ``-printf``, and either ends that row's chain; a
     failing per-match run is not, and neither is a command that cannot
@@ -828,10 +946,14 @@ async def _apply_find_actions(
     0.
     An action other than ``-print`` suppresses the implicit print.
     ``-delete`` runs at its position, so a later ``-exec`` sees the row
-    gone, and a row it cannot delete ends the chain with GNU's line and
-    find's exit 1. ``-ls`` renders the stat find already holds, as GNU's
-    does: GNU stats a start point when it opens the walk and any other
-    row only when a test needs it (``-size``, ``-mtime``, ``-newer``,
+    gone, and a row it cannot delete gets GNU's line and find's exit 1:
+    the ``-delete`` is false, so the row goes on to what its evaluation
+    reached past that failure (after the ``ELSE_PLACE`` that names the
+    ``-delete``), the next ``-o`` term's actions, or ends there; a
+    second ``-delete`` of a row the first removed fails so. ``-ls``
+    renders the stat find already holds,
+    as GNU's does: GNU stats a start point when it opens the walk and any
+    other row only when a test needs it (``-size``, ``-mtime``, ``-newer``,
     ``-empty``; ``-name`` and ``-type`` read the directory entry), so
     ``find d/f -delete -ls`` and ``find d -size -1k -delete -ls`` list
     the row they removed and exit 0, while ``find d -type f -delete
@@ -881,7 +1003,8 @@ async def _apply_find_actions(
             and group columns of ``-ls``.
         stdin (ByteSource | None): find's own input, which its ``-exec``
             children share as one cursor, as GNU's do (a pipe feeds one
-            reader, and a child that never reads leaves it for the next);
+            reader, and a child that never reads leaves it for the next),
+            and which ``-ok`` reads its answers from;
             None keeps the ambient stdin for every child.
         starts (list[PathSpec] | None): the start operands, whose rows
             GNU statted when it opened the walk; None or empty means the
@@ -895,6 +1018,8 @@ async def _apply_find_actions(
         ends (``IOResult.output``).
         sink (JobConsole | None): where find's statement writes, which
             each run's stderr goes to in order with its stdout.
+        processes (ProcessTable | None): the workspace's processes, which
+            each ``-exec`` run joins as a child of find's.
     """
     warned = b"".join(encode_text(f"{line}\n") for line in expr.warnings)
     reorders = expr.depth_first
@@ -926,6 +1051,7 @@ async def _apply_find_actions(
             starts[record.run]
             if starts and record.run < len(starts)
             else cwd_start,
+            record.actions,
         )
         for record in (
             sorted(
@@ -949,6 +1075,7 @@ async def _apply_find_actions(
     zone = zone_from_env(session.env if session is not None else None)
     once = SharedStdin(stdin) if stdin is not None else None
     links = reader_of(vfs) if vfs is not None else None
+    kept = bytearray()
     batches: dict[int, list[tuple[str | None, list[str]]]] = {}
     sinks: dict[str, list[bytes]] = {file: [] for file in expr.files}
     held: list[tuple[Channel, list[bytes]]] = []
@@ -1025,8 +1152,26 @@ async def _apply_find_actions(
     async def walk() -> AsyncGenerator[bytes, None]:
         nonlocal failed, walked
         walked = True
-        for match, start in matches:
+        for match, start, places in matches:
             path = match.raw_path or match.virtual
+            # A row runs the actions its evaluation reached; one that
+            # names none (the implicit print, a row from outside a walk)
+            # runs them all. A place below zero is no action: QUIT_PLACE
+            # and ELSE_PLACE mark where the row quits or ends.
+            chain: list[tuple[int, FindAction | None]] = (
+                list(enumerate(actions))
+                if places is None
+                else [
+                    (place, actions[place] if place >= 0 else None)
+                    for place in places
+                    if place < len(actions)
+                ]
+            )
+            at = 0
+            # A -quit after a command run for the row or a -delete is
+            # reached only once each has succeeded, which ends the rows
+            # here.
+            quits = whole = False
             # The stat -ls and -printf render is the one find already holds,
             # taken before any action of the chain can remove the row; a row
             # it never statted is looked up by the first action that reads
@@ -1036,7 +1181,16 @@ async def _apply_find_actions(
                 if stats and (statted or match.virtual in start_virtuals)
                 else None
             )
-            for position, action in enumerate(actions):
+            while at < len(chain):
+                position, action = chain[at]
+                at += 1
+                if action is None:
+                    if position == find_types.QUIT_PLACE:
+                        quits = True
+                        continue
+                    # What follows is for a -delete that failed.
+                    whole = True
+                    break
                 if isinstance(action, ExecAction):
                     where, arg = (
                         exec_dir(path) if action.in_dir else (None, path)
@@ -1052,6 +1206,13 @@ async def _apply_find_actions(
                             groups.append((where, [arg]))
                         continue
                     assert execute_fn is not None
+                    if action.ask:
+                        put(Channel.STDERR, ok_prompt(action, path))
+                        async with aclosing(flushed()) as rows:
+                            async for chunk in rows:
+                                yield chunk
+                        if not await ok_answer(once, kept):
+                            break
                     run = await _run_exec(
                         execute_fn,
                         session,
@@ -1062,10 +1223,11 @@ async def _apply_find_actions(
                         links,
                         action,
                         [arg],
-                        once,
+                        UnreadableInput(closed=True) if action.ask else once,
                         where,
                         expr.utf8,
                         sink,
+                        processes,
                     )
                     async with aclosing(ran(run)) as output:
                         async for chunk in output:
@@ -1115,17 +1277,23 @@ async def _apply_find_actions(
                     heard()
                     if not deleted:
                         failed = True
-                        break
+                        # A -delete that fails is false, and the row goes
+                        # on to what its evaluation reached past that.
+                        at = _past_failure(chain, position)
                 else:
                     put(
                         route(action.file),
                         encode_text(path)
                         + (b"\x00" if action.kind == "print0" else b"\n"),
                     )
+            else:
+                whole = True
             if size >= CHUNK_SIZE:
                 async with aclosing(flushed()) as rows:
                     async for chunk in rows:
                         yield chunk
+            if quits and whole:
+                break
         for position, action in enumerate(actions):
             if not isinstance(action, ExecAction):
                 continue
@@ -1145,6 +1313,7 @@ async def _apply_find_actions(
                     where,
                     expr.utf8,
                     sink,
+                    processes,
                 )
                 try:
                     async with aclosing(ran(run)) as output:

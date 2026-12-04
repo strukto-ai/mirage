@@ -10,6 +10,7 @@ use crate::regex::posix::{Options, Posix, Spans, Walk};
 pub(super) enum Scope {
     Regular,
     Symlink,
+    Hard,
 }
 
 enum Part {
@@ -25,6 +26,7 @@ struct Rule {
     occurrence: usize,
     regular: bool,
     symlink: bool,
+    hard: bool,
 }
 
 /// The expressions of a run, applied in the order typed.
@@ -114,7 +116,7 @@ fn rule(text: &[u8]) -> Result<(Rule, &[u8]), Vec<u8>> {
     let (pattern, rest) = delimited(&text[2..], delimiter).ok_or_else(|| INVALID.to_vec())?;
     let (raw, mut rest) = delimited(rest, delimiter).ok_or_else(|| INVALID.to_vec())?;
     let (mut global, mut ignore_case, mut extended) = (false, false, false);
-    let (mut regular, mut symlink) = (true, true);
+    let (mut regular, mut symlink, mut hard) = (true, true, true);
     let mut occurrence = 0usize;
     while let Some((&flag, tail)) = rest.split_first() {
         rest = tail;
@@ -123,15 +125,12 @@ fn rule(text: &[u8]) -> Result<(Rule, &[u8]), Vec<u8>> {
             b'g' => global = true,
             b'i' => ignore_case = true,
             b'x' => extended = true,
-            b'r' | b's' | b'h' | b'H' => {
-                if flag == b's' {
-                    symlink = true;
-                } else if flag == b'r' {
-                    regular = true;
-                }
-            }
+            b'r' => regular = true,
+            b's' => symlink = true,
+            b'h' => hard = true,
             b'R' => regular = false,
             b'S' => symlink = false,
+            b'H' => hard = false,
             b'0'..=b'9' => {
                 occurrence = occurrence
                     .saturating_mul(10)
@@ -164,6 +163,7 @@ fn rule(text: &[u8]) -> Result<(Rule, &[u8]), Vec<u8>> {
         occurrence: occurrence.max(1),
         regular,
         symlink,
+        hard,
     };
     Ok((rule, rest))
 }
@@ -253,6 +253,7 @@ impl Transforms {
             let applies = match scope {
                 Scope::Regular => rule.regular,
                 Scope::Symlink => rule.symlink,
+                Scope::Hard => rule.hard,
             };
             if applies {
                 if let Some(changed) = rule.apply(&name) {
@@ -304,6 +305,9 @@ mod tests {
         assert_eq!(apply(&["s/c/Z/"], "c.log", Scope::Symlink), "Z.log");
         assert_eq!(apply(&["s/c/Z/S"], "c.log", Scope::Symlink), "c.log");
         assert_eq!(apply(&["s/c/Z/R"], "c.log", Scope::Regular), "c.log");
+        assert_eq!(apply(&["s/c/Z/"], "c.log", Scope::Hard), "Z.log");
+        assert_eq!(apply(&["s/c/Z/H"], "c.log", Scope::Hard), "c.log");
+        assert_eq!(apply(&["s/c/Z/R"], "c.log", Scope::Hard), "Z.log");
     }
 
     #[test]

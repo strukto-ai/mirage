@@ -33,7 +33,7 @@ import type { CLI } from '../../../commands/cli/types.ts'
 import { invokedEnvNames, suppliedEnvNames } from '../../../commands/cli/walk.ts'
 import { UsageError } from '../../../commands/errors.ts'
 import { isBuiltinGrammar, registeredSpec } from '../../../commands/spec/builtins.ts'
-import { STANDARD_AFTER_SCAN } from '../../../commands/spec/constants.ts'
+import { BZIP2_FAMILY, STANDARD_AFTER_SCAN } from '../../../commands/spec/constants.ts'
 import { spreadOperands } from '../../../commands/spec/flag_view.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { standardRequest } from '../../../commands/spec/standard.ts'
@@ -64,6 +64,7 @@ import { compareCodePoints } from '../../../utils/sort.ts'
 import type { FollowOperands, SessionView, StatPath } from '../../../view/types.ts'
 import type { EvaluationContext } from '../../evaluation.ts'
 import { globOptions, resolveGlobs } from '../../expand/globs.ts'
+import type { ProcessTable } from '../../../execution/process/table.ts'
 import type { ExecuteFn } from '../../expand/types.ts'
 import type { ExecuteNodeDeps } from '../deps.ts'
 import type { CommandWorker, HandlerTarget, ResolvedCommand } from './resolved.ts'
@@ -85,7 +86,7 @@ import { ExecutionNode } from '../../types.ts'
 import { operandFollow } from '../builtins/links/links.ts'
 import { fanOutTraversal, runWithFanout, shouldFanOut } from '../fanout.ts'
 import { applyFindActions, openFindFiles, runListedFind } from '../find_action_dispatch.ts'
-import { resolveNewerRefs } from '../find_refs.ts'
+import { entryPaths, resolveNewerRefs, resolveSameFiles } from '../find_refs.ts'
 import { handleDisown } from '../builtins/disown/disown.ts'
 import { handleJobs } from '../builtins/jobs/jobs.ts'
 import { handleKill } from '../builtins/kill/kill.ts'
@@ -108,17 +109,21 @@ import {
   type CLIContext,
   type LeafCall,
 } from './cli.ts'
+import { dispatchStat } from '../../../commands/builtin/utils/paths.ts'
 import { optionError, parseFlags } from './flags.ts'
 import { runShellFunction } from './functions.ts'
 import {
   CWD_DEFAULT_RAW,
   defaultCwdOperand,
+  followedStdin,
+  STDIN_FOLLOWERS,
   mergeScopes,
   operandPaths,
   optionLoopExits,
   pathFlagScopes,
   routableScopes,
   routedOperands,
+  walkedStdin,
 } from './routing.ts'
 import {
   execNode,
@@ -192,6 +197,7 @@ async function finishFind(
   starts: readonly PathSpec[],
   signal: AbortSignal | undefined,
   sink?: JobConsole,
+  processes?: ProcessTable,
 ): Promise<ByteSource | null> {
   const session = context.session
   return applyFindActions(stdout, io, expr, registry, session.cwd, {
@@ -205,6 +211,7 @@ async function finishFind(
     starts,
     ...(signal !== undefined ? { signal } : {}),
     ...(sink !== undefined ? { sink } : {}),
+    ...(processes !== undefined ? { processes } : {}),
   })
 }
 
@@ -333,12 +340,31 @@ async function boundFind(
   try {
     const utf8 = utf8Locale(envSnapshot(session))
     const parsedFind = parseFind(spelledWords(parts.slice(1)), utf8)
-    // Every -newer reference is statted through the dispatcher here,
-    // once, before the expression is bound; a date GNU refuses stops the
-    // stats at the references typed before it.
+    // Every -newer and -samefile reference is statted through the
+    // dispatcher here, once, before the expression is bound; a date GNU
+    // refuses stops the stats at the references typed before it.
     const badDate = parsedFind.dateRefusal()
-    const refs = badDate === null ? parsedFind.newer : parsedFind.newer.slice(0, badDate[0])
+    let refs = badDate === null ? parsedFind.newer : parsedFind.newer.slice(0, badDate[0])
     let newerTimes: number[] = []
+    const followsRefs = lineFacts('find', parts, session.cwd).follows !== Follow.NONE
+    // A -samefile reference is read where it was typed among the -newer
+    // ones, so the first of either that is missing is the one named: the
+    // -newer references typed before it are statted first.
+    const same = badDate === null ? parsedFind.samefile : parsedFind.samefile.slice(0, badDate[1])
+    let sameFiles: string[] = []
+    let missed: [number, Uint8Array] | null = null
+    if (same.length > 0) {
+      ;[sameFiles, missed] = await resolveSameFiles(
+        same.map(([ref]) => ref),
+        registry,
+        session.cwd,
+        (path) => pathStat(dispatch, path),
+        namespace ?? null,
+        followsRefs,
+        utf8,
+      )
+    }
+    if (missed !== null) refs = refs.slice(0, same[missed[0]]?.[1] ?? 0)
     if (refs.length > 0) {
       let refErr: Uint8Array | null
       ;[newerTimes, refErr] = await resolveNewerRefs(
@@ -347,14 +373,23 @@ async function boundFind(
         session.cwd,
         (path) => pathStat(dispatch, path),
         namespace ?? null,
-        lineFacts('find', parts, session.cwd).follows !== Follow.NONE,
+        followsRefs,
         utf8,
       )
       if (refErr !== null) {
         return failed(cmdStr, 1, refErr)
       }
     }
-    if (badDate !== null) throw badDate[1]
+    if (missed !== null) return failed(cmdStr, 1, missed[1])
+    if (badDate !== null) throw badDate[2]
+    // Only -L, the last of the leading options, or -follow has the walk
+    // follow the links it meets; any other reads a link's own name.
+    const leading = spelledWords(parts.slice(1))
+      .slice(0, parsedFind.start)
+      .filter((word) => word === '-P' || word === '-H' || word === '-L')
+    const links = namespace === undefined ? null : namespace.sessionLinks()
+    const real =
+      links === null ? null : entryPaths(links, parsedFind.follow || leading.at(-1) === '-L')
     const starts = parts.slice(1).flatMap((p) => (typeof p === 'string' ? [] : [p.virtual]))
     findExpr = parsedFind.bind(
       newerTimes,
@@ -362,6 +397,8 @@ async function boundFind(
       envSnapshot(session),
       findIds(identityFrom(view)),
       registry.tryMountFor(starts[0] ?? session.cwd)?.vfs.name ?? null,
+      sameFiles,
+      real,
     )
   } catch (err) {
     if (err instanceof UsageError) {
@@ -546,6 +583,7 @@ async function runCrossMount(
       csScopes,
       mergeSignals(signal, context.frame.abortSignal),
       runCtx.sink,
+      runCtx.processes,
     )
     csExec.exitCode = csIo.exitCode
     csExec.stderr = await csIo.materializeStderr()
@@ -666,6 +704,7 @@ async function runSingleMount(
         paths,
         mergeSignals(signal, context.frame.abortSignal),
         runCtx.sink,
+        runCtx.processes,
       )
       fanNode.exitCode = fanIo.exitCode
       fanNode.stderr = await materialize(fanIo.stderr)
@@ -702,6 +741,7 @@ async function runSingleMount(
       paths,
       mergeSignals(signal, context.frame.abortSignal),
       runCtx.sink,
+      runCtx.processes,
     )
   }
   if (warnBytes !== null) {
@@ -713,7 +753,8 @@ async function runSingleMount(
 
 /**
  * Answer `--help` or `--version`, unless a scanned option's value refuses the
- * line first. Mirrors Python's _standard_answer.
+ * line first; a BZIP2_FAMILY program prints it on standard error.
+ * Mirrors Python's _standard_answer.
  */
 async function standardAnswer(
   cmdName: string,
@@ -745,6 +786,13 @@ async function standardAnswer(
         }),
       ]
     }
+  }
+  if (BZIP2_FAMILY.has(cmdName) && isBuiltinGrammar(cmdName, cmdSpec)) {
+    return [
+      null,
+      new IOResult({ stderr: standardOut }),
+      new ExecutionNode({ command: cmdStr, exitCode: 0, stderr: standardOut }),
+    ]
   }
   return [standardOut, new IOResult(), new ExecutionNode({ command: cmdStr, exitCode: 0 })]
 }
@@ -945,6 +993,13 @@ export async function handleCommand(
     cmdName = runs
     parts = [runs, option, ...parts.slice(1)]
   }
+  parts = followedStdin(
+    await walkedStdin(parts, stdin, dispatchStat(dispatch), (path) =>
+      namespace.sessionLinks(session).follow(path),
+    ),
+    stdin,
+    STDIN_FOLLOWERS.has(cmdName) ? lineFacts(cmdName, parts, session.cwd).follows : Follow.NONE,
+  )
 
   const follow = operandFollow(
     namespace.sessionLinks(session),
@@ -964,6 +1019,7 @@ export async function handleCommand(
     namespace,
     executeFn,
     ...(sink !== undefined ? { sink } : {}),
+    processes: jobTable.processes,
   }
 
   const runTree = async (

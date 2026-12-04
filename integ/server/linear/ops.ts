@@ -23,9 +23,10 @@ import type {
   Project,
   Team,
   WorkflowState,
+  User,
 } from '../../generated/linear/index.js'
 import { all, exec, one } from '../kit/typescript/sql.ts'
-import { plainWords } from '../kit/typescript/words.ts'
+import { stem } from '../kit/typescript/words.ts'
 import type { Ctx } from '../kit/typescript/route.ts'
 import type { JsonValue, Reply } from '../kit/typescript/types.ts'
 import { ISSUE_URL_BASE, WRITE_STAMP } from './config.ts'
@@ -305,13 +306,34 @@ export const issueLookup: Op = async (ctx, vars) => {
   return dataReply({ issues: { nodes } })
 }
 
-export const userLookup: Op = async (ctx, vars) => {
-  const email = pyDictOr(vars).email ?? null
+async function everyone(ctx: Parameters<Op>[0]): Promise<User[]> {
   const teams = await loadTeams(ctx.sql, ctx.tenant)
-  const rows = byTeamThenSeq(
+  return byTeamThenSeq(
     usersWhere(ctx.sql, 'tenant = ? ORDER BY seq ASC', ctx.tenant),
     teamSeqOf(teams),
   )
+}
+
+// The fake models no key holders, so the key is the first user's.
+export const viewer: Op = async (ctx) => {
+  const [first] = await everyone(ctx)
+  return first === undefined
+    ? errorsReply('Authentication required')
+    : dataReply({ viewer: userNode(first) })
+}
+
+// Linear assigns an issue only to someone it knows.
+async function strangeAssignee(
+  ctx: Parameters<Op>[0],
+  input: Record<string, JsonValue>,
+): Promise<boolean> {
+  const id = input.assigneeId
+  return typeof id === 'string' && !(await everyone(ctx)).some((user) => user.id === id)
+}
+
+export const userLookup: Op = async (ctx, vars) => {
+  const email = pyDictOr(vars).email ?? null
+  const rows = await everyone(ctx)
   const nodes: JsonValue[] = []
   for (const user of rows) {
     if ((user.email ?? null) === email) {
@@ -322,12 +344,32 @@ export const userLookup: Op = async (ctx, vars) => {
   return dataReply({ users: { nodes } })
 }
 
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+
+// What Linear's search finds, as the real one answered. Any of the words finds a
+// text, in any form, and a word asked alone also by its start ("lines" finds
+// "linear"). Quoted words stand together. It can miss a word inside a link, so
+// this always does.
+function searchFinds(text: string, term: string): boolean {
+  const held = wordsOf(text.replace(/\S*:\/\/\S*/g, ' '))
+  const asked = wordsOf(term)
+  if (term.startsWith('"')) return ` ${held.join(' ')}`.includes(` ${asked.join(' ')}`)
+  const start = (word: string): string => {
+    const root = stem(word)
+    return root.length > 2 && word.startsWith(root) ? root : word
+  }
+  return asked.some((word) =>
+    held.some(
+      (one) => stem(one) === stem(word) || (asked.length === 1 && one.startsWith(start(word))),
+    ),
+  )
+}
+
 // `first` is read the way the old fake read it, with `or`, so a first of 0
 // means 50 rather than an empty page, and a value that is not a number reaches
 // the length comparison exactly as it did there. The scan stops as soon as the
-// page is full, which for a substring match over every issue is the same set
-// as filtering and slicing. The title and description are matched by their
-// plain words only (`plainWords`), as Linear can miss a word inside a link.
+// page is full, which for a match over every issue is the same set
+// as filtering and slicing.
 //
 // The row order is the GLOBAL insertion order (Issue.seq, renumbered across
 // teams by afterSeed), not the per-team one: the old fake paged out of one
@@ -335,20 +377,20 @@ export const userLookup: Op = async (ctx, vars) => {
 // therefore selects a different SET of rows than a team-major order would.
 export const issueSearch: Op = async (ctx, vars) => {
   const v = pyDictOr(vars)
-  const term = pyStrOr(v.term).toLowerCase()
+  const term = pyStrOr(v.term).trim().toLowerCase()
   const limit = pyTruthy(v.first) ? (v.first as JsonValue) : 50
   const rows = all<Issue>(ctx.sql, `${ISSUE} WHERE tenant = ? ORDER BY seq ASC`, ctx.tenant)
   const refs = await loadRefs(ctx.sql, ctx.tenant)
+  const named = rows.filter((row) => row.identifier?.toLowerCase() === term)
+  const said = new Map<string, string>()
+  for (const { issueId, body } of all<Comment>(ctx.sql, `${COMMENT} WHERE tenant = ?`, ctx.tenant))
+    said.set(issueId, `${said.get(issueId) ?? ''} ${body ?? ''}`)
   const nodes: JsonValue[] = []
-  for (const row of rows) {
-    const haystack = [
-      plainWords(pyJoinPart(issueTitle(row))),
-      plainWords(pyJoinPart(issueDescription(row))),
-      pyJoinPart(row.identifier),
-    ]
-      .join(' ')
-      .toLowerCase()
-    if (haystack.includes(term)) nodes.push(searchNode(refs, row))
+  for (const row of named.length > 0 ? named : rows) {
+    const number = row.identifier?.split('-')[1] ?? ''
+    const text = `${pyJoinPart(issueTitle(row))} ${pyJoinPart(issueDescription(row))} ${number}`
+    if (named.length > 0 || searchFinds(`${text} ${said.get(row.id) ?? ''}`, term))
+      nodes.push(searchNode(refs, row))
     if (pyGe(nodes.length, limit)) break
   }
   return dataReply({ searchIssues: { nodes } })
@@ -357,7 +399,15 @@ export const issueSearch: Op = async (ctx, vars) => {
 // The five reference ids a create accepts and an update does not. They are
 // stored exactly as handed over, so an id that names nothing is stored and
 // renders null later.
-const CREATE_REFS = ['stateId', 'projectId', 'cycleId', 'assigneeId', 'creatorId'] as const
+const CREATE_REFS = [
+  'stateId',
+  'projectId',
+  'cycleId',
+  'assigneeId',
+  'creatorId',
+  'dueDate',
+  'parentId',
+] as const
 
 // A create checks the team and nothing else.
 export const issueCreate: Op = async (ctx, vars) => {
@@ -368,6 +418,7 @@ export const issueCreate: Op = async (ctx, vars) => {
       ? null
       : one<Team>(ctx.sql, `${TEAM} WHERE tenant = ? AND id = ?`, ctx.tenant, teamId)
   if (team === null) return errorsReply('team not found')
+  if (await strangeAssignee(ctx, input)) return errorsReply('Entity not found: User')
   // Every field is read before the first write, because a value the old fake
   // could not use raised before it appended anything. teamId is the ONLY one
   // it hashed here; the five reference ids were stored unexamined and only
@@ -402,8 +453,8 @@ export const issueCreate: Op = async (ctx, vars) => {
   exec(
     ctx.sql,
     'INSERT INTO Issue (tenant, id, teamId, identifier, number, title, description, priority, ' +
-      'raw, url, createdAt, updatedAt, stateId, projectId, cycleId, assigneeId, creatorId, seq) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'raw, url, createdAt, updatedAt, stateId, projectId, cycleId, assigneeId, creatorId, ' +
+      'dueDate, parentId, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ctx.tenant,
     id,
     team.id,
@@ -421,13 +472,15 @@ export const issueCreate: Op = async (ctx, vars) => {
     refIds.cycleId ?? null,
     refIds.assigneeId ?? null,
     refIds.creatorId ?? null,
+    refIds.dueDate ?? null,
+    refIds.parentId ?? null,
     await nextIssueSeq(ctx.sql, ctx.tenant),
   )
   await writeLabelLinks(ctx.sql, ctx.tenant, id, plainLabels(labelIds) ?? [])
   return dataReply({ issueCreate: { success: true, issue: { id, identifier } } })
 }
 
-// Seven updatable fields, and the list is not the create's list: cycleId and
+// Nine updatable fields, and the list is not the create's list: cycleId and
 // creatorId are settable at create and not afterwards. A key that is absent
 // leaves the column alone; a key present with null clears it.
 const UPDATABLE = [
@@ -437,6 +490,8 @@ const UPDATABLE = [
   'assigneeId',
   'priority',
   'projectId',
+  'dueDate',
+  'parentId',
 ] as const
 
 export const issueUpdate: Op = async (ctx, vars) => {
@@ -444,6 +499,7 @@ export const issueUpdate: Op = async (ctx, vars) => {
   const row = await issueById(ctx, idOf(v.id))
   if (row === null) return errorsReply('issue not found')
   const input = pyDictOr(v.input)
+  if (await strangeAssignee(ctx, input)) return errorsReply('Entity not found: User')
   const requestedState =
     typeof input.stateId === 'string'
       ? one<WorkflowState>(
@@ -771,6 +827,7 @@ export const OPS = new Map<string, Op>(
     issuecomments: issueComments,
     issuelookup: issueLookup,
     userlookup: userLookup,
+    viewer,
     issuesearch: issueSearch,
     issuecreate: issueCreate,
     issueupdate: issueUpdate,

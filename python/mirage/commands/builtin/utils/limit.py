@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import contextvars
 import inspect
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -39,7 +40,9 @@ async def run_with_timeout(
     """Wrap a coroutine with a deadline, mapping overrun to a timeout error.
 
     Used by eager builtins, dry-run, and VFS ops. Returns the coroutine
-    result unchanged when seconds is falsy or non-positive.
+    result unchanged when seconds is falsy or non-positive. Its timers
+    hold no context: a cancelled one stays on the loop until its time,
+    and would keep what the call's context holds alive that long.
 
     Args:
         coro (Awaitable[T]): the awaitable to run.
@@ -59,20 +62,21 @@ async def run_with_timeout(
         if inspect.iscoroutine(coro):
             coro.close()
         raise CommandTimeoutError(name or "?", seconds)
-    deadline = (
-        asyncio.timeout(seconds)
-        if start is None
-        else asyncio.timeout_at(start + seconds)
-    )
+    when = (loop.time() if start is None else start) + seconds
+    deadline = asyncio.timeout(None)
     timer = (
         None
         if reached is None
         else loop.call_at(
-            (loop.time() if start is None else start) + seconds, reached
+            when,
+            contextvars.copy_context().run,
+            reached,
+            context=contextvars.Context(),
         )
     )
     try:
         async with deadline:
+            contextvars.Context().run(deadline.reschedule, when)
             return await coro
     except TimeoutError as exc:
         if not deadline.expired():

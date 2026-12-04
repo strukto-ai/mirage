@@ -21,7 +21,14 @@ import {
   setRedirectPaths,
   type RedirectGuard,
 } from '../../context/session_context.ts'
-import { enoent, isAborting, isFsError, isMissingPath, strerrorOf } from '../../errors/fs.ts'
+import {
+  enoent,
+  isAborting,
+  isEisdir,
+  isFsError,
+  isMissingPath,
+  strerrorOf,
+} from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import { share, SharedInput } from '../../io/async_line_iterator.ts'
 import { chunks as byteChunks } from '../../io/cooperative.ts'
@@ -29,7 +36,14 @@ import { PipeClosed } from '../../io/errors.ts'
 import { spooledPair } from '../../io/spool.ts'
 import { asyncChain, discardStreams } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { DeviceInput, IOResult, materialize, PipeStream } from '../../io/types.ts'
+import {
+  DeviceInput,
+  DirectoryInput,
+  IOResult,
+  materialize,
+  PipeStream,
+  UnreadableInput,
+} from '../../io/types.ts'
 import type { MachineName } from '../../execution/types.ts'
 import { ByteWriter } from '../../io/writer.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
@@ -44,6 +58,7 @@ import {
   FD_STDIN,
   FD_STDOUT,
   OUTPUT_ONLY_BUILTINS,
+  SIGPIPE,
   SIGPIPE_STATUS,
 } from '../../shell/constants.ts'
 import {
@@ -54,9 +69,9 @@ import {
   FileInput,
   Inherited,
   namedDescriptor,
+  openedStats,
   Recorder,
   redirectOperations,
-  unreadableStdin,
   unsupportedDescriptor,
   type Descriptor,
   type StreamOwner,
@@ -66,8 +81,8 @@ import { getText, literalWord } from '../../shell/helpers.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { RedirectKind, type Redirect } from '../../shell/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
-import { walkSpelling } from '../../commands/builtin/utils/paths.ts'
-import { CycleError, endsAtDot, ownerPrefix, posixNormpath } from '../../utils/path.ts'
+import { followedTarget } from '../../commands/builtin/utils/paths.ts'
+import { endsAtDot, ownerPrefix } from '../../utils/path.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { DEV_PREFIX } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
@@ -86,9 +101,12 @@ import { descriptorName, routeRebound } from './builtins/exec/index.ts'
 import { toScope } from './builtins/scope.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, isUnwinding, takeStderr, takeStdout, type Unwinding } from './control.ts'
-import { createFile, openRead, soleStream, writeDescription } from './create.ts'
+import { createFile, openedStat, openRead, soleStream, writeDescription } from './create.ts'
 import { drained, pump } from './background.ts'
+import { brokenPipe, writerWords } from './broken_pipe.ts'
+import { builtinError } from './builtins/shared.ts'
 import { writeErrorLine } from './statement.ts'
+import { ignoredSignals } from './traps.ts'
 
 // What these return streams into a redirect's file as it is read; a file one
 // reads or writes meanwhile (awk's `print > f`, sed's `w f`, tee's operands)
@@ -116,6 +134,7 @@ const STREAM_OUTPUT_BUILTINS = new Set([
   'fmt',
   'od',
   'hexdump',
+  'hd',
   'strings',
   'rev',
   'tac',
@@ -149,6 +168,8 @@ const STREAM_OUTPUT_BUILTINS = new Set([
   'sha256sum',
   'sha384sum',
   'sha512sum',
+  'cksum',
+  'sum',
   'awk',
   'sed',
   'tee',
@@ -729,7 +750,7 @@ function outputRecorder(
     opened.source === null &&
     !opened.pipe
   ) {
-    const landed = followed(opened.scope, follow)
+    const landed = followedTarget(opened.scope, follow)
     recorder.outputFile = landed
     if (
       command !== null &&
@@ -967,15 +988,24 @@ async function openInput(
   r: Redirect,
   scope: PathSpec,
   owned: SharedInput[],
+  // Resolves a path's links, which name the directory a `<` opened.
+  follow: ((path: string) => string) | null = null,
 ): Promise<RedirectResult | null> {
   const { dispatch, session, inputs, outputs } = opened
   let source: ByteSource
   let endless = false
+  let directory = false
   try {
     ;[source, endless] = await openRead(dispatch, scope)
   } catch (error) {
     if (r.kind === RedirectKind.READWRITE && isMissingPath(error)) source = new Uint8Array()
-    else {
+    else if (r.kind !== RedirectKind.READWRITE && isEisdir(error)) {
+      source = new DirectoryInput(
+        followedTarget(scope, follow),
+        openedStat(dispatch, scope, follow),
+      )
+      directory = true
+    } else {
       if (isAborting(error)) throw error
       return opened.failed(redirectFailure(scope, error))
     }
@@ -986,7 +1016,12 @@ async function openInput(
   if (r.kind === RedirectKind.READWRITE) {
     const file = new FileDescription(scope, true)
     file.opened = true
-    file.source = new FileInput(file, data)
+    file.source = new FileInput(
+      file,
+      data,
+      openedStat(dispatch, scope, follow),
+      followedTarget(scope, follow),
+    )
     owned.push(file.source)
     try {
       await createFile(dispatch, session, scope, new Uint8Array(), true)
@@ -1000,16 +1035,25 @@ async function openInput(
     return null
   }
   opened.readPaths.set(r.fd, scope.virtual)
+  if (directory) {
+    // A directory reaches the command as itself, as a device does, so one
+    // that asks learns what is attached; each read of it fails.
+    inputs.set(r.fd, data)
+    return null
+  }
   if (endless || data instanceof PipeStream) opened.piped.add(r.fd)
-  const reading = new SharedInput(data, null, !(endless || data instanceof PipeStream))
+  const seekable = !(endless || data instanceof PipeStream)
+  const landed = data instanceof PipeStream ? null : followedTarget(scope, follow)
+  const fstat = data instanceof PipeStream ? null : openedStat(dispatch, scope, follow)
+  const reading = new SharedInput(data, null, seekable, fstat, null, landed)
   if (!(data instanceof PipeStream)) owned.push(reading)
   if (
-    !(data instanceof PipeStream) &&
+    fstat !== null &&
     !(await reading.lines.peek()) &&
     (await statType(dispatch, scope)) === FileType.CHAR_DEVICE
   ) {
     await reading.discard()
-    inputs.set(r.fd, new DeviceInput())
+    inputs.set(r.fd, DeviceInput.opened(fstat, landed))
     return null
   }
   inputs.set(r.fd, reading)
@@ -1259,7 +1303,7 @@ async function runRedirects(
     if (refusal !== null) return opened.failed(refusal)
     const failure =
       r.kind === RedirectKind.STDIN || r.kind === RedirectKind.READWRITE
-        ? await openInput(opened, r, scope, owned)
+        ? await openInput(opened, r, scope, owned, follow)
         : await openOutput(
             opened,
             r,
@@ -1287,6 +1331,7 @@ async function runRedirects(
       (file) => [file, () => recorder.hold(file)] as const,
     ),
   ]
+  const reading: Caller['reading'] = [...currentCaller().reading, ...openedStats(inputs.values())]
   let unwound: Unwinding | null = null
   let cancelled: Error | null = null
   let produced: MachineName | null = null
@@ -1337,16 +1382,18 @@ async function runRedirects(
       if (captureInput && given !== UNREADABLE) await pump(recorder, Channel.STDOUT, given)
     } else {
       try {
-        const result = await bindCaller({ ...currentCaller(), enclosing: recorder, streamed }, () =>
-          setRedirectPaths(command, targets, () =>
-            executeNode(
-              command,
-              context,
-              given === UNREADABLE ? unreadableStdin() : given,
-              callStack,
-              { sink: recorder },
+        const result = await bindCaller(
+          { ...currentCaller(), enclosing: recorder, reading, streamed },
+          () =>
+            setRedirectPaths(command, targets, () =>
+              executeNode(
+                command,
+                context,
+                given === UNREADABLE ? new UnreadableInput(closed.has(FD_STDIN)) : given,
+                callStack,
+                { sink: recorder },
+              ),
             ),
-          ),
         )
         refused = result[2].refused
         produced = producingMachine(result[1])
@@ -1363,9 +1410,35 @@ async function runRedirects(
       } catch (error) {
         if (!(error instanceof PipeClosed)) throw error
         // SIGPIPE ends a forked writer alone; a builtin's write, in a
-        // function or a group too, is the shell's, which dies.
-        if (!forked) throw new ExitSignal(SIGPIPE_STATUS)
-        io = new IOResult({ exitCode: SIGPIPE_STATUS })
+        // function or a group too, is the shell's, which dies, unless the
+        // shell ignores PIPE: then the write fails, and the command says so
+        // on its own stderr, a builtin as the shell with 1, a program in its
+        // own words with its own status (`brokenPipe`).
+        const ignored = ignoredSignals(session).has(SIGPIPE)
+        if (forked && !ignored) {
+          io = new IOResult({ exitCode: SIGPIPE_STATUS })
+        } else if (name !== '' && ignored) {
+          const [stderr, status] = forked
+            ? brokenPipe([name, ...args], session)
+            : [
+                builtinError(
+                  writerWords([name, ...args], session)[0] ?? name,
+                  'write error: Broken pipe',
+                ),
+                1,
+              ]
+          try {
+            if (stderr.byteLength > 0) await recorder.emit(Channel.STDERR, stderr)
+          } catch (failed) {
+            if (!(failed instanceof PipeClosed)) throw failed
+            console.debug(`${name}: its stderr is the closed pipe`)
+          }
+          io = new IOResult({ exitCode: status })
+        } else if (forked) {
+          io = new IOResult({ exitCode: SIGPIPE_STATUS })
+        } else {
+          throw new ExitSignal(SIGPIPE_STATUS)
+        }
         await recorder.finishWriter()
       }
     }
@@ -1429,27 +1502,16 @@ async function runRedirects(
   return [stdout, io, new ExecutionNode({ command: 'redirect', exitCode: io.exitCode, refused })]
 }
 
-/**
- * The file a target names once its links are resolved, walked as typed, links
- * before `..`, as its open walked it; a loop of links names itself.
- */
-function followed(scope: PathSpec, follow: ((path: string) => string) | null): string {
-  if (follow === null) return scope.virtual
-  try {
-    return posixNormpath(follow(walkSpelling(scope, follow)))
-  } catch (error) {
-    if (error instanceof CycleError) return scope.virtual
-    throw error
-  }
-}
-
 /** Whether two targets name one file, through links too. */
 function oneFile(
   first: PathSpec,
   second: PathSpec,
   follow: ((path: string) => string) | null,
 ): boolean {
-  return first.virtual === second.virtual || followed(first, follow) === followed(second, follow)
+  return (
+    first.virtual === second.virtual ||
+    followedTarget(first, follow) === followedTarget(second, follow)
+  )
 }
 
 function outputOnly(name: string, args: readonly string[]): boolean {
@@ -1600,12 +1662,17 @@ export async function redirectStdin(
         continue
       }
       const scope = PathSpec.fromStrPath(target as string | PathSpec, undefined, session.cwd)
+      if (descriptorOf(scope.virtual, noneOpen) === FD_STDIN) {
+        sources.set(r.fd, stdin)
+        continue
+      }
+      const kind = await statType(dispatch, scope)
       sources.set(
         r.fd,
-        descriptorOf(scope.virtual, noneOpen) === FD_STDIN
-          ? stdin
-          : (await statType(dispatch, scope)) === FileType.CHAR_DEVICE
-            ? new DeviceInput()
+        kind === FileType.CHAR_DEVICE
+          ? new DeviceInput()
+          : kind === FileType.DIRECTORY
+            ? new DirectoryInput()
             : new Uint8Array(),
       )
     } else sources.set(r.fd, new DeviceInput())

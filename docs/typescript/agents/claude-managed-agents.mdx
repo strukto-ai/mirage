@@ -14,6 +14,11 @@ icon: /images/claude-logo.svg
 
 [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) runs the agent on Anthropic's servers. In a [self-hosted environment](https://platform.claude.com/docs/en/managed-agents/self-hosted-sandboxes), a worker you run answers its `bash`, `read`, `write`, `edit`, `glob` and `grep` calls. `mirageTools(ws)` gives that worker Mirage's versions, so every call runs in the workspace, under its profile, mounts and policies. The worker only connects out to Anthropic, so it can run inside your own server.
 
+<div className="my-6">
+  <img noZoom src="/images/agent-claude-managed-agents-ts-light.svg" alt="The agent loop on Anthropic sends tool calls to an EnvironmentWorker on your side, where mirageTools(ws) runs them in a workspace; web_search and web_fetch stay on Anthropic." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-claude-managed-agents-ts-dark.svg" alt="The agent loop on Anthropic sends tool calls to an EnvironmentWorker on your side, where mirageTools(ws) runs them in a workspace; web_search and web_fetch stay on Anthropic." className="hidden dark:block w-full" />
+</div>
+
 ## Install
 
 ```bash

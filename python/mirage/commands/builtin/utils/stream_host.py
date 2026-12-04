@@ -30,6 +30,8 @@ from mirage.commands.builtin.utils.stream import (
     is_stdin,
     ranged_stream,
     resolve_source,
+    stdin_by_name,
+    stdin_unopened,
 )
 from mirage.commands.quote import quote_text
 from mirage.context.session_context import current_caller
@@ -134,6 +136,10 @@ class StreamHost:
             request names; None refuses both.
         zone (tzinfo): the session's zone, which a ``utime`` of a local
             time is read in.
+        keeps_open (bool): the command keeps each file it opened open
+            after reading it to its end, as mawk does, so with standard
+            input never open the first such file holds descriptor 0 and
+            a ``-`` read after it finds nothing (``stdin_unopened``).
     """
 
     def __init__(
@@ -154,13 +160,17 @@ class StreamHost:
         set_attrs: Callable[[PathSpec, SetAttrFields], Awaitable[None]]
         | None = None,
         zone: tzinfo = timezone.utc,
+        keeps_open: bool = False,
     ) -> None:
         self.set_attrs = set_attrs
+        self.reuses = keeps_open and stdin_unopened(stdin)
+        self.taken = False
         self.zone = zone
         self.operands = operands
         self.dash = dash
         self.command = command
         self.stream = stream
+        self.given = stdin
         self.stdin = resolve_source(stdin)
         self.shared = stdin if isinstance(stdin, SharedInput) else None
         self.left: tuple[bytes, int] = (b"", 0)
@@ -180,7 +190,16 @@ class StreamHost:
         self.outputs: dict[str, ByteWriter] = {}
         self.errors = ByteSpool()
 
-    async def stdin_view(self) -> AsyncIterator[bytes]:
+    async def stdin_view(
+        self, name: PathSpec | None = None
+    ) -> AsyncIterator[bytes]:
+        if self.taken:
+            return
+        named = None if name is None else stdin_by_name(self.given, name)
+        if named is not None:
+            async for chunk in named:
+                yield chunk
+            return
         if self.shared is None:
             async for chunk in self.stdin:
                 yield chunk
@@ -213,6 +232,11 @@ class StreamHost:
             else caller_stream(self.dispatch, self.caller, path)
         )
         async with aclosing(chunks(stream)) as source:
+            first = await anext(source, None)
+            self.taken = self.taken or self.reuses
+            if first is None:
+                return
+            yield first
             async for chunk in source:
                 yield chunk
 
@@ -240,7 +264,7 @@ class StreamHost:
             path = PathSpec.from_str_path(name, cwd=self.cwd.virtual)
         if path is not None:
             if is_stdin(path, self.dash):
-                return self.stdin_view()
+                return self.stdin_view(path)
             return self.read_path(path, self.local is None or self.local(path))
         if name in STDIN_NAMES:
             return self.stdin_view()
@@ -527,8 +551,9 @@ class StreamHost:
 
     async def _path_op(self, op: str, name: str) -> Served:
         """Unlink, make (one level) or stat a path; a stat answers what
-        stands there, ``dir`` or ``file``, with its permission bits and
-        time, or why it found nothing."""
+        stands there, ``dir`` or ``file``, with its permission bits, its
+        time and its length where one is known, or why it found
+        nothing."""
         if self.dispatch is None:
             return Served({"fatal": "file output requires a workspace"})
         path = PathSpec.from_str_path(text_view(name), cwd=self.cwd.virtual)
@@ -543,6 +568,11 @@ class StreamHost:
             {
                 "kind": kind,
                 "mode": posix_mode(found) & 0o7777,
+                **(
+                    {"length": found.size}
+                    if kind == "file" and found.size is not None
+                    else {}
+                ),
                 **self._stamp(found.modified),
             }
         )
@@ -799,7 +829,8 @@ async def hosted_stream(
     """Run a stream that reaches files through ``host``, yielding its
     output as it settles; output closed early still lets what it wrote to
     its files land. The engine opens on the first pull, so output closed
-    before one holds none.
+    before one holds none. What it says on stderr goes to a reader
+    keeping errors among the output before the chunk that follows it.
 
     Args:
         kind (str): the mirage-rs stream.
@@ -808,9 +839,11 @@ async def hosted_stream(
         io (IOResult): receives the exit status and stderr.
     """
     engine = open_stream(kind, config)
+    told = 0
     try:
         async with aclosing(serve_requests(engine, host)) as output:
             async for chunk in output:
+                told = await tell_errors(host.errors, told, io)
                 yield chunk
     except GeneratorExit:
         if engine.cancel():
@@ -818,8 +851,24 @@ async def hosted_stream(
         raise
     finally:
         io.exit_code = engine.status()
-        io.stderr = await host.errors.output()
+        io.stderr = await host.errors.output(told)
         await host.close()
+
+
+async def tell_errors(errors: ByteSpool, told: int, io: IOResult) -> int:
+    """Hand ``io`` what ``errors`` gained past ``told`` when a reader keeps
+    errors among the output; where the bytes still to go start.
+
+    Args:
+        errors (ByteSpool): the stream's stderr so far.
+        told (int): how much of it went out already.
+        io (IOResult): the stream's result.
+    """
+    size = errors.size
+    if io.stderr_pieces is None or size == told:
+        return told
+    io.add_stderr(await errors.read(told, size - told))
+    return size
 
 
 async def _close(source: AsyncIterator[bytes]) -> None:
@@ -828,4 +877,4 @@ async def _close(source: AsyncIterator[bytes]) -> None:
         await close()
 
 
-__all__ = ["StreamHost", "hosted_stream"]
+__all__ = ["StreamHost", "hosted_stream", "tell_errors"]

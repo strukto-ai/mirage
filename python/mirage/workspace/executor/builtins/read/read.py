@@ -18,7 +18,8 @@ from typing import Any
 
 from mirage._rs import Shell
 from mirage.commands.spec.shell import SHELL_SPECS, parse_shell_options
-from mirage.errors.types import BadDescriptorError
+from mirage.errors.fs import fs_strerror
+from mirage.errors.types import BadDescriptorError, FileTooLargeError
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import AsyncLineIterator, line_buffer
 from mirage.io.memory import check_memory
@@ -433,6 +434,14 @@ async def handle_read(
             # stdin is closed or write-only (`read x <&-`, `read x 0<&1`).
             return _read_refusal(
                 f"{shell_voice()}read: read error: 0: Bad file descriptor\n"
+            )
+        except (IsADirectoryError, FileTooLargeError) as exc:
+            # A directory opens and refuses the read (`read x < dir`):
+            # bash names the descriptor and assigns nothing.
+            source_fd = str(flags["u"]) if "u" in flags else "0"
+            return _read_refusal(
+                f"{shell_voice()}read: read error: {source_fd}: "
+                f"{fs_strerror(exc)}\n"
             )
         if got is None:
             code = 128 + (session.fatal_signal or 0)

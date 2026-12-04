@@ -64,6 +64,7 @@ CLI_SERVICES: dict[str, tuple[str, ...]] = {
     "gws": ("google_api", "google", "gdocs", "gmail", "gsheets"),
     "hf": ("hf_hub", "hf_buckets"),
     "himalaya": ("email",),
+    "hubspot": ("hubspot",),
     "linear": ("linear",),
     "ntn": ("notion",),
     "office": (),

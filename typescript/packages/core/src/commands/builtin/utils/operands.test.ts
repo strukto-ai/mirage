@@ -14,10 +14,18 @@
 
 import { describe, expect, it } from 'vitest'
 import type { MountView } from '../../../view/types.ts'
-import type { FileStat } from '../../../types.ts'
-import { FileType, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
-import { mountPoints, splitReadable } from './operands.ts'
+import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import {
+  errorsFirst,
+  mountPoints,
+  operandStat,
+  perOperand,
+  say,
+  splitInOrder,
+  splitReadable,
+} from './operands.ts'
 import { mountParentReaddir, mountParentStat } from './wrap.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 
@@ -136,4 +144,111 @@ describe('mountParentStat', () => {
     const st = mountParentStat(absentStat, mountsOf(['/ghost/deep'], ['/ghost/deep']))
     await expect(st('/ghost')).rejects.toThrow()
   })
+})
+
+// A path the backend misses but a mount sits under is answered from the
+// namespace; with nothing under it, or no namespace stat to ask, or a
+// namespace stat that finds nothing either, the backend's miss stands, and a
+// failure that is not the file's own propagates.
+describe('operandStat', () => {
+  const under = (roots: string[]) =>
+    ({ visibleDescendants: () => roots, isRoot: () => false }) as unknown as MountView
+  const missing = (p: PathSpec) => Promise.reject(enoent(p))
+  const row = new FileStat({ name: 'repos', type: FileType.DIRECTORY })
+
+  it('answers a path mounts sit under from the namespace', async () => {
+    const found = await operandStat(
+      spec('/repos'),
+      missing,
+      () => Promise.resolve(row),
+      under(['/repos/a']),
+    )
+    expect(found).toBe(row)
+  })
+
+  it.each([
+    ['nothing is under it', null, under([])],
+    ['no namespace stat is given', null, under(['/repos/a'])],
+    ['the namespace finds nothing', () => Promise.resolve(null), under(['/repos/a'])],
+  ])('keeps the miss when %s', async (_name, statPath, mounts) => {
+    await expect(operandStat(spec('/repos'), missing, statPath, mounts)).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+
+  it('lets a failure that is not the file own propagate', async () => {
+    const broken = () => Promise.reject(new Error('backend down'))
+    await expect(operandStat(spec('/repos'), broken, null, under(['/a']))).rejects.toThrow(
+      'backend down',
+    )
+  })
+})
+
+it('has no mount points without mounts', () => {
+  expect(mountPoints(undefined, '/')).toEqual([])
+})
+
+// A directory operand of a read command is refused where it stood.
+it('refuses a directory operand as one', async () => {
+  const stat = (p: PathSpec) =>
+    Promise.resolve(new FileStat({ name: p.virtual.slice(1), type: FileType.DIRECTORY }))
+  expect(await splitInOrder([spec('/d')], stat, 'cat')).toEqual(['cat: /d: Is a directory\n'])
+})
+
+// A line said after streamed stderr lands after all of it.
+it('says a line after streamed stderr', async () => {
+  async function* streamed(): AsyncIterable<Uint8Array> {
+    await Promise.resolve()
+    yield new TextEncoder().encode('first\n')
+  }
+  const io = new IOResult({ stderr: streamed() })
+  await say(io, 'second\n')
+  expect(new TextDecoder().decode(io.stderr as Uint8Array)).toBe('first\nsecond\n')
+})
+
+// With no operand the command reads stdin, empty when there is none; a failed
+// operand's line is said where it stood.
+it('runs each operand in turn, or stdin without one', async () => {
+  const io = new IOResult()
+  const seen: Uint8Array[] = []
+  const each = async function* (source: ByteSource): AsyncIterable<Uint8Array> {
+    const data = await materialize(source)
+    seen.push(data)
+    yield data
+  }
+  expect(
+    await materialize(
+      perOperand(
+        [],
+        () =>
+          (async function* () {
+            await Promise.resolve()
+            yield* []
+          })(),
+        null,
+        io,
+        'cat',
+        each,
+      ),
+    ),
+  ).toEqual(new Uint8Array())
+  expect(seen).toEqual([new Uint8Array()])
+  const stream = async function* (): AsyncIterable<Uint8Array> {
+    await Promise.resolve()
+    yield new TextEncoder().encode('a\n')
+  }
+  const line = 'cat: /gone: No such file or directory\n'
+  const out = perOperand([line, spec('/a')], stream, null, io, 'cat', each)
+  expect(new TextDecoder().decode(await materialize(out))).toBe('a\n')
+  expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(line)
+})
+
+// A command that prints nothing still says the split's lines, exit 1.
+it('says the split lines when the command printed nothing', async () => {
+  const [out, io] = await errorsFirst([null, new IOResult()], 'rev: /gone: No such file\n')
+  expect([out, io.exitCode, new TextDecoder().decode(io.stderr as Uint8Array)]).toEqual([
+    null,
+    1,
+    'rev: /gone: No such file\n',
+  ])
 })

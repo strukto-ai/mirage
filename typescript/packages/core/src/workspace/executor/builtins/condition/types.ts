@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { ByteSource } from '../../../../io/types.ts'
 import type { EntryGate } from '../../../../policy/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { LinkView } from '../../../../view/types.ts'
@@ -140,4 +141,7 @@ export interface CondContext {
   // Expands a `-v` operand's subscript given as text, as `test` does and
   // `[[` does not; absent keeps it as typed.
   subscripts?: SubscriptFn
+  // Standard input, which a test of `/dev/stdin` (or `/dev/fd/0`) asks what
+  // it is attached to, as bash fstats the descriptor.
+  stdin?: ByteSource | null
 }

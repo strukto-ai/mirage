@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import '../runtime/engines.ts'
 import { describe, expect, it, vi } from 'vitest'
 import type { CacheConfig } from '../cache/file/config.ts'
 import type { FileCacheMixin } from '../cache/file/mixin.ts'
@@ -727,7 +728,7 @@ describe('Workspace.unmount', () => {
         await expect(ws.vfs.stat('/')).resolves.toMatchObject({ type: FileType.DIRECTORY })
         const result = await ws.shell('ls /')
         expect(result.exitCode).toBe(0)
-        expect(result.stdoutText).toBe('dev\nusr\n')
+        expect(result.stdoutText).toBe(explicitRoot ? 'dev\nusr\n' : 'bin\ndev\nusr\n')
         expect(result.stderrText).toBe('')
       } finally {
         await ws.close()

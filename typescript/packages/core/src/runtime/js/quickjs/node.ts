@@ -15,9 +15,8 @@
 import shim from '../../../generated/quickjs_shim.ts'
 
 // Node's common APIs over qjs's std and os, as a function that takes the
-// program's argv and script path. shim.js is embedded at build time
-// (scripts/embed-runtime.mjs), since a page has no file to read it from;
-// its twin in the python package must stay byte-identical (test_node.py).
+// program's argv and script path. The build embeds the guest script
+// shipped by the Python package so it also runs in a browser.
 export const NODE_SHIM: string = shim
 
 /**

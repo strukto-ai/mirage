@@ -20,7 +20,7 @@ import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { resolveIssue, textOrStdin } from '../util.ts'
+import { issueFields, resolveIssue, teamIdOf, textOrStdin } from '../util.ts'
 import { firstText } from '../../../operand.ts'
 
 export async function update(
@@ -35,10 +35,15 @@ export async function update(
   if (fl.asStr('description') !== undefined || ctx.stdin !== null) {
     description = await textOrStdin(fl.asStr('description'), ctx.stdin, 'description is required')
   }
+  const named = Boolean(fl.asStr('state')) || fl.asList('label').length > 0
+  const fields = await issueFields(accessor, fl, named ? await teamIdOf(accessor, issueId) : '')
+  if (fl.asBool('clear_due_date')) fields.dueDate = null
+  if (fl.asBool('clear_parent')) fields.parentId = null
   const issue = await issueUpdate(accessor.transport, {
     issueId,
     title: fl.asStr('title') ?? null,
     description,
+    fields,
   })
   return [jsonBytes(normalizeIssue(issue)), new IOResult()]
 }

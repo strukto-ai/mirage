@@ -550,13 +550,16 @@ export class MachineTable {
    * held is then paused, every held handle staying held until then so no
    * other workspace takes it first; a handle whose close failed is still
    * paused. A machine Mirage started is paused either way, and with
-   * `destroy` (the workspace is being deleted) it is removed instead.
+   * `destroy` (the workspace is being deleted) it is removed instead. A
+   * machine a connect is still starting is waited for first
+   * (`MachineHandle.settled`), so it counts as one Mirage started.
    *
    * @param pause the machines to pause after closing, by name; null closes only.
    * @param destroy remove the machines Mirage started rather than pause them.
    */
   async close(pause: ReadonlySet<string> | null = null, destroy = false): Promise<void> {
     const held = [...this.byName].filter(([, handle]) => HOLDERS.get(handle) === this)
+    await Promise.allSettled(held.map(([, handle]) => handle.settled()))
     const started = held.filter(([, handle]) => handle.startedByMirage).map(([name]) => name)
     let results: PromiseSettledResult<void>[]
     if (destroy) results = await this.closeThenDestroy(held)

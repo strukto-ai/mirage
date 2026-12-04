@@ -16,6 +16,8 @@ import { decodeBase64 } from '../../utils/base64.ts'
 import { type TokenManager, gmailBase, googleGet, googleRequest } from '../google/client.ts'
 import { compactJsonBytes } from '../render/json.ts'
 
+const QUOTED = /"(?:\\.|[^"\\])*"/g
+
 interface GmailBody {
   data?: string
   size?: number
@@ -80,7 +82,7 @@ export async function listMessages(
   opts: ListMessagesOptions = {},
 ): Promise<GmailMessageStub[]> {
   const [stubs] = await listMessagePage(tokenManager, opts)
-  return stubs
+  return stubs.slice(0, opts.maxResults ?? 50)
 }
 
 export async function getMessageRaw(
@@ -91,7 +93,7 @@ export async function getMessageRaw(
   return (await googleGet(tokenManager, url)) as GmailMessageRaw
 }
 
-function base64UrlDecodeToBytes(input: string): Uint8Array {
+export function base64UrlDecodeToBytes(input: string): Uint8Array {
   const padded = input + '=='.slice((input.length + 2) % 4)
   return decodeBase64(padded.replace(/-/g, '+').replace(/_/g, '/'))
 }
@@ -172,9 +174,10 @@ export function extractHeader(headers: GmailPayload['headers'], name: string): s
 }
 
 export function parseAddress(raw: string) {
-  if (raw.includes('<') && raw.includes('>')) {
-    const lt = raw.indexOf('<')
-    const gt = raw.indexOf('>')
+  const bare = raw.replace(QUOTED, (quoted) => ' '.repeat(quoted.length))
+  const lt = bare.indexOf('<')
+  const gt = bare.indexOf('>')
+  if (lt > -1 && lt < gt) {
     const name = raw.slice(0, lt).trim().replace(/^"|"$/g, '')
     const email = raw.slice(lt + 1, gt).trim()
     return { name, email }
@@ -202,11 +205,9 @@ export async function getAttachment(
 }
 
 export function extractAttachments(payload: GmailPayload | undefined) {
-  if (payload === undefined) return []
   const attachments: { filename: string; attachmentId: string; size: number; mimeType: string }[] =
     []
-  const parts = payload.parts ?? []
-  for (const part of parts) {
+  for (const part of payload?.parts ?? []) {
     const filename = part.filename ?? ''
     const body = part.body ?? {}
     const attachmentId = body.attachmentId ?? ''
@@ -218,19 +219,7 @@ export function extractAttachments(payload: GmailPayload | undefined) {
         mimeType: part.mimeType ?? '',
       })
     }
-    for (const sub of part.parts ?? []) {
-      const fn = sub.filename ?? ''
-      const bd = sub.body ?? {}
-      const aid = bd.attachmentId ?? ''
-      if (fn !== '' && aid !== '') {
-        attachments.push({
-          filename: fn,
-          attachmentId: aid,
-          size: bd.size ?? 0,
-          mimeType: sub.mimeType ?? '',
-        })
-      }
-    }
+    attachments.push(...extractAttachments(part))
   }
   return attachments
 }

@@ -71,6 +71,7 @@ describe('gws tree', () => {
       'slides',
       'calendar',
       'forms',
+      'people',
       'gmail',
     ])
     expect(cliSpecFor('gws')).toBe(GWS)
@@ -85,6 +86,15 @@ describe('gws tree', () => {
       'copy',
       'delete',
       'export',
+    ])
+    expect(leaf('sheets', 'spreadsheets', 'values').subcommands.map((v) => v.name)).toEqual([
+      'get',
+      'update',
+      'append',
+      'clear',
+      'batchGet',
+      'batchUpdate',
+      'batchClear',
     ])
     expect(leaf('slides').subcommands.map((v) => v.name)).toEqual(['presentations'])
     expect(leaf('slides', 'presentations').subcommands.map((v) => v.name)).toEqual([
@@ -102,7 +112,17 @@ describe('gws tree', () => {
       'get',
       'send',
       'trash',
+      'batchModify',
+      'modify',
+      'untrash',
       'attachments',
+    ])
+    expect(leaf('gmail', 'users', 'threads').subcommands.map((v) => v.name)).toEqual([
+      'get',
+      'list',
+      'modify',
+      'trash',
+      'untrash',
     ])
     expect(
       GWS.handlers[['gmail', 'users', 'messages', 'attachments', 'get'].join(' ')]?.fn,
@@ -138,12 +158,14 @@ describe('gws tree', () => {
       'calendars',
       'events',
       'freebusy',
+      'settings',
     ])
     expect(leaf('calendar', 'events').subcommands.map((v) => v.name)).toEqual([
       'list',
       'get',
       'insert',
       'patch',
+      'update',
       'delete',
     ])
     expect(GWS.handlers[['calendar', 'events', 'list'].join(' ')]?.write).toBe(false)
@@ -152,6 +174,17 @@ describe('gws tree', () => {
     // freebusy.query is a POST that mutates nothing, but write follows the
     // HTTP verb everywhere else in the tree and a second rule would be worse.
     expect(GWS.handlers[['calendar', 'freebusy', 'query'].join(' ')]?.write).toBe(true)
+  })
+
+  it('nests people passthroughs by discovery resource', () => {
+    expect(leaf('people').subcommands.map((v) => v.name)).toEqual([
+      'people',
+      'otherContacts',
+      'contactGroups',
+    ])
+    expect(leaf('people', 'people', 'connections').subcommands.map((v) => v.name)).toEqual(['list'])
+    expect(GWS.handlers['people people searchContacts']?.write).toBe(false)
+    expect(GWS.handlers['people people updateContact']?.write).toBe(true)
   })
 
   it('nests forms passthroughs by discovery resource', () => {
@@ -191,6 +224,34 @@ describe('gws api passthrough', () => {
     expect(path).toBe('/calendars/en.usa%23holiday%40group.v.calendar.google.com/events')
     expect(query).toEqual({})
     expect(fillPath('/files/{fileId}', { fileId: '1AbC-_dEf' })[0]).toBe('/files/1AbC-_dEf')
+  })
+
+  it('fillPath keeps the slashes of a resource name', () => {
+    expect(fillPath('/{+resourceName}/connections', { resourceName: 'people/me' })[0]).toBe(
+      '/people/me/connections',
+    )
+    expect(fillPath('/{+resourceName}', { resourceName: 'people/c#1' })[0]).toBe('/people/c%231')
+    expect(() => fillPath('/{+resourceName}', { resourceName: 'people/../files' })).toThrow(
+      "Resource name must not contain path traversal ('..') segments: people/../files",
+    )
+  })
+
+  it('sends an array parameter once per value', async () => {
+    vi.mocked(client.googleGet).mockReset().mockResolvedValue({ responses: [] })
+    await runGwsMethod(
+      method('people.people.getBatchGet'),
+      ACCESSOR,
+      [],
+      [],
+      context({
+        flags: { params: '{"resourceNames": ["people/c1", "people/c2"], "personFields": "names"}' },
+      }),
+    )
+    const call = vi.mocked(client.googleGet).mock.calls.at(-1)
+    expect(call?.[1]).toMatch(
+      /\/v1\/people:batchGet\?resourceNames=people%2Fc1&resourceNames=people%2Fc2$/,
+    )
+    expect(call?.[2]).toEqual({ personFields: 'names' })
   })
 
   it('fillPath substitutes and leaves query params', () => {
@@ -460,6 +521,30 @@ describe('gws api passthrough', () => {
       context({ flags: { params: '{"fileId": "f1"}' } }),
     )
     expect(vi.mocked(client.googleGetStream).mock.calls[0]?.[1]).toMatch(/\/files\/f1\/export$/)
+  })
+
+  it('streams the file of a media download', async () => {
+    vi.mocked(client.googleGetStream).mockReset()
+    await runGwsMethod(
+      method('drive.files.get'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { params: '{"fileId": "f1", "alt": "media"}' } }),
+    )
+    const url = vi.mocked(client.googleGetStream).mock.calls[0]?.[1]
+    expect(url).toMatch(/\/files\/f1\?alt=media$/)
+  })
+
+  // Twin of test_a_write_asking_for_media_is_still_sent.
+  it('still sends a write that asks for media', async () => {
+    vi.mocked(client.googleGetStream).mockReset()
+    vi.mocked(client.googleRequest).mockReset().mockResolvedValue({ id: 'f1' })
+    const flags = { params: '{"fileId": "f1", "alt": "media"}', json: '{"name": "renamed.pdf"}' }
+    await runGwsMethod(method('drive.files.update'), ACCESSOR, [], [], context({ flags }))
+    expect(vi.mocked(client.googleGetStream)).not.toHaveBeenCalled()
+    const call = vi.mocked(client.googleRequest).mock.calls.at(-1)
+    expect([call?.[1], call?.[3]?.json]).toEqual(['PATCH', { name: 'renamed.pdf' }])
   })
 
   it.each([null, 4])('files export streams and closes after %s bytes', async (count) => {

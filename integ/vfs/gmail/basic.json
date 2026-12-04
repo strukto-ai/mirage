@@ -10,7 +10,7 @@
       "command": "ls /mail",
       "expect": {
         "exit": 0,
-        "stdout": "DRAFT\nINBOX\nSENT\nTRASH\nUNREAD\nexpenses\n",
+        "stdout": "CATEGORY_FORUMS\nCATEGORY_PERSONAL\nCATEGORY_PROMOTIONS\nCATEGORY_SOCIAL\nCATEGORY_UPDATES\nCHAT\nDRAFT\nIMPORTANT\nINBOX\nSENT\nSPAM\nSTARRED\nTRASH\nUNREAD\nexpenses\n",
         "stderr": ""
       }
     },
@@ -484,7 +484,7 @@
       "command": "file /mail/INBOX/2026-01-05/Q2_Budget_Review__msg0001/notes.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/mail/INBOX/2026-01-05/Q2_Budget_Review__msg0001/notes.txt: text\n",
+        "stdout": "/mail/INBOX/2026-01-05/Q2_Budget_Review__msg0001/notes.txt: ASCII text\n",
         "stderr": ""
       }
     },
@@ -497,7 +497,7 @@
       "command": "file /mail/INBOX/2026-01-05/Q2_Budget_Review__msg0001/budget.csv",
       "expect": {
         "exit": 0,
-        "stdout": "/mail/INBOX/2026-01-05/Q2_Budget_Review__msg0001/budget.csv: csv\n",
+        "stdout": "/mail/INBOX/2026-01-05/Q2_Budget_Review__msg0001/budget.csv: ASCII text\n",
         "stderr": ""
       }
     },

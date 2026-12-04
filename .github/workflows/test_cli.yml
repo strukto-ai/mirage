@@ -162,19 +162,36 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Both CLI smoke checks ride jobs that already install both toolchains.
-  # The eleven CLI batteries split four ways. Each runs as its own process and
-  # nearly every one sets its own MIRAGE_HOME, so the only thing the split
-  # changes is which runner they land on. cli_fuse.sh is the exception among the
-  # daemon-driving batteries, which is what the guard on cross-ref-fuse is for.
-  # Grouped by what the runner has to provide, and balanced so parity, which
-  # drives the most CLI invocations of any battery, sits alone on its own leg.
-  cross-parity:
+  # Both CLI smoke checks ride the job that installs both toolchains. The
+  # eleven CLI batteries ran as three jobs, each a minute and three quarters
+  # of setup for two to three minutes of batteries. They run in one now, each
+  # leg in its own order: parity's, then the ref, env and FUSE batteries,
+  # then the snapshot and store interop, whose stores are named only once
+  # the rest have run. Each battery is its own process, and nearly every one
+  # sets its own MIRAGE_HOME and clears port 8765 before it starts. The two
+  # smoke checks and cli_fuse.sh do neither, which is what the two steps that
+  # clear the port are for.
+  cross:
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
-    name: CLI feature parity
+    name: CLI batteries
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        # Probed each second until it first answers, then every 10 s. Docker's
+        # first probe otherwise waits the whole interval, so the job sat 10 to
+        # 15 s on a service that was up in one or two.
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-start-period 60s
+          --health-start-interval 1s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v7
 
@@ -474,133 +491,15 @@ jobs:
             "python/.venv/bin/mirage" \
             "node typescript/packages/cli/dist/bin/mirage.js"
 
-
-  # Every access (in-app, HTTP, the CLI, MCP, RPC, SSH) gives the in-app
-  # answer for every case, on both hosts, under one deployment per leg:
-  # the CLI's own daemon, a token server and a JWT server. The dev leg adds
-  # the CLI's lifecycle and config and the CLI command gate.
-  access:
-    # In run 37896684397 the bootstrap queued for 4m08s, built for 1m44s,
-    # then these jobs queued again. Build locally on these longest legs.
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
-    name: Access (${{ matrix.deployment }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        deployment: [dev, token, jwt]
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: CLI battery toolchain
-        uses: ./.github/actions/cli-battery-setup
-        with:
-          build-typescript: "true"
-
-      - name: Run every access on both hosts
-        run: ./python/.venv/bin/python integ/access/run.py --deployment ${{ matrix.deployment }} --host-jobs 2 --suite-jobs 3
-
-  cross-snapshot:
-    needs: [changes, typescript-build]
-    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
-    name: Cross-language snapshot and store interop
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    services:
-      redis:
-        image: redis:7
-        ports:
-          - 6379:6379
-        # Probed each second until it first answers, then every 10 s. Docker's
-        # first probe otherwise waits the whole interval, so the job sat 10 to
-        # 15 s on a service that was up in one or two.
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-start-period 60s
-          --health-start-interval 1s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      REDIS_URL: redis://localhost:6379/0
-      S3_BUCKET: mirage-cross
-      S3_ENDPOINT: http://localhost:9000
-      S3_REGION: us-east-1
-      AWS_ACCESS_KEY_ID: minio
-      AWS_SECRET_ACCESS_KEY: minio123
-      CROSS_DISK_ROOT: /tmp/mirage-cross-disk
-      CROSS_REDIS_PREFIX: mirage-cross/
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: CLI battery toolchain
-        uses: ./.github/actions/cli-battery-setup
-
-      - name: Start MinIO
+      # The two smoke checks ran on runners of their own. Each has the CLI
+      # start its daemon on 8765 under the default home and reads the token
+      # that daemon mints there, so the second starts as the first did: with
+      # no listener on the port (parity.sh leaves its last daemon there, which
+      # the CLI would adopt and then be refused by) and no home.
+      - name: Clear the default port and home
         run: |
-          for i in $(seq 1 5); do
-            docker pull cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 && break
-            echo "docker pull failed (attempt $i), retrying"; sleep 10
-          done
-          docker run -d --name minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=minio -e MINIO_ROOT_PASSWORD=minio123 \
-            cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 server /data
-          for i in $(seq 1 30); do
-            curl -sf http://localhost:9000/minio/health/live && break
-            sleep 1
-          done
-
-      # BOTH buckets, always. mirage-cross is cross.yaml's /minio mount and
-      # mirage-state is the state_store S3 round. cross.sh compares writer
-      # output against READER output rather than a literal and never checks an
-      # exit code, and S3VFS does no network I/O at construction, so a
-      # missing mirage-cross reads as '' on both sides and the battery passes
-      # having tested nothing.
-      - name: Create MinIO buckets
-        run: |
-          for i in $(seq 1 5); do
-            docker pull cgr.dev/chainguard/minio-client@sha256:b8b144ab34694ecea25aa352c4be9de4c26ee2a02701521dce02ee5593c57338 && break
-            echo "docker pull failed (attempt $i), retrying"; sleep 10
-          done
-          docker run --rm --network container:minio \
-            -e MC_HOST_local="http://minio:minio123@localhost:9000" \
-            cgr.dev/chainguard/minio-client@sha256:b8b144ab34694ecea25aa352c4be9de4c26ee2a02701521dce02ee5593c57338 \
-            mb --ignore-existing local/mirage-cross local/mirage-state
-
-      - name: Run cross-language snapshot interop (both directions)
-        run: |
-          bash integ/cross.sh \
-            "python/.venv/bin/mirage" \
-            "node typescript/packages/cli/dist/bin/mirage.js"
-
-      # STORE_S3 gates the whole second round inside the script
-      # (`if [ "${STORE_S3:-0}" == "1" ]`), and without it the battery still
-      # prints OK and exits 0. It has to stay on this step.
-      - name: Run cross-language state store interop (both directions)
-        run: bash integ/state_store.sh
-        env:
-          STORE_S3: "1"
-          STORE_S3_ENDPOINT: http://localhost:9000
-          STORE_S3_BUCKET: mirage-state
-
-      - name: Run cross-language index store interop (both directions)
-        run: bash integ/index_store.sh
-
-  cross-ref-fuse:
-    needs: [changes, typescript-build]
-    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
-    name: CLI, VFS and runtime ref, env and FUSE batteries
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: CLI battery toolchain
-        uses: ./.github/actions/cli-battery-setup
-        with:
-          libfuse: "true"
+          lsof -ti:8765 | xargs -r kill -9 || true
+          rm -rf "$HOME/.mirage"
 
       - name: Smoke test TypeScript CLI exit codes and authentication
         working-directory: typescript
@@ -915,11 +814,115 @@ jobs:
             "python/.venv/bin/mirage" \
             "node typescript/packages/cli/dist/bin/mirage.js"
 
+      # Named from here on only: the batteries above ran without a Redis URL
+      # or S3 credentials in their environment.
+      - name: Name the interop round's stores
+        run: |
+          {
+            echo "REDIS_URL=redis://localhost:6379/0"
+            echo "S3_BUCKET=mirage-cross"
+            echo "S3_ENDPOINT=http://localhost:9000"
+            echo "S3_REGION=us-east-1"
+            echo "AWS_ACCESS_KEY_ID=minio"
+            echo "AWS_SECRET_ACCESS_KEY=minio123"
+            echo "CROSS_DISK_ROOT=/tmp/mirage-cross-disk"
+            echo "CROSS_REDIS_PREFIX=mirage-cross/"
+          } >> "$GITHUB_ENV"
+
+      - name: Start MinIO
+        run: |
+          for i in $(seq 1 5); do
+            docker pull cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 && break
+            echo "docker pull failed (attempt $i), retrying"; sleep 10
+          done
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=minio -e MINIO_ROOT_PASSWORD=minio123 \
+            cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 server /data
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:9000/minio/health/live && break
+            sleep 1
+          done
+
+      # BOTH buckets, always. mirage-cross is cross.yaml's /minio mount and
+      # mirage-state is the state_store S3 round. cross.sh compares writer
+      # output against READER output rather than a literal and never checks an
+      # exit code, and S3VFS does no network I/O at construction, so a
+      # missing mirage-cross reads as '' on both sides and the battery passes
+      # having tested nothing.
+      - name: Create MinIO buckets
+        run: |
+          for i in $(seq 1 5); do
+            docker pull cgr.dev/chainguard/minio-client@sha256:b8b144ab34694ecea25aa352c4be9de4c26ee2a02701521dce02ee5593c57338 && break
+            echo "docker pull failed (attempt $i), retrying"; sleep 10
+          done
+          docker run --rm --network container:minio \
+            -e MC_HOST_local="http://minio:minio123@localhost:9000" \
+            cgr.dev/chainguard/minio-client@sha256:b8b144ab34694ecea25aa352c4be9de4c26ee2a02701521dce02ee5593c57338 \
+            mb --ignore-existing local/mirage-cross local/mirage-state
+
+      - name: Run cross-language snapshot interop (both directions)
+        run: |
+          bash integ/cross.sh \
+            "python/.venv/bin/mirage" \
+            "node typescript/packages/cli/dist/bin/mirage.js"
+
+      # STORE_S3 gates the whole second round inside the script
+      # (`if [ "${STORE_S3:-0}" == "1" ]`), and without it the battery still
+      # prints OK and exits 0. It has to stay on this step.
+      - name: Run cross-language state store interop (both directions)
+        run: bash integ/state_store.sh
+        env:
+          STORE_S3: "1"
+          STORE_S3_ENDPOINT: http://localhost:9000
+          STORE_S3_BUCKET: mirage-state
+
+      - name: Run cross-language index store interop (both directions)
+        run: bash integ/index_store.sh
+
+  # Every access (in-app, HTTP, the CLI, MCP, RPC, SSH) gives the in-app
+  # answer for every case, on both hosts, under one deployment per step:
+  # the CLI's own daemon, a token server and a JWT server. The dev step adds
+  # the CLI's lifecycle and config and the CLI command gate.
+  access:
+    # These legs built TypeScript themselves when they were the longest and
+    # the bootstrap's queue held them back. The batteries job is the longest
+    # now and waits on the bootstrap, so a build here no longer shortened the
+    # workflow: it compiled the wasm modules three more times after every
+    # change under rust/.
+    #
+    # One job for the three deployments, which were a job each: every one
+    # spent a minute and a half on the toolchain for three and a half to five
+    # minutes of checks. A deployment is one run of the runner, as it was, in
+    # a home and on ports of its own, and each runs whatever became of the
+    # one before it, so a failure still names its deployment.
+    needs: [changes, typescript-build]
+    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    name: Access
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: CLI battery toolchain
+        id: toolchain
+        uses: ./.github/actions/cli-battery-setup
+
+      - name: Run every access on both hosts (dev)
+        run: ./python/.venv/bin/python integ/access/run.py --deployment dev --host-jobs 2 --suite-jobs 3
+
+      - name: Run every access on both hosts (token)
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: ./python/.venv/bin/python integ/access/run.py --deployment token --host-jobs 2 --suite-jobs 3
+
+      - name: Run every access on both hosts (jwt)
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: ./python/.venv/bin/python integ/access/run.py --deployment jwt --host-jobs 2 --suite-jobs 3
+
   gate:
     name: cli-gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [changes, typescript-build, cross-parity, access, cross-snapshot, cross-ref-fuse]
+    needs: [changes, typescript-build, cross, access]
     if: always()
     steps:
       - name: Check required jobs

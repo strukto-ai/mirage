@@ -14,9 +14,12 @@
 import { describe, expect, it } from 'vitest'
 
 import { IOResult } from '../../../io/types.ts'
-import { ContentType, FileStat, FileType, PathSpec } from '../../../types.ts'
+import { ContentType, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { parseFlags, truncateGeneric, type TruncateFlags } from './truncate.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
 
@@ -208,4 +211,145 @@ it('passes no-create to the mutation after a successful stat', async () => {
   )
   expect(result.exitCode).toBe(0)
   expect(calls).toEqual([true])
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_truncate.py.
+it.each([
+  ['printf abcdef > f; truncate -s 3 f; cat f; echo', 'abc\n', '', 0],
+  ['printf abc > f; truncate -s +2 f; wc -c < f', '5\n', '', 0],
+  ['printf abcdef > f; truncate -s -2 f; cat f; echo', 'abcd\n', '', 0],
+  ['printf abcde > f; truncate -s %4 f; wc -c < f', '8\n', '', 0],
+  ['truncate -c -s 3 nope; ls', '', '', 0],
+  ['truncate -s 3 nope; wc -c < nope', '3\n', '', 0],
+  ['printf abcdef > r; truncate -r r f; wc -c < f', '6\n', '', 0],
+  ['truncate -s x f; echo rc=$?', 'rc=1\n', "truncate: Invalid number: 'x'\n", 0],
+  [
+    'truncate f; echo rc=$?',
+    'rc=1\n',
+    "truncate: you must specify either '--size' or '--reference'\nTry 'truncate --help' for more information.\n",
+    0,
+  ],
+  [
+    "printf 'abc\\n' > f; cmp; echo rc=$?",
+    'rc=2\n',
+    "cmp: missing operand after 'cmp'\ncmp: Try 'cmp --help' for more information.\n",
+    0,
+  ],
+  ["printf 'abc\\n' > f; truncate -r f g; wc -c < g", '4\n', '', 0],
+  [
+    'truncate -r nope g; echo rc=$?',
+    'rc=1\n',
+    "truncate: cannot stat 'nope': No such file or directory\n",
+    0,
+  ],
+  ["printf 'abc\\n' > f; truncate -s 1 f; wc -c < f", '1\n', '', 0],
+  ["printf 'abc\\n' > f; truncate -s +2 f; wc -c < f", '6\n', '', 0],
+  ["printf 'abc\\n' > f; truncate -s -2 f; wc -c < f", '2\n', '', 0],
+  ["printf 'abc\\n' > f; truncate -s '<2' f; wc -c < f", '2\n', '', 0],
+  ["printf 'abc\\n' > f; truncate -s '>9' f; wc -c < f", '9\n', '', 0],
+  ["printf 'abc\\n' > f; truncate -s /3 f; wc -c < f", '3\n', '', 0],
+  ["printf 'abc\\n' > f; truncate -s %3 f; wc -c < f", '6\n', '', 0],
+  ["printf 'abc\\n' > f; truncate -o -s 1 f; wc -c < f", '4096\n', '', 0],
+  ["printf 'abc\\n' > f; truncate -o -s 1K f; echo rc=$?", 'rc=0\n', '', 0],
+  [
+    'truncate -s 1; echo rc=$?',
+    'rc=1\n',
+    "truncate: missing file operand\nTry 'truncate --help' for more information.\n",
+    0,
+  ],
+  [
+    'truncate; echo rc=$?',
+    'rc=1\n',
+    "truncate: you must specify either '--size' or '--reference'\nTry 'truncate --help' for more information.\n",
+    0,
+  ],
+  ['truncate -c -s 1 nope; echo rc=$?; ls', 'rc=0\n', '', 0],
+  [
+    'truncate -s 1 nope/x; echo rc=$?',
+    'rc=1\n',
+    "truncate: cannot open 'nope/x' for writing: No such file or directory\n",
+    0,
+  ],
+  [
+    'mkdir d; truncate -s 1 d; echo rc=$?',
+    'rc=1\n',
+    "truncate: cannot open 'd' for writing: Is a directory\n",
+    0,
+  ],
+  [
+    'printf a > f; truncate -s 1 f/; echo rc=$?',
+    'rc=1\n',
+    "truncate: cannot open 'f/' for writing: Is a directory\n",
+    0,
+  ],
+  [
+    'truncate -s 1 newdir/; echo rc=$?',
+    'rc=1\n',
+    "truncate: cannot open 'newdir/' for writing: Is a directory\n",
+    0,
+  ],
+  [
+    "printf 'abc\\n' > f; truncate -s x f; echo rc=$?",
+    'rc=1\n',
+    "truncate: Invalid number: 'x'\n",
+    0,
+  ],
+  ["printf 'abc\\n' > f; truncate -r f -s +1 g; wc -c < g", '5\n', '', 0],
+  [
+    "printf 'abc\\n' > f; truncate -s 99999999999999999999 f; echo rc=$?",
+    'rc=1\n',
+    "truncate: Invalid number: '99999999999999999999': Value too large for defined data type\n",
+    0,
+  ],
+  [
+    "printf 'abc\\n' > f; truncate -o -s 99999999999999999 f; echo rc=$?",
+    'rc=1\n',
+    "truncate: overflow in 99999999999999999 * 4096 byte blocks for file 'f'\n",
+    0,
+  ],
+])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_truncate.py.
+it.each([
+  [
+    [
+      ['truncate', '/g', 'EACCES'],
+      ['write', '/g', 'EACCES'],
+    ],
+    'printf ab > h; mv h g; truncate -s 1 g; echo rc=$?',
+    'rc=1\n',
+    "truncate: cannot open 'g' for writing: Permission denied\n",
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

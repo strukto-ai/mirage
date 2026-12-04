@@ -65,7 +65,13 @@ export async function closeQuietly<T>(
  * Own producer cleanup even when its byte iterator was never started.
  * `eager` says pulling ahead reads nothing (a command with no input or file
  * operands, `seq`), so a pipe takes what fits in its buffer as a writer's
- * own process would write it. Mirrors Python's OutputStream.
+ * own process would write it. `paced` says its bytes come on their own time
+ * (an interpreter, a network body, a followed file), so the runner never
+ * marks it `steady`. `steady` says a pull waits on nothing but storage and
+ * the command's input, so once its reader leaves a pipe goes on pulling it
+ * into the room the pipe's buffer had, as a writer process goes on writing
+ * (`pump`); the handler runner sets it for a stream that is not `paced`.
+ * Mirrors Python's OutputStream.
  */
 export class OutputStream implements AsyncIterableIterator<Uint8Array> {
   private closing: Promise<IteratorResult<Uint8Array>> | null = null
@@ -73,6 +79,8 @@ export class OutputStream implements AsyncIterableIterator<Uint8Array> {
     private readonly source: AsyncIterator<Uint8Array>,
     private readonly close: () => Promise<void>,
     readonly eager = false,
+    readonly paced = false,
+    readonly steady = false,
   ) {}
 
   [Symbol.asyncIterator](): AsyncIterableIterator<Uint8Array> {
@@ -114,6 +122,29 @@ export async function discardIo(io: IOResult): Promise<void> {
   await discardStreams(io.stdout, io.stderr)
 }
 
+/** The streams one after another, `paced` if any of them is. Mirrors Python's async_chain. */
+/**
+ * `source`, which passes `stream` on, with the flags `stream` carries
+ * (`OutputStream.eager`, `paced`, `steady`), since it writes as what it passes
+ * on does; closing the result closes `source`. Mirrors Python's
+ * `with_flags_of`.
+ */
+export function withFlagsOf(
+  stream: ByteSource | null,
+  source: AsyncIterable<Uint8Array>,
+): AsyncIterable<Uint8Array> {
+  if (!(stream instanceof OutputStream) || !(stream.eager || stream.paced || stream.steady)) {
+    return source
+  }
+  return new OutputStream(
+    source[Symbol.asyncIterator](),
+    () => closeQuietly(source),
+    stream.eager,
+    stream.paced,
+    stream.steady,
+  )
+}
+
 export function asyncChain(streams: Iterable<ByteSource | null>): AsyncIterable<Uint8Array> {
   const sources = [...streams]
   async function* output(): AsyncGenerator<Uint8Array> {
@@ -121,9 +152,14 @@ export function asyncChain(streams: Iterable<ByteSource | null>): AsyncIterable<
       if (source !== null) yield* ensureStream(source)
     }
   }
-  return new OutputStream(output(), async () => {
-    for (const source of sources) await closeQuietly(source)
-  })
+  return new OutputStream(
+    output(),
+    async () => {
+      for (const source of sources) await closeQuietly(source)
+    },
+    false,
+    sources.some((source) => source instanceof OutputStream && source.paced),
+  )
 }
 
 /**

@@ -37,7 +37,7 @@
       "expect": {
         "exit": 0,
         "stdout": "vault/d/\nvault/d/inner/\nvault/d/sub/\nvault/d/sub/top.txt\n/vault/e\n/vault/e/inner\n/vault/e/inner/sec.txt\n/vault/e/sub\n/vault/e/sub/top.txt\n/vault/f\n/vault/f/inner\n/vault/f/sub\n/vault/f/sub/top.txt\nrc=1\ninner\n",
-        "stderr": "tar: Removing leading `/' from member names\ntar: vault/d/inner/: file is on a different filesystem; not dumped\ntar: Removing leading `/' from member names\ntar: Removing leading `/' from member names\nrm: skipping '/vault/d/inner', since it's on a different device\n"
+        "stderr": "tar: Removing leading `/' from member names\ntar: vault/d/inner/: file is on a different filesystem; not dumped\ntar: Removing leading `/' from member names\ntar: Removing leading `/' from member names\ntar: Removing leading `/' from hard link targets\nrm: skipping '/vault/d/inner', since it's on a different device\n"
       }
     },
     {
@@ -260,7 +260,7 @@
       "command": "zip -r /vault/b.zip /vault/d",
       "expect": {
         "exit": 0,
-        "stdout": "  adding: vault/d/\n  adding: vault/d/sub/\n  adding: vault/d/sub/top.txt\n",
+        "stdout": "  adding: vault/d/ (stored 0%)\n  adding: vault/d/sub/ (stored 0%)\n  adding: vault/d/sub/top.txt (stored 0%)\n",
         "stderr": ""
       }
     },

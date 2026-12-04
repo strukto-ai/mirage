@@ -204,7 +204,8 @@ export function compileFilter(table: TableRow, src: string): Compiled {
 export function passes(world: World, table: TableRow, rec: RecordRow, formula: Compiled): boolean {
   return truthy(
     evaluate(formula, {
-      recordId: rec.id,
+      record: rec,
+      now: world.now,
       value: (id) => formulaInput(world, table, rec, id, 1),
     }),
   )

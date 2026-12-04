@@ -26,11 +26,15 @@ const OPEN = {
     left_column: false,
     text: false,
     brief: false,
+    minimal: false,
     utf8: false,
     old_label: 'a',
     new_label: 'b',
     old_header: 'a',
     new_header: 'b',
+    tab_size: 8,
+    line_formats: ['%l\n', '%l\n', '%l\n'],
+    group_formats: ['%<', '%>', '%=', '%<%>'],
   },
 }
 const CLOSE = { kind: 'close' }

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import replace
 
 import pytest
@@ -24,7 +25,9 @@ from mirage.commands.builtin.utils.http import HttpResponse
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.io.types import IOResult, materialize
-from mirage.types import PathSpec
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.files import Files
 
 HEADERS = (("Content-Type", "text/plain"), ("Content-Length", "10"))
@@ -884,3 +887,120 @@ def test_the_jar_is_saved_after_a_failed_transfer_and_unsaved_quietly(
     httpx_mock.add_response(url=JAR_URL, text="ok")
     body, io, _ = _run_jar(refuse=True, cookie_jar="/ro/jar")
     assert (io.exit_code, io.stderr, body) == (0, b"", b"ok")
+
+
+async def _shell(line: str) -> tuple[str, str, int]:
+    """Run one line in a workspace with a RAM mount at /data, its cwd."""
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        return await io.stdout_str(), await io.stderr_str(), io.exit_code
+    finally:
+        await ws.close()
+
+
+def _sent(call: dict) -> dict[str, str]:
+    """The headers one stubbed request carried, by lowercased name.
+
+    Args:
+        call (dict): the stubbed request.
+    """
+    headers = call["headers"] or {}
+    pairs = headers.items() if isinstance(headers, dict) else headers
+    return {name.lower(): value for name, value in pairs}
+
+
+@pytest.mark.asyncio
+async def test_headers_send_empty_and_joined_values(monkeypatch):
+    # `Name;` sends the header empty, a name given twice joins its
+    # values, and a line with no separator is dropped.
+    calls = _stub(monkeypatch)
+    await _shell(
+        "curl -s -H 'X-Empty;' -H 'X-A: 1' -H 'x-a: 2' "
+        "-H 'no separator' http://x.test/"
+    )
+    sent = _sent(calls[0])
+    assert (sent["x-empty"], sent["x-a"]) == ("", "1, 2")
+    assert "no separator" not in sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "data"),
+    [
+        ("printf 'a=1\\nb' | curl -s -d @- http://x.test/", b"a=1b"),
+        (
+            "printf 'a=1\\nb' | curl -s --data-binary @- http://x.test/",
+            b"a=1\nb",
+        ),
+        ("curl -s -d a -d b http://x.test/", b"a&b"),
+        ("curl -s -d '' -d b http://x.test/", b"b"),
+        ("curl -s --data-raw @x http://x.test/", b"@x"),
+    ],
+)
+async def test_the_data_options_build_the_body(monkeypatch, line, data):
+    # -d strips a file's newlines and --data-binary keeps them; pieces
+    # join with `&` once the body is not empty; --data-raw takes `@`
+    # as itself (curl 8.14.1).
+    calls = _stub(monkeypatch)
+    await _shell(line)
+    assert calls[0]["data"] == data
+
+
+@pytest.mark.asyncio
+async def test_a_user_without_a_password_is_asked_on_stderr(monkeypatch):
+    # curl reads the password from stdin, minus its last byte.
+    calls = _stub(monkeypatch)
+    _out, err, status = await _shell(
+        "printf 'pw\\n' | curl -s -u user http://x.test/"
+    )
+    assert _sent(calls[0])["authorization"] == "Basic dXNlcjpwdw=="
+    assert (err, status) == ("Enter host password for user 'user':\n", 0)
+
+
+@pytest.mark.asyncio
+async def test_a_write_out_template_is_read_from_a_file(monkeypatch):
+    _stub(monkeypatch)
+    out, _err, status = await _shell(
+        "echo '%{http_code}' > fmt; curl -s -w @fmt http://x.test/"
+    )
+    assert (out, status) == ("hello body200\n", 0)
+
+
+@pytest.mark.asyncio
+async def test_cookies_come_from_stdin_or_from_nothing(monkeypatch):
+    # A cookie file curl cannot read is skipped without a word.
+    calls = _stub(monkeypatch)
+    await _shell(
+        "printf 'x.test\\tFALSE\\t/\\tFALSE\\t0\\tk\\tv\\n' | "
+        "curl -s -b - http://x.test/"
+    )
+    _out, err, status = await _shell("curl -s -b nope http://x.test/")
+    assert calls[0]["cookies"].header("http://x.test/") == "k=v"
+    assert (err, status) == ("", 0)
+
+
+async def _broken(failure: Exception) -> AsyncIterator[bytes]:
+    yield b"part"
+    raise failure
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [
+        (HttpTimeoutError("x.test", 80, 2001), 28),
+        (HttpConnectError("x.test", 80), 7),
+    ],
+)
+async def test_a_body_that_breaks_off_keeps_what_came(
+    monkeypatch, failure, status
+):
+    # The transfer fails after the headers: what arrived is printed and
+    # the failure is curl's, a timeout counting the bytes that came.
+    resp = replace(_ok(), body=_broken(failure))
+    _stub(monkeypatch, resp=resp)
+    out, err, code = await _shell("curl -sS http://x.test/f")
+    assert (out, code) == ("part", status)
+    assert err.startswith(f"curl: ({status}) ")

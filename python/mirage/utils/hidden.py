@@ -152,7 +152,7 @@ def leads_hidden(
         virtual (str): absolute virtual path, already visible itself.
         links (Mapping[str, str]): every link and its stored target.
     """
-    if vis is None or not links:
+    if vis is None or vis.paths is None or not links:
         return False
     return (
         visibility_matcher(vis).ask(

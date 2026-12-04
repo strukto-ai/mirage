@@ -513,7 +513,7 @@
           "command": "cd /ram; export BUILTIN_VALUE=kept; printf \"%s\\n\" \"$BUILTIN_VALUE\"; echo shell; pwd; type -a echo",
           "expect": {
             "exit": 0,
-            "stdout": "kept\nshell\n/ram\necho is a shell builtin\necho is /usr/bin/echo\n"
+            "stdout": "kept\nshell\n/ram\necho is a shell builtin\necho is /usr/bin/echo\necho is /bin/echo\n"
           }
         },
         {
@@ -978,6 +978,13 @@
           "expect": {
             "exit": 0,
             "stdout": "[\"/opt/native-tool\",\"a\"]\n"
+          }
+        },
+        {
+          "command": "/bin/native-tool a; /usr/bin/native-tool b",
+          "expect": {
+            "exit": 0,
+            "stdout": "[\"/bin/native-tool\",\"a\"]\n[\"/usr/bin/native-tool\",\"b\"]\n"
           }
         },
         {

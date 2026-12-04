@@ -26,6 +26,7 @@ from mirage.context.session_context import (
     with_caller,
 )
 from mirage.io.cooperative import chunks
+from mirage.io.errors import PipeClosed
 from mirage.io.memory import check_memory
 from mirage.io.pipe import BytePipe
 from mirage.io.stream import OutputStream, close_quietly
@@ -54,6 +55,7 @@ def run_output(
     producer: Producer | None = None,
     errors: OutputFn | None = None,
     stdin: ByteSource | None = None,
+    broken: tuple[bytes, int] | None = None,
 ) -> CommandOutput:
     """A runtime run as a command's output, handed over as it runs.
 
@@ -69,7 +71,9 @@ def run_output(
     output ends (``IOResult.output``), and so does the stderr the run
     wrote when no ``errors`` takes it, after what the result already
     held. A reader that stops early stops the run, which then exits 141,
-    as SIGPIPE leaves a program, and keeps the stderr it had written.
+    as SIGPIPE leaves a program, and keeps the stderr it had written; a
+    run that ignores SIGPIPE ends as its next write would have failed
+    (``broken``).
 
     Args:
         run (Callable[[OutputFn, OutputFn], Awaitable[RunResult]]):
@@ -82,6 +86,8 @@ def run_output(
             it on the result's stderr.
         stdin (ByteSource | None): the run's input, closed once the
             output ends.
+        broken (tuple[bytes, int] | None): the stderr and status a run
+            that ignores SIGPIPE ends with when its reader stops early.
     """
     pipe = BytePipe()
     caller = current_caller()
@@ -106,12 +112,22 @@ def run_output(
         check_memory(held)
         kept.append(chunk)
 
+    refused = False
+
+    async def write(chunk: bytes) -> None:
+        # A write the closed pipe refused is one the run answers itself:
+        # it said its piece before the stop that follows.
+        nonlocal refused
+        try:
+            await pipe.write(chunk)
+        except PipeClosed:
+            refused = True
+            raise
+
     async def execute() -> None:
         nonlocal settled
         try:
-            result = await run(
-                pipe.write, ordered if errors is not None else keep
-            )
+            result = await run(write, ordered if errors is not None else keep)
             io.exit_code = result.exit_code
             pipe.end()
         except BaseException as exc:
@@ -131,7 +147,14 @@ def run_output(
                 current = asyncio.current_task()
                 if current is not None and current.cancelling():
                     raise
-                io.exit_code = SIGPIPE_STATUS
+                said, io.exit_code = broken or (b"", SIGPIPE_STATUS)
+                if said and not refused:
+                    try:
+                        await (errors or keep)(said)
+                    except PipeClosed:
+                        # Its stderr is the closed pipe too: the message
+                        # is lost, as the program's is.
+                        logger.debug("runtime output: its stderr is closed")
             except Exception as exc:
                 logger.debug("runtime output ended: %s", exc)
         if kept:
@@ -156,7 +179,7 @@ def run_output(
         finally:
             await close()
 
-    return OutputStream(with_caller(output(), caller), close), io
+    return OutputStream(with_caller(output(), caller), close, paced=True), io
 
 
 class Relay(JobConsole):
@@ -182,6 +205,7 @@ def line_output(
     run: Callable[[JobConsole], Awaitable[IOResult]],
     least: int = 0,
     sink: JobConsole | None = None,
+    broken: tuple[bytes, int] | None = None,
 ) -> CommandOutput:
     """A nested line run as a command's output, through ``run_output``:
     the line writes into a ``Relay`` as it runs, what it returned rather
@@ -197,6 +221,8 @@ def line_output(
         sink (JobConsole | None): where the caller's statement writes,
             which the line's stderr goes to in its order with stdout
             (``run_output``); None lands it on the result.
+        broken (tuple[bytes, int] | None): the stderr and status a line
+            that ignores SIGPIPE ends with when its reader stops early.
     """
 
     async def program(output: OutputFn, errors: OutputFn) -> RunResult:
@@ -214,6 +240,7 @@ def line_output(
     return run_output(
         program,
         errors=None if sink is None else partial(sink.emit, Channel.STDERR),
+        broken=broken,
     )
 
 

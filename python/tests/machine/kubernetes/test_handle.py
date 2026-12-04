@@ -139,7 +139,9 @@ async def test_exec_line_carries_cwd_and_env_on_the_command():
         "--",
         "/bin/sh",
         "-c",
-        wrap_line(("/bin/sh", "-c", "wc -l"), {"E": "1"}, "/work"),
+        wrap_line(
+            ("/bin/sh", "-c", "wc -l"), {"E": "1", "PWD": "/work"}, "/work"
+        ),
     ]
     assert stdin == b"a\n"
 
@@ -156,7 +158,9 @@ async def test_exec_line_with_no_input_takes_no_stdin():
         "--",
         "/bin/sh",
         "-c",
-        ": | {\n" + wrap_line(("/bin/sh", "-c", "wc -c"), {}, "/") + "\n}",
+        ": | {\n"
+        + wrap_line(("/bin/sh", "-c", "wc -c"), {"PWD": "/"}, "/")
+        + "\n}",
     ]
     assert stdin is None
 

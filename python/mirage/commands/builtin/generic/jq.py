@@ -13,7 +13,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mirage.commands.builtin.generic.program import (
     program_file_refusal,
@@ -596,7 +596,10 @@ async def jq_generic(
     operands = list(paths)
     names = [input_name(path) for path in operands]
     if not operands and ctx.stdin is not None:
-        operands.append(PathSpec.from_str_path("/dev/stdin"))
+        # The descriptor itself, as `-` reads it, never its link reopened.
+        operands.append(
+            replace(PathSpec.from_str_path("/dev/stdin"), raw_path="-")
+        )
         names.append(STDIN_NAME)
     try:
         # jq compiles its program before it opens a single input, so a

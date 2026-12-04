@@ -658,7 +658,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(trap 'echo bye; sleep 0.3; echo more; echo BAD >&2' EXIT) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; bash -c 'trap \"echo bye; sleep 0.3; echo more; echo BAD >&2\" EXIT' | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap 'echo bye; sleep 0.3; echo more; echo BAD >&2' EXIT; exit 3) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; bash -c 'trap \"echo bye; sleep 0.3; echo more; echo BAD >&2\" EXIT; exit 3' | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap 'echo bye; sleep 0.3; (exit 141)' EXIT) | cat >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; trap 'echo bye; sleep 0.3; echo more; echo \"trap=$?\" >&2' EXIT) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"",
+      "command": "(trap 'echo bye; while echo more; do sleep 0.05; done; echo BAD >&2' EXIT) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; bash -c 'trap \"echo bye; while echo more; do sleep 0.05; done; echo BAD >&2\" EXIT' | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap 'echo bye; while echo more; do sleep 0.05; done; echo BAD >&2' EXIT; exit 3) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; bash -c 'trap \"echo bye; while echo more; do sleep 0.05; done; echo BAD >&2\" EXIT; exit 3' | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap 'echo bye; sleep 0.3; (exit 141)' EXIT) | cat >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; trap 'echo bye; while :; do echo more || { echo \"trap=$?\" >&2; break; }; sleep 0.05; done' EXIT) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"",
       "expect": {
         "exit": 0,
         "stdout": "141 0\n141 0\n141 0\n141 0\n0 0\n0 0\n",

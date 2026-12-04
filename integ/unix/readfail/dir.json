@@ -87,7 +87,7 @@
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "xxd: /data/rfdir: Is a directory\n"
+        "stderr": "xxd: Is a directory\n"
       }
     },
     {
@@ -386,7 +386,7 @@
       "command": "csplit /data/rfdir 1",
       "expect": {
         "exit": 1,
-        "stdout": "",
+        "stdout": "0\n",
         "stderr": "csplit: /data/rfdir: Is a directory\n"
       }
     },
@@ -1362,9 +1362,293 @@
       "expect": {
         "exit": 1,
         "stdout": "",
-        "stderr": "bash: line 1: /data/rfredir: Is a directory\n"
-      },
-      "note": "Every backend now reads a directory as EISDIR. GNU bash opens it and lets cat fail the read (`cat: -: Is a directory`); Mirage refuses at the redirect, as it does on disk."
+        "stderr": "cat: -: Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_head",
+      "seq": 31200001,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && head -n1 < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "head: error reading 'standard input': Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_tail",
+      "seq": 31200002,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && tail -n1 < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "tail: error reading 'standard input': Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_wc",
+      "seq": 31200003,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && wc -l < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\nrc=1\n",
+        "stderr": "wc: 'standard input': Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_sort",
+      "seq": 31200004,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && sort < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\n",
+        "stderr": "sort: read failed: -: Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_grep",
+      "seq": 31200005,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && grep x < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\n",
+        "stderr": "grep: (standard input): Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_od",
+      "seq": 31200006,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && od -c < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "0000000\nrc=1\n",
+        "stderr": "od: 'standard input': Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_read",
+      "seq": 31200007,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && read l < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "bash: line 1: read: read error: 0: Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_brace_group",
+      "seq": 31200008,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && { cat; echo rc=$?; } < /data/rfsd",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "cat: -: Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_while_read",
+      "seq": 31200009,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && while read l; do echo \"got $l\"; done < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": "bash: line 1: read: read error: 0: Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_bc",
+      "seq": 31200010,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && bc < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "(standard_in) 1: read() in flex scanner failed\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_awk_getline_dash",
+      "seq": 31200011,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && awk 'BEGIN{r = (getline l < \"-\"); print r}' < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\n",
+        "stderr": "awk: read error (Is a directory)\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_awk_getline_dev_stdin",
+      "seq": 31200012,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && awk 'BEGIN{while ((getline l < \"/dev/stdin\") > 0) n++; print n+0}' < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\n",
+        "stderr": "awk: read error (Is a directory)\n"
+      }
+    },
+    {
+      "id": "readfail_awk_getline_named_dir_is_minus_one",
+      "seq": 31200013,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && awk 'BEGIN{r = (getline l < \"/data/rfsd\"); print r}'; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "-1\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_bzip2",
+      "seq": 31200014,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && bzip2 -c < /data/rfsd | wc -c; echo rc=${PIPESTATUS[0]}",
+      "expect": {
+        "exit": 0,
+        "stdout": "14\nrc=1\n",
+        "stderr": "\nbzip2: I/O or other error, bailing out.  Possible reason follows.\nbzip2: Is a directory\n\tInput file = (stdin), output file = (stdout)\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_under_timeout",
+      "seq": 31200015,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && timeout 5 cat < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "cat: -: Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_tail_follow_under_timeout",
+      "seq": 31200016,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && timeout 5 tail -f -q - - < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "tail: error reading 'standard input': Is a directory\ntail: 'standard input': cannot follow end of this type of file; giving up on this name\ntail: error reading 'standard input': Is a directory\ntail: 'standard input': cannot follow end of this type of file; giving up on this name\ntail: no files remaining\n"
+      }
+    },
+    {
+      "id": "readfail_cat_dev_stdin_dir_names_it",
+      "seq": 31200060,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && cat /dev/stdin < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "cat: /dev/stdin: Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_wc_dev_stdin_dir_names_it",
+      "seq": 31200061,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsd && wc -c /dev/stdin < /data/rfsd; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "0 /dev/stdin\nrc=1\n",
+        "stderr": "wc: /dev/stdin: Is a directory\n"
+      }
+    },
+    {
+      "id": "readfail_stdin_dir_bzip2_flushes_its_stream_first",
+      "seq": 31200079,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/rfsv && bzip2 -v < /data/rfsv 2>&1 | od -c | head -8; bzip2 -vv < /data/rfsv 2>&1 | od -c | head -8; bzip2 -t < /data/rfsv; echo rc=$?; rmdir /data/rfsv",
+      "expect": {
+        "exit": 0,
+        "stdout": "0000000           (   s   t   d   i   n   )   :       B   Z   h   9 027\n0000020   r   E   8   P 220  \\0  \\0  \\0  \\0  \\n   b   z   i   p   2   :\n0000040       I   /   O       o   r       o   t   h   e   r       e   r\n0000060   r   o   r   ,       b   a   i   l   i   n   g       o   u   t\n0000100   .           P   o   s   s   i   b   l   e       r   e   a   s\n0000120   o   n       f   o   l   l   o   w   s   .  \\n   b   z   i   p\n0000140   2   :       I   s       a       d   i   r   e   c   t   o   r\n0000160   y  \\n  \\t   I   n   p   u   t       f   i   l   e       =    \n0000000           (   s   t   d   i   n   )   :      \\n                \n0000020   f   i   n   a   l       c   o   m   b   i   n   e   d       C\n0000040   R   C       =       0   x   0   0   0   0   0   0   0   0  \\n\n0000060               B   Z   h   9 027   r   E   8   P 220  \\0  \\0  \\0\n0000100  \\0  \\n   b   z   i   p   2   :       I   /   O       o   r    \n0000120   o   t   h   e   r       e   r   r   o   r   ,       b   a   i\n0000140   l   i   n   g       o   u   t   .           P   o   s   s   i\n0000160   b   l   e       r   e   a   s   o   n       f   o   l   l   o\nrc=2\n",
+        "stderr": "bzip2: (stdin): file ends unexpectedly\n\nYou can use the `bzip2recover' program to attempt to recover\ndata from undamaged sections of corrupted files.\n\n"
+      }
     }
   ]
 }

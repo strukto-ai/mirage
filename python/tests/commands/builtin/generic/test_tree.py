@@ -17,6 +17,7 @@ from mirage.types import ContentType, FileStat, FileType, PathSpec
 from mirage.workspace.executor.command.flags import (
     parse_flags as parse_line_flags,
 )
+from tests.fixtures.fault_ram import FaultRAM
 
 
 async def _tree(*args, **kwargs):
@@ -614,3 +615,1779 @@ def test_tree_I(env):
     result = env.run("tree -I '*.log' /data")
     assert "keep.txt" in result
     assert "skip.log" not in result
+
+
+GNU_TREE = [
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "touch t/.h; "
+        "tree t",
+        "t\n"
+        "|-- a\n"
+        "|   |-- b\n"
+        "|   `-- f.txt\n"
+        "`-- c\n"
+        "    `-- g.py\n"
+        "\n"
+        "4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "touch t/.h; "
+        "tree -a t",
+        "t\n"
+        "|-- .h\n"
+        "|-- a\n"
+        "|   |-- b\n"
+        "|   `-- f.txt\n"
+        "`-- c\n"
+        "    `-- g.py\n"
+        "\n"
+        "4 directories, 3 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -d t",
+        "t\n|-- a\n|   `-- b\n`-- c\n\n4 directories\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -L 1 t",
+        "t\n|-- a\n`-- c\n\n3 directories, 0 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -f t",
+        "t\n"
+        "|-- t/a\n"
+        "|   |-- t/a/b\n"
+        "|   `-- t/a/f.txt\n"
+        "`-- t/c\n"
+        "    `-- t/c/g.py\n"
+        "\n"
+        "4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -i t",
+        "t\na\nb\nf.txt\nc\ng.py\n\n4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -s t",
+        "[       4096]  t\n"
+        "|-- [       4096]  a\n"
+        "|   |-- [       4096]  b\n"
+        "|   `-- [          5]  f.txt\n"
+        "`-- [       4096]  c\n"
+        "    `-- [          1]  g.py\n"
+        "\n"
+        "4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -F t",
+        "t/\n"
+        "|-- a/\n"
+        "|   |-- b/\n"
+        "|   `-- f.txt\n"
+        "`-- c/\n"
+        "    `-- g.py\n"
+        "\n"
+        "4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -P '*.py' t",
+        "t\n|-- a\n|   `-- b\n`-- c\n    `-- g.py\n\n4 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -I '*.py' t",
+        "t\n|-- a\n|   |-- b\n|   `-- f.txt\n`-- c\n\n4 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -P '*.py' --prune t",
+        "t\n`-- c\n    `-- g.py\n\n2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree --noreport t",
+        "t\n|-- a\n|   |-- b\n|   `-- f.txt\n`-- c\n    `-- g.py\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -J t",
+        "[\n"
+        '  {"type":"directory","name":"t","contents":[\n'
+        '    {"type":"directory","name":"a","contents":[\n'
+        '      {"type":"directory","name":"b"},\n'
+        '      {"type":"file","name":"f.txt"}\n'
+        "    ]},\n"
+        '    {"type":"directory","name":"c","contents":[\n'
+        '      {"type":"file","name":"g.py"}\n'
+        "    ]}\n"
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","directories":4,"files":2}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree --du -s t",
+        "[      16390]  t\n"
+        "|-- [       8197]  a\n"
+        "|   |-- [       4096]  b\n"
+        "|   `-- [          5]  f.txt\n"
+        "`-- [       4097]  c\n"
+        "    `-- [          1]  g.py\n"
+        "\n"
+        "       16390 bytes used in 4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree --filelimit 1 t",
+        "t  [2 entries exceeds filelimit, not opening dir]\n"
+        "\n"
+        "1 directory, 0 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -r t",
+        "t\n"
+        "|-- c\n"
+        "|   `-- g.py\n"
+        "`-- a\n"
+        "    |-- f.txt\n"
+        "    `-- b\n"
+        "\n"
+        "4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree --dirsfirst t",
+        "t\n"
+        "|-- a\n"
+        "|   |-- b\n"
+        "|   `-- f.txt\n"
+        "`-- c\n"
+        "    `-- g.py\n"
+        "\n"
+        "4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -Q t",
+        '"t"\n'
+        '|-- "a"\n'
+        '|   |-- "b"\n'
+        '|   `-- "f.txt"\n'
+        '`-- "c"\n'
+        '    `-- "g.py"\n'
+        "\n"
+        "4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -N t",
+        "t\n"
+        "|-- a\n"
+        "|   |-- b\n"
+        "|   `-- f.txt\n"
+        "`-- c\n"
+        "    `-- g.py\n"
+        "\n"
+        "4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -L 0 t",
+        "",
+        "tree: Invalid level, must be greater than 0.\n",
+        1,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree -L x t",
+        "",
+        "tree: Invalid level, must be greater than 0.\n",
+        1,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree --matchdirs -P 'c*' t",
+        "t\n|-- a\n|   `-- b\n`-- c\n    `-- g.py\n\n4 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree --ignore-case -P '*.PY' t",
+        "t\n|-- a\n|   `-- b\n`-- c\n    `-- g.py\n\n4 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; ln -s nope t/dl; ln -s a t/la; mkdir t/a; tree t",
+        "t\n|-- a\n|-- dl -> nope\n`-- la -> a\n\n3 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; ln -s a t/la; mkdir t/a; touch t/a/z; tree -l t",
+        "t\n"
+        "|-- a\n"
+        "|   `-- z\n"
+        "`-- la -> a  [recursive, not followed]\n"
+        "\n"
+        "3 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "tree nope",
+        "nope  [error opening dir]\n\n0 directories, 0 files\n",
+        "",
+        2,
+    ),
+    (
+        "mkdir -p t/a; tree t nope; echo rc=$?",
+        "t\n"
+        "`-- a\n"
+        "nope  [error opening dir]\n"
+        "\n"
+        "2 directories, 0 files\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; tree -o out.txt t; cat out.txt",
+        "t\n`-- a\n\n2 directories, 0 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b t/c; "
+        "printf 12345 > t/a/f.txt; "
+        "printf x > t/c/g.py; "
+        "tree --charset=ascii t",
+        "t\n"
+        "|-- a\n"
+        "|   |-- b\n"
+        "|   `-- f.txt\n"
+        "`-- c\n"
+        "    `-- g.py\n"
+        "\n"
+        "4 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a t/build t/c; "
+        "touch t/a/x.log t/a/y.txt t/c/z.log t/build/o t/keep.log; "
+        "printf '*.log\\n!keep.log\\nbuild/\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n"
+        "|-- a\n"
+        "|   `-- y.txt\n"
+        "|-- c\n"
+        "`-- keep.log\n"
+        "\n"
+        "3 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a t/c; "
+        "touch t/a/x t/c/x t/x; "
+        "printf '/x\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n|-- a\n|   `-- x\n`-- c\n    `-- x\n\n3 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch 't/#h' t/g; "
+        "printf '\\\\#h\\n# comment\\n\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n`-- g\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch t/a1 t/b1 t/c1 t/d1; "
+        "printf '[ab]1\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n|-- c1\n`-- d1\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch t/a1 t/b1 t/c1 t/d1; "
+        "printf '[a-c]1\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n`-- d1\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch t/a1 t/b1; "
+        "printf '[^a]1\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n`-- a1\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b/c; "
+        "touch t/a/b/c/f t/a/f; "
+        "printf '**/c\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n`-- a\n    |-- b\n    `-- f\n\n3 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b; "
+        "touch t/a/b/f t/a/g; "
+        "printf 'a/b\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n`-- a\n    `-- g\n\n2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; "
+        "touch t/a/f t/a/g; "
+        "printf 'a/*\\n!a/g\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n`-- a\n    `-- g\n\n2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch 't/a\\b' t/c; "
+        "printf 'a\\\\\\\\b\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n|-- a\\\\b\n`-- c\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch t/a1 t/a2; "
+        "printf 'a[\\\\1]\\n' > t/.gitignore; "
+        "tree --gitignore t",
+        "t\n`-- a2\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/sub; "
+        "touch t/sub/f.o t/sub/g; "
+        "printf '*.o\\n' > t/sub/.gitignore; "
+        "tree --gitignore t",
+        "t\n`-- sub\n    `-- g\n\n2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/fa t/ga t/ha; tree -P '[fg]*' t",
+        "t\n|-- fa\n`-- ga\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/fa t/ga t/ha; tree -P '[^g]*' t",
+        "t\n|-- fa\n`-- ha\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/fa t/ga t/ha; tree -P '[!g]*' t",
+        "t\n`-- ga\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch 't/*a' t/ba; tree -P '\\*a' t",
+        "t\n`-- *a\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/fa t/ga t/ha; tree -P 'fa|ha' t",
+        "t\n|-- fa\n`-- ha\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/fa t/ga; tree -P '[f' t",
+        "t\n|-- fa\n`-- ga\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/fa t/ga; tree -P '[a-f]a' t",
+        "t\n`-- fa\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/d1 t/d2; touch t/d1/f t/d2/g; tree -I 'd1' t",
+        "t\n`-- d2\n    `-- g\n\n2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/d1 t/d2; touch t/d1/f t/d2/g; tree -I 'd*|g' t",
+        "t\n\n0 directories, 0 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/f10 t/f9 t/f1; tree -v t",
+        "t\n|-- f1\n|-- f9\n`-- f10\n\n1 directory, 3 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/f10 t/f9 t/f1; tree --sort=version t",
+        "t\n|-- f1\n|-- f9\n`-- f10\n\n1 directory, 3 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/b t/a t/c; tree --sort=name -r t",
+        "t\n|-- c\n|-- b\n`-- a\n\n1 directory, 3 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "printf 333 > t/b; "
+        "printf 1 > t/a; "
+        "printf 22 > t/c; "
+        "tree --sort=size t",
+        "t\n|-- b\n|-- c\n`-- a\n\n1 directory, 3 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch -d 2000-01-01 t/b; "
+        "touch -d 2001-01-01 t/a; "
+        "touch -d 1999-01-01 t/c; "
+        "tree -t t",
+        "t\n|-- c\n|-- b\n`-- a\n\n1 directory, 3 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch -d 2000-01-01 t/b; "
+        "touch -d 2001-01-01 t/a; "
+        "touch -d 1999-01-01 t/c; "
+        "tree --sort=mtime -r t",
+        "t\n|-- a\n|-- b\n`-- c\n\n1 directory, 3 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/b t/a; tree --sort=bogus t; echo rc=$?",
+        "name,version,size,mtime,ctime,none\nrc=1\n",
+        "tree: Sort type 'bogus' not valid, should be one of: ",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/f; chmod +x t/f; touch t/g; tree -F t",
+        "t/\n|-- f*\n`-- g\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "printf '%2000s' x > t/big; "
+        "printf x > t/small; "
+        "tree --si t",
+        "[4.1k]  t\n"
+        "|-- [2.0k]  big\n"
+        "`-- [   1]  small\n"
+        "\n"
+        "1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; printf '%2000000s' x > t/big; tree --si t",
+        "[4.1k]  t\n`-- [2.0M]  big\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch t/f; chmod 640 t/f; tree -p t",
+        "[drwxr-xr-x]  t\n`-- [-rw-r-----]  f\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch 't/a b' 't/c\"d' 't/e\\f'; tree t",
+        't\n|-- a\\ b\n|-- c"d\n`-- e\\\\f\n\n1 directory, 3 files\n',
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch 't/a b' 't/c\"d' 't/e\\f'; tree -Q t",
+        '"t"\n|-- "a b"\n|-- "c\\"d"\n`-- "e\\\\f"\n\n1 directory, 3 files\n',
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch 't/a b' 't/c\"d' 't/e\\f'; tree -N t",
+        't\n|-- a b\n|-- c"d\n`-- e\\f\n\n1 directory, 3 files\n',
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch \"$(printf 't/a\\tb')\" \"$(printf 't/c\\001d')\"; "
+        "tree t",
+        "t\n|-- a\\tb\n`-- c\\001d\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch \"$(printf 't/a\\tb')\" \"$(printf 't/c\\001d')\"; "
+        "tree -q t",
+        "t\n|-- a\\tb\n`-- c?d\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch \"$(printf 't/a\\tb')\" \"$(printf 't/c\\001d')\"; "
+        "tree -N t",
+        "t\n|-- a\tb\n`-- c\u0001d\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch \"$(printf 't/\\303\\251t\\303\\251')\" \"$(printf 't/x\\377y')\"; "
+        "tree t",
+        "t\n|-- x\\377y\n`-- \\303\\251t\\303\\251\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch \"$(printf 't/\\303\\251t\\303\\251')\" \"$(printf 't/x\\377y')\"; "
+        "tree -q t",
+        "t\n|-- x?y\n`-- ??t??\n\n1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; touch \"$(printf 't/\\302\\205x')\"; tree t",
+        "t\n`-- \\302\\205x\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; tree -A t",
+        "t\n"
+        "\u001b(0mqq \u001b(Ba\n"
+        "\u001b(0    mqq \u001b(Bf\n"
+        "\n"
+        "2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; tree --charset=utf8 t",
+        "t\n"
+        "\u2514\u2500\u2500 a\n"
+        "    \u2514\u2500\u2500 f\n"
+        "\n"
+        "2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; ln -s a/f t/l; tree -J t",
+        "[\n"
+        '  {"type":"directory","name":"t","contents":[\n'
+        '    {"type":"directory","name":"a","contents":[\n'
+        '      {"type":"file","name":"f"}\n'
+        "    ]},\n"
+        '    {"type":"link","name":"l","target":"a/f"}\n'
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","directories":2,"files":2}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; chmod 640 t/a/f; tree -J -p t",
+        "[\n"
+        '  {"type":"directory","name":"t","mode":"0755",'
+        '"prot":"drwxr-xr-x","contents":[\n'
+        '    {"type":"directory","name":"a","mode":"0755",'
+        '"prot":"drwxr-xr-x","contents":[\n'
+        '      {"type":"file","name":"f","mode":"0640","prot":"-rw-r-----"}\n'
+        "    ]}\n"
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","directories":2,"files":1}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; printf 12 > t/a/f; tree -J -s t",
+        "[\n"
+        '  {"type":"directory","name":"t","size":4096,"contents":[\n'
+        '    {"type":"directory","name":"a","size":4096,"contents":[\n'
+        '      {"type":"file","name":"f","size":2}\n'
+        "    ]}\n"
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","directories":2,"files":1}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; printf 12 > t/a/f; tree -J --du t",
+        "[\n"
+        '  {"type":"directory","name":"t","size":8194,"contents":[\n'
+        '    {"type":"directory","name":"a","size":4098,"contents":[\n'
+        '      {"type":"file","name":"f","size":2}\n'
+        "    ]}\n"
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","size":8194,"directories":2,"files":1}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch -d 2000-01-01 t/a/f t/a t; "
+        "tree -J -D --timefmt=%Y t",
+        "[\n"
+        '  {"type":"directory","name":"t","time":"2000","contents":[\n'
+        '    {"type":"directory","name":"a","time":"2000","contents":[\n'
+        '      {"type":"file","name":"f","time":"2000"}\n'
+        "    ]}\n"
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","directories":2,"files":1}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; tree -J -d t",
+        "[\n"
+        '  {"type":"directory","name":"t","contents":[\n'
+        '    {"type":"directory","name":"a"}\n'
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","directories":2}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; tree -J --noreport t",
+        "[\n"
+        '  {"type":"directory","name":"t","contents":[\n'
+        '    {"type":"directory","name":"a","contents":[\n'
+        '      {"type":"file","name":"f"}\n'
+        "    ]}\n"
+        "  ]}\n"
+        "\n"
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; ln -s a/f t/l; tree -F t",
+        "t/\n|-- a/\n|   `-- f\n`-- l -> a/f\n\n2 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; ln -s nope t/l; tree -F t",
+        "t/\n|-- a/\n|   `-- f\n`-- l -> nope\n\n2 directories, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; tree -o t/a t; echo rc=$?",
+        "rc=1\n",
+        "tree: invalid filename 't/a'\n",
+        0,
+    ),
+    (
+        "mkdir -p t/a; tree -o nope/x t; echo rc=$?",
+        "rc=1\n",
+        "tree: invalid filename 'nope/x'\n",
+        0,
+    ),
+    (
+        "mkdir -p t/a; printf 12 > t/a/f; tree --du --si t",
+        "[8.2k]  t\n"
+        "`-- [4.1k]  a\n"
+        "    `-- [   2]  f\n"
+        "\n"
+        " 8.2k used in 2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a t/b; touch t/a/f; tree --prune t",
+        "t\n`-- a\n    `-- f\n\n2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a t/b; touch t/a/f; tree --filesfirst t",
+        "t\n|-- a\n|   `-- f\n`-- b\n\n3 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; ln -s . t/self; tree -l t",
+        "t\n"
+        "`-- self -> .  [recursive, not followed]\n"
+        "\n"
+        "2 directories, 0 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; tree -fi t",
+        "t\nt/a\nt/a/f\n\n2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; tree -c t",
+        "t\n`-- a\n    `-- f\n\n2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; tree -L 1 --du t",
+        "[       8192]  t\n"
+        "`-- [       4096]  a\n"
+        "\n"
+        "        8192 bytes used in 2 directories, 0 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a/b; touch t/a/b/f; tree --filelimit=0 t",
+        "t\n`-- a\n    `-- b\n        `-- f\n\n3 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f; tree -a -I '.*' t",
+        "t\n`-- a\n    `-- f\n\n2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; touch t/a/f t/.g; tree -a -P '.g' t",
+        "t\n|-- .g\n`-- a\n\n2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; printf '%2000s' x > t/big; printf x > t/small; tree -h t",
+        "[4.0K]  t\n"
+        "|-- [2.0K]  big\n"
+        "`-- [   1]  small\n"
+        "\n"
+        "1 directory, 2 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; printf '%2000000s' x > t/big; tree -h t",
+        "[4.0K]  t\n`-- [1.9M]  big\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; printf 12 > t/a/f; tree --du -h t",
+        "[8.0K]  t\n"
+        "`-- [4.0K]  a\n"
+        "    `-- [   2]  f\n"
+        "\n"
+        " 8.0K used in 2 directories, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "printf '%1000s' x > t/a; "
+        "printf '%1023s' x > t/b; "
+        "printf '%1024s' x > t/c; "
+        "printf '%10189s' x > t/d; "
+        "printf '%10240s' x > t/e; "
+        "printf '%20000s' x > t/f; "
+        "tree -h t",
+        "[4.0K]  t\n"
+        "|-- [1000]  a\n"
+        "|-- [1023]  b\n"
+        "|-- [1.0K]  c\n"
+        "|-- [ 10K]  d\n"
+        "|-- [ 10K]  e\n"
+        "`-- [ 20K]  f\n"
+        "\n"
+        "1 directory, 6 files\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; printf '%2000s' x > t/big; tree -J -h t",
+        "[\n"
+        '  {"type":"directory","name":"t","size":"4.0K","contents":[\n'
+        '    {"type":"file","name":"big","size":"2.0K"}\n'
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","directories":1,"files":1}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; printf '%2000s' x > t/big; tree -h --si t",
+        "[4.1k]  t\n`-- [2.0k]  big\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; printf '%2000s' x > t/big; tree --si -h t",
+        "[4.1k]  t\n`-- [2.0k]  big\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; printf '%2000s' x > t/big; tree -sh t",
+        "[4.0K]  t\n`-- [2.0K]  big\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; printf '%3000s' x > t/a/f; tree -h --du -J t",
+        "[\n"
+        '  {"type":"directory","name":"t","size":"11K","contents":[\n'
+        '    {"type":"directory","name":"a","size":"6.9K","contents":[\n'
+        '      {"type":"file","name":"f","size":"2.9K"}\n'
+        "    ]}\n"
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","size":11192,"directories":2,"files":1}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; printf '%2000s' x > t/big; tree -h -D --timefmt=X t",
+        "[4.0K X]  t\n`-- [2.0K X]  big\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "printf '%2000s' x > t/big; "
+        "printf ab > t/small; "
+        "tree -J --si t",
+        "[\n"
+        '  {"type":"directory","name":"t","size":"4.1k","contents":[\n'
+        '    {"type":"file","name":"big","size":"2.0k"},\n'
+        '    {"type":"file","name":"small","size":"2"}\n'
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","directories":1,"files":2}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; printf ab > t/small; tree -J -h t",
+        "[\n"
+        '  {"type":"directory","name":"t","size":"4.0K","contents":[\n'
+        '    {"type":"file","name":"small","size":"2"}\n'
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","directories":1,"files":1}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t/a; printf '%3000s' x > t/a/f; tree --si --du -J t",
+        "[\n"
+        '  {"type":"directory","name":"t","size":"11k","contents":[\n'
+        '    {"type":"directory","name":"a","size":"7.1k","contents":[\n'
+        '      {"type":"file","name":"f","size":"3.0k"}\n'
+        "    ]}\n"
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","size":11192,"directories":2,"files":1}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; printf ab > t/small; tree -J -s t",
+        "[\n"
+        '  {"type":"directory","name":"t","size":4096,"contents":[\n'
+        '    {"type":"file","name":"small","size":2}\n'
+        "  ]}\n"
+        ",\n"
+        '  {"type":"report","directories":1,"files":1}\n'
+        "]\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p t; "
+        "touch -d '2000-01-02 03:04' t/f t; "
+        "tree -D --timefmt='%Y-%m' t",
+        "[2000-01]  t\n`-- [2000-01]  f\n\n1 directory, 1 file\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c '!' x; "
+        "printf '[!a]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c '!' x; "
+        "printf '[^a]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n`-- a\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c '!' x; "
+        "printf '[a\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- !\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c '[a' x; "
+        "printf '[a\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- [a\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; "
+        "printf '[ab]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; "
+        "printf '[a-b]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x ']'; "
+        "printf '[]]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- ]\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x ']' '!'; "
+        "printf '[!]]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- !\n|-- ]\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; "
+        "printf '[!ab]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; "
+        "printf '?\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n",
+        "",
+        0,
+    ),
+    (
+        "touch ab ac ad x; "
+        "printf 'a[!b]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- ac\n|-- ad\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch ab ac ad x; "
+        "printf 'a[^b]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- ab\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch ab 'a!' ad x; "
+        "printf 'a[!b]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- ad\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; "
+        "printf '*\\n!a\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n`-- a\n",
+        "",
+        0,
+    ),
+    (
+        "touch 'a\\' b x; "
+        "printf 'a\\\\\\\\\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- a\\\\\n|-- b\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; tree -I '[!a]' --noreport",
+        ".\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x '!'; tree -I '[!a]' --noreport",
+        ".\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x '!'; tree -P '[!a]' --noreport",
+        ".\n|-- !\n`-- a\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; tree -I '[^a]' --noreport",
+        ".\n`-- a\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b '[a' x; tree -I '[a' --noreport",
+        ".\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c '-' ']' x; "
+        "printf '[-a]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- ]\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d x; "
+        "printf '[c-a]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- a\n|-- b\n|-- c\n|-- d\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d x; "
+        "printf '[a-c]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- d\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d x; "
+        "printf '[a-cx]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n`-- d\n",
+        "",
+        0,
+    ),
+    (
+        "touch a ab b ']b' x; "
+        "printf '[a-]b\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- ]b\n|-- a\n|-- ab\n|-- b\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c ']' x; "
+        "printf '[]a]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- ]\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c ']' x; "
+        "printf '[a]]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- ]\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c ']' 'a]' x; "
+        "printf '[a]]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- ]\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x '\\'; "
+        "printf '[\\\\]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- \\\\\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; "
+        "printf '[]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b '[]' x; "
+        "printf '[]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- []\n|-- a\n|-- b\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; "
+        "printf 'a[\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a 'a[' b x; "
+        "printf 'a[\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- a\n|-- a[\n|-- b\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch ab abc x; "
+        "printf 'a[b\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- ab\n|-- abc\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x '^'; "
+        "printf '[a^]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x '^'; "
+        "printf '[^]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x '^'; "
+        "printf '[^^]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n`-- ^\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; "
+        "printf '[a-a]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch A a b x; "
+        "printf '[A-a]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- b\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; "
+        "printf '*[!a]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x '-'; "
+        "printf '[a-b-]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x '-'; "
+        "printf '[-]\\n' > .gitignore; "
+        "tree --gitignore --noreport",
+        ".\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x; "
+        "printf '[\\\\\\\\a]\\n' > .gitignore; "
+        "cat .gitignore; "
+        "tree --gitignore --noreport",
+        "[\\\\a]\n.\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x '-'; tree -I '[a-]' --noreport",
+        ".\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x '-'; tree -I '[ab-]' --noreport",
+        ".\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x ']'; tree -I '[]]' --noreport",
+        ".\n|-- ]\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c x ']'; tree -I '[a]]' --noreport",
+        ".\n|-- ]\n|-- a\n|-- b\n|-- c\n`-- x\n",
+        "",
+        0,
+    ),
+    (
+        "tree --bogus; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument `--bogus'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree -Z; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument -`Z'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree -y; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument -`y'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree --nosuch=1; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument `--nosuch=1'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree -L; echo rc=$?",
+        "rc=1\n",
+        "tree: Missing argument to -L option.\n",
+        0,
+    ),
+    (
+        "tree -L x; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid level, must be greater than 0.\n",
+        0,
+    ),
+    (
+        "tree -L 0; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid level, must be greater than 0.\n",
+        0,
+    ),
+    (
+        "tree --sort=bad; echo rc=$?",
+        "name,version,size,mtime,ctime,none\nrc=1\n",
+        "tree: Sort type 'bad' not valid, should be one of: ",
+        0,
+    ),
+    (
+        "tree --sort; echo rc=$?",
+        "rc=1\n",
+        "tree: Missing argument to --sort\n",
+        0,
+    ),
+    (
+        "tree -P; echo rc=$?",
+        "rc=1\n",
+        "tree: Missing argument to -P option.\n",
+        0,
+    ),
+    (
+        "tree -I; echo rc=$?",
+        "rc=1\n",
+        "tree: Missing argument to -I option.\n",
+        0,
+    ),
+    (
+        "tree --filelimit; echo rc=$?",
+        "rc=1\n",
+        "tree: Missing argument to --filelimit\n",
+        0,
+    ),
+    (
+        "tree --filelimit x; echo rc=$?",
+        ".\n\n0 directories, 0 files\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "tree -o; echo rc=$?",
+        "rc=1\n",
+        "tree: Missing argument to -o option.\n",
+        0,
+    ),
+    (
+        "tree --timefmt; echo rc=$?",
+        "rc=1\n",
+        "tree: Missing argument to --timefmt\n",
+        0,
+    ),
+    (
+        "tree --du=x; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument `--du=x'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree --noreport=x; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument `--noreport=x'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree -ab -Q; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument -`b'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree -aZ; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument -`Z'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree --help=x | head -3; echo rc=$?",
+        "rc=0\n",
+        "tree: Invalid argument `--help=x'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree --dirsfirst=x; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument `--dirsfirst=x'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree --sort=n; echo rc=$?",
+        "name,version,size,mtime,ctime,none\nrc=1\n",
+        "tree: Sort type 'n' not valid, should be one of: ",
+        0,
+    ),
+    (
+        "tree --sort=name; echo rc=$?",
+        ".\n\n0 directories, 0 files\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "tree -- -x; echo rc=$?",
+        "-x  [error opening dir]\n\n0 directories, 0 files\nrc=2\n",
+        "",
+        0,
+    ),
+    (
+        "tree --ver; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument `--ver'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree --v; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument `--v'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree --no; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument `--no'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "tree --nore; echo rc=$?",
+        "rc=1\n",
+        "tree: Invalid argument `--nore'.\n"
+        "usage: tree [-acdfghilnpqrstuvxACDFJQNSUX] [-L level [-R]] [-H [-]baseHREF]\n"
+        "\t[-T title] [-o filename] [-P pattern] [-I pattern] [--gitignore]\n"
+        "\t[--gitfile[=]file] [--matchdirs] [--metafirst] [--ignore-case]\n"
+        "\t[--nolinks] [--hintro[=]file] [--houtro[=]file] [--inodes] [--device]\n"
+        "\t[--sort[=]name] [--dirsfirst] [--filesfirst] [--filelimit[=]#] [--si]\n"
+        "\t[--du] [--prune] [--charset[=]X] [--timefmt[=]format] [--fromfile]\n"
+        "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
+        "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
+        "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_TREE)
+async def test_tree_answers_as_tree_does(line, stdout, stderr, status):
+    # Outputs from tree 2.2.1 (debian:stable-slim), each line in a fresh
+    # directory, ASCII lines as it draws them without a UTF-8 locale.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_TREE_REFUSALS = [
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; tree --noreport; echo rc=$?",
+        ".\n`-- d  [error opening dir]\nrc=2\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("stat", "/d/f", "EACCES"),
+            ("read", "/d/f", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; tree --noreport d; echo rc=$?",
+        "d  [error opening dir]\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("stat", "/d/e", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d d/e; test -e .arm; tree --noreport d/e; echo rc=$?",
+        "d/e  [error opening dir]\nrc=2\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_TREE_REFUSALS
+)
+async def test_tree_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 and tree 2.2.1 (debian:stable-slim)
+    # run as an unprivileged user, each line in a fresh directory after a
+    # chmod that makes its refusals; here the mount refuses the same calls
+    # instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

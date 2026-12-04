@@ -24,15 +24,21 @@ import { MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { deleteMessage } from './delete_message.ts'
+import { deleteScheduledMessage } from './delete_scheduled_message.ts'
 import { editMessage } from './edit_message.ts'
 import { emojiList } from './emoji_list.ts'
+import { listChannels } from './list_channels.ts'
+import { listFiles } from './list_files.ts'
 import { listMembers } from './list_members.ts'
 import { listPins } from './list_pins.ts'
+import { listScheduledMessages } from './list_scheduled_messages.ts'
 import { memberInfo } from './member_info.ts'
+import { openConversation } from './open_conversation.ts'
 import { pinMessage } from './pin_message.ts'
 import { react } from './react.ts'
 import { reactions } from './reactions.ts'
 import { readMessages } from './read_messages.ts'
+import { scheduleMessage } from './schedule_message.ts'
 import { search } from './search.ts'
 import { sendMessage } from './send_message.ts'
 import { unpinMessage } from './unpin_message.ts'
@@ -44,6 +50,7 @@ import {
   HISTORY,
   POST,
   SEARCH_MESSAGES,
+  SEARCHER,
   SlackWorkspace,
 } from '../../../../../tests/core/slack/workspace.ts'
 
@@ -53,7 +60,7 @@ function leafSpec(leaf: string): CommandSpec {
   return spec
 }
 
-function leafContext(leaf: string, flags: Record<string, string> = {}): Context {
+function leafContext(leaf: string, flags: Record<string, string | number> = {}): Context {
   return context({ flags, spec: leafSpec(leaf) })
 }
 
@@ -88,6 +95,11 @@ const VERBS = [
   'delete-message',
   'upload-file',
   'read-messages',
+  'open-conversation',
+  'list-channels',
+  'schedule-message',
+  'list-scheduled-messages',
+  'delete-scheduled-message',
   'react',
   'reactions',
   'pin-message',
@@ -95,6 +107,7 @@ const VERBS = [
   'list-pins',
   'member-info',
   'list-members',
+  'list-files',
   'emoji-list',
   'search',
 ]
@@ -116,6 +129,9 @@ describe('slack tree', () => {
         'edit-message',
         'delete-message',
         'upload-file',
+        'open-conversation',
+        'schedule-message',
+        'delete-scheduled-message',
         'react',
         'pin-message',
         'unpin-message',
@@ -138,9 +154,12 @@ describe('slack verbs', () => {
       { channel: 'C1', text: 'hi' },
       { channel: 'C1', thread_ts: LUNCH, text: 'hi' },
     ])
-    const [reply, post] = await workspace.history('C1')
+    const [post] = await workspace.history('C1')
     expect([post?.text, post?.thread_ts]).toEqual(['hi', undefined])
-    expect([reply?.text, reply?.thread_ts]).toEqual(['hi', LUNCH])
+    const read = leafContext('read-messages', { channel: 'C1', thread_ts: LUNCH })
+    const [out] = unwrap(await readMessages(accessor, [], [], read))
+    const thread = JSON.parse(DEC.decode(out as Uint8Array)) as Record<string, string>[]
+    expect(thread.map((m) => m.text)).toEqual(['lunch at noon', 'hi'])
   })
 
   it('read-messages defaults the limit to 20', async () => {
@@ -256,6 +275,30 @@ describe('slack verbs', () => {
       await listMembers(accessor, [], [], leafContext('list-members')),
     )) as { name: string }[]
     expect(everyone.map((u) => u.name)).toEqual(['ana', 'ben'])
+    const inRandom = (await json(
+      await listMembers(accessor, [], [], leafContext('list-members', { channel: 'C2' })),
+    )) as { name: string }[]
+    expect(inRandom.map((u) => u.name)).toEqual(['ana'])
+  })
+
+  it('member-info without a user is your own', async () => {
+    const ben = workspace.accessor({ token: SEARCHER })
+    const own = (await json(await memberInfo(ben, [], [], leafContext('member-info')))) as {
+      name: string
+    }
+    expect(own.name).toBe('ben')
+  })
+
+  it.each([
+    [{ count: 3 }, ['data.bin', 'notes.txt', 'report.pdf']],
+    [{ count: 3, page: 2 }, ['plan.txt']],
+    [{ channel: 'C2' }, ['plan.txt']],
+    [{ user: 'U2' }, []],
+  ])('list-files lists the shared files for %j', async (flags, names) => {
+    const listed = (await json(
+      await listFiles(workspace.accessor(), [], [], leafContext('list-files', flags)),
+    )) as { files: { name: string }[] }
+    expect(listed.files.map((f) => f.name).sort()).toEqual(names)
   })
 
   it('edits and deletes what the bot posted', async () => {
@@ -323,6 +366,51 @@ describe('slack verbs', () => {
     } finally {
       await ws.close()
     }
+  })
+
+  it('list-channels filters by name, and open-conversation opens a DM', async () => {
+    const accessor = workspace.accessor()
+    const names = async (flags: Record<string, string>): Promise<string[]> =>
+      (
+        (await json(await listChannels(accessor, [], [], leafContext('list-channels', flags)))) as {
+          name: string
+        }[]
+      ).map((c) => c.name)
+    expect(await names({})).toContain('general')
+    expect(await names({ query: 'GENER' })).toEqual(['general'])
+    const opened = (await json(
+      await openConversation(accessor, [], [], leafContext('open-conversation', { users: 'U1' })),
+    )) as { channel: { id: string } }
+    expect(opened.channel.id).toBe('D1')
+  })
+
+  it('schedules, lists and cancels a message', async () => {
+    const accessor = workspace.accessor()
+    const waiting = async (): Promise<string[]> =>
+      (
+        (await json(
+          await listScheduledMessages(
+            accessor,
+            [],
+            [],
+            leafContext('list-scheduled-messages', { channel: 'C1' }),
+          ),
+        )) as { text: string }[]
+      ).map((m) => m.text)
+    const later = String(Math.floor(Date.now() / 1000) + 3600)
+    const flags = { channel: 'C1', text: 'call Ana', post_at: later }
+    const held = (await json(
+      await scheduleMessage(accessor, [], [], leafContext('schedule-message', flags)),
+    )) as { scheduled_message_id: string }
+    expect(await waiting()).toEqual(['call Ana'])
+    const id = held.scheduled_message_id
+    await deleteScheduledMessage(
+      accessor,
+      [],
+      [],
+      leafContext('delete-scheduled-message', { channel: 'C1', id }),
+    )
+    expect(await waiting()).toEqual([])
   })
 
   it('emoji-list renders the emoji mapping', async () => {

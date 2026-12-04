@@ -34,10 +34,37 @@ from mirage.commands.config import (
 from mirage.commands.spec import SPECS
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import chunks
-from mirage.io.types import IOResult
+from mirage.io.types import (
+    ByteSource,
+    DeviceInput,
+    DirectoryInput,
+    IOResult,
+    SizedInput,
+    UnreadableInput,
+)
 from mirage.types import LineFacts, PathSpec
 
 _BY_NAME = {b.name: b for b in BUILDERS}
+
+
+def rechunked(stdin: ByteSource) -> ByteSource:
+    """Standard input cut into pieces with a yield between them; one read
+    from a regular file keeps answering that file's stat, and a device,
+    a directory or a descriptor no read can use, which hold no piece,
+    stay themselves, a descriptor's directory (``exec < dir``) too, so a
+    command still learns what is attached.
+
+    Args:
+        stdin (ByteSource): the command's standard input.
+    """
+    if isinstance(stdin, (DeviceInput, DirectoryInput, UnreadableInput)):
+        return stdin
+    if isinstance(stdin, SharedInput) and stdin.directory is not None:
+        return stdin.directory
+    pieces = chunks(stdin)
+    if isinstance(stdin, SharedInput) and stdin.fstat is not None:
+        return SizedInput(pieces, stdin.fstat, stdin.path)
+    return pieces
 
 
 def _bind(
@@ -83,7 +110,7 @@ def _bind(
             # close cuts short is its SIGPIPE, and a scan inside it splits
             # its own input. One that cuts its input itself (rg) keeps them
             # too.
-            ctx = replace(ctx, stdin=chunks(ctx.stdin))
+            ctx = replace(ctx, stdin=rechunked(ctx.stdin))
         # The builder reaches every path through its files, so each is
         # keyed by its whole virtual path, as mirage's own commands are
         # handed them, even where a VFS registers this copy as its own.

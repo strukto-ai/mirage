@@ -13,6 +13,11 @@ icon: /images/opencode-logo.svg
 
 [OpenCode](https://opencode.ai) can use Mirage through a native plugin, without MCP. The plugin replaces its filesystem and shell tools with Mirage-backed versions.
 
+<div className="my-6">
+  <img noZoom src="/images/agent-opencode-light.svg" alt="OpenCode's file and shell tools run through the mirage-opencode plugin in a workspace built from mirage.yaml." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-opencode-dark.svg" alt="OpenCode's file and shell tools run through the mirage-opencode plugin in a workspace built from mirage.yaml." className="hidden dark:block w-full" />
+</div>
+
 ## Install
 
 Create a `mirage.yaml` that mounts your project at `/` inside Mirage using [Disk](/typescript/vfs/disk):

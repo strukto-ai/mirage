@@ -124,6 +124,9 @@ impl Charge {
     }
 
     pub(crate) fn set(&mut self, bytes: usize) {
+        if bytes == self.bytes {
+            return;
+        }
         if let Some(meter) = &self.meter {
             if bytes > self.bytes {
                 meter.charge(bytes - self.bytes);

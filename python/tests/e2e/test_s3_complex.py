@@ -12,9 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import hashlib
-from contextlib import ExitStack
-from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -28,143 +25,10 @@ from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.workspace import Workspace
 from tests.e2e.s3_mock import S3_SESSION
+from tests.fixtures.backend_env import MockAsyncSession
 from tests.fixtures.mount_commands import command_files
 
 s3_cat = generic("cat").fn
-LAST_MODIFIED = datetime(2026, 3, 26, tzinfo=timezone.utc)
-
-
-class MockS3Error(Exception):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.response = {"Error": {"Code": code}}
-
-
-class AsyncMockBody:
-    def __init__(self, data: bytes) -> None:
-        self._data = data
-
-    async def read(self) -> bytes:
-        return self._data
-
-    async def iter_chunks(self, chunk_size: int = 8192):
-        for i in range(0, len(self._data), chunk_size):
-            yield self._data[i : i + chunk_size]
-
-
-class AsyncMockPaginator:
-    def __init__(self, objects: dict[str, bytes]) -> None:
-        self.objects = objects
-
-    async def paginate(
-        self, Bucket: str, Prefix: str = "", Delimiter: str | None = None
-    ):
-        del Bucket
-        if Delimiter == "/":
-            yield _paginate_directory(self.objects, Prefix)
-        else:
-            yield _paginate_flat(self.objects, Prefix)
-
-
-class AsyncMockS3Client:
-    def __init__(self, objects: dict[str, bytes]) -> None:
-        self.objects = objects
-
-    async def get_object(
-        self, Bucket: str, Key: str, Range: str | None = None
-    ) -> dict:
-        del Bucket
-        if Key not in self.objects:
-            raise MockS3Error("NoSuchKey")
-        data = self.objects[Key]
-        if Range is not None:
-            data = _slice_range(data, Range)
-        return {"Body": AsyncMockBody(data)}
-
-    async def head_object(self, Bucket: str, Key: str) -> dict:
-        del Bucket
-        if Key not in self.objects:
-            raise MockS3Error("NoSuchKey")
-        return {
-            "ContentLength": len(self.objects[Key]),
-            "LastModified": LAST_MODIFIED,
-            "ETag": f'"{Key}"',
-        }
-
-    def get_paginator(self, name: str) -> AsyncMockPaginator:
-        assert name == "list_objects_v2"
-        return AsyncMockPaginator(self.objects)
-
-    async def put_object(self, Bucket: str, Key: str, Body: bytes) -> dict:
-        self.objects[Key] = Body
-        return {"ETag": f'"{hashlib.md5(Body).hexdigest()}"'}
-
-    async def delete_object(self, Bucket: str, Key: str) -> None:
-        self.objects.pop(Key, None)
-
-    async def copy_object(
-        self, Bucket: str, CopySource: dict, Key: str
-    ) -> None:
-        src_key = CopySource["Key"]
-        if src_key in self.objects:
-            self.objects[Key] = self.objects[src_key]
-
-    async def delete_objects(self, Bucket: str, Delete: dict) -> None:
-        for obj in Delete.get("Objects", []):
-            self.objects.pop(obj["Key"], None)
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        pass
-
-
-class MockAsyncSession:
-    def __init__(self, objects: dict[str, bytes]) -> None:
-        self._client = AsyncMockS3Client(objects)
-
-    def client(self, **kwargs):
-        return self._client
-
-
-def _paginate_directory(objects, prefix):
-    common_prefixes: set[str] = set()
-    contents: list[dict[str, object]] = []
-    for key, data in sorted(objects.items()):
-        if not key.startswith(prefix):
-            continue
-        relative = key[len(prefix) :]
-        if not relative:
-            continue
-        if "/" in relative:
-            child = relative.split("/", 1)[0]
-            common_prefixes.add(prefix + child + "/")
-            continue
-        contents.append({"Key": key, "Size": len(data)})
-    return {
-        "CommonPrefixes": [{"Prefix": v} for v in sorted(common_prefixes)],
-        "Contents": contents,
-    }
-
-
-def _paginate_flat(objects, prefix):
-    return {
-        "Contents": [
-            {"Key": k, "Size": len(v)}
-            for k, v in sorted(objects.items())
-            if k.startswith(prefix)
-        ]
-    }
-
-
-def _slice_range(data: bytes, range_spec: str) -> bytes:
-    if not range_spec.startswith("bytes="):
-        return data
-    bounds = range_spec.removeprefix("bytes=").split("-", 1)
-    start = int(bounds[0]) if bounds[0] else 0
-    end = int(bounds[1]) if bounds[1] else len(data) - 1
-    return data[start : end + 1]
 
 
 def _s3_objects() -> dict[str, bytes]:
@@ -179,113 +43,99 @@ def _s3_objects() -> dict[str, bytes]:
     }
 
 
-def _s3_backend() -> S3VFS:
+@pytest.fixture
+def backend():
     config = S3Config(
         bucket="test-bucket",
         region="us-east-1",
         aws_access_key_id="fake",
         aws_secret_access_key="fake",
     )
-    return S3VFS(config)
-
-
-def _patch_async_session(objects):
-    mock_session = MockAsyncSession(objects)
-    stack = ExitStack()
-    stack.enter_context(patch(S3_SESSION, return_value=mock_session))
-    return stack
+    with patch(S3_SESSION, return_value=MockAsyncSession(_s3_objects())):
+        yield S3VFS(config)
 
 
 @pytest.fixture
-def ws():
-    objects = _s3_objects()
-    with _patch_async_session(objects):
-        yield Workspace(
-            {
-                "/s3/": (_s3_backend(), MountMode.READ),
-                "/tmp/": (RAMVFS(), MountMode.WRITE),
-            },
-            mode=MountMode.WRITE,
-        )
+def ws(backend):
+    return Workspace(
+        {
+            "/s3/": (backend, MountMode.READ),
+            "/tmp/": (RAMVFS(), MountMode.WRITE),
+        },
+        mode=MountMode.WRITE,
+    )
 
 
 @pytest.mark.asyncio
 async def test_find_sort_lists_expected_s3_files(ws):
-    objects = _s3_objects()
-    with _patch_async_session(objects):
-        io = await ws.shell("find /s3 -maxdepth 2 -type f | sort")
-        assert (await io.stdout_str()).strip().splitlines() == [
-            "/s3/data/example.json",
-            "/s3/data/example.jsonl",
-            "/s3/reports/summary.txt",
-        ]
+    io = await ws.shell("find /s3 -maxdepth 2 -type f | sort")
+    assert (await io.stdout_str()).strip().splitlines() == [
+        "/s3/data/example.json",
+        "/s3/data/example.jsonl",
+        "/s3/reports/summary.txt",
+    ]
 
 
 @pytest.mark.asyncio
 async def test_file_report_through_redirect_chain(ws):
-    objects = _s3_objects()
-    with _patch_async_session(objects):
-        io = await ws.shell(
-            "echo '=== /s3/data/example.json ===' > /tmp/file_report.txt && "
-            "file /s3/data/example.json >> /tmp/file_report.txt && "
-            "echo >> /tmp/file_report.txt && "
-            "echo '=== /s3/data/example.jsonl ===' >> /tmp/file_report.txt && "
-            "file /s3/data/example.jsonl >> /tmp/file_report.txt && "
-            "echo >> /tmp/file_report.txt && "
-            "echo '=== /s3/reports/summary.txt ===' "
-            ">> /tmp/file_report.txt && "
-            "file /s3/reports/summary.txt >> /tmp/file_report.txt && "
-            "echo >> /tmp/file_report.txt && "
-            "cat /tmp/file_report.txt"
-        )
-        assert (await io.stdout_str()).strip().splitlines() == [
-            "=== /s3/data/example.json ===",
-            "/s3/data/example.json: json",
-            "",
-            "=== /s3/data/example.jsonl ===",
-            "/s3/data/example.jsonl: json",
-            "",
-            "=== /s3/reports/summary.txt ===",
-            "/s3/reports/summary.txt: text",
-        ]
+    io = await ws.shell(
+        "echo '=== /s3/data/example.json ===' > /tmp/file_report.txt && "
+        "file /s3/data/example.json >> /tmp/file_report.txt && "
+        "echo >> /tmp/file_report.txt && "
+        "echo '=== /s3/data/example.jsonl ===' >> /tmp/file_report.txt && "
+        "file /s3/data/example.jsonl >> /tmp/file_report.txt && "
+        "echo >> /tmp/file_report.txt && "
+        "echo '=== /s3/reports/summary.txt ===' "
+        ">> /tmp/file_report.txt && "
+        "file /s3/reports/summary.txt >> /tmp/file_report.txt && "
+        "echo >> /tmp/file_report.txt && "
+        "cat /tmp/file_report.txt"
+    )
+    assert (await io.stdout_str()).strip().splitlines() == [
+        "=== /s3/data/example.json ===",
+        "/s3/data/example.json: JSON text data",
+        "",
+        "=== /s3/data/example.jsonl ===",
+        "/s3/data/example.jsonl: New Line Delimited JSON text data",
+        "",
+        "=== /s3/reports/summary.txt ===",
+        "/s3/reports/summary.txt: ASCII text",
+    ]
 
 
 @pytest.mark.asyncio
 async def test_wc_report_through_redirect_chain(ws):
+    io = await ws.shell(
+        "echo -n '/s3/data/example.json ' > /tmp/size_report.txt && "
+        "wc -c /s3/data/example.json >> /tmp/size_report.txt && "
+        "echo -n '/s3/data/example.jsonl ' >> /tmp/size_report.txt && "
+        "wc -c /s3/data/example.jsonl >> /tmp/size_report.txt && "
+        "cat /tmp/size_report.txt"
+    )
     objects = _s3_objects()
-    with _patch_async_session(objects):
-        io = await ws.shell(
-            "echo -n '/s3/data/example.json ' > /tmp/size_report.txt && "
-            "wc -c /s3/data/example.json >> /tmp/size_report.txt && "
-            "echo -n '/s3/data/example.jsonl ' >> /tmp/size_report.txt && "
-            "wc -c /s3/data/example.jsonl >> /tmp/size_report.txt && "
-            "cat /tmp/size_report.txt"
-        )
-        json_size = len(objects["data/example.json"])
-        jsonl_size = len(objects["data/example.jsonl"])
-        assert (await io.stdout_str()).strip().splitlines() == [
-            f"/s3/data/example.json {json_size} /s3/data/example.json",
-            f"/s3/data/example.jsonl {jsonl_size} /s3/data/example.jsonl",
-        ]
+    json_size = len(objects["data/example.json"])
+    jsonl_size = len(objects["data/example.jsonl"])
+    assert (await io.stdout_str()).strip().splitlines() == [
+        f"/s3/data/example.json {json_size} /s3/data/example.json",
+        f"/s3/data/example.jsonl {jsonl_size} /s3/data/example.jsonl",
+    ]
 
 
 @pytest.mark.asyncio
 async def test_grep_then_jq_with_and_or_list(ws):
-    objects = _s3_objects()
-    with _patch_async_session(objects):
-        io = await ws.shell(
-            "grep -l mirage /s3/data/example.jsonl "
-            "> /tmp/search_report.txt && "
-            "echo >> /tmp/search_report.txt && "
-            "jq .company /s3/data/example.json >> /tmp/search_report.txt || "
-            "echo missing > /tmp/search_report.txt; "
-            "cat /tmp/search_report.txt"
-        )
-        assert (await io.stdout_str()).strip().splitlines() == [
-            "/s3/data/example.jsonl",
-            "",
-            '"Strukto"',
-        ]
+    io = await ws.shell(
+        "grep -l mirage /s3/data/example.jsonl "
+        "> /tmp/search_report.txt && "
+        "echo >> /tmp/search_report.txt && "
+        "jq .company /s3/data/example.json >> /tmp/search_report.txt || "
+        "echo missing > /tmp/search_report.txt; "
+        "cat /tmp/search_report.txt"
+    )
+    assert (await io.stdout_str()).strip().splitlines() == [
+        "/s3/data/example.jsonl",
+        "",
+        '"Strukto"',
+    ]
 
 
 async def _cat(backend: S3VFS, paths: list[PathSpec]):
@@ -308,27 +158,21 @@ def _resolved(original: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_cat_multifile_prints_each_file_in_order():
+async def test_cat_multifile_prints_each_file_in_order(backend):
     """Multi-file cat on a streaming backend prints each file whole, in
     operand order, and leaves the cache to the dispatcher."""
-    objects = _s3_objects()
-    backend = _s3_backend()
-    with _patch_async_session(objects):
-        a = _resolved("/s3/reports/summary.txt")
-        b = _resolved("/s3/archive/2026/q1/deep.txt")
-        source, io = await _cat(backend, [a, b])
+    a = _resolved("/s3/reports/summary.txt")
+    b = _resolved("/s3/archive/2026/q1/deep.txt")
+    source, io = await _cat(backend, [a, b])
 
-        combined = b"".join([chunk async for chunk in source])
-        assert combined == b"alpha report\nbeta report\ndeep archive\n"
+    combined = b"".join([chunk async for chunk in source])
+    assert combined == b"alpha report\nbeta report\ndeep archive\n"
 
 
 @pytest.mark.asyncio
-async def test_cat_single_file_streams():
+async def test_cat_single_file_streams(backend):
     """The single-file path stays a stream so large files never
     materialize."""
-    objects = _s3_objects()
-    backend = _s3_backend()
-    with _patch_async_session(objects):
-        a = _resolved("/s3/reports/summary.txt")
-        source, io = await _cat(backend, [a])
-        assert not isinstance(source, bytes)
+    a = _resolved("/s3/reports/summary.txt")
+    source, io = await _cat(backend, [a])
+    assert not isinstance(source, bytes)

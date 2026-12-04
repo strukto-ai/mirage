@@ -13,7 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import gc
+import weakref
 from collections.abc import AsyncIterator, Buffer
+from contextvars import ContextVar
 from typing import SupportsIndex
 
 import pytest
@@ -33,6 +36,14 @@ async def _stream(data: bytes) -> AsyncIterator[bytes]:
 
 async def _const(value):
     return value
+
+
+class _Record:
+    pass
+
+
+def _noop() -> None:
+    pass
 
 
 class _Scanned(bytes):
@@ -111,6 +122,40 @@ async def test_streaming_input_truncates_and_stops_early():
 @pytest.mark.asyncio
 async def test_run_with_timeout_returns_result_when_under_budget():
     assert await run_with_timeout(_const(42), 1.0, "sleep") == 42
+
+
+@pytest.mark.asyncio
+async def test_a_deadline_keeps_nothing_of_its_call_once_it_returned():
+    # The deadline's timers stay on the loop, cancelled, until their
+    # time; holding the context they were made in, they would keep what
+    # a line bound in it alive that long.
+    held: ContextVar[_Record] = ContextVar("held")
+    record = _Record()
+    gone = weakref.ref(record)
+    token = held.set(record)
+    try:
+        assert await run_with_timeout(_const(1), 600, "line", None, _noop) == 1
+    finally:
+        held.reset(token)
+    del record
+    gc.collect()
+    assert gone() is None
+
+
+@pytest.mark.asyncio
+async def test_a_passed_deadline_tells_its_caller_in_its_context():
+    held: ContextVar[str] = ContextVar("held")
+    told: list[str] = []
+    held.set("line")
+    with pytest.raises(CommandTimeoutError):
+        await run_with_timeout(
+            asyncio.Event().wait(),
+            0.01,
+            "line",
+            None,
+            lambda: told.append(held.get("none")),
+        )
+    assert told == ["line"]
 
 
 @pytest.mark.asyncio

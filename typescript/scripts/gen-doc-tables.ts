@@ -93,6 +93,7 @@ const ONLINE = new Set(['github'])
 // CLI opens no connection.
 const CLI_SAMPLES: Record<string, Record<string, string>> = {
   airtable: { token: 'token' },
+  hubspot: { token: 'token' },
   discord: { token: 'token' },
   gh: { token: 'token' },
   gws: { clientId: 'id', clientSecret: 'secret', refreshToken: 'token' },

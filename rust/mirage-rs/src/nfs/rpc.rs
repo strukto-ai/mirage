@@ -14,62 +14,6 @@ use super::xdr::*;
 // Transcribed from RFC 1057
 
 #[allow(non_camel_case_types)]
-#[allow(clippy::upper_case_acronyms)]
-#[derive(Copy, Clone, Debug, FromPrimitive, ToPrimitive)]
-#[repr(u32)]
-/// This is only defined as the discriminant for rpc_body and should not
-/// be used directly
-pub enum _msg_type {
-    CALL = 0,
-    REPLY = 1,
-}
-xdr_enum_serde!(_msg_type);
-
-#[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, FromPrimitive, ToPrimitive)]
-#[repr(u32)]
-/// This is only defined as the discriminant for reply_body and should not
-/// be used directly
-pub enum _reply_stat {
-    MSG_ACCEPTED = 0,
-    MSG_DENIED = 1,
-}
-xdr_enum_serde!(_reply_stat);
-
-#[allow(non_camel_case_types)]
-#[allow(clippy::upper_case_acronyms)]
-#[derive(Copy, Clone, Debug, FromPrimitive, ToPrimitive)]
-#[repr(u32)]
-/// This is only defined as the discriminant for accept_body and should not
-/// be used directly
-pub enum _accept_stat {
-    /// RPC executed successfully
-    SUCCESS = 0,
-    /// remote hasn't exported program
-    PROG_UNAVAIL = 1,
-    /// remote can't support version #
-    PROG_MISMATCH = 2,
-    /// program can't support procedure
-    PROC_UNAVAIL = 3,
-    /// procedure can't decode params
-    GARBAGE_ARGS = 4,
-}
-xdr_enum_serde!(_accept_stat);
-
-#[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, FromPrimitive, ToPrimitive)]
-#[repr(u32)]
-/// This is only defined as the discriminant for reject_body and should not
-/// be used directly
-pub enum _reject_stat {
-    /// RPC version number != 2
-    RPC_MISMATCH = 0,
-    /// remote can't authenticate caller
-    AUTH_ERROR = 1,
-}
-xdr_enum_serde!(_reject_stat);
-
-#[allow(non_camel_case_types)]
 #[derive(Copy, Clone, Debug, Default, FromPrimitive, ToPrimitive)]
 #[repr(u32)]
 ///   Why authentication failed
@@ -439,54 +383,31 @@ impl XDR for rejected_reply {
     }
 }
 
-pub fn proc_unavail_reply_message(xid: u32) -> rpc_msg {
-    let reply = reply_body::MSG_ACCEPTED(accepted_reply {
-        verf: opaque_auth::default(),
-        reply_data: accept_body::PROC_UNAVAIL,
-    });
+pub fn accepted(xid: u32, reply_data: accept_body) -> rpc_msg {
     rpc_msg {
         xid,
-        body: rpc_body::REPLY(reply),
-    }
-}
-pub fn prog_unavail_reply_message(xid: u32) -> rpc_msg {
-    let reply = reply_body::MSG_ACCEPTED(accepted_reply {
-        verf: opaque_auth::default(),
-        reply_data: accept_body::PROG_UNAVAIL,
-    });
-    rpc_msg {
-        xid,
-        body: rpc_body::REPLY(reply),
-    }
-}
-pub fn prog_mismatch_reply_message(xid: u32, accepted_ver: u32) -> rpc_msg {
-    let reply = reply_body::MSG_ACCEPTED(accepted_reply {
-        verf: opaque_auth::default(),
-        reply_data: accept_body::PROG_MISMATCH(mismatch_info {
-            low: accepted_ver,
-            high: accepted_ver,
-        }),
-    });
-    rpc_msg {
-        xid,
-        body: rpc_body::REPLY(reply),
-    }
-}
-pub fn rpc_vers_mismatch(xid: u32) -> rpc_msg {
-    let reply = reply_body::MSG_DENIED(rejected_reply::RPC_MISMATCH(mismatch_info::default()));
-    rpc_msg {
-        xid,
-        body: rpc_body::REPLY(reply),
+        body: rpc_body::REPLY(reply_body::MSG_ACCEPTED(accepted_reply {
+            verf: opaque_auth::default(),
+            reply_data,
+        })),
     }
 }
 
-pub fn make_success_reply(xid: u32) -> rpc_msg {
-    let reply = reply_body::MSG_ACCEPTED(accepted_reply {
-        verf: opaque_auth::default(),
-        reply_data: accept_body::SUCCESS,
-    });
+pub fn prog_mismatch_reply_message(xid: u32, version: u32) -> rpc_msg {
+    accepted(
+        xid,
+        accept_body::PROG_MISMATCH(mismatch_info {
+            low: version,
+            high: version,
+        }),
+    )
+}
+
+pub fn rpc_vers_mismatch(xid: u32) -> rpc_msg {
     rpc_msg {
         xid,
-        body: rpc_body::REPLY(reply),
+        body: rpc_body::REPLY(reply_body::MSG_DENIED(rejected_reply::RPC_MISMATCH(
+            mismatch_info::default(),
+        ))),
     }
 }

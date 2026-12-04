@@ -162,6 +162,8 @@ async def test_exec_line_threads_cwd_env_stdin_and_real_stderr():
         "/",
         "-e",
         "E=1",
+        "-e",
+        "PWD=/root/workspace",
         "cid-42",
         "/bin/sh",
         "-c",

@@ -256,9 +256,9 @@ describe('IgnoreStack', () => {
     expect(above.verdict('/r/a.log', false)).toBe(Verdict.NONE)
   })
 
-  // ripgrep 14.1.1 and fd 10.2.0 match an entry against the files above the
-  // walk's root by its name joined to the root, so `w/z/` there drops a `z`
-  // at any depth below `/r/w`; the root's own files match the whole path.
+  // ripgrep 14.1.1 matches an entry against the files above the walk's
+  // root by its name joined to the root, so `w/z/` there drops a `z` at any
+  // depth below `/r/w`; the root's own files match the whole path.
   it('matches the files above the root by name under the root', () => {
     const parent = rules('/r', true, { git: ['w/z/'] })
     const byName = new IgnoreStack(sources(), [parent], 1, '/r/w').within(
@@ -272,6 +272,38 @@ describe('IgnoreStack', () => {
     expect(byPath.verdict('/r/w/z', true)).toBe(Verdict.IGNORE)
     expect(byPath.verdict('/r/w/x/z', true)).toBe(Verdict.NONE)
   })
+
+  // The repository's exclude file ranks last: it decides only where no
+  // .gitignore line does.
+  it('reads the exclude file after the git files', () => {
+    const stack = new IgnoreStack(sources()).within(
+      rules('/r', true, { git: ['!keep.log'], exclude: ['*.log'] }),
+    )
+    expect(stack.verdict('/r/a.log', false)).toBe(Verdict.IGNORE)
+    expect(stack.verdict('/r/keep.log', false)).toBe(Verdict.WHITELIST)
+  })
+})
+
+// Inside braces an escaped comma is a literal and a class is one choice,
+// where a bare comma would split the alternatives (globset as ripgrep 14.1.1
+// builds it); answers from Python's compile_glob alike.
+it.each([
+  ['{a\\,b,c}', ['a,b', 'c'], ['a']],
+  ['{[ab],c}x', ['ax', 'bx', 'cx'], ['dx']],
+])('reads %s with an escape or class in its braces', (glob, matched, missed) => {
+  const re = compileGlob(glob)
+  expect(matched.map((s) => re.test(s))).toEqual(matched.map(() => true))
+  expect(missed.map((s) => re.test(s))).toEqual(missed.map(() => false))
+})
+
+// An escaped slash before a line's trailing `/` still makes it a directory
+// rule, for the name with the escape dropped.
+it('reads an escaped slash before a trailing slash as a directory rule', () => {
+  const rules = new IgnoreRules(['foo\\/'])
+  expect([rules.verdict('foo', true), rules.verdict('foo', false)]).toEqual([
+    Verdict.IGNORE,
+    Verdict.NONE,
+  ])
 })
 
 describe('IgnoreRules with a line that does not compile', () => {
@@ -284,17 +316,5 @@ describe('IgnoreRules with a line that does not compile', () => {
       "line 4: error parsing glob '{': unclosed alternate group; missing '}' (maybe escape '{' with '[{]'?)",
       "line 5: error parsing glob '[z-a]': invalid range; 'z' > 'a'",
     ])
-  })
-})
-
-describe('Overrides with a root', () => {
-  it.each([
-    ['data', 'data/cache', Verdict.IGNORE],
-    ['src', 'data/cache', Verdict.NONE],
-    ['', 'cache', Verdict.IGNORE],
-    ['.', 'data/cache', Verdict.NONE],
-    ['data', 'cache', Verdict.IGNORE],
-  ])('anchors a glob at %s for %s', (root, path, verdict) => {
-    expect(new Overrides(['!/cache'], [], false, root).verdict(path, true)).toBe(verdict)
   })
 })

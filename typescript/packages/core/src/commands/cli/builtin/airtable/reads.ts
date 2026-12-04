@@ -91,6 +91,8 @@ async function recordListBody(
     ...(view !== undefined ? { view } : {}),
     ...(formula !== undefined ? { formula } : {}),
     maxRecords: asked ?? cap + 1,
+    fields: fl.asList('field'),
+    sort: fl.asList('sort'),
   })
   if (asked === undefined && records.length > cap) {
     throw new Error(

@@ -57,6 +57,10 @@ enum Mode {
     Append,
     Update,
     Delete,
+    /// `-d`: each member against what stands where it would be extracted.
+    Diff,
+    /// `-A`: other archives' blocks added to this one.
+    Catenate,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -161,10 +165,15 @@ struct Config {
     #[serde(deserialize_with = "crate::saturating_u64_opt")]
     max_decoded_bytes: Option<u64>,
     verbose: bool,
+    /// -vv: `-c` lists each member in a listing's long row.
+    long: bool,
     /// A missing archive may be a directory a backend keys no file for.
     probe: bool,
     #[serde(deserialize_with = "crate::latin1_list")]
     selectors: Vec<Vec<u8>>,
+    /// Which selectors name a member alone and nothing under it, each typed
+    /// after a `--no-recursion`; none when every one reaches below itself.
+    exact: Vec<bool>,
     /// A command line's main operations, --strip-components and -f as
     /// typed, `[name, text]` in the order typed; absent for a run no line
     /// typed.
@@ -189,6 +198,8 @@ struct Config {
     preserve: bool,
     /// -m: an extracted entry keeps the time it lands at, not its member's.
     touch: bool,
+    /// -h: `-d` holds a member to what a link in its place leads to.
+    dereference: bool,
     /// The host's umask, which -x without -p applies to a member's mode.
     umask: Option<u32>,
     /// --numeric-owner: ids in a listing, none but ids in a new header.
@@ -214,9 +225,21 @@ struct Config {
     #[serde(deserialize_with = "crate::latin1_list")]
     refusal: Vec<Vec<u8>>,
     members: Vec<Entry>,
-    /// What the host's walk said, and the status it came to.
+    /// `-A`'s operands as typed, each an archive whose blocks are added;
+    /// the host reads the first as its operand 2.
+    #[serde(deserialize_with = "crate::latin1_list")]
+    archives: Vec<Vec<u8>>,
+    /// Where each of them stands, for a stat.
+    #[serde(deserialize_with = "crate::latin1_list")]
+    places: Vec<Vec<u8>>,
+    /// What the host's walk said, and the status it came to. A run that
+    /// writes no member has none of a walk's, only what reading the `-T`
+    /// lists said, which goes first.
     #[serde(deserialize_with = "crate::latin1_list")]
     notices: Vec<Vec<u8>>,
+    /// For each notice, how many members the walk had planned when it
+    /// said it; a notice without one goes before the first member.
+    placed: Vec<usize>,
     status: i32,
 }
 

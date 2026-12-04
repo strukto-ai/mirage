@@ -15,8 +15,7 @@
 import { isStdin, operandHeader, showsHeaders } from '../utils/stream.ts'
 import { stdinStream, stdinStat } from '../utils/stream.ts'
 import { IOResult } from '../../../io/types.ts'
-import { isFsError } from '../../../errors/fs.ts'
-import { READ_FAILURES } from '../../../errors/constants.ts'
+import { isFsError, isReadFailure } from '../../../errors/fs.ts'
 import { FileType, Limit, type PathSpec, type StatFn, type ReadStreamFn } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { CHAR_DEVICE_MAX_BYTES } from '../utils/constants.ts'
@@ -238,14 +237,38 @@ export async function headGeneric(
         // leaves the status; the next operand still prints. One whose open was
         // refused prints no header; a read that fails once the stat passed (a
         // table past its read cap) keeps it.
-        const code = (err as { code?: string }).code
-        if (code === undefined || !READ_FAILURES.has(code)) refused.add(p.virtual)
+        if (!isReadFailure(err)) refused.add(p.virtual)
         await reportFsError(io, 'head', p, err)
+      }
+    }
+    // The line's one standard input on a directory, read from where the last
+    // reader left it and never closed: the read it refuses is reported like
+    // any operand's, after its header. Any other is handed over itself, so a
+    // file's keeps what head leaves of it for the next reader. Mirrors
+    // Python's shared.
+    const shared = async function* (p: PathSpec, stdin: SharedInput): AsyncIterable<Uint8Array> {
+      const chunks = stdin[Symbol.asyncIterator]()
+      for (;;) {
+        let next: IteratorResult<Uint8Array>
+        try {
+          next = await chunks.next()
+        } catch (err) {
+          if (!isFsError(err) || !isReadFailure(err)) throw err
+          await reportFsError(io, 'head', p, err)
+          return
+        }
+        if (next.done === true) return
+        yield next.value
       }
     }
     return [
       headMulti(
-        (path) => (isStdin(path) && ctx.stdin instanceof SharedInput ? ctx.stdin : sourceFor(path)),
+        (path) =>
+          isStdin(path) && ctx.stdin instanceof SharedInput
+            ? ctx.stdin.directory === null
+              ? ctx.stdin
+              : shared(path, ctx.stdin)
+            : sourceFor(path),
         order,
         parsed.lines,
         parsed.bytesMode,

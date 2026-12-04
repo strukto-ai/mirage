@@ -29,8 +29,11 @@ from mirage.shell.constants import (
     SET_OPTION_DEFAULTS,
     STANDARD_PATH,
 )
-from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.path import CycleError, resolve_path
+from mirage.types import FileStat, FileType, PathSpec, WritePolicy
+from mirage.utils.key_prefix import mount_key
+from mirage.utils.path import CycleError, norm, resolve_path
+from mirage.vfs.machine.machine import MachineVFS
+from mirage.vfs.ram.ram import RAMVFS
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.lookup.constants import BASH_BUILTINS, KEYWORDS
@@ -194,12 +197,20 @@ async def _file_at(
     registry: MountRegistry,
     stat: StatPath,
     links: NamespaceReader | None,
+    pinned: bool = False,
 ) -> FoundFile | None:
     """The file one PATH entry holds under the name, None for none.
 
     A file runs when it carries an execute bit. One whose mount keeps no
     mode reads as ``ls -l`` and ``test -x`` read it, 644, so it runs
-    from PATH once ``chmod +x`` gives it a mode.
+    from PATH once ``chmod +x`` gives it a mode. An entry a machine
+    answers for holds nothing here, its own mount or one the
+    ``/usr/bin`` view shows (``/usr/bin/vendor``): the machine searches
+    its own PATH for the programs it runs, and asking it would wake it
+    for a name Mirage answers from ``/usr/bin``. A file the shell's
+    table names (``hash -p ./tool t``), or one a link of Mirage's own
+    leads to (``/workspace/bin/hello -> /opt/tools/hello.sh``), is the
+    user's own pick, and is read wherever it lies.
 
     Args:
         spelled (str): the entry and the name, as the search spells it.
@@ -207,6 +218,8 @@ async def _file_at(
         registry (MountRegistry): mount registry (the ``/usr/bin`` view).
         stat (StatPath): stats the file as the session sees it.
         links (NamespaceReader | None): the session's links.
+        pinned (bool): a file the shell's table names, read on a
+            machine too.
     """
     target = resolve_path(spelled, session.cwd)
     held = _followed(target, links)
@@ -219,7 +232,19 @@ async def _file_at(
         if program(name, session, registry) is None:
             return None
         return FoundFile(spelled, program=name)
-    if registry.try_mount_for(held) is None:
+    mount = registry.mount_holding(held)
+    if mount is None:
+        return None
+    if not pinned and held == target and isinstance(mount.vfs, MachineVFS):
+        return None
+    # Most of PATH's directories hold nothing, which RAM says at once; a
+    # command's own staged files are not in it yet.
+    if (
+        type(mount.vfs) is RAMVFS
+        and mount.write is not WritePolicy.STAGED
+        and norm(mount_key(held, mount.prefix.rstrip("/")))
+        not in mount.vfs.accessor.store.files
+    ):
         return None
     found = await stat(target)
     if found is None or found.type is not FileType.FILE:
@@ -280,7 +305,7 @@ async def remembered(
     session.command_hash[name] = replace(hashed, hits=hashed.hits + 1)
     path = hashed.path
     if path.startswith("./") and "/" not in path[2:]:
-        file = await _file_at(path, session, registry, stat, links)
+        file = await _file_at(path, session, registry, stat, links, True)
         return file if file is not None and file.executable else None
     here: str | None = None
     if not posixpath.isabs(path):
@@ -288,7 +313,8 @@ async def remembered(
     elif hashed.past_dot:
         here = f"./{name}"
     if here is not None:
-        file = await _file_at(here, session, registry, stat, links)
+        pinned = not posixpath.isabs(path)
+        file = await _file_at(here, session, registry, stat, links, pinned)
         if file is not None and file.executable:
             return file
     return FoundFile(path, program=_program_at(path, session, registry, links))
@@ -334,8 +360,12 @@ async def on_path(
     the name to Mirage's layers: a function or builtin, Mirage's own
     program of that name found where PATH reaches ``/usr/bin``, a head
     a run already chose (``pin_head``), or a name nothing on PATH holds
-    that a machine may still run. A file that is Mirage's program under
-    another name (``hash -p /usr/bin/printf p``) runs by its path.
+    that a machine may still run, or holds only a file that may not run
+    while a machine takes the name. A name a machine takes by name
+    (``@python`` takes ``python3``) is the machine's to search for on
+    its own PATH, so a PATH without ``/usr/bin`` leaves it to the
+    machine. A file that is Mirage's program under another name
+    (``hash -p /usr/bin/printf p``) runs by its path.
 
     The shell remembers where it found a name (``hash``, while hashing
     is on) and runs it from there again (``remembered``). A command
@@ -384,10 +414,21 @@ async def on_path(
         path = visible_env(session).get("PATH")
     found = await search_path(name, session, registry, stat, links, path)
     if not found:
+        bindings = (
+            registry.runtime_bindings if routing is None else routing.bindings
+        )
+        if name in bindings and (
+            lookup(name, session, registry, routing) is Consumer.EXTERNAL
+        ):
+            return None
         if program(name, session, registry) is not None:
             return OffPath.MISSING
         return None
     file = found[0]
+    if not file.executable and lookup(name, session, registry, routing) is (
+        Consumer.EXTERNAL
+    ):
+        return None
     if remember and path and file.executable and hashing(session):
         session.command_hash[name] = HashedCommand(file.path, 1, file.past_dot)
     return None if file.program == name else file

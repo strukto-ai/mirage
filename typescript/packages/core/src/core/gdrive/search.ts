@@ -21,11 +21,16 @@ import { GoogleApiError } from '../google/client.ts'
 import { rootContext } from './resolve.ts'
 import { PARENTS_PER_QUERY, iterTree } from './tree.ts'
 
+// Drive keeps an amount as one word, so 45 does not find 45.00, nor 250 1,250,
+// where grep -w does.
+const NUMBER = /(?<!\S)\$?[\d.,]*\d[\d.,]*(?!\S)/
+
 /**
  * The files under `under` Drive full-text search names. The folder is walked
  * by id and Drive is asked which files in the walked folders hold the text.
  * Null when a listing or the search fails or times out, nothing is found,
- * Drive skips a corpus, or the scope is not a folder.
+ * Drive skips a corpus, the scope is not a folder, or the text holds a plain
+ * number.
  *
  * Drive searches the text it extracted, not the bytes grep reads, so the
  * answer can leave out a file that holds the text: a Docs, Sheets or Slides
@@ -39,6 +44,7 @@ export async function filesContaining(
   under: PathSpec,
   entry: FileStat | null | undefined,
 ): Promise<PathSpec[] | null> {
+  if (NUMBER.test(text)) return null
   let root: string
   let driveId: string | null
   if (stripSlash(under.vfsPath) === '') {

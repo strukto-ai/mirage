@@ -105,6 +105,8 @@ export interface BaseRow {
 
 export interface World {
   tenant: string
+  // The time formulas read as NOW().
+  now: string
   base: BaseRow
   tables: TableRow[]
   users: Map<string, UserRow>
@@ -163,7 +165,12 @@ function inTables<T>(db: Db, sql: string, tenant: string, tableIds: string[]): T
   )
 }
 
-export async function loadWorld(db: Db, tenant: string, baseId: string): Promise<World | null> {
+export async function loadWorld(
+  db: Db,
+  tenant: string,
+  baseId: string,
+  now: string,
+): Promise<World | null> {
   const base = one<AirtableBase>(
     db,
     'SELECT tenant, id, name, permissionLevel, seq FROM AirtableBase WHERE tenant = ? AND id = ?',
@@ -250,6 +257,7 @@ export async function loadWorld(db: Db, tenant: string, baseId: string): Promise
   }))
   return {
     tenant,
+    now,
     base: { id: base.id, name: base.name, permissionLevel: base.permissionLevel },
     tables: rows,
     users: await usersOf(db, tenant),

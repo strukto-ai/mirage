@@ -23,13 +23,6 @@ enum NumberPhase {
     Done,
 }
 
-#[derive(Default)]
-struct HumanScan {
-    at: Option<usize>,
-    nonzero: bool,
-    order: Option<i32>,
-}
-
 /// Offsets into a borrowed key, retained while the caller yields.
 #[derive(Default)]
 pub(super) struct NumberScan {
@@ -38,7 +31,8 @@ pub(super) struct NumberScan {
     negative: bool,
     integer: (usize, usize),
     fraction: (usize, usize),
-    human: HumanScan,
+    /// `-h`'s unit order, once the number before it is read.
+    human: Option<i32>,
 }
 
 impl NumberScan {
@@ -117,39 +111,20 @@ impl NumberScan {
         if !self.step(field, bytes) {
             return false;
         }
-        if self.human.order.is_some() {
-            return true;
+        if self.human.is_none() {
+            let nonzero = self.integer.0 != self.integer.1 || self.fraction.0 != self.fraction.1;
+            let order = if nonzero {
+                human_unit(field.get(self.at))
+            } else {
+                0
+            };
+            self.human = Some(if self.negative { -order } else { order });
         }
-        let at = *self.human.at.get_or_insert_with(|| {
-            self.human.nonzero =
-                self.integer.0 != self.integer.1 || self.fraction.0 != self.fraction.1;
-            self.at
-        });
-        let end = field.len().min(at.saturating_add(*bytes));
-        let part = &field[at..end];
-        let stop = part
-            .iter()
-            .position(|&byte| !byte.is_ascii_digit() && byte != b'.');
-        let count = stop.unwrap_or(part.len());
-        self.human.nonzero |= part[..count]
-            .iter()
-            .any(|&byte| (b'1'..=b'9').contains(&byte));
-        *bytes -= count;
-        self.human.at = Some(at + count);
-        if stop.is_none() && end < field.len() {
-            return false;
-        }
-        let order = if self.human.nonzero {
-            human_unit(field.get(at + count))
-        } else {
-            0
-        };
-        self.human.order = Some(if self.negative { -order } else { order });
         true
     }
 
     pub(super) fn human_order(&self) -> i32 {
-        self.human.order.unwrap()
+        self.human.unwrap()
     }
 }
 
@@ -179,6 +154,36 @@ impl PartialOrd for Number<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
+}
+
+/// The most digits, integer and fraction together, a number word holds.
+const WORD_DIGITS: usize = 14;
+
+/// A number as a word that orders as `Number` does, or None when it has
+/// more than `WORD_DIGITS` digits. The top two bits are 01 for a negative
+/// number and 10 for any other; below them come the integer's length in
+/// four bits, then each digit plus one in four bits, integer then
+/// fraction, so a shorter fraction ends in zeros below every digit. A
+/// negative number's bits below its sign are inverted, so the larger it
+/// is, the smaller its word.
+pub(super) fn number_word(negative: bool, integer: &[u8], fraction: &[u8]) -> Option<u64> {
+    let digits = integer.len() + fraction.len();
+    if digits > WORD_DIGITS {
+        return None;
+    }
+    let packed = integer
+        .iter()
+        .chain(fraction)
+        .fold(integer.len() as u64, |word, &digit| {
+            word << 4 | u64::from(digit - b'0' + 1)
+        });
+    let magnitude = packed << (58 - 4 * digits);
+    let below = (1u64 << 62) - 1;
+    Some(if negative {
+        1 << 62 | (!magnitude & below)
+    } else {
+        2 << 62 | magnitude
+    })
 }
 
 fn skip_blanks(field: &[u8]) -> usize {
@@ -236,31 +241,38 @@ pub(super) fn number_spans(field: &[u8]) -> (bool, (usize, usize), (usize, usize
     (minus && !empty, integer, fraction)
 }
 
-/// `-h`'s key: the unit's order (negated for a
-/// negative number, 0 without a nonzero digit) and then the number. The
-/// unit is the byte after the run of digits and points.
-pub(crate) fn human_order(field: &[u8]) -> (i32, Number<'_>) {
-    let mut at = skip_blanks(field);
-    let minus = field.get(at) == Some(&b'-');
-    if minus {
-        at += 1;
+/// How many bytes `-n`'s number takes at the front of `text`, which
+/// `--debug` marks: a minus, digits, a point and digits, with a digit
+/// among them.
+pub(super) fn number_length(text: &[u8]) -> usize {
+    let sign = usize::from(text.first() == Some(&b'-'));
+    let whole = digit_run(text, sign);
+    let mut end = whole;
+    if text.get(whole) == Some(&b'.') {
+        end = digit_run(text, whole + 1);
     }
-    let mut end = at;
-    while end < field.len() && (field[end].is_ascii_digit() || field[end] == b'.') {
-        end += 1;
-    }
-    let nonzero = field[at..end]
-        .iter()
-        .any(|&byte| (b'1'..=b'9').contains(&byte));
-    let order = if nonzero {
-        human_unit(field.get(end))
-    } else {
+    if (whole - sign) + end.saturating_sub(whole + 1) == 0 {
         0
-    };
-    (if minus { -order } else { order }, leading_number(field))
+    } else {
+        end
+    }
 }
 
-fn human_unit(byte: Option<&u8>) -> i32 {
+/// `-h`'s key: the unit's order (negated for a
+/// negative number, 0 without a nonzero digit) and then the number. The
+/// unit is the byte after the number, so `1.5.5K` is 1.5 with no unit.
+pub(crate) fn human_order(field: &[u8]) -> (i32, Number<'_>) {
+    let start = skip_blanks(field);
+    let number = leading_number(field);
+    let order = if number.integer.is_empty() && number.fraction.is_empty() {
+        0
+    } else {
+        human_unit(field.get(start + number_length(&field[start..])))
+    };
+    (if number.negative { -order } else { order }, number)
+}
+
+pub(super) fn human_unit(byte: Option<&u8>) -> i32 {
     match byte {
         Some(b'K' | b'k') => 1,
         Some(b'M') => 2,
@@ -527,6 +539,84 @@ mod tests {
             human_order(b"1K").0.cmp(&human_order(b"1500").0),
             Ordering::Greater
         );
+    }
+
+    #[test]
+    fn number_words_order_as_numbers_do() {
+        let word = |field: &[u8]| {
+            let (negative, integer, fraction) = number_spans(field);
+            number_word(
+                negative,
+                &field[integer.0..integer.1],
+                &field[fraction.0..fraction.1],
+            )
+        };
+        let mut fields: Vec<String> = [
+            "",
+            "-",
+            "x",
+            "0",
+            "-0",
+            "0.0",
+            "-.000",
+            "1",
+            "-1",
+            "9",
+            "10",
+            "-10",
+            "1.5",
+            "1.50",
+            "1.05",
+            "1.5001",
+            "0.5",
+            "-0.5",
+            ".5",
+            "-.5",
+            "99.606",
+            "99.61",
+            "100",
+            "007",
+            "  42",
+            "\t-3x",
+            "12345678901234",
+            "-12345678901234",
+            "1234567.1234567",
+            "0.00000000000001",
+            "-0.00000000000001",
+            "99999999999999",
+            "10000000000000",
+        ]
+        .iter()
+        .map(|field| (*field).to_owned())
+        .collect();
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        for _ in 0..400 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let digits = format!("{state}");
+            let (cut, point) = ((state % 9) as usize, (state % 7) as usize);
+            let integer = &digits[..cut.min(digits.len())];
+            let fraction = &digits[digits.len() - point.min(digits.len())..];
+            let sign = if state % 3 == 0 { "-" } else { "" };
+            fields.push(format!("{sign}{integer}.{fraction}"));
+        }
+        for a in &fields {
+            for b in &fields {
+                let (x, y) = (a.as_bytes(), b.as_bytes());
+                let (Some(wx), Some(wy)) = (word(x), word(y)) else {
+                    continue;
+                };
+                assert_eq!(
+                    wx.cmp(&wy),
+                    leading_number(x).cmp(&leading_number(y)),
+                    "{a:?} against {b:?}"
+                );
+            }
+        }
+        assert!(word(b"123456789012345").is_none());
+        assert!(word(b"1234567.12345678").is_none());
+        assert!(word(b"-00012345678901234.000").is_some());
     }
 
     #[test]

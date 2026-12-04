@@ -41,6 +41,7 @@ from mirage.context import (
     set_program_invocation,
 )
 from mirage.context.session_context import ENOENT_REASON
+from mirage.execution.job.constants import STOP_WAIT_SECONDS
 from mirage.execution.process.config import (
     DEFAULT_PROCESS_PERMISSIONS,
 )
@@ -61,13 +62,14 @@ from mirage.shell.console.pipe import PipeConsole
 from mirage.shell.constants import (
     CANNOT_EXECUTE_STATUS,
     CONTINUE_SIGNALS,
-    NESTED_SHELLS,
     NOT_FOUND_STATUS,
     SHELL_IGNORED_SIGNALS,
     SIGCHLD,
     SIGCONT,
     SIGKILL,
     SIGNALS,
+    SIGPIPE,
+    SIGPIPE_STATUS,
     SIGRTMAX,
     SIGRTMIN,
     SIGSTOP,
@@ -85,6 +87,7 @@ from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.background import program_text
+from mirage.workspace.executor.broken_pipe import broken_pipe
 from mirage.workspace.executor.builtins.timeout.constants import (
     FORK_FAILED,
     SELF_KILLING_SIGNALS,
@@ -97,7 +100,7 @@ from mirage.workspace.executor.statement import (
     reported_command,
 )
 from mirage.workspace.executor.traps import ignored_signals, own_action
-from mirage.workspace.lookup.lookup import execs, path_program
+from mirage.workspace.lookup.lookup import execs, shell_program
 from mirage.workspace.lookup.search import exec_failure, stat_by
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
@@ -398,32 +401,11 @@ async def handle_timeout(
         parse.flags,
         command[0],
         processes if processes is not None else ProcessTable(),
-        _nested_shell(command[0], session, registry, links),
+        shell_program(command[0], session, registry, links),
+        broken_pipe(command, session)
+        if SIGPIPE in ignored_signals(session)
+        else (b"", SIGPIPE_STATUS),
     )
-
-
-def _nested_shell(
-    word: str,
-    session: SessionState,
-    registry: MountRegistry | None,
-    links: NamespaceReader | None,
-) -> bool:
-    """Whether timeout's command is a nested shell, which runs as the
-    process timeout starts, as timeout execs it: ``bash``, or a path to
-    it (``/bin/bash``).
-
-    Args:
-        word (str): the command word.
-        session (SessionState): the session it runs in.
-        registry (MountRegistry | None): where a path-spelled word finds
-            its program; None takes the word as typed.
-        links (NamespaceReader | None): the session's links.
-    """
-    if word in NESTED_SHELLS:
-        return True
-    if registry is None:
-        return False
-    return path_program(word, session, registry, links) in NESTED_SHELLS
 
 
 async def _supervise(
@@ -438,6 +420,7 @@ async def _supervise(
     name: str,
     processes: ProcessTable,
     nested: bool,
+    broken: tuple[bytes, int],
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Start the inner line under the deadline and hand back its stdout
     as it writes it, as GNU's command writes to timeout's own stdout; the
@@ -455,7 +438,9 @@ async def _supervise(
         flags (dict[str, str | bool]): the parsed options.
         name (str): the command word, which -v names.
         processes (ProcessTable): where the command's process starts.
-        nested (bool): the command is a nested shell (``_nested_shell``).
+        nested (bool): the command is a nested shell (``shell_program``).
+        broken (tuple[bytes, int]): the stderr and status the command
+            ends with when its reader leaves before it does.
     """
     foreground = flags.get("f") is True
     preserve = flags.get("p") is True
@@ -548,15 +533,39 @@ async def _supervise(
     node = ExecutionNode(command="timeout")
 
     async def close() -> None:
-        # A reader that stops early, or never starts, closes the pipe, so
-        # the line's next write fails as a write to a closed pipe does and
-        # the run is let go. The line ran under the command's prefix
-        # assignments, which end as this settles.
+        # A reader that stops early, or never starts, closes the pipe and
+        # lets the run go, which ends as its next write to the closed pipe
+        # would end it: 141, or under an ignored PIPE the program's own
+        # write error (`broken`), as `run_output` ends a run its reader
+        # left. A command that had already ended keeps its own answer:
+        # the one it returned (`ran`), or the watch's once a signal ended
+        # it (`bash -c 'kill $$'`), given as soon as the watch has read
+        # what the command printed. The line ran under the command's
+        # prefix assignments, which end as this settles.
         console.close_reader()
+        killed = None if ran else process.ended_by
+        if killed is not None:
+            await asyncio.wait({watching}, timeout=STOP_WAIT_SECONDS)
         if not watching.done():
             await _cancel(watching)
-        elif not watching.cancelled() and watching.exception() is not None:
+            if ran:
+                _, result = ran[0]
+                io.exit_code = node.exit_code = result.exit_code
+                io.stderr = result.stderr
+            elif killed is not None:
+                io.exit_code = node.exit_code = 128 + killed
+            else:
+                said, status = broken
+                io.exit_code = node.exit_code = status
+                io.stderr = said or None
+        elif watching.cancelled():
+            logger.debug("timeout: the run was cancelled")
+        elif watching.exception() is not None:
             logger.debug("timeout: the run ended: %s", watching.exception())
+        else:
+            _, result, _ = watching.result()
+            io.exit_code = node.exit_code = result.exit_code
+            io.stderr = result.stderr
         state.finish()
 
     return (

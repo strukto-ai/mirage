@@ -47,9 +47,11 @@ from mirage.execution.process.table import ProcessTable
 from mirage.execution.process.types import ProcessRunner
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput, hold_inputs
-from mirage.io.errors import PipeClosed
+from mirage.io.errors import LineEnded, PipeClosed
+from mirage.io.pipe import BytePipe
 from mirage.io.stream import OutputStream, close_quietly
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, UnreadableInput
+from mirage.io.yield_budget import run_first
 from mirage.machine.constants import RUN_START_WAIT_SECONDS
 from mirage.policy.builtin.output_cap import LINE_NAME
 from mirage.policy.decisions import Decisions, is_pending
@@ -145,6 +147,35 @@ async def tagged(
         yield channel, chunk
 
 
+class JobCopy(JobConsole):
+    """Where a job's output goes on from its own console, and a process
+    substitution's from its shell.
+
+    A line can end, its output with it, beneath such a write. What the
+    line had not taken goes where jobs write next, as the next write
+    does.
+
+    Args:
+        target (JobConsole): where the shell that started it writes.
+    """
+
+    def __init__(self, target: JobConsole) -> None:
+        super().__init__()
+        self.target = target
+
+    async def emit(self, channel: Channel, data: bytes) -> None:
+        try:
+            await self.target.emit(channel, data)
+        except LineEnded as ended:
+            await self.emit(channel, data[ended.written :])
+
+    async def emit_to(self, stream: OwnedStream, data: bytes) -> None:
+        try:
+            await self.target.emit_to(stream, data)
+        except LineEnded as ended:
+            await self.emit_to(stream, data[ended.written :])
+
+
 async def pump(
     console: JobConsole,
     channel: Channel,
@@ -160,10 +191,15 @@ async def pump(
     the next chunk is pulled, so a reader that closed stops the source
     before it fetches more; a source that reads nothing to make its
     bytes (``OutputStream.eager``) runs ahead into the pipe's buffer, as
-    bash's ``seq 1 | sleep 30`` writer does and exits. A write that fails
-    closes the source too, as TypeScript's ``for await`` does. With
-    ``io``, the stderr the command writes as its stream is read goes out
-    among the chunks (``interleaved``); the rest stays on ``io``.
+    bash's ``seq 1 | sleep 30`` writer does and exits. A steady source
+    on a shell's pipe goes on once its reader left (``_run_on``), so it
+    ends with its own status or a broken pipe as bash's writer does;
+    output already made (bytes) is steady, and a stage that runs a
+    second command is steady no more (``BytePipe.begin_writer``). A
+    write that fails closes the source too, as TypeScript's ``for await``
+    does. With ``io``, the stderr the command writes as its stream is
+    read goes out among the chunks (``interleaved``); the rest stays on
+    ``io``.
 
     Args:
         console (JobConsole): where the output goes.
@@ -173,6 +209,12 @@ async def pump(
     """
     if stream is None:
         return
+    steady = isinstance(stream, bytes) or (
+        isinstance(stream, OutputStream) and stream.steady
+    )
+    own = console.pipe_for(channel)
+    if own is not None:
+        own.begin_writer(steady)
     if isinstance(stream, bytes):
         if stream:
             await console.emit(channel, stream)
@@ -191,9 +233,47 @@ async def pump(
                     if not eager:
                         await pipe.drain()
                     if pipe.closed_reader:
+                        if steady and pipe.runs_on():
+                            await _run_on(console, parts, pipe, len(chunk))
                         return
     finally:
         await close_quietly(stream)
+
+
+async def _run_on(
+    console: JobConsole,
+    parts: AsyncIterator[tuple[Channel, bytes]],
+    pipe: BytePipe,
+    ahead: int,
+) -> None:
+    """Go on pulling a writer whose reader left, as a writer process goes
+    on into a kernel pipe's buffer: it ends with its own status when its
+    output ends within the room the buffer had, counting the chunk the
+    reader was handed last as unread, and with a broken pipe once it
+    passes it. What it writes to another channel still goes out; a
+    writer whose input stops being steadily fed writes what it pulled
+    after its reader is gone, a broken pipe too.
+
+    Args:
+        console (JobConsole): where the output goes.
+        parts (AsyncIterator[tuple[Channel, bytes]]): the rest of it.
+        pipe (BytePipe): the pipe whose reader left.
+        ahead (int): the bytes counted past the reader so far.
+    """
+    if ahead > pipe.capacity:
+        raise PipeClosed()
+    async for part_channel, chunk in parts:
+        if console.pipe_for(part_channel) is not pipe:
+            if chunk:
+                await console.emit(part_channel, chunk)
+            continue
+        ahead += len(chunk)
+        if ahead > pipe.capacity:
+            raise PipeClosed()
+        if not pipe.runs_on():
+            if chunk:
+                raise PipeClosed()
+            return
 
 
 async def drained(
@@ -220,6 +300,16 @@ async def drained(
         await pump(sink, Channel.STDOUT, stdout, io)
     except OSError as exc:
         await failed_read(io, exc, exec_node)
+    except asyncio.CancelledError:
+        # A statement its caller stopped (a deadline over `tail -f`) still
+        # leaves what it had said on stderr, as a killed process's writes
+        # stay written; TypeScript's abort ends the stream instead, and
+        # sends it below.
+        held = io.stderr
+        if isinstance(held, bytes) and held:
+            await sink.emit(Channel.STDERR, held)
+            io.stderr = None
+        raise
     except PipeClosed:
         # SIGPIPE keeps what the writer already said on stderr (`cat
         # /missing big > >(head -c 1)`), unless it answers itself (`tee -p`).
@@ -840,7 +930,7 @@ async def handle_background(
         # What the job writes stays in its console and goes where its
         # shell writes as it is written: the terminal, or the
         # substitution or pipe it was started in.
-        console = Tee(job.console, output)
+        console = Tee(job.console, JobCopy(output))
         cmd_str_inner = get_text(left) if hasattr(left, "text") else str(left)
         held = False
         ended_held = False
@@ -1035,6 +1125,10 @@ async def handle_background(
     )
     if hold is not None:
         bg_session.holds.append(hold)
+    # The job runs first, up to its first wait, as a forked child runs
+    # before its shell goes on: what it writes on the way is there for
+    # what the line runs next, a subshell, a substitution or the next line.
+    await run_first()
 
     if right is None:
         return (
@@ -1068,7 +1162,7 @@ async def run_statement(
     node: TSNodeLike,
     context: EvaluationContext,
     stdin: ByteSource | None,
-    bound: tuple[SharedInput | None, bool],
+    bound: tuple[SharedInput | None, UnreadableInput | None],
     call_stack: CallStack | None,
     job_table: JobTable | None,
     handed: HandOff | None = None,
@@ -1089,8 +1183,9 @@ async def run_statement(
         context (EvaluationContext): the evaluation's session and frame.
         stdin (ByteSource | None): the body's input; a job gets none,
             like a background process reading /dev/null.
-        bound (tuple[SharedInput | None, bool]): ``fd0_binding`` as the
-            body started, so an ``exec <`` in it replaces ``stdin``.
+        bound (tuple[SharedInput | None, UnreadableInput | None]):
+            ``fd0_binding`` as the body started, so an ``exec <`` in it
+            replaces ``stdin``.
         call_stack (CallStack | None): function-call scope, if any.
         job_table (JobTable | None): where the job lives. None means
             the caller wired no job plane, which is a programming

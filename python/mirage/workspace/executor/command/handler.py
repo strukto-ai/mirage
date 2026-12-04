@@ -26,12 +26,17 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec.usage import read_fail_exit_code
 from mirage.concurrency.limiter import run_blocking
 from mirage.errors.fs import error_virtual_path, fs_strerror
-from mirage.errors.render import format_fs_error
+from mirage.errors.render import closed_stdin_line, format_fs_error
 from mirage.errors.types import CommandTimeoutError, GlobLimitError
 from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import OutputStream, close_quietly
-from mirage.io.types import ByteSource, CommandOutput, IOResult
+from mirage.io.types import (
+    ByteSource,
+    CommandOutput,
+    IOResult,
+    UnreadableInput,
+)
 from mirage.rs.errors import StreamRefusal
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS
@@ -156,6 +161,37 @@ def mount_voice(name: str, paths: list[PathSpec]) -> HandlerVoice:
     )
 
 
+def closed_stdin(
+    stdin: ByteSource | None, name: str
+) -> tuple[ByteSource | None, Callable[[IOResult], Awaitable[None]] | None]:
+    """A command's own standard input when none was open (``<&-``), and
+    what it says once done when closing it fails, as it does after a
+    read: one of its own, so it is told apart from what another command
+    of the line read. Any other input stays as it is, with nothing to
+    say.
+
+    Args:
+        stdin (ByteSource | None): the input the line hands the command.
+        name (str): the command.
+    """
+    line = closed_stdin_line(name)
+    if not isinstance(stdin, UnreadableInput) or not stdin.closed or not line:
+        return stdin, None
+    own = UnreadableInput(closed=True)
+
+    async def closing(io: IOResult) -> None:
+        if not own.read:
+            return
+        if io.stderr_pieces is not None:
+            io.add_stderr(line)
+        else:
+            io.stderr = await io.materialize_stderr() + line
+        if io.exit_code == 0:
+            io.exit_code = 1
+
+    return own, closing
+
+
 def cli_voice(prog: str) -> HandlerVoice:
     """The voice of a CLI leaf, installed or on a mount.
 
@@ -222,6 +258,7 @@ async def run_handler(
     scope: Callable[[CommandOutput], CommandOutput] | None = None,
     vfs: Files | None = None,
     eager: bool = False,
+    closing: Callable[[IOResult], Awaitable[None]] | None = None,
 ) -> CommandFnResult:
     """Run one handler body: a mount command's, or a CLI leaf's.
 
@@ -235,7 +272,8 @@ async def run_handler(
     an answer that streams has ended or been closed, since a stream does
     its work as it is pulled. An answer carries the producer the
     output limits resolve from and has its stream framed so a failure
-    while it streams is worded too; a failure the runner framed carries
+    while it streams is worded too, and is ``steady`` unless the handler
+    marked it ``paced``; a failure the runner framed carries
     no producer. None is the handler declining, which a mount's cascade
     reads as "try the next handler". Rows a handler hands over in place
     of stdout (``IOResult.rows``) lose those the session cannot see and
@@ -257,6 +295,10 @@ async def run_handler(
             filter the rows it hands over; None filters none.
         eager (bool): the handler reads nothing, so its stream may be
             pulled ahead (``OutputStream.eager``).
+        closing (Callable[[IOResult], Awaitable[None]] | None): what the
+            command says once it is done, after any failure it met (the
+            close of a standard input that was never open); None says
+            nothing.
     """
     try:
         out = await _rendered(body, vfs, name)
@@ -274,7 +316,10 @@ async def run_handler(
         if isinstance(exc, voice.passes):
             raise
         printed, stderr, code = voice.fail(exc)
-        return printed, IOResult(exit_code=code, stderr=stderr)
+        failed = IOResult(exit_code=code, stderr=stderr)
+        if closing is not None:
+            await closing(failed)
+        return printed, failed
     if drop is not None:
         await drop()
     if out is None:
@@ -283,9 +328,15 @@ async def run_handler(
     stream, io = scope(out) if scope is not None else out
     io.producer = producer
     if stream is None or (isinstance(stream, bytes) and not voice.splits):
+        if closing is not None:
+            await closing(io)
         return stream, io
-    pulled = framed(stream, io, voice)
+    pulled = framed(stream, io, voice, closing)
     lazy = not isinstance(stream, bytes)
+    paced = any(
+        isinstance(part, OutputStream) and part.paced
+        for part in (source, stream)
+    )
 
     async def close() -> None:
         await close_quietly(source)
@@ -293,7 +344,7 @@ async def run_handler(
         if drop is not None and lazy:
             await drop()
 
-    return OutputStream(pulled, close, eager), io
+    return OutputStream(pulled, close, eager, paced, not paced), io
 
 
 async def _rendered(
@@ -326,14 +377,20 @@ async def _rendered(
 
 
 async def framed(
-    source: ByteSource, io: IOResult, voice: HandlerVoice
+    source: ByteSource,
+    io: IOResult,
+    voice: HandlerVoice,
+    closing: Callable[[IOResult], Awaitable[None]] | None = None,
 ) -> AsyncIterator[bytes]:
-    """Keep a deferred failure on its command, after any emitted bytes.
+    """Keep a deferred failure on its command, after any emitted bytes,
+    and what the command says once done after that.
 
     Args:
         source (ByteSource): the handler's output.
         io (IOResult): its result, finalized when the stream ends.
         voice (HandlerVoice): how the caller words the failure.
+        closing (Callable[[IOResult], Awaitable[None]] | None): what the
+            command says once its output has ended; None says nothing.
     """
     pulled: AsyncIterator[bytes]
     if voice.splits or isinstance(source, bytes):
@@ -341,18 +398,21 @@ async def framed(
     else:
         pulled = source
     try:
-        async for chunk in pulled:
-            yield chunk
-    except voice.passes:
-        raise
-    except Exception as exc:
-        printed, stderr, code = voice.fail(exc)
-        if printed is not None:
-            async for chunk in chunks(printed):
+        try:
+            async for chunk in pulled:
                 yield chunk
-        io.stderr = await io.materialize_stderr() + stderr
-        io.exit_code = code
-        if io.output is not None:
-            io.output.finish()
+        except voice.passes:
+            raise
+        except Exception as exc:
+            printed, stderr, code = voice.fail(exc)
+            if printed is not None:
+                async for chunk in chunks(printed):
+                    yield chunk
+            io.stderr = await io.materialize_stderr() + stderr
+            io.exit_code = code
+            if io.output is not None:
+                io.output.finish()
+        if closing is not None:
+            await closing(io)
     finally:
         await close_quietly(source)

@@ -117,6 +117,7 @@ import type { OpKwargs, SessionAccess } from '../../view/types.ts'
 import {
   answered,
   cliVoice,
+  closedStdin,
   type HandlerVoice,
   mountVoice,
   runHandler,
@@ -2285,16 +2286,18 @@ export class MountEntry {
     typed: readonly PathSpec[],
   ): Promise<CommandFnResult> {
     const accessor = this.viewFor(access).accessor
+    const [stdin, closing] = closedStdin(ctx.stdin ?? null, cmdName)
     return this.runIn(
       cmdName,
-      ctx,
+      { ...ctx, stdin },
       mountVoice(cmdName, typed),
       { command: cmdName, prefixes: [this.prefix], declared: cmd.limit ?? null },
       cmd.write && this.isUserCommand(cmd),
       // Deferred, so a handler that throws before it returns a promise is
       // still the runner's to word and to drop the caches after.
       (runCtx) => Promise.resolve().then(() => cmd.fn(accessor, paths, texts, runCtx)),
-      paths.length === 0 && (ctx.stdin ?? null) === null && !INTERPRETER_NAMES.has(cmdName),
+      paths.length === 0 && stdin === null && !INTERPRETER_NAMES.has(cmdName),
+      closing,
     )
   }
 
@@ -2368,6 +2371,7 @@ export class MountEntry {
     writes: boolean,
     call: (ctx: Context) => Promise<CommandFnResult>,
     eager = false,
+    closing: ((io: IOResult) => Promise<void>) | null = null,
   ): Promise<CommandFnResult> {
     // No hold past an abort: an unmount waits on this mount's activity
     // with no grace, so a body, or a renderer of the rows it handed over,
@@ -2379,6 +2383,7 @@ export class MountEntry {
         ...(writes ? { drop: () => this.dropCaches() } : {}),
         ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
         ...(ctx.vfs !== undefined ? { vfs: ctx.vfs } : {}),
+        ...(closing !== null ? { closing } : {}),
         eager,
       }),
     )

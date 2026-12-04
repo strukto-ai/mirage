@@ -19,6 +19,13 @@ This list is generated from Mirage's registered command tree.
 | `gws sheets spreadsheets get` | GET /spreadsheets/&#123;spreadsheetId&#125; (Google sheets API passthrough) |
 | `gws sheets spreadsheets create` | POST /spreadsheets (Google sheets API passthrough) |
 | `gws sheets spreadsheets batchUpdate` | POST /spreadsheets/&#123;spreadsheetId&#125;:batchUpdate (Google sheets API passthrough) |
+| `gws sheets spreadsheets values get` | GET /spreadsheets/&#123;spreadsheetId&#125;/values/&#123;range&#125; (Google sheets API passthrough) |
+| `gws sheets spreadsheets values update` | PUT /spreadsheets/&#123;spreadsheetId&#125;/values/&#123;range&#125; (Google sheets API passthrough) |
+| `gws sheets spreadsheets values append` | POST /spreadsheets/&#123;spreadsheetId&#125;/values/&#123;range&#125;:append (Google sheets API passthrough) |
+| `gws sheets spreadsheets values clear` | POST /spreadsheets/&#123;spreadsheetId&#125;/values/&#123;range&#125;:clear (Google sheets API passthrough) |
+| `gws sheets spreadsheets values batchGet` | GET /spreadsheets/&#123;spreadsheetId&#125;/values:batchGet (Google sheets API passthrough) |
+| `gws sheets spreadsheets values batchUpdate` | POST /spreadsheets/&#123;spreadsheetId&#125;/values:batchUpdate (Google sheets API passthrough) |
+| `gws sheets spreadsheets values batchClear` | POST /spreadsheets/&#123;spreadsheetId&#125;/values:batchClear (Google sheets API passthrough) |
 | `gws sheets read` | Read a cell range. Aliases: `+read`. |
 | `gws sheets write` | Overwrite a range with 2D values |
 | `gws sheets append` | Append rows after a range. Aliases: `+append`. |
@@ -35,13 +42,35 @@ This list is generated from Mirage's registered command tree.
 | `gws calendar events get` | GET /calendars/&#123;calendarId&#125;/events/&#123;eventId&#125; (Google calendar API passthrough) |
 | `gws calendar events insert` | POST /calendars/&#123;calendarId&#125;/events (Google calendar API passthrough) |
 | `gws calendar events patch` | PATCH /calendars/&#123;calendarId&#125;/events/&#123;eventId&#125; (Google calendar API passthrough) |
+| `gws calendar events update` | PUT /calendars/&#123;calendarId&#125;/events/&#123;eventId&#125; (Google calendar API passthrough) |
 | `gws calendar events delete` | DELETE /calendars/&#123;calendarId&#125;/events/&#123;eventId&#125; (Google calendar API passthrough) |
 | `gws calendar freebusy query` | POST /freeBusy (Google calendar API passthrough) |
+| `gws calendar settings list` | GET /users/me/settings (Google calendar API passthrough) |
+| `gws calendar settings get` | GET /users/me/settings/&#123;setting&#125; (Google calendar API passthrough) |
 | `gws forms forms create` | POST /forms (Google forms API passthrough) |
 | `gws forms forms get` | GET /forms/&#123;formId&#125; (Google forms API passthrough) |
 | `gws forms forms batchUpdate` | POST /forms/&#123;formId&#125;:batchUpdate (Google forms API passthrough) |
 | `gws forms forms responses list` | GET /forms/&#123;formId&#125;/responses (Google forms API passthrough) |
 | `gws forms forms responses get` | GET /forms/&#123;formId&#125;/responses/&#123;responseId&#125; (Google forms API passthrough) |
+| `gws people people get` | GET /&#123;+resourceName&#125; (Google people API passthrough) |
+| `gws people people getBatchGet` | GET /people:batchGet (Google people API passthrough) |
+| `gws people people searchContacts` | GET /people:searchContacts (Google people API passthrough) |
+| `gws people people createContact` | POST /people:createContact (Google people API passthrough) |
+| `gws people people updateContact` | PATCH /&#123;+resourceName&#125;:updateContact (Google people API passthrough) |
+| `gws people people deleteContact` | DELETE /&#123;+resourceName&#125;:deleteContact (Google people API passthrough) |
+| `gws people people listDirectoryPeople` | GET /people:listDirectoryPeople (Google people API passthrough) |
+| `gws people people searchDirectoryPeople` | GET /people:searchDirectoryPeople (Google people API passthrough) |
+| `gws people people connections list` | GET /&#123;+resourceName&#125;/connections (Google people API passthrough) |
+| `gws people otherContacts list` | GET /otherContacts (Google people API passthrough) |
+| `gws people otherContacts search` | GET /otherContacts:search (Google people API passthrough) |
+| `gws people otherContacts copyOtherContactToMyContactsGroup` | POST /&#123;+resourceName&#125;:copyOtherContactToMyContactsGroup (Google people API passthrough) |
+| `gws people contactGroups list` | GET /contactGroups (Google people API passthrough) |
+| `gws people contactGroups get` | GET /&#123;+resourceName&#125; (Google people API passthrough) |
+| `gws people contactGroups create` | POST /contactGroups (Google people API passthrough) |
+| `gws people contactGroups update` | PUT /&#123;+resourceName&#125; (Google people API passthrough) |
+| `gws people contactGroups delete` | DELETE /&#123;+resourceName&#125; (Google people API passthrough) |
+| `gws people contactGroups members modify` | POST /&#123;+resourceName&#125;/members:modify (Google people API passthrough) |
+| `gws gmail users getProfile` | GET /users/&#123;userId&#125;/profile (Google gmail API passthrough) |
 | `gws gmail users drafts create` | POST /users/&#123;userId&#125;/drafts (Google gmail API passthrough) |
 | `gws gmail users drafts delete` | DELETE /users/&#123;userId&#125;/drafts/&#123;id&#125; (Google gmail API passthrough) |
 | `gws gmail users drafts get` | GET /users/&#123;userId&#125;/drafts/&#123;id&#125; (Google gmail API passthrough) |
@@ -49,11 +78,23 @@ This list is generated from Mirage's registered command tree.
 | `gws gmail users drafts send` | POST /users/&#123;userId&#125;/drafts/send (Google gmail API passthrough) |
 | `gws gmail users drafts update` | PUT /users/&#123;userId&#125;/drafts/&#123;id&#125; (Google gmail API passthrough) |
 | `gws gmail users labels list` | GET /users/&#123;userId&#125;/labels (Google gmail API passthrough) |
+| `gws gmail users labels create` | POST /users/&#123;userId&#125;/labels (Google gmail API passthrough) |
+| `gws gmail users labels delete` | DELETE /users/&#123;userId&#125;/labels/&#123;id&#125; (Google gmail API passthrough) |
+| `gws gmail users labels get` | GET /users/&#123;userId&#125;/labels/&#123;id&#125; (Google gmail API passthrough) |
+| `gws gmail users labels patch` | PATCH /users/&#123;userId&#125;/labels/&#123;id&#125; (Google gmail API passthrough) |
 | `gws gmail users messages list` | GET /users/&#123;userId&#125;/messages (Google gmail API passthrough) |
 | `gws gmail users messages get` | GET /users/&#123;userId&#125;/messages/&#123;id&#125; (Google gmail API passthrough) |
 | `gws gmail users messages send` | POST /users/&#123;userId&#125;/messages/send (Google gmail API passthrough) |
 | `gws gmail users messages trash` | POST /users/&#123;userId&#125;/messages/&#123;id&#125;/trash (Google gmail API passthrough) |
+| `gws gmail users messages batchModify` | POST /users/&#123;userId&#125;/messages/batchModify (Google gmail API passthrough) |
+| `gws gmail users messages modify` | POST /users/&#123;userId&#125;/messages/&#123;id&#125;/modify (Google gmail API passthrough) |
+| `gws gmail users messages untrash` | POST /users/&#123;userId&#125;/messages/&#123;id&#125;/untrash (Google gmail API passthrough) |
 | `gws gmail users messages attachments get` | GET /users/&#123;userId&#125;/messages/&#123;messageId&#125;/attachments/&#123;id&#125; (Google gmail API passthrough) |
+| `gws gmail users threads get` | GET /users/&#123;userId&#125;/threads/&#123;id&#125; (Google gmail API passthrough) |
+| `gws gmail users threads list` | GET /users/&#123;userId&#125;/threads (Google gmail API passthrough) |
+| `gws gmail users threads modify` | POST /users/&#123;userId&#125;/threads/&#123;id&#125;/modify (Google gmail API passthrough) |
+| `gws gmail users threads trash` | POST /users/&#123;userId&#125;/threads/&#123;id&#125;/trash (Google gmail API passthrough) |
+| `gws gmail users threads untrash` | POST /users/&#123;userId&#125;/threads/&#123;id&#125;/untrash (Google gmail API passthrough) |
 | `gws gmail send` | Send a new email via Gmail. Aliases: `+send`. |
 | `gws gmail read` | Fetch one Gmail message as processed JSON (same shape as cat &lt;path&gt;.gmail.json). Aliases: `+read`. |
 | `gws gmail reply` | Reply to the sender of a Gmail message (excludes CC). Aliases: `+reply`. |

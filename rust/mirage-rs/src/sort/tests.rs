@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use serde_json::{Value as Json, json};
 
 use super::options::scan;
@@ -818,6 +820,110 @@ fn an_explicit_separator_collapses_no_blanks() {
     assert_eq!(lines("y::a\nx::b", &typed), ["y::a", "x::b"]);
 }
 
+// Orders from sort 9.7 (debian:stable-slim).
+#[test]
+fn a_key_skips_its_blanks_under_a_separator_too() {
+    let colon = ("field_separator", ":");
+    for (options, text, expected) in [
+        (
+            &[colon, ("key", "2")][..],
+            "a: z\nb:y",
+            &["a: z", "b:y"][..],
+        ),
+        (&[colon, ("key", "2b")], "a: z\nb:y", &["b:y", "a: z"]),
+        (
+            &[colon, ("ignore_leading_blanks", ""), ("key", "2")],
+            "a: z\nb:y",
+            &["b:y", "a: z"],
+        ),
+        (&[colon, ("key", "2b,2")], "a: z\nb:y", &["b:y", "a: z"]),
+        (&[colon, ("key", "2,2b")], "a: z\nb:y", &["a: z", "b:y"]),
+        (&[colon, ("key", "2b")], "a:\t z\nb:y", &["b:y", "a:\t z"]),
+        (
+            &[colon, ("key", "2.2b")],
+            "a:  zx\nb: y",
+            &["b: y", "a:  zx"],
+        ),
+        (
+            &[colon, ("key", "2.2")],
+            "a:  zx\nb: y",
+            &["a:  zx", "b: y"],
+        ),
+        (
+            &[colon, ("key", "2,2.2b")],
+            "a: zx:q\nb: zw:q",
+            &["b: zw:q", "a: zx:q"],
+        ),
+        (
+            &[colon, ("key", "2,2.3")],
+            "a: zx:q\nb: zw:q",
+            &["b: zw:q", "a: zx:q"],
+        ),
+        (
+            &[colon, ("key", "2b")],
+            "a:  :c\nb: :a",
+            &["b: :a", "a:  :c"],
+        ),
+        (
+            &[colon, ("key", "2b,2")],
+            "a:  :c\nb: :a",
+            &["a:  :c", "b: :a"],
+        ),
+        (&[colon, ("key", "1b")], " a:b\nc:a", &[" a:b", "c:a"]),
+        (
+            &[colon, ("ignore_leading_blanks", "")],
+            " a:b\nc:a",
+            &[" a:b", "c:a"],
+        ),
+        (
+            &[("field_separator", " "), ("key", "2b")],
+            "a  b\nc  a",
+            &["c  a", "a  b"],
+        ),
+    ] {
+        assert_eq!(lines(text, options), expected, "{options:?} {text:?}");
+    }
+}
+
+// Orders from sort 9.7 (debian:stable-slim).
+#[test]
+fn a_human_unit_is_the_byte_after_the_number() {
+    for (text, expected) in [
+        (
+            "1.5.5K\n1K\n2\n1.6\n1.4K",
+            &["1.5.5K", "1.6", "2", "1K", "1.4K"][..],
+        ),
+        (
+            "1..K\n1K\n2\n1.K\n0.5K",
+            &["1..K", "2", "0.5K", "1.K", "1K"],
+        ),
+        (
+            "1.5.K\n1K\n2\n.5.K\n.5K\n3",
+            &[".5.K", "1.5.K", "2", "3", ".5K", "1K"],
+        ),
+        (
+            "1,5K\n1K\n2\n1.5..5K\n-1.5.5K\n-1K\n-2",
+            &["-1K", "-2", "-1.5.5K", "1,5K", "1.5..5K", "2", "1K"],
+        ),
+        (
+            "1.2.3M\n1.2M\n1.3\n1.1M\n9K",
+            &["1.2.3M", "1.3", "9K", "1.1M", "1.2M"],
+        ),
+        (
+            "..5K\n.K\n-.K\n0K\n1\n-1",
+            &["-1", "-.K", "..5K", ".K", "0K", "1"],
+        ),
+    ] {
+        let typed = [("human_numeric_sort", "")];
+        assert_eq!(lines(text, &typed), expected, "{text:?}");
+    }
+    let typed = [("key", "2h")];
+    assert_eq!(
+        lines("x 1.5.5K\nx 1K\nx 2\nx 1.6", &typed),
+        ["x 1.5.5K", "x 1.6", "x 2", "x 1K"]
+    );
+}
+
 #[test]
 fn a_key_extracts_its_fields() {
     assert_eq!(lines("a 2 z\nb 2 a", &[("key", "2")]), ["b 2 a", "a 2 z"]);
@@ -1008,6 +1114,158 @@ fn a_keyed_merge_of_sorted_pieces_sorts_the_whole() {
 }
 
 #[test]
+fn a_sort_by_one_number_orders_as_the_full_comparison_does() {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let fields: Vec<(String, String)> = (0..3000)
+        .map(|n| {
+            let draw = next();
+            let digits = format!("{:020}{:020}", draw, next());
+            let number = match draw % 9 {
+                0 => digits[..(draw % 30) as usize + 1].to_owned(),
+                1 => format!("-{}.{}", &digits[..2], &digits[2..5]),
+                2 => format!("  {}.{}0", &digits[..1], &digits[1..3]),
+                3 => "x".to_owned(),
+                4 => format!("-0.{}", &digits[..(draw % 20) as usize]),
+                5 => format!("{}", draw % 7),
+                6 => format!("{}.{}", &digits[..12], &digits[12..14]),
+                7 => digits[..15].to_owned(),
+                _ => format!("0{}", draw % 100),
+            };
+            let tail = if n % 97 == 0 {
+                "q".repeat(300)
+            } else {
+                String::new()
+            };
+            (number, format!("r{},{}{tail}", n % 17, draw % 5))
+        })
+        .collect();
+    let second: Vec<String> = fields
+        .iter()
+        .map(|(number, rest)| {
+            let (first, last) = rest.split_once(',').expect("two fields");
+            format!("{first},{number},{last}")
+        })
+        .collect();
+    let leading: Vec<String> = fields
+        .iter()
+        .map(|(number, rest)| format!("{number},{rest}"))
+        .collect();
+    let sep = ("field_separator", ",");
+    for (options, lines) in [
+        (vec![("key", "2,2n"), sep], &second),
+        (vec![("key", "2,2nr"), sep], &second),
+        (vec![("key", "2n"), sep], &second),
+        (vec![("key", "2,2n"), ("stable", ""), sep], &second),
+        (vec![("key", "2,2n"), ("unique", ""), sep], &second),
+        (vec![("key", "2,2n"), ("reverse", ""), sep], &second),
+        (vec![("numeric_sort", "")], &leading),
+        (vec![("numeric_sort", ""), ("reverse", "")], &leading),
+    ] {
+        let all: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let config: Json =
+            serde_json::from_str(&engine(&options, json!({"mode": "sort"}))).unwrap();
+        let compare: super::Compare = serde_json::from_value(config["compare"].clone()).unwrap();
+        assert!(compare.by_one_number());
+        let mut want: Vec<&str> = all.clone();
+        want.sort_by(|a, b| compare.records(a.as_bytes(), b.as_bytes()));
+        if compare.unique {
+            want.dedup_by(|b, a| compare.records(a.as_bytes(), b.as_bytes()) == Ordering::Equal);
+        }
+        assert_eq!(sorted(&options, &all), want, "{options:?}");
+        let pieces: Vec<Vec<String>> = all
+            .chunks(700)
+            .map(|piece| sorted(&options, piece))
+            .collect();
+        let pieces: Vec<Vec<&str>> = pieces
+            .iter()
+            .map(|piece| piece.iter().map(String::as_str).collect())
+            .collect();
+        let runs: Vec<&[&str]> = pieces.iter().map(Vec::as_slice).collect();
+        assert_eq!(merged(&options, &runs), want, "merged, {options:?}");
+    }
+}
+
+#[test]
+fn a_merge_of_many_inputs_takes_the_smallest_head_each_time() {
+    let long = "p".repeat(300);
+    let owned: Vec<String> = (0..600)
+        .map(|n: usize| {
+            let tail = if n % 11 == 0 { long.as_str() } else { "" };
+            format!("k{},{}{tail}", n * 7919 % 23, n % 5)
+        })
+        .collect();
+    let all: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let sep = ("field_separator", ",");
+    for inputs in [1, 2, 3, 5, 8, 13, 16, 17] {
+        for options in [
+            vec![],
+            vec![("key", "1,1"), sep],
+            vec![("key", "2,2n"), ("stable", ""), sep],
+            vec![("key", "1,1"), ("unique", ""), sep],
+            vec![("key", "2,2nr"), ("key", "1,1"), sep],
+        ] {
+            let mut pieces: Vec<Vec<String>> = all
+                .chunks(all.len().div_ceil(inputs))
+                .map(|piece| sorted(&options, piece))
+                .collect();
+            pieces.insert(pieces.len() / 2, Vec::new());
+            let pieces: Vec<Vec<&str>> = pieces
+                .iter()
+                .map(|piece| piece.iter().map(String::as_str).collect())
+                .collect();
+            let runs: Vec<&[&str]> = pieces.iter().map(Vec::as_slice).collect();
+            assert_eq!(
+                merged(&options, &runs),
+                sorted(&options, &all),
+                "{inputs} inputs, {options:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_merge_resumes_a_long_comparison_on_its_way_up() {
+    let zeros = "0".repeat(40_000);
+    let owned: Vec<String> = (0..60)
+        .map(|n: usize| format!("1{zeros}{:03}", n * 37 % 60))
+        .collect();
+    let all: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let options = [("numeric_sort", "")];
+    let pieces: Vec<Vec<String>> = all
+        .chunks(12)
+        .map(|piece| sorted(&options, piece))
+        .collect();
+    let pieces: Vec<Vec<&str>> = pieces
+        .iter()
+        .map(|piece| piece.iter().map(String::as_str).collect())
+        .collect();
+    let runs: Vec<&[&str]> = pieces.iter().map(Vec::as_slice).collect();
+    assert_eq!(merged(&options, &runs), sorted(&options, &all));
+}
+
+#[test]
+fn a_unique_merge_pauses_once_a_climb_spends_the_work() {
+    // The climb's comparison finds the difference at the last byte its
+    // work allows, for every start a few steps in; the next head then
+    // meets the previous record only in the next call.
+    let options = [("key", "1"), ("unique", "")];
+    for spent in 0..8 {
+        let same = "x".repeat((super::STEP - spent) * super::COST_BYTES - 1);
+        let (later, earlier) = (format!("{same}c"), format!("{same}b"));
+        assert_eq!(
+            merged(&options, &[&["a", &later], &[&earlier]]),
+            ["a", earlier.as_str(), later.as_str()],
+        );
+    }
+}
+
+#[test]
 fn a_unique_merge_keeps_the_first_of_a_key_equal_series() {
     let unique = [("unique", "")];
     assert_eq!(merged(&unique, &[&["a", "b", "a"]]), ["a", "b", "a"]);
@@ -1029,18 +1287,7 @@ fn a_unique_merge_releases_a_giant_previous_record_after_small_records() {
     let super::Config::Merge { compare, .. } = serde_json::from_str(&cfg).unwrap() else {
         unreachable!();
     };
-    let mut stream = super::Merger {
-        finds_keys: compare.finds_keys(),
-        compare,
-        separator: b'\n',
-        inputs: vec![super::Input::default()],
-        previous: None,
-        previous_keys: super::HeadKeys::default(),
-        paused: false,
-        selection: super::Selection::default(),
-        writing: None,
-        comparison: super::Comparison::default(),
-    };
+    let mut stream = super::Merger::new(compare, b'\n', 1);
     let mut capacity = 0;
     for digit in ['9', '8'] {
         let record = format!(

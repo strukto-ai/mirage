@@ -1,0 +1,383 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import re
+from collections.abc import Mapping, Sequence
+
+from mirage.commands.cli.types import FlagInput, FlagKind
+from mirage.commands.spec.constants import flag_kwarg_name
+from mirage.commands.spec.types import Argument, CommandSpec, ValueType
+from mirage.core.render.json import compact_json_text
+from mirage.types import JsonValue
+from mirage.utils.naming import slug
+
+# The JSON Schema types a flag carries as one word, and how it reads it.
+_SCALAR_KINDS: dict[str, FlagKind] = {
+    "string": "str",
+    "integer": "int",
+    "number": "float",
+    "boolean": "bool",
+}
+
+
+def _epilog(
+    description: str,
+    heading: str,
+    schema: Mapping[str, JsonValue] | None,
+    limit: int | None,
+) -> tuple[str, str]:
+    """A leaf's first description line, and the rest followed by a schema
+    under its heading, cut past ``limit`` characters.
+
+    Args:
+        description (str): what the leaf does, possibly several lines.
+        heading (str): what the schema describes.
+        schema (Mapping[str, JsonValue] | None): the schema shown; None
+            shows none.
+        limit (int | None): the characters of schema shown.
+    """
+    first, _, rest = description.strip().partition("\n")
+    if schema is None:
+        return first, rest.strip()
+    text = compact_json_text(schema)
+    label = f"{heading} (schema):"
+    if limit is not None and len(text) > limit:
+        label = (
+            f"{heading} (schema, cut at {limit} of {len(text)} characters):"
+        )
+        text = text[:limit]
+    return first, f"{rest.strip()}\n\n{label}\n{text}".lstrip()
+
+
+def json_leaf(
+    name: str,
+    description: str,
+    schema: Mapping[str, JsonValue],
+    help: str,
+    limit: int | None = None,
+) -> CommandSpec:
+    """A subcommand taking one JSON object: the description's first line,
+    then the rest and the object's compact schema as its epilog.
+
+    Args:
+        name (str): the subcommand.
+        description (str): what it does, possibly several lines.
+        schema (Mapping[str, JsonValue]): the JSON schema of its object.
+        help (str): the help of its one positional.
+        limit (int | None): the characters of schema shown; past it the
+            schema is cut and the heading says so. None shows it whole.
+    """
+    first, epilog = _epilog(description, "JSON arguments", schema, limit)
+    return CommandSpec(
+        name=name,
+        description=first,
+        epilog=epilog,
+        arguments=(Argument("JSON", nargs="?", help=help),),
+    )
+
+
+def inputs_note(flags: bool, strings: Sequence[str] = ()) -> str:
+    """The line a source CLI's help ends with, saying how its subcommands
+    take their arguments.
+
+    Args:
+        flags (bool): whether each subcommand takes one flag per argument.
+        strings (Sequence[str]): with ``flags``, the subcommands that keep
+            a single JSON string.
+    """
+    if flags and strings:
+        verb = "takes" if len(strings) == 1 else "take"
+        return (
+            f"Each subcommand takes its arguments as flags, except "
+            f"{', '.join(strings)}, which {verb} a single JSON string; "
+            "a subcommand's --help shows its usage."
+        )
+    if flags:
+        return "Each subcommand takes its arguments as flags; its --help lists them."
+    return (
+        "Each subcommand takes its arguments as a single JSON string; "
+        "its --help shows the schema."
+    )
+
+
+def takes_flags(schema: Mapping[str, JsonValue]) -> bool:
+    """Whether an object's arguments are its root ``properties``, so each
+    can become a flag; a schema composed with ``allOf``, ``anyOf``,
+    ``oneOf``, ``not`` or ``$ref``, or one taking free-form keys
+    (``additionalProperties`` or ``patternProperties``) with no named
+    ``properties``, keeps its single JSON string.
+
+    Args:
+        schema (Mapping[str, JsonValue]): the JSON schema of the object.
+    """
+    if {"allOf", "anyOf", "oneOf", "not", "$ref"} & schema.keys():
+        return False
+    if schema.get("properties"):
+        return True
+    return (
+        schema.get("additionalProperties", False) is False
+        and "patternProperties" not in schema
+    )
+
+
+def _non_null(schema: JsonValue) -> Mapping[str, JsonValue] | None:
+    """The one schema a value matches once null is set aside: the only
+    other ``anyOf`` or ``oneOf`` branch, or the only other type of a type
+    list; None for a union of several.
+
+    Args:
+        schema (JsonValue): a property's schema.
+    """
+    if not isinstance(schema, dict):
+        return None
+    branches = schema.get("anyOf", schema.get("oneOf"))
+    if isinstance(branches, list) and not (
+        {"allOf", "type", "$ref"} & schema.keys()
+        or {"anyOf", "oneOf"} <= schema.keys()
+    ):
+        rest = [
+            branch
+            for branch in branches
+            if not (isinstance(branch, dict) and branch.get("type") == "null")
+        ]
+        inner = _non_null(rest[0]) if len(rest) == 1 else None
+        outer = schema.get("enum")
+        if inner is not None and isinstance(outer, list):
+            own = inner.get("enum")
+            allowed = (
+                [item for item in own if item in outer]
+                if isinstance(own, list)
+                else outer
+            )
+            inner = {**inner, "enum": allowed}
+        return inner
+    if {"anyOf", "oneOf", "allOf", "$ref"} & schema.keys():
+        return None
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        rest = [item for item in kind if item != "null"]
+        return {**schema, "type": rest[0]} if len(rest) == 1 else None
+    return schema
+
+
+def _flag_type(schema: JsonValue) -> tuple[FlagKind, bool, tuple[str, ...]]:
+    """How a property becomes an option: the kind its value reads as,
+    whether it repeats (a list of scalars), and its choices (an enum of
+    strings). Anything else, an object or a union, reads as JSON.
+
+    Args:
+        schema (JsonValue): the property's schema.
+    """
+    plain = _non_null(schema)
+    if plain is None:
+        return "json", False, ()
+    kind = plain.get("type")
+    enum = plain.get("enum")
+    members = (
+        [item for item in enum if item is not None]
+        if isinstance(enum, list)
+        else []
+    )
+    choices = (
+        tuple(str(item) for item in members)
+        if members and all(isinstance(item, str) for item in members)
+        else ()
+    )
+    if kind == "array":
+        item, many, inner = _flag_type(plain.get("items"))
+        if many or item in ("bool", "json"):
+            return "json", False, ()
+        return item, True, inner
+    if kind is None and choices:
+        return "str", False, choices
+    if isinstance(kind, str) and kind in _SCALAR_KINDS:
+        return _SCALAR_KINDS[kind], False, choices if kind == "string" else ()
+    return "json", False, ()
+
+
+def _options_of(keys: Sequence[str], taken: set[str]) -> list[str]:
+    """The option each property becomes: its name in dashed words, or,
+    where two properties would read as one option, each its own name;
+    each claims its dest in ``taken``.
+
+    Args:
+        keys (Sequence[str]): the properties' names, in order.
+        taken (set[str]): the dests already claimed.
+
+    Raises:
+        ValueError: a property's option is empty, holds ``=`` or a space,
+            or reads as another's.
+    """
+    dashed = [f"--{slug(key)}" for key in keys]
+    dests = [flag_kwarg_name(option) for option in dashed]
+    options = [
+        option
+        if dest and dest not in taken and dests.count(dest) == 1
+        else f"--{key}"
+        for key, option, dest in zip(keys, dashed, dests)
+    ]
+    for key, option in zip(keys, options):
+        dest = flag_kwarg_name(option)
+        if (
+            not dest
+            or dest in taken
+            or option.startswith("---")
+            or re.search(r"[= \t\n\r\f\v]", option)
+        ):
+            raise ValueError(f"property {key!r} has no option name of its own")
+        taken.add(dest)
+    return options
+
+
+def _flag_help(schema: JsonValue) -> str | None:
+    """An option's help: its description's first line and its default.
+
+    Args:
+        schema (JsonValue): the property's schema.
+    """
+    if not isinstance(schema, dict):
+        return None
+    described = schema.get("description")
+    text = (
+        described.strip().partition("\n")[0]
+        if isinstance(described, str)
+        else ""
+    )
+    if "default" in schema:
+        default = compact_json_text(schema["default"])
+        text = f"{text} (default: {default})".strip()
+    return text or None
+
+
+def flag_leaf(
+    name: str,
+    description: str,
+    schema: Mapping[str, JsonValue],
+    limit: int | None = None,
+) -> tuple[CommandSpec, tuple[FlagInput, ...]]:
+    """A subcommand taking one option per property of its object, and how
+    each option sets its property.
+
+    A property's option is its name in dashed words (``pull_number`` and
+    ``pullNumber`` read ``--pull-number``), or, where two would read as
+    one option, each its own name. A boolean also takes ``--no-<name>``,
+    or ``true`` or ``false`` where another property holds that name; a
+    list of scalars repeats, and an object or a union takes JSON text,
+    whose schemas the epilog shows. Long options are never abbreviated.
+
+    Args:
+        name (str): the subcommand.
+        description (str): what it does, possibly several lines.
+        schema (Mapping[str, JsonValue]): the JSON schema of its object.
+        limit (int | None): the characters of the JSON options' schema
+            shown; None shows it whole.
+
+    Raises:
+        ValueError: a property has no usable option name.
+    """
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        properties = {}
+    wanted = schema.get("required")
+    required = {
+        key
+        for key in (wanted if isinstance(wanted, list) else ())
+        if isinstance(key, str)
+    }
+    taken = {flag_kwarg_name("--help")}
+    options = _options_of(list(properties), taken)
+    arguments: list[Argument] = []
+    inputs: list[FlagInput] = []
+    shown: dict[str, JsonValue] = {}
+    for (key, prop), option in zip(properties.items(), options):
+        kind, many, choices = _flag_type(prop)
+        text = _flag_help(prop)
+        negation = f"--no-{option[2:]}"
+        if kind == "bool" and flag_kwarg_name(negation) not in taken:
+            taken.add(flag_kwarg_name(negation))
+            if key in required:
+                text = (
+                    f"{text or ''} (required: {option} or {negation})".strip()
+                )
+            arguments.append(Argument(option, action="store_true", help=text))
+            arguments.append(
+                Argument(
+                    negation,
+                    action="store_true",
+                    help=f"set {option} to false",
+                )
+            )
+            inputs.append(
+                FlagInput(
+                    option,
+                    key,
+                    kind,
+                    negation=negation,
+                    required=key in required,
+                )
+            )
+            continue
+        if kind == "bool":
+            choices = ("true", "false")
+        if kind == "json":
+            shown[option] = prop
+        value_type: ValueType = kind if kind in ("int", "float") else "str"
+        arguments.append(
+            Argument(
+                option,
+                type=value_type,
+                action="append" if many else "store",
+                choices=choices,
+                required=key in required,
+                metavar="JSON" if kind == "json" else None,
+                help=text,
+            )
+        )
+        inputs.append(FlagInput(option, key, kind, many))
+    for defs in ("$defs", "definitions"):
+        if shown and defs in schema:
+            shown[defs] = schema[defs]
+    first, epilog = _epilog(description, "JSON options", shown or None, limit)
+    return (
+        CommandSpec(
+            name=name,
+            description=first,
+            epilog=epilog or None,
+            arguments=tuple(arguments),
+            allow_abbrev=False,
+        ),
+        tuple(inputs),
+    )
+
+
+def command_clash(names: Sequence[tuple[str, str]], noun: str) -> str | None:
+    """Why the subcommands some named things become cannot share one CLI:
+    a name that reads as an option, or two that become one.
+
+    Args:
+        names (Sequence[tuple[str, str]]): each thing's own name and the
+            subcommand it becomes, in order.
+        noun (str): what the things are, such as ``tool``.
+
+    Returns:
+        str | None: the refusal, or None when every subcommand is usable.
+    """
+    seen: dict[str, str] = {}
+    for own, command in names:
+        if command.startswith("-"):
+            return f"{noun} {own!r} would become the option {command!r}"
+        if command in seen:
+            return f"{noun}s {seen[command]!r} and {own!r} both become {command!r}"
+        seen[command] = own
+    return None

@@ -510,6 +510,25 @@ def walk_spelling(path: PathSpec, follow: Callable[[str], str] | None) -> str:
     return path.virtual
 
 
+def followed_target(
+    path: PathSpec, follow: Callable[[str], str] | None
+) -> str:
+    """The file a target names once its links are resolved, walked as
+    typed, links before ``..``, as its open walked it; a loop of links
+    names itself.
+
+    Args:
+        path (PathSpec): the target.
+        follow (Callable[[str], str] | None): resolves a path's links.
+    """
+    if follow is None:
+        return path.virtual
+    try:
+        return posixpath.normpath(follow(walk_spelling(path, follow)))
+    except CycleError:
+        return path.virtual
+
+
 def hidden_walk(
     path: PathSpec,
     follow: Callable[[str], str] | None,

@@ -19,7 +19,9 @@ from mirage.commands.spec.compile import expand_table_long
 from mirage.commands.spec.long_options import GNU_LONG_OPTIONS
 from mirage.errors.fs import ebusy, eexist, einval, eisdir
 from mirage.policy.base import Policy
+from mirage.policy.constants import MOUNT_ROOT_COMMANDS
 from mirage.policy.match import operand_paths
+from mirage.policy.mixin import CommandScopedMixin
 from mirage.policy.types import (
     Action,
     CommandContext,
@@ -74,9 +76,10 @@ def ln_flag_present(argv: tuple[str, ...], letter: str, long: str) -> bool:
 def has_symlink_flag(argv: tuple[str, ...]) -> bool:
     """Spot ln's -s/--symbolic by raw token scan.
 
-    Same reason as :func:`has_parents_flag`: the policy fires before
-    flag parsing, and GNU words the refusal by link kind ("failed to
-    create symbolic link" vs "failed to create link").
+    The policy fires before flag parsing (its refusals must win over
+    parse errors and stay consistent across the single-mount and
+    cross-mount paths), and GNU words the refusal by link kind ("failed
+    to create symbolic link" vs "failed to create link").
 
     Args:
         argv (tuple[str, ...]): raw argv after the command name.
@@ -117,31 +120,6 @@ def has_no_target_flag(argv: tuple[str, ...]) -> bool:
         argv (tuple[str, ...]): raw argv after the command name.
     """
     return ln_flag_present(argv, "T", "--no-target-directory")
-
-
-def has_parents_flag(argv: tuple[str, ...]) -> bool:
-    """Spot mkdir's -p/--parents by raw token scan.
-
-    The policy fires before flag parsing (its refusals must win over
-    parse errors and stay consistent across the single-mount and
-    cross-mount paths), so the shorthand cluster (-pv) is detected on
-    the raw argv rather than through the spec parser.
-
-    Args:
-        argv (tuple[str, ...]): raw argv after the command name.
-    """
-    for tok in argv:
-        if isinstance(tok, str) and (
-            tok == "-p"
-            or tok == "--parents"
-            or (
-                tok.startswith("-")
-                and "p" in tok[1:]
-                and not tok.startswith("--")
-            )
-        ):
-            return True
-    return False
 
 
 def rm_options(argv: tuple[str, ...]) -> tuple[bool, bool, bool]:
@@ -286,12 +264,16 @@ def mv_destination(
     return f"{parent.rstrip('/')}/{name}"
 
 
-class MountRootPolicy(Policy):
+class MountRootPolicy(Policy, CommandScopedMixin):
     """The built-in rule: a mount root is not an ordinary directory.
 
     Two rules, one boundary. The first mirrors the kernel's refusal to
     unlink or replace a mountpoint (EBUSY on Linux), with each command's
-    own GNU message: rm, rmdir, mv, mkdir, touch and ln.
+    own GNU message: rm, mv and ln. rmdir, mkdir and touch answer each
+    operand themselves, as GNU does and goes on to the next: the
+    dispatcher refuses an rmdir of a mount root (EBUSY), a mount root is
+    a directory that is already there (EEXIST), and its times are set as
+    any directory's.
 
     The second is mirage's own, and is a deliberate divergence: an
     archiver or a recursive copy pointed at a mount root would read an
@@ -321,23 +303,18 @@ class MountRootPolicy(Policy):
     def __init__(self, registry: MountRootQuery) -> None:
         self._registry = registry
 
+    def watches_command(self, command: str, session_id: str) -> bool:
+        return command in MOUNT_ROOT_COMMANDS
+
     async def pre_command(self, ctx: CommandContext) -> Action | None:
-        if not ctx.paths:
-            return None
         cmd = ctx.command
+        if not ctx.paths or cmd not in MOUNT_ROOT_COMMANDS:
+            return None
         operands = operand_paths(ctx)
         if cmd == "rm":
             root = first_root(self._registry, ctx.paths)
             if root is not None:
                 return rm_root_refusal(root, *rm_options(ctx.argv))
-        elif cmd == "rmdir":
-            for p in ctx.paths:
-                if names_root(self._registry, p):
-                    return Deny(
-                        f"failed to remove '{p.virtual}': "
-                        f"Device or resource busy",
-                        error=ebusy(p),
-                    )
         elif cmd == "mv":
             # Sources are read off the positionals: `mv f /mnt` and
             # `mv -t /mnt f` move INTO a mount root, which is ordinary.
@@ -357,24 +334,6 @@ class MountRootPolicy(Policy):
                     f"Device or resource busy",
                     error=ebusy(root),
                 )
-        elif cmd == "mkdir":
-            # GNU mkdir -p makes "already exists" a no-op.
-            if has_parents_flag(ctx.argv):
-                return None
-            for p in ctx.paths:
-                if names_root(self._registry, p):
-                    return Deny(
-                        f"cannot create directory '{p.virtual}': File exists",
-                        error=eexist(p),
-                    )
-        elif cmd == "touch":
-            # Positionals only: `-r REF` is read, never touched.
-            for p in operands:
-                if names_root(self._registry, p):
-                    return Deny(
-                        f"cannot touch '{p.virtual}': Is a directory",
-                        error=eisdir(p),
-                    )
         elif cmd == "ln":
             # A mount root is refused only as the link NAME, the last
             # operand: a redirect on the line is no name. Without -T a

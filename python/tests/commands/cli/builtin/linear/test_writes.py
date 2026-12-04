@@ -229,3 +229,81 @@ async def test_ids_are_taken_as_typed(linear_account, accessor):
     )
     assert await linear_account.count("TeamLabels") == 0
     assert await linear_account.count("TeamProjects") == 0
+
+
+@pytest.mark.asyncio
+async def test_create_sets_the_fields_named(accessor):
+    flags = {
+        "team": "ENG",
+        "title": "Notice",
+        "assignee": "alice@example.com",
+        "priority": "2",
+        "state": "In Review",
+        "label": ["chore"],
+        "due_date": "2026-07-08",
+        "parent": "ENG-1",
+    }
+    issue = await _json(
+        (await create(accessor, [], [], Context(flags=flags)))[0]
+    )
+    assert (issue["assignee_email"], issue["priority"]) == (
+        "alice@example.com",
+        2,
+    )
+    assert (issue["state_id"], issue["label_names"]) == ("ST2", ["chore"])
+    assert (issue["due_date"], issue["parent_key"]) == ("2026-07-08", "ENG-1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("who", "assigned"),
+    [("alice", "USER1"), ("eve@example.com", "U9"), ("U9", "U9")],
+)
+async def test_an_assignee_is_a_name_an_email_or_an_id(
+    accessor, who, assigned
+):
+    named = Context(flags={"assignee": who})
+    issue = await _json((await update(accessor, [], ["ENG-2"], named))[0])
+    assert issue["assignee_id"] == assigned
+
+
+@pytest.mark.asyncio
+async def test_me_is_whoever_holds_the_key(accessor):
+    mine = Context(flags={"assignee": "me"})
+    issue = await _json((await update(accessor, [], ["ENG-2"], mine))[0])
+    assert issue["assignee_id"] == "USER1"
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_assignee_never_updates(linear_account, accessor):
+    with pytest.raises(FileNotFoundError, match="nobody"):
+        await update(
+            accessor, [], ["ENG-2"], Context(flags={"assignee": "nobody"})
+        )
+    assert await linear_account.count("IssueUpdate") == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["in review", "ST2", "started"])
+async def test_a_state_is_a_name_an_id_or_a_type(accessor, state):
+    moved = Context(flags={"state": state})
+    issue = await _json((await update(accessor, [], ["ENG-1"], moved))[0])
+    assert issue["state_id"] == "ST2"
+
+
+@pytest.mark.asyncio
+async def test_update_sets_and_clears_a_due_date(accessor):
+    dated = Context(flags={"due_date": "2026-07-08", "parent": "ENG-2"})
+    issue = await _json((await update(accessor, [], ["ENG-1"], dated))[0])
+    assert (issue["due_date"], issue["parent_key"]) == ("2026-07-08", "ENG-2")
+    cleared = Context(flags={"clear_due_date": True, "clear_parent": True})
+    issue = await _json((await update(accessor, [], ["ENG-1"], cleared))[0])
+    assert (issue["due_date"], issue["parent_key"]) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_transition_looks_only_at_the_issues_team(accessor):
+    with pytest.raises(FileNotFoundError):
+        await transition(
+            accessor, [], ["FIN-9"], Context(flags={"state_name": "Todo"})
+        )

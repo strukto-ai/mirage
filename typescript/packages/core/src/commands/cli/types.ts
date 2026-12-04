@@ -20,6 +20,7 @@ import type { Limit, PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { CommandFnResult, Context } from '../config.ts'
 import { argumentDest, compileSpec } from '../spec/compile.ts'
+import type { OpenAPISource } from '../../core/openapi/types.ts'
 import type { MCPSource } from './mcp/types.ts'
 import type { Argument } from '../spec/types.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue, type WordKind } from '../spec/types.ts'
@@ -105,6 +106,25 @@ export class OptionalCommandRoot extends GroupedCommand {
   }
 }
 
+/** How a flag-mode option's text becomes a JSON value. */
+export type FlagKind = 'str' | 'int' | 'float' | 'bool' | 'json'
+
+/**
+ * One option of a flag-mode leaf and the property of the argument object it
+ * sets: `negation` is a boolean's `--no-` spelling, which sets it false, and
+ * `required` marks a boolean that must be given one way or the other (the
+ * parser checks every other required option itself). Mirrors Python's
+ * `FlagInput`.
+ */
+export interface FlagInput {
+  readonly option: string
+  readonly key: string
+  readonly kind: FlagKind
+  readonly many: boolean
+  readonly negation: string | null
+  readonly required: boolean
+}
+
 /** Execution and policy for one canonical command path. */
 export class CLIHandler {
   readonly fn: CLIVerbFn | null
@@ -153,6 +173,7 @@ export interface CLIInit {
   machine?: string
   runtime?: string | null
   mcp?: MCPSource | null
+  openapi?: OpenAPISource | null
   flat?: boolean
 }
 
@@ -176,6 +197,8 @@ export class CLI {
   readonly runtime: string | null
   /** The MCP tool list the tree was built from, so a snapshot rebuilds it without the server. */
   readonly mcp: MCPSource | null
+  /** The operations the tree was built from, so a snapshot rebuilds it without the spec. */
+  readonly openapi: OpenAPISource | null
   /**
    * Install each subcommand as a command of its own rather than under one
    * head word; the install's name then names the entry, not a command.
@@ -188,6 +211,7 @@ export class CLI {
     this.machine = init.machine ?? IN_PROCESS
     this.runtime = init.runtime ?? null
     this.mcp = init.mcp ?? null
+    this.openapi = init.openapi ?? null
     this.vfsOnly = init.vfsOnly ?? false
     this.flat = init.flat ?? false
     this.configModel = init.configModel ?? null
@@ -232,6 +256,9 @@ function validateCli(cli: CLI): void {
   const name = cli.spec.name
   if (cli.script !== null && cli.mcp !== null) {
     throw new Error(`cli '${name}': an MCP tree takes no script`)
+  }
+  if (cli.script !== null && cli.openapi !== null) {
+    throw new Error(`cli '${name}': an OpenAPI tree takes no script`)
   }
   if (cli.script !== null) {
     if (cli.spec.subcommands.length > 0) {

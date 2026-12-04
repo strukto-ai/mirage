@@ -26,6 +26,7 @@ from mirage.workspace.executor.builtins.dirs import handle_cd
 from mirage.workspace.files import Files
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.session import vars_from_env
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def dispatcher(dirs=(), files=()):
@@ -322,3 +323,42 @@ async def test_cd_reads_links_on_the_workspace_clock(monkeypatch):
     finally:
         await ws.close()
     assert _ClockSeen.seen and all(c is clock for c in _ClockSeen.seen)
+
+
+GNU_CD_REFUSALS = [
+    (
+        [
+            ("stat", "/d/e", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d d/e; test -e .arm; cd d/e; echo rc=$?",
+        "rc=1\n",
+        "bash: line 1: cd: d/e: Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_CD_REFUSALS
+)
+async def test_cd_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

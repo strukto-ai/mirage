@@ -39,11 +39,8 @@ async def test_a_full_upload_spools_without_waiting_for_the_reader(capacity):
     upload = UploadStdin(capacity)
     for i in range(capacity // CHUNK_SIZE):
         await upload.feed(bytes([i]) * CHUNK_SIZE)
-    blocked = asyncio.ensure_future(upload.feed(b"next"))
-    await asyncio.sleep(0.05)
-    assert blocked.done()
+    await asyncio.wait_for(upload.feed(b"next"), 5)
     assert await upload.read() == b"\x00" * CHUNK_SIZE
-    await asyncio.wait_for(blocked, 1)
     await upload.close()
     remaining = []
     while chunk := await upload.read():
@@ -62,10 +59,8 @@ async def test_discard_drops_spooled_input_and_the_rest():
     upload = UploadStdin()
     for i in range(CAPACITY // CHUNK_SIZE):
         await upload.feed(bytes([i]) * CHUNK_SIZE)
-    blocked = asyncio.ensure_future(upload.feed(b"next"))
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(upload.feed(b"next"), 5)
     await upload.discard()
-    await asyncio.wait_for(blocked, 1)
     await upload.feed(b"later")
     await upload.close()
     assert await upload.read() == b""

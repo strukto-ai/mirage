@@ -101,7 +101,7 @@
       "command": "file /data/b.txt | wc -c",
       "expect": {
         "exit": 0,
-        "stdout": "18\n",
+        "stdout": "24\n",
         "stderr": ""
       }
     },

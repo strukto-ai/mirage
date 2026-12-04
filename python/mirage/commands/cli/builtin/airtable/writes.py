@@ -247,7 +247,12 @@ async def _comment_add_body(
         raise UsageError("the comment text is empty")
     base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     comment = await create_comment(
-        accessor, base_id, fl.as_str("table", ""), record_id, text
+        accessor,
+        base_id,
+        fl.as_str("table", ""),
+        record_id,
+        text,
+        fl.as_str("parent"),
     )
     return json_bytes(normalize_comment(comment)), IOResult()
 

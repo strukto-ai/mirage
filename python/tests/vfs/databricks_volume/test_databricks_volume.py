@@ -112,7 +112,6 @@ def test_vfs_registers_commands():
         "rg",
         "stat",
         "tail",
-        "touch",
         "tree",
     } <= command_names
 

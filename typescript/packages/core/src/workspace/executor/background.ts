@@ -18,10 +18,12 @@ import type { RedirectResult } from '../../context/session_context.ts'
 import { type Caller, currentCaller, bindCaller } from '../../context/session_context.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { holdInputs, type SharedInput } from '../../io/async_line_iterator.ts'
-import { PipeClosed } from '../../io/errors.ts'
+import { LineEnded, PipeClosed } from '../../io/errors.ts'
+import type { BytePipe } from '../../io/pipe.ts'
 import { OutputStream } from '../../io/stream.ts'
-import type { ByteSource } from '../../io/types.ts'
+import type { ByteSource, UnreadableInput } from '../../io/types.ts'
 import { IOResult } from '../../io/types.ts'
+import { runFirst } from '../../io/yield_budget.ts'
 import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
 import { type Decisions, isPending } from '../../policy/decisions.ts'
 import type { HandOff } from '../../policy/types.ts'
@@ -97,8 +99,12 @@ export const logger: { debug?: (message: string) => void } = {}
  * pulled, so a reader that closed stops the source before it fetches more; a
  * source that reads nothing to make its bytes (`OutputStream.eager`) runs
  * ahead into the pipe's buffer, as bash's `seq 1 | sleep 30` writer does and
- * exits. With `io`, the stderr the command writes as its stream is read goes
- * out among the chunks (`interleaved`); the rest stays on `io`.
+ * exits. A steady source on a shell's pipe goes on once its reader left
+ * (`runOn`), so it ends with its own status or a broken pipe as bash's writer
+ * does; output already made (bytes) is steady, and a stage that runs a second
+ * command is steady no more (`BytePipe.beginWriter`). With `io`, the stderr
+ * the command writes as its stream is read goes out among the chunks
+ * (`interleaved`); the rest stays on `io`.
  */
 export async function pump(
   console_: JobConsole,
@@ -107,19 +113,66 @@ export async function pump(
   io: IOResult | null = null,
 ): Promise<void> {
   if (stream === null) return
+  const steady = stream instanceof Uint8Array || (stream instanceof OutputStream && stream.steady)
+  const own = console_.pipeFor(channel)
+  if (own !== null) own.beginWriter(steady)
   if (stream instanceof Uint8Array) {
     if (stream.byteLength > 0) await console_.emit(channel, stream)
     return
   }
   const eager = stream instanceof OutputStream && stream.eager
-  const parts: AsyncIterable<[Channel, Uint8Array]> =
+  const parts: AsyncIterator<[Channel, Uint8Array]> = (
     io !== null ? interleaved(stream, io) : tagged(channel, stream)
-  for await (const [partChannel, chunk] of parts) {
-    if (chunk.byteLength > 0) await console_.emit(partChannel, chunk)
-    const pipe = console_.pipeFor(partChannel)
-    if (pipe === null) continue
-    if (!eager) await pipe.drain()
-    if (pipe.closedReader) return
+  )[Symbol.asyncIterator]()
+  try {
+    for (;;) {
+      const next = await parts.next()
+      if (next.done === true) return
+      const [partChannel, chunk] = next.value
+      if (chunk.byteLength > 0) await console_.emit(partChannel, chunk)
+      const pipe = console_.pipeFor(partChannel)
+      if (pipe === null) continue
+      if (!eager) await pipe.drain()
+      if (pipe.closedReader) {
+        if (steady && pipe.runsOn()) await runOn(console_, parts, pipe, chunk.byteLength)
+        return
+      }
+    }
+  } finally {
+    await parts.return?.()
+  }
+}
+
+/**
+ * Go on pulling a writer whose reader left, as a writer process goes on into
+ * a kernel pipe's buffer: it ends with its own status when its output ends
+ * within the room the buffer had, counting the chunk the reader was handed
+ * last as unread (`ahead`), and with a broken pipe once it passes it. What it
+ * writes to another channel still goes out; a writer whose input stops being
+ * steadily fed writes what it pulled after its reader is gone, a broken pipe
+ * too. Mirrors Python's `_run_on`.
+ */
+async function runOn(
+  console_: JobConsole,
+  parts: AsyncIterator<[Channel, Uint8Array]>,
+  pipe: BytePipe,
+  ahead: number,
+): Promise<void> {
+  if (ahead > pipe.capacity) throw new PipeClosed()
+  for (;;) {
+    const next = await parts.next()
+    if (next.done === true) return
+    const [partChannel, chunk] = next.value
+    if (console_.pipeFor(partChannel) !== pipe) {
+      if (chunk.byteLength > 0) await console_.emit(partChannel, chunk)
+      continue
+    }
+    ahead += chunk.byteLength
+    if (ahead > pipe.capacity) throw new PipeClosed()
+    if (!pipe.runsOn()) {
+      if (chunk.byteLength > 0) throw new PipeClosed()
+      return
+    }
   }
 }
 
@@ -170,14 +223,17 @@ async function sendStderr(sink: JobConsole, io: IOResult): Promise<void> {
 }
 
 /**
- * Where a job's output goes on from its own console, given up once the
- * job is killed. A promise cannot be cancelled, so a write that a stalled
- * reader holds, or that waits for a reader to take what waited for it,
- * would keep a killed job's runner (and its process slot) waiting; each
- * write races the job's signal instead. Python's cancelled task unwinds
- * at that await on its own.
+ * Where a job's output goes on from its own console, and a process
+ * substitution's from its shell, given up once either is killed. A promise
+ * cannot be cancelled, so a write that a stalled reader holds, or that waits
+ * for a reader to take what waited for it, would keep a killed job's runner
+ * (and its process slot) waiting; each write races the job's signal instead.
+ * Python's cancelled task unwinds at that await on its own.
+ *
+ * A line can end, its output with it, beneath such a write. What the line had
+ * not taken goes where jobs write next, as the next write does.
  */
-class JobCopy extends JobConsole {
+export class JobCopy extends JobConsole {
   constructor(
     readonly target: JobConsole,
     readonly signal: AbortSignal,
@@ -186,11 +242,20 @@ class JobCopy extends JobConsole {
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
-    await abortable(this.target.emit(channel, data), this.signal)
+    await this.write(data, (rest) => this.target.emit(channel, rest))
   }
 
   override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
-    await abortable(this.target.emitTo(stream, data), this.signal)
+    await this.write(data, (rest) => this.target.emitTo(stream, rest))
+  }
+
+  private async write(data: Uint8Array, emit: (data: Uint8Array) => Promise<void>): Promise<void> {
+    try {
+      await abortable(emit(data), this.signal)
+    } catch (err) {
+      if (!(err instanceof LineEnded)) throw err
+      await this.write(data.subarray(err.written), emit)
+    }
   }
 }
 
@@ -878,6 +943,10 @@ export async function handleBackground(
           job.console.waitFinished(),
         )
   if (hold !== null) bgSession.holds.push(hold)
+  // The job runs first, up to its first wait, as a forked child runs before
+  // its shell goes on: what it writes on the way is there for what the line
+  // runs next, a subshell, a substitution or the next line.
+  await runFirst()
 
   if (right === null) {
     const tree = new ExecutionNode({
@@ -917,7 +986,7 @@ export function runStatement(
   node: TSNodeLike,
   context: EvaluationContext,
   stdin: ByteSource | null,
-  bound: readonly [SharedInput | null, boolean],
+  bound: readonly [SharedInput | null, UnreadableInput | null],
   callStack: CallStack | null,
   jobTable: JobTable | null,
   handed: HandOff | null = null,

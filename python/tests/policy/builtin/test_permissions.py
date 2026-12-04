@@ -102,3 +102,12 @@ async def test_seeded_in_a_policies_chain_after_the_builtins():
     assert deny.reason == "read-only"
     assert deny.policy == "PermissionsPolicy"
     assert not policies.wants("pre_vfs")
+
+
+def test_watches_a_command_only_where_its_sessions_tree_could_refuse_it():
+    policy = _policy()
+    assert policy.watches_command("rm", "s")
+    assert policy.watches_command("cp", "s")
+    assert not policy.watches_command("[", "s")
+    assert policy.watches_command("[", "rev")
+    assert not policy.watches_command("rm", "unknown")

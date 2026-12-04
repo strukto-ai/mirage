@@ -222,6 +222,18 @@ describe('filesContaining', () => {
     expect(read).toEqual(reads)
   })
 
+  it('names the thread a word in a reply is in', async () => {
+    // The reply is in no day's chat, only in its parent's day's threads.
+    const lunch = '1762214460.000001'
+    await workspace.post('C1', 'pizza please', { thread_ts: lunch })
+    const line = 'grep -rlw pizza /slack/channels'
+    const full = await onSlack(line, -1)
+    const [out, code, read] = await onSlack(line)
+    expect([out, code]).toEqual(full.slice(0, 2))
+    const day = '/slack/channels/general__C1/2025-11-04'
+    expect([out, read]).toEqual([`${day}/threads/${lunch}.jsonl\n`, []])
+  })
+
   it('reads a day rather than searching it', async () => {
     const line = 'grep -rlw deploy /slack/channels/general__C1/2025-11-06'
     const full = await onSlack(line, -1)

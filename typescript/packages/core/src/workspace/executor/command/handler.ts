@@ -18,12 +18,17 @@ import { UsageError } from '../../../commands/errors.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { readFailExitCode } from '../../../commands/spec/usage.ts'
 import { errorVirtualPath, fsStrerror } from '../../../errors/fs.ts'
-import { formatFsError } from '../../../errors/render.ts'
+import { closedStdinLine, formatFsError } from '../../../errors/render.ts'
 import { CommandTimeoutError, GlobLimitError } from '../../../errors/types.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import { OutputStream, closeQuietly } from '../../../io/stream.ts'
-import { IOResult, type ByteSource, type CommandOutput } from '../../../io/types.ts'
+import {
+  IOResult,
+  UnreadableInput,
+  type ByteSource,
+  type CommandOutput,
+} from '../../../io/types.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
 import type { PathSpec, Producer } from '../../../types.ts'
@@ -85,6 +90,11 @@ export interface RunHandlerOpts {
   vfs?: Files | null
   /** The handler reads nothing, so its stream may be pulled ahead (`OutputStream.eager`). */
   eager?: boolean
+  /**
+   * What the command says once it is done, after any failure it met (the
+   * close of a standard input that was never open); absent says nothing.
+   */
+  closing?: (io: IOResult) => Promise<void>
 }
 
 /**
@@ -147,6 +157,29 @@ export function mountVoice(name: string, paths: readonly PathSpec[]): HandlerVoi
   }
 }
 
+/**
+ * A command's own standard input when none was open (`<&-`), and what it
+ * says once done when closing it fails, as it does after a read: one of
+ * its own, so it is told apart from what another command of the line
+ * read. Any other input stays as it is, with nothing to say. Mirrors
+ * Python's closed_stdin.
+ */
+export function closedStdin(
+  stdin: ByteSource | null,
+  name: string,
+): readonly [ByteSource | null, ((io: IOResult) => Promise<void>) | null] {
+  const line = closedStdinLine(name)
+  if (!(stdin instanceof UnreadableInput) || !stdin.closed || line === null) return [stdin, null]
+  const own = new UnreadableInput(true)
+  const closing = async (io: IOResult): Promise<void> => {
+    if (!own.read) return
+    if (io.stderrPieces !== null) io.addStderr(line)
+    else io.stderr = concat([await io.materializeStderr(), line])
+    if (io.exitCode === 0) io.exitCode = 1
+  }
+  return [own, closing]
+}
+
 /** The voice of a CLI leaf, installed or on a mount. */
 export function cliVoice(prog: string): HandlerVoice {
   return {
@@ -198,7 +231,8 @@ export async function answered(body: Promise<CommandFnResult>): Promise<CommandO
  * again once an answer that streams has ended or
  * been closed, since a stream does its work as it is pulled. An answer
  * carries the producer the output limits resolve from and
- * has its stream framed so a failure while it streams is worded too; a
+ * has its stream framed so a failure while it streams is worded too, and is
+ * `steady` unless the handler marked it `paced`; a
  * failure the runner framed carries no producer. Null is the handler
  * declining, which a mount's cascade reads as "try the next handler".
  * Rows a handler hands over in place of stdout (`IOResult.rows`) lose those
@@ -250,7 +284,9 @@ export async function runHandler(
     }
     if (voice.passes(err)) throw err
     const [printed, stderr, exitCode] = voice.fail(err)
-    return [printed, new IOResult({ exitCode, stderr })]
+    const failed = new IOResult({ exitCode, stderr })
+    if (opts.closing !== undefined) await opts.closing(failed)
+    return [printed, failed]
   }
   const drop = opts.drop
   if (drop !== undefined) await drop()
@@ -258,9 +294,13 @@ export async function runHandler(
   const source = out[0]
   out[1].producer = producer
   const [stream, io] = opts.scope !== undefined ? opts.scope(out) : out
-  if (stream === null || (stream instanceof Uint8Array && !voice.splits)) return [stream, io]
-  const pulled = framed(stream, io, voice)
+  if (stream === null || (stream instanceof Uint8Array && !voice.splits)) {
+    if (opts.closing !== undefined) await opts.closing(io)
+    return [stream, io]
+  }
+  const pulled = framed(stream, io, voice, opts.closing)
   const lazy = !(stream instanceof Uint8Array)
+  const paced = [source, stream].some((part) => part instanceof OutputStream && part.paced)
   return [
     new OutputStream(
       pulled,
@@ -270,6 +310,8 @@ export async function runHandler(
         if (drop !== undefined && lazy) await drop()
       },
       opts.eager === true,
+      paced,
+      !paced,
     ),
     io,
   ]
@@ -302,22 +344,30 @@ async function rendered(
   return [await rows.render(items), io]
 }
 
-/** Keep a deferred failure on its command, after any emitted bytes. */
+/**
+ * Keep a deferred failure on its command, after any emitted bytes, and
+ * what the command says once done after that (`closing`, which speaks
+ * once its output has ended).
+ */
 export async function* framed(
   source: ByteSource,
   io: IOResult,
   voice: HandlerVoice,
+  closing?: (io: IOResult) => Promise<void>,
 ): AsyncGenerator<Uint8Array> {
   try {
-    if (voice.splits || source instanceof Uint8Array) yield* chunks(source)
-    else yield* source
-  } catch (err) {
-    if (voice.passes(err)) throw err
-    const [printed, stderr, exitCode] = voice.fail(err)
-    if (printed !== null) yield* chunks(printed)
-    io.stderr = concat([await io.materializeStderr(), stderr])
-    io.exitCode = exitCode
-    io.output?.finish()
+    try {
+      if (voice.splits || source instanceof Uint8Array) yield* chunks(source)
+      else yield* source
+    } catch (err) {
+      if (voice.passes(err)) throw err
+      const [printed, stderr, exitCode] = voice.fail(err)
+      if (printed !== null) yield* chunks(printed)
+      io.stderr = concat([await io.materializeStderr(), stderr])
+      io.exitCode = exitCode
+      io.output?.finish()
+    }
+    if (closing !== undefined) await closing(io)
   } finally {
     await closeQuietly(source)
   }

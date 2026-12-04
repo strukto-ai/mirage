@@ -17,6 +17,7 @@ from typing import Any
 
 from mirage.accessor.slack import SlackAccessor
 from mirage.core.hierarchy.readdir import held_pages
+from mirage.core.slack.client import slack_post
 from mirage.core.slack.paginate import cursor_pages
 from mirage.core.slack.types import SlackChannel
 
@@ -84,3 +85,35 @@ async def list_dms(
         list[dict]: DM channel dicts.
     """
     return await list_channels(accessor, types="im,mpim", limit=limit)
+
+
+async def conversation_id(accessor: SlackAccessor, target: str) -> str:
+    """The conversation a read names: a channel or DM by its own id, or a
+    person by theirs, whose DM is looked up.
+
+    Args:
+        accessor (SlackAccessor): Slack accessor.
+        target (str): a conversation ID, or a user ID.
+    """
+    if not target.startswith(("U", "W")):
+        return target
+    async for page in list_channels_stream(accessor, types="im", limit=1000):
+        for dm in page:
+            if dm.get("user") == target:
+                return dm["id"]
+    raise ValueError(f"no direct message with {target}")
+
+
+async def open_conversation(
+    accessor: SlackAccessor, users: str
+) -> dict[str, Any]:
+    """Open a DM, or a group DM, with the people named.
+
+    Args:
+        accessor (SlackAccessor): Slack accessor.
+        users (str): user IDs, comma-separated.
+
+    Returns:
+        dict: API response, whose ``channel`` holds the conversation's id.
+    """
+    return await slack_post(accessor, "conversations.open", {"users": users})

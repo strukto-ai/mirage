@@ -19,7 +19,15 @@ from collections.abc import AsyncGenerator
 from mirage.io.cooperative import chunks
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory, memory_room
-from mirage.io.types import ByteSource, DeviceInput, PipeEnd, PipeStream
+from mirage.io.types import (
+    ByteSource,
+    DeviceInput,
+    DirectoryInput,
+    FstatFn,
+    PipeEnd,
+    PipeStream,
+    UnreadableInput,
+)
 from mirage.io.yield_budget import YieldBudget
 from mirage.types import PathSpec
 
@@ -111,6 +119,8 @@ class AsyncLineIterator:
         self._exhausted = False
         self.holders = 0
         self._released = False
+        self._discarded = False
+        self._close_failed = False
         self._pull_lock = asyncio.Lock()
         self._closing = False
 
@@ -162,11 +172,15 @@ class AsyncLineIterator:
         return data
 
     async def _close_after_pull(self) -> None:
-        """Close the source a discard left to the pull in flight."""
+        """Close the source a discard left to the pull in flight; a close
+        that fails is left for the last owner to try again."""
         try:
             await self._source.aclose()
         except Exception:
+            self._close_failed = True
             logger.debug("reader close after its pull failed", exc_info=True)
+        else:
+            self._discarded = True
 
     def __aiter__(self) -> "AsyncLineIterator":
         return self
@@ -185,6 +199,25 @@ class AsyncLineIterator:
         """
         data, found = await self.read_until(eol)
         return data if found or data else None
+
+    def ready_line(self) -> bytes | None:
+        """Read the next line (without its newline) when all of it has
+        arrived; None, reading nothing, for a longer wait, a line too long
+        to hand out at once, one a backslash may carry on, or one holding a
+        NUL."""
+        start = self._pos
+        end = self._buf.find(b"\n", start, start + RELEASE)
+        if end < 0 or self._buf.endswith(b"\\", start, end):
+            return None
+        if self._buf.find(b"\0", start, end) >= 0:
+            return None
+        room = memory_room()
+        if room is not None and end - start > room:
+            return None
+        line = bytes(memoryview(self._buf)[start:end])
+        self._pos = end + 1
+        self._trim()
+        return line
 
     async def read_until(self, delim: bytes) -> tuple[bytes, bool]:
         """Read up to (not including) ``delim``, or to EOF.
@@ -320,28 +353,38 @@ class AsyncLineIterator:
         """Close the source and drop what it buffered, for input a failed
         line abandoned. A pull in flight keeps the source until it
         settles and closes it then; a close already running is left to
-        finish."""
+        finish. Only a close that went through counts: one that failed is
+        tried again when the last owner lets go."""
         self._buf, self._pos = bytearray(), 0
         self._exhausted = True
         if self._pull_lock.locked():
             self._closing = True
-        else:
+            return
+        try:
             await self._source.aclose()
+        except Exception:
+            self._close_failed = True
+            raise
+        # The reader's own wrapper is spent once its close failed, so a
+        # retry closes what it wraps itself.
         close = getattr(self.input, "aclose", None)
-        if not self._started and close is not None:
+        if (not self._started or self._close_failed) and close is not None:
             await close()
+        self._discarded = True
 
     async def release(self) -> None:
         """Close once no descriptor names this reader, or when the last
-        job still holding it ends."""
+        job still holding it ends; a reader a failed read already closed
+        is let go of only that once."""
         self._released = True
-        if not self.holders:
+        if not self.holders and not self._discarded:
             await self.discard()
 
     async def unhold(self) -> None:
-        """End a job's hold, closing a reader its shell already closed."""
+        """End a job's hold, closing a reader its shell already closed
+        unless a failed read closed it first (a job killed mid-read)."""
         self.holders -= 1
-        if not self.holders and self._released:
+        if not self.holders and self._released and not self._discarded:
             await self.discard()
 
     async def reopen(self, source: ByteSource) -> "AsyncLineIterator":
@@ -466,6 +509,19 @@ class SharedInput:
             reads, or the line buffer of the descriptor it duplicates.
         pipe (PathSpec | None): the live pipe a duplicated descriptor
             reads; one built over a ``PipeStream`` takes that stream's.
+        seekable (bool): whether the descriptor reads a file, which a
+            command may read again from where the last one stopped.
+        fstat (FstatFn | None): the stat of the file a redirect opened,
+            asked only by a command that wants it (``wc < file`` sizes
+            its output by it, ``stat -`` reports it), as one asks
+            ``fstat``; None for anything else.
+        directory (DirectoryInput | None): the directory the descriptor
+            opened, which every read of it fails on and a command asks
+            of what is attached as ``fstat`` answers; one built over a
+            ``DirectoryInput`` takes it.
+        path (str | None): the file a redirect opened, its links
+            resolved, which descriptor 0's own link names; None for
+            anything else.
     """
 
     def __init__(
@@ -474,8 +530,16 @@ class SharedInput:
         pipe: PathSpec | None = None,
         *,
         seekable: bool = False,
+        fstat: FstatFn | None = None,
+        directory: DirectoryInput | None = None,
+        path: str | None = None,
     ) -> None:
         self.seekable = seekable
+        self.fstat = fstat
+        self.path = path
+        self.directory = (
+            source if isinstance(source, DirectoryInput) else directory
+        )
         self.lines = (
             source
             if isinstance(source, AsyncLineIterator)
@@ -493,7 +557,14 @@ class SharedInput:
     def dup(self) -> "SharedInput":
         """Another descriptor on the same open file, as ``dup`` makes:
         a read through either moves the one offset."""
-        return SharedInput(self.lines, self.pipe, seekable=self.seekable)
+        return SharedInput(
+            self.lines,
+            self.pipe,
+            seekable=self.seekable,
+            fstat=self.fstat,
+            directory=self.directory,
+            path=self.path,
+        )
 
     async def __anext__(self) -> bytes:
         chunk = await self.lines.read_chunk()
@@ -509,13 +580,16 @@ class SharedInput:
 def share(stdin: ByteSource | None) -> ByteSource | None:
     """The one descriptor a construct hands every command it runs.
 
-    ``< /dev/null`` stays as it is: it reads nothing, so there is no
-    position to share, and its type tells a command no file is attached.
+    ``< /dev/null``, ``< dir`` and ``<&-`` stay as they are: none reads a
+    byte, so there is no position to share, and the type tells a command
+    what is attached.
 
     Args:
         stdin (ByteSource | None): the construct's standard input.
     """
-    if stdin is None or isinstance(stdin, (SharedInput, DeviceInput)):
+    if stdin is None or isinstance(
+        stdin, (SharedInput, DeviceInput, DirectoryInput, UnreadableInput)
+    ):
         return stdin
     return SharedInput(stdin)
 

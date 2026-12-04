@@ -232,7 +232,7 @@ fn reserved_word(data: &[u8], index: usize, word: &[u8]) -> bool {
         return false;
     }
     let mut before = index;
-    while before > 0 && matches!(data[before - 1], b' ' | b'\t' | b'\r') {
+    while before > 0 && matches!(data[before - 1], b' ' | b'\t') {
         before -= 1;
     }
     before > 0 && matches!(data[before - 1], b'\n' | b';' | b'|' | b'&' | b'(' | b')')

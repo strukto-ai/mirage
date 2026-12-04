@@ -14,7 +14,7 @@
 
 import { FileType, Follow, LineFacts, type FileStat, type PathSpec } from '../../../../types.ts'
 import { walk } from '../../generic/cp.ts'
-import { removeTree, rmWithoutOperands } from '../../generic/rm_cmd.ts'
+import { goneEntries, removeTree, rmWithoutOperands } from '../../generic/rm_cmd.ts'
 import { formatOptionalRecords } from '../../utils/output.ts'
 import { mountPoints, operandsIo } from '../../utils/operands.ts'
 import { removalLines } from '../../utils/verbose.ts'
@@ -31,6 +31,7 @@ import {
 } from '../../../../errors/fs.ts'
 import { operandSpelling } from '../../../../errors/render.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
+import { classify } from '../../../../errors/classify.ts'
 import type { WalkDeclinedError } from '../../../../errors/types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
@@ -100,24 +101,43 @@ const rm: CommandFn = async (_accessor, paths, _texts, ctx) => {
             unlisted.length > 0 ||
             (mounts?.descendants(p.virtual).length ?? 0) > 0 ||
             !files.answers('rm_r')
+          let partial = false
           if (!declined) {
             try {
               await files.rmR(p)
             } catch (err) {
-              if ((err as Partial<WalkDeclinedError>).declined !== true) throw err
-              declined = true
+              if ((err as Partial<WalkDeclinedError>).declined === true) declined = true
+              else if (!isFsError(err)) throw err
+              // One call that failed part-way took what it could, which -v
+              // still names. A failure on an entry inside goes on entry by
+              // entry, so each entry it could not take is named and the rest
+              // still go, as GNU's walk does; a refusal at the operand is
+              // that operand's failure.
+              else if (
+                innerSuffix(p, err) !== '' &&
+                (classify(err) === 'EACCES' || classify(err) === 'EPERM')
+              )
+                declined = partial = true
+              else {
+                for (const item of removalLines(await goneEntries(p, listed, probe), p)) {
+                  lines.push(item)
+                }
+                throw err
+              }
             }
           }
           let failures: [PathSpec, unknown][] = []
           if (declined) {
-            ;({ removed: listed, failures } = await removeTree(p, {
+            const done = await removeTree(p, {
               readdir: listing,
               stat: probe,
               unlink: (spec) => files.unlink(spec),
               rmdir: (spec) => files.rmdir(spec),
               mounts,
               force,
-            }))
+            })
+            failures = done.failures
+            listed = partial ? await goneEntries(p, listed, probe) : done.removed
             for (const [entry, why] of failures) {
               errors.push(`rm: cannot remove '${entry.rawPath}': ${strerrorOf(why)}`)
             }

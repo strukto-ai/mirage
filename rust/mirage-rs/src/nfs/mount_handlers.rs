@@ -1,6 +1,7 @@
 // Adapted from nfsserve 0.11.0.
 // https://github.com/huggingface/nfsserve/tree/af4f1176dd709847f3dda4f1a7cd093edaadde63/src
 // Licensed under BSD-3-Clause. See licenses/third_party/nfsserve.txt.
+
 use std::io::{Read, Write};
 
 use num_derive::{FromPrimitive, ToPrimitive};
@@ -10,20 +11,6 @@ use super::context::RPCContext;
 use super::mount::*;
 use super::rpc::*;
 use super::xdr::*;
-
-/*
-From RFC 1813 Appendix I
-program MOUNT_PROGRAM {
- version MOUNT_V3 {
-    void      MOUNTPROC3_NULL(void)    = 0;
-    mountres3 MOUNTPROC3_MNT(dirpath)  = 1;
-    mountlist MOUNTPROC3_DUMP(void)    = 2;
-    void      MOUNTPROC3_UMNT(dirpath) = 3;
-    void      MOUNTPROC3_UMNTALL(void) = 4;
-    exports   MOUNTPROC3_EXPORT(void)  = 5;
- } = 3;
-} = 100005;
-*/
 
 #[allow(non_camel_case_types)]
 #[allow(clippy::upper_case_acronyms)]
@@ -38,6 +25,7 @@ enum MountProgram {
     INVALID,
 }
 
+/// Dispatches the mount version 3 procedures (RFC 1813, Appendix I).
 pub async fn handle_mount(
     xid: u32,
     call: call_body,
@@ -48,30 +36,18 @@ pub async fn handle_mount(
     let prog = MountProgram::from_u32(call.proc).unwrap_or(MountProgram::INVALID);
 
     match prog {
-        MountProgram::MOUNTPROC3_NULL => mountproc3_null(xid, input, output)?,
+        MountProgram::MOUNTPROC3_NULL => accepted(xid, accept_body::SUCCESS).serialize(output)?,
         MountProgram::MOUNTPROC3_MNT => mountproc3_mnt(xid, input, output, context).await?,
-        MountProgram::MOUNTPROC3_UMNT => mountproc3_umnt(xid, input, output, context).await?,
-        MountProgram::MOUNTPROC3_UMNTALL => {
-            mountproc3_umnt_all(xid, input, output, context).await?
+        MountProgram::MOUNTPROC3_UMNT => {
+            dirpath::new().deserialize(input)?;
+            unmount_reply(xid, output)?;
         }
+        MountProgram::MOUNTPROC3_UMNTALL => unmount_reply(xid, output)?,
         MountProgram::MOUNTPROC3_EXPORT => mountproc3_export(xid, input, output, context)?,
         _ => {
-            proc_unavail_reply_message(xid).serialize(output)?;
+            accepted(xid, accept_body::PROC_UNAVAIL).serialize(output)?;
         }
     }
-    Ok(())
-}
-
-pub fn mountproc3_null(
-    xid: u32,
-    _: &mut impl Read,
-    output: &mut impl Write,
-) -> std::io::Result<()> {
-    debug!("mountproc3_null({:?}) ", xid);
-    // build an RPC reply
-    let msg = make_success_reply(xid);
-    debug!("\t{:?} --> {:?}", xid, msg);
-    msg.serialize(output)?;
     Ok(())
 }
 
@@ -92,7 +68,6 @@ pub async fn mountproc3_mnt(
     let mut path = dirpath::new();
     path.deserialize(input)?;
     let utf8path = std::str::from_utf8(&path).unwrap_or_default();
-    debug!("mountproc3_mnt({:?},{:?}) ", xid, utf8path);
     let path = if let Some(path) = utf8path.strip_prefix(context.export_name.as_str()) {
         let path = path
             .trim_start_matches('/')
@@ -105,8 +80,7 @@ pub async fn mountproc3_mnt(
         new_path
     } else {
         // invalid export
-        debug!("{:?} --> no matching export", xid);
-        make_success_reply(xid).serialize(output)?;
+        accepted(xid, accept_body::SUCCESS).serialize(output)?;
         mountstat3::MNT3ERR_NOENT.serialize(output)?;
         return Ok(());
     };
@@ -118,51 +92,15 @@ pub async fn mountproc3_mnt(
                 auth_flavor::AUTH_UNIX.to_u32().unwrap(),
             ],
         };
-        debug!("{:?} --> {:?}", xid, response);
-        make_success_reply(xid).serialize(output)?;
+        accepted(xid, accept_body::SUCCESS).serialize(output)?;
         mountstat3::MNT3_OK.serialize(output)?;
         response.serialize(output)?;
     } else {
-        debug!("{:?} --> MNT3ERR_NOENT", xid);
-        make_success_reply(xid).serialize(output)?;
+        accepted(xid, accept_body::SUCCESS).serialize(output)?;
         mountstat3::MNT3ERR_NOENT.serialize(output)?;
     }
     Ok(())
 }
-
-/*
-  exports MOUNTPROC3_EXPORT(void) = 5;
-
-  typedef struct groupnode *groups;
-
-  struct groupnode {
-       name     gr_name;
-       groups   gr_next;
-  };
-
-  typedef struct exportnode *exports;
-
-  struct exportnode {
-       dirpath  ex_dir;
-       groups   ex_groups;
-       exports  ex_next;
-  };
-
-DESCRIPTION
-
-  Procedure EXPORT returns a list of all the exported file
-  systems and which clients are allowed to mount each one.
-  The names in the group list are implementation-specific
-  and cannot be directly interpreted by clients. These names
-  can represent hosts or groups of hosts.
-
-IMPLEMENTATION
-
-  This procedure generally returns the contents of a list of
-  shared or exported file systems. These are the file
-  systems which are made available to NFS version 3 protocol
-  clients.
- */
 
 pub fn mountproc3_export(
     xid: u32,
@@ -170,8 +108,7 @@ pub fn mountproc3_export(
     output: &mut impl Write,
     context: &RPCContext,
 ) -> std::io::Result<()> {
-    debug!("mountproc3_export({:?}) ", xid);
-    make_success_reply(xid).serialize(output)?;
+    accepted(xid, accept_body::SUCCESS).serialize(output)?;
     true.serialize(output)?;
     // dirpath
     context.export_name.as_bytes().to_vec().serialize(output)?;
@@ -182,29 +119,7 @@ pub fn mountproc3_export(
     Ok(())
 }
 
-pub async fn mountproc3_umnt(
-    xid: u32,
-    input: &mut impl Read,
-    output: &mut impl Write,
-    _context: &RPCContext,
-) -> std::io::Result<()> {
-    let mut path = dirpath::new();
-    path.deserialize(input)?;
-    let utf8path = std::str::from_utf8(&path).unwrap_or_default();
-    debug!("mountproc3_umnt({:?},{:?}) ", xid, utf8path);
-    make_success_reply(xid).serialize(output)?;
-    mountstat3::MNT3_OK.serialize(output)?;
-    Ok(())
-}
-
-pub async fn mountproc3_umnt_all(
-    xid: u32,
-    _input: &mut impl Read,
-    output: &mut impl Write,
-    _context: &RPCContext,
-) -> std::io::Result<()> {
-    debug!("mountproc3_umnt_all({:?}) ", xid);
-    make_success_reply(xid).serialize(output)?;
-    mountstat3::MNT3_OK.serialize(output)?;
-    Ok(())
+fn unmount_reply(xid: u32, output: &mut impl Write) -> std::io::Result<()> {
+    accepted(xid, accept_body::SUCCESS).serialize(output)?;
+    mountstat3::MNT3_OK.serialize(output)
 }

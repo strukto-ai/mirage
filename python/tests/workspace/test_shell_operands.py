@@ -154,3 +154,58 @@ async def test_dash_cli_stdin(ws: Workspace) -> None:
     assert result.exit_code == 0
     assert result.stdout == b"body"
     assert seen == ["-"]
+
+
+GNU_STDIN_SPELLINGS = [
+    (
+        "printf abc > f; cat /dev/fd/0/. < f; echo rc=$?",
+        "rc=1\n",
+        "cat: /dev/fd/0/.: Not a directory\n",
+        0,
+    ),
+    (
+        "mkdir d; touch d/x; ls /dev/stdin/. < d",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; wc -c /missing/../dev/fd/0 < f; echo rc=$?",
+        "rc=1\n",
+        "wc: /missing/../dev/fd/0: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf abc > f; cat /dev/../dev/stdin < f",
+        "abc",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; cat f/../dev/stdin < f; echo rc=$?",
+        "rc=1\n",
+        "cat: f/../dev/stdin: Not a directory\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), GNU_STDIN_SPELLINGS
+)
+async def test_an_operand_names_stdin_only_through_folders_that_exist(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim).
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

@@ -38,6 +38,7 @@ from tests.fixtures.command_trees import trees
 TRANSIENT_FIELDS = (
     "errexit_immune",
     "errexit_exiting",
+    "shell_exited",
     "err_trap_running",
     "return_trap_running",
     "_prefix_saves",
@@ -334,6 +335,26 @@ def test_every_field_is_classified_as_inherited_or_transient():
 def test_fork_carries_every_inherited_field():
     original = SessionState(session_id="orig", script_name="/data/run.sh")
     assert original.fork().script_name == "/data/run.sh"
+
+
+def test_a_plain_fork_is_the_one_an_override_makes():
+    original = SessionState(
+        session_id="orig",
+        cwd="/disk",
+        functions={"f": "f() { :; }"},
+        last_exit_code=7,
+        vars={"FOO": ShellVar("bar"), "A": ShellVar(make_array(["1"]))},
+        mount_modes={"/": MountMode.EXEC},
+        positional_args=["x"],
+    )
+    plain, other = original.fork(), original.fork(session_id="orig")
+    assert vars(plain).keys() == vars(other).keys()
+    for name in vars(plain):
+        held, made = getattr(plain, name), getattr(other, name)
+        if type(held).__eq__ is not object.__eq__:
+            assert held == made, name
+        else:
+            assert type(held) is type(made), name
 
 
 def test_argv0_keeps_an_empty_script_name():

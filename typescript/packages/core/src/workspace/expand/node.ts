@@ -129,12 +129,43 @@ export class ExpandHost implements TaskHost {
   run(
     index: number,
     test: boolean,
+    _whole: boolean,
     _start: number,
-    _pending: number | null,
+    _pending: readonly [number, number | null] | null,
     _framed: boolean,
     _said: readonly (string | Uint8Array)[],
+    _nodes: readonly ShellTreeNode[],
+    _call: readonly [string, readonly string[], ShellTreeNode] | null,
   ): Promise<[number, string, number, boolean]> {
     return Promise.reject(new Error(`no list ${String(index)} to run (test: ${String(test)})`))
+  }
+
+  /** No construct runs here, so no command runs inside one. */
+  admit(
+    _name: string,
+    _words: readonly string[],
+    _node: ShellTreeNode | null,
+  ): Promise<[boolean, boolean]> {
+    return Promise.resolve([false, true])
+  }
+
+  /** No construct runs here, so no call runs inside one. */
+  call(
+    _name: string,
+    _words: readonly string[],
+    _node: ShellTreeNode | null,
+  ): Promise<[string | null, boolean, number]> {
+    return Promise.resolve([null, true, 0])
+  }
+
+  /** No construct runs here, so none reads a line. */
+  read(): Uint8Array | null {
+    return null
+  }
+
+  /** No construct runs here, so nothing a construct wrote lands. */
+  land(stdout: Uint8Array): Promise<void> {
+    return Promise.reject(new Error(`no construct wrote ${String(stdout.byteLength)} bytes here`))
   }
 
   async process(shell: Shell, node: ShellTreeNode): Promise<string> {

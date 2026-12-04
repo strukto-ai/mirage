@@ -495,6 +495,111 @@
         "stderr": ""
       },
       "flags": []
+    },
+    {
+      "id": "sort_word_orderings_and_buffer_options",
+      "seq": 615001,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '10\\n9\\n' | sort --sort=numeric; printf 'feb\\njan\\n' | sort --sort=month; printf '1K\\n1M\\n2\\n' | sort --sort=h; printf 'b\\na\\n' | sort -T /tmp -S 1M --parallel=2; printf 'x\\n' | sort --sort=bogus; echo rc=$?; printf 'x\\n' | sort -S 1KiB; echo rc=$?; printf 'x\\n' | sort --parallel=0; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "9\n10\njan\nfeb\n2\n1K\n1M\na\nb\nrc=1\nrc=2\nrc=2\n",
+        "stderr": "sort: invalid argument 'bogus' for '--sort'\nValid arguments are:\n  - 'general-numeric'\n  - 'human-numeric'\n  - 'month'\n  - 'numeric'\n  - 'random'\n  - 'version'\nTry 'sort --help' for more information.\nsort: invalid suffix in -S argument '1KiB'\nsort: number in parallel must be nonzero\n"
+      }
+    },
+    {
+      "id": "sort_debug_marks_keys_and_warns",
+      "seq": 615010,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'b 2\\na 10\\nc 1\\n' | sort --debug -k2,2n -k1,1; printf 'b\\t2\\na\\t10\\n' | sort --debug -s -k2n; printf 'b 2\\na 10\\n' | LC_ALL=C.UTF-8 sort --debug -t- -k1n -r -b; printf '\\343\\201\\202a 2\\nzz 1\\n' | LC_ALL=C.UTF-8 sort --debug -k2; printf 'x\\n' | sort --debug -c; echo rc=$?; printf 'x\\n' | sort --debug -o out; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "c 1\n  _\n_\n___\nb 2\n  _\n_\n___\na 10\n  __\n_\n____\nb>2\n  _\na>10\n  __\nb 2\n^ no match for key\n___\na 10\n^ no match for key\n____\nzz 1\n  __\n____\nあa 2\n   __\n_____\nrc=2\nrc=2\n",
+        "stderr": "sort: text ordering performed using simple byte comparison\nsort: leading blanks are significant in key 2; consider also specifying 'b'\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using simple byte comparison\nsort: key 1 is numeric and spans multiple fields\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: key 1 is numeric and spans multiple fields\nsort: field separator ‘-’ is treated as a minus sign in numbers\nsort: numbers use ‘.’ as a decimal point in this locale\nsort: option '-b' is ignored\nsort: option '-r' only applies to last-resort comparison\nsort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: leading blanks are significant in key 1; consider also specifying 'b'\nsort: options '-c --debug' are incompatible\nsort: options '-o --debug' are incompatible\n"
+      }
+    },
+    {
+      "id": "sort_takes_the_last_parallel_count_and_bounds_its_batch_size",
+      "seq": 615027,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "seq 3 | sort --parallel=18446744073709551616 --parallel=1; echo rc=$?; seq 3 | sort -m --parallel=18446744073709551616; echo rc=$?; seq 3 | sort --batch-size=+4294967296; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n2\n3\nrc=0\n1\n2\n3\nrc=0\nrc=2\n",
+        "stderr": "sort: --batch-size argument '+4294967296' too large\nsort: maximum --batch-size argument with current rlimit is 1048573\n"
+      }
     }
   ]
 }

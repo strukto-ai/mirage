@@ -12,13 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runRamCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { PathSpec } from '../../types.ts'
-const RAM_CAT = GENERIC_COMMANDS.filter((c) => c.name === 'cat' && c.filetype == null)
 
 describe('cat', () => {
   it('full byte range (256 bytes)', async () => {
@@ -26,21 +23,8 @@ describe('cat', () => {
     const data = new Uint8Array(256)
     for (let i = 0; i < 256; i++) data[i] = i
     vfs.store.files.set('/tmp/f.bin', data)
-    const cmd = RAM_CAT[0]
-    if (cmd === undefined) throw new Error('cat not registered')
-    const result = await onMount(vfs, (files) =>
-      cmd.fn(vfs.accessor, [PathSpec.fromStrPath('/tmp/f.bin')], [], {
-        stdin: null,
-        flags: {},
-        vfs: files,
-        cwd: PathSpec.fromStrPath('/'),
-      }),
-    )
-    if (result === null) throw new Error('null')
-    const [out] = result
-    if (out === null) throw new Error('null out')
-    const buf =
-      out instanceof Uint8Array ? out : await materialize(out as AsyncIterable<Uint8Array>)
+    const io = await runRamCommand('cat', vfs, { paths: [PathSpec.fromStrPath('/tmp/f.bin')] })
+    const buf = await io.materializeStdout()
     expect(buf.byteLength).toBe(256)
     for (let i = 0; i < 256; i++) expect(buf[i]).toBe(i)
   })

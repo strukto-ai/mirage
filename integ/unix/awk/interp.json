@@ -1854,6 +1854,41 @@
         "stdout": "5001\n3001\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "awk_interp_op_assign_reads_target_after_value",
+      "seq": 991253,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "awk 'BEGIN{s=1; s += (s=5); t=1; t += t++; NR=1; NR += (NR=5); a[1]=1; a[1] += (a[1]=5); print s, t, NR, a[1]}'; echo '1 2' | awk '{$1 += ($1=5); x=2; x *= (x+=1); print $0, x}'; awk 'BEGIN{b[1] += (1 in b); c[\"k\"]=\"01\"; c[\"k\"] += length(c[\"k\"]); d[1] += length(d); print b[1], c[\"k\"], d[1]}'; echo 'a b' | awk '{$4 += NF; print NF \":\" $0}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "10 3 10 10\n10 2 9\n1 3 1\n4:a b  2\n",
+        "stderr": ""
+      }
     }
   ]
 }

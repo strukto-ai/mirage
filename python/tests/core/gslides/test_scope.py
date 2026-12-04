@@ -13,45 +13,26 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.core.gslides.scope import detect_scope
-from mirage.types import PathSpec
+from tests.fixtures.google_editor import ScopeChecks
 
-
-def _ps(p: str) -> PathSpec:
-    return PathSpec(virtual=p, directory=p, vfs_path=p.strip("/"))
+CHECKS = ScopeChecks(detect_scope, ".gslide.json")
 
 
 def test_root():
-    assert detect_scope(_ps("/")).kind == "root"
+    CHECKS.root()
 
 
 def test_corpus_dirs():
-    for name in ("owned", "shared"):
-        match = detect_scope(_ps(f"/{name}"))
-        assert match.kind == "corpus"
-        assert match.slots == {"corpus": name}
+    CHECKS.corpus_dirs()
 
 
 def test_file_splits_label_and_id():
-    match = detect_scope(_ps("/owned/2024-01-05_Notes__abc12.gslide.json"))
-    assert match.kind == "file"
-    assert match.slots == {
-        "corpus": "owned",
-        "name": "2024-01-05_Notes",
-        "file_id": "abc12",
-    }
+    CHECKS.file_splits_label_and_id()
 
 
 def test_shared_file_matches_too():
-    match = detect_scope(_ps("/shared/Plan__xyz.gslide.json"))
-    assert match.kind == "file"
-    assert match.slots["file_id"] == "xyz"
+    CHECKS.shared_file_matches_too()
 
 
 def test_invalid_shapes():
-    assert detect_scope(_ps("/bogus")).kind == "invalid"
-    assert detect_scope(_ps("/bogus/File__id.gslide.json")).kind == "invalid"
-    assert detect_scope(_ps("/owned/plain.gslide.json")).kind == "invalid"
-    assert detect_scope(_ps("/owned/File__id.wrong.json")).kind == "invalid"
-    assert (
-        detect_scope(_ps("/owned/File__id.gslide.json/deep")).kind == "invalid"
-    )
+    CHECKS.invalid_shapes()

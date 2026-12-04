@@ -71,9 +71,11 @@ identifier
 title
 description
 priority
+dueDate
 url
 createdAt
 updatedAt
+parent { id identifier }
 team { id key name }
 state { id name }
 project { id name }
@@ -247,6 +249,21 @@ query IssueLookup($teamKey: String!, $number: Float!) {
       id
       identifier
     }
+  }
+}
+"""
+
+VIEWER_QUERY = """
+query Viewer {
+  viewer {
+    id
+    name
+    displayName
+    email
+    active
+    admin
+    url
+    updatedAt
   }
 }
 """

@@ -1,0 +1,174 @@
+{
+  "": [
+    "git [-v | --version] [--help] [-C <path>] [-c <name>=<value>]\n           [-p | --paginate | -P | --no-pager] [--no-replace-objects] [--no-lazy-fetch]\n           [--no-optional-locks] [--no-advice] [--git-dir=<path>]\n           [--work-tree=<path>] [--config-env=<name>=<envvar>]\n           <command> [<args>]"
+  ],
+  "add": [
+    "git add [<options>] [--] <pathspec>..."
+  ],
+  "cat-file": [
+    "git cat-file <type> <object>",
+    "git cat-file (-e | -p | -t | -s) <object>",
+    "git cat-file (--textconv | --filters)\n                    [<rev>:<path|tree-ish> | --path=<path|tree-ish> <rev>]",
+    "git cat-file (--batch | --batch-check | --batch-command) [--batch-all-objects]\n                    [--buffer] [--follow-symlinks] [--unordered]\n                    [--textconv | --filters] [-Z]"
+  ],
+  "branch": [
+    "git branch [<options>] [-r | -a] [--merged] [--no-merged] [(--forked <branch>)...]",
+    "git branch [<options>] <branch-name> [<start-point>]",
+    "git branch [<options>] [-l] [<pattern>...]",
+    "git branch [<options>] [-r] (-d | -D) <branch-name>...",
+    "git branch [<options>] [-r | -a] [--points-at]",
+    "git branch [<options>] [-r | -a] [--format]",
+    "git branch [<options>] (--delete-merged <pattern>)... [<branch-pattern>...]"
+  ],
+  "checkout": [
+    "git checkout [<options>] <branch>",
+    "git checkout [<options>] [<branch>] -- <file>..."
+  ],
+  "clone": [
+    "git clone [<options>] [--] <repo> [<dir>]"
+  ],
+  "commit": [
+    "git commit [-a] [-q] [-m <msg>] [--allow-empty] [--author=<author>]"
+  ],
+  "config": [
+    "git config list [<file-option>] [<display-option>]",
+    "git config get [<file-option>] [<display-option>] [--all] [--regexp] [--value=<value>] [--fixed-value] [--default=<default>] <name>",
+    "git config [<file-option>] [<display-option>] (-l | --list)",
+    "git config [<file-option>] [<display-option>] [--get | --get-all] <name> [<value-pattern>]",
+    "git config [<file-option>] [<display-option>] --get-regexp <name-regex> [<value-pattern>]"
+  ],
+  "diff": [
+    "git diff [<options>] [<commit>] [--] [<path>...]",
+    "git diff [<options>] --cached [<commit>] [--] [<path>...]",
+    "git diff [<options>] <commit> <commit> [--] [<path>...]",
+    "git diff [<options>] <commit>...<commit> [--] [<path>...]"
+  ],
+  "diff-tree": [
+    "git diff-tree [<options>] <tree-ish> [<path>...]"
+  ],
+  "diff-files": [
+    "git diff-files [-q] [<common-diff-options>] [<path>...]"
+  ],
+  "diff-index": [
+    "git diff-index [-m] [--cached] [<common-diff-options>] <tree-ish> [<path>...]"
+  ],
+  "ls-remote": [
+    "git ls-remote [--branches] [--tags] [--refs] [--upload-pack=<exec>]",
+    "              [-q | --quiet] [--exit-code] [--get-url] [--sort=<key>]",
+    "              [--symref] [<repository> [<patterns>...]]"
+  ],
+  "check-ignore": [
+    "git check-ignore [<options>] <pathname>...",
+    "git check-ignore [<options>] --stdin"
+  ],
+  "check-ref-format": [
+    "git check-ref-format [--normalize] [<options>] <refname>",
+    "git check-ref-format --branch <branchname-shorthand>"
+  ],
+  "describe": [
+    "git describe [--all] [--tags] [--abbrev=<n>] [<commit-ish>...]",
+    "git describe [--all] [--tags] [--abbrev=<n>] --dirty[=<mark>]"
+  ],
+  "fetch": [
+    "git fetch [<options>] [<repository> [<refspec>...]]"
+  ],
+  "for-each-ref": [
+    "git for-each-ref [<options>] [<pattern>]",
+    "git for-each-ref [--points-at <object>]",
+    "git for-each-ref [--merged [<commit>]] [--no-merged [<commit>]]",
+    "git for-each-ref [--contains [<commit>]] [--no-contains [<commit>]]"
+  ],
+  "fsck": [
+    "git fsck [--full] [--no-dangling] [--unreachable]"
+  ],
+  "grep": [
+    "git grep [<options>] [-e] <pattern> [<rev>...] [[--] <path>...]"
+  ],
+  "help": [
+    "git help [<command>]"
+  ],
+  "init": [
+    "git init [-q | --quiet] [--bare]\n                [-b <branch-name> | --initial-branch=<branch-name>]\n                [<directory>]"
+  ],
+  "log": [
+    "git log [<options>] [<revision-range>] [[--] <path>...]",
+    "git show [<options>] <object>..."
+  ],
+  "ls-files": [
+    "git ls-files [<options>] [<file>...]"
+  ],
+  "ls-tree": [
+    "git ls-tree [<options>] <tree-ish> [<path>...]"
+  ],
+  "mv": [
+    "git mv [<options>] <source>... <destination>"
+  ],
+  "reflog": [
+    "git reflog [show] [<log-options>] [<ref>]"
+  ],
+  "remote": [
+    "git remote [-v | --verbose]"
+  ],
+  "remote get-url": [
+    "git remote get-url [--push] [--all] <name>"
+  ],
+  "reset": [
+    "git reset [-q] [<commit>]",
+    "git reset [-q] [<tree-ish>] [--] <pathspec>..."
+  ],
+  "restore": [
+    "git restore [<options>] [--source=<branch>] <file>..."
+  ],
+  "rev-list": [
+    "git rev-list [<options>] <commit>... [--] [<path>...]"
+  ],
+  "rev-parse": [
+    "git rev-parse [<options>] [<arg>...]"
+  ],
+  "rm": [
+    "git rm [-f | --force] [-r] [--cached] [--ignore-unmatch]\n              [--quiet] [--] [<pathspec>...]"
+  ],
+  "shortlog": [
+    "git shortlog [<options>] [<revision-range>] [[--] <path>...]"
+  ],
+  "show": [
+    "git log [<options>] [<revision-range>] [[--] <path>...]",
+    "git show [<options>] <object>..."
+  ],
+  "show-ref": [
+    "git show-ref [--] [<pattern>...]"
+  ],
+  "stash": [
+    "git stash list",
+    "git stash show [<diff-options>] [<stash>]"
+  ],
+  "stash list": [
+    "git stash list"
+  ],
+  "stash show": [
+    "git stash show [<diff-options>] [<stash>]"
+  ],
+  "status": [
+    "git status [<options>]"
+  ],
+  "switch": [
+    "git switch [<options>] [<branch>]"
+  ],
+  "hash-object": [
+    "git hash-object [-t <type>] [-w] [--path=<file> | --no-filters]\n                       [--stdin [--literally]] [--] <file>...",
+    "git hash-object [-t <type>] [-w] --stdin-paths [--no-filters]"
+  ],
+  "symbolic-ref": [
+    "git symbolic-ref [-m <reason>] <name> <ref>",
+    "git symbolic-ref [-q] [--short] [--no-recurse] <name>",
+    "git symbolic-ref --delete [-q] <name>"
+  ],
+  "tag": [
+    "git tag [-a] [-f] [-m <msg>] <tagname> [<commit> | <object>]",
+    "git tag -d <tagname>...",
+    "git tag [-n[<num>]] -l [--contains <commit>] [--no-contains <commit>]\n                [--points-at <object>] [--sort=<key>] [--format=<format>]\n                [--merged <commit>] [--no-merged <commit>] [<pattern>...]"
+  ],
+  "version": [
+    "git version"
+  ]
+}

@@ -28,7 +28,7 @@
       "command": "mkdir -p /data/xmz/sub && printf 'a\\n' > /data/xmz/a.txt && printf 'b\\n' > /data/xmz/sub/b.txt && (cd /data/xmz && zip -r /data2/xmz.zip .) && unzip -Z1 /data2/xmz.zip",
       "expect": {
         "exit": 0,
-        "stdout": "  adding: a.txt\n  adding: sub/\n  adding: sub/b.txt\na.txt\nsub/\nsub/b.txt\n",
+        "stdout": "  adding: a.txt (stored 0%)\n  adding: sub/ (stored 0%)\n  adding: sub/b.txt (stored 0%)\na.txt\nsub/\nsub/b.txt\n",
         "stderr": ""
       }
     },

@@ -48,7 +48,7 @@ from mirage.policy.decisions import Decisions, op_question
 from mirage.policy.errors import Explained, PolicyDenied
 from mirage.policy.match.decide import source_of
 from mirage.policy.match.rule import operand_paths
-from mirage.policy.mixin import SessionScopedMixin
+from mirage.policy.mixin import CommandScopedMixin, SessionScopedMixin
 from mirage.policy.types import (
     VALIDITY,
     Abandoned,
@@ -933,6 +933,48 @@ class Policies:
             if not isinstance(policy, SessionScopedMixin):
                 return True
             if await policy.wants_for(method, session_id):
+                return True
+        return False
+
+    async def watches_command(self, command: str, session_id: str) -> bool:
+        """Whether some policy's ``pre_command`` may answer for a command
+        in one session, whatever its words.
+
+        A policy that overrides the method counts, unless it speaks per
+        command (``CommandScopedMixin``) or per session
+        (``SessionScopedMixin``) and says this is not one of its. A
+        command-scoped answer counts only from the class that defines the
+        ``pre_command`` in force: a subclass overriding ``pre_command``
+        without ``watches_command`` beside it watches every command.
+        A command no policy watches is allowed by the chain whatever its
+        words, so a test the shell evaluates inside a loop runs there
+        unread. It is asked afresh on each call, as ``wants_for`` is.
+
+        Args:
+            command (str): the command name, as the line runs it.
+            session_id (str): the session, empty when none is bound.
+        """
+        base = Policy.pre_command
+        for policy in (
+            *filter(None, [self._root]),
+            *self._policies,
+            *filter(None, [self._placement]),
+        ):
+            if type(policy).pre_command is base:
+                continue
+            if isinstance(policy, CommandScopedMixin):
+                owner = next(
+                    cls
+                    for cls in type(policy).__mro__
+                    if "pre_command" in vars(cls)
+                )
+                if "watches_command" in vars(owner):
+                    if policy.watches_command(command, session_id):
+                        return True
+                    continue
+            if not isinstance(
+                policy, SessionScopedMixin
+            ) or await policy.wants_for("pre_command", session_id):
                 return True
         return False
 

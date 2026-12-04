@@ -96,6 +96,13 @@ pub trait Stream: Send + Sync {
         let _ = err;
     }
 
+    /// Whether the command has written to stderr since the last
+    /// `take_stderr`: a host's `drain` call ends at the step that did, so
+    /// what later steps write comes after it.
+    fn has_stderr(&self) -> bool {
+        false
+    }
+
     /// The host operation the stream waits on before it can go on, for a
     /// stream that reaches files and commands: a JSON header naming it,
     /// with the bytes it carries appended to `data`. None while it waits
@@ -179,17 +186,55 @@ pub(crate) fn latin1_bytes(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// The block a C program's standard output fills before it goes out when
+/// that is a pipe or a file.
+pub(crate) const STDIO_BLOCK: usize = 4096;
+
+/// Whether an input of this name is a descriptor, standard input's or a
+/// process substitution's: one that may wait on what writes it.
+pub(crate) fn descriptor(name: &[u8]) -> bool {
+    matches!(name, b"-" | b"/dev/stdin") || name.starts_with(b"/dev/fd/")
+}
+
+/// Output held as a program's block-buffered standard output holds it:
+/// only whole blocks go out until a flush, so what the program says on
+/// stderr meanwhile goes ahead of what it wrote since the last one. A
+/// command flushes it before it reads a `descriptor`, where the program
+/// would not, so a live pipe shows its output as it comes.
+#[derive(Default)]
+pub(crate) struct Held {
+    held: Vec<u8>,
+}
+
+impl Held {
+    /// Write `data`: what fills whole blocks goes to `out`, the rest waits.
+    pub(crate) fn put(&mut self, data: &[u8], out: &mut Vec<u8>) {
+        self.held.extend_from_slice(data);
+        let whole = self.held.len() / STDIO_BLOCK * STDIO_BLOCK;
+        if whole > 0 {
+            out.extend(self.held.drain(..whole));
+        }
+    }
+
+    /// Flush: all that waits goes to `out`.
+    pub(crate) fn flush(&mut self, out: &mut Vec<u8>) {
+        out.append(&mut self.held);
+    }
+}
+
 /// What a host's `drain` call runs: bounded steps of the work `busy`
-/// reports, until they have written a piece of output, the stream is no
-/// longer busy, or `STEPS` of them have run. A stream whose steps write a
-/// few bytes each (`cut`, `jq`) or none (`sort` before its output) then
-/// crosses into the host, and on down a pipe, once per piece rather than
-/// once per step, and the host still yields between calls.
+/// reports, until they have written a piece of output or anything to
+/// stderr, the stream is no longer busy, or `STEPS` of them have run. A
+/// stream whose steps write a few bytes each (`cut`, `jq`) or none (`sort`
+/// before its output) then crosses into the host, and on down a pipe, once
+/// per piece rather than once per step, and the host still yields between
+/// calls; what it says on stderr goes after the output of its own step and
+/// before that of the next.
 pub fn drain_steps(stream: &mut dyn Stream, out: &mut Vec<u8>) -> Result<(), StreamError> {
     let start = out.len();
     for _ in 0..STEPS {
         stream.drain(out)?;
-        if out.len() - start >= PIECE || !stream.busy() {
+        if out.len() - start >= PIECE || !stream.busy() || stream.has_stderr() {
             break;
         }
     }
@@ -208,6 +253,60 @@ pub fn release_capacity(buffer: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::{Stream, StreamError, drain_steps};
+
+    /// Steps that write a byte each and say something on stderr at the
+    /// step `said` names, counted down.
+    struct Speaking {
+        left: usize,
+        said: Option<usize>,
+        stderr: Vec<u8>,
+    }
+
+    impl Stream for Speaking {
+        fn feed(&mut self, _: &[u8], _: &mut Vec<u8>) -> Result<(), StreamError> {
+            Ok(())
+        }
+
+        fn finish(&mut self, _: &mut Vec<u8>) -> Result<(), StreamError> {
+            Ok(())
+        }
+
+        fn busy(&self) -> bool {
+            self.left > 0
+        }
+
+        fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+            self.left -= 1;
+            out.push(b'x');
+            if self.said == Some(self.left) {
+                self.stderr.extend_from_slice(b"oops\n");
+            }
+            Ok(())
+        }
+
+        fn take_stderr(&mut self, err: &mut Vec<u8>) {
+            err.append(&mut self.stderr);
+        }
+
+        fn has_stderr(&self) -> bool {
+            !self.stderr.is_empty()
+        }
+    }
+
+    #[test]
+    fn a_drain_call_ends_at_the_step_that_spoke() {
+        let mut stream = Speaking {
+            left: 10,
+            said: Some(7),
+            stderr: Vec::new(),
+        };
+        let mut out = Vec::new();
+        drain_steps(&mut stream, &mut out).expect("drains");
+        assert_eq!(
+            (out.len(), stream.stderr.as_slice()),
+            (3, b"oops\n".as_slice())
+        );
+    }
     use crate::constants::{PIECE, STEPS};
 
     struct Steps {
@@ -274,5 +373,19 @@ mod tests {
         let mut out = Vec::new();
         assert!(drain_steps(&mut stream, &mut out).is_err());
         assert_eq!((stream.taken, out.len()), (4, 12));
+    }
+
+    #[test]
+    fn held_output_goes_out_a_whole_block_at_a_time() {
+        let mut held = super::Held::default();
+        let mut out = Vec::new();
+        held.put(&[b'a'; 3000], &mut out);
+        assert!(out.is_empty());
+        held.put(&[b'b'; 5000], &mut out);
+        assert_eq!(out.len(), 4096);
+        held.put(&[b'c'; 200], &mut out);
+        assert_eq!(out.len(), 8192);
+        held.flush(&mut out);
+        assert_eq!(out.len(), 8200);
     }
 }

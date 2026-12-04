@@ -120,6 +120,7 @@ class OwnedScope:
     stat: FileStat | None = None
     error: OSError | None = None
     diagnostic: str | None = None
+    scope_root: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { ContentType, FileType, PathSpec, type FileStat } from '../../types.ts'
+import { ContentType, FileStat, FileType, PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { SlackVFS } from '../../vfs/slack/slack.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
@@ -148,6 +148,33 @@ describe('stat chat.jsonl and files dir', () => {
     expect(out.content).toBe(ContentType.TEXT)
     expect(out.name).toBe('chat.jsonl')
     expect(out.size).toBe(((await ws.dispatch('read', chat)) as Uint8Array).byteLength)
+  })
+
+  it("reads a thread for its stat's size", async () => {
+    // A listing names a thread without its size, and a kernel mount serves
+    // only as many bytes as a stat reports.
+    const lunch = '1762214460.000001'
+    await workspace.post('C1', 'pizza please', { thread_ts: lunch })
+    const thread = `/mnt/slack/channels/general__C1/2025-11-04/threads/${lunch}.jsonl`
+    const ws = mounted()
+    const out = (await ws.dispatch('stat', thread)) as FileStat
+    const body = (await ws.dispatch('read', thread)) as Uint8Array
+    expect(body.byteLength).toBeGreaterThan(0)
+    expect(out.size).toBe(body.byteLength)
+  })
+
+  it('finds no thread that no listing names', async () => {
+    await workspace.post('C1', 'pizza', { thread_ts: '1762214460.000001' })
+    const thread = '/mnt/slack/channels/general__C1/2025-11-04/threads/1.jsonl'
+    const ws = mounted()
+    await expect(ws.dispatch('stat', thread)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(ws.dispatch('read', thread)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('answers a thread row that has its size as it is', async () => {
+    const thread = '/mnt/slack/channels/general__C1/2025-11-04/threads/1.jsonl'
+    const row = new FileStat({ name: '1.jsonl', type: FileType.FILE, size: 5 })
+    expect(await stat(workspace.accessor(), spec(thread, '/mnt/slack'), row)).toBe(row)
   })
 
   it('rejects chat.jsonl in a refused day with EACCES', async () => {

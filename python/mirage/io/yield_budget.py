@@ -18,6 +18,46 @@ from weakref import WeakKeyDictionary
 
 YIELD_SWITCHES = 2
 YIELD_CALLS = 4096
+FIRST_CALLS = 16
+
+# How many callers on each loop wait for what they started to run first.
+_first_runs: "WeakKeyDictionary[asyncio.AbstractEventLoop, int]" = (
+    WeakKeyDictionary()
+)
+
+
+async def turn() -> None:
+    """Take one turn of the loop: a positive delay lets due timers run
+    before the task resumes.
+    """
+    await asyncio.sleep(0.000001)
+
+
+async def run_first() -> None:
+    """Let what the caller just started run first, for one slice at most.
+
+    A forked child runs before its parent goes on, up to its first wait.
+    The caller takes one turn of the loop, one that waits for no timer,
+    so a loop that keeps virtual time takes it too. Until it is back a
+    budget's first ``FIRST_CALLS`` runs on that loop do not yield: a
+    yield for time would hand the turn back to the caller as soon as a
+    slow host or another line had used the interval up. Work that goes
+    on past them yields as ever. The bound is each budget's own, as
+    short work spends a few runs of many budgets and long work many runs
+    of one. A started job runs first so (``handle_background``): its
+    redirect lands before what its line runs next, the next line
+    included, reads the file.
+    """
+    loop = asyncio.get_running_loop()
+    _first_runs[loop] = _first_runs.get(loop, 0) + 1
+    try:
+        await asyncio.sleep(0)
+    finally:
+        left = _first_runs[loop] - 1
+        if left:
+            _first_runs[loop] = left
+        else:
+            del _first_runs[loop]
 
 
 class YieldBudget:
@@ -41,7 +81,8 @@ class YieldBudget:
     the call bound is what lets a busy line be cancelled, and both
     bounds fall at the same points on every run, whatever the host's
     speed. On the system clock a run is rarely cheap enough for the
-    call bound to come first.
+    call bound to come first. While something started runs first
+    (``run_first``) a budget's first runs do not yield.
     """
 
     def __init__(self) -> None:
@@ -55,10 +96,11 @@ class YieldBudget:
         if self._next_yield is None:
             self._next_yield = loop.time() + self._interval
             return
+        if self._calls <= FIRST_CALLS and loop in _first_runs:
+            return
         if loop.time() < self._next_yield and self._calls < YIELD_CALLS:
             return
-        # A positive delay lets due timers run before this task resumes.
-        await asyncio.sleep(0.000001)
+        await turn()
         self._calls = 0
         self._next_yield = loop.time() + self._interval
 

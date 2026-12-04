@@ -146,6 +146,8 @@ export const TABLES: readonly (readonly [keyof Rows, string])[] = [
   ['forms', 'Form'],
   ['formItems', 'FormItem'],
   ['formResponses', 'FormResponse'],
+  ['people', 'Person'],
+  ['contactGroups', 'ContactGroup'],
 ]
 
 const SEQ = 'seq'
@@ -342,6 +344,7 @@ export interface Rows {
     createdTime: string
     modifiedTime: string
     version: number
+    description: string
     originalFilename: string
     content: Uint8Array<ArrayBuffer>
     driveId: string | null
@@ -458,6 +461,7 @@ export interface Rows {
     endDateTime: string | null
     endTimeZone: string | null
     attendees: string | null
+    details: string
     created: string
     updated: string
     seq: number
@@ -478,6 +482,15 @@ export interface Rows {
     body: string
     seq: number
   }[]
+  people: {
+    tenant: string
+    id: string
+    source: string
+    fields: string
+    updated: string
+    seq: number
+  }[]
+  contactGroups: { tenant: string; id: string; name: string; updated: string; seq: number }[]
 }
 
 // Prisma types a Bytes column as `Uint8Array<ArrayBuffer>` where Node's Buffer
@@ -540,6 +553,8 @@ export function buildRows(tenant: string, st: GwsState): Rows {
     forms: [],
     formItems: [],
     formResponses: [],
+    people: [],
+    contactGroups: [],
   }
   for (const [kind, n] of st.counters) rows.counters.push({ tenant, kind, n })
   for (const [seq, fileId, time] of st.changes) rows.changes.push({ tenant, seq, fileId, time })
@@ -577,6 +592,7 @@ export function buildRows(tenant: string, st: GwsState): Rows {
       createdTime: item.createdTime,
       modifiedTime: item.modifiedTime,
       version: item.version,
+      description: item.description,
       originalFilename: item.originalFilename,
       content: blob(item.content),
       driveId: orNull(item.driveId),
@@ -773,6 +789,7 @@ export function buildRows(tenant: string, st: GwsState): Rows {
         endDateTime: orNull(ev.end.dateTime),
         endTimeZone: orNull(ev.end.timeZone),
         attendees: ev.attendees === undefined ? null : JSON.stringify(ev.attendees),
+        details: JSON.stringify(ev.details),
         created: ev.created,
         updated: ev.updated,
         seq: (eventSeq += 1),
@@ -813,6 +830,21 @@ export function buildRows(tenant: string, st: GwsState): Rows {
         seq: (responseSeq += 1),
       })
     }
+  }
+  let personSeq = 0
+  for (const person of st.people.values()) {
+    rows.people.push({
+      tenant,
+      id: person.id,
+      source: person.source,
+      fields: JSON.stringify(person.fields),
+      updated: person.updated,
+      seq: (personSeq += 1),
+    })
+  }
+  let groupSeq = 0
+  for (const [id, group] of st.contactGroups) {
+    rows.contactGroups.push({ tenant, id, ...group, seq: (groupSeq += 1) })
   }
   return rows
 }

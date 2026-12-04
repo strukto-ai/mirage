@@ -2160,6 +2160,41 @@ async function run(
   return res.json()
 }
 
+// Mirrors test_workspaces.py's refused OpenAPI create.
+describe('OpenAPI CLIs in a create', () => {
+  it('answers a create whose spec is refused with 400', async () => {
+    const { servedOpenapi } = (await import(
+      pathToFileURL(
+        resolve(
+          fileURLToPath(import.meta.url),
+          '../../../../core/tests/fixtures/openapi_server.ts',
+        ),
+      ).href
+    )) as {
+      servedOpenapi: () => Promise<{ url: string; specUrl: string; close: () => Promise<void> }>
+    }
+    const fake = await servedOpenapi()
+    const app = buildApp()
+    try {
+      const config = { spec: fake.specUrl, base_url: fake.url, operations: ['nope'] }
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: {
+          config: { ...RAM, clis: { items: { cli: 'openapi', machine: 'in_process', config } } },
+        },
+      })
+      expect(res.statusCode).toBe(400)
+      expect(res.json<{ error: { message: string } }>().error.message).toMatch(
+        /no operation named 'nope'$/,
+      )
+    } finally {
+      await app.close()
+      await fake.close()
+    }
+  })
+})
+
 // Mirrors test_workspaces.py's MCP CLI creates.
 describe('MCP CLIs in a create', () => {
   class NoMCP implements Policy {

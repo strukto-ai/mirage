@@ -1,0 +1,144 @@
+{
+  "cases": [
+    {
+      "id": "sum_bsd_and_sysv_name_each_file",
+      "seq": 15330001,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/qsum && printf abc > /data/qsum/a && printf 'hello\\n' > /data/qsum/b && sum /data/qsum/a /data/qsum/b; sum -s /data/qsum/a /data/qsum/b; sum /data/qsum/a; sum -s /data/qsum/a",
+      "expect": {
+        "exit": 0,
+        "stdout": "16556     1 /data/qsum/a\n36979     1 /data/qsum/b\n294 1 /data/qsum/a\n542 1 /data/qsum/b\n16556     1 /data/qsum/a\n294 1 /data/qsum/a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum_from_stdin_names_no_file",
+      "seq": 15330002,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf abc | sum; printf abc | sum -s; printf abc | sum -",
+      "expect": {
+        "exit": 0,
+        "stdout": "16556     1\n294 1\n16556     1 -\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum_takes_the_last_of_r_and_s",
+      "seq": 15330003,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/qsum && printf abc > /data/qsum/a && sum -r -s /data/qsum/a; sum -s -r /data/qsum/a",
+      "expect": {
+        "exit": 0,
+        "stdout": "294 1 /data/qsum/a\n16556     1 /data/qsum/a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum_reports_a_missing_file",
+      "seq": 15330004,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "sum /data/qsum/nosuch; echo $?; sum --bogus; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n1\n",
+        "stderr": "sum: /data/qsum/nosuch: No such file or directory\nsum: unrecognized option '--bogus'\nTry 'sum --help' for more information.\n"
+      }
+    }
+  ]
+}

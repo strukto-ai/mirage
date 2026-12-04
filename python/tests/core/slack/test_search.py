@@ -94,6 +94,19 @@ async def test_a_word_reads_only_the_days_search_names(slack, line, reads):
 
 
 @pytest.mark.asyncio
+async def test_a_word_in_a_reply_names_its_thread(slack, slack_workspace):
+    # The reply is in no day's chat, only in its parent's day's threads.
+    lunch = "1762214460.000001"
+    await slack_workspace.post("C1", "pizza please", thread_ts=lunch)
+    line = "grep -rlw pizza /slack/channels"
+    full = await slack(line, walk_limit=-1)
+    out, code, read, _ = await slack(line)
+    assert (out, code) == full[:2]
+    day = "/slack/channels/general__C1/2025-11-04"
+    assert (out, read) == (f"{day}/threads/{lunch}.jsonl\n", [])
+
+
+@pytest.mark.asyncio
 async def test_a_day_is_read_rather_than_searched(slack, slack_workspace):
     line = "grep -rlw deploy /slack/channels/general__C1/2025-11-06"
     full = await slack(line, walk_limit=-1)

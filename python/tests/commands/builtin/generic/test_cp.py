@@ -12,9 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+import json
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -36,6 +40,7 @@ from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.fs import eacces, enoent, enotsup, fs_error, walk_declined
 from mirage.errors.types import FsCondition
+from mirage.io.stream import ensure_stream
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.types import (
     LINK_TARGET_KEY,
@@ -54,6 +59,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.vfs.sql import SqlVFS
 from mirage.view.types import LinkView
 from mirage.workspace import Workspace
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def _spec(path: str) -> PathSpec:
@@ -335,6 +341,91 @@ async def test_a_store_with_no_copy_moves_the_bytes():
     assert copied
     assert errors == []
     assert files["/d/a.txt"] == b"AAA"
+
+
+async def _never_removed(path: PathSpec) -> None:
+    raise AssertionError(f"nothing refused {path.virtual}")
+
+
+@pytest.mark.asyncio
+async def test_a_forced_copy_of_standard_input_writes_as_it_arrives():
+    # The source sends its second piece only once the destination took
+    # the first: a copy that read standard input to its end before its
+    # first write would wait on it for good.
+    files: dict[str, bytes] = {}
+    _, strategy = _make_primitive(files, {"/d"})
+    taken = asyncio.Event()
+
+    async def read(p: PathSpec) -> AsyncIterator[bytes]:
+        yield b"one"
+        await taken.wait()
+        yield b"two"
+
+    async def write(p: PathSpec, data: ByteSource) -> None:
+        got = b""
+        async for chunk in ensure_stream(data):
+            got += chunk
+            taken.set()
+        files[_key(p)] = got
+
+    errors: list[str] = []
+    async with asyncio.timeout(10):
+        copied = await transfer_file(
+            replace(strategy, read=read, write=write),
+            _spec("/dev/stdin"),
+            _spec("/d/out"),
+            "cp",
+            errors,
+            _never_removed,
+        )
+
+    assert copied
+    assert errors == []
+    assert files["/d/out"] == b"onetwo"
+
+
+@pytest.mark.asyncio
+async def test_a_forced_copy_gives_its_second_try_what_the_first_took():
+    files: dict[str, bytes] = {}
+    _, strategy = _make_primitive(files, {"/d"})
+    opened: list[str] = []
+    tries: list[bytes] = []
+    removed: list[str] = []
+
+    async def read(p: PathSpec) -> AsyncIterator[bytes]:
+        opened.append(_key(p))
+        yield b"one"
+        yield b"two"
+
+    async def write(p: PathSpec, data: ByteSource) -> None:
+        got = b""
+        async for chunk in ensure_stream(data):
+            got += chunk
+            if not tries:
+                tries.append(got)
+                raise eacces(p)
+        tries.append(got)
+        files[_key(p)] = got
+
+    async def remove(p: PathSpec) -> None:
+        removed.append(_key(p))
+
+    errors: list[str] = []
+    copied = await transfer_file(
+        replace(strategy, read=read, write=write),
+        _spec("/dev/stdin"),
+        _spec("/d/out"),
+        "cp",
+        errors,
+        remove,
+    )
+
+    assert copied
+    assert errors == []
+    assert opened == ["/dev/stdin"], "standard input is read once"
+    assert tries == [b"one", b"onetwo"]
+    assert removed == ["/d/out"]
+    assert files["/d/out"] == b"onetwo"
 
 
 @pytest.mark.asyncio
@@ -678,6 +769,40 @@ async def test_a_set_umask_copies_a_tree_entry_by_entry(umask, whole):
     assert io.exit_code == 0
     assert used["dir_copy"] is whole
     assert "/c" in dirs
+
+
+@pytest.mark.asyncio
+async def test_a_tree_wanted_cloned_is_copied_entry_by_entry():
+    # No store clones a file, so a tree --reflink=always copies is never
+    # the store's one-call copy: its directories are made and each file
+    # is refused.
+    files = {"/t/f.txt": b"F"}
+    dirs = {"/t", "/t/empt"}
+    stat, copy, find, mkdir = _typed_backend(files, dirs)
+    used = {"dir_copy": False}
+
+    async def dir_copy(src, dst) -> None:
+        used["dir_copy"] = True
+        dirs.add(_key(dst))
+
+    async def dispatch(op, path, **kwargs):
+        return None, IOResult()
+
+    _, io = await cp_generic(
+        [_spec(p) for p in ["/t", "/c"]],
+        strategy=NativeCopy(
+            copy=copy, find=find, dir_copy=dir_copy, mkdir=mkdir
+        ),
+        stat=stat,
+        flags=CpFlags(recursive=True, reflink="always"),
+        dispatch=dispatch,
+    )
+    assert (used["dir_copy"], io.exit_code) == (False, 1)
+    assert io.stderr == (
+        b"cp: failed to clone '/c/f.txt' from '/t/f.txt': "
+        b"Operation not supported\n"
+    )
+    assert "/c" in dirs and "/c/f.txt" not in files
 
 
 @pytest.mark.parametrize("refuse", [walk_declined, enotsup])
@@ -1364,3 +1489,99 @@ def test_cp_R(env):
     env.run("cp -R /data/src /data/dst2")
     result = env.run("cat /data/dst2/a.txt")
     assert "hello" in result
+
+
+COPY_CASES = json.loads(
+    (
+        Path(__file__).resolve().parents[5] / "integ/fixtures/commands/cp.json"
+    ).read_text()
+)
+
+
+async def _check_copy_case(
+    ws: Workspace, line: str, stdout: str, stderr: str, status: int
+) -> None:
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), COPY_CASES["single_mount"]
+)
+async def test_cp_answers_as_gnu_coreutils(line, stdout, stderr, status):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    await _check_copy_case(ws, line, stdout, stderr, status)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), COPY_CASES["cross_mount"]
+)
+async def test_cp_across_mounts_answers_as_gnu_coreutils(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a fresh
+    # directory holding a directory m, which mirage mounts on its own; the
+    # hard-link rows were pinned with a tmpfs mounted at m.
+    ws = Workspace(
+        {"/data": RAMVFS(), "/data/m": RAMVFS()}, mode=MountMode.WRITE
+    )
+    await _check_copy_case(ws, line, stdout, stderr, status)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), COPY_CASES["refusals"]
+)
+async def test_cp_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    await _check_copy_case(ws, line, stdout, stderr, status)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"),
+    COPY_CASES["cross_mount_refusals"],
+)
+async def test_cp_f_across_mounts_removes_a_refused_destination(
+    faults, line, stdout, stderr, status
+):
+    # A copy from another mount goes through transfer_file. GNU's -f does
+    # not depend on the device: these are the outputs coreutils 9.7 gives
+    # an unprivileged user on one device, each refusal made there by a chmod
+    # and here by the mount.
+    ws = Workspace(
+        {"/data": FaultRAM(faults), "/data/m": RAMVFS()}, mode=MountMode.WRITE
+    )
+    await _check_copy_case(ws, line, stdout, stderr, status)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), COPY_CASES["stdin_links"]
+)
+async def test_cp_sees_the_stdin_names_as_linux_links(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory: /dev/stdin is root's link to /proc/self/fd/0, and
+    # /dev/fd/0 the owner's link to what the descriptor has open, gone
+    # with none open.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    await _check_copy_case(ws, line, stdout, stderr, status)

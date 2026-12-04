@@ -15,13 +15,12 @@ import asyncio
 import dataclasses
 import errno
 import logging
-import posixpath
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from enum import Enum, auto
 from functools import partial
 
-from mirage.commands.builtin.utils.paths import walk_spelling
+from mirage.commands.builtin.utils.paths import followed_target
 from mirage.context import reset_caller, set_redirect_paths
 from mirage.context.session_context import (
     RedirectGuard,
@@ -41,7 +40,13 @@ from mirage.io.cooperative import chunks as byte_chunks
 from mirage.io.errors import PipeClosed
 from mirage.io.spool import spooled_pair
 from mirage.io.stream import async_chain, discard_streams, materialize
-from mirage.io.types import ByteSource, DeviceInput, PipeStream
+from mirage.io.types import (
+    ByteSource,
+    DeviceInput,
+    DirectoryInput,
+    PipeStream,
+    UnreadableInput,
+)
 from mirage.io.writer import ByteWriter
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
@@ -54,6 +59,7 @@ from mirage.shell.constants import (
     FD_STDIN,
     FD_STDOUT,
     OUTPUT_ONLY_BUILTINS,
+    SIGPIPE,
     SIGPIPE_STATUS,
 )
 from mirage.shell.descriptors import (
@@ -67,8 +73,8 @@ from mirage.shell.descriptors import (
     deliver,
     descriptor_of,
     named_descriptor,
+    opened_stats,
     redirect_operations,
-    unreadable_stdin,
     unsupported_descriptor,
 )
 from mirage.shell.errors import ExitSignal
@@ -77,9 +83,13 @@ from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.abort import MirageAbortError
-from mirage.utils.path import CycleError, ends_at_dot, owner_prefix
+from mirage.utils.path import ends_at_dot, owner_prefix
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import drained, pump
+from mirage.workspace.executor.broken_pipe import (
+    broken_pipe,
+    writer_words,
+)
 from mirage.workspace.executor.builtins import _to_scope
 from mirage.workspace.executor.builtins.exec import (
     descriptor_name,
@@ -94,6 +104,7 @@ from mirage.workspace.executor.builtins.exec.constants import (
     TO_STDIN,
     TO_STDOUT,
 )
+from mirage.workspace.executor.builtins.shared import builtin_error
 from mirage.workspace.executor.control import (
     Unwinding,
     carried,
@@ -103,10 +114,12 @@ from mirage.workspace.executor.control import (
 from mirage.workspace.executor.create import (
     create_file,
     open_read,
+    opened_stat,
     sole_stream,
     write_description,
 )
 from mirage.workspace.executor.statement import write_error_line
+from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.shell_dirs import tilde_homes
@@ -141,6 +154,7 @@ STREAM_OUTPUT_BUILTINS = frozenset(
         "fmt",
         "od",
         "hexdump",
+        "hd",
         "strings",
         "rev",
         "tac",
@@ -174,6 +188,8 @@ STREAM_OUTPUT_BUILTINS = frozenset(
         "sha256sum",
         "sha384sum",
         "sha512sum",
+        "cksum",
+        "sum",
         "awk",
         "sed",
         "tee",
@@ -924,7 +940,7 @@ def _output_recorder(
         and target.source is None
         and not target.pipe
     ):
-        landed = _followed(target.scope, follow)
+        landed = followed_target(target.scope, follow)
         recorder.output_file = landed
         if (
             command is not None
@@ -1248,6 +1264,7 @@ async def _open_input(
     r: Redirect,
     scope: PathSpec,
     owned: list[SharedInput],
+    follow: Callable[[str], str] | None = None,
 ) -> RedirectResult | None:
     """Open ``<`` or ``<>``.
 
@@ -1256,18 +1273,31 @@ async def _open_input(
         r (Redirect): the operator.
         scope (PathSpec): its file.
         owned (list[SharedInput]): the inputs the line closes.
+        follow (Callable[[str], str] | None): resolves a path's links,
+            which name the directory a ``<`` opened.
 
     Returns:
         The refusal, None when it opened.
     """
     dispatch, session = opened.dispatch, opened.session
     inputs, outputs = opened.inputs, opened.outputs
+    directory = False
+    data: ByteSource
     try:
         data, endless = await open_read(dispatch, scope)
     except FileNotFoundError as exc:
         if r.kind != RedirectKind.READWRITE:
             return await opened.failed(_redirect_failure(scope, exc))
         data, endless = b"", False
+    except IsADirectoryError as exc:
+        if r.kind == RedirectKind.READWRITE:
+            return await opened.failed(_redirect_failure(scope, exc))
+        data = DirectoryInput(
+            followed_target(scope, follow),
+            opened_stat(dispatch, scope, follow),
+        )
+        endless = False
+        directory = True
     except Exception as exc:
         if is_aborting(exc):
             raise
@@ -1276,7 +1306,12 @@ async def _open_input(
     outputs[r.fd] = _CLOSED
     if r.kind == RedirectKind.READWRITE:
         file = FileDescription(scope, append=True, opened=True)
-        file.source = FileInput(file, data or b"")
+        file.source = FileInput(
+            file,
+            data or b"",
+            opened_stat(dispatch, scope, follow),
+            followed_target(scope, follow),
+        )
         owned.append(file.source)
         try:
             await create_file(dispatch, session, scope, b"", append=True)
@@ -1290,10 +1325,29 @@ async def _open_input(
         inputs[r.fd], outputs[r.fd] = file.source, file
         return None
     opened.read_paths[r.fd] = scope.virtual
+    if directory:
+        # A directory reaches the command as itself, as a device does, so
+        # one that asks learns what is attached; each read of it fails.
+        inputs[r.fd] = data
+        return None
     if endless or isinstance(data, PipeStream):
         opened.piped.add(r.fd)
+    seekable = not (endless or isinstance(data, PipeStream))
+    landed = (
+        None
+        if isinstance(data, PipeStream)
+        else followed_target(scope, follow)
+    )
+    fstat = (
+        None
+        if isinstance(data, PipeStream)
+        else opened_stat(dispatch, scope, follow)
+    )
     reading = SharedInput(
-        data or b"", seekable=not (endless or isinstance(data, PipeStream))
+        data or b"",
+        seekable=seekable,
+        fstat=fstat,
+        path=landed,
     )
     if not isinstance(data, PipeStream):
         owned.append(reading)
@@ -1303,7 +1357,7 @@ async def _open_input(
         and await _stat_type(dispatch, scope) == FileType.CHAR_DEVICE
     ):
         await reading.discard()
-        inputs[r.fd] = DeviceInput()
+        inputs[r.fd] = DeviceInput(fstat, landed)
         return None
     inputs[r.fd] = reading
     return None
@@ -1612,7 +1666,7 @@ async def _handle_redirect(
         if refusal is not None:
             return await opened.failed(refusal)
         if r.kind in (RedirectKind.STDIN, RedirectKind.READWRITE):
-            failure = await _open_input(opened, r, scope, owned)
+            failure = await _open_input(opened, r, scope, owned, follow)
         else:
             last = len(expanded) == len(redirects) and _output_only(name, args)
             failure = await _open_output(
@@ -1681,6 +1735,14 @@ async def _handle_redirect(
         outer.changed(
             {
                 "enclosing": recorder,
+                "reading": (
+                    *outer.reading,
+                    *opened_stats(
+                        source
+                        for source in inputs.values()
+                        if not isinstance(source, _Unreadable)
+                    ),
+                ),
                 "streamed": (
                     *outer.streamed,
                     *(
@@ -1719,7 +1781,7 @@ async def _handle_redirect(
                 result = await execute_node(
                     command,
                     context,
-                    unreadable_stdin()
+                    UnreadableInput(closed=FD_STDIN in closed)
                     if isinstance(inputs[0], _Unreadable)
                     else inputs[0],
                     call_stack,
@@ -1744,10 +1806,36 @@ async def _handle_redirect(
 
             except PipeClosed:
                 # SIGPIPE ends a forked writer alone; a builtin's write,
-                # in a function or a group too, is the shell's, which dies.
-                if not forked:
+                # in a function or a group too, is the shell's, which dies,
+                # unless the shell ignores PIPE: then the write fails, and
+                # the command says so on its own stderr, a builtin as the
+                # shell with 1, a program in its own words with its own
+                # status (`broken_pipe`).
+                ignored = SIGPIPE in ignored_signals(session)
+                if forked and not ignored:
+                    io = IOResult(exit_code=SIGPIPE_STATUS)
+                elif name and ignored:
+                    stderr, status = (
+                        broken_pipe((name, *args), session)
+                        if forked
+                        else (
+                            builtin_error(
+                                writer_words((name, *args), session)[0],
+                                "write error: Broken pipe",
+                            ),
+                            1,
+                        )
+                    )
+                    try:
+                        if stderr:
+                            await recorder.emit(Channel.STDERR, stderr)
+                    except PipeClosed:
+                        logger.debug("%s: its stderr is the closed pipe", name)
+                    io = IOResult(exit_code=status)
+                elif forked:
+                    io = IOResult(exit_code=SIGPIPE_STATUS)
+                else:
                     raise ExitSignal(SIGPIPE_STATUS) from None
-                io = IOResult(exit_code=SIGPIPE_STATUS)
                 await recorder.finish_writer()
     except Unwinding as sig:
         unwound, io = sig, IOResult()
@@ -1843,23 +1931,6 @@ async def _handle_redirect(
     )
 
 
-def _followed(scope: PathSpec, follow: Callable[[str], str] | None) -> str:
-    """The file a target names once its links are resolved, walked as
-    typed, links before ``..``, as its open walked it; a loop of links
-    names itself.
-
-    Args:
-        scope (PathSpec): the target.
-        follow (Callable[[str], str] | None): resolves a path's links.
-    """
-    if follow is None:
-        return scope.virtual
-    try:
-        return posixpath.normpath(follow(walk_spelling(scope, follow)))
-    except CycleError:
-        return scope.virtual
-
-
 def _one_file(
     first: PathSpec, second: PathSpec, follow: Callable[[str], str] | None
 ) -> bool:
@@ -1870,9 +1941,9 @@ def _one_file(
         second (PathSpec): the other.
         follow (Callable[[str], str] | None): resolves a path's links.
     """
-    return first.virtual == second.virtual or _followed(
+    return first.virtual == second.virtual or followed_target(
         first, follow
-    ) == _followed(second, follow)
+    ) == followed_target(second, follow)
 
 
 def _output_only(name: str, args: tuple[str, ...]) -> bool:
@@ -2089,11 +2160,15 @@ async def redirect_stdin(
                 sources[r.fd] = DeviceInput()
                 continue
             scope = PathSpec.from_str_path(target, cwd=session.cwd)
+            if descriptor_of(scope.virtual, _none_open) == FD_STDIN:
+                sources[r.fd] = stdin
+                continue
+            kind = await _stat_type(dispatch, scope)
             sources[r.fd] = (
-                stdin
-                if descriptor_of(scope.virtual, _none_open) == FD_STDIN
-                else DeviceInput()
-                if await _stat_type(dispatch, scope) == FileType.CHAR_DEVICE
+                DeviceInput()
+                if kind == FileType.CHAR_DEVICE
+                else DirectoryInput()
+                if kind == FileType.DIRECTORY
                 else b""
             )
         else:

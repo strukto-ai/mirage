@@ -27,13 +27,18 @@ from mirage.cache.file.entry import CacheEntry
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.file.utils import token_or_none
-from mirage.commands.cli import mcp
+from mirage.commands.cli import mcp, openapi
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.disk.utils import open_regular
+from mirage.core.openapi.types import (
+    OpenAPIBinding,
+    OpenAPIOperation,
+    OpenAPISource,
+)
 from mirage.execution.job import JobHandle, JobState, JobTable
 from mirage.execution.line.types import Line, LineState
 from mirage.execution.process.config import ProcessPermissions
@@ -139,6 +144,7 @@ from mirage.workspace.snapshot.keys import (
     JobKey,
     MCPKey,
     MountKey,
+    OpenAPIKey,
     ScriptKey,
     StateKey,
     VFSStateKey,
@@ -278,6 +284,29 @@ def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
                 }
                 for tool in source.tools
             ],
+            MCPKey.FLAGS: source.flags,
+        }
+    described = install.cli.openapi
+    if described is not None:
+        entry[CLIKey.OPENAPI] = {
+            OpenAPIKey.TITLE: described.title,
+            OpenAPIKey.OPERATIONS: [
+                {
+                    OpenAPIKey.NAME: op.name,
+                    OpenAPIKey.OPERATION_ID: op.operation_id,
+                    OpenAPIKey.DESCRIPTION: op.description,
+                    OpenAPIKey.METHOD: op.method,
+                    OpenAPIKey.PATH: op.path,
+                    OpenAPIKey.INPUT_SCHEMA: dict(op.input_schema),
+                    OpenAPIKey.BINDINGS: [
+                        [b.key, b.location, b.name, b.style, b.explode]
+                        for b in op.bindings
+                    ],
+                    OpenAPIKey.BODY: op.body,
+                }
+                for op in described.operations
+            ],
+            OpenAPIKey.FLAGS: described.flags,
         }
     return entry
 
@@ -309,6 +338,32 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
                     )
                     for tool in source[MCPKey.TOOLS]
                 ),
+                flags=source.get(MCPKey.FLAGS) is True,
+            )
+        )
+        return replace(built, flat=True) if flat else built
+    described = entry.get(CLIKey.OPENAPI)
+    if isinstance(described, dict):
+        built = openapi.build_cli(
+            OpenAPISource(
+                title=str(described[OpenAPIKey.TITLE]),
+                operations=tuple(
+                    OpenAPIOperation(
+                        name=str(op[OpenAPIKey.NAME]),
+                        operation_id=op[OpenAPIKey.OPERATION_ID],
+                        description=str(op[OpenAPIKey.DESCRIPTION]),
+                        method=str(op[OpenAPIKey.METHOD]),
+                        path=str(op[OpenAPIKey.PATH]),
+                        input_schema=op[OpenAPIKey.INPUT_SCHEMA],
+                        bindings=tuple(
+                            OpenAPIBinding(*binding)
+                            for binding in op[OpenAPIKey.BINDINGS]
+                        ),
+                        body=op[OpenAPIKey.BODY],
+                    )
+                    for op in described[OpenAPIKey.OPERATIONS]
+                ),
+                flags=described.get(OpenAPIKey.FLAGS) is True,
             )
         )
         return replace(built, flat=True) if flat else built
@@ -463,7 +518,8 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
         StateKey.FINGERPRINTS: fingerprints,
         StateKey.LIVE_ONLY_MOUNTS: live_only_mounts,
         StateKey.NODES: {
-            path: meta.to_fields() for path, meta in ws.namespace.nodes.items()
+            path: meta.to_fields()
+            for path, meta in ws.namespace.stored_nodes().items()
         },
         # The profile table and the limits are what every session here
         # runs under: a load built without them ran each one unconfined.
@@ -832,7 +888,7 @@ async def apply_state_dict(
     if seed_vars is not None:
         ws._session_mgr.restore_seed(seed_vars)
     _restore_cache(ws, state)
-    await _restore_history(ws, state)
+    await ws.observer.load_events(state.get(StateKey.HISTORY) or [])
     await _restore_jobs(ws, state)
     _restore_records(ws, state)
     await _restore_nodes(ws, state)
@@ -1015,12 +1071,6 @@ def _restore_cache(ws: WorkspaceLike, state: dict[str, Any]) -> None:
                 ttl=entry.get(CacheKey.TTL),
             ),
         )
-
-
-async def _restore_history(ws: WorkspaceLike, state: dict[str, Any]) -> None:
-    # Always load (load_events clears first): a snapshot with empty
-    # history still rewinds the recorder, same as the cache clear.
-    await ws.observer.load_events(state.get(StateKey.HISTORY) or [])
 
 
 async def _restore_jobs(ws: WorkspaceLike, state: dict[str, Any]) -> None:

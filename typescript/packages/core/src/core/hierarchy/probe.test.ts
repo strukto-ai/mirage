@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { FileStat, FileType, PathSpec } from '../../types.ts'
+import { DirListing, FileStat, FileType, PathSpec } from '../../types.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { fileEntry, parentSpec } from './probe.ts'
+import { fileEntry, parentSpec, rowsOf } from './probe.ts'
 
 function spec(mountPath: string): PathSpec {
   const key = stripSlash(mountPath)
@@ -36,6 +36,12 @@ function thrownCode(fn: () => unknown): unknown {
 }
 
 describe('hierarchy probe', () => {
+  it('reads file rows from an array or a directory listing', () => {
+    const file = new FileStat({ name: 'notes', type: FileType.FILE })
+    expect(rowsOf([file])).toEqual([file])
+    expect(rowsOf(new DirListing({ entries: [file] }))).toEqual([file])
+  })
+
   it('parentSpec is the directory holding the path', () => {
     const parent = parentSpec(spec('/rooms/red/a.json'))
     expect([parent.virtual, parent.vfsPath]).toEqual(['/h/rooms/red', 'rooms/red'])

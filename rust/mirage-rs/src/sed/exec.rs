@@ -749,6 +749,11 @@ impl Machine {
         code
     }
 
+    /// Whether `take_stderr` has something to hand on before the run ends.
+    pub(super) fn has_stderr(&self) -> bool {
+        !self.done() && !self.opts.in_place && !self.notes.stderr.is_empty()
+    }
+
     /// What sed wrote to stderr: the run's own messages as they come, and
     /// once the run is over the `w` files it could not write. Under -i the
     /// files it could not edit go first, so the rest waits for the end.
@@ -1023,9 +1028,18 @@ impl Machine {
                     self.phase = Phase::Done;
                     return;
                 }
-                let line = operand_failure(name, &failure, name);
+                // -i edits no directory: GNU calls it no regular file
+                // (sed 4.9), where a plain read says it is a directory.
+                let line = if failure.names(&["EISDIR"]) {
+                    couldnt(b"edit", name, b"not a regular file")
+                } else {
+                    operand_failure(name, &failure, name)
+                };
                 self.edit_err.extend_from_slice(&line);
-                self.edit_code = self.edit_code.max(failure_code(&failure));
+                // A read that fails is sed's 2 whatever refused it, as a
+                // plain read's is; a directory is 4.
+                let code = if failure.names(&["EISDIR"]) { 4 } else { 2 };
+                self.edit_code = self.edit_code.max(code);
                 self.edit_link = None;
                 self.phase = if failure.names(&["EISDIR"]) {
                     Phase::Finish { sent: false }
@@ -1304,6 +1318,11 @@ impl Machine {
             Some(second) => wait!(self.in_range(pc, first, second)?),
         };
         Ok(Poll::Ready(hit != negate))
+    }
+
+    /// Whether the run waits on the host while it reads a descriptor.
+    pub(super) fn waits(&self) -> bool {
+        !self.io.idle() && self.feed.on_descriptor()
     }
 
     /// Move what was printed to `out`, without a copy when it is empty.

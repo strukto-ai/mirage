@@ -128,12 +128,51 @@ class ExpandHost:
         self,
         index: int,
         test: bool,
+        whole: bool,
         start: int,
-        pending: int | None,
+        pending: tuple[int, int | None] | None,
         framed: bool,
         said: list[str | bytes],
+        nodes: list[ShellNode],
+        call: tuple[str, list[str], ShellNode] | None,
     ) -> tuple[int, str, int, bool]:
         raise RuntimeError(f"no construct holds list {index} (test={test})")
+
+    async def admit(
+        self, name: str, words: list[str], node: ShellNode | None
+    ) -> tuple[bool, bool]:
+        """No construct runs here, so no command runs inside one.
+
+        Args:
+            name (str): the command's name.
+            words (list[str]): its words, expanded.
+            node (ShellNode | None): its statement.
+        """
+        return False, True
+
+    async def call(
+        self, name: str, words: list[str], node: ShellNode | None
+    ) -> tuple[str | None, bool, int]:
+        """No construct runs here, so no call runs inside one.
+
+        Args:
+            name (str): the function's name.
+            words (list[str]): the call's words, expanded.
+            node (ShellNode | None): its statement.
+        """
+        return None, True, 0
+
+    def read(self) -> bytes | None:
+        """No construct runs here, so none reads a line."""
+        return None
+
+    async def land(self, stdout: bytes) -> None:
+        """No construct runs here, so nothing a construct wrote lands.
+
+        Args:
+            stdout (bytes): what it wrote.
+        """
+        raise RuntimeError(f"no construct wrote {len(stdout)} bytes here")
 
     def _node(self, node: ShellNode) -> TSNodeLike:
         if self.program is None:

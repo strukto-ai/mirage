@@ -14,8 +14,12 @@
 
 import type { CacheConfig, RedisCacheConfig } from './cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from './cache/index/config.ts'
+import { SOURCE_CLIS } from './commands/cli/constants.ts'
 import { mcpCli } from './commands/cli/mcp/build.ts'
 import { NAME as MCP_CLI } from './commands/cli/mcp/constants.ts'
+import { openapiCli } from './commands/cli/openapi/build.ts'
+import { OpenAPISpecError } from './core/openapi/errors.ts'
+import { loadDocument } from './core/openapi/spec.ts'
 import { cliSpecFor } from './commands/cli/specs.ts'
 import { CLI, type CLIInit, placementError } from './commands/cli/types.ts'
 import { CommandSpec } from './commands/spec/types.ts'
@@ -870,8 +874,11 @@ export async function configToWorkspaceArgs(
   const mcp =
     clis !== undefined &&
     clis !== null &&
-    Object.values(clis).some((block) => isPlainObject(block) && block.cli === MCP_CLI)
-  // An MCP entry is listed at load, under the config's network and any rule already bound.
+    Object.values(clis).some(
+      (block) =>
+        isPlainObject(block) && typeof block.cli === 'string' && SOURCE_CLIS.has(block.cli),
+    )
+  // An MCP or OpenAPI entry is read at load, under the config's network and any rule already bound.
   const bound = networkBound()
   const rule = mcp ? narrowed(bound, cfg.network ?? true) : bound
   if (rule !== null) host.watchNetwork()
@@ -983,8 +990,8 @@ function looksLikeCliSpec(value: unknown): boolean {
 
 /**
  * Resolve one checked `clis:` entry to a registered name or a CLI; null
- * for `cli: mcp`, which names no registered tree: the tree is its
- * server's tool list. A `script` entry becomes a single-node CLI carrying
+ * for `cli: mcp` and `cli: openapi`, which name no registered tree: the
+ * tree is the server's tools or the spec's operations. A `script` entry becomes a single-node CLI carrying
  * the embedded source. Mirrors Python's `_cli_entry`.
  *
  * A `cli` value carrying a colon points at code: `./tool.mjs:TALLY` (a
@@ -1021,7 +1028,7 @@ async function cliEntry(
     })
   }
   const ref = block.cli as string
-  if (ref === MCP_CLI) return null
+  if (SOURCE_CLIS.has(ref)) return null
   const isRef = ref.includes(':')
   const value = isRef ? await host.loadRef(ref) : cliSpecFor(ref)
   if (!(value instanceof CLI) && !looksLikeCliSpec(value)) {
@@ -1039,7 +1046,7 @@ async function cliEntry(
 
 /**
  * Each `clis:` entry checked and resolved to its tree and its config, pointers
- * read; an `mcp` entry's tree is listed from its server.
+ * read; an `mcp` or `openapi` entry's tree is read from its server or spec.
  */
 async function buildCliEntries(
   clis: Readonly<Record<string, unknown>>,
@@ -1090,7 +1097,7 @@ async function buildCliEntries(
     // account CLI's `config_model` is the same model a VFS
     // parses, so it must receive the credential, not the pointer.
     const config = await resolveConfigSecrets(block.config ?? {}, sources, `clis.${name}.config`)
-    const built = entry ?? (await mcpCli(config))
+    const built = entry ?? (await sourceCli(block.cli as string, config, host))
     if (block.flat === true) {
       const tree: CLIInit = typeof built === 'string' ? cliSpecFor(built) : built
       out[name] = [new CLI({ ...tree, flat: true }), config]
@@ -1099,4 +1106,23 @@ async function buildCliEntries(
     }
   }
   return out
+}
+
+/** The CLI a `cli: mcp` or `cli: openapi` entry becomes; a spec given as a path is read through the host. Mirrors Python's `_source_cli`. */
+async function sourceCli(
+  cli: string,
+  config: Record<string, unknown>,
+  host: ConfigHost,
+): Promise<CLI> {
+  if (cli === MCP_CLI) return mcpCli(config)
+  const spec = config.spec
+  if (typeof spec !== 'string' || /^https?:\/\//.test(spec)) return openapiCli(config)
+  let text: string
+  try {
+    text = host.readScript(spec)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new OpenAPISpecError(`cannot read the spec: ${reason}`, { cause: error })
+  }
+  return openapiCli(config, loadDocument(text))
 }

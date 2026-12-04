@@ -23,7 +23,6 @@ import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused, scan } from '../../../rs/scan.ts'
 import { LineFacts, PathSpec } from '../../../types.ts'
 import { fsStrerror, isFsError } from '../../../errors/fs.ts'
-import { mountKey } from '../../../utils/key_prefix.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { RandomSource, RandomSourceError } from '../utils/random_source.ts'
@@ -40,7 +39,6 @@ import {
   type Served,
 } from '../../../rs/stream.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
-import { mountRoot } from '../utils/links.ts'
 import { type IdSource, SystemIdSource } from '../../../utils/ids.ts'
 
 const ENC = new TextEncoder()
@@ -401,9 +399,8 @@ export async function shufGeneric(
       return [null, refused(error)]
     }
   } else if (echoMode) {
-    // An operand -e echoes is named below the mount the command runs on.
-    const root = mountRoot(ctx)
-    items = paths.length > 0 ? paths.map((p) => `/${mountKey(p.virtual, root)}`) : [...texts]
+    // -e echoes its operands as typed: the spec reads them as words.
+    items = [...texts]
   } else {
     const extra = paths[1]
     if (extra !== undefined) {

@@ -167,6 +167,8 @@ pub struct Store {
     /// Whether `$SECONDS` was read: bash makes it an integer then, so a
     /// later `SECONDS+=n` adds rather than appends.
     seconds_read: Flag,
+    /// Whether what a call's frame or its shell sets was read (`frame_read`).
+    frame_read: Flag,
     /// `LINENO` and `BASHPID` once unset: ordinary names from then on.
     plain: Vec<String>,
     /// Whether `LINENO` or `BASHPID` was plain where a frame made it
@@ -216,6 +218,7 @@ impl Store {
             started_us: 0,
             seconds: None,
             seconds_read: Flag::default(),
+            frame_read: Flag::default(),
             plain: Vec::new(),
             local_plain: Vec::new(),
             voice: b"bash: ".to_vec(),
@@ -328,8 +331,14 @@ impl Store {
         }
         let now = self.now_us;
         let text = match name.as_str() {
-            LINENO => self.line.to_string(),
-            BASHPID => self.bash_pid.to_string(),
+            LINENO => {
+                self.set_frame_read(true);
+                self.line.to_string()
+            }
+            BASHPID => {
+                self.set_frame_read(true);
+                self.bash_pid.to_string()
+            }
             SECONDS => {
                 if read {
                     self.seconds_read.0.store(true, Ordering::Relaxed);
@@ -387,6 +396,17 @@ impl Store {
         self.seconds_read.0.store(read, Ordering::Relaxed);
     }
 
+    /// Whether `LINENO`, `FUNCNAME`, `BASH_LINENO`, `BASH_SOURCE` or
+    /// `BASHPID` was read, by whatever name, since `set_frame_read` put it
+    /// off.
+    pub fn frame_read(&self) -> bool {
+        self.frame_read.0.load(Ordering::Relaxed)
+    }
+
+    pub fn set_frame_read(&self, read: bool) {
+        self.frame_read.0.store(read, Ordering::Relaxed);
+    }
+
     /// Whether bash takes `SECONDS` as an integer: once it was read, or
     /// declared one, a value assigned to it is evaluated as arithmetic.
     pub fn seconds_integer(&self) -> bool {
@@ -407,6 +427,9 @@ impl Store {
     /// name, or a hidden one.
     pub fn special(&self, name: &str) -> Option<Indexed> {
         let name = self.target(name);
+        if matches!(name.as_str(), "FUNCNAME" | BASH_SOURCE | BASH_LINENO) {
+            self.set_frame_read(true);
+        }
         let array = match (name.as_str(), &self.function_names) {
             ("PIPESTATUS", _) if !self.plain.contains(&name) => Indexed::dense(
                 self.pipe_status
@@ -704,19 +727,7 @@ impl Store {
         ["LC_ALL", "LC_CTYPE", "LANG"]
             .iter()
             .find_map(|name| self.scalar(name).filter(|value| !value.is_empty()))
-            .is_some_and(|locale| {
-                let name = locale.split(|&b| b == b'@').next().unwrap_or_default();
-                let codeset = name
-                    .iter()
-                    .position(|&b| b == b'.')
-                    .map_or(&[][..], |dot| &name[dot + 1..]);
-                let folded: Vec<u8> = codeset
-                    .iter()
-                    .filter(|b| b.is_ascii_alphanumeric())
-                    .map(u8::to_ascii_lowercase)
-                    .collect();
-                folded == b"utf8"
-            })
+            .is_some_and(crate::utf8::names_utf8)
     }
 
     /// A scalar's value, None when unset, hidden or an array: `$X`.

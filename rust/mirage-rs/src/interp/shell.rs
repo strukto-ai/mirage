@@ -47,6 +47,10 @@ pub struct Shell {
     /// A loop is trying a statement that may yet go to the host, so an
     /// arithmetic expansion that would write or fail stops instead.
     pub attempting: bool,
+    /// The names of the session's functions as the host last framed the
+    /// shell, the calls a construct may run itself, the host having the
+    /// say on each.
+    pub functions: Arc<Vec<Vec<u8>>>,
 }
 
 /// What a host hands the shell before an operation: the parameters, the
@@ -77,6 +81,7 @@ pub struct Frame {
     /// microseconds; 0 for a host that keeps no clock.
     pub clock: i64,
     pub started: i64,
+    pub functions: Vec<Vec<u8>>,
 }
 
 impl Shell {
@@ -111,6 +116,7 @@ impl Shell {
         self.paren = frame.paren;
         self.memory_room = frame.memory_room;
         self.err_trap = frame.err_trap;
+        self.functions = Arc::new(frame.functions);
     }
 
     /// What a finished statement leaves: `$?`, and a `PIPESTATUS` of one.
@@ -136,6 +142,7 @@ impl Shell {
             paren: false,
             err_trap: false,
             attempting: false,
+            functions: Arc::default(),
         }
     }
 

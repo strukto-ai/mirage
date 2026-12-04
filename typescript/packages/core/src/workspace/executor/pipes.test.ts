@@ -14,16 +14,22 @@
 
 import { EvaluationContext, childContext } from '../evaluation.ts'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { currentCaller } from '../../context/session_context.ts'
 import { stopSignal } from '../../machine/constants.ts'
+import type { Policy } from '../../policy/base.ts'
+import type { Action, CommandResultContext } from '../../policy/types.ts'
 import { MountMode } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { IOResult, materialize } from '../../io/types.ts'
+import { OutputStream } from '../../io/stream.ts'
+import { ProcessHandle } from '../../execution/process/handle.ts'
+import { Channel, JobConsole } from '../../shell/console/index.ts'
+import { PipeConsole } from '../../shell/console/pipe.ts'
 import { NodeType as NT } from '../../shell/types.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { SessionState } from '../session/session.ts'
@@ -430,3 +436,255 @@ it("streams a stage's stderr as it is written", async () => {
     await ws.close()
   }
 })
+
+// The last stage writes to the shell's own fds as bash's does, so under a
+// `2>&1` around the pipeline what it prints keeps its order (bash 5.2.37 on
+// debian:stable-slim). Mirrors Python's
+// test_the_last_stage_keeps_its_stdout_and_stderr_in_order.
+it.each([
+  '{ echo 1; echo e >&2; echo 3; }',
+  '( echo 1; echo e >&2; echo 3 )',
+  '{ cat /dev/null; echo 1; echo e >&2; echo 3; }',
+  'while :; do echo 1; echo e >&2; echo 3; break; done',
+])('keeps the last stage stdout and stderr in order: %s', async (stage) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(`{ true | ${stage}; } 2>&1`)
+    expect(io.stdoutText).toBe('1\ne\n3\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+// The stage's stderr waits only until its stdout has been handed on, never
+// until the outer reader asks for more: that reader waits for a file the
+// stage writes after its stderr (bash 5.2.37 on debian:stable-slim). Mirrors
+// Python's test_the_last_stage_s_stderr_waits_for_no_reader_downstream.
+it("waits for no reader downstream before the last stage's stderr", async () => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      '{ true | { echo x; echo err >&2; : > /ready; }; }' +
+        ' | { read x; until [ -e /ready ]; do sleep 0.01; done; echo "got $x"; }',
+    )
+    expect([io.stdoutText, io.stderrText]).toEqual(['got x\n', 'err\n'])
+  } finally {
+    await ws.close()
+  }
+}, 10000)
+
+const SEQ_FAILS = 'seq: write error: Broken pipe\n'
+
+// Under `trap '' PIPE`, which each program inherits, a write the reader left
+// fails: a program says so in its own words and ends with its own status,
+// through a wrapper too (bash 5.2.37 on debian:stable-slim). Mirrors Python's
+// test_an_ignored_pipe_fails_a_writers_write_in_its_own_words.
+it.each([
+  ['seq 1000000', SEQ_FAILS, 1],
+  ['yes', 'yes: standard output: Broken pipe\n', 1],
+  ['cat /big', 'cat: write error: Broken pipe\n', 1],
+  ['sort /big', "sort: write failed: 'standard output': Broken pipe\nsort: write error\n", 2],
+  [
+    "awk 'BEGIN{for(;;)print 1}'",
+    'awk: write failure (Broken pipe)\nawk: close failed on file "/dev/stdout" (Broken pipe)\n',
+    2,
+  ],
+  ['tee </big', '', 0],
+  ['nice seq 1000000', SEQ_FAILS, 1],
+  ['env LC_ALL=C seq 1000000', SEQ_FAILS, 1],
+  ['timeout 5 seq 1000000', SEQ_FAILS, 1],
+  ["printf '%s\\n' $(seq 30000)", 'bash: line 1: printf: write error: Broken pipe\n', 1],
+  ["command printf '%s\\n' $(seq 30000)", 'bash: line 1: printf: write error: Broken pipe\n', 1],
+  [
+    'command sort /big',
+    "sort: write failed: 'standard output': Broken pipe\nsort: write error\n",
+    2,
+  ],
+])('an ignored PIPE fails a write in the writer own words: %s', async (writer, said, status) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('seq 200000 > /big')
+    const io = await ws.shell(
+      `trap '' PIPE; ${writer} | head -c1 >/dev/null; echo "st=\${PIPESTATUS[0]}"`,
+    )
+    expect([io.stdoutText, io.stderrText]).toEqual([`st=${String(status)}\n`, said])
+  } finally {
+    await ws.close()
+  }
+})
+
+// `timeout` ends as its program does, one that ended before its reader left
+// too, and the printf builtin runs ahead into the pipe as seq does, so the
+// reader leaving fails a later write (bash 5.2.37 on debian:stable-slim).
+// Mirrors Python's test_a_writer_whose_reader_left_ends_as_bash_s_does.
+it.each([
+  ['timeout 5 seq 1000000', 'head -c1', 141],
+  ["printf '%s\\n' $(seq 30000)", 'head -c1', 141],
+  ['timeout 5 false', 'true', 1],
+  ['timeout 5 true', 'true', 0],
+])('a writer whose reader left ends as bash does: %s | %s', async (writer, reader, status) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(`${writer} | ${reader} >/dev/null; echo "st=\${PIPESTATUS[0]}"`)
+    expect([io.stdoutText, io.stderrText]).toEqual([`st=${String(status)}\n`, ''])
+  } finally {
+    await ws.close()
+  }
+})
+
+// A signal ended timeout's command before its reader left, so timeout ends as
+// the command did, 128 plus the signal, though the reader left before timeout
+// had read what the command printed: that read is held until the reader
+// leaves (bash 5.2.37 on debian:stable-slim). A reader that leaves a stream
+// early waits for the signal to end the command, which asyncio's order gives
+// Python's test_timeout_keeps_a_signal_s_status_once_its_reader_left.
+it("timeout keeps a signal's status once its reader left", async () => {
+  const left = new WeakMap<PipeConsole, { at: Promise<void>; open: () => void }>()
+  const gone = (sink: PipeConsole): { at: Promise<void>; open: () => void } => {
+    const known = left.get(sink)
+    if (known !== undefined) return known
+    let open = (): void => undefined
+    const at = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const made = { at, open }
+    left.set(sink, made)
+    return made
+  }
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const closeReader = PipeConsole.prototype.closeReader
+  const closing = vi.spyOn(PipeConsole.prototype, 'closeReader').mockImplementation(function (
+    this: PipeConsole,
+  ): void {
+    closeReader.call(this)
+    gone(this).open()
+  })
+  const held = vi.spyOn(PipeConsole.prototype, 'snapshot').mockImplementation(async function (
+    this: PipeConsole,
+    channel: Channel | null = null,
+  ): Promise<Uint8Array> {
+    if (channel === Channel.STDOUT) await gone(this).at
+    return await JobConsole.prototype.snapshot.call(this, channel)
+  })
+  let signalled = (): void => undefined
+  const killed = new Promise<void>((resolve) => {
+    signalled = resolve
+  })
+  const handle = ProcessHandle.prototype as unknown as { settle: (...args: unknown[]) => unknown }
+  const settle = handle.settle
+  const settling = vi.spyOn(handle, 'settle').mockImplementation(function (
+    this: ProcessHandle,
+    ...args: unknown[]
+  ): unknown {
+    const made = settle.apply(this, args)
+    if (this.endedBy !== null) signalled()
+    return made
+  })
+  const reading = new WeakSet<OutputStream>()
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const next = OutputStream.prototype.next
+  const pulling = vi.spyOn(OutputStream.prototype, 'next').mockImplementation(async function (
+    this: OutputStream,
+  ): Promise<IteratorResult<Uint8Array>> {
+    reading.add(this)
+    try {
+      return await next.call(this)
+    } finally {
+      reading.delete(this)
+    }
+  })
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const stop = OutputStream.prototype.return
+  const leaving = vi.spyOn(OutputStream.prototype, 'return').mockImplementation(async function (
+    this: OutputStream,
+  ): Promise<IteratorResult<Uint8Array>> {
+    const open = (this as unknown as { closing: unknown }).closing === null
+    if (open && !reading.has(this)) await killed
+    return await stop.call(this)
+  })
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      `timeout 5 bash -c 'seq 100; kill $$' | head -n1 >/dev/null; echo "st=\${PIPESTATUS[0]}"`,
+    )
+    expect([io.stdoutText, io.stderrText]).toEqual(['st=143\n', ''])
+  } finally {
+    closing.mockRestore()
+    held.mockRestore()
+    settling.mockRestore()
+    pulling.mockRestore()
+    leaving.mockRestore()
+    await ws.close()
+  }
+})
+
+// Mirrors python's test_a_writer_goes_on_into_the_room_its_pipe_had.
+class Heard implements Policy {
+  postCommand(_ctx: CommandResultContext): Action | null {
+    return null
+  }
+}
+
+it('runs a steady writer on into the room its pipe had once the reader leaves', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell("echo aaa > /data/a; head -c 70000 /dev/zero | tr '\\0' x > /data/big")
+    const short = await ws.shell(
+      'cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"; cat /data/copy',
+    )
+    expect(short.stdoutText).toBe('0 0 0\naaa\naaa\n')
+    for (const writer of ["printf 'aaa\\n'", 'echo aaa']) {
+      const made = await ws.shell(
+        `${writer} | cat - /data/a | tee /data/copy | head -c 1 >/dev/null; echo "\${PIPESTATUS[*]}"; cat /data/copy`,
+      )
+      expect(made.stdoutText, writer).toBe('0 0 0 0\naaa\naaa\n')
+    }
+    const long = await ws.shell(
+      'cat /data/big /data/a | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"',
+    )
+    expect(long.stdoutText).toBe('141 0\n')
+    const followed = await ws.shell('tail -f /data/a | grep a | head -c 1')
+    const substituted = await ws.shell('cat <(tail -f /data/a) | head -c 1')
+    const passed = await ws.shell('f() { cat "$1" | head -c 1; }; f <(tail -f /data/a)')
+    expect([followed.stdoutText, substituted.stdoutText, passed.stdoutText]).toEqual([
+      'a',
+      'a',
+      'a',
+    ])
+    ws.policies.add(new Heard())
+    const heard = await ws.shell(
+      'cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"; cat /data/copy',
+    )
+    expect(heard.stdoutText).toBe('0 0 0\naaa\naaa\n')
+  } finally {
+    await ws.close()
+  }
+  const staged = new Workspace(
+    { '/data': new RAMVFS() },
+    { mode: MountMode.WRITE, write: 'staged' },
+  )
+  try {
+    const landed = await staged.shell(
+      'echo aaa > /data/a; cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"; cat /data/copy',
+    )
+    expect(landed.stdoutText).toBe('0 0 0\naaa\naaa\n')
+  } finally {
+    await staged.close()
+  }
+})
+
+// Mirrors python's test_a_writer_running_a_second_command_runs_on_no_more.
+it('runs a writer on no more once it runs a second command', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const looped = await ws.shell(
+      'cat <(while :; do seq 1; sleep 0.05; done) | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"',
+    )
+    const echoed = await ws.shell(
+      'while :; do echo y; sleep 0.05; done | cat | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"',
+    )
+    expect([looped.stdoutText, echoed.stdoutText]).toEqual(['141 0\n', '141 141 0\n'])
+  } finally {
+    await ws.close()
+  }
+}, 10_000)

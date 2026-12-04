@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { extractHeader, getAttachment } from './messages.ts'
+import { extractHeader, getAttachment, parseAddress } from './messages.ts'
 import { TokenManager } from '../google/client.ts'
 
 it('sizes an attachment JSON cap from its decoded size', async () => {
@@ -39,4 +39,15 @@ it.each([
   ['=?utf-8?B?8J+YgA==?=', '😀'],
 ])('honors the charset of %s', (value, expected) => {
   expect(extractHeader([{ name: 'Subject', value }], 'Subject')).toBe(expected)
+})
+
+it('reads the address of a name that holds brackets', () => {
+  expect(parseAddress('"Sales <EU>" <alice@example.com>')).toEqual({
+    name: 'Sales <EU>',
+    email: 'alice@example.com',
+  })
+  expect(parseAddress('Al <al@example.com> (was <old@example.com>)')).toEqual({
+    name: 'Al',
+    email: 'al@example.com',
+  })
 })

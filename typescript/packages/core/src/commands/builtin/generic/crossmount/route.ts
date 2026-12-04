@@ -50,11 +50,14 @@ function madeByCommand(result: CrossResult): CrossResult {
   const caller = currentCaller()
   const iterator = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
   const kept = withCaller({ [Symbol.asyncIterator]: () => iterator }, caller)
+  const marked = stream instanceof OutputStream
   return [
     new OutputStream(
       kept[Symbol.asyncIterator](),
       awaitsAs(caller, () => closeQuietly(iterator)),
-      stream instanceof OutputStream && stream.eager,
+      marked && stream.eager,
+      marked && stream.paced,
+      marked && stream.steady,
     ),
     io,
   ]
@@ -98,7 +101,7 @@ export async function handleCrossMount(
   ids?: IdSource,
   signal?: AbortSignal,
   // Runs a nested line in the session, for the RELAY generic that runs
-  // commands of its own (fd -x).
+  // commands of its own (rg --pre).
   shell?: ShellFn,
 ): Promise<CrossResult> {
   const native = runSingle

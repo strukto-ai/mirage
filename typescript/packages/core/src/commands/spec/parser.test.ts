@@ -1485,6 +1485,27 @@ describe('flag-driven operand kinds', () => {
     ])
   })
 
+  it("records tar's operands on the tape among its positional options", () => {
+    const p = parseCommand(
+      specOf('tar'),
+      ['-cf', 'a.tar', '--no-recursion', 'd', '--recursion', 'e'],
+      '/',
+      'tar',
+    )
+    expect(
+      flagOccurrences(p.flags).filter(([name]) =>
+        ['', '--no-recursion', '--recursion'].includes(name),
+      ),
+    ).toEqual([
+      ['--no-recursion', true],
+      ['', 'd'],
+      ['--recursion', true],
+      ['', 'e'],
+    ])
+    const listed = parseCommand(specOf('tar'), ['-f', 'a.tar', 'd', '-t'], '/', 'tar')
+    expect(listed.texts()).toEqual(['d'])
+  })
+
   // jq 1.8.2's isoptish(): a dash word is an option only when a letter or a
   // second dash follows the dash, so `-1` is a program, a file or a value.
   it('reads the jq dash words without a letter as operands', () => {
@@ -2222,6 +2243,26 @@ it.each([
   expect(parsed.optionErrorKinds).toEqual([])
 })
 
+// A fixed-width option the line runs out on before its last value is refused
+// as one missing its argument, typed alone, with a value attached, or at the
+// end of a cluster.
+it.each([
+  { words: ['-p', '4', '5'], needs: ['p'] },
+  { words: ['--point', '4'], needs: ['--point'] },
+  { words: ['-p4', '5'], needs: ['p'] },
+  { words: ['-vp', '4', '5'], needs: ['p'] },
+  { words: ['-vp4'], needs: ['p'] },
+])('refuses a fixed-width option short of its values: $words', ({ words, needs }) => {
+  const spec = new CommandSpec({
+    arguments: [
+      new Argument(['-p', '--point'], { nargs: 3 }),
+      new Argument('-v', { action: 'store_true' }),
+    ],
+  })
+  const parsed = parseCommand(spec, words, '/')
+  expect([parsed.optionErrorKinds, parsed.needsValueOptions]).toEqual([['needs_value'], needs])
+})
+
 it('stores and extends fixed-width values with per-word path classification', () => {
   const spec = new CommandSpec({
     arguments: [new Argument('--files', { nargs: 2, action: 'extend', type: 'path' })],
@@ -2348,44 +2389,5 @@ describe('wordPaths', () => {
 
   it('names a directory for a dash given to cp -t', () => {
     expect(virtuals(['-t', '-', 'a'], 'cp')).toEqual([null, '/d/-', '/d/a'])
-  })
-})
-
-describe('a REMAINDER option', () => {
-  it('takes the words up to a lone semicolon', () => {
-    const p = parseCommand(
-      specOf('fd'),
-      ['-t', 'f', 'core', 'src', '-x', 'ast-grep', 'outline', '{}', '--items', 'all'],
-      '/',
-    )
-    expect(p.flags['--exec']).toEqual(['ast-grep', 'outline', '{}', '--items', 'all'])
-    expect(p.texts()).toEqual(['core'])
-    expect(p.paths()).toEqual(['/src'])
-    const ended = parseCommand(specOf('fd'), ['-x', 'echo', '{}', ';', 'pat', '-H'], '/')
-    expect(ended.flags['--exec']).toEqual(['echo', '{}'])
-    expect(ended.flags['--hidden']).toBe(true)
-    expect(ended.texts()).toEqual(['pat'])
-  })
-
-  it('sits in a short cluster and may take no words', () => {
-    const clustered = parseCommand(specOf('fd'), ['-Hx', 'echo'], '/')
-    expect(clustered.flags['--hidden']).toBe(true)
-    expect(clustered.flags['--exec']).toEqual(['echo'])
-    expect(parseCommand(specOf('fd'), ['-X'], '/').flags['--exec-batch']).toEqual([])
-  })
-
-  it('keeps each occurrence and a clap operand in its place', () => {
-    const parsed = parseCommand(
-      specOf('fd'),
-      ['-x', 'echo', 'a', ';', 'pat', '-x', 'echo', 'b', ';', 'src'],
-      '/',
-      'fd',
-    )
-    expect(flagOccurrences(parsed.flags)).toEqual([
-      ['--exec', ['echo', 'a']],
-      ['', 'pat'],
-      ['--exec', ['echo', 'b']],
-      ['', 'src'],
-    ])
   })
 })

@@ -12,7 +12,7 @@ This list is generated from Mirage's registered command tree.
 | `linear issue list` | List a team's issues |
 | `linear issue get` | Get one issue by key or ID |
 | `linear issue create` | Create an issue |
-| `linear issue update` | Update an issue's title or description |
+| `linear issue update` | Update an issue |
 | `linear issue assign` | Assign an issue to a user |
 | `linear issue transition` | Move an issue to a workflow state |
 | `linear issue set-priority` | Set an issue's priority |
@@ -81,6 +81,10 @@ linear comment update --comment COMMENT_ID --body "Reviewed"
 | Project | `--project-name` or `--project` with an ID |
 | Label | `--label-name` or `--label` with an ID; preserves existing labels |
 | Priority | `0` none, `1` urgent, `2` high, `3` normal, `4` low |
+
+`issue create` and `issue update` instead take `--assignee` with an email or ID,
+`--state` with a name, and `--label` with a name, which is repeatable and
+replaces existing labels.
 
 Descriptions and comment bodies can come from stdin. Issue creation requires
 `--team` and `--title`; updates use the values explicitly supplied.

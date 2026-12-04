@@ -15,7 +15,7 @@
 import { GzipDataError, gunzipStream } from '../../../utils/compress.ts'
 import { mountParentReaddir, mountParentStat, toPathspec } from '../utils/wrap.ts'
 import { PipeClosed } from '../../../io/errors.ts'
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { IOResult, materialize, UnreadableInput, type ByteSource } from '../../../io/types.ts'
 import type { MountView } from '../../../view/types.ts'
 import {
   FileStat,
@@ -77,6 +77,7 @@ import { gnuBasename } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
+import type { Files } from '../../../workspace/files.ts'
 
 const ENC = new TextEncoder()
 // ripgrep's own words for a line with no pattern, exit 2 (14.1.1).
@@ -285,8 +286,10 @@ export function parseFlags(fl: FlagView): RgFlags {
     maxColumnsPreview:
       last(fl, 'max_columns_preview', 'no_max_columns_preview') === 'max_columns_preview',
     null: fl.asBool('null'),
-    nullData: fl.asBool('null_data'),
-    crlf: last(fl, 'crlf', 'no_crlf') === 'crlf' && !fl.asBool('null_data'),
+    // One line terminator, the last of the three typed: NUL, CRLF or LF
+    // (ripgrep 14.1.1).
+    nullData: last(fl, 'null_data', 'crlf', 'no_crlf') === 'null_data',
+    crlf: last(fl, 'null_data', 'crlf', 'no_crlf') === 'crlf',
     multiline: last(fl, 'multiline', 'no_multiline', 'stop_on_nonmatch') === 'multiline',
     stats: last(fl, 'stats', 'no_stats') === 'stats',
     searchZip: last(fl, 'search_zip', 'no_search_zip') === 'search_zip',
@@ -391,14 +394,21 @@ export async function ignoreRules(
   return new IgnoreRules(lines)
 }
 
-// How a walk reads the ignore files it meets, through the dispatcher so a
-// file on any mount is read. Mirrors Python's _DispatchReader.
+// Read ignore files through the dispatcher and bound parent discovery.
+// Mirrors Python's _DispatchReader.
 class DispatchReader implements IgnoreReader {
-  constructor(private readonly dispatch: DispatchFn) {}
+  constructor(
+    private readonly vfs: Files,
+    private readonly top: string | undefined,
+  ) {}
+
+  scopeRoot(path: string): string {
+    return this.top ?? this.vfs.mountOf(path) ?? '/'
+  }
 
   async read(path: string): Promise<Uint8Array | null> {
     try {
-      const [data] = await this.dispatch('read', toPathspec(path))
+      const [data] = await this.vfs.dispatch('read', toPathspec(path))
       return await materialize(data as ByteSource)
     } catch (err) {
       if (!isFsError(err)) throw err
@@ -409,7 +419,7 @@ class DispatchReader implements IgnoreReader {
 
   async names(dir: string): Promise<ReadonlySet<string> | null> {
     try {
-      const [entries] = await this.dispatch('readdir', toPathspec(dir))
+      const [entries] = await this.vfs.dispatch('readdir', toPathspec(dir))
       return new Set((entries as string[]).map((entry) => gnuBasename(rstripSlash(entry) || entry)))
     } catch (err) {
       if (!isFsError(err)) throw err
@@ -420,11 +430,11 @@ class DispatchReader implements IgnoreReader {
 }
 
 /**
- * How a walk reads the ignore files it meets, null without a dispatcher.
+ * How a walk reads the ignore files it meets, null without the session's files.
  * Mirrors Python's ignore_reader.
  */
-export function ignoreReader(dispatch: DispatchFn | undefined): IgnoreReader | null {
-  return dispatch === undefined ? null : new DispatchReader(dispatch)
+export function ignoreReader(vfs: Files | undefined, top?: string): IgnoreReader | null {
+  return vfs === undefined ? null : new DispatchReader(vfs, top)
 }
 
 // Whether -g, --iglob, -t or -T filter the files a walk searches.
@@ -488,10 +498,13 @@ export async function rgGeneric(
   stream: ReadStreamFn,
   unbounded?: [ReaddirFn, StatFn],
 ): Promise<CommandFnResult> {
+  // ripgrep reads stdin through Rust's stdio, which takes a descriptor no
+  // read can use (`<&-`, `0<&1`) for one at its end.
+  const stdin = ctx.stdin instanceof UnreadableInput ? new Uint8Array() : (ctx.stdin ?? null)
   // Every `-` operand reads stdin through one cursor, as grep's do. With no
   // operand typed, the implicit one below is stdin's sole reader, so a search
   // that stops early closes the input.
-  stream = stdinStream(stream, ctx.stdin, paths.length === 0)
+  stream = stdinStream(stream, stdin, paths.length === 0)
   const fl = new FlagView(ctx.flags, specOf('rg'))
   const f = parseFlags(fl)
   if (unbounded !== undefined && f.maxDepth === null) [readdir, stat] = unbounded
@@ -519,7 +532,7 @@ export async function rgGeneric(
     // operand, so -l, -H, -c and context answer as they do for a typed one
     // (ripgrep's Paths::from_low_args, 14.1.1).
     if (paths.length === 0) {
-      if (ctx.stdin === null) {
+      if (stdin === null) {
         pat?.stream.close()
         return usage(RG_NO_PATTERN)
       }
@@ -566,7 +579,7 @@ export async function rgGeneric(
       boundary,
       linkResolver(ctx),
       stopped,
-      ignoreReader(dispatchOf(ctx)),
+      ignoreReader(ctx.vfs, ctx.scopeRoot),
       notes,
     )
     if (f.sort !== null && f.sort !== 'none' && !(f.sort === 'path' && !f.sortReverse)) {
@@ -574,7 +587,7 @@ export async function rgGeneric(
       for await (const h of found) listed.push(h)
       found = replay(sortHaystacks(listed, f))
     }
-    const io = new IOResult()
+    const io = new IOResult({ closedStdout: { stderr: new Uint8Array(), exitCode: null } })
     const out =
       pat === null
         ? listFiles(found, f, warnings, io, notes)
@@ -678,6 +691,7 @@ async function searchSingle(
   stream: ReadStreamFn,
   signal?: AbortSignal,
 ): Promise<CommandFnResult | null> {
+  let size: number | null = null
   if (!isStdin(p)) {
     // The probes below go by `virtual`, which cannot carry the walk's verdict:
     // the empty name would read as the cwd and walk it.
@@ -696,15 +710,19 @@ async function searchSingle(
       }
     }
     if (s.type === FileType.DIRECTORY) return null
+    size = s.size
   }
   const name = printedPath(operandName(p), f)
   const label = (f.withFilename || f.vimgrep) && !f.noFilename ? name : null
-  const io = new IOResult({ exitCode: 1 })
+  const io = new IOResult({
+    exitCode: 1,
+    closedStdout: { stderr: new Uint8Array(), exitCode: null },
+  })
   const tally: Tally = { selected: false }
   return [
     written(
       settled(
-        streamHaystack(stream(p), pat, f, name, label, tally, signal, true, isStdin(p)),
+        streamHaystack(stream(p), pat, f, name, label, tally, signal, true, isStdin(p), size),
         f,
         label,
         tally,
@@ -721,7 +739,8 @@ async function searchSingle(
 // A search's output as a pipe takes it. A reader that goes away has taken the
 // last chunk; the search runs on to its next write, which the closed pipe
 // refuses as ripgrep's is refused, and the search's own end settles its
-// status and what it reports. `chunks` stops at a `PipeClosed` thrown into
+// status and what it reports: ripgrep ignores SIGPIPE, so that status stands
+// (its `closedStdout`). `chunks` stops at a `PipeClosed` thrown into
 // it.
 async function* written(chunks: AsyncGenerator<Uint8Array>): AsyncGenerator<Uint8Array> {
   let pending = false
@@ -926,7 +945,6 @@ export async function* haystacks(
       f.follow,
       parallel,
       reader === null ? null : { sources: f.ignoreSources, reader },
-      false,
       notes,
     )) {
       yield hit
@@ -1094,6 +1112,7 @@ async function* searchAll(
             : stream(h.spec ?? toPathspec(h.virtual))
         const pipe = h.spec !== null && isStdin(h.spec)
         let source = opened
+        let size = pipe || h.stat === null ? null : h.stat.size
         const pre = f.pre ?? null
         if (
           pre !== null &&
@@ -1112,12 +1131,14 @@ async function* searchAll(
             continue
           }
           source = ensureStream(text)
+          size = text.byteLength
         } else if (
           f.searchZip === true &&
           GZIP_NAMES.some((ext) => h.virtual.endsWith(ext)) &&
           !pipe
         ) {
           source = upToDamage(gunzipStream(opened), faults)
+          size = null
         }
         for await (const c of streamHaystack(
           source,
@@ -1129,6 +1150,7 @@ async function* searchAll(
           signal,
           !walked,
           pipe,
+          size,
         )) {
           if (!progressive) {
             chunks.push(c)

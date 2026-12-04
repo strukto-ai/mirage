@@ -64,12 +64,12 @@ const cp: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const findFn: NativeCopy['find'] = async (src, options) => {
     const refused: string[] = []
     const found: string[] = []
-    for await (const row of walkFind(
+    for await (const run of walkFind(
       src,
       { readdir, stat, ...(options.unreadable === undefined ? {} : { unreadable: refused }) },
       { type: options.type },
     )) {
-      found.push(row)
+      found.push(...run)
     }
     options.unreadable?.push(...refused.map((path) => `/${stripSlash(path)}`))
     return found.sort(compareCodePoints)

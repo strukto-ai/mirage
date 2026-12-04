@@ -19,18 +19,20 @@ from typing import Any, cast
 import pytest
 
 import mirage.workspace.executor.builtins.condition.condition as condition_module
-from mirage import RAMVFS, MountMode, Workspace
 from mirage.errors.fs import eacces, efbig, fs_error
 from mirage.errors.types import FsCondition
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
 from mirage.policy import PolicyDenied
-from mirage.types import ContentType, FileStat, FileType, PathSpec
+from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.clock import Clock, ManualClock
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.condition import CondContext, eval_flat
 from mirage.workspace.files import Files
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.session import SessionState
+from tests.fixtures.fault_ram import FaultRAM
 
 
 class _StubNamespace:
@@ -510,3 +512,166 @@ async def test_a_test_reads_links_on_the_workspace_clock(monkeypatch):
     finally:
         await ws.close()
     assert _ClockSeen.seen and all(c is clock for c in _ClockSeen.seen)
+
+
+GNU_TEST_REFUSALS = [
+    (
+        [
+            ("stat", "/d/e", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d d/e; test -e .arm; test -d d/e; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_TEST_REFUSALS
+)
+async def test_test_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_STDIN_LINKS = [
+    (
+        "test -L /dev/stdin; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "test -L /dev/fd/0 < /dev/null; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "test -L /dev/fd/0 <&-; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "test -h /dev/stdin <&-; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "test -L /missing/../dev/stdin; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "test -L /dev/stdin/.; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "ln -s x lnk; test -L missing/../lnk; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "ln -s x lnk; test -L ./lnk; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; ln -s x lnk; test -L d/../lnk; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "ln -s . lnk; test -L lnk/.; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; ln -s x lnk; test -L f/../lnk; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; test -f /missing/../dev/stdin < f; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; test -e /dev/stdin/. < f; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; test -d /dev/stdin/. < d; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; test -L /dev/stdin/. < d; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; ln -s d l; test -L l/../l; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), GNU_STDIN_LINKS
+)
+async def test_test_sees_the_stdin_names_as_linux_links(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory: /dev/stdin is root's link to /proc/self/fd/0, and
+    # /dev/fd/0 the owner's link to what the descriptor has open, gone
+    # with none open.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

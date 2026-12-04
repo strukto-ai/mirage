@@ -348,10 +348,9 @@
       "command": "officecli create /scratch/w2.xlsx && officecli add /scratch/w2.xlsx / --type sheet --prop name=Data && officecli set /scratch/w2.xlsx /Sheet1/A1 --prop formula=Data!B2 && officecli set /scratch/w2.xlsx /Data --prop name='My Data' && officecli get /scratch/w2.xlsx /Sheet1/A1",
       "expect": {
         "exit": 0,
-        "stdout": "Created: /scratch/w2.xlsx\nAdded sheet at /Data\nUpdated /Sheet1/A1: formula=Data!B2\nUpdated /Data: name=My Data\n/Sheet1/A1 (cell) \"#OCLI_NOTEVAL!\" type=Number formula='My Data'!B2 evaluated=false\n",
+        "stdout": "Created: /scratch/w2.xlsx\nAdded sheet at /Data\nUpdated /Sheet1/A1: formula=Data!B2\nUpdated /Data: name=My Data\n/Sheet1/A1 (cell) \"0\" type=Number formula='My Data'!B2 computedValue=0 evaluated=true\n",
         "stderr": ""
-      },
-      "conformance_skip": "This cross-sheet formula has no Mirage preview"
+      }
     },
     {
       "id": "office_docx_paragraphs_runs_tables",
@@ -557,7 +556,7 @@
       "command": "officecli create /scratch/e3.xlsx >/dev/null && officecli add /scratch/e3.xlsx / --type sheet --prop name=Data >/dev/null && officecli add /scratch/e3.xlsx / --type sheet --prop name=OtherData >/dev/null && officecli set /scratch/e3.xlsx /Sheet1/A1 --prop \"formula=OtherData!A1+Data!A1\" >/dev/null && officecli set /scratch/e3.xlsx /Data --prop name=Totals --prop hidden=true ; officecli get /scratch/e3.xlsx /Sheet1/A1 ; officecli set /scratch/e3.xlsx /OtherData --prop hidden=true ; officecli remove /scratch/e3.xlsx /Sheet1 ; officecli create /scratch/e3.docx >/dev/null && officecli add /scratch/e3.docx /body --type paragraph --prop text=A1 --prop listStyle=numbered >/dev/null && officecli add /scratch/e3.docx /body --type paragraph --prop text=Gap >/dev/null && officecli add /scratch/e3.docx /body --type paragraph --prop text=B1 --prop listStyle=numbered >/dev/null && officecli add /scratch/e3.docx /body --type paragraph --prop text=A2 --prop listStyle=numbered --index 1 >/dev/null && officecli query /scratch/e3.docx paragraph ; officecli add /scratch/e3.docx /body --type table --prop rows=1 --prop cols=1 >/dev/null && officecli move /scratch/e3.docx '/body/tbl[1]' --to '/body/tbl[1]/tr[1]'",
       "expect": {
         "exit": 1,
-        "stdout": "Updated /Data: name=Totals, hidden=true\n/Sheet1/A1 (cell) \"#OCLI_NOTEVAL!\" type=Number formula=OtherData!A1+Totals!A1 evaluated=false\nUpdated /OtherData: hidden=true\n/body/p[@paraId=00100000] (paragraph) \"A1\" children=1 style=Normal paraId=00100000 numId=1 numLevel=0 numFmt=decimal listStyle=ordered start=1 effective.size=11pt effective.size.src=/docDefaults effective.font.ascii=Calibri effective.font.ascii.src=/docDefaults effective.font.hAnsi=Calibri effective.font.hAnsi.src=/docDefaults\n/body/p[@paraId=00100006] (paragraph) \"A2\" children=1 style=Normal paraId=00100006 numId=1 numLevel=0 numFmt=decimal listStyle=ordered start=1 effective.size=11pt effective.size.src=/docDefaults effective.font.ascii=Calibri effective.font.ascii.src=/docDefaults effective.font.hAnsi=Calibri effective.font.hAnsi.src=/docDefaults\n/body/p[@paraId=00100002] (paragraph) \"Gap\" children=1 style=Normal paraId=00100002 effective.size=11pt effective.size.src=/docDefaults effective.font.ascii=Calibri effective.font.ascii.src=/docDefaults effective.font.hAnsi=Calibri effective.font.hAnsi.src=/docDefaults\n/body/p[@paraId=00100004] (paragraph) \"B1\" children=1 style=Normal paraId=00100004 numId=2 numLevel=0 numFmt=decimal listStyle=ordered start=1 effective.size=11pt effective.size.src=/docDefaults effective.font.ascii=Calibri effective.font.ascii.src=/docDefaults effective.font.hAnsi=Calibri effective.font.hAnsi.src=/docDefaults\n",
+        "stdout": "Updated /Data: name=Totals, hidden=true\n/Sheet1/A1 (cell) \"0\" type=Number formula=OtherData!A1+Totals!A1 computedValue=0 evaluated=true\nUpdated /OtherData: hidden=true\n/body/p[@paraId=00100000] (paragraph) \"A1\" children=1 style=Normal paraId=00100000 numId=1 numLevel=0 numFmt=decimal listStyle=ordered start=1 effective.size=11pt effective.size.src=/docDefaults effective.font.ascii=Calibri effective.font.ascii.src=/docDefaults effective.font.hAnsi=Calibri effective.font.hAnsi.src=/docDefaults\n/body/p[@paraId=00100006] (paragraph) \"A2\" children=1 style=Normal paraId=00100006 numId=1 numLevel=0 numFmt=decimal listStyle=ordered start=1 effective.size=11pt effective.size.src=/docDefaults effective.font.ascii=Calibri effective.font.ascii.src=/docDefaults effective.font.hAnsi=Calibri effective.font.hAnsi.src=/docDefaults\n/body/p[@paraId=00100002] (paragraph) \"Gap\" children=1 style=Normal paraId=00100002 effective.size=11pt effective.size.src=/docDefaults effective.font.ascii=Calibri effective.font.ascii.src=/docDefaults effective.font.hAnsi=Calibri effective.font.hAnsi.src=/docDefaults\n/body/p[@paraId=00100004] (paragraph) \"B1\" children=1 style=Normal paraId=00100004 numId=2 numLevel=0 numFmt=decimal listStyle=ordered start=1 effective.size=11pt effective.size.src=/docDefaults effective.font.ascii=Calibri effective.font.ascii.src=/docDefaults effective.font.hAnsi=Calibri effective.font.hAnsi.src=/docDefaults\n",
         "stderr": "Error: Cannot remove sheet 'Sheet1': a workbook must keep at least one visible sheet, or Excel refuses to open the file. Unhide another sheet first.\nError: Cannot move '/body/tbl[1]' into one of its own descendants ('/body/tbl[1]/tr[1]').\n"
       },
       "conformance_skip": "OfficeCLI 1.0.161 renames OtherData! with Data!, drops a hide set with a rename, leaves no visible sheet, joins a list from its end and overflows its stack moving a table into its row"
@@ -1023,6 +1022,129 @@
         "stderr": "officecli raw: memory exhausted\n"
       },
       "conformance_skip": "OfficeCLI runs under no workspace memory cap"
+    },
+    {
+      "id": "office_cross_sheet_conditional_criteria_preview",
+      "seq": 13600078,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/totals.xlsx >/dev/null && officecli add /scratch/totals.xlsx / --type sheet --prop 'name=Sales Data' >/dev/null && officecli set /scratch/totals.xlsx '/Sales Data/A1' --prop value=Retail >/dev/null && officecli set /scratch/totals.xlsx '/Sales Data/B1' --prop value=12 >/dev/null && officecli set /scratch/totals.xlsx '/Sales Data/A2' --prop value=Online >/dev/null && officecli set /scratch/totals.xlsx '/Sales Data/B2' --prop value=5 >/dev/null && officecli set /scratch/totals.xlsx /Sheet1/A1 --prop \"formula=SUMIFS('Sales Data'!B:B,'Sales Data'!A:A,\\\"Retail\\\")\" >/dev/null && officecli set /scratch/totals.xlsx /Sheet1/A2 --prop 'formula=IF(FALSE,A2,A1/2)' >/dev/null && officecli get /scratch/totals.xlsx /Sheet1/A1:A2 --depth 2 | grep '(cell)' | cut -d'\"' -f2",
+      "expect": {
+        "exit": 0,
+        "stdout": "12\n6\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_workbook_matrix_errors_and_empty_results",
+      "seq": 13600079,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/arrays.xlsx >/dev/null && officecli set /scratch/arrays.xlsx /Sheet1/A1 --prop value=2 >/dev/null && officecli set /scratch/arrays.xlsx /Sheet1/A2 --prop value=3 >/dev/null && officecli set /scratch/arrays.xlsx /Sheet1/B1 --prop 'formula=SUMPRODUCT(A1:A2,A1:A2)' >/dev/null && officecli set /scratch/arrays.xlsx /Sheet1/B2 --prop 'formula=SUMPRODUCT(MMULT(A1:A2,A1:A2))' >/dev/null && officecli set /scratch/arrays.xlsx /Sheet1/B3 --prop 'formula=IFERROR(1/0,\"\")' >/dev/null && officecli get /scratch/arrays.xlsx /Sheet1/B1:B3 --depth 2 | grep '(cell)' | cut -d'\"' -f2",
+      "expect": {
+        "exit": 0,
+        "stdout": "13\n#VALUE!\n\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_formatted_cell_without_cached_value",
+      "seq": 13600080,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/uncached-style.xlsx >/dev/null && officecli set /scratch/uncached-style.xlsx /Sheet1/A1 --prop formula=1/4 --prop numberformat=0% >/dev/null && mkdir -p /scratch/styleparts/xl/worksheets && cd /scratch/styleparts && unzip -p /scratch/uncached-style.xlsx xl/worksheets/sheet1.xml | sed -E 's#<([[:alnum:]_]+:)?v>[^<]*</([[:alnum:]_]+:)?v>##g' > xl/worksheets/sheet1.xml && zip -q /scratch/uncached-style.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/uncached-style.xlsx /Sheet1/A1 | cut -d'\"' -f2 && officecli query /scratch/uncached-style.xlsx 'row:contains(0.25)' --json | jq -r .data.matches && officecli query /scratch/uncached-style.xlsx 'cell:contains(0.25)' --json | jq -r .data.matches && officecli query /scratch/uncached-style.xlsx 'cell:contains(25%)' --json | jq -r .data.matches && officecli query /scratch/uncached-style.xlsx 'row:contains(25%)' --json | jq -r .data.matches",
+      "expect": {
+        "exit": 0,
+        "stdout": "0.25\n0\n0\n0\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_reference_arguments_and_array_functions",
+      "seq": 13600081,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/references.xlsx >/dev/null && officecli set /scratch/references.xlsx /Sheet1/A1 --prop 'value=2' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/A2 --prop 'value=-3' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/B1 --prop 'formula=SUMPRODUCT(ABS(A1:A2))' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/B2 --prop 'formula=IFERROR(MATCH(1/0,A1:A2,0),42)' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/B3 --prop 'formula=ROW(B3)' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/B4 --prop 'formula=OFFSET(B4,-3,-1)' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/B5 --prop 'formula=MMULT(1/0,1)' >/dev/null && mkdir -p /scratch/referenceparts/xl/worksheets && cd /scratch/referenceparts && unzip -p /scratch/references.xlsx xl/worksheets/sheet1.xml | sed -E 's#(</([[:alnum:]_]+:)?f>)<([[:alnum:]_]+:)?v>[^<]*</([[:alnum:]_]+:)?v>#\\1#g' > xl/worksheets/sheet1.xml && zip -q /scratch/references.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/references.xlsx /Sheet1/B1:B5 --depth 2 | grep '(cell)' | cut -d'\"' -f2",
+      "expect": {
+        "exit": 0,
+        "stdout": "5\n42\n3\n2\n#DIV/0!\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_formula_dependencies_respect_workspace_memory",
+      "seq": 13600082,
+      "targets": [
+        "cli-office-capped"
+      ],
+      "note": "Reading Sheet1/A1 requires the second worksheet. Its XML fits the workspace, but its parsed rows and cells exceed the 16 MiB limit.",
+      "command": "officecli create /docs/cap.xlsx >/dev/null && officecli add /docs/cap.xlsx / --type sheet --prop name=Data >/dev/null && mkdir -p /docs/cap-parts/xl/worksheets && cd /docs/cap-parts && printf '%s' '<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><f>Data!A1</f></c></row></sheetData></worksheet>' > xl/worksheets/sheet1.xml && awk 'BEGIN {print \"<worksheet xmlns=\\\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\\\"><sheetData>\"; for (i=1;i<=20000;i++) printf \"<row><c><v>1</v></c></row>\"; print \"</sheetData></worksheet>\"}' > xl/worksheets/sheet2.xml && zip -q /docs/cap.xlsx xl/worksheets/sheet1.xml xl/worksheets/sheet2.xml && officecli get /docs/cap.xlsx /Sheet1/A1 ; officecli get /docs/cap.xlsx '/Sheet1/comment[1]' ; officecli query /docs/cap.xlsx 'Sheet1!comment,note' --json | jq -r .data.matches",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\n",
+        "stderr": "officecli get: memory exhausted\nError: comment[1] not found (sheet has no comments)\n"
+      },
+      "conformance_skip": "OfficeCLI runs under no workspace memory cap"
+    },
+    {
+      "id": "office_range_survives_lazy_sheet_loading",
+      "seq": 13600083,
+      "targets": [
+        "cli-office"
+      ],
+      "note": "Reading Data!A1 suspends the calculation after scanning the sparse local range. The range fits the preview work budget once.",
+      "command": "officecli create /scratch/range-load.xlsx >/dev/null && officecli add /scratch/range-load.xlsx / --type sheet --prop name=Data >/dev/null && officecli set /scratch/range-load.xlsx /Data/A1 --prop value=7 >/dev/null && officecli set /scratch/range-load.xlsx /Sheet1/A1 --prop value=unused >/dev/null && mkdir -p /scratch/range-parts/xl/worksheets && cd /scratch/range-parts && printf '%s' '<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><f>SUM(B1:B510000,Data!A1)</f></c><c r=\"C1\" t=\"e\"><v>#SPILL!</v></c><c r=\"D1\"><f>C1</f></c><c r=\"E1\"><f>\"\"</f></c></row></sheetData></worksheet>' > xl/worksheets/sheet1.xml && zip -q /scratch/range-load.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/range-load.xlsx /Sheet1/A1 | cut -d'\"' -f2 && officecli get /scratch/range-load.xlsx /Sheet1/D1 | cut -d'\"' -f2 && officecli query /scratch/range-load.xlsx 'Sheet1!cell:empty' --json | jq -r .data.matches && officecli query /scratch/range-load.xlsx 'Sheet1!cell:not(:empty)' --json | jq -r '.data.results[] | select(.path == \"/Sheet1/E1\") | .path'",
+      "expect": {
+        "exit": 0,
+        "stdout": "7\n#SPILL!\n0\n/Sheet1/E1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_metadata_names_are_also_valid_sheet_names",
+      "seq": 13600084,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/names.xlsx >/dev/null && officecli add /scratch/names.xlsx / --type sheet --prop name=comment >/dev/null && officecli add /scratch/names.xlsx / --type sheet --prop name=note >/dev/null && officecli set /scratch/names.xlsx /comment/A1 --prop value=hello >/dev/null && officecli set /scratch/names.xlsx /note/A1 --prop value=world >/dev/null && officecli query /scratch/names.xlsx 'comment/cell' --json | jq -r '.data.results[].path' && officecli query /scratch/names.xlsx '/comment/cell' --json | jq -r '.data.results[].path' && officecli query /scratch/names.xlsx 'note/cell' --json | jq -r '.data.results[].path' && officecli query /scratch/names.xlsx '/note/cell' --json | jq -r '.data.results[].path'",
+      "expect": {
+        "exit": 0,
+        "stdout": "/comment/A1\n/comment/A1\n/note/A1\n/note/A1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_query_retains_only_required_grids",
+      "seq": 13600085,
+      "targets": [
+        "cli-office-capped"
+      ],
+      "note": "Either sheet fits separately. Sheet listings need only counts, while cell queries retain both parsed sheets.",
+      "command": "officecli create /docs/retained.xlsx >/dev/null && officecli add /docs/retained.xlsx / --type sheet --prop name=Data >/dev/null && mkdir -p /docs/retained-parts/xl/worksheets && cd /docs/retained-parts && awk 'BEGIN {print \"<worksheet xmlns=\\\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\\\"><sheetData><row r=\\\"1\\\"><c r=\\\"A1\\\"><f>1+1</f></c></row>\"; for (i=1;i<=14000;i++) printf \"<row><c s=\\\"0\\\"/></row>\"; print \"</sheetData></worksheet>\"}' > xl/worksheets/sheet1.xml && cp xl/worksheets/sheet1.xml xl/worksheets/sheet2.xml && zip -q /docs/retained.xlsx xl/worksheets/sheet1.xml xl/worksheets/sheet2.xml && officecli get /docs/retained.xlsx /Sheet1/A1 | cut -d'\"' -f2 && officecli query /docs/retained.xlsx sheet >/dev/null && echo sheets && officecli query /docs/retained.xlsx 'cell:has(formula)' >/dev/null",
+      "expect": {
+        "exit": 1,
+        "stdout": "2\nsheets\n",
+        "stderr": "officecli query: memory exhausted\n"
+      },
+      "conformance_skip": "OfficeCLI runs under no workspace memory cap"
+    },
+    {
+      "id": "office_numeric_sheet_name_formula_preview",
+      "seq": 13600086,
+      "targets": [
+        "cli-office"
+      ],
+      "note": "Native OfficeCLI rewrites an unquoted Data reference to an unquoted numeric sheet name. Only the explicitly quoted numeric reference evaluates.",
+      "command": "officecli create /scratch/numeric.xlsx >/dev/null && officecli add /scratch/numeric.xlsx / --type sheet --prop name=Data >/dev/null && officecli set /scratch/numeric.xlsx /Data/A1 --prop value=13 >/dev/null && officecli set /scratch/numeric.xlsx /Sheet1/A1 --prop 'formula=Data!A1' >/dev/null && officecli set /scratch/numeric.xlsx /Data --prop name=2024 >/dev/null && officecli set /scratch/numeric.xlsx /Sheet1/A2 --prop \"formula='2024'!A1\" >/dev/null && mkdir -p /scratch/numeric-parts/xl/worksheets && cd /scratch/numeric-parts && unzip -p /scratch/numeric.xlsx xl/worksheets/sheet1.xml | sed -E 's#(</([[:alnum:]_]+:)?f>)<([[:alnum:]_]+:)?v>[^<]*</([[:alnum:]_]+:)?v>#\\1#g' > xl/worksheets/sheet1.xml && zip -q /scratch/numeric.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/numeric.xlsx /Sheet1/A1:A2 --depth 2 | grep '(cell)' | cut -d'\"' -f2",
+      "expect": {
+        "exit": 0,
+        "stdout": "#OCLI_NOTEVAL!\n13\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -209,12 +209,17 @@ class ByteSpool:
             await run_blocking(self._file.seek, 0)
             return self._file
 
-    async def output(self) -> ByteSource:
-        """Transfer the stored contents to a reader that owns their
-        lifetime, every write to scratch storage done first, so one that
-        fails fails here, with the spool closed."""
-        if self.size <= self.memory_limit:
-            data = await self.read(0, self.size)
+    async def output(self, offset: int = 0) -> ByteSource:
+        """Transfer the stored contents from ``offset`` to a reader that
+        owns their lifetime, every write to scratch storage done first, so
+        one that fails fails here, with the spool closed.
+
+        Args:
+            offset (int): where the reader's bytes start; what comes
+                before went out already.
+        """
+        if self.size - offset <= self.memory_limit:
+            data = await self.read(offset, self.size - offset)
             await self.close()
             return data
         try:
@@ -224,7 +229,9 @@ class ByteSpool:
         except BaseException:
             await self.close()
             raise
-        return OutputStream(self.stream(piece=IO_BUFFER_SIZE), self.close)
+        return OutputStream(
+            self.stream(offset, piece=IO_BUFFER_SIZE), self.close
+        )
 
     def hold(self) -> None:
         """Keep the spool open until ``unhold``, for a reader that took

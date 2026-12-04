@@ -14,10 +14,14 @@
 
 import type { LinearAccessor } from '../../../../accessor/linear.ts'
 import {
+  getViewer,
   resolveIssueId,
+  listTeamMembers,
   listTeams,
   listTeamLabels,
   listTeamProjects,
+  resolveUserId,
+  type IssueFields,
 } from '../../../../core/linear/client.ts'
 import { getIssue } from '../../../../core/linear/client.ts'
 import { materialize, type ByteSource } from '../../../../io/types.ts'
@@ -28,6 +32,7 @@ import { asObject, records, stringOf } from '../../../../utils/records.ts'
 import { rstripNewlines } from '../../../../utils/text.ts'
 
 const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/
+const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const DEC = new TextDecoder()
 
 export async function resolveIssue(accessor: LinearAccessor, token: string): Promise<string> {
@@ -35,22 +40,94 @@ export async function resolveIssue(accessor: LinearAccessor, token: string): Pro
   return token
 }
 
+/**
+ * A workflow state from its name, its ID or its type, in any case; a type such
+ * as `started` is the first state of that type.
+ */
 export async function resolveStateId(
   accessor: LinearAccessor,
-  stateId: string | null | undefined,
-  stateName: string | null | undefined,
+  teamId: string,
+  stateName: string,
 ): Promise<string> {
-  if (stateId !== undefined && stateId !== null && stateId !== '') return stateId
-  if (stateName === undefined || stateName === null || stateName === '') {
-    throw new Error('--state-id or --state-name is required')
-  }
   const teams = await listTeams(accessor.transport)
   for (const team of teams) {
-    for (const state of records(asObject(team.states).nodes)) {
-      if (state.name === stateName && typeof state.id === 'string') return state.id
+    if (team.id !== teamId) continue
+    const states = records(asObject(team.states).nodes)
+    for (const key of ['name', 'id', 'type']) {
+      const wanted = stateName.toLowerCase()
+      const found = states.find((state) => stringOf(state, key).toLowerCase() === wanted)
+      if (found !== undefined) return stringOf(found, 'id')
     }
   }
   throw enoent(stateName)
+}
+
+/** The team an issue is on. */
+export async function teamIdOf(accessor: LinearAccessor, issueId: string): Promise<string> {
+  const issue = await getIssue(accessor.transport, issueId)
+  return stringOf(asObject(issue.team), 'id')
+}
+
+/** Every member of every team, once. */
+export async function allUsers(accessor: LinearAccessor): Promise<Record<string, unknown>[]> {
+  const users = new Map<string, Record<string, unknown>>()
+  for (const team of await listTeams(accessor.transport)) {
+    for (const user of await listTeamMembers(accessor.transport, stringOf(team, 'id'))) {
+      const id = stringOf(user, 'id')
+      if (!users.has(id)) users.set(id, user)
+    }
+  }
+  return [...users.values()]
+}
+
+/** The user an email, name or ID names, in any case, or `me`. */
+export async function findUser(
+  accessor: LinearAccessor,
+  who: string,
+): Promise<Record<string, unknown>> {
+  if (who === 'me') return getViewer(accessor.transport)
+  const names = ['email', 'name', 'displayName', 'id']
+  const found = (await allUsers(accessor)).find((user) =>
+    names.some((key) => stringOf(user, key).toLowerCase() === who.toLowerCase()),
+  )
+  if (found === undefined) throw enoent(who)
+  return found
+}
+
+async function assigneeId(accessor: LinearAccessor, who: string): Promise<string> {
+  if (UUID_RE.test(who)) return who
+  if (who.includes('@')) return resolveUserId(accessor.transport, null, who)
+  return stringOf(await findUser(accessor, who), 'id')
+}
+
+/**
+ * Read the fields `issue create` and `issue update` share; the state and
+ * labels are named on the issue's team.
+ */
+export async function issueFields(
+  accessor: LinearAccessor,
+  fl: FlagView,
+  teamId: string,
+): Promise<IssueFields> {
+  const fields: IssueFields = {}
+  const assignee = fl.asStr('assignee')
+  if (assignee) fields.assigneeId = await assigneeId(accessor, assignee)
+  const priority = fl.asInt('priority')
+  if (priority !== undefined) fields.priority = priority
+  const state = fl.asStr('state')
+  if (state) fields.stateId = await resolveStateId(accessor, teamId, state)
+  const labels = fl.asList('label')
+  if (labels.length > 0) {
+    fields.labelIds = []
+    for (const name of labels) {
+      fields.labelIds.push(await resolveLabelId(accessor, teamId, null, name))
+    }
+  }
+  const dueDate = fl.asStr('due_date')
+  if (dueDate) fields.dueDate = dueDate
+  const parent = fl.asStr('parent')
+  if (parent) fields.parentId = await resolveIssue(accessor, parent)
+  return fields
 }
 
 export async function resolveLabelId(

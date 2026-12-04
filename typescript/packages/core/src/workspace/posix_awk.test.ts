@@ -147,7 +147,7 @@ it.each(interrupt.cases)(
     bytes.fill(test.unit.charCodeAt(0), prefix.length, prefix.length + size)
     bytes.set(new TextEncoder().encode('\nnext\n'), prefix.length + size)
     ram.store.files.set('/in', bytes)
-    const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
+    const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE, maxMemory: null })
     const controller = new AbortController()
     const originalDrain = Object.getOwnPropertyDescriptor(OpenStream.prototype, 'drain')
       ?.value as OpenStream['drain']

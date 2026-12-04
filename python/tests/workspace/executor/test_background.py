@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import sys
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -28,7 +30,9 @@ from mirage.io.async_line_iterator import (
     SharedInput,
     hold_inputs,
 )
-from mirage.shell.console import Channel, JobConsole
+from mirage.io.errors import PipeClosed
+from mirage.io.yield_budget import YIELD_SWITCHES
+from mirage.shell.console import Channel, JobConsole, JobOutput
 from mirage.types import Limit, MountMode, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
@@ -224,26 +228,65 @@ async def _slowly(line: str, monkeypatch: pytest.MonkeyPatch) -> str:
     return await (await ws.shell(line)).stdout_str()
 
 
-# Runners begin in the order they were started: a job begins before the
-# subshell or substitution after it in its line, and before the next
-# line, so each reads what the job's redirect wrote.
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "lines",
-    [
-        ["echo hi > /m/a & (cat /m/a); wait"],
-        ['echo hi > /m/a & echo "$(cat /m/a)"; wait'],
-        ["echo hi > /m/a &", "cat /m/a; wait"],
-    ],
-)
-async def test_a_job_begins_before_what_its_line_runs_next(lines):
+_RUNS_NEXT = [
+    ["echo hi > /m/a & (cat /m/a); wait"],
+    ['echo hi > /m/a & echo "$(cat /m/a)"; wait'],
+    ["echo hi > /m/a &", "cat /m/a; wait"],
+]
+
+
+async def _last_output(lines: list[str]) -> tuple[str, str]:
+    """What the last of ``lines`` writes, run in turn on a fresh workspace.
+
+    Args:
+        lines (list[str]): the lines, run one after another.
+    """
     ws = _workspace()
-    for line in lines:
-        result = await ws.shell(line)
-    assert (await result.stdout_str(), await result.stderr_str()) == (
-        "hi\n",
-        "",
-    )
+    try:
+        for line in lines:
+            result = await ws.shell(line)
+        return await result.stdout_str(), await result.stderr_str()
+    finally:
+        await ws.close()
+
+
+# A job runs first, up to its first wait: it begins before the subshell
+# or substitution after it in its line, and before the next line, so
+# each reads what the job's redirect wrote.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lines", _RUNS_NEXT)
+async def test_a_job_begins_before_what_its_line_runs_next(lines):
+    assert await _last_output(lines) == ("hi\n", "")
+
+
+# A budget yields for time at whichever check a slow host, or what else
+# the line ran, makes due. Wherever that falls, the job still runs first:
+# the loop's clock jumps past the interval at one read, each read in turn.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lines", _RUNS_NEXT)
+async def test_a_job_begins_first_whichever_check_yields_for_time(
+    lines, monkeypatch
+):
+    loop = asyncio.get_running_loop()
+    real = loop.time
+    jump = 2 * YIELD_SWITCHES * sys.getswitchinterval()
+    reads = 0
+    jump_at = 0
+
+    def clock() -> float:
+        nonlocal reads
+        reads += 1
+        return real() + (jump if reads == jump_at else 0.0)
+
+    monkeypatch.setattr(loop, "time", clock)
+    await _last_output(lines)
+    total = reads
+    overtaken = []
+    for jump_at in range(1, total + 1):
+        reads = 0
+        if (await _last_output(lines))[0] != "hi\n":
+            overtaken.append(jump_at)
+    assert overtaken == []
 
 
 def test_a_job_writing_while_its_redirect_opens_the_file_keeps_both(
@@ -722,6 +765,117 @@ async def test_a_session_at_its_process_cap_cannot_fork():
         await ws.close()
 
 
+class _Reader(JobConsole):
+    """Holds a line's writes until the test lets one go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed: asyncio.Future[None] = asyncio.Future()
+        self.writing = asyncio.Event()
+
+    async def emit(self, channel: Channel, data: bytes) -> None:
+        self.writing.set()
+        await self.closed
+
+    async def until_writing(self) -> AsyncIterator[bytes]:
+        """Input that ends once a write is held."""
+        await self.writing.wait()
+        yield b""
+
+
+# A job's write the line's reader holds is the job's wait, not its shell's:
+# the line goes on past the launch. The line's end closes its reader beneath
+# the write, and what it had not taken reaches the next line.
+@pytest.mark.asyncio
+async def test_a_job_writes_on_past_the_line_whose_reader_held_it():
+    ws = _workspace()
+    reader = _Reader()
+    try:
+        async with asyncio.timeout(5):
+            io = await ws.shell("echo hello & true", sink=reader)
+        assert io.exit_code == 0
+        reader.closed.set_exception(PipeClosed(2))
+        io = await ws.shell("wait %1; echo $?")
+        assert await io.stdout_str() == "llo\n0\n"
+    finally:
+        await ws.close()
+
+
+# A process substitution the shell keeps open outlives its line as a job
+# does, so a line's end beneath its write ends neither it nor a job it starts.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        "printf hello; echo on > /m/on",
+        "exec 2> /m/e; printf hello & echo on > /m/on; wait",
+    ],
+)
+async def test_a_kept_substitution_writes_on_past_its_line(body: str):
+    ws = _workspace()
+    reader = _Reader()
+    try:
+        async with asyncio.timeout(5):
+            io = await ws.shell(
+                f"exec 3> >({body}); cat",
+                stdin=reader.until_writing(),
+                sink=reader,
+            )
+            assert io.exit_code == 0
+            reader.closed.set_exception(PipeClosed(2))
+            io = await ws.shell("wait $!; cat /m/on")
+        assert await io.stdout_str() == "lloon\n"
+    finally:
+        await ws.close()
+
+
+# The pipe's reader has gone (a write to it fails) by the time the launch
+# lands what the job wrote: that ends the job alone, so the subshell still
+# runs its EXIT action.
+@pytest.mark.asyncio
+async def test_a_closed_pipe_under_a_launch_leaves_the_subshell_its_exit():
+    ws = _workspace()
+    try:
+        await ws.shell(
+            "(trap 'echo bye > /m/c' EXIT; "
+            "while (printf x); do sleep 0.001; done; exec 2> /m/e; "
+            "printf x & echo on > /m/on; wait) | head -c 0"
+        )
+        io = await ws.shell("cat /m/on /m/c")
+        assert await io.stdout_str() == "on\nbye\n"
+    finally:
+        await ws.close()
+
+
+# A fork refused once another job wrote: the launch lands what it
+# recorded, as a statement that leaves does.
+@pytest.mark.asyncio
+async def test_a_refused_fork_keeps_what_other_jobs_wrote(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    ws = _workspace()
+    jobs = ws.get_session(ws.default_session_id).tty.jobs
+
+    async def refuse(**_: Any) -> None:
+        await jobs.emit(Channel.STDOUT, b"other\n")
+        raise BlockingIOError
+
+    monkeypatch.setattr(ws.job_table, "submit", refuse)
+    try:
+        io = await ws.shell("exec 2> /m/err; echo first; echo hi & echo no")
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (
+            "first\nother\n",
+            "bash: fork: Resource temporarily unavailable\n",
+            254,
+        )
+    finally:
+        await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_a_runaway_loop_stops_at_the_process_cap():
     ws = _workspace()
@@ -895,7 +1049,7 @@ async def test_a_job_past_its_limit_ends_while_a_reader_holds_its_output(
         mode=MountMode.WRITE,
         command_limits={"@line": Limit(timeout_seconds=0.2)},
     )
-    ws.get_session(ws.default_session_id).tty.jobs = _Held()
+    ws.get_session(ws.default_session_id).tty.jobs = JobOutput(_Held())
     await ws.shell("seq 1 1000000000 &")
     async with asyncio.timeout(5):
         await ws.job_table.wait(1, ws.default_session_id)
@@ -942,6 +1096,67 @@ async def test_a_background_job_lets_go_of_its_readers_once(monkeypatch, line):
         [source] = held
         # A job killed before its runner started still lets the reader go,
         # whoever closes last; one that ran lets it go once.
+        assert source.lines.holders == 0
+        assert discarded.count(source.lines) == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("started", "ended"),
+    [
+        ("{ read x <&3; } &", "kill %1; wait; exec 3<&-"),
+        ("{ read x <&3; } & exec 3<&-", "kill %1; wait"),
+    ],
+    ids=["closed-after", "closed-before"],
+)
+async def test_a_job_killed_mid_read_lets_go_of_its_reader_once(
+    monkeypatch, started, ended
+):
+    # The kill lands inside the job's pull (the file has no newline, so
+    # `read` pulls past what `exec` buffered): the failed read closes the
+    # reader, and the job's hold ending after the shell closed fd 3 must
+    # not close it again.
+    held: list[SharedInput] = []
+
+    def hold(inputs: list[SharedInput]) -> list[SharedInput]:
+        sources = hold_inputs(inputs)
+        held.extend(sources)
+        return sources
+
+    discarded: list[AsyncLineIterator] = []
+    discard = AsyncLineIterator.discard
+
+    async def record(self: AsyncLineIterator) -> None:
+        discarded.append(self)
+        await discard(self)
+
+    pulling = asyncio.Event()
+    armed = False
+    pull = AsyncLineIterator._next_chunk
+
+    async def blocked(self: AsyncLineIterator) -> bytes:
+        if not armed:
+            return await pull(self)
+        pulling.set()
+        await asyncio.Event().wait()
+        return b""
+
+    monkeypatch.setattr(background, "hold_inputs", hold)
+    monkeypatch.setattr(AsyncLineIterator, "discard", record)
+    monkeypatch.setattr(AsyncLineIterator, "_next_chunk", blocked)
+    ws = _workspace()
+    try:
+        await ws.shell("printf x >/m/f")
+        await ws.shell("exec 3</m/f")
+        armed = True
+        await ws.shell(started)
+        async with asyncio.timeout(10):
+            await pulling.wait()
+        await ws.shell(ended)
+        await handed()
+        [source] = held
         assert source.lines.holders == 0
         assert discarded.count(source.lines) == 1
     finally:

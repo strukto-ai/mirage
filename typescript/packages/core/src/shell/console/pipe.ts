@@ -12,16 +12,24 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { SharedInput } from '../../io/async_line_iterator.ts'
 import { checkMemory } from '../../io/memory.ts'
 import { BytePipe, CAPACITY } from '../../io/pipe.ts'
+import type { ByteSource } from '../../io/types.ts'
 import { JobConsole } from './job_console.ts'
 import { Channel } from './types.ts'
+
+const READERS = new WeakMap<object, BytePipe>()
 
 /**
  * Route a shell's piped channels through the shared bounded byte pipe.
  * Stderr that is not piped goes on to `errors` as it is written, as a
  * pipeline stage's goes to the shell's own fd 2, or is kept here, checked
- * against the workspace's memory, when there is none. Mirrors Python's
+ * against the workspace's memory, when there is none. `ordered` is the last
+ * stage's, whose stdout reaches the shell's own fd as bash writes it there
+ * directly: stderr waits until the stdout written before it has been
+ * handed on, so the two keep their order where they meet (`{ a | b; }
+ * 2>&1`), never until a reader downstream asks for more. Mirrors Python's
  * `PipeConsole`.
  */
 export class PipeConsole extends JobConsole {
@@ -34,12 +42,23 @@ export class PipeConsole extends JobConsole {
     bufferBytes = CAPACITY,
     gate: (() => Promise<void> | null) | null = null,
     private errors?: JobConsole,
+    private readonly ordered = false,
   ) {
     super()
-    this.pipe = new BytePipe(bufferBytes, false, gate)
+    this.pipe = new BytePipe(bufferBytes, false, gate, true)
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
+    if (
+      channel === Channel.STDERR &&
+      !this.pipeStderr &&
+      this.ordered &&
+      this.errors !== undefined
+    ) {
+      // The wait can see the pipeline fail and go quiet, so where the stderr
+      // goes is decided after it.
+      await this.pipe.handed()
+    }
     if (channel === Channel.STDERR && !this.pipeStderr && this.errors !== undefined) {
       if (!this.finished && !this.store.closed) await this.errors.emit(channel, data)
     } else if (channel !== Channel.STDOUT && !this.pipeStderr) {
@@ -100,6 +119,25 @@ export class PipeConsole extends JobConsole {
   }
 
   stream(): AsyncGenerator<Uint8Array> {
-    return this.pipe.stream(true)
+    const reader = this.pipe.stream(true)
+    READERS.set(reader, this.pipe)
+    return reader
+  }
+
+  /**
+   * Name the inputs this pipe's writer reads, so the writer goes on past a
+   * reader that left only while they are steadily fed too (`BytePipe.runsOn`):
+   * its stdin, which may wait on anything unless it is none, bytes or another
+   * shell pipe, and the `<( )` open where it runs, which it may read by path
+   * (`substitutions`, from `EvaluationContext.substitutionPipes`). Mirrors
+   * Python's `reads`.
+   */
+  reads(stdin: ByteSource | null, substitutions: readonly BytePipe[]): void {
+    this.pipe.feeders.push(...substitutions)
+    const given = stdin instanceof SharedInput ? stdin.lines.input : stdin
+    if (given === null || given instanceof Uint8Array) return
+    const feeder = READERS.get(given) ?? null
+    if (feeder === null) this.pipe.fedUnsteadily = true
+    else this.pipe.feeders.push(feeder)
   }
 }

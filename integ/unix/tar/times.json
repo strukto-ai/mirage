@@ -22,6 +22,96 @@
         "C"
       ],
       "note": "tar -x restores each member's mtime, a directory's included, and -m leaves the extraction time."
+    },
+    {
+      "id": "tar_compares_members_with_files_and_catenates_archives",
+      "seq": 615009,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_td/d; printf 'one\\n' > /data/mo_td/d/a; printf 'two\\n' > /data/mo_td/d/b; touch -d '2001-02-03 04:05:06' /data/mo_td/d/a /data/mo_td/d/b; cd /data/mo_td; tar -cf t.tar d/a d/b; tar -df t.tar; echo rc=$?; printf 'ONE\\n' > d/a; touch -d '2001-02-03 04:05:06' d/a; printf 'longer\\n' > d/b; touch -d '2002-02-03 04:05:06' d/b; tar -df t.tar; echo rc=$?; rm d/b; tar -dvf t.tar; echo rc=$?; tar -cf u.tar d/a; tar -Af t.tar u.tar; tar -tf t.tar; echo rc=$?; tar -Af t.tar missing.tar; echo rc=$?; cd /; rm -r /data/mo_td",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\nd/a: Contents differ\nd/b: Mod time differs\nd/b: Size differs\nrc=1\nd/a\nd/a: Contents differ\nd/b\nrc=1\nd/a\nd/b\nd/a\nrc=0\nrc=2\n",
+        "stderr": "tar: d/b: Warning: Cannot stat: No such file or directory\ntar: missing.tar: Cannot open: No such file or directory\ntar: Exiting with failure status due to previous errors\n"
+      }
+    },
+    {
+      "id": "tar_catenates_listed_archives_and_compares_the_root",
+      "seq": 615012,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_tar2/d1 /data/mo_tar2/d2 /data/mo_tar2/e; touch /data/mo_tar2/d1/x /data/mo_tar2/d2/y /data/mo_tar2/e/z; (cd /data/mo_tar2 && tar -c --no-recursion -f a.tar d* --recursion e && tar -tf a.tar && echo b.tar > list && tar -cf b.tar e/z && tar -Af a.tar -T list; echo rc=$?; tar -tf a.tar | wc -l; tar -C e -cf c.tar . && tar -C e -dvf c.tar; echo rc=$?); rm -r /data/mo_tar2",
+      "expect": {
+        "exit": 0,
+        "stdout": "d1/\nd2/\ne/\ne/z\nrc=0\n5\n./\n./z\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "tar_fails_every_mode_over_an_option_its_list_holds",
+      "seq": 615016,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_tl; cd /data/mo_tl; echo x > f; echo y > g; tar -cf a.tar f; tar -cf b.tar g; printf -- '--bogus\\nb.tar\\n' > list; tar -Af a.tar -T list; echo rc=$?; printf -- '--bogus\\nf\\n' > names; tar -tf a.tar -T names; echo rc=$?; tar -xOf a.tar -T names; echo rc=$?; tar -df a.tar -T names; echo rc=$?; tar --delete -f a.tar -T names; echo rc=$?; tar -tf a.tar; cd /; rm -r /data/mo_tl",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\nf\nrc=2\nx\nrc=2\nrc=2\nrc=2\ng\n",
+        "stderr": "tar: list:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\n"
+      }
+    },
+    {
+      "id": "tar_compare_follows_a_link_in_a_members_place_under_h",
+      "seq": 615019,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_th; cd /data/mo_th; printf x > f; touch -d '2001-02-03 04:05:06' f; ln -s f l; tar -chf a.tar l; tar -dhf a.tar; echo rc=$?; tar -df a.tar; echo rc=$?; printf yy > f; touch -d '2001-02-03 04:05:06' f; tar -dhf a.tar; echo rc=$?; rm l; ln -s nope l; tar -df a.tar; echo rc=$?; tar -dhf a.tar; echo rc=$?; cd /; rm -r /data/mo_th",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\nl: File type differs\nrc=1\nl: Size differs\nrc=1\nl: File type differs\nrc=1\nrc=1\n",
+        "stderr": "tar: l: Warning: Cannot stat: No such file or directory\n"
+      }
+    },
+    {
+      "id": "tar_compare_holds_a_hard_link_to_both_its_names",
+      "seq": 615020,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_tk; cd /data/mo_tk; printf %s 'H4sIAAAAAAACA+3UMQ7CMBAEQD/FT7BDsN9DE9FFSoLE8znRQREqEIiZZnW2Czd7U3q/Eto43jM8Z6ip9OHQeqnHNsR5jynl8oG/pcu6nZac0zLP2967V/c/6pr4Z+ev6H957H+NDRD9r5P+AwAAAAAAAADAnhum9lpbACgAAA==' | base64 -d > a.tgz; printf x > f; TZ=UTC touch -d '2001-02-03 04:05:06' f; tar -dzf a.tgz; echo rc=$?; cp -p f h; tar -dzf a.tgz; echo rc=$?; rm h; ln -s f h; tar -dzf a.tgz; echo rc=$?; tar -dzhf a.tgz; echo rc=$?; rm f; tar -dzf a.tgz h; echo rc=$?; cd /; rm -r /data/mo_tk",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nh: Not linked to f\nrc=1\nh: Not linked to f\nrc=1\nrc=0\nrc=1\n",
+        "stderr": "tar: h: Warning: Cannot stat: No such file or directory\ntar: f: Warning: Cannot stat: No such file or directory\n"
+      }
+    },
+    {
+      "id": "tar_reads_recursion_lines_in_a_files_from_list",
+      "seq": 615026,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_tr/d/x /data/mo_tr/e/y; touch /data/mo_tr/d/x/f /data/mo_tr/e/y/f; printf -- '--no-recursion\\n/data/mo_tr/d\\n--recursion\\n/data/mo_tr/e\\n' > /data/mo_tr/L; tar -cf /data/mo_tr/a.tar -T /data/mo_tr/L 2>/dev/null; echo rc=$?; tar -tf /data/mo_tr/a.tar; rm -r /data/mo_tr",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\ndata/mo_tr/d/\ndata/mo_tr/e/\ndata/mo_tr/e/y/\ndata/mo_tr/e/y/f\n",
+        "stderr": ""
+      }
     }
   ]
 }

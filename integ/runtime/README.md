@@ -151,6 +151,15 @@ separated); CI's `integ-sandboxes` job runs `sandbox` with
 | `MIRAGE_INTEG_KUBERNETES_POD`                | kubernetes                                          |
 | `MIRAGE_INTEG_SANDLOCK`                      | sandlock                                            |
 
+CI starts both runners behind the CLI runner's step (`parallel.sh`). Once
+that step ends, each runner still at work gets a helper per spare core
+(`INTEG_RUNTIME_HELPERS` sets another count): the same runner under
+`INTEG_RUNTIME_HELPER=1`. A host's runners share the folder
+`INTEG_RUNTIME_CLAIMS` names, and a case runs in the one that makes its
+directory there first. A helper takes only a case that shares nothing with
+another (in-process machines, mounts under the run's own name), so the
+rest still run one at a time.
+
 With `INTEG_RUNTIME_STRICT=1` an unmet requirement fails instead of
 skipping. `MIRAGE_INTEG_BOX_MOUNTS` says the docker, e2b, microsandbox or
 kubernetes guest has sshfs, FUSE, and a mount of its own at `/boxdata` holding `own.txt`

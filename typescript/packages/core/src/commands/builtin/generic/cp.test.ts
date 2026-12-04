@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { readFileSync } from 'node:fs'
+import { ensureStream } from '../../../io/stream.ts'
 import { materialize, type ByteSource, IOResult } from '../../../io/types.ts'
 
 import { mountKey } from '../../../utils/key_prefix.ts'
@@ -55,8 +57,10 @@ import { BaseVFS } from '../../../vfs/base.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { stderrStr, stdoutStr } from '../../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
+const ENC = new TextEncoder()
 
 function key(p: PathSpec | string): string {
   return rstripSlash(typeof p === 'string' ? p : p.virtual)
@@ -355,6 +359,88 @@ describe('transferFile', () => {
     expect(copied).toBe(true)
     expect(errors).toEqual([])
     expect(files.get('/d/a.txt')).toEqual(new Uint8Array([65, 65, 65]))
+  })
+
+  it('writes a forced copy of standard input as it arrives', async () => {
+    // Mirrors test_a_forced_copy_of_standard_input_writes_as_it_arrives. The
+    // source sends its second piece only once the destination took the first:
+    // a copy that read standard input to its end before its first write would
+    // wait on it for good.
+    const files = new Map<string, Uint8Array>()
+    const { strategy } = makePrimitive(files, new Set(['/d']), {})
+    let took: () => void = () => undefined
+    const taken = new Promise<void>((resolve) => {
+      took = resolve
+    })
+    async function* read(): AsyncGenerator<Uint8Array> {
+      yield ENC.encode('one')
+      await taken
+      yield ENC.encode('two')
+    }
+    const write = async (p: PathSpec, data: ByteSource): Promise<void> => {
+      let got = ''
+      for await (const chunk of ensureStream(data)) {
+        got += DEC.decode(chunk)
+        took()
+      }
+      files.set(p.virtual, ENC.encode(got))
+    }
+    const errors: string[] = []
+    const copied = await transferFile(
+      { ...strategy, read, write },
+      spec('/dev/stdin'),
+      spec('/d/out'),
+      'cp',
+      errors,
+      (path) => Promise.reject(new Error(`nothing refused ${path.virtual}`)),
+    )
+    expect(copied).toBe(true)
+    expect(errors).toEqual([])
+    expect(DEC.decode(files.get('/d/out'))).toBe('onetwo')
+  })
+
+  it('gives the second try of a forced copy what the first took', async () => {
+    // Mirrors test_a_forced_copy_gives_its_second_try_what_the_first_took.
+    const files = new Map<string, Uint8Array>()
+    const { strategy } = makePrimitive(files, new Set(['/d']), {})
+    const opened: string[] = []
+    const tries: string[] = []
+    const removed: string[] = []
+    async function* read(p: PathSpec): AsyncGenerator<Uint8Array> {
+      opened.push(p.virtual)
+      yield await Promise.resolve(ENC.encode('one'))
+      yield ENC.encode('two')
+    }
+    const write = async (p: PathSpec, data: ByteSource): Promise<void> => {
+      let got = ''
+      for await (const chunk of ensureStream(data)) {
+        got += DEC.decode(chunk)
+        if (tries.length === 0) {
+          tries.push(got)
+          throw eacces(p)
+        }
+      }
+      tries.push(got)
+      files.set(p.virtual, ENC.encode(got))
+    }
+    const errors: string[] = []
+    const copied = await transferFile(
+      { ...strategy, read, write },
+      spec('/dev/stdin'),
+      spec('/d/out'),
+      'cp',
+      errors,
+      (path) => {
+        removed.push(path.virtual)
+        return Promise.resolve()
+      },
+    )
+    expect(copied).toBe(true)
+    expect(errors).toEqual([])
+    expect(opened, 'standard input is read once').toEqual(['/dev/stdin'])
+    expect(tries).toEqual(['one', 'onetwo'])
+    expect(removed).toEqual(['/d/out'])
+    expect(DEC.decode(files.get('/d/out'))).toBe('onetwo')
   })
 })
 
@@ -754,6 +840,39 @@ describe('per-entry policy still materializes directories', () => {
     expect(io.exitCode).toBe(0)
     expect(used).toBe(whole)
     expect(dirs.has('/c')).toBe(true)
+  })
+
+  it('copies a tree wanted cloned entry by entry', async () => {
+    // No store clones a file, so a tree --reflink=always copies is never the
+    // store's one-call copy: its directories are made and each file is
+    // refused.
+    const files = new Map([['/t/f.txt', new Uint8Array([70])]])
+    const dirs = new Set(['/t', '/t/empt'])
+    const { stat, copy, find, mkdir } = typedBackend(files, dirs)
+    let used = false
+    const dirCopy = (_src: PathSpec, dst: PathSpec): Promise<void> => {
+      used = true
+      dirs.add(key(dst))
+      return Promise.resolve()
+    }
+    const dispatch: DispatchFn = () => Promise.resolve([null, new IOResult()])
+    const [, io] = await cpGeneric(
+      ['/t', '/c'].map(spec),
+      stat,
+      { copy, find, dirCopy, mkdir },
+      cpFlags({ recursive: true, reflink: 'always' }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      dispatch,
+    )
+    expect([used, io.exitCode]).toEqual([false, 1])
+    expect(new TextDecoder().decode(io.stderr as Uint8Array)).toBe(
+      "cp: failed to clone '/c/f.txt' from '/t/f.txt': Operation not supported\n",
+    )
+    expect([dirs.has('/c'), files.has('/c/f.txt')]).toEqual([true, false])
   })
 
   it.each([walkDeclined, enotsup])(
@@ -1301,4 +1420,87 @@ describe('the preserve, link, parent and attribute options', () => {
       await ws.close()
     }
   })
+})
+
+type CopyCase = [line: string, stdout: string, stderr: string, status: number]
+type RefusalCase = [faults: ConstructorParameters<typeof FaultRAM>[0], ...CopyCase]
+
+const copyCases = JSON.parse(
+  readFileSync(
+    new URL('../../../../../../../integ/fixtures/commands/cp.json', import.meta.url),
+    'utf8',
+  ),
+) as {
+  single_mount: CopyCase[]
+  cross_mount: CopyCase[]
+  refusals: RefusalCase[]
+  cross_mount_refusals: RefusalCase[]
+  stdin_links: CopyCase[]
+}
+
+async function checkCopyCase(
+  ws: Workspace,
+  [line, stdout, stderr, status]: CopyCase,
+): Promise<void> {
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+}
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_cp.py.
+it.each(copyCases.single_mount)('answers %s as GNU coreutils does', async (...row) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  await checkCopyCase(ws, row)
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a fresh
+// directory holding a directory m, which mirage mounts on its own; the
+// hard-link rows were pinned with a tmpfs mounted at m. Mirrors test_cp.py.
+it.each(copyCases.cross_mount)('answers %s across mounts as GNU coreutils does', async (...row) => {
+  const ws = new Workspace(
+    { '/data': new RAMVFS(), '/data/m': new RAMVFS() },
+    { mode: MountMode.WRITE },
+  )
+  await checkCopyCase(ws, row)
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_cp.py.
+it.each(copyCases.refusals)('refuses %j for %s as GNU does', async (faults, ...row) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  await checkCopyCase(ws, row)
+})
+
+// A copy from another mount goes through transferFile. GNU's -f does not
+// depend on the device: these are the outputs coreutils 9.7 gives an
+// unprivileged user on one device, each refusal made there by a chmod and here
+// by the mount. Mirrors test_cp_f_across_mounts_removes_a_refused_destination.
+it.each(copyCases.cross_mount_refusals)(
+  '-f across mounts answers %j for %s as GNU does',
+  async (faults, ...row) => {
+    const ws = new Workspace(
+      { '/data': new FaultRAM(faults), '/data/m': new RAMVFS() },
+      { mode: MountMode.WRITE },
+    )
+    await checkCopyCase(ws, row)
+  },
+)
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a fresh
+// directory: /dev/stdin is root's link to /proc/self/fd/0, and /dev/fd/0 the
+// owner's link to what the descriptor has open, gone with none open.
+it.each(copyCases.stdin_links)('cp sees the stdin names in %s as Linux links', async (...row) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  await checkCopyCase(ws, row)
 })

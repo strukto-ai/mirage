@@ -4,7 +4,7 @@
 //! next header; a member whose data runs out ends it. Meta headers (GNU long
 //! names, pax records) shape the member after them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::Deserialize;
 
@@ -16,13 +16,16 @@ use super::{
     Codec, Config, Exclusion, FAILED, FATAL, FEED, Mode, TRAILER, WINDOW, escaped, lines,
     open_failure, read, trimmed,
 };
-use crate::Stream;
+use crate::constants::MAX_LINKS;
 use crate::glob::CompiledGlob;
 use crate::request::{Opening, Reply, Request};
 use crate::task::{File, Host};
+use crate::{Stream, latin1_bytes};
 
 /// The archive's input.
 const ARCHIVE: u32 = 1;
+/// The input of the file `-d` reads beside a member.
+const COMPARED: u32 = 2;
 const NOT_TAR: &str = "tar: This does not look like a tar archive";
 const SKIPPING: &str = "tar: Skipping to next header";
 const UNEXPECTED_EOF: &str = "tar: Unexpected EOF in archive";
@@ -45,6 +48,12 @@ const MAX_ZEROS: u64 = 1 << 20;
 /// it is asked to make; an extracted entry wanting it needs no chmod.
 const FRESH_FILE: u32 = 0o644;
 const FRESH_DIR: u32 = 0o755;
+
+/// What a compressor's stream reports, of which tar reads the failure.
+#[derive(Deserialize)]
+struct Report {
+    failure: Option<Failure>,
+}
 
 /// A compressor's failure as its stream reports it.
 #[derive(Deserialize)]
@@ -71,6 +80,7 @@ impl Failure {
 /// The archive's bytes as the host sends them.
 pub(super) struct Raw<'h> {
     host: &'h Host,
+    fd: u32,
     open: Option<(Vec<u8>, Opening)>,
     data: Vec<u8>,
     used: usize,
@@ -83,12 +93,27 @@ impl<'h> Raw<'h> {
     pub(super) fn new(host: &'h Host, open: (Vec<u8>, Opening)) -> Raw<'h> {
         Raw {
             host,
+            fd: ARCHIVE,
             open: Some(open),
             data: Vec::new(),
             used: 0,
             ended: false,
             error: None,
         }
+    }
+
+    /// Another of the host's operands, read on an input of its own: the
+    /// one at `place` among them, the archive being the first.
+    pub(super) fn operand(host: &'h Host, name: &[u8], place: usize) -> Raw<'h> {
+        Raw {
+            fd: place as u32,
+            ..Raw::new(host, (name.to_vec(), Opening::Operand(place)))
+        }
+    }
+
+    /// Let go of the input.
+    pub(super) async fn close(&self) {
+        self.host.ask(Request::Close { fd: self.fd }).await;
     }
 
     /// The archive `config` names, its first blocks read. A backend that
@@ -125,7 +150,7 @@ impl<'h> Raw<'h> {
             self.used = 0;
         }
         while !self.ended && self.unused().len() < want {
-            match read(self.host, ARCHIVE, self.open.take()).await {
+            match read(self.host, self.fd, self.open.take()).await {
                 Ok((data, end)) => {
                     if self.data.is_empty() {
                         self.data = data;
@@ -275,8 +300,9 @@ impl<'h> Input<'h> {
                 let mut report = Vec::new();
                 codec.take_stderr(&mut report);
                 if !report.is_empty() {
-                    self.failure =
-                        Some(serde_json::from_slice(&report).expect("a codec reports its failure"));
+                    let report: Report =
+                        serde_json::from_slice(&report).expect("a codec reports its failure");
+                    self.failure = report.failure;
                 }
             }
         }
@@ -465,12 +491,78 @@ impl Holes {
     }
 }
 
+/// A member's data against a file of the host's, read beside it.
+struct Compared {
+    open: Option<(Vec<u8>, Opening)>,
+    held: Vec<u8>,
+    ended: bool,
+    /// The file ended before the member's data did, or went on past it.
+    uneven: bool,
+    /// The two hold a different byte somewhere.
+    differs: bool,
+    /// Why the file could not be read.
+    error: Option<Reply>,
+}
+
+impl Compared {
+    fn new(path: &[u8]) -> Compared {
+        Compared {
+            open: Some((path.to_vec(), Opening::File)),
+            held: Vec::new(),
+            ended: false,
+            uneven: false,
+            differs: false,
+            error: None,
+        }
+    }
+
+    async fn more(&mut self, host: &Host) {
+        match read(host, COMPARED, self.open.take()).await {
+            Ok((data, end)) => {
+                self.held = data;
+                self.ended = end;
+            }
+            Err(reply) => {
+                self.error = Some(*reply);
+                self.ended = true;
+            }
+        }
+    }
+
+    async fn take(&mut self, host: &Host, mut data: &[u8]) {
+        while !data.is_empty() && !self.uneven {
+            while self.held.is_empty() && !self.ended {
+                self.more(host).await;
+            }
+            if self.held.is_empty() {
+                self.uneven = true;
+                return;
+            }
+            let n = data.len().min(self.held.len());
+            self.differs |= self.held[..n] != data[..n];
+            self.held.drain(..n);
+            data = &data[n..];
+        }
+    }
+
+    /// See whether the file goes on past the member's data, and let go of
+    /// it.
+    async fn finish(&mut self, host: &Host) {
+        while self.held.is_empty() && !self.ended {
+            self.more(host).await;
+        }
+        self.uneven |= !self.held.is_empty();
+        host.ask(Request::Close { fd: COMPARED }).await;
+    }
+}
+
 /// Where a member's data goes.
 enum Sink<'a> {
     Skip,
     Keep(&'a mut Vec<u8>),
     Print,
     File(&'a mut File),
+    Compare(&'a mut Compared),
 }
 
 impl Sink<'_> {
@@ -487,8 +579,25 @@ impl Sink<'_> {
                     *self = Sink::Skip;
                 }
             }
+            Sink::Compare(compared) => compared.take(host, data).await,
         }
     }
+}
+
+/// What `--compare` calls a member: its name as the archive holds it,
+/// `./` and all, past `--strip-components` of it and without its trailing
+/// slashes. A member stripped away is called nothing.
+fn compared(name: &[u8], strip: usize) -> &[u8] {
+    let slashes = |text: &[u8]| text.iter().take_while(|&&b| b == b'/').count();
+    let mut rest = trimmed(name);
+    for _ in 0..strip {
+        rest = &rest[slashes(rest)..];
+        match rest.iter().position(|&b| b == b'/') {
+            Some(at) => rest = &rest[at + 1 + slashes(&rest[at + 1..])..],
+            None => return &[],
+        }
+    }
+    rest
 }
 
 /// What GNU removes from a member's name before it uses it: everything
@@ -512,6 +621,7 @@ fn prefix(name: &[u8]) -> &[u8] {
 /// The operands that select members, and which of them have.
 pub(super) struct Selection {
     selectors: Vec<Vec<u8>>,
+    exact: Vec<bool>,
     globs: Vec<CompiledGlob>,
     wildcards: Option<bool>,
     unanchored: bool,
@@ -537,6 +647,7 @@ impl Selection {
         Selection {
             found: vec![false; selectors.len()],
             selectors,
+            exact: config.exact.clone(),
             globs,
             wildcards: config.wildcards,
             unanchored: config.unanchored,
@@ -588,15 +699,17 @@ impl Selection {
     }
 
     /// Whether selector `index` names `name` or a directory above it,
-    /// from its start or, unanchored, from after any slash.
+    /// from its start or, unanchored, from after any slash. One typed
+    /// after `--no-recursion` names `name` alone.
     fn names(&self, index: usize, name: &[u8]) -> bool {
+        let alone = self.exact.get(index).copied().unwrap_or(false);
         let mut start = 0;
         loop {
             let tail = &name[start..];
             let ends = tail
                 .iter()
                 .enumerate()
-                .filter(|(_, byte)| **byte == b'/')
+                .filter(|(_, byte)| **byte == b'/' && !alone)
                 .map(|(at, _)| at)
                 .chain([tail.len()]);
             if ends.into_iter().any(|end| self.same(index, &tail[..end])) {
@@ -655,15 +768,30 @@ fn normalized(path: &[u8]) -> Vec<Vec<u8>> {
     parts
 }
 
+/// Where `-d` looks for a name landing at `path` with these components:
+/// the root for one that names the root itself, the base for one stripped
+/// to nothing.
+fn spot<'p>(path: &'p [u8], parts: &[Vec<u8>]) -> &'p [u8] {
+    match trimmed(path) {
+        [] => b"/",
+        place if parts.is_empty() => place,
+        _ => path,
+    }
+}
+
 /// The run's state across members.
 struct Run<'c, 'h> {
     config: &'c Config,
     host: &'h Host,
     /// Every stderr line so far, in the order GNU says them.
     notices: Vec<Vec<u8>>,
-    removed: HashSet<Vec<u8>>,
+    /// Each prefix said removed, and from what: member names or hard
+    /// link targets.
+    removed: HashSet<(&'static str, Vec<u8>)>,
     selection: Selection,
     failed: bool,
+    /// `-d` found a member that differs or is not there: tar's exit 1.
+    differs: bool,
     rows: Rows,
     made: HashSet<Vec<u8>>,
     /// Each directory member, its mode and time given once the run ends
@@ -753,6 +881,153 @@ impl Run<'_, '_> {
         }
     }
 
+    /// Say one way a member differs from what stands in its place, on
+    /// standard output, or on standard error when -O holds the output for
+    /// the members' data.
+    fn differ(&mut self, shown: &[u8], what: &str) {
+        let line = [shown, b": ", what.as_bytes()].concat();
+        if self.config.to_stdout {
+            self.say(line);
+        } else {
+            self.host.print(&[&line[..], b"\n"].concat());
+        }
+        self.differs = true;
+    }
+
+    /// Warn that a member has nothing in its place.
+    fn absent(&mut self, shown: &[u8], call: &str) {
+        let tail = format!(": Warning: Cannot {call}: No such file or directory");
+        self.say([b"tar: ", shown, tail.as_bytes()].concat());
+        self.differs = true;
+    }
+
+    /// One member against what stands where it would be extracted, as
+    /// `--compare` reports it: its name under -v, then a line for each way
+    /// the two differ, the mode, the time and the size before the contents,
+    /// which are read only when the sizes agree. A directory is held to its
+    /// type and mode, a link to what it holds, a hard link to the file its
+    /// target names, and under -h a link in a member's place stands for
+    /// what it leads to. Owners are not compared: no
+    /// backend numbers them. False when the input ended inside the member.
+    async fn compare(
+        &mut self,
+        input: &mut Input<'_>,
+        member: &Member,
+        path: &[u8],
+        shown: &[u8],
+    ) -> bool {
+        let (config, host) = (self.config, self.host);
+        if config.verbose {
+            let mut row = if config.long {
+                self.rows.row(member)
+            } else {
+                escaped(&member.name)
+            };
+            row.push(b'\n');
+            host.print(&row);
+        }
+        if shown.is_empty() {
+            self.absent(shown, "stat");
+            return input.skip(member.size).await;
+        }
+        if member.kind == Kind::Link {
+            let (reply, _) = host
+                .ask(Request::Readlink {
+                    path: path.to_vec(),
+                })
+                .await;
+            match reply.target {
+                Some(target) if target != crate::byte_text(&member.target) => {
+                    self.differ(shown, "Symlink differs");
+                }
+                Some(_) => {}
+                None if crate::request::failed(&reply) && !reply.names(&["ENOENT"]) => {
+                    self.cannot(shown, "readlink", &crate::request::failure_text(&reply));
+                }
+                None if host.stat(path).await.is_some() => {
+                    self.cannot(shown, "readlink", b"Invalid argument");
+                }
+                None => self.absent(shown, "readlink"),
+            }
+            return input.skip(member.size).await;
+        }
+        if member.kind == Kind::Hard {
+            self.compare_link(member, path, shown).await;
+            return input.skip(member.size).await;
+        }
+        if !matches!(member.kind, Kind::File | Kind::Dir | Kind::Other(_)) {
+            return input.skip(member.size).await;
+        }
+        let (found, _) = host
+            .ask(Request::Stat {
+                path: path.to_vec(),
+            })
+            .await;
+        let (link, _) = host
+            .ask(Request::Readlink {
+                path: path.to_vec(),
+            })
+            .await;
+        let Some(kind) = found.kind.as_deref() else {
+            // A link to nothing is a link, the wrong type, unless -h
+            // follows it; a stat that fails but for a missing name is an
+            // error, not a difference.
+            if link.target.is_some() && !config.dereference {
+                self.differ(shown, "File type differs");
+            } else if crate::request::failed(&found) && !found.names(&["ENOENT"]) {
+                self.cannot(shown, "stat", &crate::request::failure_text(&found));
+            } else {
+                self.absent(shown, "stat");
+            }
+            return input.skip(member.size).await;
+        };
+        let wanted = if member.kind == Kind::Dir {
+            "dir"
+        } else {
+            "file"
+        };
+        if kind != wanted || (link.target.is_some() && !config.dereference) {
+            self.differ(shown, "File type differs");
+            return input.skip(member.size).await;
+        }
+        if found
+            .mode
+            .is_some_and(|mode| mode & 0o7777 != member.mode & 0o7777)
+        {
+            self.differ(shown, "Mode differs");
+        }
+        if member.kind == Kind::Dir {
+            return input.skip(member.size).await;
+        }
+        if found.mtime.is_some_and(|mtime| mtime != member.mtime) {
+            self.differ(shown, "Mod time differs");
+        }
+        let size = member
+            .sparse
+            .as_ref()
+            .map_or(member.size, |sparse| sparse.real);
+        if found.length.is_some_and(|length| length != size) {
+            self.differ(shown, "Size differs");
+            return input.skip(member.size).await;
+        }
+        let mut compared = Compared::new(path);
+        let whole = input.data(member, &mut Sink::Compare(&mut compared)).await;
+        compared.finish(host).await;
+        if let Some(reply) = &compared.error {
+            let text = crate::request::failure_text(reply);
+            self.say([b"tar: ", shown, b": Cannot open: ", &text].concat());
+            self.failed = true;
+        } else if compared.uneven {
+            self.differ(shown, "Size differs");
+        } else if compared.differs {
+            self.differ(shown, "Contents differ");
+        }
+        if !whole {
+            self.say(UNEXPECTED_EOF);
+        }
+        whole
+    }
+
     /// Whether anything stands at a path, a link to nothing included.
     async fn taken(&self, path: &[u8]) -> bool {
         if self.host.stat(path).await.is_some() {
@@ -763,15 +1038,149 @@ impl Run<'_, '_> {
         reply.target.is_some()
     }
 
-    /// Say once a run each prefix a member's name loses.
-    fn announce(&mut self, name: &[u8]) {
+    /// Say once a run each prefix a member's name, or a hard link's
+    /// target (`what`), loses.
+    fn announce(&mut self, name: &[u8], what: &'static str) {
         if self.config.absolute {
             return;
         }
         let prefix = prefix(name);
-        if !prefix.is_empty() && self.removed.insert(prefix.to_vec()) {
-            let line = [b"tar: Removing leading `", prefix, b"' from member names"].concat();
+        if !prefix.is_empty() && self.removed.insert((what, prefix.to_vec())) {
+            let line = [
+                b"tar: Removing leading `",
+                prefix,
+                b"' from ",
+                what.as_bytes(),
+            ]
+            .concat();
             self.say(line);
+        }
+    }
+
+    /// A hard link's target as `--transform` leaves it, past what GNU
+    /// removes from its front.
+    fn linked(&self, member: &Member) -> Vec<u8> {
+        let mut name = self.config.transformed(&member.target, Scope::Hard);
+        if !self.config.absolute {
+            let lost = prefix(&name).len();
+            name.drain(..lost);
+        }
+        name
+    }
+
+    /// Where a name, its front already cut, lands: the root it goes under,
+    /// none for one `-P` or an absolute `--one-top-level` places, and its
+    /// components there.
+    fn landing(&self, name: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
+        let config = self.config;
+        if config.absolute && config.strip == 0 {
+            let joined = if name.starts_with(b"/") {
+                name.to_vec()
+            } else {
+                [&config.base[..], b"/", name].concat()
+            };
+            (Vec::new(), normalized(&joined))
+        } else if config.top.as_ref().is_some_and(|top| top.starts_with(b"/")) {
+            (Vec::new(), self.parts(name))
+        } else {
+            (config.base.clone(), self.parts(name))
+        }
+    }
+
+    /// Whether a name stands where `-d` looks: what a link there leads to
+    /// under `-h`, else the name itself, a link to nothing included; why
+    /// its stat failed, when it failed but for a missing name.
+    async fn stands(&self, path: &[u8]) -> Result<bool, Vec<u8>> {
+        if !self.config.dereference {
+            let path = path.to_vec();
+            let (link, _) = self.host.ask(Request::Readlink { path }).await;
+            if link.target.is_some() {
+                return Ok(true);
+            }
+        }
+        let path = path.to_vec();
+        let (found, _) = self.host.ask(Request::Stat { path }).await;
+        if found.kind.is_some() {
+            Ok(true)
+        } else if crate::request::failed(&found) && !found.names(&["ENOENT"]) {
+            Err(crate::request::failure_text(&found))
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Say that a call on a member's name failed, and fail the run.
+    fn cannot(&mut self, shown: &[u8], call: &str, why: &[u8]) {
+        let line = [b"tar: ", shown, b": Cannot ", call.as_bytes(), b": ", why].concat();
+        self.say(line);
+        self.failed = true;
+    }
+
+    /// Where a name leads, as a lookup goes: through each link on the way,
+    /// the last one too under `-h`. No backend keeps a second name for a
+    /// file, so two names are one file only when they lead to one place.
+    async fn resolved(&self, path: &[u8]) -> Vec<Vec<u8>> {
+        let mut pending: VecDeque<Vec<u8>> =
+            path.split(|&b| b == b'/').map(<[u8]>::to_vec).collect();
+        let mut parts: Vec<Vec<u8>> = Vec::new();
+        let mut hops = 0;
+        while let Some(part) = pending.pop_front() {
+            match &part[..] {
+                b"" | b"." => continue,
+                b".." => {
+                    parts.pop();
+                    continue;
+                }
+                _ => parts.push(part),
+            }
+            if hops == MAX_LINKS || (pending.is_empty() && !self.config.dereference) {
+                continue;
+            }
+            let path = [b"/".as_slice(), &parts.join(&b'/')].concat();
+            let (reply, _) = self.host.ask(Request::Readlink { path }).await;
+            let Some(target) = reply.target.as_deref().and_then(latin1_bytes) else {
+                continue;
+            };
+            hops += 1;
+            parts.pop();
+            if target.starts_with(b"/") {
+                parts.clear();
+            }
+            for step in target.rsplit(|&b| b == b'/') {
+                pending.push_front(step.to_vec());
+            }
+        }
+        parts
+    }
+
+    /// A hard link member against the two names in its place, as
+    /// `--compare` holds one: each must stand, its own name first, and
+    /// lead where the other does.
+    async fn compare_link(&mut self, member: &Member, path: &[u8], shown: &[u8]) {
+        match self.stands(path).await {
+            Ok(true) => {}
+            Ok(false) => return self.absent(shown, "stat"),
+            Err(why) => return self.cannot(shown, "stat", &why),
+        }
+        let name = self.linked(member);
+        let called = compared(&name, self.config.strip);
+        let (base, parts) = self.landing(&name);
+        let joined = [&base[..], b"/", &parts.join(&b'/')].concat();
+        let place = spot(&joined, &parts);
+        if called.is_empty() {
+            return self.absent(called, "stat");
+        }
+        match self.stands(place).await {
+            Ok(true) => {}
+            Ok(false) => return self.absent(called, "stat"),
+            Err(why) => return self.cannot(called, "stat", &why),
+        }
+        if self.resolved(path).await != self.resolved(place).await {
+            let what = format!(
+                "Not linked to {}",
+                String::from_utf8_lossy(&escaped(called))
+            );
+            self.differ(shown, &what);
         }
     }
 
@@ -835,20 +1244,14 @@ impl Run<'_, '_> {
             let lost = prefix(&target).len();
             target.drain(..lost);
         }
-        let (base, parts) = if config.absolute && config.strip == 0 {
-            let joined = if target.starts_with(b"/") {
-                target.clone()
-            } else {
-                [&config.base[..], b"/", &target].concat()
-            };
-            (Vec::new(), normalized(&joined))
-        } else if config.top.as_ref().is_some_and(|top| top.starts_with(b"/")) {
-            (Vec::new(), self.parts(&target))
-        } else {
-            (config.base.clone(), self.parts(&target))
-        };
+        let (base, parts) = self.landing(&target);
         let shown = parts.join(&b'/');
         let path = [&base[..], b"/", &shown].concat();
+        if config.mode == Mode::Diff {
+            let called = compared(&target, config.strip);
+            let place = spot(&path, &parts);
+            return self.compare(input, member, place, called).await;
+        }
         match member.kind {
             Kind::Dir if !config.to_stdout && !parts.is_empty() => {
                 match host.ensure(&mut self.made, &path).await {
@@ -1002,6 +1405,7 @@ fn codec(config: &Config, first: &[u8]) -> Result<Option<Codec>, Vec<u8>> {
 }
 
 pub(super) async fn run(host: &Host, config: &Config) -> i32 {
+    host.warn(&lines(&config.notices));
     let mut raw = Raw::archive(host, config).await;
     if let Some(reply) = raw.error.take() {
         host.warn(&open_failure(config, &reply, true));
@@ -1033,7 +1437,8 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
         notices: Vec::new(),
         removed: HashSet::new(),
         selection: Selection::new(config),
-        failed: false,
+        failed: config.status != 0,
+        differs: false,
         rows: Rows {
             numeric: config.numeric,
             ..Rows::default()
@@ -1134,13 +1539,17 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
             member.kind = Kind::Dir;
         }
         let target = config.transformed(&member.name, Scope::Regular);
-        run.announce(&target);
+        run.announce(&target, "member names");
         if !run.selection.hit(&member.name) || run.selection.excluded(&member.name) {
             if input.skip(member.size).await {
                 continue;
             }
             cut = true;
             break;
+        }
+        if member.kind == Kind::Hard {
+            let link = config.transformed(&member.target, Scope::Hard);
+            run.announce(&link, "hard link targets");
         }
         if !std::mem::replace(&mut selected, true) && !config.refusal.is_empty() {
             host.warn(&lines(&config.refusal));
@@ -1209,5 +1618,9 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
         run.say(TRAILER);
     }
     host.warn(&lines(&run.notices));
-    if failed { FAILED } else { 0 }
+    if failed {
+        FAILED
+    } else {
+        i32::from(run.differs)
+    }
 }

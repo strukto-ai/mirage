@@ -111,6 +111,7 @@ class CLIKey(StrEnum):
     MACHINE = "machine"
     RUNTIME = "runtime"
     MCP = "mcp"
+    OPENAPI = "openapi"
     FLAT = "flat"
 
 
@@ -121,6 +122,21 @@ class MCPKey(StrEnum):
     DESCRIPTION = "description"
     INPUT_SCHEMA = "input_schema"
     ANNOTATIONS = "annotations"
+    FLAGS = "flags"
+
+
+class OpenAPIKey(StrEnum):
+    TITLE = "title"
+    OPERATIONS = "operations"
+    NAME = "name"
+    OPERATION_ID = "operation_id"
+    DESCRIPTION = "description"
+    METHOD = "method"
+    PATH = "path"
+    INPUT_SCHEMA = "input_schema"
+    BINDINGS = "bindings"
+    BODY = "body"
+    FLAGS = "flags"
 
 
 class ScriptKey(StrEnum):

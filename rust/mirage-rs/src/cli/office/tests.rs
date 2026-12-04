@@ -248,12 +248,12 @@ const DECK: &[u8] = include_bytes!("../../../../../integ/fixtures/office/v1/deck
 fn office(name: &str, bytes: &[u8], config: serde_json::Value) -> (String, String, i32) {
     let mut host = crate::host::Host::default();
     host.files.insert(name.to_string(), bytes.to_vec());
-    run(&mut host, name, config)
+    cmd(&mut host, name, config)
 }
 
 /// One office command on `name` among `host`'s files: stdout, stderr,
 /// status.
-fn run(
+fn cmd(
     host: &mut crate::host::Host,
     name: &str,
     config: serde_json::Value,
@@ -271,6 +271,51 @@ fn run(
         String::from_utf8(std::mem::take(&mut host.err)).unwrap(),
         status,
     )
+}
+
+fn create(host: &mut crate::host::Host, name: &str) -> (String, String, i32) {
+    cmd(host, name, serde_json::json!({"command": "create"}))
+}
+
+#[test]
+fn batch_rollback_and_stop_on_error_apply_to_each_document_format() {
+    use serde_json::json;
+
+    for (file, edit) in [
+        (
+            "work.xlsx",
+            json!({"op":"set","path":"/Sheet1/A1","props":{"value":"42"}}),
+        ),
+        (
+            "work.docx",
+            json!({"op":"add","parent":"/body","type":"paragraph","props":{"text":"hello"}}),
+        ),
+        ("work.pptx", json!({"op":"add","parent":"/","type":"slide"})),
+    ] {
+        let mut host = crate::host::Host::default();
+        assert_eq!(create(&mut host, file).2, 0);
+        let original = host.files[file].clone();
+        let items = json!([edit, {"op":"missing", "DUMPVERSION":1}, {"op":"get"}]);
+        for best_effort in [false, true] {
+            let config = json!({"command":"batch", "commands":items.to_string(), "json":true,
+                "stop_on_error":true, "best_effort":best_effort});
+            let (out, err, status) = cmd(&mut host, file, config);
+            assert_eq!((status, err.as_str()), (1, ""), "{file}");
+            let report = serde_json::from_str::<serde_json::Value>(&out).unwrap();
+            let data = &report["data"];
+            assert_eq!(data["summary"]["succeeded"], 1);
+            assert_eq!(data["summary"]["skipped"], 1);
+            assert_eq!(
+                data["summary"]["atomicRolledBack"].as_bool(),
+                (!best_effort).then_some(true)
+            );
+            assert_eq!(
+                data["results"][1]["item"],
+                json!({"command":"missing","dumpVersion":1})
+            );
+            assert_eq!(original != host.files[file], best_effort, "{file}");
+        }
+    }
 }
 
 #[test]
@@ -380,8 +425,7 @@ fn a_created_workbook_document_and_deck_read_back() {
             "/ (presentation) slideWidth=960pt slideHeight=540pt slideSize=widescreen",
         ),
     ] {
-        let create = serde_json::json!({"command": "create"});
-        let (out, err, status) = run(&mut host, name, create);
+        let (out, err, status) = create(&mut host, name);
         let summary = if name.ends_with(".pptx") {
             "  totalSlides: 0\n  slideWidth: 960pt\n  slideHeight: 540pt\n"
         } else {
@@ -392,7 +436,7 @@ fn a_created_workbook_document_and_deck_read_back() {
             (format!("Created: {name}\n{summary}"), String::new(), 0)
         );
         let get = serde_json::json!({"command": "get", "path": path});
-        let (out, err, status) = run(&mut host, name, get);
+        let (out, err, status) = cmd(&mut host, name, get);
         assert_eq!((err.as_str(), status), ("", 0), "{name}");
         assert!(out.contains(first), "{name}: {out}");
     }
@@ -470,13 +514,13 @@ fn a_date_lands_formatted_where_no_styles_part_was() {
         let mut host = crate::host::Host::default();
         host.files.insert("w.xlsx".to_string(), workbook(date1904));
         let set = serde_json::json!({"command": "set", "path": "/Sheet1/C1", "props": ["value=1900-02-28"]});
-        let (out, err, status) = run(&mut host, "w.xlsx", set);
+        let (out, err, status) = cmd(&mut host, "w.xlsx", set);
         assert_eq!(
             (out.as_str(), err.as_str(), status),
             ("Updated /Sheet1/C1: value=1900-02-28\n", "", 0)
         );
         let get = serde_json::json!({"command": "get", "path": "/Sheet1/C1"});
-        let (out, err, status) = run(&mut host, "w.xlsx", get);
+        let (out, err, status) = cmd(&mut host, "w.xlsx", get);
         assert_eq!(
             (out.as_str(), err.as_str(), status),
             (
@@ -521,9 +565,9 @@ fn a_styles_part_added_under_prefixed_roots_takes_their_prefix() {
         .insert("w.xlsx".to_string(), super::book::package(&parts));
     let set =
         serde_json::json!({"command": "set", "path": "/Sheet1/C1", "props": ["value=2024-03-15"]});
-    assert_eq!(run(&mut host, "w.xlsx", set).2, 0);
+    assert_eq!(cmd(&mut host, "w.xlsx", set).2, 0);
     let get = serde_json::json!({"command": "get", "path": "/Sheet1/C1"});
-    let (out, _, status) = run(&mut host, "w.xlsx", get);
+    let (out, _, status) = cmd(&mut host, "w.xlsx", get);
     assert_eq!(
         (out.as_str(), status),
         (
@@ -567,7 +611,7 @@ fn invalid_format_refuses_the_entire_edit() {
     let mut host = crate::host::Host::default();
     let before = super::book::package(&super::blank::workbook_parts("2026-01-01T00:00:00Z"));
     host.files.insert("w.xlsx".into(), before.clone());
-    let (_, err, rc) = run(
+    let (_, err, rc) = cmd(
         &mut host,
         "w.xlsx",
         serde_json::json!({"command":"set","path":"/Sheet1/A1","props":["value=4","numfmt=0\u{b}0"]}),
@@ -664,24 +708,10 @@ fn a_word_path_with_wide_characters_reads_without_panicking() {
     assert!(status == 0 || out.is_empty(), "{out}");
 }
 
-/// One command on `name` among `host`'s files, as `office` runs it: its
-/// stdout, stderr and status.
-fn cmd(
-    host: &mut crate::host::Host,
-    name: &str,
-    config: serde_json::Value,
-) -> (String, String, i32) {
-    run(host, name, config)
-}
-
 #[test]
 fn a_sheet_is_added_renamed_with_its_formulas_and_removed() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "b.xlsx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "b.xlsx");
     let add =
         serde_json::json!({"command": "add", "path": "/", "type": "sheet", "props": ["name=Data"]});
     assert_eq!(cmd(&mut host, "b.xlsx", add).0, "Added sheet at /Data\n");
@@ -721,11 +751,7 @@ fn a_sheet_is_added_renamed_with_its_formulas_and_removed() {
 #[test]
 fn a_document_takes_paragraphs_runs_and_tables() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "d.docx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "d.docx");
     let add = |text: &str| serde_json::json!({"command": "add", "path": "/body", "type": "paragraph", "props": [format!("text={text}")]});
     assert_eq!(
         cmd(&mut host, "d.docx", add("Hello")).0,
@@ -769,11 +795,7 @@ fn a_document_takes_paragraphs_runs_and_tables() {
 #[test]
 fn paragraphs_move_and_swap_by_their_place() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "d.docx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "d.docx");
     for text in ["One", "Two", "Three"] {
         let add = serde_json::json!({"command": "add", "path": "/body", "type": "paragraph", "props": [format!("text={text}")]});
         cmd(&mut host, "d.docx", add);
@@ -794,11 +816,7 @@ fn paragraphs_move_and_swap_by_their_place() {
 #[test]
 fn a_deck_takes_slides_text_boxes_and_tables() {
     let mut host = crate::host::Host::default();
-    let (out, _, _) = cmd(
-        &mut host,
-        "s.pptx",
-        serde_json::json!({"command": "create"}),
-    );
+    let (out, _, _) = create(&mut host, "s.pptx");
     assert_eq!(
         out,
         "Created: s.pptx\n  totalSlides: 0\n  slideWidth: 960pt\n  slideHeight: 540pt\n"
@@ -840,6 +858,36 @@ fn a_deck_takes_slides_text_boxes_and_tables() {
 }
 
 #[test]
+fn shapes_report_the_other_names_at_their_position() {
+    let mut host = crate::host::Host::default();
+    let file = "placed.pptx";
+    create(&mut host, file);
+    cmd(
+        &mut host,
+        file,
+        serde_json::json!({"command": "add", "path": "/", "type": "slide"}),
+    );
+    for (name, x, expected) in [
+        ("first", "2cm", ""),
+        ("second", "2cm", "  WARNING: Same position as first\n"),
+        (
+            "third",
+            "2cm",
+            "  WARNING: Same position as first, second\n",
+        ),
+        ("fourth", "0cm", ""),
+        ("fifth", "0cm", ""),
+    ] {
+        let add = serde_json::json!({
+            "command": "add", "path": "/slide[1]", "type": "textbox",
+            "props": [format!("name={name}"), format!("x={x}"), "y=0cm"],
+        });
+        let (_, err, status) = cmd(&mut host, file, add);
+        assert_eq!((err.as_str(), status), (expected, 0), "{name}");
+    }
+}
+
+#[test]
 fn escapes_in_text_props_resolve() {
     assert_eq!(super::resolve_escapes(r"a\nb\tc\\d\q"), "a\nb\tc\\d\\q");
     let props = super::pairs(&[r"text=x\ny".to_string(), r"style=a\nb".to_string()]);
@@ -850,11 +898,7 @@ fn escapes_in_text_props_resolve() {
 #[test]
 fn a_table_takes_rows_and_widens_for_more_columns() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "r.docx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "r.docx");
     let table = serde_json::json!({"command": "add", "path": "/body", "type": "table", "props": ["data=Name,Score;Ann,90"]});
     cmd(&mut host, "r.docx", table);
     let row = serde_json::json!({"command": "add", "path": "/body/tbl[1]", "type": "row", "props": ["c1=Bob", "c2=85"]});
@@ -892,11 +936,7 @@ fn a_table_takes_rows_and_widens_for_more_columns() {
 #[test]
 fn a_row_takes_cells_and_a_parent_refuses_what_it_cannot_hold() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "c.docx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "c.docx");
     let table = serde_json::json!({"command": "add", "path": "/body", "type": "table", "props": ["rows=2", "cols=2"]});
     cmd(&mut host, "c.docx", table);
     let cell = serde_json::json!({"command": "add", "path": "/body/tbl[1]/tr[1]", "type": "cell", "props": ["text=New", "shading=FF0000"]});
@@ -925,11 +965,7 @@ fn a_row_takes_cells_and_a_parent_refuses_what_it_cannot_hold() {
 #[test]
 fn breaks_go_in_a_paragraph_or_a_new_one() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "k.docx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "k.docx");
     let para = serde_json::json!({"command": "add", "path": "/body", "type": "paragraph", "props": ["text=One"]});
     cmd(&mut host, "k.docx", para);
     let page = serde_json::json!({"command": "add", "path": "/body", "type": "pagebreak"});
@@ -952,11 +988,7 @@ fn breaks_go_in_a_paragraph_or_a_new_one() {
 #[test]
 fn list_paragraphs_continue_a_list_of_their_kind() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "l.docx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "l.docx");
     for (text, style) in [
         ("Apples", "bullet"),
         ("Pears", "bullet"),
@@ -984,11 +1016,7 @@ fn list_paragraphs_continue_a_list_of_their_kind() {
 #[test]
 fn a_hyperlink_goes_in_a_paragraph_with_a_relationship() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "h.docx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "h.docx");
     let para = serde_json::json!({"command": "add", "path": "/body", "type": "paragraph", "props": ["text=See "]});
     cmd(&mut host, "h.docx", para);
     let link = serde_json::json!({"command": "add", "path": "/body/p[1]", "type": "hyperlink", "props": ["url=https://example.com", "text=example"]});
@@ -1011,11 +1039,7 @@ fn a_hyperlink_goes_in_a_paragraph_with_a_relationship() {
 #[test]
 fn a_slide_table_takes_cell_text_and_rows() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "t.pptx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "t.pptx");
     cmd(
         &mut host,
         "t.pptx",
@@ -1046,11 +1070,7 @@ fn a_slide_table_takes_cell_text_and_rows() {
 #[test]
 fn a_slide_takes_speaker_notes() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "n.pptx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "n.pptx");
     cmd(
         &mut host,
         "n.pptx",
@@ -1090,11 +1110,7 @@ fn a_slide_takes_a_picture_framed_at_its_aspect() {
     host.files.insert("dot.png".to_string(), DOT.to_vec());
     host.files.insert("fake.jpg".to_string(), DOT.to_vec());
     host.files.insert("note.txt".to_string(), b"hello".to_vec());
-    cmd(
-        &mut host,
-        "p.pptx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "p.pptx");
     cmd(
         &mut host,
         "p.pptx",
@@ -1142,11 +1158,7 @@ fn a_slide_takes_a_picture_framed_at_its_aspect() {
 fn a_document_takes_inline_and_floating_pictures() {
     let mut host = crate::host::Host::default();
     host.files.insert("dot.png".to_string(), DOT.to_vec());
-    cmd(
-        &mut host,
-        "q.docx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "q.docx");
     cmd(
         &mut host,
         "q.docx",
@@ -1222,11 +1234,7 @@ fn a_rename_touches_only_whole_sheet_references() {
 #[test]
 fn a_sheet_renamed_and_hidden_at_once_hides_and_one_visible_sheet_stays() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "b.xlsx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "b.xlsx");
     for name in ["Data", "Other"] {
         let add = serde_json::json!({"command": "add", "path": "/", "type": "sheet", "props": [format!("name={name}")]});
         cmd(&mut host, "b.xlsx", add);
@@ -1318,11 +1326,7 @@ fn a_removed_sheet_keeps_what_another_sheet_still_reaches() {
 #[test]
 fn word_moves_and_swaps_refuse_what_would_nest_or_cross() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "d.docx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "d.docx");
     for text in ["One", "Two"] {
         let add = serde_json::json!({"command": "add", "path": "/body", "type": "paragraph", "props": [format!("text={text}")]});
         cmd(&mut host, "d.docx", add);
@@ -1357,11 +1361,7 @@ fn word_moves_and_swaps_refuse_what_would_nest_or_cross() {
 #[test]
 fn word_adds_keep_order_lists_and_formatting_where_they_land() {
     let mut host = crate::host::Host::default();
-    cmd(
-        &mut host,
-        "d.docx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "d.docx");
     let add = |props: Vec<&str>, index: Option<i64>| {
         let mut config = serde_json::json!({"command": "add", "path": "/body", "type": "paragraph", "props": props});
         if let Some(i) = index {
@@ -1429,11 +1429,7 @@ fn word_adds_keep_order_lists_and_formatting_where_they_land() {
 fn deck_edits_keep_formatting_place_shapes_and_drop_what_a_slide_owned() {
     let mut host = crate::host::Host::default();
     host.files.insert("dot.png".to_string(), DOT.to_vec());
-    cmd(
-        &mut host,
-        "s.pptx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "s.pptx");
     let slide = serde_json::json!({"command": "add", "path": "/", "type": "slide"});
     cmd(&mut host, "s.pptx", slide.clone());
     let boxed = serde_json::json!({"command": "add", "path": "/slide[1]", "type": "textbox", "props": ["text=Hi", "size=24", "color=FF0000", "bold=true"]});
@@ -1490,11 +1486,7 @@ fn a_tiff_frames_at_its_aspect() {
     tiff.extend_from_slice(&[0, 0, 0, 0]);
     let mut host = crate::host::Host::default();
     host.files.insert("dot.tif".to_string(), tiff);
-    cmd(
-        &mut host,
-        "p.pptx",
-        serde_json::json!({"command": "create"}),
-    );
+    create(&mut host, "p.pptx");
     cmd(
         &mut host,
         "p.pptx",
@@ -1567,4 +1559,112 @@ fn only_element_openings_count() {
     assert_eq!(opening_tags(b"<?xml?><!-- x --><a><b/>text</a>"), 2);
     assert_eq!(opening_tags(b"<!DOCTYPE a><a></a><"), 1);
     assert_eq!(opening_tags(b""), 0);
+}
+
+/// A catalog of one pptx element, `widget`, whose views say where they came from.
+fn widget_catalog() -> Vec<u8> {
+    use std::io::Write;
+    let views = serde_json::json!({
+        "json": r#"{"format": "pptx", "element": "widget"}"#,
+        "": "widget page from the catalog given as input\n",
+    });
+    let mut page = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    page.write_all(views.to_string().as_bytes()).unwrap();
+    let page = page.finish().unwrap();
+    let index = serde_json::json!({
+        "elements": {"pptx": {"widget": "widget"}},
+        "pages": {"pptx/element/widget": [[0, page.len()]]},
+    })
+    .to_string();
+    let mut catalog = (index.len() as u32).to_le_bytes().to_vec();
+    catalog.extend_from_slice(index.as_bytes());
+    catalog.extend_from_slice(&page);
+    catalog
+}
+
+/// `help` with `topics`, from the catalog `stdin` holds when given, else the built-in one: stdout, stderr, status.
+fn help(stdin: Option<Vec<u8>>, topics: &[&str]) -> (String, String, i32) {
+    help_on(crate::host::Host::default(), stdin, topics)
+}
+
+fn help_on(
+    mut host: crate::host::Host,
+    stdin: Option<Vec<u8>>,
+    topics: &[&str],
+) -> (String, String, i32) {
+    let config = serde_json::json!({
+        "name": null,
+        "topics": topics,
+        "json": false,
+        "jsonl": false,
+        "commands": {},
+        "catalog_input": stdin.is_some(),
+    });
+    host.stdin = stdin.unwrap_or_default();
+    host.chunk = Some(1 << 20);
+    let mut stream = crate::open("office-help", config.to_string().as_bytes()).expect("opens");
+    let status = host.drive(stream.as_mut());
+    (
+        String::from_utf8(std::mem::take(&mut host.out)).unwrap(),
+        String::from_utf8(std::mem::take(&mut host.err)).unwrap(),
+        status,
+    )
+}
+
+#[test]
+fn help_reads_the_catalog_its_input_holds() {
+    let (out, err, status) = help(Some(widget_catalog()), &["pptx", "widget"]);
+    assert_eq!(
+        (out.as_str(), err.as_str(), status),
+        ("widget page from the catalog given as input\n", "", 0)
+    );
+}
+
+#[test]
+fn help_refuses_an_input_that_holds_no_catalog() {
+    let (out, err, status) = help(Some(Vec::new()), &["pptx", "widget"]);
+    assert_eq!(
+        (out.as_str(), err.as_str(), status),
+        (
+            "",
+            "error: the Office help catalog is missing or damaged\n",
+            1
+        )
+    );
+}
+
+#[test]
+fn help_says_why_its_catalog_could_not_be_read() {
+    let mut host = crate::host::Host::default();
+    let fault = crate::host::Fault {
+        after: 8,
+        errno: "EIO",
+        text: "Input/output error",
+    };
+    host.faults.insert("-".into(), fault);
+    let (out, err, status) = help_on(host, Some(widget_catalog()), &["pptx", "widget"]);
+    assert_eq!(out, "");
+    assert_eq!(status, 1);
+    assert!(
+        err.starts_with("error: the Office help catalog could not be read: ")
+            && err.contains("Input/output error"),
+        "{err}"
+    );
+}
+
+#[cfg(feature = "office-catalog")]
+#[test]
+fn the_built_in_catalog_and_the_same_catalog_as_input_print_alike() {
+    let catalog = include_bytes!("help/catalog.bin").to_vec();
+    for topics in [
+        &["pptx", "model3d"][..],
+        &["docx", "paragraph", "set"],
+        &["xlsx"],
+        &["pptx", "shape", "add"],
+        &["pptx", "shap"],
+    ] {
+        let built_in = help(None, topics);
+        assert_eq!(built_in, help(Some(catalog.clone()), topics), "{topics:?}");
+        assert!(!built_in.0.is_empty() || built_in.2 != 0, "{topics:?}");
+    }
 }

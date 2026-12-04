@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { ContentType, DEVICE_NUMBERS_KEY, FileStat, FileType } from '../../../types.ts'
 import {
+  blockSizeOf,
+  contextTime,
   DEFAULT_COLUMNS,
   formatFindLs,
   formatLsLong,
   fullIsoTime,
   humanSize,
   lsModeString,
+  scaledSize,
   styledTime,
+  timeOf,
 } from './formatting.ts'
 import { resolveTz } from '../../../utils/timezone.ts'
 
@@ -224,4 +228,74 @@ describe('formatLsLong', () => {
     expect(line).toContain('2.0K')
     expect(line).not.toContain(' 2048 ')
   })
+})
+
+// mirage-rs answers --block-size as a divisor, a suffix and a human base;
+// anything else is its bug, refused rather than guessed at.
+it('reads the block size mirage-rs answers, and refuses another shape', () => {
+  expect(blockSizeOf(null)).toBeNull()
+  expect(blockSizeOf({ divisor: '1024', suffix: 'K', human_base: null })).toEqual({
+    divisor: 1024n,
+    suffix: 'K',
+    humanBase: null,
+  })
+  expect(() => blockSizeOf('1K')).toThrow(/read block size as "1K"/)
+  expect(() => blockSizeOf({ divisor: 1024, suffix: 'K', human_base: null })).toThrow()
+})
+
+// --block-size=si scales by 1000 with GNU's lowercase k, human-readable by
+// 1024, and a fixed size rounds each count up to whole units (GNU ls 9.7).
+it.each([
+  ['si', { divisor: 1000n, suffix: '', humanBase: 1000 }, '1.5k'],
+  ['human-readable', { divisor: 1024n, suffix: '', humanBase: 1024 }, '1.5K'],
+  ['1K', { divisor: 1024n, suffix: 'K', humanBase: null }, '2K'],
+])('scales 1500 bytes by --block-size=%s', (_name, block, shown) => {
+  expect(scaledSize(1500, block, false)).toBe(shown)
+})
+
+// A context diff's header names the day, `%a %b %e %T %Y`; an unknown time is
+// the epoch's.
+it('gives a context diff time, the epoch for an unknown one', () => {
+  expect(contextTime('2001-09-09T01:46:40Z')).toBe('Sun Sep  9 01:46:40 2001')
+  expect(contextTime(null)).toBe('Thu Jan  1 00:00:00 1970')
+})
+
+// long-iso always prints the minute; iso pads an old time's year form to its
+// recent form's width; +FORMAT holding a newline names the old form first.
+it('renders the ISO and format time styles', () => {
+  const old = '2001-09-09T01:46:40Z'
+  expect(styledTime(old, 'long-iso')).toBe('2001-09-09 01:46')
+  expect(styledTime(old, 'iso')).toBe('2001-09-09 ')
+  expect(styledTime(old, '+%Y')).toBe('2001')
+  expect(styledTime(old, '+%Y\n%H:%M')).toBe('2001')
+  const recent = new Date(Date.now() - 3_600_000)
+  const hhmm = `${String(recent.getUTCHours()).padStart(2, '0')}:${String(recent.getUTCMinutes()).padStart(2, '0')}`
+  expect(styledTime(recent.toISOString(), '+%Y\n%H:%M')).toBe(hhmm)
+  expect(styledTime(null, 'long-iso')).toBe('1970-01-01 00:00')
+})
+
+// --author repeats the owner after the group, and -Z adds a security context
+// no backend reports, `?`, as GNU ls 9.7 prints one it cannot read.
+it('carries the author and context columns', () => {
+  const row = new FileStat({
+    name: 'f',
+    type: FileType.FILE,
+    size: 5,
+    modified: '2001-09-09T01:46:40Z',
+  })
+  const columns = { ...DEFAULT_COLUMNS, author: true, context: true }
+  expect(formatLsLong([row], { columns })).toEqual([
+    '-rw-r--r-- 1 root root root ? 5 Sep  9  2001 f',
+  ])
+})
+
+// A backend reports one clock: the access time falls back to it, and a birth
+// time is never known.
+it('picks the time an ls column shows', () => {
+  const row = new FileStat({ name: 'f', type: FileType.FILE, modified: '2001-09-09T01:46:40Z' })
+  expect([timeOf(row, 'atime'), timeOf(row, 'birth'), timeOf(row, 'mtime')]).toEqual([
+    '2001-09-09T01:46:40Z',
+    null,
+    '2001-09-09T01:46:40Z',
+  ])
 })

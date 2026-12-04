@@ -123,6 +123,7 @@ async def run_mv(
         ),
         stdin=stdin,
         mount_root=(mounts.is_root if mounts is not None else None),
+        mount_of=(mounts.root_of if mounts is not None else None),
         dispatch=dispatch,
         renames=(
             functools.partial(_renames, reader_of(vfs), mounts)

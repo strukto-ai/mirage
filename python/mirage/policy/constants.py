@@ -32,6 +32,12 @@ DEFAULT_ASK_REASON = "no standing approval"
 # vfs, so it cannot read the declarations itself.
 METADATA_OPS = frozenset({"stat", "exists"})
 
+# The commands the mount-root rule judges: its pre_command returns at
+# once for any other, so its watches_command can never miss one.
+MOUNT_ROOT_COMMANDS = frozenset(
+    {"rm", "rmdir", "mv", "mkdir", "touch", "ln", "tar", "zip", "cp"}
+)
+
 # The methods a profile's policy names programs for: the pre_ five,
 # answered before the action runs, and the post_ five, after it.
 METHODS = get_args(ScriptMethod)

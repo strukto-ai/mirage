@@ -23,6 +23,7 @@ from mirage import Workspace
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.io import network
+from mirage.io.gateway import _reset
 from mirage.io.types import IOResult
 from mirage.policy import (
     Deny,
@@ -553,3 +554,78 @@ async def test_a_follow_close_runs_as_the_stream_owner(port):
     finally:
         await ws.close()
     assert [c.port for c in watch.asked] == [port]
+
+
+_Ends = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+
+
+@pytest_asyncio.fixture
+async def pair():
+    """One loopback connection: the end a relay holds, then the end its
+    program holds."""
+    accepted: asyncio.Future[_Ends] = (
+        asyncio.get_running_loop().create_future()
+    )
+
+    async def accept(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        accepted.set_result((reader, writer))
+
+    server = await asyncio.start_server(accept, "127.0.0.1", 0)
+    program = await asyncio.open_connection(
+        "127.0.0.1", server.sockets[0].getsockname()[1]
+    )
+    held = await accepted
+    yield held, program
+    program[1].close()
+    held[1].close()
+    server.close()
+    await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_a_reset_cuts_a_live_connection_so_its_program_reads_a_reset(
+    pair,
+):
+    (_, held), (program, _) = pair
+    _reset(held)
+    with pytest.raises(ConnectionResetError):
+        await asyncio.wait_for(program.read(), 5)
+
+
+@pytest.mark.asyncio
+async def test_a_reset_closes_a_connection_whose_end_was_already_passed_on(
+    pair,
+):
+    (_, held), _ = pair
+    held.write_eof()
+    _reset(held)
+    await asyncio.wait_for(held.wait_closed(), 5)
+    assert held.transport.is_closing()
+
+
+@pytest.mark.asyncio
+async def test_a_reset_closes_a_connection_its_program_hung_up(pair):
+    (reader, held), (_, program) = pair
+    program.close()
+    await program.wait_closed()
+    assert await asyncio.wait_for(reader.read(), 5) == b""
+    _reset(held)
+    await asyncio.wait_for(held.wait_closed(), 5)
+    assert held.transport.is_closing()
+
+
+@pytest.mark.asyncio
+async def test_a_reset_cuts_a_connection_that_ended_with_output_still_queued(
+    pair,
+):
+    """Seen from the relay's end: a program on macOS loopback does not
+    always notice a reset that lands on megabytes it has yet to read."""
+    (_, held), _ = pair
+    held.write(bytes(32 << 20))
+    held.write_eof()
+    assert held.transport.get_write_buffer_size() > 0
+    _reset(held)
+    assert held.transport.get_write_buffer_size() == 0
+    await asyncio.wait_for(held.wait_closed(), 5)

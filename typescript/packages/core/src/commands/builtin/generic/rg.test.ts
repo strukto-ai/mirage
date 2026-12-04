@@ -18,12 +18,96 @@ import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { OpenStream } from '../../../rs/stream.ts'
+import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { ScriptedMachine } from '../../../../tests/fixtures/machine.ts'
+import { FakeFiles } from '../../../../tests/fixtures/machine_files.ts'
 import { rgGeneric } from './rg.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
+
+it('leaves the machine above the search mount asleep', async () => {
+  const files = new FakeFiles({ '/.gitignore': 'x.txt\n', '/.git/info/exclude': '' })
+  const box = new ScriptedMachine('box', files.answer)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }), '/workspace': new RAMVFS() },
+    { mode: MountMode.WRITE, machines: { box }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    expect((await ws.shell("printf 'foo\\n' > /workspace/x.txt")).exitCode).toBe(0)
+    const before = box.execCalls
+    const result = await ws.shell('rg foo', { cwd: '/workspace' })
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toBe('x.txt:foo\n')
+    expect(DEC.decode(result.stderr)).toBe('')
+    expect(box.execCalls).toBe(before)
+  } finally {
+    await ws.close()
+  }
+})
+
+it("keeps a nested mount run's operand ignores", async () => {
+  const files = new FakeFiles({ '/.ignore': '*.txt\n' })
+  const box = new ScriptedMachine('box', files.answer)
+  const ws = new Workspace(
+    {
+      '/': new MachineVFS({ root: '/' }),
+      '/workspace': new RAMVFS(),
+      '/workspace/m': new RAMVFS(),
+    },
+    { mode: MountMode.WRITE, machines: { box }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    const setup = await ws.shell(
+      "printf '*.log\\n' > /workspace/.ignore && printf 'foo\\n' > /workspace/m/debug.log && printf 'foo\\n' > /workspace/m/a.txt",
+    )
+    expect(setup.exitCode).toBe(0)
+    const before = box.execCalls
+    const walked = await ws.shell('rg foo', { cwd: '/workspace' })
+    expect(DEC.decode(walked.stdout)).toBe('m/a.txt:foo\n')
+    expect(walked.exitCode).toBe(0)
+    const typed = await ws.shell('rg foo m', { cwd: '/workspace' })
+    expect(DEC.decode(typed.stdout).split('\n').filter(Boolean).sort()).toEqual([
+      'm/a.txt:foo',
+      'm/debug.log:foo',
+    ])
+    const both = await ws.shell('rg foo m .', { cwd: '/workspace' })
+    expect(DEC.decode(both.stdout).split('\n').filter(Boolean).sort()).toEqual([
+      './m/a.txt:foo',
+      'm/a.txt:foo',
+      'm/debug.log:foo',
+    ])
+    expect(box.execCalls).toBe(before)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('skips a mount .gitignore when the repository is above the mount', async () => {
+  const files = new FakeFiles({ '/.git/info/exclude': '' })
+  const box = new ScriptedMachine('box', files.answer)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }), '/workspace': new RAMVFS() },
+    { mode: MountMode.WRITE, machines: { box }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    const setup = await ws.shell(
+      "printf '*.log\\n' > /workspace/.gitignore && printf 'foo\\n' > /workspace/debug.log",
+    )
+    expect(setup.exitCode).toBe(0)
+    const before = box.execCalls
+    const result = await ws.shell('rg foo', { cwd: '/workspace' })
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toBe('debug.log:foo\n')
+    expect(DEC.decode(result.stderr)).toBe('')
+    expect(box.execCalls).toBe(before)
+  } finally {
+    await ws.close()
+  }
+})
 
 const FILES: Record<string, string> = {
   '/a.txt': 'hello\nworld\n',
@@ -570,4 +654,878 @@ describe('rg feeds its stream', () => {
       }
     },
   )
+})
+
+// Outputs from ripgrep 14.1.1 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_rg.py.
+it.each([
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg foo d",
+    'd/a.txt:foo\nd/a.txt:bar foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg -i foo d",
+    'd/a.txt:foo\nd/a.txt:bar foo\nd/s/b.py:Foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg -S Foo d",
+    'd/s/b.py:Foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg -c foo d",
+    'd/a.txt:2\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg -l foo d",
+    'd/a.txt\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg --files d",
+    'd/a.txt\nd/s/b.py\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg -t py -i foo d",
+    'd/s/b.py:Foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg -T py foo d",
+    'd/a.txt:foo\nd/a.txt:bar foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg -g '*.txt' foo d",
+    'd/a.txt:foo\nd/a.txt:bar foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg -o 'o+' d/a.txt",
+    'oo\noo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg -n --column foo d/a.txt",
+    '1:1:foo\n2:5:bar foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg --vimgrep foo d/a.txt",
+    'd/a.txt:1:1:foo\nd/a.txt:2:5:bar foo\n',
+    '',
+    0,
+  ],
+  ["mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg -r X foo d/a.txt", 'X\nbar X\n', '', 0],
+  ["mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg -w bar d/a.txt", 'bar foo\n', '', 0],
+  ["mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg -x foo d/a.txt", 'foo\n', '', 0],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg -v foo d/a.txt; echo rc=$?",
+    'rc=1\n',
+    '',
+    0,
+  ],
+  ["mkdir -p d/s; printf 'a\\nfoo\\nb\\n' > d/a.txt; rg -C1 foo d/a.txt", 'a\nfoo\nb\n', '', 0],
+  [
+    "mkdir -p d/s; printf 'a\\nfoo\\nb\\n' > d/a.txt; rg -A1 -B1 --no-line-number foo d/a.txt",
+    'a\nfoo\nb\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg --json foo d/a.txt | head -c 80; echo",
+    '{"type":"begin","data":{"path":{"text":"d/a.txt"}}}\n{"type":"match","data":{"pat\n',
+    '',
+    0,
+  ],
+  ["mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg -m1 foo d/a.txt", 'foo\n', '', 0],
+  ["mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg -F 'r f' d/a.txt", 'bar foo\n', '', 0],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg -e foo -e bar d/a.txt",
+    'foo\nbar foo\n',
+    '',
+    0,
+  ],
+  ["mkdir -p d/s; printf 'foo\\n' > d/a.txt; rg nope d/a.txt; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    'rg foo nope; echo rc=$?',
+    'rc=2\n',
+    'rg: nope: IO error for operation on nope: No such file or directory (os error 2)\n',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\n' > d/a.txt; rg '(' d; echo rc=$?",
+    'rc=2\n',
+    'rg: regex parse error:\n    (?:()\n    ^\nerror: unclosed group\n',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\n' > d/a.txt; rg --bogus foo d; echo rc=$?",
+    'rc=2\n',
+    'rg: unrecognized flag --bogus\n',
+    0,
+  ],
+  [
+    "mkdir -p d; printf 'foo\\n' > d/.hid; rg foo d; echo rc=$?; rg --hidden foo d",
+    'rc=1\nd/.hid:foo\n',
+    '',
+    0,
+  ],
+  ["mkdir -p d; printf 'foo\\0bar\\n' > d/bin; rg foo d; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "mkdir -p d; printf 'foo\\0bar\\n' > d/bin; rg -a foo d | od -c | head -2",
+    '0000000   d   /   b   i   n   :   f   o   o  \\0   b   a   r  \\n\n0000016\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d; printf 'foo\\n' > d/a; printf 'x\\n' > d/.ignore; printf 'foo\\n' > d/x; rg foo d",
+    'd/a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d; printf 'foo\\n' > d/a; printf 'x\\n' > d/.ignore; printf 'foo\\n' > d/x; rg -u foo d",
+    'd/a:foo\nd/x:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; printf 'Foo\\n' > d/s/b.py; rg --sort path -l -i foo d",
+    'd/a.txt\nd/s/b.py\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg --stats foo d/a.txt | head -4",
+    'foo\nbar foo\n\n2 matches\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; printf 'foo\\nbar foo\\n' > d/a.txt; rg --max-depth 0 foo d; echo rc=$?",
+    'rc=1\n',
+    '',
+    0,
+  ],
+  ["mkdir -p d/s; printf 'foo\\n' > d/s/x; rg --max-depth 1 foo d; echo rc=$?", 'rc=1\n', '', 0],
+  ["mkdir -p d; printf 'foo bar\\n' > d/a; rg -o -r '$1' '(foo) bar' d/a", 'foo\n', '', 0],
+  ["mkdir -p d; printf 'foo\\n' > d/a; rg --count-matches o d/a", '2\n', '', 0],
+  ["mkdir -p d; printf 'foo\\n' > d/a; rg -q foo d/a; echo rc=$?", 'rc=0\n', '', 0],
+  ["mkdir -p d; printf 'foo\\n' > d/a; rg --files-without-match bar d", 'd/a\n', '', 0],
+  ["mkdir -p d; printf 'foo\\nfoo\\n' > d/a; rg --passthru x d/a", 'foo\nfoo\n', '', 1],
+  ["mkdir -p d; printf 'foo\\n' > d/a; rg -H foo d/a; rg -I foo d", 'd/a:foo\nfoo\n', '', 0],
+  [
+    "mkdir d; printf 'foo\\n' > d/.h; printf 'foo\\n' > d/a; rg --sort path --hidden --no-hidden foo d",
+    'd/a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/.h; printf 'foo\\n' > d/a; rg --sort path --no-hidden --hidden foo d",
+    'd/.h:foo\nd/a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; printf 'b\\n' > d/.ignore; rg --sort path --no-ignore --ignore foo d",
+    'd/a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; printf 'b\\n' > d/.ignore; rg --sort path --ignore --no-ignore foo d",
+    'd/a:foo\nd/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a.txt; printf 'foo\\n' > d/b.md; rg --sort path --type-add 'mine:*.md' -t mine foo d",
+    'd/b.md:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a.txt; printf 'foo\\n' > d/b.md; rg --sort path --type-clear txt --type-add 'txt:*.md' -t txt foo d",
+    'd/b.md:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a.txt; rg --type-clear bogus foo d; echo rc=$?",
+    'd/a.txt:foo\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; printf 'b\\n' > ign; rg --sort path --ignore-file ign foo d",
+    'd/a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; rg --sort path --ignore-file nope foo d; echo rc=$?",
+    'd/a:foo\nd/b:foo\nrc=0\n',
+    'rg: nope: No such file or directory (os error 2)\n',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; printf 'b\\n' > ign; rg --sort path --ignore-file ign --no-ignore-files foo d",
+    'd/a:foo\nd/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; printf 'b\\n' > d/.rgignore; rg --sort path foo d",
+    'd/a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; printf 'b\\n' > d/.rgignore; rg --sort path --no-ignore-dot foo d",
+    'd/a:foo\nd/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/b; printf 'foo\\n' > d/a; printf 'foo\\n' > d/c; rg --sortr path foo d",
+    'd/c:foo\nd/b:foo\nd/a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/b; touch -d 2000-01-01 d/b; printf 'foo\\n' > d/a; touch -d 2001-01-01 d/a; rg --sort modified foo d",
+    'd/b:foo\nd/a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/b; touch -d 2000-01-01 d/b; printf 'foo\\n' > d/a; touch -d 2001-01-01 d/a; rg --sortr modified foo d",
+    'd/a:foo\nd/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/b; printf 'foo\\n' > d/a; rg --sort none foo d | sort",
+    'd/a:foo\nd/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/b; printf 'foo\\n' > d/a; rg --sort bogus foo d; echo rc=$?",
+    'rc=2\n',
+    "rg: error parsing flag --sort: choice 'bogus' is unrecognized\n",
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/b; printf 'foo\\n' > d/a; rg --sort accessed -l foo d | sort",
+    'd/a\nd/b\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\nbar\\n' > f; gzip -k f; rg -z foo f.gz", 'foo\n', '', 0],
+  ["printf 'foo\\nbar\\n' > f; gzip -k f; rg -z -c o f.gz", '1\n', '', 0],
+  [
+    "printf 'not gzip\\n' > g.gz; rg -z foo g.gz; echo rc=$?",
+    'rc=2\n',
+    'rg: g.gz: \n-------------------------------------------------------------------------------\ngzip: g.gz: not in gzip format\n-------------------------------------------------------------------------------\n',
+    0,
+  ],
+  [
+    "printf 'foo\\nbar\\n' > f; gzip -c f | head -c 10 > cut.gz; rg -z foo cut.gz; echo rc=$?",
+    'rc=2\n',
+    'rg: cut.gz: \n-------------------------------------------------------------------------------\ngzip: cut.gz: unexpected end of file\n-------------------------------------------------------------------------------\n',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > f; printf '#!/bin/sh\\ntr a-z A-Z < \"$1\"\\n' > up; chmod +x up; rg --pre ./up FOO f",
+    'FOO\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > f; rg --pre ./nope foo f; echo rc=$?",
+    'rc=2\n',
+    'rg: f: preprocessor command could not start: \'"./nope" "f"\': No such file or directory (os error 2)\n',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > f; printf '#!/bin/sh\\necho bad >&2; exit 3\\n' > fail; chmod +x fail; rg --pre ./fail foo f; echo rc=$?",
+    'rc=2\n',
+    'rg: f: preprocessor command failed: \'"./fail" "f"\': \n-------------------------------------------------------------------------------\nbad\n-------------------------------------------------------------------------------\n',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > f; printf '#!/bin/sh\\nexit 3\\n' > quiet; chmod +x quiet; rg --pre ./quiet foo f; echo rc=$?",
+    'rc=2\n',
+    'rg: f: preprocessor command failed: \'"./quiet" "f"\': <stderr is empty>\n',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > f.txt; printf 'foo\\n' > g.md; printf '#!/bin/sh\\ntr a-z A-Z < \"$1\"\\n' > up; chmod +x up; rg --sort path --pre ./up --pre-glob '*.md' FOO .",
+    './g.md:FOO\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\nfoo\\n' > f; rg -q foo f; echo rc=$?", 'rc=0\n', '', 0],
+  ["printf 'foo\\nfoo\\n' > f; printf 'bar\\n' > g; rg -q bar f g; echo rc=$?", 'rc=0\n', '', 0],
+  [
+    "printf 'foo\\n' > f; rg foo f nope; echo rc=$?",
+    'f:foo\nrc=2\n',
+    'rg: nope: No such file or directory (os error 2)\n',
+    0,
+  ],
+  ["printf 'foo\\n' > f; rg --no-messages foo nope f; echo rc=$?", 'f:foo\nrc=2\n', '', 0],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; rg --files --sort path d nope; echo rc=$?",
+    'd/a\nrc=2\n',
+    'rg: nope: IO error for operation on nope: No such file or directory (os error 2)\n',
+    0,
+  ],
+  ["printf 'foo\\n' > f; rg -e '' -c f", '1\n', '', 0],
+  ["printf 'foo\\n' > f; rg --regexp=foo --regexp=bar f", 'foo\n', '', 0],
+  [
+    "printf 'foo\\n' > f; rg; echo rc=$?",
+    'rc=2\n',
+    'rg: ripgrep requires at least one pattern to execute a search\n',
+    0,
+  ],
+  ["printf 'foo\\n' > f; printf 'foo\\n' > pats; rg -f pats -f pats f", 'foo\n', '', 0],
+  ["printf 'foo\\n' > f; printf '' > pats; rg -f pats f; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; rg --sort path --heading -n foo d",
+    'd/a\n1:foo\n\nd/b\n1:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; rg --sort path --no-heading -n foo d",
+    'd/a:1:foo\nd/b:1:foo\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; rg --sort path -c foo d",
+    'd/a:1\nd/b:1\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; rg --sort path --stats foo d | grep -v second",
+    'd/a:foo\nd/b:foo\n\n2 matches\n2 matched lines\n2 files contained matches\n2 files searched\n16 bytes printed\n8 bytes searched\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; printf 'foo\\n' > d/b; rg --sort path --json foo d | grep -o '\"type\":\"[a-z]*\"' | sort | uniq -c",
+    '      2 "type":"begin"\n      2 "type":"end"\n      2 "type":"match"\n      1 "type":"summary"\n',
+    '',
+    0,
+  ],
+  [
+    'printf \'foo\\n\' > f; rg --json --stats foo f | grep -o \'"type":"[a-z]*"\'',
+    '"type":"begin"\n"type":"match"\n"type":"end"\n"type":"summary"\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > f; rg --line-buffered foo f", 'foo\n', '', 0],
+  ["printf 'foo\\n' > f; rg --block-buffered foo f", 'foo\n', '', 0],
+  ["printf 'foo\\n' > f; rg -j2 foo f", 'foo\n', '', 0],
+  [
+    "mkdir -p d/e; printf 'foo\\n' > d/e/a; rg --sort path --max-depth=1 foo d; echo rc=$?",
+    'rc=1\n',
+    '',
+    0,
+  ],
+  ["mkdir -p d/e; printf 'foo\\n' > d/e/a; rg --sort path -d 2 foo d", 'd/e/a:foo\n', '', 0],
+  ["printf 'foo\\n' > f; ln -s f l; rg foo l", 'foo\n', '', 0],
+  ["mkdir d; printf 'foo\\n' > d/a; ln -s a d/l; rg --sort path foo d", 'd/a:foo\n', '', 0],
+  [
+    "mkdir d; printf 'foo\\n' > d/a; ln -s a d/l; rg --sort path -L foo d",
+    'd/a:foo\nd/l:foo\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; ln -s nope d/l; rg -L foo d; echo rc=$?',
+    'rc=2\n',
+    'rg: d/l: No such file or directory (os error 2)\n',
+    0,
+  ],
+  [
+    "printf 'a\\n' > .h; printf 'a\\n' > v; rg --hidden --no-hidden a --sort path; echo rc=$?",
+    'v:a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > .h; printf 'a\\n' > v; rg --no-hidden --hidden a --sort path; echo rc=$?",
+    '.h:a\nv:a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > v; printf 'a\\n' > w; printf 'w\\n' > .ignore; rg --no-ignore --ignore a --sort path; echo rc=$?",
+    'v:a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > v; printf 'a\\n' > w; printf 'w\\n' > .ignore; rg --ignore --no-ignore a --sort path; echo rc=$?",
+    'v:a\nw:a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > x.py; printf 'a\\n' > y.rs; rg --type-not py a --sort path; echo rc=$?",
+    'y.rs:a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > x.foo; printf 'a\\n' > y.rs; rg --type-add 'foo:*.foo' -tfoo a; echo rc=$?",
+    'x.foo:a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > x.py; rg --type-clear py --type-add 'py:*.zz' -tpy a; echo rc=$?",
+    'rc=2\n',
+    "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n",
+    0,
+  ],
+  ["printf 'a\\r\\n' > f; rg --crlf 'a$' f; echo rc=$?", 'a\r\nrc=0\n', '', 0],
+  ["printf 'a\\r\\n' > f; rg --crlf --no-crlf 'a$' f; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "printf 'a\\0b\\0' > f; rg --null-data --crlf a f | tr '\\0' '@'; echo rc=$?",
+    'binary file matches (found "\\0" byte around offset 1)\nrc=0\n',
+    '',
+    0,
+  ],
+  ["mkdir d; printf 'a\\n' > d/f; rg --path-separator '|' a; echo rc=$?", 'd|f:a\nrc=0\n', '', 0],
+  ["mkdir d; printf 'a\\n' > d/f; rg --path-separator '' a; echo rc=$?", 'd/f:a\nrc=0\n', '', 0],
+  [
+    "printf 'a\\n' > p; printf 'a\\n' > q; touch -d 2001-01-01 q; rg --sort modified -l a; echo rc=$?",
+    'q\np\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > p; printf 'a\\n' > q; touch -d 2001-01-01 q; rg --sortr modified -l a; echo rc=$?",
+    'p\nq\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > p; printf 'a\\n' > q; touch -a -d 2001-01-01 q; rg --sort accessed -l a; echo rc=$?",
+    'q\np\nrc=0\n',
+    '',
+    0,
+  ],
+  ["printf 'a\\n' > p; printf 'a\\n' > q; rg --sortr path -l a; echo rc=$?", 'q\np\nrc=0\n', '', 0],
+  [
+    "printf 'a\\n' > p; printf 'a\\n' > q; rg --sort none -l a | sort; echo rc=$?",
+    'p\nq\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > p; rg -q --stats a p | grep -c 'matched lines'; echo rc=$?",
+    '1\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > p; printf 'b\\n' > q; rg --files-without-match -q a --sort path; echo rc=$?",
+    'rc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > p; printf 'b\\n' > q; rg --files-without-match a --sort path; echo rc=$?",
+    'q\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'rg a; echo rc=$?',
+    'rc=2\n',
+    "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n",
+    0,
+  ],
+  [
+    'mkdir e; cd e; rg a; echo rc=$?',
+    'rc=2\n',
+    "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n",
+    0,
+  ],
+  [
+    'mkdir e; cd e; rg -q a; echo rc=$?',
+    'rc=2\n',
+    "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n",
+    0,
+  ],
+  ['mkdir e; cd e; rg --no-messages a; echo rc=$?', 'rc=2\n', '', 0],
+  [
+    "printf 'a\\n' > p; printf 'a\\n' > q; rg -0 -l a --sort path | tr '\\0' '@'; echo rc=$?",
+    'p@q@rc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > p; printf 'a\\n' > q; rg -0 -c a --sort path | tr '\\0' '@'; echo rc=$?",
+    'p@1\nq@1\nrc=0\n',
+    '',
+    0,
+  ],
+  ["printf 'a\\n' > p; rg --pre cat a p; echo rc=$?", 'a\nrc=0\n', '', 0],
+  [
+    "printf 'a\\n' > p; printf 'b\\n' > x.gz; rg --pre cat --pre-glob '*.gz' a --sort path; echo rc=$?",
+    'p:a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > p; printf 'a\\n' > q; rg --heading a --sort path; echo rc=$?",
+    'p\na\n\nq\na\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > p; printf 'a\\n' > q; rg --no-heading a --sort path; echo rc=$?",
+    'p:a\nq:a\nrc=0\n',
+    '',
+    0,
+  ],
+  ["printf 'aaaa\\n' > p; rg -P '(a+)+$' p; echo rc=$?", 'aaaa\nrc=0\n', '', 0],
+  [
+    "printf 'a\\n' > p; rg -P 'a(?=' p; echo rc=$?",
+    'rc=2\n',
+    'rg: PCRE2: error compiling pattern at offset 8: missing closing parenthesis\n',
+    0,
+  ],
+  ["printf 'a\\n' > p; rg -e '' p; echo rc=$?", 'a\nrc=0\n', '', 0],
+  ["printf 'a\\n' > p; rg -f /dev/null p; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "printf 'a\\0b\\0' > f; rg --crlf --null-data a f | tr '\\0' '@'; echo rc=$?",
+    'a@rc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\0b\\0' > f; rg --null-data --crlf a f | tr '\\0' '@'; echo rc=$?",
+    'binary file matches (found "\\0" byte around offset 1)\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\0b\\0' > f; rg --null-data --crlf --no-crlf a f | tr '\\0' '@'; echo rc=$?",
+    'binary file matches (found "\\0" byte around offset 1)\nrc=0\n',
+    '',
+    0,
+  ],
+  ["printf 'a\\0b\\0' > f; rg --null-data a f | tr '\\0' '@'; echo rc=$?", 'a@rc=0\n', '', 0],
+  [
+    "printf 'a\\r\\nb\\r\\n' > f; rg --null-data --crlf 'a$' f | od -c | head -2; echo rc=$?",
+    '0000000   a  \\r  \\n\n0000003\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\r\\nb\\r\\n' > f; rg --crlf --null-data 'b' f | od -c | head -2; echo rc=$?",
+    '0000000   a  \\r  \\n   b  \\r  \\n  \\0\n0000007\nrc=0\n',
+    '',
+    0,
+  ],
+])('answers %s as ripgrep does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from ripgrep 14.1.1 (debian:stable-slim), each line in a fresh
+// directory holding a directory m, which mirage mounts on its own, as a
+// second device would be. Mirrors test_rg.py.
+it.each([
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg --sort path foo .",
+    './a:foo\n./m/b:foo\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 foo a m/b", 'a:foo\nm/b:foo\n', '', 0],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg --sort path -c foo .",
+    './a:1\n./m/b:1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg --sort path -l foo .",
+    './a\n./m/b\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg --sort path --files .",
+    './a\n./m/b\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -q foo .; echo rc=$?", 'rc=0\n', '', 0],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -q nope .; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -q foo a m/b; echo rc=$?",
+    'rc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 --stats foo a m/b | grep -v second",
+    'a:foo\nm/b:foo\n\n2 matches\n2 matched lines\n2 files contained matches\n2 files searched\n14 bytes printed\n12 bytes searched\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 --stats -q foo a m/b | grep -v second",
+    '\n2 matches\n2 matched lines\n2 files contained matches\n2 files searched\n0 bytes printed\n12 bytes searched\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg --sort path --stats foo . | grep -v second",
+    './a:foo\n./m/b:foo\n\n2 matches\n2 matched lines\n2 files contained matches\n2 files searched\n18 bytes printed\n12 bytes searched\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\nfoo\\nb\\n' > a; printf 'c\\nfoo\\nd\\n' > m/b; rg -j1 -C1 foo a m/b",
+    'a-a\na:foo\na-b\n--\nm/b-c\nm/b:foo\nm/b-d\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\nfoo\\nb\\n' > a; printf 'c\\nfoo\\nd\\n' > m/b; rg --sort path -C1 foo .",
+    './a-a\n./a:foo\n./a-b\n--\n./m/b-c\n./m/b:foo\n./m/b-d\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > m/b; rg foo nope m/b; echo rc=$?",
+    'm/b:foo\nrc=2\n',
+    'rg: nope: No such file or directory (os error 2)\n',
+    0,
+  ],
+  ["printf 'foo\\n' > m/b; rg --no-messages foo nope m/b; echo rc=$?", 'm/b:foo\nrc=2\n', '', 0],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg --type-list | head -2",
+    'ada: *.adb, *.ads\nagda: *.agda, *.lagda\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a.txt; printf 'foo\\n' > m/b.txt; printf 'foo\\n' > m/c.py; rg --sort path -g '*.txt' foo .",
+    './a.txt:foo\n./m/b.txt:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a.txt; printf 'foo\\n' > m/b.txt; printf 'foo\\n' > m/c.py; rg --sort path -t py foo .",
+    './m/c.py:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; mkdir m/s; printf 'foo\\n' > m/s/b; rg --sort path --max-depth 2 foo .",
+    './a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nfoo\\n' > m/b; rg --sort path -m1 foo .",
+    './a:foo\n./m/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo foo\\n' > m/b; rg --sort path --count-matches foo .",
+    './a:1\n./m/b:2\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'bar\\n' > m/b; rg --sort path --files-without-match foo .",
+    './m/b\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > m/b; printf 'foo\\n' > m/.h; rg --sort path foo m", 'm/b:foo\n', '', 0],
+  [
+    "printf 'foo\\n' > m/b; printf 'foo\\n' > m/.h; rg --sort path --hidden foo .",
+    './m/.h:foo\n./m/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\n' > m/b; printf 'm/b\\n' > .ignore; rg --sort path foo .",
+    './a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\n' > m/b; printf 'b\\n' > m/.ignore; rg --sort path foo .",
+    './a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\n' > m/b; printf 'b\\n' > .ignore; rg --sort path -u foo .",
+    './a:foo\n./m/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 -n foo a m/b",
+    'a:1:foo\nm/b:1:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 --vimgrep foo a m/b",
+    'a:1:1:foo\nm/b:1:1:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 --json foo a m/b | grep -o '\"type\":\"[a-z]*\"'",
+    '"type":"begin"\n"type":"match"\n"type":"end"\n"type":"begin"\n"type":"match"\n"type":"end"\n"type":"summary"\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 -o oo a m/b", 'a:oo\nm/b:oo\n', '', 0],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 -v foo a m/b", 'm/b:bar\n', '', 0],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 --null -l foo a m/b | od -c | head -2",
+    '0000000   a  \\0   m   /   b  \\0\n0000006\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 -H foo a m/b; rg -j1 -I foo a m/b",
+    'a:foo\nm/b:foo\nfoo\nfoo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 --heading foo a m/b",
+    'a\nfoo\n\nm/b\nfoo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 --no-heading foo a m/b",
+    'a:foo\nm/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; rg -j1 --passthru foo a m/b",
+    'a:foo\nm/b:foo\nm/b-bar\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\n' > m/b; rg -j1 foo - m/b < a",
+    '<stdin>:foo\nm/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\n' > m/b; rg --sort path --one-file-system foo .",
+    './a:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\n' > m/b; rg --sort path --one-file-system foo m",
+    'm/b:foo\n',
+    '',
+    0,
+  ],
+])('answers %s across mounts as ripgrep does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace(
+    { '/data': new RAMVFS(), '/data/m': new RAMVFS() },
+    { mode: MountMode.WRITE },
+  )
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from ripgrep 14.1.1 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_rg.py.
+it.each([
+  [
+    [['read', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; printf b > d/g; rg . d; echo rc=$?',
+    'd/g:b\nrc=2\n',
+    'rg: d/f: Permission denied (os error 13)\n',
+    0,
+  ],
+  [
+    [['read', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; printf b > d/g; rg -l . d; echo rc=$?',
+    'd/g\nrc=2\n',
+    'rg: d/f: Permission denied (os error 13)\n',
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

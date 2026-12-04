@@ -14,6 +14,7 @@
 
 import type { util } from 'zod'
 import { IOResult } from '../../../../io/types.ts'
+import { compileSync } from '../../../../rs/stream.ts'
 import { byteView } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { commandFiles } from '../../../builtin/generic_bind/files.ts'
@@ -94,4 +95,21 @@ export function officeStream(
   const host = new StreamHost(operands, files.read, ctx, false)
   const io = new IOResult()
   return Promise.resolve([hostedStream(kind, config, host, io, ctx.signal), io])
+}
+
+let catalog: Uint8Array | undefined
+
+/**
+ * officecli's help catalog, from the Wasm module that only this CLI loads,
+ * on first use: Python's native module has it built in.
+ */
+export async function officeCatalog(): Promise<Uint8Array> {
+  if (catalog === undefined) {
+    const { default: source } = await import('#mirage-office-catalog-wasm')
+    const { exports } = new WebAssembly.Instance(compileSync(source))
+    const memory = exports.memory as WebAssembly.Memory
+    const len = exports.len as WebAssembly.Global<'i32'>
+    catalog = new Uint8Array(memory.buffer, 0, len.value)
+  }
+  return catalog
 }

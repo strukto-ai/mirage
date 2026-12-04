@@ -30,6 +30,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
 from types import ModuleType
+from typing import Protocol
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import aiohttp
@@ -53,9 +54,10 @@ from mirage.accessor.outlook import OutlookConfig
 from mirage.accessor.sharepoint import SharePointConfig
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.commands.cli.mcp import mcp_cli
+from mirage.commands.cli.openapi import openapi_cli
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
-from mirage.config import build_mcp_clis, load_config, resolve_secrets
+from mirage.config import build_source_clis, load_config, resolve_secrets
 from mirage.core.databricks_volume.client import create_directory
 from mirage.core.databricks_volume.path import configured_root
 from mirage.core.email.config import EmailConfig
@@ -746,6 +748,9 @@ class GwsService:
         forms = cls._manifest(target.get("forms"))
         if forms:
             extras["forms"] = forms
+        people = cls._manifest(target.get("people"))
+        if people:
+            extras["people"] = people
         # A multi-tab document is the third such state: the Docs API has
         # no request that creates a tab, so one cannot be seeded through
         # the editor APIs the way the single-tab `apps` docs are.
@@ -836,7 +841,8 @@ class GwsService:
                     resp.raise_for_status()
                     sheet_id = (await resp.json())["spreadsheetId"]
                 async with session.post(
-                    f"{url}/v4/spreadsheets/{sheet_id}/values/Sheet1:append",
+                    f"{url}/v4/spreadsheets/{sheet_id}/values/Sheet1:append"
+                    "?valueInputOption=USER_ENTERED",
                     json={"values": entry["rows"]},
                 ) as resp:
                     resp.raise_for_status()
@@ -1423,7 +1429,7 @@ class HfHubService:
                 resp.raise_for_status()
         return cls(run_id, endpoint)
 
-    def vfs(self, mount: dict) -> object:
+    def vfs(self, mount: dict) -> BaseVFS:
         kind = mount["vfs"]
         config = self.CONFIGS[kind](
             repo_id=mount["repo"],
@@ -1823,6 +1829,32 @@ class TavilyService:
         await stop_kit_fake(self.process)
 
 
+class HubSpotService:
+    """Points the hubspot install at the HubSpot kit fake, which it owns.
+
+    Args:
+        base (str): the fake's origin.
+        process (asyncio.subprocess.Process): the running fake.
+    """
+
+    def __init__(self, base: str, process: asyncio.subprocess.Process) -> None:
+        self.base = base
+        self.process = process
+
+    @classmethod
+    async def create(cls) -> "HubSpotService":
+        base, process = await start_kit_fake("hubspot")
+        return cls(base, process)
+
+    def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
+        # What the fake accepts (integ/server/hubspot/config.ts).
+        config = {"token": "pat-integ", "base_url": self.base}
+        return {"hubspot": (cli_spec_for("hubspot"), config)}
+
+    async def teardown(self) -> None:
+        await stop_kit_fake(self.process)
+
+
 class TrelloService:
     """Points trello mounts and the trello install at the shared fake
     Trello REST API server.
@@ -1894,7 +1926,8 @@ class MCPService:
     The server (integ/server/mcp/) is stateless, so both hosts share one
     instance; the tool list is read once, when the target opens. A
     ``cli_door: yaml`` target builds them through the workspace config
-    loader with header auth, any other in code with a bearer.
+    loader with header auth, any other in code with a bearer; a
+    ``cli_flags`` target installs them taking options.
 
     Args:
         installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
@@ -1910,6 +1943,7 @@ class MCPService:
     async def create(cls, target: dict) -> "MCPService":
         url = os.environ["MCP_URL"]
         names = target.get("clis", [])
+        flags = {"flags": True} if target.get("cli_flags") else {}
         if target.get("cli_door") == "yaml":
             auth = {
                 "type": "header",
@@ -1924,20 +1958,94 @@ class MCPService:
                             name: {
                                 "cli": "mcp",
                                 "machine": "in_process",
-                                "config": {"url": url, "auth": auth},
+                                "config": {"url": url, "auth": auth, **flags},
                             }
                             for name in names
                         },
                     }
                 )
             )
-            kwargs = config.to_workspace_kwargs(await build_mcp_clis(config))
+            kwargs = config.to_workspace_kwargs(
+                await build_source_clis(config)
+            )
             return cls(kwargs["clis"])
         install: dict[str, JsonValue] = {
             "url": url,
             "auth": {"type": "bearer", "token": "integ-token"},
+            **flags,
         }
         cli = await mcp_cli(install)
+        return cls({name: (cli, install) for name in names})
+
+    def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
+        return self.installs
+
+    async def teardown(self) -> None:
+        return None
+
+
+class OpenAPIService:
+    """Builds the openapi installs from the shared fake API.
+
+    The server (integ/server/openapi/) is stateless, so both hosts share
+    one instance; the spec is read once, when the target opens. A
+    ``cli_door: yaml`` target builds them through the workspace config
+    loader with header auth, any other in code with a bearer; a
+    ``cli_flags`` target installs them taking options.
+
+    Args:
+        installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
+            CLI name's tree and install config.
+    """
+
+    def __init__(
+        self, installs: dict[str, tuple[CLI, dict[str, JsonValue]]]
+    ) -> None:
+        self.installs = installs
+
+    @classmethod
+    async def create(cls, target: dict) -> "OpenAPIService":
+        url = os.environ["OPENAPI_URL"]
+        names = target.get("clis", [])
+        spec = f"{url}/openapi.json"
+        flags = {"flags": True} if target.get("cli_flags") else {}
+        if target.get("cli_door") == "yaml":
+            auth = {
+                "type": "header",
+                "name": "X-Api-Key",
+                "token": "integ-token",
+            }
+            config = await resolve_secrets(
+                load_config(
+                    {
+                        "mounts": {},
+                        "clis": {
+                            name: {
+                                "cli": "openapi",
+                                "machine": "in_process",
+                                "config": {
+                                    "spec": spec,
+                                    "base_url": url,
+                                    "auth": auth,
+                                    **flags,
+                                },
+                            }
+                            for name in names
+                        },
+                    }
+                )
+            )
+            kwargs = config.to_workspace_kwargs(
+                await build_source_clis(config)
+            )
+            return cls(kwargs["clis"])
+        install: dict[str, JsonValue] = {
+            "spec": spec,
+            "base_url": url,
+            "auth": {"type": "bearer", "token": "integ-token"},
+            **flags,
+        }
+        cli = await openapi_cli(install)
         return cls({name: (cli, install) for name in names})
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
@@ -2883,6 +2991,7 @@ class PostgresService:
 Service = (
     AirtableService
     | MCPService
+    | OpenAPIService
     | S3Service
     | S3DeniedService
     | OneDriveService
@@ -2902,13 +3011,19 @@ Service = (
     | GwsService
     | HfService
     | HfHubService
+    | GitHubService
     | BoxService
     | DropboxService
     | GridFSService
     | SlackService
+    | DiscordService
+    | EmailService
     | TrelloService
     | LinearService
     | DifyService
+    | HttpService
+    | HubSpotService
+    | TavilyService
     | DatabricksVolumeService
     | LangfuseService
     | JaegerService
@@ -3044,17 +3159,34 @@ def build_redis(
     return RedisVFS(url=url, key_prefix=prefix), _noop
 
 
+class MountService(Protocol):
+    def vfs(self, mount: dict) -> BaseVFS: ...
+
+
+def mount_from(
+    service_type: type[MountService],
+) -> Callable[
+    [dict, str, Service | None], tuple[BaseVFS, Callable[[], Awaitable[None]]]
+]:
+    """Build a VFS from a synchronous service that owns its cleanup.
+
+    Args:
+        service_type (type[MountService]): Service required by the target.
+    """
+
+    def build(
+        mount: dict, run_id: str, service: Service | None
+    ) -> tuple[BaseVFS, Callable[[], Awaitable[None]]]:
+        assert isinstance(service, service_type)
+        return service.vfs(mount), _noop
+
+    return build
+
+
 def build_s3(
     mount: dict, run_id: str, service: Service | None
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
     assert isinstance(service, S3Service | S3DeniedService)
-    return service.vfs(mount), _noop
-
-
-def build_gridfs(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, GridFSService)
     return service.vfs(mount), _noop
 
 
@@ -3063,48 +3195,6 @@ async def build_databricks_volume(
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
     assert isinstance(service, DatabricksVolumeService)
     return await service.vfs(mount), _noop
-
-
-def build_tidb_filesystem(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[TiDBFilesystemVFS, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, TiDBFilesystemService)
-    return service.vfs(mount), _noop
-
-
-def build_onedrive(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, OneDriveService)
-    return service.vfs(mount), _noop
-
-
-def build_onenote(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[OneNoteVFS, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, OneNoteService)
-    return service.vfs(mount), _noop
-
-
-def build_outlook(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[OutlookVFS, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, OutlookService)
-    return service.vfs(mount), _noop
-
-
-def build_sharepoint(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, SharePointService)
-    return service.vfs(mount), _noop
-
-
-def build_mem0(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, Mem0Service)
-    return service.vfs(mount), _noop
 
 
 def build_postgres(
@@ -3121,13 +3211,6 @@ def build_mongodb(
     assert isinstance(service, MongoDBService)
     vfs = service.vfs(mount)
     return vfs, vfs.accessor.close
-
-
-def build_chroma(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, ChromaService)
-    return service.vfs(mount), _noop
 
 
 def build_qdrant(
@@ -3154,97 +3237,6 @@ def build_airtable(
     return vfs, vfs.accessor.close
 
 
-def build_notion(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, NotionService)
-    return service.vfs(mount), _noop
-
-
-def build_hf(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, HfService)
-    return service.vfs(mount), _noop
-
-
-def build_hf_hub(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, HfHubService)
-    return service.vfs(mount), _noop
-
-
-def build_box(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, BoxService)
-    return service.vfs(mount), _noop
-
-
-def build_dropbox(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, DropboxService)
-    return service.vfs(mount), _noop
-
-
-def build_dify(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, DifyService)
-    return service.vfs(mount), _noop
-
-
-def build_trello(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, TrelloService)
-    return service.vfs(mount), _noop
-
-
-def build_discord(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, DiscordService)
-    return service.vfs(mount), _noop
-
-
-def build_linear(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, LinearService)
-    return service.vfs(mount), _noop
-
-
-def build_jaeger(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, JaegerService)
-    return service.vfs(mount), _noop
-
-
-def build_langfuse(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, LangfuseService)
-    return service.vfs(mount), _noop
-
-
-def build_ssh(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, SSHService)
-    return service.vfs(mount), _noop
-
-
-def build_gdrive(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, GwsService)
-    return service.vfs(mount), _noop
-
-
 def build_gdocs(
     mount: dict, run_id: str, service: Service | None
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
@@ -3266,13 +3258,6 @@ def build_gslides(
     return service.gslides_vfs(), _noop
 
 
-def build_email(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, EmailService)
-    return service.vfs(mount), _noop
-
-
 def build_gcal(
     mount: dict, run_id: str, service: Service | None
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
@@ -3287,25 +3272,11 @@ def build_gmail(
     return service.gmail_vfs(), _noop
 
 
-def build_nextcloud(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, NextcloudService)
-    return service.vfs(mount), _noop
-
-
 async def build_github(
     mount: dict, run_id: str, service: Service | None
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
     assert isinstance(service, GitHubService)
     return await service.vfs(mount), _noop
-
-
-def build_slack(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, SlackService)
-    return service.vfs(mount), _noop
 
 
 # Backends reachable with dummy credentials and no server, for the arg-error
@@ -3396,44 +3367,44 @@ BUILDERS = {
     "supabase": build_s3,
     "tencent": build_s3,
     "wasabi": build_s3,
-    "gridfs": build_gridfs,
+    "gridfs": mount_from(GridFSService),
     "databricks_volume": build_databricks_volume,
-    "tidb_filesystem": build_tidb_filesystem,
-    "onedrive": build_onedrive,
-    "onenote": build_onenote,
-    "outlook": build_outlook,
-    "sharepoint": build_sharepoint,
-    "mem0": build_mem0,
+    "tidb_filesystem": mount_from(TiDBFilesystemService),
+    "onedrive": mount_from(OneDriveService),
+    "onenote": mount_from(OneNoteService),
+    "outlook": mount_from(OutlookService),
+    "sharepoint": mount_from(SharePointService),
+    "mem0": mount_from(Mem0Service),
     "postgres": build_postgres,
     "mongodb": build_mongodb,
-    "chroma": build_chroma,
+    "chroma": mount_from(ChromaService),
     "qdrant": build_qdrant,
     "lancedb": build_lancedb,
     "airtable": build_airtable,
-    "notion": build_notion,
-    "ssh": build_ssh,
-    "nextcloud": build_nextcloud,
-    "gdrive": build_gdrive,
+    "notion": mount_from(NotionService),
+    "ssh": mount_from(SSHService),
+    "nextcloud": mount_from(NextcloudService),
+    "gdrive": mount_from(GwsService),
     "gdocs": build_gdocs,
     "gsheets": build_gsheets,
     "gslides": build_gslides,
     "gcal": build_gcal,
     "gmail": build_gmail,
-    "email": build_email,
-    "hf": build_hf,
-    "hf_models": build_hf_hub,
-    "hf_datasets": build_hf_hub,
-    "hf_spaces": build_hf_hub,
-    "box": build_box,
-    "dropbox": build_dropbox,
+    "email": mount_from(EmailService),
+    "hf": mount_from(HfService),
+    "hf_models": mount_from(HfHubService),
+    "hf_datasets": mount_from(HfHubService),
+    "hf_spaces": mount_from(HfHubService),
+    "box": mount_from(BoxService),
+    "dropbox": mount_from(DropboxService),
     "github": build_github,
-    "slack": build_slack,
-    "trello": build_trello,
-    "discord": build_discord,
-    "linear": build_linear,
-    "langfuse": build_langfuse,
-    "jaeger": build_jaeger,
-    "dify": build_dify,
+    "slack": mount_from(SlackService),
+    "trello": mount_from(TrelloService),
+    "discord": mount_from(DiscordService),
+    "linear": mount_from(LinearService),
+    "langfuse": mount_from(LangfuseService),
+    "jaeger": mount_from(JaegerService),
+    "dify": mount_from(DifyService),
     "arg_error": build_arg_error,
     # The mounts are plain RAM; HttpService is what makes this target special.
     "http_fixture": build_ram,
@@ -3493,6 +3464,8 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
         return await DropboxService.create(run_id)
     if target.get("service") == "mcp":
         return await MCPService.create(target)
+    if target.get("service") == "openapi":
+        return await OpenAPIService.create(target)
     if target.get("service") == "github":
         fixture = "cli" if "gh" in (target.get("clis") or []) else "v1"
         return await GitHubService.create(
@@ -3510,6 +3483,8 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
         return await DifyService.create(target)
     if target.get("service") == "tavily":
         return await TavilyService.create()
+    if target.get("service") == "hubspot":
+        return await HubSpotService.create()
     if target.get("service") == "langfuse":
         return await LangfuseService.create()
     if target.get("service") == "jaeger":
@@ -3587,6 +3562,8 @@ def cli_install(
             LinearService,
             MCPService,
             NotionService,
+            OpenAPIService,
+            HubSpotService,
             OutlookService,
             SlackService,
             TavilyService,

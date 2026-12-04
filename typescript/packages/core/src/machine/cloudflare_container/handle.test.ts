@@ -682,7 +682,7 @@ describe('ContainerMachine connection', () => {
   })
 
   it('fails to connect without a container or a relay, saying how to reach one', async () => {
-    const built = buildMachine('box', { provider: 'cloudflare_container', mountType: 'ssh' })
+    const built = buildMachine('box', { provider: 'cloudflare_container' })
     expect(built).toBeInstanceOf(ContainerMachine)
     const refused = await run(built as ContainerMachine, ['true'])
     expect(refused.exitCode).toBe(126)

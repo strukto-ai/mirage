@@ -94,6 +94,7 @@ async def mkdir(
             if refusal is not None:
                 errors.append(refusal)
             continue
+        path = _typed_walk(path, parents, ctx.cwd)
         names = (
             await created_names(path, parents, links, probe) if verbose else []
         )
@@ -184,6 +185,28 @@ def created_lines(names: list[str]) -> list[str]:
             :func:`created_names`.
     """
     return [f"mkdir: created directory '{name}'" for name in names]
+
+
+def _typed_walk(path: PathSpec, parents: bool, cwd: PathSpec) -> PathSpec:
+    """The operand with the walk ``-p`` takes through its typed names.
+
+    The operand's own walk followed the links in front of it, a dangling
+    one to its missing target, where ``-p`` would make that target. GNU's
+    ``-p`` enters each typed name instead, and a dangling link there exists
+    (EEXIST), so the typed spelling is the walk it takes; a dotted operand
+    already carries one.
+
+    Args:
+        path (PathSpec): the operand.
+        parents (bool): whether ``-p`` makes the missing ancestors.
+        cwd (PathSpec): the session's working directory.
+    """
+    if not parents or path.dotted is not None or not path.raw_path:
+        return path
+    typed = PathSpec.from_str_path(path.raw_path, cwd=cwd).virtual
+    if norm(typed) == norm(path.virtual):
+        return path
+    return replace(path, dotted=typed)
 
 
 async def make_directory(

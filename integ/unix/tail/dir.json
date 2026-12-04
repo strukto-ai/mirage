@@ -1,0 +1,139 @@
+{
+  "cases": [
+    {
+      "id": "tail_follow_stdin_dir_gives_up",
+      "seq": 31200020,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/tfsd && tail -f < /data/tfsd; echo rc=$?; rm -rf /data/tfsd",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "tail: error reading 'standard input': Is a directory\ntail: 'standard input': cannot follow end of this type of file; giving up on this name\ntail: no files remaining\n"
+      }
+    },
+    {
+      "id": "tail_follow_stdin_dir_twice",
+      "seq": 31200021,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/tfsd && tail -f - - < /data/tfsd; echo rc=$?; rm -rf /data/tfsd",
+      "expect": {
+        "exit": 0,
+        "stdout": "==> standard input <==\n\n==> standard input <==\nrc=1\n",
+        "stderr": "tail: error reading 'standard input': Is a directory\ntail: 'standard input': cannot follow end of this type of file; giving up on this name\ntail: error reading 'standard input': Is a directory\ntail: 'standard input': cannot follow end of this type of file; giving up on this name\ntail: no files remaining\n"
+      }
+    },
+    {
+      "id": "tail_follow_stdin_dir_with_retry",
+      "seq": 31200022,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/tfsd && tail -f --retry < /data/tfsd; echo rc=$?; rm -rf /data/tfsd",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "tail: warning: --retry only effective for the initial open\ntail: error reading 'standard input': Is a directory\ntail: 'standard input': cannot follow end of this type of file\ntail: no files remaining\n"
+      }
+    },
+    {
+      "id": "tail_follow_reports_in_operand_order",
+      "seq": 31200023,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/tfsd && tail -f /data/tfsd.nope - < /data/tfsd; echo rc=$?; rm -rf /data/tfsd /data/tfsd.nope",
+      "expect": {
+        "exit": 0,
+        "stdout": "==> standard input <==\nrc=1\n",
+        "stderr": "tail: cannot open '/data/tfsd.nope' for reading: No such file or directory\ntail: error reading 'standard input': Is a directory\ntail: 'standard input': cannot follow end of this type of file; giving up on this name\ntail: no files remaining\n"
+      }
+    },
+    {
+      "id": "tail_follow_dir_name_is_shell_quoted",
+      "seq": 31200024,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p '/data/tf a b' && tail -f '/data/tf a b'; echo rc=$?; rm -rf '/data/tf a b'",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "tail: error reading '/data/tf a b': Is a directory\ntail: '/data/tf a b': cannot follow end of this type of file; giving up on this name\ntail: no files remaining\n"
+      }
+    },
+    {
+      "id": "tail_bytes_read_error_ends_tail",
+      "seq": 31200025,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/tfsd && printf 'x\\n' > /data/tfsd.f && tail -c1 - /data/tfsd.f < /data/tfsd; echo rc=$?; rm -rf /data/tfsd /data/tfsd.f",
+      "expect": {
+        "exit": 0,
+        "stdout": "==> standard input <==\nrc=1\n",
+        "stderr": "tail: error reading 'standard input': Is a directory\n"
+      }
+    },
+    {
+      "id": "tail_from_line_two_read_error_ends_tail",
+      "seq": 31200026,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/tfsd && printf 'x\\n' > /data/tfsd.f && tail -n +2 - /data/tfsd.f < /data/tfsd; echo rc=$?; rm -rf /data/tfsd /data/tfsd.f",
+      "expect": {
+        "exit": 0,
+        "stdout": "==> standard input <==\n\n==> /data/tfsd.f <==\nrc=1\n",
+        "stderr": "tail: error reading 'standard input': Is a directory\n"
+      }
+    },
+    {
+      "id": "tail_from_the_end_read_error_goes_on",
+      "seq": 31200027,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/tfsd && printf 'x\\n' > /data/tfsd.f && tail -n1 - /data/tfsd.f < /data/tfsd; echo rc=$?; rm -rf /data/tfsd /data/tfsd.f",
+      "expect": {
+        "exit": 0,
+        "stdout": "==> standard input <==\n\n==> /data/tfsd.f <==\nx\nrc=1\n",
+        "stderr": "tail: error reading 'standard input': Is a directory\n"
+      }
+    },
+    {
+      "id": "tail_bytes_named_dir_ends_tail",
+      "seq": 31200028,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/tfsd && printf 'x\\n' > /data/tfsd.f && tail -c1 /data/tfsd.f /data/tfsd /data/tfsd.nope; echo rc=$?; rm -rf /data/tfsd /data/tfsd.f /data/tfsd.nope",
+      "expect": {
+        "exit": 0,
+        "stdout": "==> /data/tfsd.f <==\n\n\n==> /data/tfsd <==\nrc=1\n",
+        "stderr": "tail: error reading '/data/tfsd': Is a directory\n"
+      }
+    }
+  ]
+}

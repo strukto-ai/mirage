@@ -9,7 +9,7 @@
       "command": "cat /slack/channels/engineering__C3/2026-01-19/chat.jsonl",
       "expect": {
         "exit": 0,
-        "stdout": "{\"type\":\"message\",\"user\":\"U8\",\"text\":\"PR #326 is up for the cache refactor, can someone review\",\"ts\":\"1768819073.000650\"}\n{\"type\":\"message\",\"user\":\"U4\",\"text\":\"approved, ship it\",\"ts\":\"1768819111.000651\",\"thread_ts\":\"1768819073.000650\"}\n{\"type\":\"message\",\"user\":\"U5\",\"text\":\"deploy #2064 succeeded on preview\",\"ts\":\"1768827382.000652\"}\n",
+        "stdout": "{\"type\":\"message\",\"user\":\"U8\",\"text\":\"PR #326 is up for the cache refactor, can someone review\",\"ts\":\"1768819073.000650\",\"thread_ts\":\"1768819073.000650\",\"reply_count\":1,\"reply_users_count\":1,\"latest_reply\":\"1768819111.000651\",\"reply_users\":[\"U4\"],\"is_locked\":false,\"subscribed\":false}\n{\"type\":\"message\",\"user\":\"U5\",\"text\":\"deploy #2064 succeeded on preview\",\"ts\":\"1768827382.000652\"}\n",
         "stderr": ""
       }
     },
@@ -87,7 +87,7 @@
       "command": "cat /slack/channels/engineering__C3/2026-01-19/chat.jsonl /slack/channels/general__C1/2025-12-19/chat.jsonl | jq -r .text",
       "expect": {
         "exit": 0,
-        "stdout": "PR #326 is up for the cache refactor, can someone review\napproved, ship it\ndeploy #2064 succeeded on preview\nkudos to Frank for the customer save\ntoday we made the hard decision to reduce our team, thank you erin and frank for everything\n",
+        "stdout": "PR #326 is up for the cache refactor, can someone review\ndeploy #2064 succeeded on preview\nkudos to Frank for the customer save\ntoday we made the hard decision to reduce our team, thank you erin and frank for everything\n",
         "stderr": ""
       }
     },
@@ -113,7 +113,20 @@
       "command": "set -o pipefail; tail -n 2 -f /slack/channels/engineering__C3/2026-01-19/chat.jsonl | head -n 2 | jq -r .text",
       "expect": {
         "exit": 0,
-        "stdout": "approved, ship it\ndeploy #2064 succeeded on preview\n",
+        "stdout": "PR #326 is up for the cache refactor, can someone review\ndeploy #2064 succeeded on preview\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_cat_a_thread",
+      "seq": 540253,
+      "targets": [
+        "slack"
+      ],
+      "command": "ls /slack/channels/sales__C9/2025-12-15 && jq -r .text /slack/channels/sales__C9/2025-12-15/threads/*",
+      "expect": {
+        "exit": 0,
+        "stdout": "chat.jsonl\nfiles\nthreads\nquota looks reachable if the mid-market closes\ni will take a look this afternoon\napproved, ship it\n",
         "stderr": ""
       }
     }

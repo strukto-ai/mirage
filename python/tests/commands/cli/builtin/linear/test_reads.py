@@ -150,6 +150,8 @@ async def test_users_span_every_team_once(accessor):
         accessor, [], ["eve@example.com"], Context()
     )
     assert (await _json(out))["name"] == "Eve"
+    out, _io = await reads.user_get(accessor, [], ["me"], Context())
+    assert (await _json(out))["name"] == "Alice"
     with pytest.raises(FileNotFoundError, match="nobody@example.com"):
         await reads.user_get(accessor, [], ["nobody@example.com"], Context())
 

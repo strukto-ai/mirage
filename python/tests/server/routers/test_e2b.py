@@ -571,10 +571,12 @@ async def test_process_enforces_connect_deadline(tmp_path):
         client,
     ):
         headers = await sandbox_headers(client)
+        # Longer than a full garbage collection takes in a worker that ran
+        # thousands of tests, which can hold the output back.
         response = await client.post(
             PROCESS,
-            content=start_body("printf ready; sleep 0.3; touch late"),
-            headers={**headers, "connect-timeout-ms": "100"},
+            content=start_body("printf ready; sleep 2.2; touch late"),
+            headers={**headers, "connect-timeout-ms": "2000"},
         )
         assert response.status_code == 200
         assert output_of(response, "stdout") == b"ready"
@@ -587,7 +589,7 @@ async def test_process_enforces_connect_deadline(tmp_path):
                 }
             },
         )
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(1)
         response = await client.post(
             PROCESS, content=start_body("test ! -e late"), headers=headers
         )

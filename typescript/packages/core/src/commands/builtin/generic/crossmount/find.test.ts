@@ -26,7 +26,7 @@ import { joints, shifted } from './find.ts'
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
 
-function rowsFromItsOwnFind(rows = true) {
+function rowsFromItsOwnFind(rows = true, places?: readonly number[]) {
   const spec = SPECS.find
   if (spec === undefined) throw new Error('Missing spec: find')
   return command({
@@ -45,7 +45,15 @@ function rowsFromItsOwnFind(rows = true) {
       )
       return [
         ENC.encode(found.map((row) => `${row.rawPath}\n`).join('')),
-        new IOResult({ records: rows ? found.map((path) => ({ path, run: 0 })) : null }),
+        new IOResult({
+          records: rows
+            ? found.map((path) => ({
+                path,
+                run: 0,
+                ...(places !== undefined ? { actions: places } : {}),
+              }))
+            : null,
+        }),
       ]
     },
   })
@@ -68,7 +76,7 @@ class Unlisted extends RAMVFS {
   }
 }
 
-function workspace(rows = true, outer = new RAMVFS()): Workspace {
+function workspace(rows = true, outer = new RAMVFS(), places?: readonly number[]): Workspace {
   const inner = new RAMVFS()
   outer.loadState({
     type: 'ram',
@@ -77,7 +85,7 @@ function workspace(rows = true, outer = new RAMVFS()): Workspace {
   })
   inner.loadState({ type: 'ram', files: { '/g': ENC.encode('z') } })
   const ws = new Workspace({ '/a': outer, '/a/n': inner }, { mode: MountMode.WRITE })
-  for (const cmd of rowsFromItsOwnFind(rows)) ws.registry.mountFor('/a/n/x').register(cmd)
+  for (const cmd of rowsFromItsOwnFind(rows, places)) ws.registry.mountFor('/a/n/x').register(cmd)
   return ws
 }
 
@@ -108,6 +116,20 @@ it('lets each mount answer for its own part', async () => {
   try {
     expect(DEC.decode((await ws.shell('find /a')).stdout)).toBe('/a\n/a/d\n/a/d/f\n/a/n/own\n')
     expect(DEC.decode((await ws.shell('find / -maxdepth 1 -name usr')).stdout)).toBe('/usr\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+// The mount below answers that its row reached the second action alone;
+// the rows of the walk above it reached both.
+it('keeps the actions a row reached across mounts', async () => {
+  const ws = workspace(true, new RAMVFS(), [1])
+  try {
+    const result = await ws.shell("find /a -printf 'A:%p\\n' -printf 'B:%p\\n'")
+    expect(DEC.decode(result.stdout)).toBe(
+      'A:/a\nB:/a\nA:/a/d\nB:/a/d\nA:/a/d/f\nB:/a/d/f\nB:/a/n/own\n',
+    )
   } finally {
     await ws.close()
   }

@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 from mcp import types
 
+from mirage import Workspace
 from mirage.accessor.mcp import MCPAccessor
 from mirage.commands.cli.mcp import (
     MCPSource,
@@ -252,3 +253,61 @@ def test_loading_a_workspace_leaves_the_mcp_sdk_unimported():
         check=True,
     )
     assert out.stdout.strip() == "False"
+
+
+def test_flags_give_each_subcommand_one_option_per_argument():
+    cli = build_cli(
+        MCPSource(title="Items", tools=(_tool("add_item"),), flags=True)
+    )
+    leaf = cli.spec.subcommands[0]
+    assert [a.names for a in leaf.arguments] == [("--name",)]
+    assert leaf.arguments[0].required
+
+
+def test_flags_keep_the_json_string_for_a_composed_schema():
+    tool = MCPTool(
+        name="search",
+        description="Search.",
+        input_schema={
+            "type": "object",
+            "allOf": [{"properties": {"query": {"type": "string"}}}],
+        },
+        annotations={},
+    )
+    cli = build_cli(MCPSource("Items", (tool, _tool("add_item")), flags=True))
+    leaf = cli.spec.subcommands[0]
+    assert [(a.names, a.nargs) for a in leaf.arguments] == [(("JSON",), "?")]
+    assert cli.spec.epilog == (
+        "Each subcommand takes its arguments as flags, except search, which "
+        "takes a single JSON string; a subcommand's --help shows its usage."
+    )
+
+
+def test_flags_refuse_an_argument_with_no_option_name():
+    tool = MCPTool(
+        name="odd",
+        description="Odd.",
+        input_schema={"properties": {"": {"type": "string"}}},
+        annotations={},
+    )
+    with pytest.raises(MCPToolsError, match="tool 'odd': property '' has no"):
+        build_cli(MCPSource(title="Items", tools=(tool,), flags=True))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("flags", "note"),
+    [
+        (False, "takes its arguments as a single JSON string"),
+        (True, "takes its arguments as flags"),
+    ],
+)
+async def test_skill_md_says_how_the_subcommands_take_arguments(flags, note):
+    config = {"url": "http://127.0.0.1:9/mcp", "flags": flags}
+    ws = Workspace({})
+    ws.register_cli(
+        "items",
+        build_cli(MCPSource("Items", (_tool("add_item"),), flags=flags)),
+        config,
+    )
+    assert note in await ws.skill_md()

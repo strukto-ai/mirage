@@ -57,22 +57,70 @@ export interface TaskHost {
   /** Expand a subscript given as text, on the shell the task lent. */
   subscript(text: string): Promise<string>
   /**
-   * Run the list a compound command picked, `test` when it is a test, on the
-   * shell the task moved here, from statement `start`, those before it
-   * having run on the shell and left `pending` in `$?`; `framed` when the
-   * construct reads the session, so the shell is framed again after; `said`
-   * what the construct said since the last list, which goes out first.
-   * Answers its status, how it left, the levels of a `break` or `continue`,
-   * and whether `set -e` is ending the shell.
+   * Run the list a compound command picked, `test` when it is a test or runs
+   * inside one, on the shell the task moved here, from statement `start`,
+   * those before it having run on the shell and left `pending` (`$?`, and
+   * `PIPESTATUS` when they set it); what it leaves joins the construct's
+   * result `whole`, or only what it wrote, as a loop's test's does; `framed`
+   * when the construct reads the session, so the shell is framed again after;
+   * `said`
+   * what the construct said since the last list, which goes out first;
+   * `nodes` the statements to run in place of list `index`'s, from the first
+   * to run, when the list is one the construct found inside its own (a
+   * `case` arm's); `call` the function, the words and the statement of a
+   * call whose body the construct ran up to `start`, which runs on from
+   * there as a call of its own. Answers its status, how it left, the levels
+   * of a `break` or `continue`, and whether `set -e` is ending the shell.
    */
   run(
     index: number,
     test: boolean,
+    whole: boolean,
     start: number,
-    pending: number | null,
+    pending: readonly [number, number | null] | null,
     framed: boolean,
     said: readonly (string | Uint8Array)[],
+    nodes: readonly ShellTreeNode[],
+    call: readonly [string, readonly string[], ShellTreeNode] | null,
   ): Promise<[number, string, number, boolean]>
+  /**
+   * Whether a command the construct runs itself may run there, on the shell
+   * the task lent: `name` is its name, `words` its words expanded and `node`
+   * its statement, null for one of a function body the construct runs; false
+   * runs the statement on the host. And whether a policy watches it: an
+   * admitted command none watches lets every command of its name run unasked
+   * until the host runs something.
+   */
+  admit(
+    name: string,
+    words: readonly string[],
+    node: ShellTreeNode | null,
+  ): Promise<[boolean, boolean]>
+  /**
+   * The definition a call the construct runs itself runs there, on the shell
+   * the task lent: `name` is the function's name, `words` the call's words
+   * expanded and `node` its statement; null runs the statement on the host.
+   * Whether a policy watches it: a definition none watches runs every call
+   * of its name unasked until the host runs something. And the bytes
+   * the session holds beside its variables as a call counts them under
+   * max_env, which the shell checks the call's words against. A call in a
+   * substitution the construct runs has no statement.
+   */
+  call(
+    name: string,
+    words: readonly string[],
+    node: ShellTreeNode | null,
+  ): Promise<[string | null, boolean, number]>
+  /**
+   * Read the next line of the construct's input when all of it has arrived,
+   * running nothing; null for a `read` that waits for it.
+   */
+  read(): Uint8Array | null
+  /**
+   * Land `stdout`, what the commands the construct ran itself wrote, where
+   * its statements write, after what they wrote before.
+   */
+  land(stdout: Uint8Array): Promise<void>
 }
 
 /** The error an operation's stop throws. Mirrors Python's fault_error. */
@@ -135,13 +183,24 @@ export async function drive(
   const records = host.session.vars
   const shown = host.session.visibility
   for (let ask = task.step(); ask !== null; ask = task.step()) {
+    if (ask[0] === 'read') {
+      task.answerRead(host.read())
+      continue
+    }
     const held = records.shell
-    const moved = ask[0] === 'subscript' || ask[0] === 'run' ? ask[1] : null
-    const lent = ask[0] === 'pause' || moved !== null ? ask[1] : ask[1].fork()
+    const moved =
+      ask[0] === 'subscript' || ask[0] === 'run' || ask[0] === 'admit' || ask[0] === 'call'
+        ? ask[1]
+        : null
+    const lent = ask[0] === 'pause' || ask[0] === 'land' || moved !== null ? ask[1] : ask[1].fork()
     records.shell = lent
     const giveUp = (): void => {
       if (moved === null) task.answerFailed()
       else if (ask[0] === 'run') task.answerRan(moved, 0, 'stop', 0, false)
+      // A host that failed to say stops the construct, as a failed run does,
+      // with the shell back.
+      else if (ask[0] === 'admit') task.answerAdmitted(moved, null)
+      else if (ask[0] === 'call') task.answerCalled(moved, null, true, 0, true)
       else task.answerSubscript(null, moved)
     }
     let answer = giveUp
@@ -183,9 +242,40 @@ export async function drive(
           break
         }
         case 'run': {
-          const ran = await host.run(ask[2], ask[3], ask[4], ask[5], ask[6], ask[7])
+          const ran = await host.run(
+            ask[2],
+            ask[3],
+            ask[4],
+            ask[5],
+            ask[6],
+            ask[7],
+            ask[8],
+            ask[9],
+            ask[10],
+          )
           answer = () => {
             task.answerRan(ask[1], ...ran)
+          }
+          break
+        }
+        case 'admit': {
+          const [admitted, watched] = await host.admit(ask[2], ask[3], ask[4])
+          answer = () => {
+            task.answerAdmitted(ask[1], admitted, watched)
+          }
+          break
+        }
+        case 'call': {
+          const [source, watched, outside] = await host.call(ask[2], ask[3], ask[4])
+          answer = () => {
+            task.answerCalled(ask[1], source, watched, outside)
+          }
+          break
+        }
+        case 'land': {
+          await host.land(ask[2])
+          answer = () => {
+            task.answerLanded()
           }
           break
         }
@@ -193,8 +283,15 @@ export async function drive(
           budget ??= new YieldBudget(callerSignal(host.context))
           await budget.run()
           await (whilePaused() ?? undefined)
-          answer = () => {
-            task.answerResumed()
+          {
+            // The clock it goes on at, and whether a signal's trap waits for
+            // the next statement to end.
+            const clock = Math.trunc(systemNow() * MICROS)
+            const session = host.session
+            const waiting = session.pendingSignals.size > 0 && !session.signalTrapRunning
+            answer = () => {
+              task.answerResumed(clock, waiting)
+            }
           }
       }
     } catch (err) {

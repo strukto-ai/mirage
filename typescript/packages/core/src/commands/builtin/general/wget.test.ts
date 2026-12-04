@@ -12,10 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { PathSpec } from '../../../types.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { GENERAL_WGET } from './wget.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { Files } from '../../../workspace/files.ts'
@@ -202,4 +203,70 @@ it('writes -O - to stdout without recording a file write', async () => {
   } finally {
     globalThis.fetch = original
   }
+})
+
+// Twins of test_wget.py's workspace tests: each line runs in a workspace with
+// a RAM mount at /data, and the fetch answers every request alike.
+describe('wget in a workspace', () => {
+  const original = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = original
+  })
+
+  function answering(body: () => BodyInit = () => 'file-body'): number[] {
+    const calls: number[] = []
+    globalThis.fetch = vi.fn(() => {
+      calls.push(calls.length)
+      return Promise.resolve(new Response(body(), { status: 200 }))
+    }) as typeof fetch
+    return calls
+  }
+
+  async function shell(line: string): Promise<[string, string, number]> {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('cd /data')
+      const io = await ws.shell(line)
+      return [new TextDecoder().decode(io.stdout), new TextDecoder().decode(io.stderr), io.exitCode]
+    } finally {
+      await ws.close()
+    }
+  }
+
+  it.each([
+    ["wget -O '' http://x.test/f; echo rc=$?", 'No such file or directory\n'],
+    [
+      'wget --timeout=-1 http://x.test/f; echo rc=$?',
+      "wget: --timeout: Negative time period '-1'\n",
+    ],
+  ])('refuses %s before it connects', async (line, said) => {
+    // An empty -O is opened before the request, and a negative timeout is a
+    // usage error (GNU Wget 1.25.0).
+    const calls = answering()
+    const [out, err] = await shell(line)
+    expect(err).toBe(said)
+    expect(['rc=1\n', 'rc=2\n']).toContain(out)
+    expect(calls).toEqual([])
+  })
+
+  it.each([
+    [new DOMException('aborted', 'AbortError'), 'Connection timed out'],
+    [new TypeError('terminated'), 'Connection reset by peer'],
+  ])('gives up at the byte a body breaks off at (%s)', async (failure, reason) => {
+    // What arrived is saved, and wget says where it gave up, exit 4. A pulled
+    // stream, since an errored one drops the chunks it still queues.
+    answering(() => {
+      let pulls = 0
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1
+          if (pulls === 1) controller.enqueue(new TextEncoder().encode('part'))
+          else controller.error(failure)
+        },
+      })
+    })
+    const [out, err, status] = await shell('wget http://x.test/f; cat f')
+    expect([out, status]).toEqual(['part', 0])
+    expect(err).toBe(`Read error at byte 4 (${reason}). Giving up.\n`)
+  })
 })

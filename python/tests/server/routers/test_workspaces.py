@@ -62,6 +62,8 @@ from mirage.workspace.snapshot.tar_io import write_tar
 from mirage.workspace.snapshot.utils import BLOB_REF_KEY
 from mirage.workspace.store import DiskWorkspaceStateStore
 from tests.fixtures.mcp_server import TOKEN, served_mcp
+from tests.fixtures.openapi_server import served_openapi
+from tests.fixtures.runner import HoldPwd
 
 # Every time the API reports: RFC 3339 in UTC to the millisecond.
 INSTANT = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"
@@ -755,7 +757,7 @@ async def test_get_verbose_internals_with_redis_cache():
             "cache": {
                 "type": "redis",
                 "url": os.environ["REDIS_URL"],
-                "key_prefix": "test:summary:",
+                "key_prefix": "test:description:",
             },
         },
     }
@@ -1297,32 +1299,25 @@ async def test_load_refuses_repeated_blob_allocations_and_releases_id(
 
 @pytest.mark.asyncio
 async def test_two_workspaces_run_in_isolation():
-    app, _ = _make_app_with_short_grace(grace=10.0)
-    transport = ASGITransport(app=app)
-    async with AsyncClient(
-        transport=transport, base_url="http://test"
-    ) as client:
-        r = await client.post("/v1/workspaces", json=_minimal_config())
-        wid_a = r.json()["id"]
-        r = await client.post("/v1/workspaces", json=_minimal_config())
-        wid_b = r.json()["id"]
-        registry = app.state.registry
-        runner_a = registry.get(wid_a).runner
-        runner_b = registry.get(wid_b).runner
-
-        slow = asyncio.create_task(
-            runner_a.call(runner_a.ws.shell("sleep 1.0"))
-        )
-        await asyncio.sleep(0.05)
-        start = time.monotonic()
-        result = await runner_b.call(runner_b.ws.shell("echo quick"))
-        elapsed = time.monotonic() - start
-        assert result.exit_code == 0
-        assert elapsed < 0.5, (
-            f"workspace B took {elapsed:.2f}s while A was sleeping; "
-            "isolation violated"
-        )
-        await slow
+    hold = HoldPwd()
+    app = build_app(idle_grace_seconds=10.0, policies=[hold])
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client,
+    ):
+        for wid in ("a", "b"):
+            made = await client.post(
+                "/v1/workspaces", json={**_minimal_config(), "id": wid}
+            )
+            assert made.status_code == 201, made.text
+        async with hold.running(_run(client, "a", "pwd")) as pending:
+            quick = await _run(client, "b", "echo quick")
+            assert (quick["exit_code"], quick["stdout"]) == (0, "quick\n")
+            assert not pending.done()
+        result = pending.result()
+        assert (result["exit_code"], result["stdout"]) == (0, "/\n")
 
 
 @pytest.mark.asyncio
@@ -2622,6 +2617,34 @@ async def test_a_create_outside_its_network_never_reaches_the_server(
         assert r.status_code == 400
         assert "cannot list the server's tools" in r.json()["error"]["message"]
         assert fake.requests == []
+
+
+@pytest.mark.asyncio
+async def test_a_create_whose_openapi_spec_is_refused_answers_400(tmp_path):
+    app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
+    async with (
+        served_openapi() as fake,
+        AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client,
+    ):
+        body = _minimal_config()
+        body["config"]["clis"] = {
+            "items": {
+                "cli": "openapi",
+                "machine": "in_process",
+                "config": {
+                    "spec": fake.spec_url,
+                    "base_url": fake.url,
+                    "operations": ["nope"],
+                },
+            }
+        }
+        r = await client.post("/v1/workspaces", json=body)
+        assert r.status_code == 400
+        assert r.json()["error"]["message"].endswith(
+            "no operation named 'nope'"
+        )
 
 
 @pytest.mark.asyncio

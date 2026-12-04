@@ -12,13 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from functools import partial
+
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.bzip2 import bzip2_generic
 from mirage.commands.builtin.generic.compressor import (
     CompressorFiles,
     compressor_facts,
 )
-from mirage.commands.builtin.generic.xz import xz_generic
+from mirage.commands.builtin.generic.xz import MODES, xz_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import link_resolver
@@ -29,8 +31,13 @@ from mirage.types import PathSpec
 GENERICS = {
     "xz": xz_generic,
     "unxz": xz_generic,
+    "xzcat": xz_generic,
+    "lzma": xz_generic,
+    "unlzma": xz_generic,
+    "lzcat": xz_generic,
     "bzip2": bzip2_generic,
     "bunzip2": bzip2_generic,
+    "bzcat": bzip2_generic,
 }
 
 
@@ -61,6 +68,15 @@ def _compressor(command: str) -> CommandFn:
 
 
 BUILDERS = tuple(
-    GenericCommand(name, _compressor(name), write=True, facts=compressor_facts)
+    GenericCommand(
+        name,
+        _compressor(name),
+        write=True,
+        facts=(
+            partial(compressor_facts, modes=MODES)
+            if GENERICS[name] is xz_generic
+            else compressor_facts
+        ),
+    )
     for name in GENERICS
 )

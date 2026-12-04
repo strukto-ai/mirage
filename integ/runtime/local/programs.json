@@ -23,10 +23,10 @@
       },
       "steps": [
         {
-          "command": "printf hi | cksum",
+          "command": "printf hi | perl -ne 'print length'",
           "expect": {
             "exit": 0,
-            "stdout": "2352138605 2\n",
+            "stdout": "2",
             "stderr": ""
           }
         },
@@ -63,11 +63,11 @@
           }
         },
         {
-          "command": "cd /ram && cksum",
+          "command": "cd /ram && perl",
           "expect": {
             "exit": 126,
             "stdout": "",
-            "stderr": "cksum: the working directory /ram is not on this host\n"
+            "stderr": "perl: the working directory /ram is not on this host\n"
           }
         }
       ]
@@ -83,11 +83,11 @@
       },
       "steps": [
         {
-          "command": "printf hi | cksum",
+          "command": "printf hi | perl -ne 'print length'",
           "expect": {
             "exit": 127,
             "stdout": "",
-            "stderr": "bash: line 1: cksum: command not found\n"
+            "stderr": "bash: line 1: perl: command not found\n"
           }
         }
       ]

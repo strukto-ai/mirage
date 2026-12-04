@@ -126,6 +126,22 @@ export interface CLISnapshot {
       input_schema: Record<string, JsonValue>
       annotations: Record<string, JsonValue>
     }[]
+    flags?: boolean
+  }
+  /** The operations an OpenAPI install was built from, so a load rebuilds it without the spec. */
+  openapi?: {
+    title: string
+    operations: {
+      name: string
+      operation_id: string | null
+      description: string
+      method: string
+      path: string
+      input_schema: Record<string, JsonValue>
+      bindings: [string, string, string, string | null, boolean][]
+      body: string | null
+    }[]
+    flags?: boolean
   }
 }
 

@@ -28,7 +28,7 @@ from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.types import ByteSource
 from mirage.runtime.types import OutputFn
 from mirage.runtime.wasm.fs import WasiFs, install_wasi_fs
-from mirage.runtime.wasm.loader import wasmtime
+from mirage.runtime.wasm.loader import engine_config, wasmtime
 from mirage.runtime.wasm.view import WasmView
 from mirage.shell.constants import INTERRUPTED_STATUS
 
@@ -37,16 +37,8 @@ logger = logging.getLogger(__name__)
 
 def epoch_engine() -> "wasmtime.Engine":
     """Build an engine with epoch interruption so runs can be trapped."""
-    config = wasmtime.Config()
+    config = engine_config()
     config.epoch_interruption = True
-    # POSIX-signal traps, not Mach ports: the task-wide Mach exception
-    # ports wasmtime claims on macOS stop composing once another native
-    # runtime in the same process touches exception handling (seen with
-    # pydantic-monty >= 0.0.20 worker pools), after which wasmtime's
-    # handler thread kills the process outright with `mach_msg failed
-    # with 268451845 (10004005)`. Signal-based traps coexist; the flag
-    # is a no-op off macOS.
-    config.macos_use_mach_ports = False
     return wasmtime.Engine(config)
 
 

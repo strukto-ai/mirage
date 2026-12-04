@@ -341,7 +341,8 @@
                   "home/setup/cli/ntn",
                   "home/setup/cli/linear",
                   "home/setup/cli/trello",
-                  "home/setup/cli/airtable"
+                  "home/setup/cli/airtable",
+                  "home/setup/cli/hubspot"
                 ]
               },
               {
@@ -353,6 +354,7 @@
               },
               "home/setup/cli/new",
               "home/setup/cli/mcp",
+              "home/setup/cli/openapi",
               "home/setup/cli/skill-md"
             ]
           },
@@ -700,7 +702,8 @@
                   "python/cli/ntn",
                   "python/cli/linear",
                   "python/cli/trello",
-                  "python/cli/airtable"
+                  "python/cli/airtable",
+                  "python/cli/hubspot"
                 ]
               },
               {
@@ -712,7 +715,8 @@
               },
               "python/cli/new",
               "python/cli/new-reference",
-              "python/cli/mcp"
+              "python/cli/mcp",
+              "python/cli/openapi"
             ]
           },
           {
@@ -981,7 +985,8 @@
                   "typescript/cli/ntn",
                   "typescript/cli/linear",
                   "typescript/cli/trello",
-                  "typescript/cli/airtable"
+                  "typescript/cli/airtable",
+                  "typescript/cli/hubspot"
                 ]
               },
               {
@@ -993,7 +998,8 @@
               },
               "typescript/cli/new",
               "typescript/cli/new-reference",
-              "typescript/cli/mcp"
+              "typescript/cli/mcp",
+              "typescript/cli/openapi"
             ]
           },
           {

@@ -12,13 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, SecretStr, model_validator
 
-HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
-HEADER_VALUE = re.compile(r"[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?")
+from mirage.core.api.constants import HEADER_NAME, HEADER_VALUE
 
 
 class MCPAuth(BaseModel):
@@ -64,6 +62,8 @@ class MCPConfig(BaseModel):
         url (str): the server's streamable-HTTP endpoint.
         auth (MCPAuth | None): the header every request carries; none
             for a public server.
+        flags (bool): each subcommand takes one option per argument
+            instead of one JSON object.
     """
 
     model_config = ConfigDict(
@@ -72,3 +72,4 @@ class MCPConfig(BaseModel):
 
     url: str
     auth: MCPAuth | None = None
+    flags: bool = False

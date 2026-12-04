@@ -110,7 +110,7 @@ async function wget(
     }
   }
   // Closing it lets the connection go, whether or not it was ever read.
-  const body = new OutputStream(delivered(), () => closeQuietly(final.body))
+  const body = new OutputStream(delivered(), () => closeQuietly(final.body), false, true)
   const broke = async (io: IOResult): Promise<void> => {
     if (cut === null) return
     const reason =
@@ -144,7 +144,7 @@ async function wget(
       for await (const chunk of body) yield chunk
       await broke(io)
     }
-    return [new OutputStream(out(), () => closeQuietly(body)), io]
+    return [new OutputStream(out(), () => closeQuietly(body), false, true), io]
   }
   const target = argsO ?? paths[0] ?? (url.slice(url.lastIndexOf('/') + 1) || 'index.html')
   const dest = target instanceof PathSpec ? target.virtual : target

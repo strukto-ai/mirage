@@ -19,7 +19,7 @@ import { modifiedTs, walkFind } from '../../../core/generic/find.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import { BatchedRAM } from '../../../test-utils.ts'
+import { BatchedRAM, FaultRAM } from '../../../test-utils.ts'
 import { ContentType, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -51,15 +51,15 @@ function spec(p: string): PathSpec {
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await -- a walk that fails before its first row
-async function* fakeFind(root: PathSpec, _options: FindArgs): AsyncGenerator<string> {
+async function* fakeFind(root: PathSpec, _options: FindArgs): AsyncGenerator<string[]> {
   if (root.virtual === '/missing') throw enoent(root.virtual)
   if (root.virtual === '/limited') throw new Error('rate limited')
-  yield '/found.txt'
+  yield ['/found.txt']
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await -- rows a walk would yield
-async function* walked(...rows: string[]): AsyncGenerator<string> {
-  yield* rows
+async function* walked(...rows: string[]): AsyncGenerator<string[]> {
+  yield rows
 }
 
 // The real walk over a listing that must not be read.
@@ -125,7 +125,7 @@ describe('generic command find', () => {
       content: ContentType.TEXT,
     } as FileStat
 
-    function unreachedFind(): AsyncIterable<string> {
+    function unreachedFind(): AsyncIterable<string[]> {
       throw new Error('find op must not be called for a file start point')
     }
 
@@ -504,3 +504,968 @@ describe('find quotes a word as the locale does', () => {
     }
   })
 })
+
+// Outputs from GNU findutils 4.10.0 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_find.py.
+it.each([
+  ["mkdir -p d/e; printf a > d/f; find d -name '*' -prune -o -print", '', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -maxdepth 0', 'd\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -mindepth 1 -maxdepth 1 | sort', 'd/e\nd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -type d', 'd\nd/e\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -iname F', 'd/f\n', '', 0],
+  ["mkdir -p d/e; printf a > d/f; find d -regex '.*/f'", 'd/f\n', '', 0],
+  ["mkdir -p d/e; printf a > d/f; find d -path 'd/e*'", 'd/e\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -size 1c', 'd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -size +0 -type f', 'd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -empty', 'd/e\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -not -type d', 'd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d ! -name f -type d | sort', 'd\nd/e\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d \\( -name f -o -name e \\) | sort', 'd/e\nd/f\n', '', 0],
+  ["mkdir -p d/e; printf a > d/f; find d -type f -printf '%f %s %y\\n'", 'f 1 f\n', '', 0],
+  [
+    'mkdir -p d/e; printf a > d/f; find d -type f -print0 | od -c | head -1',
+    '0000000   d   /   f  \\0\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; printf a > d/f; find d -type f -exec echo X {} \\;', 'X d/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -type f -exec echo X {} +', 'X d/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -name f -delete; ls d', 'e\n', '', 0],
+  [
+    'mkdir -p d/e; printf a > d/f; find nope; echo rc=$?',
+    'rc=1\n',
+    "find: 'nope': No such file or directory\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf a > d/f; find d -bogus; echo rc=$?',
+    'rc=1\n',
+    "find: unknown predicate `-bogus'\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf a > d/f; find d -name; echo rc=$?',
+    'rc=1\n',
+    "find: missing argument to `-name'\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf a > d/f; find d -type x; echo rc=$?',
+    'rc=1\n',
+    'find: Unknown argument to -type: x\n',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf a > d/f; find d -maxdepth x; echo rc=$?',
+    'rc=1\n',
+    "find: Expected a positive decimal integer argument to -maxdepth, but got 'x'\n",
+    0,
+  ],
+  ['mkdir -p d/e; printf a > d/f; ln -s f d/l; find d -type l', 'd/l\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; ln -s f d/l; find -L d -type f | sort', 'd/f\nd/l\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; ln -s nope d/l; find -L d -type l', 'd/l\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -perm -u+r -type f', 'd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; chmod 640 d/f; find d -perm 640', 'd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -quit; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -name f -print -quit', 'd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -true -false; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; cd d; find . -name f', './f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d/ -name f', 'd/f\n', '', 0],
+  [
+    "mkdir -p d/e; printf a > d/f; find d -name f -ls | awk '{print $3, $NF}'",
+    '-rw-r--r-- d/f\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; printf a > d/f; find d -links 1 -type f', 'd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -user root -type f', 'd/f\n', '', 0],
+  ["mkdir -p d/e; printf a > d/f; find d -wholename 'd/f'", 'd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -lname x; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -readable -type f', 'd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -executable -type d | sort', 'd\nd/e\n', '', 0],
+  [
+    'mkdir -p d/e; printf a > d/f; find d -newer nope; echo rc=$?',
+    'rc=1\n',
+    "find: 'nope': No such file or directory\n",
+    0,
+  ],
+  ['mkdir -p d/e; printf a > d/f; find d -mtime -1 -type f', 'd/f\n', '', 0],
+  ['mkdir -p d/e; printf a > d/f; find d -mmin +5; echo rc=$?', 'rc=0\n', '', 0],
+  ['printf abc > f; find -L /dev/stdin -type f < f', '/dev/stdin\n', '', 0],
+  ['printf abc > f; exec < f; find -L /dev/stdin', '/dev/stdin\n', '', 0],
+  ['printf abc > f; find -H /dev/stdin -type f < f', '/dev/stdin\n', '', 0],
+  ['find -L /dev/stdin -type c < /dev/null', '/dev/stdin\n', '', 0],
+  ['echo x > a; ln -s a l; find . -samefile a | sort; echo rc=$?', './a\nrc=0\n', '', 0],
+  ['echo x > a; ln -s a l; find -L . -samefile a | sort; echo rc=$?', './a\n./l\nrc=0\n', '', 0],
+  ['echo x > a; ln -s a l; find . -samefile l | sort; echo rc=$?', './l\nrc=0\n', '', 0],
+  [
+    'echo x > a; find . -samefile missing; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing': No such file or directory\n",
+    0,
+  ],
+  [
+    'echo x > a; find . -samefile; echo rc=$?',
+    'rc=1\n',
+    "find: missing argument to `-samefile'\n",
+    0,
+  ],
+  ['mkdir d; find . -samefile d | sort; echo rc=$?', './d\nrc=0\n', '', 0],
+  ['echo x > a; cp a c; find . -samefile a | sort; echo rc=$?', './a\nrc=0\n', '', 0],
+  ['echo x > a; find . -fprint out -name a; sort out; echo rc=$?', '.\n./a\n./out\nrc=0\n', '', 0],
+  ['echo x > a; find . -name a -fprint out; sort out; echo rc=$?', './a\nrc=0\n', '', 0],
+  ['echo x > a; find . -print -name a | sort; echo rc=$?', '.\n./a\nrc=0\n', '', 0],
+  [
+    'echo x > a; echo y > b; find . -print -name a -print | sort; echo rc=$?',
+    '.\n./a\n./a\n./b\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'echo x > a; find . -fprint out -type f -print | sort; sort out; echo rc=$?',
+    './a\n./out\n.\n./a\n./out\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'echo x > a; find . -name a -fprint o1 -o -fprint o2; sort o1; echo --; sort o2; echo rc=$?',
+    './a\n--\n.\n./o1\n./o2\nrc=0\n',
+    '',
+    0,
+  ],
+  ['echo x > a; find . -fprint out; sort out; echo rc=$?', '.\n./a\n./out\nrc=0\n', '', 0],
+  ['echo x > a; find . -fprint; echo rc=$?', 'rc=1\n', "find: missing argument to `-fprint'\n", 0],
+  [
+    'echo x > a; find . -fprint /nonexistent/out; echo rc=$?',
+    'rc=1\n',
+    "find: '/nonexistent/out': No such file or directory\n",
+    0,
+  ],
+  [
+    'echo x > a; find . -fprint out -fprint out2; sort out; echo --; sort out2; echo rc=$?',
+    '.\n./a\n./out\n./out2\n--\n.\n./a\n./out\n./out2\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "echo x > a; find . -print0 -name a | tr '\\0' '\\n' | sort; echo rc=$?",
+    '.\n./a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "echo x > a; find . -fprint0 out -name a; tr '\\0' '\\n' < out | sort; echo rc=$?",
+    '.\n./a\n./out\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "echo x > a; find . -fprintf out '%f\\n' -name a; sort out; echo rc=$?",
+    '.\na\nout\nrc=0\n',
+    '',
+    0,
+  ],
+  ['echo x > a; find . -fls out -name a; wc -l < out; echo rc=$?', '3\nrc=0\n', '', 0],
+  ['echo x > a; find . -ls -name a | wc -l; echo rc=$?', '2\nrc=0\n', '', 0],
+  ['echo x > a; find . -exec echo {} \\; -name a | sort; echo rc=$?', '.\n./a\nrc=0\n', '', 0],
+  [
+    'echo x > a; echo y > b; find . -type f -fprint out -name a -print | sort; sort out; echo rc=$?',
+    './a\n./a\n./b\n./out\nrc=0\n',
+    '',
+    0,
+  ],
+  ["echo x > a; find . -printf '%f\\n' -name a | sort; echo rc=$?", '.\na\nrc=0\n', '', 0],
+  ['echo x > a; find . -quit -name a; echo rc=$?', 'rc=0\n', '', 0],
+  ['echo x > a; find . -prune -name a; echo rc=$?', 'rc=0\n', '', 0],
+  ['echo x > a; find . -name a -print -name b; echo rc=$?', './a\nrc=0\n', '', 0],
+  [
+    "mkdir -p d/e; find d -print -name e -printf 'E:%p\\n'; echo rc=$?",
+    'd\nd/e\nE:d/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; find d -name e -print -o -printf 'O:%p\\n'; echo rc=$?",
+    'O:d\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; find d ! -print; echo rc=$?', 'd\nd/e\nrc=0\n', '', 0],
+  [
+    "mkdir -p d/e; find d ! -name e -print -o -printf 'X:%p\\n'; echo rc=$?",
+    'd\nX:d/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; find d \\( -name d -print \\) -printf 'P:%p\\n'; echo rc=$?",
+    'd\nP:d\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; find d \\( -name d -o -print \\) -printf 'P:%p\\n'; echo rc=$?",
+    'P:d\nd/e\nP:d/e\nrc=0\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; find d -print -quit -print; echo rc=$?', 'd\nrc=0\n', '', 0],
+  [
+    "mkdir -p d/e; find d -name e -print -quit -o -printf 'O:%p\\n'; echo rc=$?",
+    'O:d\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; find d -print -prune -print; echo rc=$?', 'd\nd\nrc=0\n', '', 0],
+  ['mkdir -p d/e; find d -print -false -print; echo rc=$?', 'd\nd/e\nrc=0\n', '', 0],
+  [
+    'mkdir -p d/e; find d -false -print -o -print -name e -print; echo rc=$?',
+    'd\nd/e\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; find d -exec echo X {} \\; -name e -print; echo rc=$?',
+    'X d\nX d/e\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; find d -exec false \\; -name e -print; echo rc=$?', 'rc=0\n', '', 0],
+  [
+    'mkdir -p d/e; find d -exec echo B {} + -name e -print; echo rc=$?',
+    'd/e\nB d d/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; find d -print0 -name e -print | tr '\\0' '\\n'; echo rc=$?",
+    'd\nd/e\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; find d -fprint out -name e -fprint out2; cat out; echo --; cat out2; echo rc=$?',
+    'd\nd/e\n--\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; find d -depth -print -name e -print; echo rc=$?', 'd/e\nd/e\nd\nrc=0\n', '', 0],
+  ['mkdir -p d/e; find d -mindepth 1 -print -name e -print; echo rc=$?', 'd/e\nd/e\nrc=0\n', '', 0],
+  ['mkdir -p d/e; find d -maxdepth 0 -print -name d -print; echo rc=$?', 'd\nd\nrc=0\n', '', 0],
+  [
+    'mkdir -p d/e; find d -name e -print -name e -print -name x -print; echo rc=$?',
+    'd/e\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; find d -print -print; echo rc=$?', 'd\nd\nd/e\nd/e\nrc=0\n', '', 0],
+  ['mkdir -p d/e; find d \\( -print -name e \\) -print; echo rc=$?', 'd\nd/e\nd/e\nrc=0\n', '', 0],
+  [
+    'mkdir -p d/e; find d \\( -print -o -print \\) -name e -print; echo rc=$?',
+    'd\nd/e\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; find d -name d -print -o -name e -print0 | tr '\\0' '\\n'; echo; echo rc=$?",
+    'd\nd/e\n\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; find d -name d -printf 'A:%p\\n' -o -name e -printf 'B:%p\\n'; echo rc=$?",
+    'A:d\nB:d/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; find d -name d -fprint o1 -o -fprint o2; cat o1; echo --; cat o2; echo rc=$?',
+    'd\n--\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; find d ! \\( -name e -print \\) -printf 'N:%p\\n'; echo rc=$?",
+    'N:d\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; find d -name e -delete -print; ls d; echo rc=$?', 'd/e\nrc=0\n', '', 0],
+  [
+    'mkdir -p d/e; find d -delete -prune; echo rc=$?',
+    'rc=1\n',
+    'find: The -delete action automatically turns on -depth, but -prune does nothing when -depth is in effect.  If you want to carry on anyway, just explicitly use the -depth option.\n',
+    0,
+  ],
+  ['mkdir -p d/e; find d -print -name e -quit; echo rc=$?', 'd\nd/e\nrc=0\n', '', 0],
+  ['mkdir -p d/e; find d -type d -print -name e -ls | wc -l; echo rc=$?', '3\nrc=0\n', '', 0],
+  ['printf abc > f; find f -print -size +1k; echo rc=$?', 'f\nrc=0\n', '', 0],
+  ['printf abc > f; find f -size +1k -print -o -print; echo rc=$?', 'f\nrc=0\n', '', 0],
+  ['printf abc > f; find f -size -1k -print -size +1k -print; echo rc=$?', 'rc=0\n', '', 0],
+  [
+    "printf abc > f; mkdir g; printf abcdef > g/h; find f g -type f -print -size +4c -printf 'big %p\\n'; echo rc=$?",
+    'f\ng/h\nbig g/h\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "touch -d '2001-01-01' old; find old -print -newermt '2020-01-01'; echo rc=$?",
+    'old\nrc=0\n',
+    '',
+    0,
+  ],
+  ["touch -d '2001-01-01' old; find old -newermt '2020-01-01' -print; echo rc=$?", 'rc=0\n', '', 0],
+  ["touch -d '2001-01-01' old; find old -print -mtime -1 -print; echo rc=$?", 'old\nrc=0\n', '', 0],
+  [
+    "touch -d '2001-01-01' old; touch new; find old new -print -newer old -printf 'N:%p\\n'; echo rc=$?",
+    'old\nnew\nN:new\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "touch -d '2001-01-01' old; touch new; find old new -print -mtime +1 -printf 'O:%p\\n'; echo rc=$?",
+    'old\nO:old\nnew\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "touch -d '2001-01-01' old; find old -print -newer missing; echo rc=$?",
+    'rc=1\n',
+    "find: 'missing': No such file or directory\n",
+    0,
+  ],
+  ['echo x > a; ln -s a l; find -H . -samefile l | sort; echo rc=$?', './a\nrc=0\n', '', 0],
+  ['echo x > a; ln -s a l; find -P . -samefile l | sort; echo rc=$?', './l\nrc=0\n', '', 0],
+  [
+    'echo x > a; ln -s a l; find . -follow -samefile a | sort; echo rc=$?',
+    './a\n./l\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; echo x > d/a; ln -s d dl; find . -samefile dl/a | sort; echo rc=$?',
+    './d/a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; echo x > d/a; ln -s d dl; find -L . -samefile d/a | sort; echo rc=$?',
+    './d/a\n./dl/a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; echo x > d/a; ln -s d dl; find dl/ -samefile d/a | sort; echo rc=$?',
+    'dl/a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'echo x > a; ln -s a l; ln -s l l2; find -L . -samefile l2 | sort; echo rc=$?',
+    './a\n./l\n./l2\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'echo x > a; ln -s nope dangling; find -L . -samefile dangling | sort; echo rc=$?',
+    './dangling\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'echo x > a; ln -s nope dangling; find . -samefile dangling | sort; echo rc=$?',
+    './dangling\nrc=0\n',
+    '',
+    0,
+  ],
+  ['echo x > a; find . -samefile a -samefile a; echo rc=$?', './a\nrc=0\n', '', 0],
+  ['echo x > a; find . -samefile ./a; echo rc=$?', './a\nrc=0\n', '', 0],
+  ['echo x > a; find . -samefile "$PWD/a"; echo rc=$?', './a\nrc=0\n', '', 0],
+  [
+    'echo x > a; ln -s a l; find . -samefile a -o -samefile l | sort; echo rc=$?',
+    './a\n./l\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'echo x > a; find -L . -samefile missing; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing': No such file or directory\n",
+    0,
+  ],
+  [
+    'ln -s loop loop; find -L . -samefile loop; echo rc=$?',
+    'rc=1\n',
+    "find: 'loop': Too many levels of symbolic links\n",
+    0,
+  ],
+  ['ln -s loop loop; find . -samefile loop; echo rc=$?', './loop\nrc=0\n', '', 0],
+  ['echo x > a; find a -samefile a; echo rc=$?', 'a\nrc=0\n', '', 0],
+  ['mkdir d; find d -maxdepth 0 -samefile d; echo rc=$?', 'd\nrc=0\n', '', 0],
+  ['mkdir d; find . -samefile . ; echo rc=$?', '.\nrc=0\n', '', 0],
+  [
+    'echo x > a; find . -newer missing1 -samefile missing2; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing1': No such file or directory\n",
+    0,
+  ],
+  [
+    'echo x > a; find . -samefile missing2 -newer missing1; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing2': No such file or directory\n",
+    0,
+  ],
+  ['echo x > a; find . -samefile a -print -name b; echo rc=$?', './a\nrc=0\n', '', 0],
+  [
+    "echo x > a; find . -print -samefile a -printf 'S:%p\\n' | sort; echo rc=$?",
+    '.\n./a\nS:./a\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "echo x > a; find . -samefile ''; echo rc=$?",
+    'rc=1\n',
+    "find: '': No such file or directory\n",
+    0,
+  ],
+  ['echo x > a; find . -type f ! -samefile a; echo rc=$?', 'rc=0\n', '', 0],
+  [
+    "echo x > a; find . -newer ''; echo rc=$?",
+    'rc=1\n',
+    "find: '': No such file or directory\n",
+    0,
+  ],
+  [
+    "echo x > a; find . -samefile a -newer '' ; echo rc=$?",
+    'rc=1\n',
+    "find: '': No such file or directory\n",
+    0,
+  ],
+  ['mkdir -p d/e; find d -name e -o -exec echo last {} \\; ; echo rc=$?', 'last d\nrc=0\n', '', 0],
+  [
+    'mkdir -p d/e; find d -name e -o -exec echo last {} \\; -print; echo rc=$?',
+    'last d\nd\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; find d -name d -print -o -name e -exec echo two {} \\; ; echo rc=$?',
+    'd\ntwo d/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; find d \\( -name d -o -name e \\) -exec echo got {} \\; -printf 'P:%p\\n'; echo rc=$?",
+    'got d\nP:d\ngot d/e\nP:d/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; echo x > d/e/f; find d -type f -delete -print -o -type d -printf 'D:%p\\n'; ls d/e; echo rc=$?",
+    'd/e/f\nD:d/e\nD:d\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; find d d -print -name e -printf 'E:%p\\n'; echo rc=$?",
+    'd\nd/e\nE:d/e\nd\nd/e\nE:d/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; echo x > f; find f d -print -name f -printf 'F:%p\\n'; echo rc=$?",
+    'f\nF:f\nd\nd/e\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'echo x > a; ln -s nope dangling; find -H . -samefile dangling | sort; echo rc=$?',
+    './dangling\nrc=0\n',
+    '',
+    0,
+  ],
+  ['echo x > a; ln -s a l; find -H . -samefile a | sort; echo rc=$?', './a\nrc=0\n', '', 0],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -exec sh -c 'test {} = d/g' \\; -print -quit; echo rc=$?",
+    'd/g\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -exec sh -c 'test {} = d/f' \\; -print -quit; echo rc=$?",
+    'd/f\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; : > d/f; : > d/g; find d -type f -exec false \\; -print -quit; echo rc=$?',
+    'rc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -exec sh -c 'echo ran' \\; -quit | wc -l; echo rc=$?",
+    '1\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -exec sh -c 'echo ran; false' \\; -quit | wc -l; echo rc=$?",
+    '2\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -execdir sh -c 'echo ran; false' \\; -quit | wc -l; echo rc=$?",
+    '2\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -execdir sh -c 'echo ran' \\; -quit | wc -l; echo rc=$?",
+    '1\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; : > d/h; find d -type f -exec sh -c 'echo ran; test {} = d/g' \\; -exec echo second {} \\; -quit | sort; echo rc=$?",
+    'ran\nran\nsecond d/g\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -exec sh -c 'echo ran' \\; \\( -name f -o -name g \\) -quit | wc -l; echo rc=$?",
+    '1\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -exec sh -c 'echo ran' \\; -name nomatch -quit | wc -l; echo rc=$?",
+    '2\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d d -type f -exec sh -c 'echo ran' \\; -quit | wc -l; echo rc=$?",
+    '1\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d e; : > d/f; : > e/g; find d e -type f -exec sh -c 'echo ran; test {} = e/g' \\; -quit | wc -l; echo rc=$?",
+    '2\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir e; : > e/f; find e -type f -ok true \\; -print -quit < /dev/null; echo rc=$?',
+    'rc=0\n',
+    '< true ... e/f > ? ',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; yes | find d -type f -ok sh -c 'echo ran' \\; -quit 2>/dev/null | wc -l; echo rc=$?",
+    '1\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; : > d/f; : > d/g; find d -type f -exec echo {} + -quit | wc -w; echo rc=$?',
+    '1\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; : > d/f; : > d/g; find d -type f -print -quit | wc -l; echo rc=$?',
+    '1\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -exec sh -c 'echo ran' \\; -print -quit -print | wc -l; echo rc=$?",
+    '2\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -exec sh -c 'echo ran' \\; -exec echo batch {} + -quit | sort | cut -c1-5; echo rc=$?",
+    'batch\nran\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; : > d/f; find d -type f -exec true \\; -quit; find d -type f -exec false \\; -quit; echo rc=$?',
+    'rc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -depth -type f -exec sh -c 'echo ran; false' \\; -quit | wc -l; echo rc=$?",
+    '2\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir d; : > d/f; : > d/g; find d -type f -exec sh -c 'echo ran' \\; -fprint out -quit | wc -l; cat out | wc -l; echo rc=$?",
+    '1\n1\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; find d -maxdepth 0 -delete -o -print; echo rc=$?',
+    'd\nrc=1\n',
+    "find: cannot delete 'd': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/a/x d/b; find d -mindepth 1 -maxdepth 1 \\( -name a -delete -o -print \\) | sort; echo rc=${PIPESTATUS[0]}; ls d',
+    'd/a\nd/b\nrc=1\na\nb\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/a/x d/b; find d -mindepth 1 -maxdepth 1 ! -delete -print | sort; echo rc=${PIPESTATUS[0]}; ls d',
+    'd/a\nrc=1\na\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    "mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 \\( -name a -delete -o -name 'a*' -delete -o -print \\); echo rc=$?; ls d",
+    'd/a\nd/b\nrc=1\na\nb\n',
+    "find: cannot delete 'd/a': Directory not empty\nfind: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 -delete -print; echo rc=$?; ls d',
+    'd/b\nrc=1\na\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/a/x d/b d/c; find d/a d/b d/c -maxdepth 0 -delete -quit; echo rc=$?; ls d',
+    'rc=1\na\nc\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 \\( -delete -o -print -quit \\); echo rc=$?; ls d',
+    'd/a\nrc=1\na\nb\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/a/x; find d/a -maxdepth 0 -delete -o -exec echo E {} \\; ; echo rc=$?',
+    'E d/a\nrc=1\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    "mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 \\( -type d -delete -print -o -type d -printf 'D:%p\\n' \\); echo rc=$?",
+    'D:d/a\nd/b\nrc=1\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/a/x; find d/a -maxdepth 0 \\( -delete -o -name a \\) -print; echo rc=$?',
+    'd/a\nrc=1\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 \\( ! -delete -o -print \\); echo rc=$?; ls d',
+    'd/b\nrc=1\na\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    "mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 \\( -delete -o -name a -delete -o -print \\) -printf 'P:%p\\n'; echo rc=$?",
+    'd/a\nP:d/a\nP:d/b\nrc=1\n',
+    "find: cannot delete 'd/a': Directory not empty\nfind: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    "mkdir -p d/a/x d/b; find d/b d/a -maxdepth 0 \\( -delete -print -o -print0 \\) | tr '\\0' '!'; echo rc=${PIPESTATUS[0]}",
+    'd/b\nd/a!rc=1\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/a/x; find d/a -maxdepth 0 -delete -o -ls | wc -l; echo rc=${PIPESTATUS[0]}',
+    '1\nrc=1\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/a/x d/b d/c; find d/b d/c d/a -maxdepth 0 \\( -delete -quit -o -print \\); echo rc=$?; ls d',
+    'rc=0\na\nc\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/a/x d/b d/c; find d/a d/b d/c -maxdepth 0 \\( -delete -quit -o -print \\); echo rc=$?; ls d',
+    'd/a\nrc=1\na\nc\n',
+    "find: cannot delete 'd/a': Directory not empty\n",
+    0,
+  ],
+  [
+    'echo x > f; find f -delete ! -delete -print; echo $?; ls',
+    'f\n1\n',
+    "find: cannot delete 'f': No such file or directory\n",
+    0,
+  ],
+  [
+    'echo x > f; find f -delete -delete; echo $?; ls',
+    '1\n',
+    "find: cannot delete 'f': No such file or directory\n",
+    0,
+  ],
+  [
+    'echo x > f; find f -delete -delete -print; echo $?; ls',
+    '1\n',
+    "find: cannot delete 'f': No such file or directory\n",
+    0,
+  ],
+  ['echo x > f; find f -delete -o -delete; echo $?; ls', '0\n', '', 0],
+  [
+    'echo x > f; find f \\( -delete -o -true \\) -delete -print; echo $?; ls',
+    '1\n',
+    "find: cannot delete 'f': No such file or directory\n",
+    0,
+  ],
+  [
+    'echo x > f; find f \\( -delete -o -true \\) ! -delete -print; echo $?; ls',
+    'f\n1\n',
+    "find: cannot delete 'f': No such file or directory\n",
+    0,
+  ],
+  [
+    "echo x > f; find f -delete -print ! -delete -printf 'again %p\\n'; echo $?; ls",
+    'f\nagain f\n1\n',
+    "find: cannot delete 'f': No such file or directory\n",
+    0,
+  ],
+  [
+    'echo x > f; find f -delete \\( -delete -o -print \\); echo $?; ls',
+    'f\n1\n',
+    "find: cannot delete 'f': No such file or directory\n",
+    0,
+  ],
+  [
+    "echo x > f; find f -delete \\( -delete -print -o -printf 'gone %p\\n' \\); echo $?; ls",
+    'gone f\n1\n',
+    "find: cannot delete 'f': No such file or directory\n",
+    0,
+  ],
+  [
+    'echo x > f; find f ! -delete -o ! -delete -print; echo $?; ls',
+    'f\n1\n',
+    "find: cannot delete 'f': No such file or directory\n",
+    0,
+  ],
+  ['echo x > f; find f -delete -exec touch {} \\; -delete -print; echo $?; ls', 'f\n0\n', '', 0],
+  [
+    'echo x > f; find f -delete ! -delete -quit; echo $?; ls',
+    '1\n',
+    "find: cannot delete 'f': No such file or directory\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; echo x > d/e/f; find d -delete ! -delete -print; echo $?; ls',
+    'd/e/f\nd/e\nd\n1\n',
+    "find: cannot delete 'd/e/f': No such file or directory\nfind: cannot delete 'd/e': No such file or directory\nfind: cannot delete 'd': No such file or directory\n",
+    0,
+  ],
+  [
+    "mkdir -p d/e; echo x > d/e/f; find d -depth -type d \\( -delete -o -print \\) ! -delete -printf 'twice %p\\n'; echo $?; ls -R",
+    'd/e\ntwice d/e\nd\ntwice d\n1\n.:\nd\n\n./d:\ne\n\n./d/e:\nf\n',
+    "find: cannot delete 'd/e': Directory not empty\nfind: cannot delete 'd/e': Directory not empty\nfind: cannot delete 'd': Directory not empty\nfind: cannot delete 'd': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; echo x > d/e/f; find d -type d -delete -o -type d ! -delete -print; echo $?; ls -R',
+    'd/e\nd\n1\n.:\nd\n\n./d:\ne\n\n./d/e:\nf\n',
+    "find: cannot delete 'd/e': Directory not empty\nfind: cannot delete 'd/e': Directory not empty\nfind: cannot delete 'd': Directory not empty\nfind: cannot delete 'd': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; echo x > d/e/f; find d -type d ! -delete ! -delete -print; echo $?; ls -R',
+    'd/e\nd\n1\n.:\nd\n\n./d:\ne\n\n./d/e:\nf\n',
+    "find: cannot delete 'd/e': Directory not empty\nfind: cannot delete 'd/e': Directory not empty\nfind: cannot delete 'd': Directory not empty\nfind: cannot delete 'd': Directory not empty\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; echo x > d/e/f; find d -type d ! -delete -delete -print; echo $?; ls -R',
+    '1\n.:\nd\n\n./d:\ne\n\n./d/e:\nf\n',
+    "find: cannot delete 'd/e': Directory not empty\nfind: cannot delete 'd/e': Directory not empty\nfind: cannot delete 'd': Directory not empty\nfind: cannot delete 'd': Directory not empty\n",
+    0,
+  ],
+  [
+    "mkdir -p d/e; echo x > d/e/f; find d -type d \\( -delete -o -printf 'kept %p\\n' \\) \\( -delete -o -printf 'still %p\\n' \\); echo $?; ls -R",
+    'kept d/e\nstill d/e\nkept d\nstill d\n1\n.:\nd\n\n./d:\ne\n\n./d/e:\nf\n',
+    "find: cannot delete 'd/e': Directory not empty\nfind: cannot delete 'd/e': Directory not empty\nfind: cannot delete 'd': Directory not empty\nfind: cannot delete 'd': Directory not empty\n",
+    0,
+  ],
+  [
+    'echo x > f; echo y > g; find f g -delete ! -delete -print; echo $?; ls',
+    'f\ng\n1\n',
+    "find: cannot delete 'f': No such file or directory\nfind: cannot delete 'g': No such file or directory\n",
+    0,
+  ],
+  [
+    'find . -newermt not-a-date -samefile missing; echo rc=$?',
+    'rc=1\n',
+    "find: I cannot figure out how to interpret 'not-a-date' as a date or time\n",
+    0,
+  ],
+  [
+    'find . -samefile missing -newermt not-a-date; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing': No such file or directory\n",
+    0,
+  ],
+  [
+    'find . -newermt not-a-date -anewer missing; echo rc=$?',
+    'rc=1\n',
+    "find: I cannot figure out how to interpret 'not-a-date' as a date or time\n",
+    0,
+  ],
+  [
+    'find . -anewer missing -newermt not-a-date; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing': No such file or directory\n",
+    0,
+  ],
+  [
+    'find . -samefile missing -anewer missing2; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing': No such file or directory\n",
+    0,
+  ],
+  [
+    'find . -anewer missing2 -samefile missing; echo rc=$?',
+    'rc=1\n',
+    "find: 'missing2': No such file or directory\n",
+    0,
+  ],
+])('answers %s as GNU findutils does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_find.py.
+it.each([
+  [
+    [
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+    ],
+    'mkdir d; printf a > d/f; find . ; echo rc=$?',
+    '.\n./d\nrc=1\n',
+    "find: './d': Permission denied\n",
+    0,
+  ],
+  [
+    [['read', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; printf b > d/g; find d -type f -exec cat {} \\;; echo rc=$?',
+    'brc=0\n',
+    'cat: d/f: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['stat', '/d/f', 'EACCES'],
+      ['read', '/d/f', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+    ],
+    'mkdir d; printf a > d/f; find d; echo rc=$?',
+    'd\nrc=1\n',
+    "find: 'd': Permission denied\n",
+    0,
+  ],
+  [
+    [['unlink', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; find d -name f -delete; echo rc=$?',
+    'rc=1\n',
+    "find: cannot delete 'd/f': Permission denied\n",
+    0,
+  ],
+  [
+    [['unlink', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; find d -type f -exec rm {} \\;; echo rc=$?',
+    'rc=0\n',
+    "rm: cannot remove 'd/f': Permission denied\n",
+    0,
+  ],
+  [
+    [['unlink', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; find d -type f -exec rm {} +; echo rc=$?',
+    'rc=1\n',
+    "rm: cannot remove 'd/f': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['stat', '/d/e', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'mkdir d d/e; test -e .arm; find d/e; echo rc=$?',
+    'rc=1\n',
+    "find: 'd/e': Permission denied\n",
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a fresh
+// directory: /dev/stdin is root's link to /proc/self/fd/0, and /dev/fd/0 the
+// owner's link to what the descriptor has open, gone with none open.
+it.each([
+  ['find /dev/stdin -maxdepth 0 -type l; echo rc=$?', '/dev/stdin\nrc=0\n', '', 0],
+  ['find /dev/fd/0 -maxdepth 0 -type l < /dev/null; echo rc=$?', '/dev/fd/0\nrc=0\n', '', 0],
+] as [string, string, string, number][])(
+  'find sees the stdin names in %s as Linux links',
+  async (line, stdout, stderr, status) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('cd /data')
+      const io = await ws.shell(line)
+      const dec = new TextDecoder()
+      expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+        stdout,
+        stderr,
+        status,
+      ])
+    } finally {
+      await ws.close()
+    }
+  },
+)

@@ -416,6 +416,22 @@ PATH_VARIABLES = frozenset(
     }
 )
 
+# The pathconf variables glibc answers without looking at the PATH, so a
+# missing one still has its value (pinned on glibc 2.41).
+PATHLESS_VARIABLES = frozenset(
+    {
+        "MAX_CANON",
+        "MAX_INPUT",
+        "PATH_MAX",
+        "PIPE_BUF",
+        "POSIX_REC_INCR_XFER_SIZE",
+        "POSIX_REC_MAX_XFER_SIZE",
+        "SYMLINK_MAX",
+        "_POSIX_NO_TRUNC",
+        "_POSIX_VDISABLE",
+    }
+)
+
 
 def variable(name: str) -> tuple[str, str | None] | None:
     """The table row a name selects: its own, or else the ``_POSIX_`` one
@@ -485,7 +501,9 @@ async def getconf(
             f"{name:<35}"
             + (
                 (live_value(name, value) or "")
-                if found or name not in PATH_VARIABLES
+                if found
+                or name not in PATH_VARIABLES
+                or name in PATHLESS_VARIABLES
                 else ""
             )
             + "\n"
@@ -501,7 +519,11 @@ async def getconf(
     name, value = row[0], live_value(*row)
     if (name in PATH_VARIABLES) != (len(texts) == 2):
         return None, IOResult(exit_code=2, stderr=USAGE)
-    if len(texts) == 2 and not await path_exists(ctx, texts[1]):
+    if (
+        len(texts) == 2
+        and name not in PATHLESS_VARIABLES
+        and not await path_exists(ctx, texts[1])
+    ):
         err = f"getconf: pathconf: {texts[1]}: No such file or directory\n"
         return None, IOResult(exit_code=3, stderr=err.encode())
     return f"{UNDEFINED if value is None else value}\n".encode(), IOResult()

@@ -756,6 +756,9 @@ enum SubPhase {
 pub(super) struct Substitution {
     subject: Text,
     template: Text,
+    /// Whether the template holds no `&` and no `\`, so it is copied as it
+    /// is: read at the first match, a step of work for each byte.
+    plain: Option<bool>,
     out: Buffer<u8>,
     phase: SubPhase,
     global: bool,
@@ -789,6 +792,7 @@ impl Substitution {
         Self {
             out: Buffer::with_capacity(subject.len()),
             subject,
+            plain: None,
             template,
             global,
             phase: SubPhase::Search,
@@ -831,11 +835,15 @@ impl Substitution {
                         Step::Paused => return Ok(Step::Paused),
                         Step::Done(None) => self.phase = SubPhase::Tail { at: self.pos },
                         Step::Done(Some((from, to))) => {
-                            self.phase = SubPhase::Prefix {
-                                from,
-                                to,
-                                at: self.pos,
+                            *work = work.saturating_sub(1);
+                            if !self.replace(from, to, work) {
+                                self.phase = SubPhase::Prefix {
+                                    from,
+                                    to,
+                                    at: self.pos,
+                                };
                             }
+                            continue;
                         }
                     }
                     *work = work.saturating_sub(1);
@@ -949,6 +957,59 @@ impl Substitution {
             }
         }
         Ok(Step::Paused)
+    }
+
+    /// Replace the match `from..to` in one go, as the phases would, when
+    /// the template is plain and the steps and the room for the text
+    /// before the match, the template and the step past it are there.
+    fn replace(&mut self, from: usize, to: usize, work: &mut u64) -> bool {
+        let plain = match self.plain {
+            Some(plain) => plain,
+            None => {
+                let len = self.template.len() as u64;
+                if *work < len {
+                    return false;
+                }
+                *work -= len;
+                let plain = !self
+                    .template
+                    .iter()
+                    .any(|&byte| byte == b'\\' || byte == b'&');
+                self.plain = Some(plain);
+                plain
+            }
+        };
+        if !plain || (from == to && self.last_end == Some(from)) {
+            return false;
+        }
+        let before = &self.subject[self.pos..from];
+        let cost = before.len() + self.template.len() + 1;
+        let grows = before.len() + self.template.len() + usize::from(from == to);
+        if usize::try_from(*work).unwrap_or(usize::MAX) < cost
+            || self.out.len().saturating_add(grows) > MAX_HELD
+            || self.out.spare() < grows
+        {
+            return false;
+        }
+        self.out.values.extend_from_slice(before);
+        self.out.values.extend_from_slice(&self.template);
+        self.count += 1;
+        if from == to {
+            if let Some(&byte) = self.subject.get(from) {
+                self.out.values.push(byte);
+            }
+            self.pos = from + 1;
+        } else {
+            self.pos = to;
+            self.last_end = Some(to);
+        }
+        *work -= cost as u64;
+        if !self.global {
+            self.phase = SubPhase::Tail {
+                at: self.pos.min(self.subject.len()),
+            };
+        }
+        true
     }
 }
 
@@ -1095,6 +1156,50 @@ mod string_tests {
             assert!(value.iter().all(|byte| *byte == b'x'));
             if budget < 8193 {
                 assert!(turns > 1);
+            }
+        }
+    }
+
+    #[test]
+    fn substitutions_answer_as_mawk_at_every_budget() {
+        let cases = [
+            ("x*", "-", "", true, 1, "-"),
+            ("x*", "-", "abc", true, 4, "-a-b-c-"),
+            ("x*", "-", "a1b22c333", true, 10, "-a-1-b-2-2-c-3-3-3-"),
+            ("b*", "X", "aab", true, 3, "XaXaX"),
+            ("b*", "X", "a1b22c333", true, 9, "XaX1X2X2XcX3X3X3X"),
+            ("[0-9]+", "N", "a1b22c333", true, 3, "aNbNcN"),
+            ("[0-9]+", "N", "12", true, 1, "N"),
+            ("[0-9]+", "N", "abc", true, 0, "abc"),
+            ("a|b", "<&>", "aab", true, 3, "<a><a><b>"),
+            ("b+", "[\\&]", "aab", true, 1, "aa[&]"),
+            ("^a", "S", "aab", true, 1, "Sab"),
+            ("b*", "X", "abc", false, 1, "Xabc"),
+            ("b", "X", "abcb", false, 1, "aXcb"),
+        ];
+        for (pattern, template, subject, global, count, expected) in cases {
+            for budget in [1, 2, 3, 5, 7, 20, u64::MAX] {
+                let mut regex = compile_ere(pattern.as_bytes()).expect("compiles");
+                let mut substitution = Substitution::new(
+                    subject.as_bytes().to_vec().into(),
+                    template.as_bytes().to_vec().into(),
+                    global,
+                );
+                let mut turns = 0;
+                let (replaced, out) = loop {
+                    turns += 1;
+                    assert!(turns < 1000);
+                    let mut work = budget;
+                    match substitution.step(&mut regex, &mut work).expect("fits") {
+                        Step::Paused => {}
+                        Step::Done(done) => break done,
+                    }
+                };
+                assert_eq!(
+                    (replaced, out.as_slice()),
+                    (count, expected.as_bytes()),
+                    "{pattern} {template} {subject:?} budget {budget}"
+                );
             }
         }
     }

@@ -44,13 +44,14 @@ import { PipeConsole } from '../../../../shell/console/pipe.ts'
 import {
   CANNOT_EXECUTE_STATUS,
   CONTINUE_SIGNALS,
-  NESTED_SHELLS,
   NOT_FOUND_STATUS,
   SHELL_IGNORED_SIGNALS,
   SIGCHLD,
   SIGCONT,
   SIGKILL,
   SIGNALS,
+  SIGPIPE,
+  SIGPIPE_STATUS,
   SIGRTMAX,
   SIGRTMIN,
   SIGSTOP,
@@ -66,7 +67,7 @@ import { abortable, atDeadline, runCancellable, SignalStop } from '../../../../u
 import { PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { childContext, type EvaluationContext } from '../../../evaluation.ts'
-import { execs, pathProgram } from '../../../lookup/lookup.ts'
+import { execs, shellProgram } from '../../../lookup/lookup.ts'
 import { execFailure, statBy } from '../../../lookup/search.ts'
 import type { NamespaceLinks, StatPath } from '../../../../view/types.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
@@ -74,6 +75,7 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { programText } from '../../background.ts'
 import { redirectedBody, reportedCommand } from '../../statement.ts'
+import { brokenPipe } from '../../broken_pipe.ts'
 import { ignoredSignals, ownAction } from '../../traps.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
@@ -402,7 +404,7 @@ export async function handleTimeout(
     return refuse(encodeText(`${timeoutFailure(name)}: ${failure}\n`), CANNOT_EXECUTE_STATUS)
   }
 
-  const nested = nestedShell(name, session, registry, links)
+  const nested = shellProgram(name, session, registry, links)
   const sink = new PipeConsole()
   // The inner result lands here as soon as it exists.
   const held: IOResult[] = []
@@ -501,16 +503,52 @@ export async function handleTimeout(
   const state = new OutputState()
   io.output = state
   const node = new ExecutionNode({ command: 'timeout', exitCode: 0 })
-  // A reader that stops early, or never starts, closes the pipe, so the
-  // line's next write fails as a write to a closed pipe does and the run is
-  // let go. The line ran under the command's prefix assignments, which end
-  // once it has unwound, or its grace to unwind has passed.
+  // A reader that stops early, or never starts, closes the pipe and lets the
+  // run go, which ends as its next write to the closed pipe would end it:
+  // 141, or under an ignored PIPE the program's own write error
+  // (`brokenPipe`), as `runOutput` ends a run its reader left. The line ran
+  // under the command's prefix assignments, which end once it has unwound,
+  // or its grace to unwind has passed. Mirrors Python's close.
+  // A watch that settled keeps its answer, and a command that had already
+  // ended keeps its own: the one it returned (`ran`), or the watch's once a
+  // signal ended it (`bash -c 'kill $$'`), given as soon as the watch has
+  // read what the command printed.
+  let settled = false
+  void watch.then(
+    () => {
+      settled = true
+    },
+    () => undefined,
+  )
   const close = async (): Promise<void> => {
+    const answered = settled
+    const own = ran
+    const killed = own === undefined ? process.endedBy : null
     sink.closeReader()
     abort.abort()
-    await runCancellable(watch, abort.signal, STOP_WAIT_SECONDS * 1000).catch((err: unknown) => {
-      console.debug(`timeout: the run ended: ${String(err)}`)
-    })
+    const ended = await runCancellable(watch, abort.signal, STOP_WAIT_SECONDS * 1000).catch(
+      (err: unknown) => {
+        console.debug(`timeout: the run ended: ${String(err)}`)
+        return null
+      },
+    )
+    if (answered || killed !== null) {
+      if (killed !== null) io.exitCode = node.exitCode = 128 + killed
+      if (ended !== null) {
+        const [, result] = ended
+        io.exitCode = node.exitCode = result.exitCode
+        io.stderr = result.stderr
+      }
+    } else if (own !== undefined) {
+      io.exitCode = node.exitCode = own.exitCode
+      io.stderr = own.stderr
+    } else {
+      const [said, status] = ignoredSignals(session).has(SIGPIPE)
+        ? brokenPipe(command, session)
+        : [new Uint8Array(), SIGPIPE_STATUS]
+      io.exitCode = node.exitCode = status
+      io.stderr = said.byteLength > 0 ? said : null
+    }
     state.finish()
   }
   return [new OutputStream(streamed(sink, watch, io, node), close), io, node]
@@ -800,21 +838,4 @@ export async function timeoutBuiltin(call: BuiltinCall): Promise<RedirectResult>
     call.namespace.sessionLinks(call.context.session),
     statBy(call.dispatch),
   )
-}
-
-/**
- * Whether timeout's command is a nested shell, which runs as the process
- * timeout starts, as timeout execs it: `bash`, or a path to it (`/bin/bash`)
- * found through `registry` and the session's `links`. Mirrors Python's
- * `_nested_shell`.
- */
-function nestedShell(
-  word: string,
-  session: SessionState,
-  registry: MountRegistry | null,
-  links: NamespaceLinks | null,
-): boolean {
-  if (NESTED_SHELLS.has(word)) return true
-  if (registry === null) return false
-  return NESTED_SHELLS.has(pathProgram(word, session, registry, links) ?? '')
 }

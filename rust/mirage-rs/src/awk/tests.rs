@@ -7,12 +7,21 @@ use crate::host::Host;
 struct Run {
     out: String,
     err: String,
+    /// Both, as one place shows them written.
+    merged: String,
     status: i32,
     files: HashMap<String, Vec<u8>>,
 }
 
 fn run_with(program: &str, operands: &[&str], stdin: &str, files: &[(&str, &str)]) -> Run {
-    let config = json!({"program": program, "operands": operands});
+    run_config(
+        json!({"program": program, "operands": operands}),
+        stdin,
+        files,
+    )
+}
+
+fn run_config(config: serde_json::Value, stdin: &str, files: &[(&str, &str)]) -> Run {
     let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
     let mut host = Host::with(files, stdin);
     let status = host.drive(stream.as_mut());
@@ -20,6 +29,7 @@ fn run_with(program: &str, operands: &[&str], stdin: &str, files: &[(&str, &str)
     Run {
         out: String::from_utf8_lossy(&host.out).into_owned(),
         err: String::from_utf8_lossy(&host.err).into_owned(),
+        merged: String::from_utf8_lossy(&host.merged).into_owned(),
         status,
         files: host.files,
     }
@@ -47,6 +57,33 @@ fn fields_records_and_arithmetic() {
         run("BEGIN{i=5; print i++, i, ++i, i--, --i}", ""),
         "5 6 7 7 5\n"
     );
+    assert_eq!(
+        run(
+            "BEGIN{s=1; s += (s=5); print s; t=1; t += t++; print t; $0=\"1 2\"; $1 += ($1=5); print $1; a[1]=1; a[1] += (a[1]=5); print a[1]; NR=1; NR += (NR=5); print NR}",
+            ""
+        ),
+        "10\n3\n10\n10\n10\n"
+    );
+    assert_eq!(
+        run("{$1 += ($1=5); x=2; x *= (x+=1); print $0, x}", "1 2\n"),
+        "10 2 9\n"
+    );
+    assert_eq!(
+        run("BEGIN{i=1; a[i++] += 5; print i, a[1], a[2]}", ""),
+        "2 5 \n"
+    );
+    assert_eq!(
+        run("{i=1; $(i++) += 2; print i, $0}", "a b c\n"),
+        "2 2 b c\n"
+    );
+    assert_eq!(
+        run(
+            "BEGIN{a[1] += (1 in a); b[\"k\"]=\"01\"; b[\"k\"] += length(b[\"k\"]); c[1] += length(c); print a[1], b[\"k\"], c[1]}",
+            ""
+        ),
+        "1 3 1\n"
+    );
+    assert_eq!(run("{$4 += NF; print NF; print}", "a b\n"), "4\na b  2\n");
     assert_eq!(run("{$2=\"X\"; print}", "a b c\n"), "a X c\n");
     assert_eq!(run("{NF=2; print}", "a b c\n"), "a b\n");
     assert_eq!(run("BEGIN{OFS=\"-\"} {$1=$1; print}", "a b\n"), "a-b\n");
@@ -660,7 +697,11 @@ fn formatted_output_yields_and_commits_each_argument_once() {
     while stream.busy() {
         let before = out.len();
         stream.drain(&mut out).unwrap();
-        assert!(out.len() - before <= crate::constants::DRAIN_STEPS + 16);
+        // Standard output goes a block at a time, so a drain hands on at
+        // most one more block than its own bounded steps wrote.
+        assert!(
+            out.len() - before <= crate::stream::STDIO_BLOCK + crate::constants::DRAIN_STEPS + 16
+        );
         turns += 1;
         assert!(turns < 1000);
     }
@@ -698,10 +739,80 @@ fn field_views_keep_their_value_after_record_and_array_changes() {
 }
 
 #[test]
+fn a_file_that_does_not_open_is_named_ahead_of_held_output() {
+    // mawk 1.3.4 `awk '{print}' f missing f 2>&1`: standard output waits
+    // for a whole block, so the error goes first; fflush lets it out.
+    let files = [("/f", "a\n")];
+    let err = "awk: cannot open \"/nope\" (No such file or directory)\n";
+    for (program, merged) in [
+        ("{print}", format!("{err}a\n")),
+        ("{print; fflush()}", format!("a\n{err}")),
+    ] {
+        let run = run_with(program, &["/f", "/nope", "/f"], "", &files);
+        assert_eq!((run.merged, run.status), (merged, 2), "{program}");
+    }
+}
+
+#[test]
+fn held_output_goes_out_before_a_descriptor_is_read_on() {
+    let files = [("/a", "x\n"), ("/dev/fd/63", "x\n")];
+    let getline = r#"BEGIN{while ((getline l < "-") > 0) print l}"#;
+    for (program, operands, written) in [
+        ("{print}", json!([]), "x\n"),
+        ("{print}", json!(["/dev/fd/63"]), "x\n"),
+        (getline, json!([]), "x\n"),
+        ("{print}", json!(["/a"]), ""),
+    ] {
+        let config = json!({"program": program, "operands": operands});
+        let mut host = Host::with(&files, "x\n");
+        let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+        let found = host.written_by_second(stream.as_mut());
+        assert_eq!(found, written, "{program} {operands}");
+    }
+}
+
+#[test]
+fn a_failed_read_of_standard_input_by_getline_ends_the_run() {
+    // mawk 1.3.4 `awk '...' < dir`: standard input is open already, so a
+    // `getline <` of it whose read fails is fatal, while a file that will
+    // not read (here the same directory by another name) answers -1.
+    for (program, out, err, status) in [
+        (
+            r#"BEGIN{print "a"; r = (getline l < "-"); print r} END{print "e"}"#,
+            "a\n",
+            "awk: read error (Is a directory)\n",
+            2,
+        ),
+        (
+            r#"BEGIN{r = (getline < "/dev/stdin"); print r}"#,
+            "",
+            "awk: read error (Is a directory)\n",
+            2,
+        ),
+        (r#"BEGIN{r = (getline l < "/d"); print r}"#, "-1\n", "", 0),
+    ] {
+        let config = json!({"program": program, "operands": []});
+        let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+        let mut host = Host::with(&[], "");
+        host.directories
+            .extend(["-", "/dev/stdin", "/d"].map(String::from));
+        let ran = host.drive(stream.as_mut());
+        let run = (
+            String::from_utf8_lossy(&host.out).into_owned(),
+            String::from_utf8_lossy(&host.err).into_owned(),
+            ran,
+        );
+        assert_eq!(run, (out.into(), err.into(), status), "{program}");
+    }
+}
+
+#[test]
 fn cancellation_retires_arrays_and_pending_formats_without_more_effects() {
+    // Each flushes "ready", as standard output otherwise waits for a whole
+    // block, so the reader has it before cancelling.
     for config in [
-        json!({"program": r#"BEGIN { for (i=0;i<100000;i++) a[i]=i; print "ready"; while(1){} }"#}),
-        json!({"program": r#"BEGIN { print "ready"; s=sprintf(fmt); print "after" }"#, "assignments": [format!("fmt={}", "%z".repeat(100000))]}),
+        json!({"program": r#"BEGIN { for (i=0;i<100000;i++) a[i]=i; print "ready"; fflush(); while(1){} }"#}),
+        json!({"program": r#"BEGIN { print "ready"; fflush(); s=sprintf(fmt); print "after" }"#, "assignments": [format!("fmt={}", "%z".repeat(100000))]}),
     ] {
         let mut stream = super::open(config.to_string().as_bytes()).unwrap();
         let mut out = Vec::new();
@@ -753,6 +864,7 @@ fn array_snapshots_and_scope_cleanup_preserve_order_across_small_budgets() {
         let mut machine = super::vm::Machine::new(
             code,
             super::vm::Setup {
+                memory: None,
                 operands: Vec::new(),
                 assignments: Vec::new(),
                 fs: None,
@@ -812,6 +924,7 @@ fn large_numeric_values_prepare_before_reads_updates_and_formatting() {
         let mut machine = super::vm::Machine::new(
             code,
             super::vm::Setup {
+                memory: None,
                 operands: Vec::new(),
                 assignments: vec![
                     (
@@ -942,6 +1055,7 @@ fn control_formats_preserve_numeric_identity_and_assignment_results() {
         let mut machine = super::vm::Machine::new(
             code,
             super::vm::Setup {
+                memory: None,
                 operands: Vec::new(),
                 assignments: Vec::new(),
                 fs: None,
@@ -993,6 +1107,8 @@ fn malformed_large_format_retires_plans_and_emits_diagnostic_in_windows() {
         turns += 1;
         assert!(turns < 1000);
     }
+    // What standard output held goes once the run ends, after the error.
+    stream.finish(&mut out).unwrap();
     assert_eq!(out, b"before\n");
     assert_eq!(stream.status(), 2);
     assert_eq!(
@@ -1139,4 +1255,122 @@ fn reading_the_first_field_leaves_the_rest_unsplit() {
         &format!("{}\n", crate::constants::DRAIN_STEPS * 20),
     );
     assert!(first * 4 < count, "first {first}, count {count}");
+}
+
+fn run_in(program: &str, stdin: &str, memory: usize) -> Run {
+    run_config(json!({"program": program, "memory": memory}), stdin, &[])
+}
+
+#[test]
+fn what_arrays_hold_past_the_memory_room_runs_out_of_memory() {
+    let lines = |count: usize, width: usize| format!("{}\n", "x".repeat(width)).repeat(count);
+    for (program, stdin, memory) in [
+        (
+            "BEGIN{print \"kept\"; for(i=0;i<100000;i++) a[i]=i; print \"never\"}",
+            String::new(),
+            1_000_000,
+        ),
+        (
+            "BEGIN{for(i=0;i<100000;i++) if (a[i]) n++; print \"never\"}",
+            String::new(),
+            1_000_000,
+        ),
+        (
+            "BEGIN{for(i=0;i<100000;i++) a[i]++; print \"never\"}",
+            String::new(),
+            1_000_000,
+        ),
+        (
+            "BEGIN{for(i=0;i<100000;i++) sub(/x/,\"y\",a[i]); print \"never\"}",
+            String::new(),
+            1_000_000,
+        ),
+        (
+            "{a[NR]=$0} END{print \"never\"}",
+            lines(20_000, 100),
+            1_000_000,
+        ),
+        (
+            "{a[NR]=$0} END{print \"never\"}",
+            lines(5, 300_000),
+            1_000_000,
+        ),
+        (
+            "{split($0,a,\"\")} END{print \"never\"}",
+            lines(1, 200_000),
+            1_000_000,
+        ),
+        (
+            "BEGIN{s=\"x\"; while(length(s)<200000) s=s s; print \"never\"}",
+            String::new(),
+            100_000,
+        ),
+    ] {
+        let ran = run_in(program, &stdin, memory);
+        assert_eq!(
+            (
+                ran.out.replace("kept\n", "").as_str(),
+                ran.err.as_str(),
+                ran.status
+            ),
+            ("", "awk: out of memory\n", 2),
+            "{program}"
+        );
+    }
+    let ran = run_in("BEGIN{print \"kept\"; for(;;) a[i++]=i}", "", 1_000_000);
+    assert_eq!(ran.out, "kept\n");
+}
+
+#[test]
+fn the_memory_room_counts_what_arrays_hold_now_not_what_they_held() {
+    let words = "a b c\n".repeat(20_000);
+    for (program, stdin, expected) in [
+        (
+            "{n+=split($0,x)} END{print n, length(x)}",
+            words.as_str(),
+            "60000 3\n",
+        ),
+        (
+            "BEGIN{for(i=0;i<100000;i++) a[1]=sprintf(\"%1000s\",i); print length(a)}",
+            "",
+            "1\n",
+        ),
+        (
+            "BEGIN{for(i=0;i<100000;i++){a[i]=i; delete a[i]}; print length(a)}",
+            "",
+            "0\n",
+        ),
+        (
+            "BEGIN{for(j=0;j<50;j++){for(i=0;i<2000;i++) a[i]=i; delete a}; print length(a)}",
+            "",
+            "0\n",
+        ),
+        (
+            "function f(i,  l){l[i]=i; return length(l)} BEGIN{for(i=0;i<100000;i++) n+=f(i); print n}",
+            "",
+            "100000\n",
+        ),
+        (
+            "BEGIN{for(i=0;i<2000;i++){a[1]=sprintf(\"%1000s\",i); a[1]++}; print a[1]}",
+            "",
+            "2000\n",
+        ),
+        (
+            "BEGIN{for(i=0;i<2000;i++){a[1]=sprintf(\"%1000s\",i); sub(/ /,\"\",a[1])}; print length(a[1])}",
+            "",
+            "999\n",
+        ),
+        (
+            "BEGIN{for(i=0;i<2000;i++){x=sprintf(\"%1000s\",i); split(x,a,\"\"); delete a}; print length(a)}",
+            "",
+            "0\n",
+        ),
+    ] {
+        let ran = run_in(program, stdin, 1_000_000);
+        assert_eq!(
+            (ran.out.as_str(), ran.err.as_str(), ran.status),
+            (expected, "", 0),
+            "{program}"
+        );
+    }
 }

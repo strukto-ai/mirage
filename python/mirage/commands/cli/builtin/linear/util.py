@@ -13,21 +13,27 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
-from typing import cast
+from typing import Any, cast
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.operand import first_text
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.linear.client import (
+    IssueFields,
     get_issue,
+    get_viewer,
     list_team_labels,
+    list_team_members,
     list_team_projects,
     list_teams,
     resolve_issue_id,
+    resolve_user_id,
 )
+from mirage.errors.fs import enoent
 from mirage.io.types import ByteSource, materialize
 
 ISSUE_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*-[0-9]+$")
+UUID_RE = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 
 async def resolve_issue(accessor: LinearAccessor, token: str) -> str:
@@ -47,29 +53,41 @@ async def resolve_issue(accessor: LinearAccessor, token: str) -> str:
 
 async def resolve_state_id(
     accessor: LinearAccessor,
-    state_id: str | None,
-    state_name: str | None,
+    team_id: str,
+    state_name: str,
 ) -> str:
-    """Resolve a workflow state from its ID or its display name.
+    """Resolve a workflow state from its name, its ID or its type.
 
     Args:
         accessor (LinearAccessor): the install's Linear handle.
-        state_id (str | None): state ID, taken verbatim.
-        state_name (str | None): state name, looked up across teams.
+        team_id (str): the issue's team, whose states it is among.
+        state_name (str): what names it, in any case; a type such as
+            ``started`` is the first state of that type.
 
     Returns:
         str: the state's ID.
     """
-    if state_id:
-        return state_id
-    if not state_name:
-        raise ValueError("--state-id or --state-name is required")
     teams = await list_teams(accessor)
     for team in teams:
-        for state in (team.get("states") or {}).get("nodes", []):
-            if state.get("name") == state_name:
-                return cast(str, state["id"])
-    raise FileNotFoundError(state_name)
+        if team.get("id") != team_id:
+            continue
+        states = (team.get("states") or {}).get("nodes", [])
+        for key in ("name", "id", "type"):
+            for state in states:
+                if str(state.get(key)).lower() == state_name.lower():
+                    return cast(str, state["id"])
+    raise enoent(state_name)
+
+
+async def team_id_of(accessor: LinearAccessor, issue_id: str) -> str:
+    """The team an issue is on.
+
+    Args:
+        accessor (LinearAccessor): the install's Linear handle.
+        issue_id (str): the issue's ID.
+    """
+    issue = await get_issue(accessor, issue_id)
+    return cast(str, (issue.get("team") or {}).get("id") or "")
 
 
 async def resolve_label_id(
@@ -96,7 +114,79 @@ async def resolve_label_id(
     for label in await list_team_labels(accessor, team_id):
         if label.get("name") == label_name:
             return cast(str, label["id"])
-    raise FileNotFoundError(label_name)
+    raise enoent(label_name)
+
+
+async def all_users(accessor: LinearAccessor) -> list[dict[str, Any]]:
+    """Every member of every team, once.
+
+    Args:
+        accessor (LinearAccessor): the install's Linear handle.
+    """
+    users: dict[str, dict[str, Any]] = {}
+    for team in await list_teams(accessor):
+        for user in await list_team_members(accessor, team["id"]):
+            users.setdefault(user["id"], user)
+    return list(users.values())
+
+
+async def find_user(accessor: LinearAccessor, who: str) -> dict[str, Any]:
+    """The user an email, name or ID names, or ``me``.
+
+    Args:
+        accessor (LinearAccessor): the install's Linear handle.
+        who (str): what names the user, in any case.
+    """
+    if who == "me":
+        return await get_viewer(accessor)
+    for user in await all_users(accessor):
+        names = (user.get(k) for k in ("email", "name", "displayName", "id"))
+        if who.lower() in (str(name).lower() for name in names):
+            return user
+    raise enoent(who)
+
+
+async def _assignee_id(accessor: LinearAccessor, who: str) -> str:
+    if UUID_RE.match(who):
+        return who
+    if "@" in who:
+        return await resolve_user_id(accessor, assignee_email=who)
+    return cast(str, (await find_user(accessor, who))["id"])
+
+
+async def issue_fields(
+    accessor: LinearAccessor, fl: FlagView, team_id: str
+) -> IssueFields:
+    """Read the fields `issue create` and `issue update` share.
+
+    Args:
+        accessor (LinearAccessor): the install's Linear handle.
+        fl (FlagView): the leaf's flags.
+        team_id (str): the issue's team, scoping the state and labels.
+    """
+    fields: IssueFields = {}
+    assignee = fl.as_str("assignee")
+    if assignee:
+        fields["assigneeId"] = await _assignee_id(accessor, assignee)
+    priority = fl.as_int("priority")
+    if priority is not None:
+        fields["priority"] = priority
+    state = fl.as_str("state")
+    if state:
+        fields["stateId"] = await resolve_state_id(accessor, team_id, state)
+    labels = fl.as_list("label")
+    if labels:
+        fields["labelIds"] = [
+            await resolve_label_id(accessor, team_id, None, name)
+            for name in labels
+        ]
+    due_date = fl.as_str("due_date")
+    if due_date:
+        fields["dueDate"] = due_date
+    parent = fl.as_str("parent")
+    if parent:
+        fields["parentId"] = await resolve_issue(accessor, parent)
+    return fields
 
 
 async def issue_labels(
@@ -147,7 +237,7 @@ async def resolve_project_id(
     for project in await list_team_projects(accessor, team_id):
         if project.get("name") == project_name:
             return cast(str, project["id"])
-    raise FileNotFoundError(project_name)
+    raise enoent(project_name)
 
 
 async def text_or_stdin(

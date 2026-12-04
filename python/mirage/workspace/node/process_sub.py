@@ -34,7 +34,11 @@ from mirage.shell.parse.program import retain_programs
 from mirage.shell.types import ProcessSubDirection, TSNodeLike
 from mirage.vfs.dev.dev import DevVFS
 from mirage.workspace.evaluation import EvaluationContext
-from mirage.workspace.executor.background import capture_hold, job_streams
+from mirage.workspace.executor.background import (
+    JobCopy,
+    capture_hold,
+    job_streams,
+)
 from mirage.workspace.executor.builtins.exec import ForkRoute
 from mirage.workspace.frame import ProcessSubLine
 from mirage.workspace.mount.registry import MountRegistry
@@ -64,18 +68,32 @@ class SubstitutionConsole(JobConsole):
 
 
 class ProcessSubScope:
-    """Own one command node's virtual descriptors and auxiliary children."""
+    """Own one command node's virtual descriptors and auxiliary children.
+
+    Args:
+        context (EvaluationContext): the node's evaluation.
+        registry (MountRegistry): the mounts, whose ``/dev`` allocates
+            the descriptors.
+        jobs (JobTable): where the children are tracked.
+        sink (JobConsole | None): where the node writes; a ``<( )`` it
+            reads feeds that console's pipe while the node runs
+            (``BytePipe.feeders``), and every pipe made while it runs
+            (``ExecutionFrame.substitution_pipes``).
+    """
 
     def __init__(
         self,
         context: EvaluationContext,
         registry: MountRegistry,
         jobs: JobTable,
+        sink: JobConsole | None = None,
     ) -> None:
         self.jobs = jobs
         self.context = context
         self.registry = registry
+        self.sink = sink
         self.held: list[Substitution] = []
+        self.fed: list[tuple[BytePipe, BytePipe]] = []
         self.closed = False
 
     async def open(
@@ -88,12 +106,20 @@ class ProcessSubScope:
             get_process_sub_direction(node) != ProcessSubDirection.OUTPUT
         )
         path, allocation = dev.allocate_input(endpoint)
+        fed = (
+            self.sink.pipe_for(Channel.STDOUT)
+            if endpoint.readable and self.sink is not None
+            else None
+        )
+        if fed is not None:
+            fed.feeders.append(endpoint.pipe)
+            self.fed.append((fed, endpoint.pipe))
         session = self.context.session
         # A producer is a child of the shell, as bash forks it: what it
         # writes past its pipe goes where that shell's jobs write, into
         # the statement running then or, once that has ended, on out.
         jobs = ForkRoute(session.job_output or session.tty.jobs, session)
-        output = SubstitutionConsole(endpoint, jobs)
+        output = SubstitutionConsole(endpoint, JobCopy(jobs))
         writers = self.context.frame.writers
         begun: asyncio.Future[None] = (
             asyncio.get_running_loop().create_future()
@@ -140,6 +166,8 @@ class ProcessSubScope:
                 partial(dev.release_input, path, allocation),
             )
         )
+        if endpoint.readable:
+            self.context.frame.substitution_pipes.append(endpoint.pipe)
         # Like a job, it holds open a capture (`$( )`, a pipe stage) one of
         # its streams leads into, which waits for it until it ends or its
         # shell points them elsewhere.
@@ -196,6 +224,12 @@ class ProcessSubScope:
         if self.closed:
             return
         self.closed = True
+        for fed, pipe in self.fed:
+            fed.feeders.remove(pipe)
+        opened = self.context.frame.substitution_pipes
+        for child in self.held:
+            if child.endpoint.readable:
+                opened.remove(child.endpoint.pipe)
         session = self.context.session
         kept = (
             set()

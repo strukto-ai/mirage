@@ -17,6 +17,8 @@ import { fileURLToPath } from 'node:url'
 
 import type { ViteUserConfig } from 'vitest/config'
 
+import { onUnhandledError } from './unhandled_error.ts'
+
 const PACKAGES = fileURLToPath(new URL('../../../', import.meta.url))
 
 interface Manifest {
@@ -67,8 +69,9 @@ function sourceAliases(): Alias[] {
 // ships as is (a wasm module) keeps its dist path. A coverage include matches
 // anywhere in a loaded file's path, so allowExternal reports the other
 // packages' files a test runs; their untested files are not, since only this
-// package's root is searched for those.
+// package's root is searched for those. A console line lost as a worker ends
+// fails no run (unhandled_error.ts).
 export const WORKSPACE_SOURCE: ViteUserConfig = {
   resolve: { alias: sourceAliases() },
-  test: { coverage: { allowExternal: true } },
+  test: { coverage: { allowExternal: true }, onUnhandledError },
 }

@@ -54,6 +54,15 @@ clis:
   tally:
     cli: ../tools/tally.py:TALLY
     machine: in_process
+  local:
+    cli: openapi
+    config: {spec: ./specs/api.yaml}
+  pinned:
+    cli: openapi
+    config: {spec: /etc/api.yaml}
+  remote:
+    cli: openapi
+    config: {spec: "https://api.example.com/openapi.json"}
 """
 
 
@@ -86,6 +95,15 @@ def test_a_load_override_rebases_relative_code_refs_onto_its_dir(
     assert resolved["clis"]["tally"]["cli"] == (
         f"{deploy}/../tools/tally.py:TALLY"
     )
+    specs = {
+        name: resolved["clis"][name]["config"]["spec"]
+        for name in ("local", "pinned", "remote")
+    }
+    assert specs == {
+        "local": f"{deploy}/specs/api.yaml",
+        "pinned": "/etc/api.yaml",
+        "remote": "https://api.example.com/openapi.json",
+    }
 
 
 def test_create_validates_the_document_it_sends(tmp_path, monkeypatch):

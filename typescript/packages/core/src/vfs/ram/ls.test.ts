@@ -12,37 +12,20 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runRamCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { PathSpec } from '../../types.ts'
-const RAM_LS = GENERIC_COMMANDS.filter((c) => c.name === 'ls' && c.filetype == null)
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
 async function runLs(
   vfs: RAMVFS,
   paths: PathSpec[],
   flags: Record<string, string | boolean | number | string[]> = {},
 ): Promise<string> {
-  const cmd = RAM_LS[0]
-  if (cmd === undefined) throw new Error('ls not registered')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn(vfs.accessor, paths, [], {
-      stdin: null,
-      flags,
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return ''
-  const [out] = result
-  if (out === null) return ''
-  const buf = out instanceof Uint8Array ? out : await materialize(out as AsyncIterable<Uint8Array>)
-  return DEC.decode(buf)
+  const io = await runRamCommand('ls', vfs, { paths, flags })
+  return io.stdoutStr()
 }
 
 function seed(vfs: RAMVFS, dirs: string[], files: Record<string, string>): void {

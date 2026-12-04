@@ -38,6 +38,7 @@ import { JobRoute, PipeRecorder, handleRedirect } from './redirect.ts'
 import { soleStream } from './create.ts'
 import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { FileDescription, Recorder } from '../../shell/descriptors.ts'
+import { FaultRAM } from '../../test-utils.ts'
 
 function encode(s: string): Uint8Array {
   return new TextEncoder().encode(s)
@@ -638,11 +639,12 @@ describe('a trailing redirect binds to the command it follows', () => {
     const { ws } = makeIntegrationWS({ 'b.txt': '1\n2\n3\n' })
     try {
       const [exit, out, err] = await runResult(ws, line)
-      // Redirecting cat's input leaves the producer unread. It may finish
-      // before the pipe closes, or receive SIGPIPE, as GNU bash does,
-      // whether or not cat opened its input.
+      // A reader that never reads the pipe, cat taking its input elsewhere or
+      // false, leaves the producer unread. It may finish before the pipe
+      // closes, or receive SIGPIPE, as GNU bash does, whether or not the
+      // reader opened its input.
       const allowed =
-        line.includes('| cat <') && stdout.includes('ps=0 ')
+        (line.includes('| cat <') || line.includes('| false')) && stdout.includes('ps=0 ')
           ? [stdout, stdout.replace('ps=0 ', 'ps=141 ')]
           : [stdout]
       expect(allowed).toContain(out)
@@ -1809,4 +1811,184 @@ describe('a redirected compound', () => {
       await ws.close()
     }
   })
+})
+
+// Under `trap '' PIPE` a builtin's write into a pipe whose reader has gone
+// fails with 1 and the shell goes on, its own redirects or not; the write
+// error goes to its own stderr, lost when that is the closed pipe (bash
+// 5.2.37 on debian:stable-slim). Mirrors Python's
+// test_an_ignored_pipe_fails_a_redirected_builtins_write.
+describe('an ignored PIPE', () => {
+  it.each([
+    'echo more 2>/dev/null',
+    "printf 'more\\n' 2>/dev/null",
+    'echo more 2>&1',
+    'f 2>/dev/null',
+    '{ echo more; } 2>/dev/null',
+    '{ echo more; } 2>&1',
+  ])('fails a redirected builtin write: %s', async (write) => {
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
+    try {
+      const io = await ws.shell(
+        `(trap '' PIPE; f() { echo more; }; echo bye; while :; do ${write}` +
+          ' || { echo "st=$?" >&3; break; }; done)' +
+          ' 3>&2 | head -c1 >/dev/null; echo "${PIPESTATUS[*]}"',
+      )
+      expect([io.stdoutText, io.stderrText]).toEqual(['0 0\n', 'st=1\n'])
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
+// Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_redirect.py.
+it.each([
+  [
+    [
+      ['write', '/d/g', 'EACCES'],
+      ['create', '/d/g', 'EACCES'],
+    ],
+    'mkdir d; echo a > d/g; echo rc=$?',
+    'rc=1\n',
+    'bash: line 1: d/g: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['append', '/d/g', 'EACCES'],
+      ['write', '/d/g', 'EACCES'],
+      ['create', '/d/g', 'EACCES'],
+    ],
+    'mkdir d; echo a >> d/g; echo rc=$?',
+    'rc=1\n',
+    'bash: line 1: d/g: Permission denied\n',
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; tee g < f; echo rc=$?",
+    'rc=1\n',
+    'bash: line 1: f: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['append', '/g', 'EACCES'],
+      ['write', '/g', 'EACCES'],
+    ],
+    'printf a > h; mv h g; echo b >> g; echo rc=$?; cat g',
+    'rc=1\na',
+    'bash: line 1: g: Permission denied\n',
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; tr a b < f; echo rc=$?",
+    'rc=1\n',
+    'bash: line 1: f: Permission denied\n',
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; while read l; do echo $l; done < f; echo rc=$?",
+    'rc=1\n',
+    'bash: line 1: f: Permission denied\n',
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; cat < f; echo rc=$?",
+    'rc=1\n',
+    'bash: line 1: f: Permission denied\n',
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; echo $(cat f); echo rc=$?",
+    '\nrc=0\n',
+    'cat: f: Permission denied\n',
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; mapfile -t a < f; echo rc=$?",
+    'rc=1\n',
+    'bash: line 1: f: Permission denied\n',
+    0,
+  ],
+  [
+    [['unlink', '/f', 'EACCES']],
+    'printf abc > f; { rm f; printf def >> f; stat -c %s -; } < f',
+    '6\n',
+    "rm: cannot remove 'f': Permission denied\n",
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from bash 5.2 and GNU coreutils 9.7 (debian:stable-slim): a
+// descriptor holds the file it opened, whatever the line does to the name
+// after. Mirrors test_an_input_keeps_the_file_its_redirect_opened.
+it.each([
+  [
+    'printf abc > f; { mv f saved; mkdir f; stat -c %F -; test -f /dev/stdin; echo rc=$?; cat; } < f',
+    'regular file\nrc=0\nabc',
+  ],
+  ["printf abc > f; { rm f; stat -c '%F %s' -; wc -c; } < f", 'regular file 3\n3\n'],
+  [
+    "printf abc > f; { mv f g; printf xyzw > f; stat -c '%F %s' -; wc -c; } < f",
+    'regular file 3\n3\n',
+  ],
+  [
+    'mkdir d; { rmdir d; printf abc > d; stat -c %F -; test -d /dev/stdin; echo rc=$?; } < d',
+    'directory\nrc=0\n',
+  ],
+  [
+    '{ printf abc > n; stat -c %F -; test -c /dev/stdin; echo rc=$?; } < /dev/null',
+    'character special file\nrc=0\n',
+  ],
+  [
+    "printf abc > f; { mv f saved; printf def >> saved; stat -c '%F %s' -; } < f",
+    'regular file 6\n',
+  ],
+  ['printf abc > f; { chmod 600 f; mv f g; chmod 640 g; stat -c %a -; } < f', '640\n'],
+  [
+    "mkdir d; printf abc > d/f; { mv d e; printf def >> e/f; stat -c '%F %s' -; } < d/f",
+    'regular file 6\n',
+  ],
+  ["printf abc > f; printf xyzw > g; { mv g f; stat -c '%F %s' -; } < f", 'regular file 3\n'],
+  ['printf abc > f; printf xyzw > g; { mv g f; stat -c %s -; } < g', '4\n'],
+  ["printf abc > f; { rm f; printf longer > f; chmod 600 f; stat -c '%s %a' -; } < f", '3 644\n'],
+  ["mkdir d; printf abc > d/f; { rm -r d; stat -c '%F %s' -; } < d/f", 'regular file 3\n'],
+  ['mkdir d; { mv d e; stat -c %F -; rmdir e; stat -c %F -; } < d', 'directory\ndirectory\n'],
+  ['printf abc > f; ln -s f l; { mv f g; printf de >> g; stat -c %s -; } < l', '5\n'],
+  ['printf abc > f; { printf def >> f; rm f; stat -c %s -; } <> f', '6\n'],
+  [
+    "printf abc > f; touch other; { rm other; printf def >> f; touch -d '2001-02-03 04:05:06' f; chmod 604 f; TZ=UTC stat -c '%s %a %y' -; } < f",
+    '6 604 2001-02-03 04:05:06.000000000 +0000\n',
+  ],
+])('%s keeps the file its redirect opened', async (line, stdout) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([stdout, '', 0])
+  } finally {
+    await ws.close()
+  }
 })

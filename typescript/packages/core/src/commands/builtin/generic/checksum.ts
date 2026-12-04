@@ -23,12 +23,19 @@ import { UsageError } from '../../errors.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import { usageExitCode, usageHint } from '../../spec/usage.ts'
+import { usageExitCode, usageHint, wordRefusalError } from '../../spec/usage.ts'
 import { mountKey, mountPrefixOf } from '../../../utils/key_prefix.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { PathSpec, type ReadStreamFn } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
-import { fsStrerror, isEisdir, isFsError, isMissingPath, isWalkError } from '../../../errors/fs.ts'
+import {
+  enoent,
+  fsStrerror,
+  isEisdir,
+  isFsError,
+  isMissingPath,
+  isWalkError,
+} from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { resolvePath } from '../../../utils/path.ts'
 import { STDIN_HEADER_NAME, STDIN_OPERAND } from '../utils/constants.ts'
@@ -46,12 +53,22 @@ const DEC = new TextDecoder('utf-8', { fatal: false })
 // The mount's stored digest of a file for an algorithm, or null to read it.
 export type StoredDigest = (p: PathSpec, algorithm: string) => Promise<string | null>
 
+/**
+ * One checksum command's options, read before its operands. `algorithm` is
+ * a digest (`md5`, `blake2b-256`), one of the sums (`crc`, `crc32b`, `bsd`,
+ * `sysv`), or empty for a cksum --check with no -a, which takes whatever
+ * digest each line's tag names. `prog` names the command on stderr;
+ * `cksum` reads checksum lists as cksum does.
+ */
 export interface ChecksumFlags {
   readonly algorithm: string
+  readonly prog: string
   readonly check: boolean
   readonly binary: boolean
   readonly tag: boolean
   readonly zero: boolean
+  readonly encoding: string
+  readonly cksum: boolean
   readonly strict: boolean
   readonly ignoreMissing: boolean
   readonly status: boolean
@@ -62,12 +79,23 @@ export interface ChecksumFlags {
 const BLAKE2B = 'blake2b'
 // The bits of a whole BLAKE2b digest.
 const FULL_BITS = 512
-
-// The *sum command that computes `algorithm`, a hashlib name or `blake2b-N`
-// for BLAKE2b at N bits.
-function prog(algorithm: string): string {
-  return algorithm.startsWith(BLAKE2B) ? 'b2sum' : `${algorithm}sum`
-}
+// The checksums that print a number and a size rather than a digest.
+const SUMS: ReadonlySet<string> = new Set(['crc', 'crc32b', 'bsd', 'sysv'])
+// cksum's -a words, in the order its refusal lists them.
+const CKSUM_ALGORITHMS = [
+  'bsd',
+  'sysv',
+  'crc',
+  'crc32b',
+  'md5',
+  'sha1',
+  'sha224',
+  'sha256',
+  'sha384',
+  'sha512',
+  BLAKE2B,
+  'sm3',
+] as const
 
 // The digest's BSD-style name, as --tag prints it and -c reads it: `SHA256`,
 // `BLAKE2b`, `BLAKE2b-256`.
@@ -77,12 +105,17 @@ function tag(algorithm: string): string {
     : algorithm.toUpperCase()
 }
 
-async function hashSource(source: ByteSource, algorithm: string): Promise<string> {
+async function hashSource(
+  source: ByteSource,
+  algorithm: string,
+  encoding = 'hex',
+): Promise<Uint8Array> {
   const parts: Uint8Array[] = []
   const [family = algorithm, bits] = algorithm.split('-')
-  const config = bits === undefined ? { algorithm } : { algorithm: family, length: bits }
+  const config: Record<string, string> = { algorithm: family, encoding }
+  if (bits !== undefined) config.length = bits
   for await (const part of runStream('digest', config, source)) parts.push(part)
-  return DEC.decode(concat(parts))
+  return concat(parts)
 }
 
 async function report(io: IOResult, prog: string, path: PathSpec, err: unknown): Promise<void> {
@@ -93,17 +126,19 @@ async function report(io: IOResult, prog: string, path: PathSpec, err: unknown):
 /**
  * One line per operand, its digest asked of `stored` (once `stat` has found a
  * file there) before the file is read; one that fails is reported where it
- * stood and the rest still print. `read` opens an operand now, inside the command's cache
- * scope. Mirrors Python's hash_operands.
+ * stood and the rest still print. `read` opens an operand now, inside the
+ * command's cache scope; `encoding` is how the checksum is written. Mirrors
+ * Python's hash_operands.
  */
 export async function hashOperands(
   paths: readonly PathSpec[],
   read: ReadStreamFn,
   algorithm: string,
   prog: string,
-  render: (digest: string, label: string) => string,
+  render: (digest: Uint8Array, label: string) => Uint8Array,
   stat?: (p: PathSpec) => Promise<unknown>,
   stored?: StoredDigest,
+  encoding = 'hex',
 ): Promise<[AsyncIterable<Uint8Array>, IOResult]> {
   const io = new IOResult()
   async function* hashed(
@@ -112,7 +147,10 @@ export async function hashOperands(
     source: ByteSource,
   ): AsyncIterable<Uint8Array> {
     try {
-      yield ENC.encode(render(digest ?? (await hashSource(source, algorithm)), p.rawPath))
+      yield render(
+        digest !== null ? ENC.encode(digest) : await hashSource(source, algorithm, encoding),
+        p.rawPath,
+      )
     } catch (err) {
       if (!isFsError(err)) throw err
       await report(io, prog, p, err)
@@ -152,37 +190,55 @@ const CHECK_ONLY: readonly (readonly [string, string])[] = [
   ['strict', '--strict'],
 ]
 
-// Refuse the combinations GNU refuses after its option loop, in its order
-// (coreutils 9.7).
-function refuseConflicts(fl: FlagView, name: string): void {
-  const refuse = (message: string): UsageError =>
-    new UsageError(`${name}: ${message}\n${usageHint(name)}`, usageExitCode(name))
-  const mode = readMode(fl)
-  const check = fl.asBool('check')
-  const tag = fl.asBool('tag')
-  if (tag && mode === 'text') throw refuse('--tag does not support --text mode')
-  if (check && fl.asBool('zero')) {
-    throw refuse('the --zero option is not supported when verifying checksums')
-  }
-  if (check && tag) throw refuse('the --tag option is meaningless when verifying checksums')
-  if (check && mode !== undefined) {
-    throw refuse('the --binary and --text options are meaningless when verifying checksums')
-  }
+function refusal(name: string, message: string): UsageError {
+  return new UsageError(`${name}: ${message}\n${usageHint(name)}`, usageExitCode(name))
+}
+
+function refuseCheckOnly(fl: FlagView, name: string, check: boolean): void {
   for (const [flag, word] of CHECK_ONLY) {
     if (!check && fl.asBool(flag)) {
-      throw refuse(`the ${word} option is meaningful only when verifying checksums`)
+      throw refusal(name, `the ${word} option is meaningful only when verifying checksums`)
     }
   }
 }
 
-// b2sum's digest for its -l, which the digest engine reads as GNU reads it in
-// the option loop, or b2sum's refusal of it. Mirrors Python's `_blake2b`.
-function blake2b(fl: FlagView): string | IOResult {
-  const value = fl.asText('length')
+// Refuse the combinations GNU refuses after its option loop, in its order
+// (coreutils 9.7).
+function refuseConflicts(fl: FlagView, name: string): void {
+  const mode = readMode(fl)
+  const check = fl.asBool('check')
+  const tagged = fl.asBool('tag')
+  if (tagged && mode === 'text') throw refusal(name, '--tag does not support --text mode')
+  if (check && fl.asBool('zero')) {
+    throw refusal(name, 'the --zero option is not supported when verifying checksums')
+  }
+  if (check && tagged) {
+    throw refusal(name, 'the --tag option is meaningless when verifying checksums')
+  }
+  if (check && mode !== undefined) {
+    throw refusal(name, 'the --binary and --text options are meaningless when verifying checksums')
+  }
+  refuseCheckOnly(fl, name, check)
+}
+
+// The BLAKE2b digest a -l asks for, which the digest engine reads as the
+// option loop reads it, or the command's refusal of it; `numberOnly` reads
+// the length only as a whole number, as cksum's option loop reads each -l
+// before it knows the digest. Mirrors Python's `_blake2b`.
+function blake2b(
+  value: string | undefined,
+  command: string,
+  numberOnly = false,
+): string | IOResult {
   if (value === undefined) return BLAKE2B
   let engine
   try {
-    engine = openStreamSync('digest', { algorithm: BLAKE2B, length: byteView(value) })
+    engine = openStreamSync('digest', {
+      algorithm: BLAKE2B,
+      length: byteView(value),
+      command,
+      number_only: numberOnly,
+    })
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
     return refused(err)
@@ -202,16 +258,19 @@ function blake2b(fl: FlagView): string | IOResult {
  */
 export function parseFlags(bag: Record<string, FlagValue>, name: string): ChecksumFlags | IOResult {
   const fl = new FlagView(bag, specOf(name))
-  const algorithm = name === 'b2sum' ? blake2b(fl) : name.slice(0, -3)
+  const algorithm = name === 'b2sum' ? blake2b(fl.asText('length'), 'b2sum') : name.slice(0, -3)
   if (algorithm instanceof IOResult) return algorithm
   refuseConflicts(fl, name)
   const mode = readMode(fl)
   return {
     algorithm,
+    prog: name,
     check: fl.asBool('check'),
     binary: mode === 'binary' || mode === 'tag',
     tag: fl.asBool('tag'),
     zero: fl.asBool('zero'),
+    encoding: 'hex',
+    cksum: false,
     strict: fl.asBool('strict'),
     ignoreMissing: fl.asBool('ignore_missing'),
     status: fl.asBool('status'),
@@ -220,13 +279,157 @@ export function parseFlags(bag: Record<string, FlagValue>, name: string): Checks
   }
 }
 
-function hashLine(digest: string, label: string, flags: ChecksumFlags): string {
-  const terminator = flags.zero ? '\0' : '\n'
-  if (flags.tag) {
-    return `${tag(flags.algorithm)} (${label}) = ${digest}${terminator}`
+// Whether cksum tags its lines, and its read mode, as its option loop leaves
+// them: --tag tags and reads in binary, an --untagged after an explicit --tag
+// forgets that mode, and -b and -t set theirs. Mirrors Python's `_cksum_mode`.
+function cksumMode(fl: FlagView): [boolean, string | undefined] {
+  let tagged: boolean | undefined
+  let mode: string | undefined
+  for (const [name] of fl.texts('binary', 'text', 'tag', 'untagged')) {
+    if (name === 'untagged') {
+      if (tagged === true) mode = undefined
+      tagged = false
+    } else if (name === 'tag') {
+      tagged = true
+      mode = 'binary'
+    } else {
+      mode = name
+    }
   }
-  const marker = flags.binary ? '*' : ' '
-  return `${digest} ${marker}${label}${terminator}`
+  return [tagged !== false, mode]
+}
+
+function failure(message: string): IOResult {
+  return new IOResult({ exitCode: 1, stderr: ENC.encode(`${message}\n`) })
+}
+
+/**
+ * Parse cksum's options, refusing what coreutils 9.7 refuses in its order:
+ * each -a and -l as typed, then -l without BLAKE2b, BLAKE2b's length,
+ * --check of a sum, --base64 with --raw, --text when tagged, then the
+ * refusals the *sum commands share. Mirrors Python's `parse_cksum`.
+ */
+export function parseCksum(bag: Record<string, FlagValue>): ChecksumFlags | IOResult {
+  const fl = new FlagView(bag, specOf('cksum'))
+  let algorithm: string | undefined
+  let length: string | undefined
+  for (const [name, value] of fl.texts('algorithm', 'length')) {
+    if (name === 'algorithm') {
+      if (!(CKSUM_ALGORITHMS as readonly string[]).includes(value)) {
+        throw wordRefusalError('cksum', '--algorithm', value, CKSUM_ALGORITHMS)
+      }
+      algorithm = value
+      continue
+    }
+    const checked = blake2b(value, 'cksum', true)
+    if (checked instanceof IOResult) return checked
+    length = value
+  }
+  if (length !== undefined && algorithm !== BLAKE2B) {
+    return failure('cksum: --length is only supported with --algorithm=blake2b')
+  }
+  const digest = algorithm === BLAKE2B ? blake2b(length, 'cksum') : algorithm
+  if (digest instanceof IOResult) return digest
+  const check = fl.asBool('check')
+  if (check && digest !== undefined && SUMS.has(digest)) {
+    return failure('cksum: --check is not supported with --algorithm={bsd,sysv,crc,crc32b}')
+  }
+  const base64 = fl.asBool('base64')
+  const raw = fl.asBool('raw')
+  if (base64 && raw) throw refusal('cksum', '--base64 and --raw are mutually exclusive')
+  const [tagged, mode] = cksumMode(fl)
+  if (mode === 'text' && tagged) {
+    throw refusal('cksum', '--text mode is only supported with --untagged')
+  }
+  if (check && fl.asBool('zero')) {
+    throw refusal('cksum', 'the --zero option is not supported when verifying checksums')
+  }
+  if (check && mode !== undefined) {
+    throw refusal(
+      'cksum',
+      'the --binary and --text options are meaningless when verifying checksums',
+    )
+  }
+  refuseCheckOnly(fl, 'cksum', check)
+  return {
+    algorithm: digest ?? (check ? '' : 'crc'),
+    prog: 'cksum',
+    check,
+    binary: mode === 'binary',
+    tag: tagged,
+    zero: fl.asBool('zero'),
+    encoding: raw ? 'raw' : base64 ? 'base64' : 'hex',
+    cksum: true,
+    strict: fl.asBool('strict'),
+    ignoreMissing: fl.asBool('ignore_missing'),
+    status: fl.asBool('status'),
+    quiet: fl.asBool('quiet'),
+    warn: fl.asBool('warn'),
+  }
+}
+
+// sum's options: the last of -r (BSD, the default) and -s. Mirrors Python's
+// `parse_sum`.
+export function parseSum(bag: Record<string, FlagValue>): ChecksumFlags {
+  const fl = new FlagView(bag, specOf('sum'))
+  const sysv = fl.texts('r', 'sysv').at(-1)?.[0] === 'sysv'
+  return {
+    algorithm: sysv ? 'sysv' : 'bsd',
+    prog: 'sum',
+    check: false,
+    binary: false,
+    tag: false,
+    zero: false,
+    encoding: 'hex',
+    cksum: false,
+    strict: false,
+    ignoreMissing: false,
+    status: false,
+    quiet: false,
+    warn: false,
+  }
+}
+
+// Whether a mount's stored digest may stand in for the read: a digest the
+// `checksum` op names (MD5, the SHA family, BLAKE2b), written in hex, never
+// a sum or SM3. Mirrors Python's `_asks_stored`.
+function asksStored(parsed: ChecksumFlags): boolean {
+  return parsed.encoding === 'hex' && !SUMS.has(parsed.algorithm) && parsed.algorithm !== 'sm3'
+}
+
+// A name a digest line cannot hold as it is, escaped as GNU escapes it:
+// backslash, newline and carriage return as two characters each.
+function escapedName(name: string): string {
+  return name.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll('\r', '\\r')
+}
+
+// One operand's line: a sum's number and size, then the name when the line
+// named operands; a digest BSD-style or before its name, the line marked
+// with a backslash when the name is escaped; or the bare bytes for --raw.
+// Mirrors Python's `_hash_line`.
+function hashLine(
+  digest: Uint8Array,
+  label: string,
+  parsed: ChecksumFlags,
+  named: boolean,
+): Uint8Array {
+  if (parsed.encoding === 'raw') return digest
+  const ending = parsed.zero ? '\0' : '\n'
+  if (SUMS.has(parsed.algorithm)) {
+    return concat([digest, ENC.encode(`${named ? ` ${label}` : ''}${ending}`)])
+  }
+  const escape = !parsed.zero && /[\\\n\r]/.test(label)
+  const lead = escape ? '\\' : ''
+  const shown = escape ? escapedName(label) : label
+  if (parsed.tag) {
+    return concat([
+      ENC.encode(`${lead}${tag(parsed.algorithm)} (${shown}) = `),
+      digest,
+      ENC.encode(ending),
+    ])
+  }
+  const marker = parsed.binary ? '*' : ' '
+  return concat([ENC.encode(lead), digest, ENC.encode(` ${marker}${shown}${ending}`)])
 }
 
 // The recorded name resolves against the command's cwd, exactly like GNU
@@ -245,6 +448,13 @@ function checkTarget(filename: string, cwd: string, mountPrefix: string): PathSp
 
 function countNoun(count: number, singular: string, plural: string): string {
   return count === 1 ? singular : `${String(count)} ${plural}`
+}
+
+// A listed file's bytes; an empty name names no file, as opening the empty
+// path finds none. Mirrors Python's `_listed_file`.
+function listedFile(read: ReadStreamFn, target: PathSpec): AsyncIterable<Uint8Array> {
+  if (target.rawPath === '') throw enoent(target)
+  return read(target)
 }
 
 // Read a path through the workspace's dispatcher, on whatever mount holds it: a
@@ -267,14 +477,22 @@ function checkListError(name: string, p: PathSpec, error: unknown): string {
   return `${name}: ${label}: ${detail}`
 }
 
+// What the lists read so far leave for the next one: the form their first
+// untagged line settled, and the tag a malformed line is reported under when
+// any tag may come. Mirrors Python's `_ListState`.
+interface ListState {
+  reversed: boolean | null
+  tag: string
+}
+
 async function hashCheck(
   stream: ReadStreamFn,
   p: PathSpec,
-  algorithm: string,
+  parsed: ChecksumFlags,
+  state: ListState,
   ctx: Context,
-  flags: ChecksumFlags,
 ): Promise<[ByteSource, ByteSource, number]> {
-  const name = prog(algorithm)
+  const name = parsed.prog
   const listed = ctx.vfs !== undefined ? dispatchedReader(ctx.vfs.dispatch, stream) : stream
   // A list read from stdin names files on the mount the command runs on.
   const mountPrefix = isStdin(p) ? mountRoot(ctx) : mountPrefixOf(p.virtual, p.vfsPath)
@@ -289,47 +507,45 @@ async function hashCheck(
   let malformed = 0
   let parsedAny = false
   try {
-    for await (const { line: lineno, parsed, error } of checkLines(stream(p), algorithm)) {
-      if (error !== undefined) {
-        await checkNote(errors, `${name}: ${checkLabel}: ${error}`)
+    for await (const record of checkLines(stream(p), parsed, state)) {
+      if (record.error !== undefined) {
+        await checkNote(errors, `${name}: ${checkLabel}: ${record.error}`)
         return [await output.output(), await errors.output(), 1]
       }
-      if (parsed === null) {
+      state.reversed = record.reversed
+      state.tag = record.tag
+      if (record.parsed === null) {
         malformed += 1
-        if (flags.warn) {
+        if (parsed.warn) {
           await checkNote(
             errors,
-            `${name}: ${checkLabel}: ${String(lineno)}: improperly formatted ` +
-              `${tag(algorithm)} checksum line`,
+            `${name}: ${checkLabel}: ${String(record.line)}: improperly formatted ` +
+              `${record.tag} checksum line`,
           )
         }
         continue
       }
       parsedAny = true
-      const [expected, filename, named] = parsed
+      const [expected, filename, named, shown] = record.parsed
+      const target = checkTarget(filename, ctx.cwd.virtual, mountPrefix)
       let digest: string
       try {
-        digest = await hashSource(
-          listed(checkTarget(filename, ctx.cwd.virtual, mountPrefix)),
-          named,
-        )
+        digest = DEC.decode(await hashSource(listedFile(listed, target), named))
       } catch (error) {
         if (!isWalkError(error)) throw error
         // GNU --ignore-missing skips only absence; a permission or
         // transport-shaped failure still reports and fails the check.
-        if (flags.ignoreMissing && isMissingPath(error)) continue
-        const strerror =
-          fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
-        await checkNote(errors, `${name}: ${filename}: ${strerror}`)
-        if (!flags.status) await checkNote(output, `${filename}: FAILED open or read`)
+        if (parsed.ignoreMissing && isMissingPath(error)) continue
+        await errors.append(ENC.encode(fsErrorLine(name, target, error)))
+        if (!parsed.status) await checkNote(output, `${shown}: FAILED open or read`)
         readFailures += 1
         continue
       }
       if (digest === expected) {
         verified += 1
-        if (!flags.status && !flags.quiet) await checkNote(output, `${filename}: OK`)
+        if (!parsed.status && !parsed.quiet) await checkNote(output, `${shown}: OK`)
       } else {
-        if (!flags.status) await checkNote(output, `${filename}: FAILED`)
+        if (!parsed.status) await checkNote(output, `${shown}: FAILED`)
         mismatched += 1
       }
     }
@@ -343,8 +559,8 @@ async function hashCheck(
       await checkNote(errors, `${name}: ${checkLabel}: no properly formatted checksum lines found`)
       return [await output.output(), await errors.output(), 1]
     }
-    const nothingVerified = flags.ignoreMissing && verified === 0
-    if (!flags.status) {
+    const nothingVerified = parsed.ignoreMissing && verified === 0
+    if (!parsed.status) {
       if (malformed > 0) {
         await checkNote(
           errors,
@@ -368,7 +584,7 @@ async function hashCheck(
       }
     }
     const failed =
-      mismatched > 0 || readFailures > 0 || nothingVerified || (flags.strict && malformed > 0)
+      mismatched > 0 || readFailures > 0 || nothingVerified || (parsed.strict && malformed > 0)
     return [await output.output(), await errors.output(), failed ? 1 : 0]
   } catch (err) {
     await output.close()
@@ -380,21 +596,32 @@ async function hashCheck(
 const CheckLine = z
   .object({
     line: z.number().int(),
-    parsed: z.tuple([z.string(), z.string(), z.string()]).nullable(),
+    parsed: z.tuple([z.string(), z.string(), z.string(), z.string()]).nullable(),
+    tag: z.string(),
+    reversed: z.boolean().nullable(),
   })
   .strict()
 
 async function* checkLines(
   source: ByteSource,
-  algorithm: string,
+  parsed: ChecksumFlags,
+  state: ListState,
 ): AsyncGenerator<z.infer<typeof CheckLine> & { error?: string }> {
-  const lines = new AsyncLineIterator(runStream('digest', { algorithm, check_lines: true }, source))
+  const config: Record<string, string | boolean | null> = {
+    check_lines: true,
+    cksum: parsed.cksum,
+    reversed: state.reversed,
+    tag: state.tag,
+  }
+  const algorithm = parsed.algorithm.split('-')[0] ?? ''
+  if (algorithm !== '') config.algorithm = algorithm
+  const lines = new AsyncLineIterator(runStream('digest', config, source))
   try {
     for await (const line of lines) yield CheckLine.parse(JSON.parse(DEC.decode(line)))
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
     // A line too long to hold ends the list as a read error does.
-    yield { line: 0, parsed: null, error: err.message }
+    yield { line: 0, parsed: null, tag: state.tag, reversed: state.reversed, error: err.message }
   } finally {
     await lines.discard()
   }
@@ -404,59 +631,72 @@ async function checkNote(store: ByteSpool, line: string): Promise<void> {
   await store.append(ENC.encode(`${line}\n`))
 }
 
+// Verify each operand as a checksum list, stdin when there is none: GNU
+// verifies each in turn and keeps going when one cannot be read; a
+// directory operand reads as the literal "read error" (pinned on coreutils
+// 9.7). The form untagged lines take and the last tag named carry from one
+// list to the next. Mirrors Python's `_verify`.
+async function verify(
+  parsed: ChecksumFlags,
+  paths: PathSpec[],
+  ctx: Context,
+  stream: ReadStreamFn,
+): Promise<CommandFnResult> {
+  const output = new ByteSpool()
+  const errors = new ByteSpool()
+  const state: ListState = { reversed: null, tag: 'CRC' }
+  let exitCode = 0
+  try {
+    for (const p of paths.length > 0 ? paths : [STDIN_OPERAND]) {
+      let checked: [ByteSource, ByteSource, number]
+      try {
+        checked = await hashCheck(stream, p, parsed, state, ctx)
+      } catch (error) {
+        if (!isWalkError(error)) throw error
+        await checkNote(errors, checkListError(parsed.prog, p, error))
+        exitCode = 1
+        continue
+      }
+      await output.fill(checked[0])
+      await errors.fill(checked[1])
+      if (checked[2] !== 0) exitCode = 1
+    }
+    return [await output.output(), new IOResult({ stderr: await errors.output(), exitCode })]
+  } catch (err) {
+    await output.close()
+    await errors.close()
+    throw err
+  }
+}
+
 /**
- * Run a GNU `*sum` over resolved operands. An operand's digest is asked of
- * `stored` first, the one the mount keeps, once `stat` has found a file
- * there, and the file is read only when there is none; a list under `-c` is
- * always verified against the bytes. Mirrors Python's checksum_generic.
+ * Run a GNU `*sum`, `cksum` or `sum` over resolved operands. An operand's
+ * digest is asked of `stored` first, the one the mount keeps in hex, once
+ * `stat` has found a file there, and the file is read only when there is
+ * none; a list under `-c` is always verified against the bytes. Mirrors
+ * Python's checksum_generic.
  */
 export async function checksumGeneric(
   parsed: ChecksumFlags,
   paths: PathSpec[],
   ctx: Context,
   read: ReadStreamFn,
-  name: string,
   stat?: (p: PathSpec) => Promise<unknown>,
   stored?: StoredDigest,
 ): Promise<CommandFnResult> {
   const stream = stdinStream(read, ctx.stdin)
-  if (parsed.check) {
-    const output = new ByteSpool()
-    const errors = new ByteSpool()
-    let exitCode = 0
-    try {
-      // Every operand is its own checksum list: GNU verifies each in turn
-      // and keeps going when one cannot be read; a directory operand reads
-      // as the literal "read error" (pinned on coreutils 9.7). With no
-      // operand the checksum list is stdin.
-      for (const p of paths.length > 0 ? paths : [STDIN_OPERAND]) {
-        let checked: [ByteSource, ByteSource, number]
-        try {
-          checked = await hashCheck(stream, p, parsed.algorithm.split('-')[0] ?? '', ctx, parsed)
-        } catch (error) {
-          if (!isWalkError(error)) throw error
-          await checkNote(errors, checkListError(name, p, error))
-          exitCode = 1
-          continue
-        }
-        await output.fill(checked[0])
-        await errors.fill(checked[1])
-        if (checked[2] !== 0) exitCode = 1
-      }
-      return [await output.output(), new IOResult({ stderr: await errors.output(), exitCode })]
-    } catch (err) {
-      await output.close()
-      await errors.close()
-      throw err
-    }
+  if (parsed.check) return verify(parsed, paths, ctx, stream)
+  if (parsed.encoding === 'raw' && paths.length > 1) {
+    return [null, failure(`${parsed.prog}: the --raw option is not supported with multiple files`)]
   }
   return hashOperands(
     paths.length > 0 ? paths : [STDIN_OPERAND],
     stream,
     parsed.algorithm,
-    name,
-    (digest, label) => hashLine(digest, label, parsed),
+    parsed.prog,
+    (digest, label) => hashLine(digest, label, parsed, paths.length > 0),
     stat,
-    stored,
+    asksStored(parsed) ? stored : undefined,
+    parsed.encoding,
   )
 }

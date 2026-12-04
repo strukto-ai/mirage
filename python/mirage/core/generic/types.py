@@ -1,5 +1,5 @@
 import dataclasses
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -200,7 +200,10 @@ class Access:
 @dataclass(frozen=True, slots=True)
 class Quit:
     """``-quit``: true, and nothing after it runs, for this entry or any
-    other. The walk reads ``fired`` after each entry to stop."""
+    other. The walk reads ``fired`` after each entry to stop. One that
+    follows a command run once for the entry is reached only if that
+    command succeeds, so it ends the entry's actions with ``QUIT_PLACE``
+    and the walk goes on for the executor to stop."""
 
     fired: list[str] = field(default_factory=list)
 
@@ -248,20 +251,37 @@ class Action:
     """An action the expression reached: ``-print``, ``-print0``,
     ``-ls``, ``-delete``, ``-exec`` or ``-printf``.
 
-    True, like GNU's, and it marks the entry as acted on. A tree that
-    holds one keeps the entries an action reached rather than the ones
-    the whole expression held for, which is how ``-o`` short-circuits
-    past a ``-print`` (``-path ./skip -prune -o -type f -print`` never
-    reaches the print for ``./skip``). The executor still runs the
-    action itself, once per kept row, so the parser admits one distinct
-    action to a tree holding any. GNU's ``-exec ... ;`` alone is false
-    when its command fails, which the executor learns only after the
-    walk, so the parser lets it stand only where nothing follows it;
-    ``batch`` marks ``-exec ... {} +``, true whatever the command exits.
+    True, like GNU's, and the entry is noted as having reached it. A
+    tree that holds one keeps the entries an action reached rather than
+    the ones the whole expression held for, which is how ``-o``
+    short-circuits past a ``-print`` (``-path ./skip -prune -o -type f
+    -print`` never reaches the print for ``./skip``). The executor runs
+    for each kept row the actions that row reached, in order: ``index``
+    is the action's place in the expression's list. GNU's ``-exec ...
+    ;`` alone is false when its command fails, which the executor learns
+    only after the walk, so the parser lets it stand only where a
+    failure ends the entry's evaluation; ``batch`` marks ``-exec ... {}
+    +``, true whatever the command exits.
     """
 
     kind: ActionKind
     batch: bool = False
+    index: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class SameFile:
+    """``-samefile``: the entry is the file the reference names.
+
+    No backend numbers its files, so one file is one path: ``path`` is
+    where the reference leads, and ``real`` answers the paths an entry
+    is, the one with every link above its name followed and, where the
+    walk follows links, the one its name leads to. None compares the
+    entry's own path.
+    """
+
+    path: str
+    real: Callable[[str], tuple[str, ...]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,23 +337,44 @@ PredNode = (
     | Prune
     | Quit
     | Mtime
+    | SameFile
 )
+
+
+# The place, among the actions a row reached, of a ``-quit`` that comes
+# after a command run once for the row or a ``-delete``: reached only if
+# each of those before it succeeds, which the executor learns as it runs
+# them.
+QUIT_PLACE = -1
+# What stands, among the actions a row reached, before those it goes on to
+# when one of its ``-delete`` actions fails: that ``-delete``'s place comes
+# next, then what follows its failure. A ``-delete`` that fails is false,
+# so find takes up the expression from there, and the executor runs these
+# in place of what followed the ``-delete``.
+ELSE_PLACE = -2
 
 
 @dataclass(slots=True)
 class Effects:
     """What evaluating an expression on one entry did besides answer:
-    whether an action was reached, whether a ``-prune`` was reached on
-    a directory, whether a ``-quit`` ended the evaluation,
+    the actions it reached, by their place in the expression's list and
+    in the order reached, whether a ``-prune`` was reached on a
+    directory, whether a ``-quit`` ended the evaluation, whether a
+    command run once for the entry or a ``-delete`` was reached, whose
+    outcome only the executor learns, the ``-delete`` actions reached,
     and the time tests the entry carried no mtime for on the path that
     decided the answer so far; a branch whose outcome they could not
-    have changed drops them again.
+    have changed drops them again. ``failing`` holds the ``-delete``
+    actions an evaluation takes to fail.
     """
 
-    acted: bool = False
+    reached: list[int] = field(default_factory=list)
     pruned: bool = False
     quit: bool = False
+    awaits: bool = False
     deferred: list[Mtime] = field(default_factory=list)
+    deletes: list[int] = field(default_factory=list)
+    failing: frozenset[int] = frozenset()
 
 
 @dataclass

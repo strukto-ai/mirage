@@ -63,7 +63,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "bash -c 'trap \"echo caught; exit 3\" TERM; kill $$; echo after'; echo rc=$?; bash -c 'trap \"echo bye \\$?\" EXIT; false; kill $$; echo after'; echo rc=$?; bash -c 'trap \"echo int\" EXIT; kill -INT $$; echo after'; echo rc=$?; bash -c 'trap \"echo bye; exit 3\" EXIT; kill $$'; echo rc=$?; (trap 'echo bye; sleep 0.3; echo more; echo BAD >&2' EXIT; kill $BASHPID) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"",
+      "command": "bash -c 'trap \"echo caught; exit 3\" TERM; kill $$; echo after'; echo rc=$?; bash -c 'trap \"echo bye \\$?\" EXIT; false; kill $$; echo after'; echo rc=$?; bash -c 'trap \"echo int\" EXIT; kill -INT $$; echo after'; echo rc=$?; bash -c 'trap \"echo bye; exit 3\" EXIT; kill $$'; echo rc=$?; (trap 'echo bye; while echo more; do sleep 0.05; done; echo BAD >&2' EXIT; kill $BASHPID) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"",
       "expect": {
         "exit": 0,
         "stdout": "caught\nrc=3\nbye 0\nrc=143\nint\nrc=130\nbye\nrc=143\n141 0\n",

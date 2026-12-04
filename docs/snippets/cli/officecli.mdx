@@ -215,8 +215,9 @@ position, and a warning when another shape starts at the same spot.
 - A document part that is not well-formed XML reads as absent, where
   OfficeCLI refuses the file.
 - New formulas are saved for recalculation on open. The preview evaluates
-  same-sheet arithmetic and common numeric aggregates. An unsupported formula
+  arithmetic, cross-sheet references, conditional totals, lookups, and matrix products. An unsupported formula
   with no stored value shows `#OCLI_NOTEVAL!` and `evaluated=false`.
+- For an uncached spreadsheet formula, `get` shows the computed preview when available. Cell and row `:contains` filters use the stored display value, as in OfficeCLI 1.0.161.
 - Editing a shared formula's master expands its followers into individual formulas.
   Clearing the master preserves each follower's address and cached value.
   OfficeCLI 1.0.161 can leave an implicitly addressed follower without its master.

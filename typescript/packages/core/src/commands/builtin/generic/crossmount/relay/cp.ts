@@ -26,7 +26,7 @@ import { specOf } from '../../../../spec/builtins.ts'
 import { rstripSlash } from '../../../../../utils/slash.ts'
 import { readerOf, type Files } from '../../../../../workspace/files.ts'
 import type { NamespaceReader } from '../../../../../workspace/dispatcher/reader.ts'
-import { linkView, mountView } from '../../../utils/links.ts'
+import { linkView, mountView, typedLink } from '../../../utils/links.ts'
 
 // List a directory for cp -x: a mount root below the operands is empty, so
 // the copy makes the mount point and reads nothing on the other filesystem,
@@ -108,7 +108,7 @@ export async function runCp(
     parseFlags(fl),
     storageKey,
     undefined,
-    undefined,
+    links === undefined ? undefined : (p: PathSpec) => typedLink(links, p, cwd),
     links === undefined
       ? undefined
       : {

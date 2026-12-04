@@ -23,12 +23,12 @@ from mirage.policy import (
 )
 from mirage.policy.builtin.mount_root import (
     has_no_target_flag,
-    has_parents_flag,
     has_symlink_flag,
 )
 from mirage.policy.types import CommandWord
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.mount import MountRegistry
 
 
@@ -73,10 +73,7 @@ def _ctx(
     "cmd,needle",
     [
         ("rm", "Is a directory"),
-        ("rmdir", "Device or resource busy"),
         ("mv", "Device or resource busy"),
-        ("mkdir", "File exists"),
-        ("touch", "Is a directory"),
         ("ln", "File exists"),
     ],
 )
@@ -98,19 +95,15 @@ async def test_mount_root_refuses(cmd, needle):
     assert decision_of(deny) is None
 
 
+@pytest.mark.parametrize("cmd", ["rmdir", "mkdir", "touch"])
 @pytest.mark.asyncio
-async def test_mkdir_dash_p_is_a_no_op_on_a_mount_root():
+async def test_mount_root_leaves_rmdir_mkdir_and_touch_to_the_command(cmd):
+    # GNU answers each of their operands and goes on to the next, naming
+    # it as typed: the dispatcher refuses an rmdir of a mount root with
+    # EBUSY, mkdir finds the directory already there, and touch sets its
+    # times as any directory's. A refusal here would stop the whole line.
     policy = MountRootPolicy(_registry())
-    for argv in (["-p"], ["--parents"], ["-pv"]):
-        assert (
-            await policy.pre_command(_ctx("mkdir", [_path("/data")], argv))
-            is None
-        )
-    # A long flag containing p is not the shorthand cluster.
-    assert (
-        await policy.pre_command(_ctx("mkdir", [_path("/data")], ["--print"]))
-        is not None
-    )
+    assert await policy.pre_command(_ctx(cmd, [_path("/data")])) is None
 
 
 @pytest.mark.asyncio
@@ -221,14 +214,6 @@ def test_ln_flag_scan_honors_option_boundaries():
     assert not has_symlink_flag(("--", "-s", "b"))
 
 
-def test_has_parents_flag_spots_the_shorthand_cluster():
-    assert has_parents_flag(("-p",))
-    assert has_parents_flag(("--parents",))
-    assert has_parents_flag(("-pv",))
-    assert not has_parents_flag(("--print",))
-    assert not has_parents_flag(("x", "-r"))
-
-
 @pytest.mark.parametrize(
     "cmd,needle",
     [
@@ -327,3 +312,233 @@ async def test_only_tar_create_reads_its_operands_from_the_filesystem(
         _ctx("tar", [_path("/data")], argv=argv)
     )
     assert (deny is not None) is denied
+
+
+def test_watches_only_the_commands_whose_operands_it_reads():
+    policy = MountRootPolicy(_registry())
+    for command in ("rm", "rmdir", "mv", "mkdir", "touch", "ln", "tar"):
+        assert policy.watches_command(command, "")
+    assert policy.watches_command("zip", "") and policy.watches_command(
+        "cp", ""
+    )
+    assert not policy.watches_command("[", "")
+    assert not policy.watches_command("cat", "")
+
+
+GNU_MOUNT_ROOT = [
+    (
+        "rmdir sub; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove 'sub': Device or resource busy\n",
+        0,
+    ),
+    (
+        "rmdir sub/; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove 'sub/': Device or resource busy\n",
+        0,
+    ),
+    (
+        "rmdir ./sub; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove './sub': Device or resource busy\n",
+        0,
+    ),
+    (
+        "mkdir d; rmdir d/../sub; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove 'd/../sub': Device or resource busy\n",
+        0,
+    ),
+    (
+        "mkdir d; rmdir d/..; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove 'd/..': Directory not empty\n",
+        0,
+    ),
+    (
+        "rmdir ..; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove '..': Directory not empty\n",
+        0,
+    ),
+    (
+        "rmdir .; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove '.': Invalid argument\n",
+        0,
+    ),
+    (
+        "cd sub; rmdir .; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove '.': Invalid argument\n",
+        0,
+    ),
+    (
+        "cd sub; rmdir ..; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove '..': Directory not empty\n",
+        0,
+    ),
+    (
+        "cd sub; rmdir ../sub; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove '../sub': Device or resource busy\n",
+        0,
+    ),
+    (
+        "mkdir sub/e; rmdir sub/e/..; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove 'sub/e/..': Directory not empty\n",
+        0,
+    ),
+    (
+        "rmdir -p sub; echo rc=$?",
+        "rc=1\n",
+        "rmdir: failed to remove 'sub': Device or resource busy\n",
+        0,
+    ),
+    (
+        "rm -r sub/..; echo rc=$?",
+        "rc=1\n",
+        "rm: refusing to remove '.' or '..' directory: skipping 'sub/..'\n",
+        0,
+    ),
+    (
+        "rm -d sub; echo rc=$?",
+        "rc=1\n",
+        "rm: cannot remove 'sub': Device or resource busy\n",
+        0,
+    ),
+    (
+        "rm -rf sub; echo rc=$?; ls",
+        "rc=1\nsub\n",
+        "rm: cannot remove 'sub': Device or resource busy\n",
+        0,
+    ),
+    (
+        "mv sub x; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot move 'sub' to 'x': Device or resource busy\n",
+        0,
+    ),
+    (
+        "mkdir d; rmdir -v d/..; echo rc=$?",
+        "rmdir: removing directory, 'd/..'\nrc=1\n",
+        "rmdir: failed to remove 'd/..': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir d; rmdir --ignore-fail-on-non-empty d/..; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir sub; echo rc=$?",
+        "rc=1\n",
+        "mkdir: cannot create directory 'sub': File exists\n",
+        0,
+    ),
+    (
+        "mkdir ./sub/; echo rc=$?",
+        "rc=1\n",
+        "mkdir: cannot create directory './sub/': File exists\n",
+        0,
+    ),
+    (
+        "mkdir d; mkdir d/../sub; echo rc=$?",
+        "rc=1\n",
+        "mkdir: cannot create directory 'd/../sub': File exists\n",
+        0,
+    ),
+    (
+        "touch sub; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "touch ./sub; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "ln -sT x sub; echo rc=$?",
+        "rc=1\n",
+        "ln: failed to create symbolic link 'sub': File exists\n",
+        0,
+    ),
+    (
+        "ln -sT x ./sub; echo rc=$?",
+        "rc=1\n",
+        "ln: failed to create symbolic link './sub': File exists\n",
+        0,
+    ),
+    (
+        "mkdir e; rmdir sub e; echo rc=$?; ls",
+        "rc=1\nsub\n",
+        "rmdir: failed to remove 'sub': Device or resource busy\n",
+        0,
+    ),
+    (
+        "mkdir e; rmdir e sub; echo rc=$?; ls",
+        "rc=1\nsub\n",
+        "rmdir: failed to remove 'sub': Device or resource busy\n",
+        0,
+    ),
+    (
+        "mkdir e; mkdir sub e/f; echo rc=$?; ls e",
+        "rc=1\nf\n",
+        "mkdir: cannot create directory 'sub': File exists\n",
+        0,
+    ),
+    (
+        "touch g sub h; echo rc=$?; ls",
+        "rc=0\ng\nh\nsub\n",
+        "",
+        0,
+    ),
+    (
+        "touch -d 2001-01-01 sub; "
+        "echo rc=$?; "
+        'ls -ld --time-style=+%F sub | cut -d" " -f6-',
+        "rc=0\n2001-01-01 sub\n",
+        "",
+        0,
+    ),
+    (
+        "touch -c sub/; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), GNU_MOUNT_ROOT
+)
+async def test_a_mount_root_answers_as_a_mount_point_does(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory with a tmpfs mounted at sub, which mirage mounts on
+    # its own: rmdir, mkdir and touch answer each operand as typed and go
+    # on, a final `.` or `..` is rmdir(2)'s own refusal, and a mount
+    # point's times are set as any directory's.
+    ws = Workspace(
+        {"/data": RAMVFS(), "/data/sub": RAMVFS()}, mode=MountMode.WRITE
+    )
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

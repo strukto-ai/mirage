@@ -18,9 +18,8 @@ import { chunks } from '../../../io/cooperative.ts'
 import type { LinkView, MountView, StatPath } from '../../../view/types.ts'
 import type { FileStat, PathSpec, StatFn } from '../../../types.ts'
 import { FileType } from '../../../types.ts'
-import { eisdir, isDotWalkError, isFsError } from '../../../errors/fs.ts'
+import { eisdir, isDotWalkError, isFsError, isReadFailure } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
-import { READ_FAILURES } from '../../../errors/constants.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { boundedMap } from '../../../concurrency/limiter.ts'
@@ -260,8 +259,7 @@ export async function splitOpened(
           : null
     if (failure !== null) {
       const line = fsErrorLine(cmdName, p, failure)
-      const code = (failure as { code?: string }).code
-      if (code === undefined || !READ_FAILURES.has(code)) {
+      if (!isReadFailure(failure)) {
         order.push(line)
         continue
       }

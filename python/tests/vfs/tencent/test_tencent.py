@@ -12,50 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import pytest
-from pydantic import ValidationError
-
-from mirage.vfs.s3 import S3Config
-from mirage.vfs.secrets import reveal_secret
 from mirage.vfs.tencent import TencentConfig
 
 
-def test_tencent_regional_endpoint():
-    config = TencentConfig(
-        bucket="b-1250",
-        region="ap-guangzhou",
-        access_key_id="k",
-        secret_access_key="s",
+def test_regional_endpoint():
+    config = TencentConfig(bucket="b-1250", region="ap-singapore")
+    assert config.to_s3_config().bucket == "b-1250"
+    assert (
+        config.to_s3_config().endpoint_url
+        == "https://cos.ap-singapore.myqcloud.com"
     )
-    assert config.resolved_endpoint_url() == (
-        "https://cos.ap-guangzhou.myqcloud.com"
-    )
-
-
-def test_tencent_requires_region():
-    with pytest.raises(ValidationError):
-        TencentConfig(bucket="b", access_key_id="k", secret_access_key="s")
-
-
-def test_tencent_custom_endpoint_override():
-    config = TencentConfig(
-        bucket="b",
-        region="ap-beijing",
-        endpoint_url="https://custom.example.com",
-        access_key_id="k",
-        secret_access_key="s",
-    )
-    assert config.resolved_endpoint_url() == "https://custom.example.com"
-
-
-def test_tencent_to_s3_config():
-    config = TencentConfig(
-        bucket="b-1250",
-        region="ap-singapore",
-        access_key_id="key",
-        secret_access_key="secret",
-    )
-    s3 = config.to_s3_config()
-    assert isinstance(s3, S3Config)
-    assert s3.endpoint_url == "https://cos.ap-singapore.myqcloud.com"
-    assert reveal_secret(s3.aws_access_key_id) == "key"

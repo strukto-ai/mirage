@@ -7,7 +7,7 @@
       "command": "slack --help | head -n 1",
       "expect": {
         "exit": 0,
-        "stdout": "usage: slack [-h] {send-message,edit-message,delete-message,upload-file,read-messages,react,reactions,pin-message,unpin-message,list-pins,member-info,list-members,emoji-list,search} ...\n",
+        "stdout": "usage: slack [-h] {send-message,edit-message,delete-message,upload-file,read-messages,open-conversation,list-channels,schedule-message,list-scheduled-messages,delete-scheduled-message,react,reactions,pin-message,unpin-message,list-pins,member-info,list-members,list-files,emoji-list,search} ...\n",
         "stderr": ""
       }
     },
@@ -183,7 +183,7 @@
       "command": "slack search --query 'from:@priya Quokka' | jq -r '.messages.matches[].ts'",
       "expect": {
         "exit": 0,
-        "stdout": "1767691369.000536\n1767888155.000553\n",
+        "stdout": "1767888155.000553\n1767691369.000536\n",
         "stderr": ""
       }
     },
@@ -205,7 +205,7 @@
       "command": "slack read-messages --channel C1 --limit 2 | jq -r '.[].text'",
       "expect": {
         "exit": 0,
-        "stdout": "shipping\nacknowledged\n",
+        "stdout": "we hit our uptime target this month, 91 percent\nshipping\n",
         "stderr": ""
       }
     },
@@ -235,7 +235,7 @@
       "id": "slack_search_bare_channel_scope",
       "seq": 9901223,
       "targets": ["cli-slack"],
-      "command": "slack search --query 'deploying in:engineering' | jq -r '.messages.total'",
+      "command": "slack search --query '\"deploying\" in:engineering' | jq -r '.messages.total'",
       "expect": {
         "exit": 0,
         "stdout": "4\n",
@@ -246,7 +246,7 @@
       "id": "slack_search_hash_channel_scope",
       "seq": 9901224,
       "targets": ["cli-slack"],
-      "command": "slack search --query 'deploying in:#engineering' | jq -r '.messages.total'",
+      "command": "slack search --query '\"deploying\" in:#engineering' | jq -r '.messages.total'",
       "expect": {
         "exit": 0,
         "stdout": "4\n",
@@ -262,7 +262,7 @@
       "command": "slack read-messages --channel C1 --limit 0 | jq length",
       "expect": {
         "exit": 0,
-        "stdout": "100\n",
+        "stdout": "91\n",
         "stderr": ""
       }
     },
@@ -303,7 +303,7 @@
       "id": "sl_upload_file_in_a_thread",
       "seq": 564024,
       "targets": ["cli-slack"],
-      "command": "slack upload-file --channel C1 --file /scratch/reply.txt --thread-ts 1766165985.000426 >/dev/null && slack read-messages --channel C1 --limit 1 | jq -r '.[0].thread_ts'",
+      "command": "slack upload-file --channel C1 --file /scratch/reply.txt --thread-ts 1766165985.000426 >/dev/null && slack read-messages --channel C1 --thread-ts 1766165985.000426 --limit 1 | jq -r '.[0].thread_ts'",
       "expect": {
         "exit": 0,
         "stdout": "1766165985.000426\n",
@@ -352,6 +352,193 @@
         "exit": 0,
         "stdout": "{\"ok\":true,\"text\":\"final\"}\nfinal\n{\"ok\":true}\ntrue\nrc=1\nrc=1\n",
         "stderr": "slack delete-message: Slack API error (chat.delete): message_not_found\nslack edit-message: Slack API error (chat.update): cant_update_message\n"
+      }
+    },
+    {
+      "id": "sl_read_dm_by_person",
+      "seq": 110000243,
+      "targets": ["cli-slack"],
+      "command": "u=$(slack list-channels --types im | jq -r '.[0].user'); d=$(slack list-channels --types im | jq -r '.[0].id'); [ \"$(slack read-messages --channel \"$u\" --limit 2)\" = \"$(slack read-messages --channel \"$d\" --limit 2)\" ] && echo same; slack read-messages --channel U404; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "same\nrc=1\n",
+        "stderr": "slack read-messages: no direct message with U404\n"
+      }
+    },
+    {
+      "id": "sl_message_to_a_person_lands_in_their_dm",
+      "seq": 110000244,
+      "targets": ["cli-slack"],
+      "command": "slack send-message --channel U1 --text 'lunch?' >/dev/null && slack read-messages --channel U1 --limit 1 | jq -r '.[0].text'",
+      "expect": {
+        "exit": 0,
+        "stdout": "lunch?\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_read_thread",
+      "seq": 110000245,
+      "targets": ["cli-slack"],
+      "command": "ts=$(slack send-message --channel C2 --text parent | jq -r .ts); slack send-message --channel C2 --thread-ts \"$ts\" --text first >/dev/null; slack send-message --channel C2 --thread-ts \"$ts\" --text second --reply-broadcast >/dev/null; slack read-messages --channel C2 --thread-ts \"$ts\" | jq -r '.[].text'; slack read-messages --channel C2 --thread-ts \"$ts\" --limit 1 | jq -r '.[].text'",
+      "expect": {
+        "exit": 0,
+        "stdout": "parent\nfirst\nsecond\nsecond\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_read_messages_after",
+      "seq": 110000246,
+      "targets": ["cli-slack"],
+      "command": "a=$(slack send-message --channel C3 --text one | jq -r .ts); b=$(slack send-message --channel C3 --text two | jq -r .ts); slack read-messages --channel C3 --after \"$a\" | jq -r '.[].text'; slack read-messages --channel C3 --after \"$a\" --before \"$b\" | jq -c .",
+      "expect": {
+        "exit": 0,
+        "stdout": "two\n[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_open_group_dm",
+      "seq": 110000247,
+      "targets": ["cli-slack"],
+      "command": "g=$(slack open-conversation --users U1,U2 | jq -r .channel.id); slack send-message --channel \"$g\" --text 'both of you' >/dev/null; slack read-messages --channel \"$g\" | jq -r '.[].text'; [ \"$(slack open-conversation --users U2,U1 | jq -r .channel.id)\" = \"$g\" ] && echo reused; slack open-conversation --users U404; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "both of you\nreused\nrc=1\n",
+        "stderr": "slack open-conversation: Slack API error (conversations.open): user_not_found\n"
+      }
+    },
+    {
+      "id": "sl_list_channels",
+      "seq": 110000248,
+      "targets": ["cli-slack"],
+      "command": "slack list-channels --query product | jq -r '.[].name'",
+      "expect": {
+        "exit": 0,
+        "stdout": "product-runtime\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_schedule_message",
+      "seq": 110000249,
+      "targets": ["cli-slack"],
+      "command": "at=$(( $(date +%s) + 3600 )); id=$(slack schedule-message --channel C1 --text 'call Ana' --post-at $at | jq -r .scheduled_message_id); slack list-scheduled-messages --channel C1 | jq -c '[.[] | {text}]'; slack delete-scheduled-message --channel C1 --id \"$id\" | jq -c .; slack list-scheduled-messages | jq -c .; slack schedule-message --channel C1 --text late --post-at 1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "[{\"text\":\"call Ana\"}]\n{\"ok\":true}\n[]\nrc=1\n",
+        "stderr": "slack schedule-message: Slack API error (chat.scheduleMessage): time_in_past\n"
+      }
+    },
+    {
+      "id": "sl_refusals_name_what_slack_names",
+      "seq": 110000289,
+      "targets": ["cli-slack"],
+      "command": "slack open-conversation --users U1,U2,U3,U4,U5,U6,U7,U8,U9; slack list-scheduled-messages --channel C404; slack delete-scheduled-message --channel C404 --id Q1; slack delete-scheduled-message --channel C1 --id Q404",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "slack open-conversation: Slack API error (conversations.open): too_many_users\nslack list-scheduled-messages: Slack API error (chat.scheduledMessages.list): invalid_channel\nslack delete-scheduled-message: Slack API error (chat.deleteScheduledMessage): channel_not_found\nslack delete-scheduled-message: Slack API error (chat.deleteScheduledMessage): invalid_scheduled_message_id\n"
+      }
+    },
+    {
+      "id": "sl_search_by_words",
+      "seq": 110000290,
+      "targets": ["cli-slack"],
+      "command": "slack send-message --channel C1 --text 'The water heater in 6C was replaced' >/dev/null; for q in 'replaced heater' '\"water heater\"' '\"heater water\"' 'heater -replaced' 'heate' 'heate*' 'heater in:#general' 'heater -in:#general' 'the replacing OR heaters' 'heater will'; do slack search --query \"$q\" | jq -r .messages.total; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n1\n0\n0\n0\n1\n1\n0\n1\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_scheduled_message_arrives",
+      "seq": 110000291,
+      "targets": ["cli-slack"],
+      "command": "g=$(slack open-conversation --users U3,U4 | jq -r .channel.id); slack schedule-message --channel \"$g\" --text later --post-at $(( $(date +%s) + 3600 )) >/dev/null; slack read-messages --channel \"$g\" | jq length; slack schedule-message --channel \"$g\" --text 'on time' --post-at $(( $(date +%s) + 3 )) >/dev/null; n=0; until slack read-messages --channel \"$g\" | grep -q 'on time' || [ $n = 100 ]; do n=$((n+1)); sleep 0.1; done; slack read-messages --channel \"$g\" | jq -r '.[].text'; slack list-scheduled-messages --channel \"$g\" | jq -r '.[].text'",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\non time\nlater\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_scheduled_reply_and_a_long_list",
+      "seq": 110000296,
+      "targets": ["cli-slack"],
+      "command": "g=$(slack open-conversation --users U5,U6 | jq -r .channel.id); p=$(slack send-message --channel \"$g\" --text plan | jq -r .ts); slack schedule-message --channel \"$g\" --thread-ts \"$p\" --text 'in the thread' --post-at $(( $(date +%s) + 3 )) >/dev/null; n=0; until [ \"$(slack list-scheduled-messages --channel \"$g\" | jq length)\" = 0 ] || [ $n = 100 ]; do n=$((n+1)); sleep 0.1; done; slack read-messages --channel \"$g\" | jq -r '.[].text'; slack read-messages --channel \"$g\" --thread-ts \"$p\" | jq -r '.[].text'; n=0; while [ $n -lt 101 ]; do n=$((n+1)); slack schedule-message --channel \"$g\" --text later --post-at $(( $(date +%s) + 3600 + n )) >/dev/null; done; slack list-scheduled-messages --channel \"$g\" | jq length",
+      "expect": {
+        "exit": 0,
+        "stdout": "plan\nplan\nin the thread\n101\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_search_pages",
+      "seq": 110000297,
+      "targets": ["cli-slack"],
+      "command": "slack search --query '\"deploying\"' --count 1 --page 2 | jq -c '[.messages.paging.page, .messages.paging.count, (.messages.matches | length)]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[2,1,1]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_read_a_thread_past_one_page",
+      "seq": 110000298,
+      "targets": ["cli-slack"],
+      "command": "p=$(slack send-message --channel C2 --text start | jq -r .ts); n=0; while [ $n -lt 205 ]; do n=$((n+1)); slack send-message --channel C2 --thread-ts \"$p\" --text \"r$n\" >/dev/null; done; for after in 0 \"$p\"; do slack read-messages --channel C2 --thread-ts \"$p\" --limit 300 --after \"$after\" | jq -c '[length, (map(.text) | unique | length), .[0].text, .[-1].text]'; done; slack read-messages --channel C2 --thread-ts \"$p\" --limit 300 | jq -c '[length, (map(.text) | unique | length), .[0].text, .[-1].text]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[206,206,\"start\",\"r205\"]\n[205,205,\"r1\",\"r205\"]\n[206,206,\"start\",\"r205\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_list_files",
+      "seq": 110000530,
+      "targets": ["cli-slack"],
+      "command": "slack list-files --count 2 | jq -c '[.paging.count, .paging.page, (.files | length)]'; slack list-files --channel C1 | jq -r '.files[0].name'; slack list-files --user U404; slack list-files --channel C404",
+      "expect": {
+        "exit": 1,
+        "stdout": "[2,1,2]\nreply.txt\n",
+        "stderr": "slack list-files: Slack API error (files.list): user_not_found\nslack list-files: Slack API error (files.list): channel_not_found\n"
+      }
+    },
+    {
+      "id": "sl_list_members_of_a_channel",
+      "seq": 110000531,
+      "targets": ["cli-slack"],
+      "command": "slack list-members --channel C2 | jq -c '[.[].id]'; slack list-members --channel C2 --query a | jq -r '.[0].name'; slack list-members --channel C404",
+      "expect": {
+        "exit": 1,
+        "stdout": "[\"U1\",\"U11\",\"U13\",\"U14\",\"U16\",\"U17\",\"U2\",\"U3\",\"U4\",\"U7\",\"U8\"]\nalice\n",
+        "stderr": "slack list-members: Slack API error (conversations.members): channel_not_found\n"
+      }
+    },
+    {
+      "id": "sl_member_info_is_your_own",
+      "seq": 110000532,
+      "targets": ["cli-slack"],
+      "command": "slack member-info | jq -r .name",
+      "expect": {
+        "exit": 0,
+        "stdout": "mirage-integ\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_a_thread_is_a_file",
+      "seq": 110000533,
+      "targets": ["cli-slack"],
+      "command": "p=$(slack send-message --channel C2 --text 'who has the keys' | jq -r .ts); slack send-message --channel C2 --thread-ts $p --text 'front desk' > /dev/null; f=$(ls /slack/channels/*__C2/*/threads/$p.jsonl); jq -r .text \"$f\"; [ $(stat -c %s \"$f\") = $(wc -c < \"$f\") ] && echo same size; jq -r 'select(.ts == \"'$p'\") | .reply_count' \"${f%/threads/*}/chat.jsonl\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "who has the keys\nfront desk\nsame size\n1\n",
+        "stderr": ""
       }
     }
   ]

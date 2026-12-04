@@ -30,10 +30,17 @@ import {
   verdict,
   withoutPrune,
 } from './find_eval.ts'
-import { type Effects, type FindEntry, type PredNode } from './types.ts'
+import {
+  ELSE_PLACE,
+  QUIT_PLACE,
+  type Effects,
+  type FindEntry,
+  type PredNode,
+  type Quit,
+} from './types.ts'
 
 function effects(): Effects {
-  return { acted: false, pruned: false, deferred: [] }
+  return { reached: [], pruned: false, deferred: [] }
 }
 
 function entry(over: Partial<FindEntry> = {}): FindEntry {
@@ -134,6 +141,144 @@ describe('evaluate', () => {
   it('true matches everything', () => {
     expect(evaluate({ op: 'true' }, entry(), effects())).toBe(true)
   })
+
+  // The walk does not know what the command exits with, so the quit is left
+  // as the row's last place for the executor, and the walk goes on.
+  it('leaves a quit after a command run per entry waiting for its status', () => {
+    const waiting: Quit = { op: 'quit', fired: [] }
+    const did = effects()
+    const tree: PredNode = {
+      op: 'and',
+      kids: [
+        { op: 'action', kind: 'exec', batch: false, index: 0 },
+        { op: 'action', kind: 'print', batch: false, index: 1 },
+        waiting,
+      ],
+    }
+    expect(evaluate(tree, entry(), did)).toBe(true)
+    expect(did.reached).toEqual([0, 1, QUIT_PLACE])
+    expect([did.quit, waiting.fired]).toEqual([true, []])
+  })
+
+  it('ends the walk at a quit no such command comes before', () => {
+    const befores: PredNode[] = [
+      { op: 'action', kind: 'print', batch: false, index: 0 },
+      { op: 'action', kind: 'exec', batch: true, index: 0 },
+    ]
+    for (const before of befores) {
+      const fired: Quit = { op: 'quit', fired: [] }
+      const did = effects()
+      expect(evaluate({ op: 'and', kids: [before, fired] }, entry(), did)).toBe(true)
+      expect(did.reached).toEqual([0])
+      expect([did.quit, fired.fired]).toEqual([true, ['/data/a.txt']])
+    }
+  })
+
+  it('leaves a quit after a -delete waiting for the removal', () => {
+    // A -delete that fails is false, so the quit past it is the executor's
+    // to reach.
+    const waiting: Quit = { op: 'quit', fired: [] }
+    const did = effects()
+    const tree: PredNode = {
+      op: 'and',
+      kids: [{ op: 'action', kind: 'delete', batch: false, index: 0 }, waiting],
+    }
+    expect(evaluate(tree, entry(), did)).toBe(true)
+    expect(did.reached).toEqual([0, QUIT_PLACE])
+    expect([did.quit, waiting.fired]).toEqual([true, []])
+  })
+})
+
+describe('what follows a failed -delete', () => {
+  const places = (tree: PredNode, over: Partial<FindEntry> = {}): number[] => {
+    const reached: number[] = []
+    expect(keep(entry(over), tree, null, true, reached)).toBe(true)
+    return reached
+  }
+  const act = (kind: string, index: number): PredNode =>
+    ({ op: 'action', kind, batch: false, index }) as PredNode
+
+  it('comes after an ELSE_PLACE', () => {
+    const remove = act('delete', 0)
+    const shown = act('print', 1)
+    // -delete -o -print: the print is only for a -delete that failed,
+    // which the place after the ELSE_PLACE names.
+    expect(places({ op: 'or', kids: [remove, shown] })).toEqual([0, ELSE_PLACE, 0, 1])
+    // ! -delete -print, the same.
+    expect(places({ op: 'and', kids: [{ op: 'not', kid: remove }, shown] })).toEqual([
+      0,
+      ELSE_PLACE,
+      0,
+      1,
+    ])
+    // -delete -print: a failure ends the entry, so nothing is added.
+    expect(places({ op: 'and', kids: [remove, shown] })).toEqual([0, 1])
+    expect(places(remove)).toEqual([0])
+    // A test past the failure decides as the walk read the entry.
+    const named: PredNode = {
+      op: 'or',
+      kids: [remove, { op: 'and', kids: [{ op: 'name', pattern: '*.md', icase: false }, shown] }],
+    }
+    expect(places(named)).toEqual([0])
+    expect(places(named, { name: 'a.md' })).toEqual([0, ELSE_PLACE, 0, 1])
+  })
+
+  it('gives a -delete reached past a failure its own ELSE_PLACE', () => {
+    const first = act('delete', 0)
+    // ( -delete -o -delete -o -print ) -print0
+    const tree: PredNode = {
+      op: 'and',
+      kids: [{ op: 'or', kids: [first, act('delete', 1), act('print', 2)] }, act('print0', 3)],
+    }
+    expect(places(tree)).toEqual([0, 3, ELSE_PLACE, 0, 1, 3, ELSE_PLACE, 1, 2, 3])
+    // -delete -o -print -quit: the quit waits for the failure too.
+    const waiting: Quit = { op: 'quit', fired: [] }
+    const quits: PredNode = {
+      op: 'or',
+      kids: [first, { op: 'and', kids: [act('print', 1), waiting] }],
+    }
+    expect(places(quits)).toEqual([0, ELSE_PLACE, 0, 1, QUIT_PLACE])
+    expect(waiting.fired).toEqual([])
+  })
+
+  it('gives a -delete that fails after one that succeeded its own place', () => {
+    const first = act('delete', 0)
+    const second = act('delete', 1)
+    const shown = act('print', 2)
+    const either: PredNode = { op: 'or', kids: [first, { op: 'true' }] }
+    // -delete ! -delete -print: only the second failing reaches the print,
+    // and the first failing reaches nothing.
+    expect(places({ op: 'and', kids: [first, { op: 'not', kid: second }, shown] })).toEqual([
+      0,
+      1,
+      ELSE_PLACE,
+      1,
+      2,
+    ])
+    // ( -delete -o -true ) -delete -print: the first failing goes on to the
+    // second, whose own failure ends the entry either way.
+    expect(places({ op: 'and', kids: [either, second, shown] })).toEqual([
+      0,
+      1,
+      2,
+      ELSE_PLACE,
+      0,
+      1,
+      2,
+    ])
+    // ( -delete -o -true ) ! -delete -print: one place for the second's
+    // failure, whichever way the first went.
+    expect(places({ op: 'and', kids: [either, { op: 'not', kid: second }, shown] })).toEqual([
+      0,
+      1,
+      ELSE_PLACE,
+      0,
+      1,
+      ELSE_PLACE,
+      1,
+      2,
+    ])
+  })
 })
 
 describe('keep', () => {
@@ -227,7 +372,7 @@ describe('actions and -prune', () => {
             op: 'and',
             kids: [
               { op: 'type', kind: 'f' },
-              { op: 'action', kind: 'print' },
+              { op: 'action', kind: 'print', index: 0 },
             ],
           },
         ],
@@ -268,7 +413,7 @@ describe('actions and -prune', () => {
             op: 'and',
             kids: [{ op: 'name', pattern: 'skip', icase: false }, { op: 'prune' }],
           },
-          { op: 'action', kind: 'print' },
+          { op: 'action', kind: 'print', index: 0 },
         ],
       },
       '',
@@ -315,7 +460,7 @@ describe('actions and -prune', () => {
             op: 'and',
             kids: [{ op: 'name', pattern: 'skip', icase: false }, { op: 'prune' }],
           },
-          { op: 'action', kind: 'print' },
+          { op: 'action', kind: 'print', index: 0 },
         ],
       },
       '',
@@ -334,7 +479,7 @@ describe('actions and -prune', () => {
           op: 'and',
           kids: [{ op: 'path', pattern: './skip' }, { op: 'prune' }],
         },
-        { op: 'not', kid: { op: 'action', kind: 'print' } },
+        { op: 'not', kid: { op: 'action', kind: 'print', index: 0 } },
       ],
     }
     expect(treeHasPrune(tree)).toBe(true)
@@ -343,7 +488,7 @@ describe('actions and -prune', () => {
       op: 'or',
       kids: [
         { op: 'and', kids: [{ op: 'path', pattern: './skip' }, { op: 'true' }] },
-        { op: 'not', kid: { op: 'action', kind: 'print' } },
+        { op: 'not', kid: { op: 'action', kind: 'print', index: 0 } },
       ],
     })
     expect(treeHasPrune(withoutPrune(tree))).toBe(false)

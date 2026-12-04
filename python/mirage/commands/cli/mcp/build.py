@@ -20,11 +20,17 @@ from mirage.commands.cli.mcp.call import call_tool, causes, command_name
 from mirage.commands.cli.mcp.constants import NAME
 from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
-from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.cli.source import (
+    command_clash,
+    flag_leaf,
+    inputs_note,
+    json_leaf,
+    takes_flags,
+)
+from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
+from mirage.commands.spec.types import CommandSpec
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import MAX_TOOLS
-from mirage.core.render.json import compact_json_text
 from mirage.types import JsonValue
 
 
@@ -43,39 +49,41 @@ def check_names(tools: Sequence[MCPTool]) -> None:
         raise MCPToolsError("the server lists no tools")
     if len(tools) > MAX_TOOLS:
         raise MCPToolsError(f"the server lists more than {MAX_TOOLS} tools")
-    seen: dict[str, str] = {}
-    for tool in tools:
-        command = command_name(tool.name)
-        if command.startswith("-"):
-            raise MCPToolsError(
-                f"tool {tool.name!r} would become the option {command!r}"
-            )
-        if command in seen:
-            raise MCPToolsError(
-                f"tools {seen[command]!r} and {tool.name!r} "
-                f"both become {command!r}"
-            )
-        seen[command] = tool.name
+    clash = command_clash(
+        [(tool.name, command_name(tool.name)) for tool in tools], "tool"
+    )
+    if clash is not None:
+        raise MCPToolsError(clash)
 
 
-def leaf(tool: MCPTool) -> CommandSpec:
-    """One tool's subcommand: its first line, the rest and its schema.
+def leaf(
+    tool: MCPTool, flags: bool = False
+) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
+    """One tool's subcommand: its first line, the rest and its schema,
+    taking one JSON object, or with ``flags`` one option per argument
+    unless its schema is composed; and its options, None for the JSON
+    object.
 
     Args:
         tool (MCPTool): the tool.
+        flags (bool): take options instead of one JSON object.
+
+    Raises:
+        MCPToolsError: an argument has no usable option name.
     """
-    first, _, rest = tool.description.strip().partition("\n")
-    schema = compact_json_text(tool.input_schema)
-    return CommandSpec(
-        name=command_name(tool.name),
-        description=first,
-        epilog=f"{rest.strip()}\n\nJSON arguments (schema):\n{schema}".lstrip(),
-        arguments=(
-            Argument(
-                "JSON", nargs="?", help="the tool's arguments as one object"
-            ),
-        ),
-    )
+    name = command_name(tool.name)
+    if not flags or not takes_flags(tool.input_schema):
+        spec = json_leaf(
+            name,
+            tool.description,
+            tool.input_schema,
+            "the tool's arguments as one object",
+        )
+        return spec, None
+    try:
+        return flag_leaf(name, tool.description, tool.input_schema)
+    except ValueError as error:
+        raise MCPToolsError(f"tool {tool.name!r}: {error}") from None
 
 
 def build_cli(source: MCPSource) -> CLI:
@@ -88,18 +96,23 @@ def build_cli(source: MCPSource) -> CLI:
         MCPToolsError: the tool list cannot be made into a CLI.
     """
     check_names(source.tools)
+    leaves = [leaf(tool, source.flags) for tool in source.tools]
     return CLI(
         spec=CommandSpec(
             name=NAME,
             description=source.title,
-            subcommands=tuple(leaf(tool) for tool in source.tools),
+            epilog=inputs_note(
+                source.flags,
+                [spec.name for spec, inputs in leaves if inputs is None],
+            ),
+            subcommands=tuple(spec for spec, _ in leaves),
         ),
         handlers={
             command_name(tool.name): CLIHandler(
-                fn=functools.partial(call_tool, tool.name),
+                fn=functools.partial(call_tool, tool.name, inputs),
                 write=tool.annotations.get("readOnlyHint") is not True,
             )
-            for tool in source.tools
+            for tool, (_, inputs) in zip(source.tools, leaves)
         },
         config_model=MCPConfig,
         accessor=MCPAccessor,
@@ -151,5 +164,6 @@ async def mcp_cli(config: MCPConfig | Mapping[str, JsonValue]) -> CLI:
                 )
                 for tool in tools
             ),
+            flags=validated.flags,
         )
     )

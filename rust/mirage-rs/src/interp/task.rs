@@ -21,6 +21,7 @@ use super::declare::{Declaration, Declared, Marking, run_declaration, run_markin
 use super::expand::{Expander, Field, Host, Substitution};
 use super::shell::Shell;
 use super::write::{Fault, Writer, element_reference};
+use crate::constants::FLUSH;
 use crate::integer::parse_decimal;
 use crate::shell::Tree;
 use crate::vars::{Assigned, Store, Value};
@@ -46,6 +47,35 @@ pub enum Ask {
     /// a branch; `shell` is the construct's own, handed back with the
     /// answer.
     Run { shell: Shell, run: ListRun },
+    /// Whether the statement `node` may run inside its construct as the
+    /// command `name` on its expanded `words`; `shell` is the construct's
+    /// own, handed back with the answer.
+    /// A statement of a function body run inside the construct has no
+    /// node.
+    Admit {
+        shell: Shell,
+        name: Vec<u8>,
+        words: Vec<Vec<u8>>,
+        node: Option<usize>,
+    },
+    /// Whether the statement `node` may run inside its construct as a
+    /// call of the function `name` on its expanded `words`, and the
+    /// definition it runs; `shell` is the construct's own, handed back
+    /// with the answer. A call in a substitution run inside the construct
+    /// has no node.
+    Call {
+        shell: Shell,
+        name: Vec<u8>,
+        words: Vec<Vec<u8>>,
+        node: Option<usize>,
+    },
+    /// The next line of the construct's input, read off it, when all of it
+    /// has arrived. The host runs nothing to answer.
+    Read,
+    /// Land what the statements a construct ran itself wrote on stdout,
+    /// where the construct's output goes, after what it wrote before.
+    /// `view` is the session as the construct has left it, as a pause's.
+    Land { stdout: Vec<u8>, view: Store },
     /// A long piece of work has run a while; the host lets others run, or
     /// stops the operation, before it goes on. `view` is the session as the
     /// work has left it so far, which whatever the host runs meanwhile reads
@@ -62,7 +92,13 @@ pub enum Answer {
         now_us: i64,
     },
     Path(Vec<u8>, Option<u32>),
-    Resumed,
+    /// The host let others run. `now_us` is the time it went on at, in
+    /// epoch microseconds (0 for none), and `waiting` whether something
+    /// waits for the host to run the next statement (a signal's trap).
+    Resumed {
+        now_us: i64,
+        waiting: bool,
+    },
     /// The subscript's text, None when the host failed, and the shell it
     /// held meanwhile.
     Subscripted {
@@ -74,6 +110,34 @@ pub enum Answer {
         shell: Box<Shell>,
         ran: Ran,
     },
+    /// Whether a command may run inside its construct, None when the host
+    /// failed to say, which stops the construct, and the shell the host
+    /// held meanwhile. An admitted command no policy `watched` lets every
+    /// command of its name run without asking until the host runs
+    /// something.
+    Admitted {
+        shell: Box<Shell>,
+        admitted: Option<bool>,
+        watched: bool,
+    },
+    /// The definition a call runs inside its construct, None for the
+    /// host to run the statement, or None outright when the host failed
+    /// to say, which stops the construct; and the shell the host held
+    /// meanwhile. A definition no policy `watched` runs every call of its
+    /// name without asking until the host runs something.
+    /// `outside` is what the session holds beside its variables as a call
+    /// counts it under `max_env`: functions, aliases and every frame's
+    /// positional parameters.
+    Called {
+        shell: Box<Shell>,
+        source: Option<Option<Vec<u8>>>,
+        watched: bool,
+        outside: usize,
+    },
+    /// The line read, None when the construct's `read` waits for it.
+    Read(Option<Vec<u8>>),
+    /// The host landed what was written.
+    Landed,
     /// The host could not do it; the operation stops with this.
     Failed(Fault),
 }
@@ -88,6 +152,38 @@ struct Slot {
     asked: Option<Ask>,
     answer: Option<Answer>,
     slices: u32,
+    /// The commands no policy watches, which run without asking: until the
+    /// host runs something (`quiet`), nothing that decides a command's
+    /// admission can change.
+    unwatched: Vec<Vec<u8>>,
+    /// The functions no policy watches, each by its name, the definition
+    /// a call runs and the host's `outside` for it, as `unwatched`.
+    called: Vec<(Vec<u8>, Vec<u8>, usize)>,
+    /// The host failed what it was asked and holds the error it raises once
+    /// the operation ends (a cancel's, say), so it runs no list after.
+    failed: bool,
+    /// What the statements run here wrote on stdout that the host has yet
+    /// to land.
+    wrote: Vec<u8>,
+}
+
+/// Whether the host ran nothing to answer: it read a line off the input,
+/// or let a command or a call no policy watches run.
+fn quiet(answer: &Answer) -> bool {
+    matches!(
+        answer,
+        Answer::Read(_)
+            | Answer::Admitted {
+                admitted: Some(true),
+                watched: false,
+                ..
+            }
+            | Answer::Called {
+                source: Some(Some(_)),
+                watched: false,
+                ..
+            }
+    )
 }
 
 /// The operation's side of its host.
@@ -99,7 +195,7 @@ pub struct Line {
 impl Line {
     async fn ask(&self, ask: Ask) -> Answer {
         let mut ask = Some(ask);
-        poll_fn(|_| {
+        let answer = poll_fn(|_| {
             let mut slot = self.slot.borrow_mut();
             if let Some(ask) = ask.take() {
                 slot.asked = Some(ask);
@@ -107,7 +203,30 @@ impl Line {
             }
             slot.answer.take().map_or(Poll::Pending, Poll::Ready)
         })
-        .await
+        .await;
+        let mut slot = self.slot.borrow_mut();
+        slot.failed |= matches!(answer, Answer::Failed(_));
+        if !quiet(&answer) {
+            slot.unwatched.clear();
+            slot.called.clear();
+        }
+        drop(slot);
+        answer
+    }
+
+    /// Hand the host what was written here, before it runs anything or
+    /// lets others run, so what it writes comes after.
+    async fn landed(&self, shell: &Shell) -> Result<(), Fault> {
+        let stdout = std::mem::take(&mut self.slot.borrow_mut().wrote);
+        if stdout.is_empty() {
+            return Ok(());
+        }
+        let view = shell.vars.fork();
+        match self.ask(Ask::Land { stdout, view }).await {
+            Answer::Landed => Ok(()),
+            Answer::Failed(fault) => Err(fault),
+            _ => Err(Fault::Host("an answer that is no landing")),
+        }
     }
 }
 
@@ -120,6 +239,7 @@ fn stand_in() -> Shell {
 
 impl Host for Line {
     async fn subscript(&mut self, shell: &mut Shell, text: &[u8]) -> Result<Vec<u8>, Fault> {
+        self.landed(shell).await?;
         let lent = std::mem::replace(shell, stand_in());
         let ask = Ask::Subscript {
             shell: lent,
@@ -143,6 +263,7 @@ impl Host for Line {
         span: Option<(usize, usize)>,
         read: Option<&[Field]>,
     ) -> Result<Substitution, Fault> {
+        self.landed(shell).await?;
         let ask = Ask::Substitute {
             shell: shell.subshell(),
             body: body.to_vec(),
@@ -165,6 +286,7 @@ impl Host for Line {
         shell: &mut Shell,
         node: usize,
     ) -> Result<Vec<u8>, Fault> {
+        self.landed(shell).await?;
         match self
             .ask(Ask::ProcessSubstitution {
                 shell: shell.subshell(),
@@ -190,13 +312,14 @@ impl Host for Line {
         if !due {
             return Ok(());
         }
+        self.landed(shell).await?;
         match self
             .ask(Ask::Pause {
                 view: shell.vars.fork(),
             })
             .await
         {
-            Answer::Resumed => Ok(()),
+            Answer::Resumed { .. } => Ok(()),
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no resumption")),
         }
@@ -205,6 +328,10 @@ impl Host for Line {
 
 impl Runs for Line {
     async fn run(&mut self, shell: &mut Shell, run: ListRun) -> Result<Ran, Fault> {
+        if self.slot.borrow().failed {
+            return Err(Fault::Host("the host failed before the list"));
+        }
+        self.landed(shell).await?;
         let lent = std::mem::replace(shell, stand_in());
         match self.ask(Ask::Run { shell: lent, run }).await {
             Answer::Ran { shell: back, ran } => {
@@ -214,6 +341,144 @@ impl Runs for Line {
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no run")),
         }
+    }
+
+    async fn admit(
+        &mut self,
+        shell: &mut Shell,
+        name: &[u8],
+        words: &[Vec<u8>],
+        node: Option<usize>,
+    ) -> Result<bool, Fault> {
+        if self.slot.borrow().unwatched.iter().any(|held| held == name) {
+            return Ok(true);
+        }
+        let lent = std::mem::replace(shell, stand_in());
+        let ask = Ask::Admit {
+            shell: lent,
+            name: name.to_vec(),
+            words: words.to_vec(),
+            node,
+        };
+        match self.ask(ask).await {
+            Answer::Admitted {
+                shell: back,
+                admitted,
+                watched,
+            } => {
+                *shell = *back;
+                let admitted =
+                    admitted.ok_or(Fault::Host("the host failed a command's admission"))?;
+                if admitted && !watched {
+                    self.slot.borrow_mut().unwatched.push(name.to_vec());
+                }
+                Ok(admitted)
+            }
+            Answer::Failed(fault) => Err(fault),
+            _ => Err(Fault::Host("an answer that is no admission")),
+        }
+    }
+
+    async fn call(
+        &mut self,
+        shell: &mut Shell,
+        name: &[u8],
+        words: &[Vec<u8>],
+        node: Option<usize>,
+    ) -> Result<Option<Vec<u8>>, Fault> {
+        // `FUNCNEST`, which a call run here can set, limits the next.
+        let held = self
+            .slot
+            .borrow()
+            .called
+            .iter()
+            .find(|(held, ..)| held == name && shell.vars.record("FUNCNEST").is_none())
+            .map(|(_, source, outside)| (source.clone(), *outside));
+        let (source, outside) = match held {
+            Some(held) => held,
+            None => {
+                let lent = std::mem::replace(shell, stand_in());
+                let ask = Ask::Call {
+                    shell: lent,
+                    name: name.to_vec(),
+                    words: words.to_vec(),
+                    node,
+                };
+                match self.ask(ask).await {
+                    Answer::Called {
+                        shell: back,
+                        source,
+                        watched,
+                        outside,
+                    } => {
+                        *shell = *back;
+                        let source = source.ok_or(Fault::Host("the host failed a call"))?;
+                        let Some(source) = source else {
+                            return Ok(None);
+                        };
+                        if !watched {
+                            self.slot.borrow_mut().called.push((
+                                name.to_vec(),
+                                source.clone(),
+                                outside,
+                            ));
+                        }
+                        (source, outside)
+                    }
+                    Answer::Failed(fault) => return Err(fault),
+                    _ => return Err(Fault::Host("an answer that is no call")),
+                }
+            }
+        };
+        let mut writer = Writer::of(shell, None);
+        writer.outside = outside;
+        let args = words.iter().map(|word| word.len() + 1).sum();
+        Ok(writer.fits(0, args).then_some(source))
+    }
+
+    async fn read(&mut self) -> Result<Option<Vec<u8>>, Fault> {
+        match self.ask(Ask::Read).await {
+            Answer::Read(line) => Ok(line),
+            Answer::Failed(fault) => Err(fault),
+            _ => Err(Fault::Host("an answer that is no line")),
+        }
+    }
+
+    async fn turn(&mut self, shell: &mut Shell) -> Result<bool, Fault> {
+        let due = {
+            let mut slot = self.slot.borrow_mut();
+            slot.slices += 1;
+            slot.slices % PAUSE_SLICES == 0
+        };
+        if !due {
+            return Ok(false);
+        }
+        self.landed(shell).await?;
+        match self
+            .ask(Ask::Pause {
+                view: shell.vars.fork(),
+            })
+            .await
+        {
+            Answer::Resumed { now_us, waiting } => {
+                shell.vars.set_now(now_us);
+                Ok(waiting)
+            }
+            Answer::Failed(fault) => Err(fault),
+            _ => Err(Fault::Host("an answer that is no resumption")),
+        }
+    }
+
+    async fn write(&mut self, shell: &Shell, bytes: Vec<u8>) -> Result<(), Fault> {
+        let full = {
+            let mut slot = self.slot.borrow_mut();
+            slot.wrote.extend(bytes);
+            slot.wrote.len() >= FLUSH
+        };
+        if full {
+            self.landed(shell).await?;
+        }
+        Ok(())
     }
 }
 
@@ -358,6 +623,7 @@ pub fn expand(shell: Shell, tree: Arc<Tree>, node: usize, mode: Mode) -> Task<En
                 tree: &tree,
                 diagnostics: &mut diagnostics,
                 room,
+                ran: &[],
             };
             match mode {
                 Mode::Fields => expander.fields(node).await.map(Expanded::Fields),
@@ -388,7 +654,7 @@ pub fn control(
     Task::new(move |mut line| async move {
         let mut shell = shell;
         let mut diagnostics = Vec::new();
-        let result = run_construct(
+        let ran = run_construct(
             &mut shell,
             &mut line,
             &tree,
@@ -396,8 +662,11 @@ pub fn control(
             construct,
             statements,
         )
-        .await
-        .map(Expanded::Control);
+        .await;
+        let result = match (ran, line.landed(&shell).await) {
+            (Ok(control), Ok(())) => Ok(Expanded::Control(control)),
+            (Err(fault), _) | (Ok(_), Err(fault)) => Err(fault),
+        };
         Ended {
             shell,
             result,
@@ -605,6 +874,7 @@ pub fn write(
 
 #[cfg(test)]
 mod tests {
+    use super::super::control::Unwound;
     use super::*;
     use crate::vars::{Indexed, Slot, Store, Var};
 
@@ -697,6 +967,267 @@ mod tests {
         );
         let written: *const Var = shell.vars.record("a").unwrap();
         assert_eq!(held, written);
+    }
+
+    /// Drive `while [ $i -lt 40 ]; do i=$((i+1)); done`, answering each
+    /// admission with `watched` and each list run the host is handed, and
+    /// give back what it asked, in order, and the shell it left.
+    fn drive_loop(watched: bool, line: &[u8]) -> (Vec<&'static str>, Shell) {
+        let tree = crate::shell::parse(line);
+        let lists = tree
+            .named_children(0)
+            .map(|node| Some(vec![(node, 1)]))
+            .collect();
+        let mut shell = shell();
+        shell.vars.seed("i", Value::Scalar(b"0".to_vec()));
+        let construct = Construct::While {
+            test: 0,
+            body: 1,
+            until: false,
+        };
+        let mut task = control(shell, Arc::new(tree), construct, lists);
+        let mut asks = Vec::new();
+        while let Some(ask) = task.step() {
+            match ask {
+                Ask::Admit { shell, .. } => {
+                    asks.push("admit");
+                    task.answer(Answer::Admitted {
+                        shell: Box::new(shell),
+                        admitted: Some(true),
+                        watched,
+                    });
+                }
+                Ask::Pause { .. } => {
+                    asks.push("pause");
+                    task.answer(Answer::Resumed {
+                        now_us: 0,
+                        waiting: false,
+                    });
+                }
+                Ask::Run { mut shell, .. } => {
+                    asks.push("run");
+                    shell.vars.seed("i", Value::Scalar(b"40".to_vec()));
+                    let ran = Ran {
+                        status: 0,
+                        unwound: Unwound::None,
+                        exiting: false,
+                    };
+                    task.answer(Answer::Ran {
+                        shell: Box::new(shell),
+                        ran,
+                    });
+                }
+                _ => panic!("expected an admission, a pause or a run"),
+            }
+        }
+        (asks, task.output().unwrap().shell)
+    }
+
+    #[test]
+    fn a_test_no_policy_watches_runs_unasked_until_the_host_answers_anything() {
+        let (asks, shell) = drive_loop(false, b"[ $i -lt 40 ]; i=$((i+1))");
+        assert_eq!(shell.vars.scalar("i"), Some(&b"40"[..]));
+        assert_eq!(asks.first(), Some(&"admit"));
+        let pauses = asks.iter().filter(|&&ask| ask == "pause").count();
+        assert_eq!(pauses, 5);
+        for pair in asks.windows(2) {
+            assert!(pair != ["admit", "admit"], "{asks:?}");
+            assert!(pair[1] != "admit" || pair[0] == "pause", "{asks:?}");
+        }
+        let (asks, shell) = drive_loop(true, b"[ $i -lt 40 ]; i=$((i+1))");
+        assert_eq!(shell.vars.scalar("i"), Some(&b"40"[..]));
+        assert_eq!(asks.iter().filter(|&&ask| ask == "admit").count(), 41);
+    }
+
+    #[test]
+    fn a_list_the_host_runs_ends_what_the_walker_held_unwatched() {
+        let (asks, shell) = drive_loop(false, b"[ $i -lt 40 ]; f $i");
+        assert_eq!(shell.vars.scalar("i"), Some(&b"40"[..]));
+        assert_eq!(asks, ["admit", "run", "admit"]);
+    }
+
+    /// Drive a `for` over 1 to `count` whose body is `line`, admitting
+    /// every command unwatched and answering each landing as `land`
+    /// says; each ask's tag, what was landed, and the end.
+    fn drive_writes(
+        line: &[u8],
+        count: usize,
+        admitted: impl Fn(usize) -> (Option<bool>, bool),
+        land: impl Fn(usize) -> Answer,
+    ) -> (Vec<&'static str>, Vec<u8>, Ended<Expanded>) {
+        let tree = crate::shell::parse(line);
+        let nodes = tree.named_children(0).map(|node| (node, 1)).collect();
+        let mut shell = shell();
+        shell.vars.seed("kept", Value::Scalar(b"yes".to_vec()));
+        let construct = Construct::For {
+            variable: "v".to_owned(),
+            head: Vec::new(),
+            values: (1..=count).map(|n| n.to_string().into_bytes()).collect(),
+            body: 0,
+        };
+        let mut task = control(shell, Arc::new(tree), construct, vec![Some(nodes)]);
+        let (mut asks, mut landed) = (Vec::new(), Vec::new());
+        while let Some(ask) = task.step() {
+            match ask {
+                Ask::Admit { shell, .. } => {
+                    asks.push("admit");
+                    let turn = asks.iter().filter(|&&ask| ask == "admit").count();
+                    let (admitted, watched) = admitted(turn);
+                    task.answer(Answer::Admitted {
+                        shell: Box::new(shell),
+                        admitted,
+                        watched,
+                    });
+                }
+                Ask::Pause { .. } => {
+                    asks.push("pause");
+                    task.answer(Answer::Resumed {
+                        now_us: 0,
+                        waiting: false,
+                    });
+                }
+                Ask::Land { stdout, .. } => {
+                    asks.push("land");
+                    landed.extend(stdout);
+                    task.answer(land(asks.iter().filter(|&&ask| ask == "land").count()));
+                }
+                _ => panic!("expected an admission, a pause or a landing"),
+            }
+        }
+        (asks, landed, task.output().unwrap())
+    }
+
+    /// Drive a `for` over `a`, `b` and 64 `c`s whose body calls `f $v`
+    /// under `limit`, the host answering each call it is asked about with
+    /// `definition`, which no policy watches; each ask's tag.
+    fn drive_calls(limit: Option<usize>, definition: &[u8]) -> Vec<&'static str> {
+        let tree = crate::shell::parse(b"f $v");
+        let nodes = tree.named_children(0).map(|node| (node, 1)).collect();
+        let mut shell = shell();
+        shell.functions = Arc::new(vec![b"f".to_vec()]);
+        shell.env_limit = limit.map(|limit| shell.vars.held() + limit);
+        let construct = Construct::For {
+            variable: "v".to_owned(),
+            head: Vec::new(),
+            values: vec![b"a".to_vec(), b"b".to_vec(), vec![b'c'; 64]],
+            body: 0,
+        };
+        let mut task = control(shell, Arc::new(tree), construct, vec![Some(nodes)]);
+        let mut asks = Vec::new();
+        while let Some(ask) = task.step() {
+            match ask {
+                Ask::Call { shell, .. } => {
+                    asks.push("call");
+                    task.answer(Answer::Called {
+                        shell: Box::new(shell),
+                        source: Some(Some(definition.to_vec())),
+                        watched: false,
+                        outside: 100,
+                    });
+                }
+                Ask::Run { shell, .. } => {
+                    asks.push("run");
+                    let ran = Ran {
+                        status: 0,
+                        unwound: Unwound::None,
+                        exiting: false,
+                    };
+                    task.answer(Answer::Ran {
+                        shell: Box::new(shell),
+                        ran,
+                    });
+                }
+                _ => panic!("expected a call or a run"),
+            }
+        }
+        assert!(task.output().unwrap().result.is_ok());
+        asks
+    }
+
+    #[test]
+    fn a_call_runs_unasked_only_while_its_words_fit_max_env() {
+        let definition = b"f() { y=1; }";
+        assert_eq!(drive_calls(None, definition), ["call"]);
+        assert_eq!(drive_calls(Some(240), definition), ["call"]);
+        assert_eq!(drive_calls(Some(200), definition), ["call", "run"]);
+    }
+
+    #[test]
+    fn a_call_is_asked_about_again_once_one_sets_funcnest() {
+        assert_eq!(drive_calls(None, b"f() { FUNCNEST=9; }"), ["call"; 3]);
+    }
+
+    #[test]
+    fn a_pause_the_host_fails_inside_an_expansion_stops_the_loop() {
+        for line in [
+            &b"r=${v^^a}"[..],
+            b"echo ${v^^a}",
+            b"case ${v^^a} in x) ;; esac",
+            b"if ((1)); then r=${v^^a}; fi",
+        ] {
+            let shown = String::from_utf8_lossy(line);
+            let tree = crate::shell::parse(line);
+            let nodes = tree.named_children(0).map(|node| (node, 1)).collect();
+            let construct = Construct::For {
+                variable: "v".to_owned(),
+                head: Vec::new(),
+                values: vec![vec![b'a'; 40_000]; 2],
+                body: 0,
+            };
+            let mut task = control(shell(), Arc::new(tree), construct, vec![Some(nodes)]);
+            let Some(Ask::Pause { .. }) = task.step() else {
+                panic!("expected a pause: {shown}");
+            };
+            task.answer(Answer::Failed(Fault::Host("cancelled")));
+            assert!(task.step().is_none(), "{shown}");
+            assert!(task.output().unwrap().result.is_err(), "{shown}");
+        }
+    }
+
+    #[test]
+    fn what_a_loop_writes_lands_before_each_pause_and_at_its_end() {
+        let (asks, landed, ended) =
+            drive_writes(b"echo $v", 40, |_| (Some(true), false), |_| Answer::Landed);
+        let expected: Vec<u8> = (1..=40)
+            .flat_map(|n| format!("{n}\n").into_bytes())
+            .collect();
+        assert_eq!(landed, expected);
+        assert_eq!(
+            asks,
+            [
+                "admit", "land", "pause", "admit", "land", "pause", "admit", "land"
+            ]
+        );
+        assert!(ended.result.is_ok());
+    }
+
+    #[test]
+    fn a_landing_the_host_fails_stops_the_loop_with_its_shell() {
+        let (asks, landed, ended) = drive_writes(
+            b"echo $v",
+            40,
+            |_| (Some(true), false),
+            |_| Answer::Failed(Fault::Host("the reader left")),
+        );
+        assert_eq!(asks, ["admit", "land"]);
+        assert_eq!(landed.iter().filter(|&&byte| byte == b'\n').count(), 15);
+        assert!(ended.result.is_err());
+        assert_eq!(ended.shell.vars.scalar("kept"), Some(&b"yes"[..]));
+        assert_eq!(ended.shell.vars.scalar("v"), Some(&b"16"[..]));
+    }
+
+    #[test]
+    fn what_a_loop_wrote_lands_before_its_fault_stops_it() {
+        let (asks, landed, ended) = drive_writes(
+            b"echo $v",
+            5,
+            |turn| ((turn < 3).then_some(true), true),
+            |_| Answer::Landed,
+        );
+        assert_eq!(asks, ["admit", "admit", "admit", "land"]);
+        assert_eq!(landed, b"1\n2\n");
+        assert!(ended.result.is_err());
+        assert_eq!(ended.shell.vars.scalar("v"), Some(&b"3"[..]));
     }
 
     #[test]

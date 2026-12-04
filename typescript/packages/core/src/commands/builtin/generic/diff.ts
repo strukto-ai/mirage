@@ -27,7 +27,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { mountKey, mountPrefixOf } from '../../../utils/key_prefix.ts'
 import { concat } from '../../../utils/bytes.ts'
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { DirectoryInput, IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import {
   FileType,
   Follow,
@@ -89,6 +89,8 @@ export interface DiffFlags {
   readonly utf8: boolean
   readonly context: number
   readonly brief: boolean
+  /** -d searches every line against every other, however many there are. */
+  readonly minimal: boolean
   readonly recursive: boolean
   /** -N reads a file missing on either side as empty. */
   readonly newFile: boolean
@@ -96,8 +98,20 @@ export interface DiffFlags {
   readonly newFirst: boolean
   /** -s reports a pair that does not differ. */
   readonly identical: boolean
-  readonly exclude: readonly string[]
-  readonly excludeFrom: readonly PathSpec[]
+  /** Each -x pattern and each -X file, with whether it was typed where
+   * --ignore-file-name-case held: such a pattern matches without case. */
+  readonly exclude: readonly (readonly [string, boolean])[]
+  readonly excludeFrom: readonly (readonly [PathSpec, boolean])[]
+  /** -S starts a comparison of two directories at this name. */
+  readonly startingFile: string | null
+  /** --ignore-file-name-case pairs names that differ only by case. */
+  readonly ignoreNameCase: boolean
+  /** The columns between tab stops. */
+  readonly tabSize: number
+  /** A merged output's old, new and unchanged line formats. */
+  readonly lineFormats: readonly [string, string, string]
+  /** Its old, new, unchanged and changed group formats. */
+  readonly groupFormats: readonly [string, string, string, string]
   /** --no-dereference compares a link as itself: by the path it holds. */
   readonly noDereference: boolean
   /** --from-file compares it with each operand, --to-file each with it. */
@@ -105,17 +119,53 @@ export interface DiffFlags {
   readonly toFile: PathSpec | null
 }
 
-// Each output style and the options that ask for it.
-const STYLES: readonly (readonly [DiffMode, readonly string[]])[] = [
-  ['normal', ['normal']],
-  ['context', ['c', 'C', 'context']],
-  ['unified', ['u', 'U', 'unified']],
-  ['ed', ['ed']],
-  ['rcs', ['rcs']],
-  ['sides', ['side_by_side']],
+// The options diff checks where each was typed, by spec name: the engine
+// reads them in that order and refuses the first that breaks a rule.
+const TYPED: readonly string[] = [
+  'normal',
+  'ed',
+  'rcs',
+  'side_by_side',
+  'c',
+  'C',
+  'context',
+  'u',
+  'U',
+  'unified',
+  'show_c_function',
+  'width',
+  'tabsize',
+  'horizon_lines',
+  'color',
+  'label',
+  'ignore_matching_lines',
+  'show_function_line',
+  'starting_file',
+  'from_file',
+  'to_file',
+  'ifdef',
+  'line_format',
+  'old_line_format',
+  'new_line_format',
+  'unchanged_line_format',
+  'old_group_format',
+  'new_group_format',
+  'unchanged_group_format',
+  'changed_group_format',
 ]
-const HINT = "diff: Try 'diff --help' for more information.\n"
-const WHEN: readonly string[] = ['always', 'never', 'auto']
+// The options naming a file, whose word the engine compares as typed.
+const WORDS: readonly string[] = ['from_file', 'to_file']
+
+/** What the typed options settle: the output style, the context, the tab
+ * stops, and a merged output's line and group formats. Mirrors Python's
+ * `_Settled`. */
+interface Settled {
+  readonly mode: DiffMode
+  readonly context: number
+  readonly tab_size: number
+  readonly line_formats: readonly [string, string, string]
+  readonly group_formats: readonly [string, string, string, string]
+}
 
 // Each value the options were typed with, in order, null for a bare long
 // one. Mirrors Python's `_typed`.
@@ -126,102 +176,98 @@ function typed(fl: FlagView, ...names: string[]): (string | null)[] {
     .map(([, value]) => (value === true ? null : String(value)))
 }
 
-// The context the context and unified options give, with every length,
-// width and pattern checked by the diff engine before any operand is read.
-// Mirrors Python's `_engine_checks`.
-function engineChecks(
-  lengths: readonly (string | null)[],
-  widths: readonly string[],
-  ignoreLines: readonly string[],
-  functionLines: readonly string[],
-): number | IOResult {
+// diff's checked options in the order typed, `[name, value]` each: a bare
+// option's value null, a file's the word typed, and any other one character
+// per byte. Mirrors Python's `_typed_options`.
+function typedOptions(fl: FlagView): [string, string | null][] {
+  const words = new Map<string, string[]>()
+  for (const option of WORDS) {
+    words.set(
+      option,
+      fl.asPaths(option).map((p) => (p.rawPath !== '' ? p.rawPath : p.virtual)),
+    )
+  }
+  const options: [string, string | null][] = []
+  for (const [name, value] of fl.occurrences(...TYPED)) {
+    if (value === false) continue
+    const word = words.get(name)?.shift()
+    if (word !== undefined) options.push([name, byteView(word)])
+    else if (value === true) options.push([name, null])
+    else options.push([name, byteView(String(value))])
+  }
+  return options
+}
+
+// What the options settle, each checked by the diff engine where it was
+// typed and before any operand is read, a pattern as the comparison reads
+// it; or diff's refusal of the first that breaks a rule, exit 2. Mirrors
+// Python's `_settle`.
+function settle(options: [string, string | null][], utf8: boolean): Settled | IOResult {
   let engine
   try {
-    engine = openStreamSync('diff', {
-      lengths: lengths.map((text) => (text === null ? null : byteView(text))),
-      widths: widths.map((text) => byteView(text)),
-      ignore_lines: ignoreLines.map((text) => byteView(text)),
-      function_lines: functionLines.map((text) => byteView(text)),
-    })
+    engine = openStreamSync('diff', { typed: options, utf8 })
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
     return refused(err)
   }
   try {
-    const { context } = JSON.parse(DEC.decode(engine.metadata())) as { context: number }
-    return context
+    return JSON.parse(DEC.decode(engine.metadata())) as Settled
   } finally {
     engine.close()
   }
 }
 
+// The -x patterns and the -X files, each with whether
+// --ignore-file-name-case held where it was typed, and whether it holds at
+// the line's end. Mirrors Python's `_excludes`.
+function excludes(fl: FlagView): [[string, boolean][], [PathSpec, boolean][], boolean] {
+  let folded = false
+  const patterns: [string, boolean][] = []
+  const files: boolean[] = []
+  for (const [name, value] of fl.occurrences(
+    'exclude',
+    'exclude_from',
+    'ignore_file_name_case',
+    'no_ignore_file_name_case',
+  )) {
+    if (value === false) continue
+    if (name === 'exclude') patterns.push([String(value), folded])
+    else if (name === 'exclude_from') files.push(folded)
+    else folded = name === 'ignore_file_name_case'
+  }
+  const paths = fl.asPaths('exclude_from')
+  if (paths.length !== files.length) {
+    throw new Error(`diff's tape holds other -X words than its ${String(paths.length)} paths`)
+  }
+  return [patterns, paths.map((path, at) => [path, files[at] ?? false]), folded]
+}
+
 /**
  * diff's options, the ones diffutils refuses before any operand refused
- * here: two output styles, a third --label, an unknown --color, and a
- * length, width or pattern the diff engine refuses (exit 2). A valid
- * --color changes nothing: output is never colored. Mirrors Python's
- * `parse_flags`.
+ * here, in the order typed: two output styles, a third --label, an unknown
+ * --color, a format given twice, and a length, width, tab size or pattern
+ * the diff engine refuses (exit 2). A valid --color changes nothing: output
+ * is never colored. Mirrors Python's `parse_flags`.
  */
 export function parseFlags(bag: Record<string, FlagValue>, utf8 = false): DiffFlags | IOResult {
   const fl = new FlagView(bag, specOf('diff'))
-  const styles = STYLES.filter(([, names]) =>
-    fl.occurrences(...names).some(([, value]) => value !== false),
-  ).map(([style]) => style)
-  if (styles.length > 1)
-    return new IOResult({
-      exitCode: 2,
-      stderr: ENC.encode(`diff: conflicting output style options\n${HINT}`),
-    })
-  for (const value of fl.asList('horizon_lines')) {
-    if (!/^[0-9]+$/.test(value))
-      return new IOResult({
-        exitCode: 2,
-        stderr: ENC.encode(`diff: invalid horizon length '${value}'\n${HINT}`),
-      })
-  }
-  const labels = fl.asList('label')
-  if (labels.length > 2)
-    return new IOResult({ exitCode: 2, stderr: ENC.encode('diff: too many file label options\n') })
-  for (const value of typed(fl, 'color')) {
-    if (value !== null && !WHEN.includes(value))
-      return new IOResult({
-        exitCode: 2,
-        stderr: ENC.encode(`diff: invalid color '${value}'\n${HINT}`),
-      })
-  }
-  const showCFunction = fl.asBool('show_c_function')
-  const mode: DiffMode = styles[0] ?? (showCFunction ? 'context' : 'normal')
+  const settled = settle(typedOptions(fl), utf8)
+  if (settled instanceof IOResult) return settled
   const ignoreLines = fl.asList('ignore_matching_lines')
   const functionLines = fl.asList('show_function_line')
   const widths = typed(fl, 'width').filter((text): text is string => text !== null)
-  const lengths = typed(fl, 'C', 'context', 'U', 'unified')
-  const context = engineChecks(lengths, widths, ignoreLines, functionLines)
-  if (context instanceof IOResult) return context
   const newFile = fl.asBool('new_file')
-  const fixed: Record<string, PathSpec | null> = {}
-  for (const option of ['from_file', 'to_file']) {
-    const given = fl.asPaths(option)
-    const spelled = given.map((p) => (p.rawPath !== '' ? p.rawPath : p.virtual))
-    const other = spelled.find((s) => s !== spelled[0])
-    if (other !== undefined) {
-      const name = option.replace('_', '-')
-      return new IOResult({
-        exitCode: 2,
-        stderr: ENC.encode(`diff: conflicting --${name} option value '${other}'\n${HINT}`),
-      })
-    }
-    fixed[option] = given[0] ?? null
-  }
-  const fromFile = fixed.from_file ?? null
-  const toFile = fixed.to_file ?? null
+  const fromFile = fl.asPaths('from_file')[0] ?? null
+  const toFile = fl.asPaths('to_file')[0] ?? null
   if (fromFile !== null && toFile !== null) {
     return new IOResult({
       exitCode: 2,
       stderr: ENC.encode('diff: --from-file and --to-file both specified\n'),
     })
   }
+  const [exclude, excludeFrom, ignoreNameCase] = excludes(fl)
   return {
-    mode,
+    mode: settled.mode,
     ignoreCase: fl.asBool('ignore_case'),
     ignoreAllSpace: fl.asBool('ignore_all_space'),
     ignoreSpaceChange: fl.asBool('ignore_space_change'),
@@ -231,26 +277,40 @@ export function parseFlags(bag: Record<string, FlagValue>, utf8 = false): DiffFl
     ignoreBlankLines: fl.asBool('ignore_blank_lines'),
     ignoreLines: ignoreLines.map((text) => byteView(text)),
     functionLines: functionLines.map((text) => byteView(text)),
-    showCFunction,
+    showCFunction: fl.asBool('show_c_function'),
     expandTabs: fl.asBool('expand_tabs'),
     initialTab: fl.asBool('initial_tab'),
     widths: widths.map((text) => byteView(text)),
     suppressCommon: fl.asBool('suppress_common_lines'),
     leftColumn: fl.asBool('left_column'),
     text: fl.asBool('text'),
-    labels,
+    labels: fl.asList('label'),
     utf8,
-    context,
+    context: settled.context,
     brief: fl.asBool('brief'),
+    minimal: fl.asBool('minimal'),
     recursive: fl.asBool('recursive'),
     newFile,
     newFirst: newFile || fl.asBool('unidirectional_new_file'),
     identical: fl.asBool('report_identical_files'),
-    exclude: fl.asList('exclude'),
-    excludeFrom: fl.asPaths('exclude_from'),
+    exclude,
+    excludeFrom,
+    startingFile: fl.asList('starting_file')[0] ?? null,
+    ignoreNameCase,
+    tabSize: settled.tab_size,
+    lineFormats: settled.line_formats,
+    groupFormats: settled.group_formats,
     noDereference: fl.asBool('no_dereference'),
     fromFile,
     toFile,
+  }
+}
+
+/** What diff says as it gives up on a comparison and on every one after
+ * it. Mirrors Python's `_Fatal`. */
+class Fatal extends Error {
+  constructor(readonly stderr: Uint8Array) {
+    super('diff gave up')
   }
 }
 
@@ -261,7 +321,7 @@ interface Walk {
   readdir: ReaddirFn
   stat: StatFn
   flags: DiffFlags
-  excluded: readonly string[]
+  excluded: readonly (readonly [string, boolean])[]
   switches: string
   statPath: StatPath | null
   zone: Zone
@@ -273,6 +333,8 @@ interface Walk {
   sizeOf: ((p: PathSpec) => Promise<number | null>) | null
   // The namespace's links, which --no-dereference reads as themselves.
   links: LinkView | undefined
+  // What standard input held, read once, when it is named on both sides.
+  held: Uint8Array | null
 }
 
 type Absent = readonly [boolean, boolean]
@@ -345,6 +407,26 @@ async function headerTime(walk: Walk, path: PathSpec, absent: boolean): Promise<
 // A side's name, or the --label given for it. Mirrors Python's `_labelled`.
 function labelled(walk: Walk, path: PathSpec, side: number): string {
   return walk.flags.labels[side] ?? path.rawPath
+}
+
+// An operand naming standard input by its device path, as the directory a
+// `< dir` opened, which Linux's `/dev/stdin` leads to by that spelling; `-`
+// stays standard input. Mirrors Python's `_stdin_directory`.
+function stdinDirectory(path: PathSpec, stdin: ByteSource | null | undefined): PathSpec {
+  if (
+    !(stdin instanceof DirectoryInput) ||
+    stdin.path === null ||
+    path.rawPath === '-' ||
+    !isStdin(path)
+  )
+    return path
+  const directory = PathSpec.fromStrPath(stdin.path)
+  return new PathSpec({
+    virtual: directory.virtual,
+    directory: directory.directory,
+    vfsPath: directory.vfsPath,
+    rawPath: path.rawPath,
+  })
 }
 
 function childSpec(parent: PathSpec, name: string): PathSpec {
@@ -464,6 +546,39 @@ async function sizesDiffer(
   return sizes[0] !== sizes[1]
 }
 
+// Whether two operands name one file, which GNU never reads: it is equal to
+// itself whatever it holds, a directory's listing too. Mirrors Python's
+// `_same_file`.
+function sameFile(walk: Walk, path1: PathSpec, path2: PathSpec): boolean {
+  if (isStdin(path1) || isStdin(path2)) return false
+  const real = walk.real ?? ((virtual: string): string => virtual)
+  const one = rstripSlash(real(path1.virtual)) || '/'
+  const two = rstripSlash(real(path2.virtual)) || '/'
+  return one === two
+}
+
+// What one side of a pair reads. Mirrors Python's `_side`.
+function side(walk: Walk, path: PathSpec, absent: boolean): ByteSource {
+  if (absent) return new Uint8Array()
+  if (walk.held !== null && isStdin(path)) return walk.held
+  return walk.stream(path)
+}
+
+/**
+ * Whether the style may write the lines two files share, so that GNU reads
+ * even one file named twice, -q or not, which it otherwise never opens:
+ * side by side unless the common lines are suppressed, and a merged output
+ * unless its unchanged group format is empty, or is `%=` over an empty
+ * unchanged line format. Mirrors Python's `_shows_common`.
+ */
+function showsCommon(flags: DiffFlags): boolean {
+  if (flags.mode === 'sides') return !flags.suppressCommon
+  if (flags.mode !== 'merged') return false
+  const group = flags.groupFormats[2]
+  const line = flags.lineFormats[2]
+  return group !== '' && (group !== '%=' || line !== '')
+}
+
 async function diffPair(
   walk: Walk,
   path1: PathSpec,
@@ -485,8 +600,11 @@ async function diffPair(
     else if (label !== undefined) headers.push(label)
     else headers.push(`${quoteHeaderName(path.rawPath)}\t${await headerTime(walk, path, gone)}`)
   }
-  const result: PairResult =
-    flags.brief && (await sizesDiffer(walk, [path1, path2], absent))
+  // Two names for one file are one file, which GNU never reads.
+  const same = !absent[0] && !absent[1] && sameFile(walk, path1, path2) && !showsCommon(flags)
+  const result: PairResult = same
+    ? { outcome: 'equal', output: [], status: 0, stderr: [] }
+    : flags.brief && (await sizesDiffer(walk, [path1, path2], absent))
       ? { outcome: 'different', output: [], status: 1, stderr: [] }
       : await walk.computer.compare(
           {
@@ -509,14 +627,18 @@ async function diffPair(
             left_column: flags.leftColumn,
             text: flags.text,
             brief: flags.brief,
+            minimal: flags.minimal,
             utf8: flags.utf8,
             old_label: name1,
             new_label: name2,
             old_header: headers[0] ?? '',
             new_header: headers[1] ?? '',
+            tab_size: flags.tabSize,
+            line_formats: [...flags.lineFormats],
+            group_formats: [...flags.groupFormats],
           },
-          () => (absent[0] ? new Uint8Array() : walk.stream(path1)),
-          () => (absent[1] ? new Uint8Array() : walk.stream(path2)),
+          () => side(walk, path1, absent[0]),
+          () => side(walk, path2, absent[1]),
           walk.signal,
         )
   if (result.outcome === 'equal' && flags.identical && result.status === 0)
@@ -532,10 +654,102 @@ async function diffPair(
   return result
 }
 
-async function entries(walk: Walk, path: PathSpec, absent: boolean): Promise<Set<string>> {
+// A name as --ignore-file-name-case compares it: its ASCII letters in
+// lower case, the only ones the pinned diff folds in any locale. Mirrors
+// Python's `_fold`.
+function fold(name: string): string {
+  return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+}
+
+// A directory's names that no pattern excludes, from `start` on: the -S
+// name, which every name before it in diff's order is left out for.
+// Mirrors Python's `_entries`.
+async function entries(
+  walk: Walk,
+  path: PathSpec,
+  absent: boolean,
+  start: string | null = null,
+): Promise<Set<string>> {
   if (absent) return new Set()
+  const folded = walk.flags.ignoreNameCase
   const names = (await walk.readdir(path)).map((e) => gnuBasename(e))
-  return new Set(names.filter((name) => !walk.excluded.some((pattern) => fnmatch(name, pattern))))
+  return new Set(
+    names.filter(
+      (name) =>
+        !walk.excluded.some(([pattern, nocase]) => fnmatch(name, pattern, false, false, nocase)) &&
+        (start === null ||
+          (folded ? compareCodePoints(fold(name), fold(start)) : compareCodePoints(name, start)) >=
+            0),
+    ),
+  )
+}
+
+/**
+ * Each name of two directories beside the one it is compared with, in
+ * diff's order; null where the other directory has no such name.
+ *
+ * Names are ordered by code point. Under --ignore-file-name-case two names
+ * that differ only by the case of their ASCII letters are one name, ordered
+ * among themselves by code point; and when the next name of each side match
+ * that way without being spelled alike, a name further down the lesser side
+ * that spells the other exactly comes forward to meet it. Mirrors Python's
+ * `_paired`.
+ */
+function* paired(
+  namesA: ReadonlySet<string>,
+  namesB: ReadonlySet<string>,
+  folded: boolean,
+): Generator<[string | null, string | null]> {
+  const first = (one: string, two: string): number =>
+    folded ? compareCodePoints(fold(one), fold(two)) : compareCodePoints(one, two)
+  const order = (one: string, two: string): number => first(one, two) || compareCodePoints(one, two)
+  // A name brought forward stays behind in its list too, and is passed over
+  // there once it has been paired, so no move shifts the rest.
+  const sides = [[...namesA].sort(order), [...namesB].sort(order)] as const
+  const at: [number, number] = [0, 0]
+  const forward: [string | null, string | null] = [null, null]
+  const unpaired = [new Set(namesA), new Set(namesB)] as const
+  const head = (s: 0 | 1): string | undefined => {
+    const brought = forward[s]
+    if (brought !== null) return brought
+    let name = sides[s][at[s]]
+    while (name !== undefined && !unpaired[s].has(name)) {
+      at[s] += 1
+      name = sides[s][at[s]]
+    }
+    return name
+  }
+  const take = (s: 0 | 1): string | null => {
+    const name = head(s) ?? null
+    if (forward[s] !== null) forward[s] = null
+    else at[s] += 1
+    if (name !== null) unpaired[s].delete(name)
+    return name
+  }
+  for (;;) {
+    const one = head(0)
+    const two = head(1)
+    if (one === undefined && two === undefined) return
+    const side = two === undefined ? -1 : one === undefined ? 1 : Math.sign(first(one, two))
+    if (side === 0 && one !== undefined && two !== undefined && one !== two) {
+      const [lesser, wanted]: [0 | 1, string] =
+        compareCodePoints(one, two) < 0 ? [0, two] : [1, one]
+      if (unpaired[lesser].has(wanted)) forward[lesser] = wanted
+    }
+    yield [side <= 0 ? take(0) : null, side >= 0 ? take(1) : null]
+  }
+}
+
+// The entry of a directory that --ignore-file-name-case compares a file
+// with: among the names no pattern excludes, the one spelled as `wanted`,
+// else the first in code point order that differs from it only by the case
+// of its ASCII letters, else `wanted` itself. The pinned diff takes
+// whichever its directory read comes to first. Mirrors Python's
+// `_entry_name`.
+async function entryName(walk: Walk, folder: PathSpec, wanted: string): Promise<string> {
+  const names = await entries(walk, folder, false)
+  if (names.has(wanted)) return wanted
+  return [...names].sort(compareCodePoints).find((name) => fold(name) === fold(wanted)) ?? wanted
 }
 
 // What an entry is, as diff's stat follows it; null, and the entry named in
@@ -627,7 +841,10 @@ async function entryRow(walk: Walk, path: PathSpec): Promise<FileStat | null> {
 
 /**
  * Compare two directories, one of which -N may read as empty; returns the
- * report and whether any pair differed. Where diff follows links, a pair whose
+ * report and whether any pair differed. Without -r only their own entries are
+ * compared: a directory on both sides, or one -N reads as empty on the other,
+ * is named as common and not opened, which is no difference. Where diff
+ * follows links, a pair whose
  * every side is a directory already open above it on that side (`above`, as
  * the paths they resolve to) is GNU's recursive directory loop: named and left
  * unread (exit 2).
@@ -639,6 +856,7 @@ async function diffDirs(
   dirB: PathSpec,
   absent: Absent = PRESENT,
   above: readonly [readonly string[], readonly string[]] = [[], []],
+  start: string | null = null,
 ): Promise<boolean> {
   const flags = walk.flags
   const real = walk.real
@@ -649,27 +867,26 @@ async function diffDirs(
           absent[0] ? above[0] : [...above[0], real(dirA.virtual)],
           absent[1] ? above[1] : [...above[1], real(dirB.virtual)],
         ]
-  const namesA = await entries(walk, dirA, absent[0])
-  const namesB = await entries(walk, dirB, absent[1])
-  const names = [...new Set([...namesA, ...namesB])].sort(compareCodePoints)
+  const namesA = await entries(walk, dirA, absent[0], start)
+  const namesB = await entries(walk, dirB, absent[1], start)
   const left = rstripSlash(dirA.rawPath)
   const right = rstripSlash(dirB.rawPath)
   let differ = false
-  for (const name of names) {
-    const inA = namesA.has(name)
-    const inB = namesB.has(name)
-    if (!inB && !flags.newFile) {
-      parts.push(ENC.encode(`Only in ${left}: ${name}\n`))
+  for (const [nameA, nameB] of paired(namesA, namesB, flags.ignoreNameCase)) {
+    const inA = nameA !== null
+    const inB = nameB !== null
+    if (nameB === null && !flags.newFile) {
+      parts.push(ENC.encode(`Only in ${left}: ${nameA ?? ''}\n`))
       differ = true
       continue
     }
-    if (!inA && !flags.newFirst) {
-      parts.push(ENC.encode(`Only in ${right}: ${name}\n`))
+    if (nameA === null && !flags.newFirst) {
+      parts.push(ENC.encode(`Only in ${right}: ${nameB ?? ''}\n`))
       differ = true
       continue
     }
-    const childA = childSpec(dirA, name)
-    const childB = childSpec(dirB, name)
+    const childA = childSpec(dirA, nameA ?? nameB ?? '')
+    const childB = childSpec(dirB, nameB ?? nameA ?? '')
     const texts = [
       inA ? linkText(walk, childA) : null,
       inB ? linkText(walk, childB) : null,
@@ -699,6 +916,10 @@ async function diffDirs(
     const bDir = kindB === FileType.DIRECTORY
     const gone: Absent = [!inA, !inB]
     if ((aDir || !inA) && (bDir || !inB)) {
+      if (!flags.recursive) {
+        parts.push(ENC.encode(`Common subdirectories: ${childA.rawPath} and ${childB.rawPath}\n`))
+        continue
+      }
       if (
         real !== null &&
         [childA, childB].every(
@@ -763,11 +984,11 @@ async function operandRow(
 async function excludedPatterns(
   flags: DiffFlags,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-): Promise<string[]> {
+): Promise<(readonly [string, boolean])[]> {
   const patterns = [...flags.exclude]
-  for (const path of flags.excludeFrom) {
+  for (const [path, nocase] of flags.excludeFrom) {
     const text = DEC.decode(await materialize(stream(path)))
-    for (const line of text.split('\n')) if (line !== '') patterns.push(line)
+    for (const line of text.split('\n')) if (line !== '') patterns.push([line, nocase])
   }
   return patterns
 }
@@ -797,7 +1018,12 @@ export async function diffGeneric(
   const fromFile = flags.fromFile ?? null
   const toFile = flags.toFile ?? null
   if (fromFile === null && toFile === null) {
-    return compare(flags, paths, ctx, read, readdir, backendStat, sizeOf)
+    try {
+      return await compare(flags, paths, ctx, read, readdir, backendStat, sizeOf)
+    } catch (err) {
+      if (!(err instanceof Fatal)) throw err
+      return [null, new IOResult({ exitCode: 2, stderr: err.stderr })]
+    }
   }
   // One cursor for -X and every comparison, so none replays stdin.
   const shared = ctx.stdin === null ? ctx : { ...ctx, stdin: ensureStream(ctx.stdin) }
@@ -810,7 +1036,14 @@ export async function diffGeneric(
       if (!isFsError(err)) throw err
       return [
         null,
-        new IOResult({ exitCode: 2, stderr: formatFsError('diff', err, [...flags.excludeFrom]) }),
+        new IOResult({
+          exitCode: 2,
+          stderr: formatFsError(
+            'diff',
+            err,
+            flags.excludeFrom.map(([path]) => path),
+          ),
+        }),
       ]
     }
   }
@@ -830,9 +1063,19 @@ export async function diffGeneric(
         status = 2
         continue
       }
-      // Two stdin sides are one file, which diff never reads.
-      readStdin = readStdin || dashes.length === 1
-      const [output, io] = await compare(each, pair, shared, read, readdir, backendStat, sizeOf)
+      // Two stdin sides are one file, which diff reads only to show its
+      // lines as common.
+      readStdin = readStdin || dashes.length === 1 || (dashes.length === 2 && showsCommon(each))
+      let output: ByteSource | null
+      let io: IOResult
+      try {
+        ;[output, io] = await compare(each, pair, shared, read, readdir, backendStat, sizeOf)
+      } catch (err) {
+        if (!(err instanceof Fatal)) throw err
+        errors.push(err.stderr)
+        status = 2
+        break
+      }
       if (output !== null) parts.push(output)
       if (io.stderr !== null) errors.push(await materialize(io.stderr))
       status = Math.max(status, io.exitCode)
@@ -859,11 +1102,14 @@ async function compare(
   if (paths.length > 2) throw extraOperandError(CommandName.DIFF, paths[2]?.rawPath ?? '')
   if (paths.length < 2)
     throw missingOperandError(CommandName.DIFF, paths[0]?.rawPath ?? null, ctx.argv ?? [])
-  const p0 = paths[0]
-  const p1 = paths[1]
-  if (p0 === undefined || p1 === undefined) return [null, new IOResult()]
+  const first = paths[0]
+  const second = paths[1]
+  if (first === undefined || second === undefined) return [null, new IOResult()]
+  const both = isStdin(first) && isStdin(second)
   // Both name the one stdin, which GNU sees as the same file.
-  if (isStdin(p0) && isStdin(p1)) return [null, new IOResult()]
+  if (both && !showsCommon(flags)) return [null, new IOResult()]
+  const p0 = stdinDirectory(first, ctx.stdin)
+  const p1 = stdinDirectory(second, ctx.stdin)
   const stream = stdinStream(read, ctx.stdin)
   const stat = stdinStat(backendStat)
   const dash0 = p0.rawPath === '-'
@@ -896,6 +1142,7 @@ async function compare(
       real: links === undefined ? null : (virtual: string) => links.resolve(virtual),
       sizeOf,
       links,
+      held: both ? await materialize(stream(p0), ctx.signal) : null,
     }
     // GNU stats both operands before it reads either: a missing one is named
     // at once, and a directory beside anything else stands for its entry of
@@ -910,6 +1157,26 @@ async function compare(
       return [null, new IOResult({ exitCode: 2, stderr: concat(lines) })]
     }
     const dirs = rows.map((row) => row?.type === FileType.DIRECTORY)
+    if (dash0 !== dash1 && ctx.stdin instanceof DirectoryInput) {
+      // The directory itself beside it is the same file, equal unread.
+      if (
+        dirs[dash0 ? 1 : 0] === true &&
+        ctx.stdin.path !== null &&
+        sameFile(walk, PathSpec.fromStrPath(ctx.stdin.path), dash0 ? p1 : p0)
+      )
+        return [null, new IOResult()]
+      // A directory on standard input is one named `-` to GNU, which opens it
+      // by that name: none stands beside a directory, and beside a file it
+      // holds no entry of the file's name; a missing operand is named first.
+      const [dash, other] = dash0 ? [p0, p1] : [p1, p0]
+      const missing =
+        rows[dash0 ? 1 : 0] === null
+          ? other
+          : dirs[dash0 ? 1 : 0] === true
+            ? dash
+            : childSpec(dash, gnuBasename(other.rawPath))
+      return [null, new IOResult({ exitCode: 2, stderr: noSuch(missing) })]
+    }
     if (dash0 !== dash1 && dirs[dash0 ? 1 : 0] === true) {
       return [
         null,
@@ -922,9 +1189,12 @@ async function compare(
     let entrySide: 0 | 1 | null = null
     if (rows[0] !== null && rows[1] !== null && dirs[0] !== dirs[1]) {
       const side = dirs[0] === true ? 0 : 1
-      const entry = childSpec(operands[side], gnuBasename(operands[side === 0 ? 1 : 0].rawPath))
-      operands = side === 0 ? [entry, p1] : [p0, entry]
+      const folder = operands[side]
+      let wanted = gnuBasename(operands[side === 0 ? 1 : 0].rawPath)
+      if (flags.ignoreNameCase) wanted = await entryName(walk, folder, wanted)
+      const entry = childSpec(folder, wanted)
       const [row, said] = await operandRow(walk, stat, entry)
+      operands = side === 0 ? [entry, p1] : [p0, entry]
       if (said !== null) return [null, new IOResult({ exitCode: 2, stderr: said })]
       rows[side] = row
       entrySide = side
@@ -941,6 +1211,10 @@ async function compare(
       if (rows[side] === null && (!absent[side] || side === entrySide))
         return [null, new IOResult({ exitCode: 2, stderr: noSuch(operands[side]) })]
     }
+    // -N reads a missing operand beside a directory as an empty one.
+    const directories =
+      (dirs[0] === true || (absent[0] && dirs[1] === true)) &&
+      (dirs[1] === true || (absent[1] && dirs[0] === true))
     if (texts[0] !== null || texts[1] !== null) {
       const [said, changed] = linkPair(walk, a, b, texts, [
         texts[0] === null ? rows[0] : null,
@@ -956,12 +1230,19 @@ async function compare(
       (rowA.type === FileType.DIRECTORY || rowB.type === FileType.DIRECTORY)
     )
       return [mismatch(walk, a, b, [kindName(rowA), kindName(rowB)]), new IOResult({ exitCode: 1 })]
-    if (flags.recursive && dirs[0] === true && dirs[1] === true) {
-      for (const path of [a, b]) await beforeFullWalk(dispatchOf(ctx), path, 'diff')
+    // One directory under two names holds what it holds: GNU neither lists
+    // nor reads it, a merged format's too.
+    if (directories && !absent[0] && !absent[1] && sameFile(walk, a, b) && !showsCommon(flags))
+      return [null, new IOResult()]
+    if (directories && flags.mode === 'merged')
+      throw new Fatal(ENC.encode('diff: -D option not supported with directories\n'))
+    if (directories) {
+      for (const [side, path] of [a, b].entries())
+        if (flags.recursive && !absent[side]) await beforeFullWalk(dispatchOf(ctx), path, 'diff', 2)
       const parts: ByteSource[] = []
       output = parts
       try {
-        differ = await diffDirs(walk, parts, a, b)
+        differ = await diffDirs(walk, parts, a, b, absent, [[], []], flags.startingFile)
       } catch (err) {
         await closeParts(parts)
         throw err
@@ -983,6 +1264,7 @@ async function compare(
       ]
     if (!isFsError(err)) {
       if (
+        err instanceof Fatal ||
         err instanceof UsageError ||
         err instanceof CommandTimeoutError ||
         err instanceof PipeClosed ||
@@ -1003,7 +1285,10 @@ async function compare(
       null,
       new IOResult({
         exitCode: 2,
-        stderr: formatFsError('diff', err, [...operands, ...flags.excludeFrom]),
+        stderr: formatFsError('diff', err, [
+          ...operands,
+          ...flags.excludeFrom.map(([path]) => path),
+        ]),
       }),
     ]
   } finally {

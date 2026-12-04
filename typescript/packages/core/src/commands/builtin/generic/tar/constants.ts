@@ -70,3 +70,9 @@ export const SUFFIX_UNAVAILABLE: Readonly<Record<string, string>> = {
   '.lz': 'lzip',
   '.lzo': 'lzop',
 }
+// What GNU tar 1.35 says once of the positional options a `-c` line typed
+// after its last name, ahead of a line for each.
+export const POSITIONAL_UNUSED =
+  'tar: The following options were used after non-option arguments.  ' +
+  'These options are positional and affect only arguments that follow ' +
+  'them.  Please, rearrange them properly.'

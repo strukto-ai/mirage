@@ -14,19 +14,25 @@
 
 from functools import partial
 
+from mirage.commands.builtin.utils.links import stdin_link
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
     dot_refusal,
     resolve_path_stat,
 )
+from mirage.commands.builtin.utils.stream import attached_stat, stdin_fstat
 from mirage.context.session_context import (
     effective_path_mode,
     session_access,
 )
-from mirage.errors.types import FileTooLargeError
+from mirage.errors.types import BadDescriptorError, FileTooLargeError
 from mirage.io.cooperative import read_prefix
 from mirage.policy import PolicyDenied
-from mirage.shell.constants import SET_OPTION_DEFAULTS, SET_OPTION_NAMES
+from mirage.shell.constants import (
+    SET_OPTION_DEFAULTS,
+    SET_OPTION_NAMES,
+    STDIN_PATHS,
+)
 from mirage.shell.errors import ArithError
 from mirage.types import FileStat, FileType, MountMode, PathSpec, word_text
 from mirage.utils.dates import iso_timestamp
@@ -47,6 +53,15 @@ from mirage.workspace.executor.builtins.links import follow_paths
 from mirage.workspace.executor.builtins.scope import _scope_path, _to_scope
 from mirage.workspace.executor.builtins.shared import abs_path
 from mirage.workspace.session.state import element_is_set, nameref_target
+
+# The kind ``path_kind`` names each non-regular type by.
+_KINDS: dict[FileType, str] = {
+    FileType.DIRECTORY: "dir",
+    FileType.CHAR_DEVICE: "char",
+    FileType.FIFO: "fifo",
+    FileType.BLOCK_DEVICE: "block",
+    FileType.SOCKET: "socket",
+}
 
 
 def operand_scope(ctx: CondContext, val: str | PathSpec) -> PathSpec:
@@ -76,6 +91,23 @@ def operand_scope(ctx: CondContext, val: str | PathSpec) -> PathSpec:
     )
 
 
+async def _dots_resolve(ctx: CondContext, path: PathSpec) -> bool:
+    """Whether every ``.`` and ``..`` in an operand resolves; a path where
+    one does not names nothing, which every file test reads as false.
+
+    Args:
+        ctx (CondContext): evaluation context.
+        path (PathSpec): the operand.
+    """
+    stat = partial(dispatch_stat, ctx.dispatch)
+    refusal = await dot_refusal(
+        partial(attached_stat, stat, ctx.stdin),
+        path,
+        ctx.namespace.session_links(ctx.session).follow,
+    )
+    return refusal is None
+
+
 async def path_kind(
     ctx: CondContext, val: str | PathSpec
 ) -> tuple[str | None, FileStat | None]:
@@ -95,17 +127,17 @@ async def path_kind(
     """
     walk = PathSpec.from_str_path(val, cwd=ctx.session.cwd)
     try:
-        if (
-            await dot_refusal(
-                partial(dispatch_stat, ctx.dispatch),
-                walk,
-                ctx.namespace.session_links(ctx.session).follow,
-            )
-            is not None
-        ):
-            # A path whose `.` and `..` do not resolve names nothing, which
-            # is what every file test reads as false.
+        if not await _dots_resolve(ctx, walk):
             return None, None
+        if walk.virtual in STDIN_PATHS:
+            # bash fstats the descriptor rather than open its link, so the
+            # test answers what standard input is attached to, and false
+            # for none at all (`<&-`).
+            try:
+                fstat = await stdin_fstat(ctx.stdin)
+            except BadDescriptorError:
+                return None, None
+            return _kind_of(fstat), fstat
         try:
             scope = operand_scope(ctx, val)
         except CycleError:
@@ -122,17 +154,16 @@ async def path_kind(
         return None, None
     if stat is None:
         return None, None
-    if stat.type == FileType.DIRECTORY:
-        return "dir", stat
-    if stat.type == FileType.CHAR_DEVICE:
-        return "char", stat
-    if stat.type == FileType.FIFO:
-        return "fifo", stat
-    if stat.type == FileType.BLOCK_DEVICE:
-        return "block", stat
-    if stat.type == FileType.SOCKET:
-        return "socket", stat
-    return "file", stat
+    return _kind_of(stat), stat
+
+
+def _kind_of(stat: FileStat) -> str:
+    """The kind ``path_kind`` names a stat by.
+
+    Args:
+        stat (FileStat): what is there.
+    """
+    return _KINDS.get(stat.type, "file")
 
 
 async def apply_unary(ctx: CondContext, op: str, val: str | PathSpec) -> bool:
@@ -191,10 +222,25 @@ async def apply_unary(ctx: CondContext, op: str, val: str | PathSpec) -> bool:
             if isinstance(val, PathSpec)
             else PathSpec.from_str_path(val, cwd=ctx.session.cwd)
         )
+        # A final `.` or `..` is a directory, never a link.
+        last = text.rstrip("/").rsplit("/", 1)[-1]
+        if last in (".", "..") or not await _dots_resolve(ctx, spec):
+            return False
         links = ctx.namespace.session_links(ctx.session)
         (walked,) = follow_paths(links, [spec], follow_last=False)
         if isinstance(walked, PathSpec) and walked.walk_error is not None:
             return False
+        if (
+            isinstance(walked, PathSpec)
+            and walked.virtual in STDIN_PATHS
+            and not walked.raw_path.endswith("/")
+        ):
+            # Standard input's names are Linux's links to its descriptor,
+            # and the descriptor's own entry is gone with none open.
+            try:
+                return stdin_link(walked, ctx.stdin) is not None
+            except FileNotFoundError:
+                return False
         where = abs_path(walked, ctx.session.cwd)
         return ctx.links is not None and ctx.links.stat_at(where) is not None
     if op in FILE_UNARY:

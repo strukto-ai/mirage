@@ -13,10 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { captured, on, ScriptedMachine } from '../../../tests/fixtures/machine.ts'
+import { FakeFiles } from '../../../tests/fixtures/machine_files.ts'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
-import { MountMode } from '../../types.ts'
+import type { ByteSource } from '../../io/types.ts'
+import type { Action, CommandContext } from '../../policy/types.ts'
+import type { OutputFn, RunAnswer, RunResult } from '../../runtime/types.ts'
+import { FileStat, FileType, MountMode, type PathSpec, WritePolicy } from '../../types.ts'
+import { MachineVFS } from '../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { Mount } from '../mount/spec.ts'
+import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import { searchPath } from './search.ts'
 
 // A script that may run in /data/bin, and one without an execute bit in
 // /data/off, both named `tool`.
@@ -314,6 +323,239 @@ describe('command search on PATH', () => {
     )
     expect([stdoutStr(io), io.exitCode]).toEqual(['', 1])
     expect(stderrStr(io).startsWith("find: The relative path 'bin' is included")).toBe(true)
+    await ws.close()
+  })
+
+  // RAM says at once which of PATH's directories hold nothing under a name,
+  // but not for a mount whose commands stage what they write.
+  it.each([
+    [WritePolicy.UNCONDITIONAL, ['/data/bin/tool']],
+    [WritePolicy.STAGED, ['/data/none/tool', '/data/bin/tool']],
+  ])('asks a RAM directory without the name nothing when writes are %s', async (write, asked) => {
+    const ws = new Workspace(
+      { '/data': new Mount(new RAMVFS(), { write }) },
+      { mode: MountMode.EXEC },
+    )
+    await ws.shell(SETUP)
+    const stats: (string | PathSpec)[] = []
+    const stat = (path: string | PathSpec): Promise<FileStat | null> => {
+      stats.push(path)
+      return Promise.resolve(
+        path === '/data/bin/tool'
+          ? new FileStat({ name: 'tool', type: FileType.FILE, mode: 0o755 })
+          : null,
+      )
+    }
+    const found = await searchPath(
+      'tool',
+      new SessionState({ sessionId: 's' }),
+      ws.registry,
+      stat,
+      null,
+      '/data/none:/data/bin',
+    )
+    expect(found.map((file) => file.path)).toEqual(['/data/bin/tool'])
+    expect(stats).toEqual(asked)
+    await ws.close()
+  })
+})
+
+const DEC = new TextDecoder()
+const ENC = new TextEncoder()
+
+/** An answer from `files` that stats each file as executable. */
+function executable(files: FakeFiles): (line: string, data: Uint8Array | null) => RunAnswer {
+  return (line, data) => {
+    const done = files.answer(line, data)
+    return { ...done, stdout: ENC.encode(DEC.decode(done.stdout).replaceAll('f 644', 'f 755')) }
+  }
+}
+
+/** A machine that counts its connects and records each argv. */
+class Spy extends ScriptedMachine {
+  connects = 0
+  readonly argvs: string[][] = []
+
+  constructor(files: FakeFiles) {
+    super('dev', executable(files))
+  }
+
+  override connect(): Promise<void> {
+    this.connects += 1
+    return Promise.resolve()
+  }
+
+  protected override execArgv(
+    argv: readonly string[],
+    stdin: ByteSource | null,
+    env: Record<string, string>,
+    cwd: string,
+    output: OutputFn,
+    errors: OutputFn,
+  ): Promise<RunResult> {
+    this.argvs.push([...argv])
+    return super.execArgv(argv, stdin, env, cwd, output, errors)
+  }
+}
+
+const NO_CAT_OR_PYTEST = {
+  preCommand: (ctx: CommandContext): Action | null =>
+    ctx.command === 'cat' || ctx.command === 'pytest' ? { kind: 'deny', reason: 'refused' } : null,
+}
+
+/** A workspace whose root is a machine holding its own grep and pytest in
+ * /usr/local/bin, and `files`, with a store at /workspace the machine never
+ * saw. */
+async function onMachine(
+  refuse = false,
+  files: Record<string, string> = {},
+  captures: readonly string[] | null = null,
+): Promise<[Workspace, Spy]> {
+  const held = new Spy(
+    new FakeFiles({ '/usr/local/bin/grep': 'x', '/usr/local/bin/pytest': 'x', ...files }),
+  )
+  const dev = captures === null ? held : captured(held, captures)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }), '/workspace': new RAMVFS() },
+    { mode: MountMode.WRITE, ...on(dev) },
+  )
+  if (refuse) ws.policies.add(NO_CAT_OR_PYTEST)
+  await ws.shell(
+    'cd /workspace && echo hi > setup.py && echo foo > file' +
+      " && mkdir bin && printf 'echo mine\\n' > bin/grep && chmod +x bin/grep",
+  )
+  return [ws, dev]
+}
+
+async function runIn(ws: Workspace, line: string): Promise<[string, string, number]> {
+  const io = await ws.shell(line, { cwd: '/workspace' })
+  return [stdoutStr(io), stderrStr(io), io.exitCode]
+}
+
+// Mirrors python/tests/workspace/lookup/test_search.py.
+describe('command search beside a machine', () => {
+  // A bare name never looks on a machine's mount for its file: the machine
+  // searches its own PATH for what it runs, and Mirage's own programs live in
+  // /usr/bin, so the commands Mirage runs, and the builtins that look them
+  // up, leave the machine asleep, a grep of the machine's own in
+  // /usr/local/bin notwithstanding.
+  it.each([
+    ['cat setup.py', 'hi\n'],
+    ['grep foo file', 'foo\n'],
+    ['which cat', '/usr/bin/cat\n'],
+    ['type cat', 'cat is /usr/bin/cat\n'],
+    ['type echo', 'echo is a shell builtin\n'],
+    ['command -v cat', '/usr/bin/cat\n'],
+    ['command -p cat setup.py', 'hi\n'],
+    ['hash cat', ''],
+    ['env cat setup.py', 'hi\n'],
+    ['echo setup.py | xargs cat', 'hi\n'],
+    ['timeout 5 cat setup.py', 'hi\n'],
+    ['find . -name setup.py -exec cat {} \\;', 'hi\n'],
+    ['nice cat setup.py', 'hi\n'],
+  ])('never wakes the machine for %s', async (line, out) => {
+    const [ws, dev] = await onMachine()
+    expect(await runIn(ws, line)).toEqual([out, '', 0])
+    expect([dev.connects, dev.argvs]).toEqual([0, []])
+    await ws.close()
+  })
+
+  it.each(['cat setup.py', 'pytest tests/'])(
+    'never wakes the machine for a refused %s',
+    async (line) => {
+      const [ws, dev] = await onMachine(true)
+      const [out, err, code] = await runIn(ws, line)
+      expect([out, code]).toEqual(['', 126])
+      expect(err.endsWith('Permission denied\n')).toBe(true)
+      expect([dev.connects, dev.argvs]).toEqual([0, []])
+      await ws.close()
+    },
+  )
+
+  // A program only the machine runs is left to the machine's own search: it
+  // connects to run it, and stats nothing on the way.
+  it.each(['pytest tests/', 'pip list', 'make'])(
+    'runs %s on the machine without searching it',
+    async (line) => {
+      const [ws, dev] = await onMachine()
+      expect(await runIn(ws, line)).toEqual(['ran\n', '', 0])
+      expect(dev.connects).toBe(1)
+      expect(dev.argvs.filter((argv) => argv.join(' ').includes('-maxdepth 0'))).toEqual([])
+      const words = line.split(' ')
+      expect(dev.argvs.at(-1)?.slice(-words.length)).toEqual(words)
+      await ws.close()
+    },
+  )
+
+  it('still runs a workspace program on PATH beside a machine', async () => {
+    const [ws, dev] = await onMachine()
+    expect(await runIn(ws, 'PATH=/workspace/bin:$PATH grep foo file')).toEqual(['mine\n', '', 0])
+    expect(await runIn(ws, 'PATH=/empty grep foo file')).toEqual([
+      '',
+      'bash: line 1: grep: command not found\n',
+      127,
+    ])
+    expect([dev.connects, dev.argvs]).toEqual([0, []])
+    await ws.close()
+  })
+
+  // A program named by its path is the machine's to run, as before.
+  it('runs a machine program named by its path on the machine', async () => {
+    const [ws, dev] = await onMachine()
+    expect(await runIn(ws, '/usr/local/bin/grep foo file')).toEqual(['ran\n', '', 0])
+    expect(dev.argvs.at(-1)?.slice(-3)).toEqual(['/usr/local/bin/grep', 'foo', 'file'])
+    await ws.close()
+  })
+
+  // A file on PATH that may not run does not stop the machine that takes
+  // the name: the machine runs it, searching its own PATH.
+  it('leaves a name to the machine past a file on PATH that may not run', async () => {
+    const [ws, dev] = await onMachine()
+    await runIn(ws, 'mkdir off && echo x > off/pytest')
+    expect(await runIn(ws, 'PATH=/workspace/off:$PATH pytest -q')).toEqual(['ran\n', '', 0])
+    expect(dev.argvs.at(-1)?.slice(-2)).toEqual(['pytest', '-q'])
+    await ws.close()
+  })
+
+  // A name a machine takes by name is the machine's to search for on its own
+  // PATH: a PATH without /usr/bin, where Mirage's python3 is not, still runs
+  // it there.
+  it('leaves a name a machine takes to its own PATH search', async () => {
+    const [ws, dev] = await onMachine(false, { '/tmp/venv/bin/python3': 'x' }, [
+      '@python',
+      '@external',
+    ])
+    expect(await runIn(ws, 'PATH=/tmp/venv/bin python3 -V')).toEqual(['ran\n', '', 0])
+    expect(dev.argvs.at(-1)?.slice(-2)).toEqual(['python3', '-V'])
+    expect(dev.argvs.filter((argv) => argv.join(' ').includes('-maxdepth 0'))).toEqual([])
+    await ws.close()
+  })
+
+  // A folder under /usr/bin that the view leaves to the machine's disk is the
+  // machine's own: it is not searched, and Mirage's grep runs.
+  it('never wakes the machine for its folder under /usr/bin', async () => {
+    const [ws, dev] = await onMachine(false, { '/usr/bin/vendor/grep': 'x' })
+    expect(await runIn(ws, 'PATH=/usr/bin/vendor:/usr/bin grep foo file')).toEqual(['foo\n', '', 0])
+    expect([dev.connects, dev.argvs]).toEqual([0, []])
+    await ws.close()
+  })
+
+  // A relative file the user puts in the shell's table is read where it lies,
+  // on a machine too.
+  it('keeps a relative file hash names on a machine', async () => {
+    const [ws] = await onMachine(false, { '/tmp/d/tool': 'x' })
+    const io = await ws.shell('hash -p ./tool t; hash -t t; t', { cwd: '/tmp/d' })
+    expect([stdoutStr(io), io.exitCode]).toEqual(['./tool\nran\n', 0])
+    await ws.close()
+  })
+
+  // A link of Mirage's own on PATH to a file on the machine is the user's
+  // pick: the file it leads to runs, as on main.
+  it('still runs a machine file a link on PATH leads to', async () => {
+    const [ws, dev] = await onMachine(false, { '/opt/tools/hello.sh': 'x' })
+    await runIn(ws, 'ln -s /opt/tools/hello.sh bin/hello')
+    expect(await runIn(ws, 'PATH=/workspace/bin:$PATH hello')).toEqual(['ran\n', '', 0])
+    expect(dev.argvs.at(-1)?.slice(-1)).toEqual(['x'])
     await ws.close()
   })
 })

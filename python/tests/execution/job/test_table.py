@@ -525,6 +525,48 @@ async def test_a_substitution_lists_its_callers_jobs_before_its_own():
 
 
 @pytest.mark.asyncio
+async def test_a_substitution_forgets_the_jobs_that_ended_before_it():
+    caller = JobTable()
+    running = await caller.submit("running", _run_forever, cwd="/")
+    ended = await caller.submit("ended", partial(_exit_with, 1), cwd="/")
+    last = await caller.submit("last", partial(_exit_with, 0), cwd="/")
+    await caller.wait(ended.id)
+    await caller.wait(last.id)
+    inner = caller.child(caller)
+    assert inner.job_marks() == (last.id, ended.id)
+    inner.forget_ended("", last.last_pid)
+    assert inner.listing() == [running, last]
+    assert inner.job_marks() == (running.id, None)
+    assert caller.listing() == [running, ended, last]
+    await caller.kill_all()
+
+
+@pytest.mark.asyncio
+async def test_a_substitution_lists_a_job_a_signal_ended():
+    caller = JobTable()
+    killed = await caller.submit("killed", _run_forever, cwd="/")
+    await caller.kill_all()
+    inner = caller.child(caller)
+    inner.forget_ended("", None)
+    assert inner.listing() == [killed]
+
+
+@pytest.mark.asyncio
+async def test_a_substitution_lists_a_job_numbered_as_one_it_forgets():
+    caller = JobTable()
+    ended = await caller.submit("ended", partial(_exit_with, 0), cwd="/")
+    await caller.wait(ended.id)
+    outer = caller.child(caller)
+    running = await outer.submit("running", _run_forever, cwd="/")
+    assert running.id == ended.id
+    inner = outer.child(outer)
+    inner.forget_ended("", running.last_pid)
+    assert inner.listing() == [running]
+    assert inner.job_marks() == (running.id, None)
+    await outer.kill_all()
+
+
+@pytest.mark.asyncio
 async def test_jobs_are_stamped_on_the_table_clock():
     clock = ManualClock(start=1_000.0)
     table = JobTable(clock=clock)

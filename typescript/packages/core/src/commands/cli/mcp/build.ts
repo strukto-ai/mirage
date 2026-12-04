@@ -16,10 +16,10 @@ import type { Tool } from '@modelcontextprotocol/client'
 import { MCPAccessor, refusal, timedOut } from '../../../accessor/mcp.ts'
 import { MCPConfig, parseMCPConfig } from '../../../core/mcp/config.ts'
 import { MAX_TOOLS } from '../../../core/mcp/constants.ts'
-import { compactJsonText } from '../../../core/render/json.ts'
 import type { JsonValue } from '../../../types.ts'
-import { Argument, CommandSpec } from '../../spec/types.ts'
-import { CLI, CLIHandler, type CLIVerbFn } from '../types.ts'
+import { CommandSpec } from '../../spec/types.ts'
+import { commandClash, flagLeaf, inputsNote, jsonLeaf, takesFlags } from '../source.ts'
+import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
 import { callTool, causes, commandName } from './call.ts'
 import { NAME } from './constants.ts'
 import { MCPToolsError } from './errors.ts'
@@ -35,48 +35,53 @@ export function checkNames(tools: readonly MCPTool[]): void {
   if (tools.length > MAX_TOOLS) {
     throw new MCPToolsError(`the server lists more than ${String(MAX_TOOLS)} tools`)
   }
-  const seen = new Map<string, string>()
-  for (const tool of tools) {
-    const command = commandName(tool.name)
-    if (command.startsWith('-')) {
-      throw new MCPToolsError(`tool '${tool.name}' would become the option '${command}'`)
-    }
-    const first = seen.get(command)
-    if (first !== undefined) {
-      throw new MCPToolsError(`tools '${first}' and '${tool.name}' both become '${command}'`)
-    }
-    seen.set(command, tool.name)
-  }
+  const clash = commandClash(
+    tools.map((tool) => [tool.name, commandName(tool.name)] as const),
+    'tool',
+  )
+  if (clash !== null) throw new MCPToolsError(clash)
 }
 
-/** One tool's subcommand: its first line, the rest and its compact schema. */
-export function leaf(tool: MCPTool): CommandSpec {
-  const description = tool.description.trim()
-  const cut = description.indexOf('\n')
-  const first = cut === -1 ? description : description.slice(0, cut)
-  const rest = cut === -1 ? '' : description.slice(cut + 1)
-  return new CommandSpec({
-    name: commandName(tool.name),
-    description: first,
-    epilog:
-      `${rest.trim()}\n\nJSON arguments (schema):\n${compactJsonText(tool.inputSchema)}`.trimStart(),
-    arguments: [new Argument('JSON', { nargs: '?', help: "the tool's arguments as one object" })],
-  })
+/**
+ * One tool's subcommand: its first line, the rest and its compact schema,
+ * taking one JSON object, or with `flags` one option per argument; and its
+ * options, null for the JSON object. Throws MCPToolsError when an argument
+ * has no usable option name.
+ */
+export function leaf(tool: MCPTool, flags = false): [CommandSpec, FlagInput[] | null] {
+  const name = commandName(tool.name)
+  if (!flags || !takesFlags(tool.inputSchema)) {
+    return [
+      jsonLeaf(name, tool.description, tool.inputSchema, "the tool's arguments as one object"),
+      null,
+    ]
+  }
+  try {
+    return flagLeaf(name, tool.description, tool.inputSchema)
+  } catch (error) {
+    throw new MCPToolsError(`tool '${tool.name}': ${(error as Error).message}`)
+  }
 }
 
 /** The CLI an MCP server's tool list becomes, one subcommand a tool. Throws MCPToolsError. */
 export function buildCli(source: MCPSource): CLI {
   checkNames(source.tools)
+  const leaves = source.tools.map((tool) => leaf(tool, source.flags === true))
   return new CLI({
     spec: new CommandSpec({
       name: NAME,
       description: source.title,
-      subcommands: source.tools.map(leaf),
+      epilog: inputsNote(
+        source.flags === true,
+        leaves.filter(([, inputs]) => inputs === null).map(([spec]) => spec.name),
+      ),
+      subcommands: leaves.map(([spec]) => spec),
     }),
     handlers: Object.fromEntries(
-      source.tools.map((tool) => {
+      source.tools.map((tool, index) => {
+        const inputs = leaves[index]?.[1] ?? null
         const fn: CLIVerbFn<MCPAccessor> = (accessor, paths, texts, ctx) =>
-          callTool(tool.name, accessor, paths, texts, ctx)
+          callTool(tool.name, inputs, accessor, paths, texts, ctx)
         return [
           commandName(tool.name),
           new CLIHandler({ fn, write: tool.annotations.readOnlyHint !== true }),
@@ -116,5 +121,6 @@ export async function mcpCli(config: MCPConfig | Record<string, unknown>): Promi
       inputSchema: tool.inputSchema as Record<string, JsonValue>,
       annotations: (tool.annotations ?? {}) as Record<string, JsonValue>,
     })),
+    flags: validated.flags,
   })
 }

@@ -27,6 +27,7 @@ import { SHELL_SYNOPSES, SYNOPSES } from '@struktoai/mirage-core/commands/spec/s
 import type { Command } from '@struktoai/mirage-core/commands/config'
 import { declaredFacts } from '@struktoai/mirage-core/commands/builtin/generic_bind/factory'
 import { MCPAuth, MCPConfig } from '@struktoai/mirage-core/core/mcp/config'
+import { OpenAPIAuth, OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { LineFacts } from '@struktoai/mirage-core/types'
 import { lineFacts } from '@struktoai/mirage-core/workspace/lookup/constants'
 import { type ApiDeps, registerApi } from '@struktoai/mirage-server/api'
@@ -380,17 +381,39 @@ function factsDump(): Record<string, unknown> {
   return { declared, lines }
 }
 
-// A `cli: mcp` config's fields per model; mirrors `_mcp_config` in gen_specs.py.
-function mcpConfig(): Record<string, unknown> {
+// The part of a zod schema the manifest reads: an enum's entries, or the
+// schema a default or optional wraps.
+interface ZodSchema {
+  readonly _zod: {
+    readonly def: {
+      readonly type: string
+      readonly entries?: Readonly<Record<string, string | number>>
+      readonly innerType?: ZodSchema
+    }
+  }
+}
+
+// An enum field's values, under any default or optional wrapper.
+function valuesOf(type: ZodSchema): { values?: (string | number)[] } {
+  const { entries, innerType } = type._zod.def
+  if (entries !== undefined) return { values: Object.values(entries) }
+  return innerType === undefined ? {} : valuesOf(innerType)
+}
+
+// A `cli: mcp` or `cli: openapi` config's fields per model, snake-cased as
+// YAML spells them; mirrors `_cli_config` in gen_specs.py.
+function cliConfig(
+  models: Record<string, { shape: Record<string, ZodSchema & { isOptional(): boolean }> }>,
+): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries({ MCPConfig, MCPAuth }).map(([name, schema]) => [
+    Object.entries(models).map(([name, schema]) => [
       name,
       Object.fromEntries(
         Object.entries(schema.shape).map(([field, type]) => [
-          field,
+          field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`),
           {
             required: !type.isOptional(),
-            ...('options' in type ? { values: type.options } : {}),
+            ...valuesOf(type),
           },
         ]),
       ),
@@ -416,7 +439,8 @@ function emitVfsNames(
     capabilities,
     configs,
     cli_specs: programs,
-    mcp_config: mcpConfig(),
+    mcp_config: cliConfig({ MCPConfig, MCPAuth }),
+    openapi_config: cliConfig({ OpenAPIConfig, OpenAPIAuth }),
     shell_specs: Object.fromEntries(
       Object.keys(SHELL_SPECS)
         .sort(compareCodePoints)

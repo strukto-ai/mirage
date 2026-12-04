@@ -44,8 +44,8 @@ from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
 from mirage.cache.staged.types import StagedLanding
 from mirage.commands.cli import CLI
-from mirage.commands.cli.types import flat_commands
 from mirage.commands.cli.specs import cli_spec_for
+from mirage.commands.cli.types import flat_commands
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.concurrency.limiter import on_loop, run_blocking
@@ -1481,6 +1481,7 @@ class Workspace:
             vfs_ref=vfs_ref,
         )
         prepare_added_mount(self._registry, entry, previous)
+        self._namespace.mount_added(entry.prefix)
         self._registry.rows_changed()
         entry.trees_changed = self._trees_changed
         if handed:
@@ -1770,7 +1771,12 @@ class Workspace:
             child = session.fork(process_id=parent_pid)
             return self._spawn_for_session(request, child)
 
-        return replace(processes, spawn=spawn, depth=session.process_depth)
+        return replace(
+            processes,
+            spawn=spawn,
+            depth=session.process_depth,
+            pid=session.bash_pid,
+        )
 
     def _spawn_for_session(
         self, request: SpawnRequest, session: SessionState
@@ -4448,12 +4454,6 @@ class Workspace:
         try:
             if stop is not None:
                 await self._admit_line(stop, cancel)
-            if self.process_table.queued():
-                # A job started before this line (an earlier line's, or
-                # the enclosing line's when this one is its substitution)
-                # begins first, as its fork already runs: what its
-                # redirect opens is there for the line to read.
-                await asyncio.sleep(0)
             result = await run_cancellable(line(), cancel, stop)
         except (MirageAbortError, asyncio.CancelledError):
             # An abandoned invocation is the caller's outcome, not the

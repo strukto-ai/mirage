@@ -2241,13 +2241,14 @@ describe('a walk below the operand meets the rule guard', () => {
     expect(tarCode).toBe(2)
     expect(tarErr).toBe(
       "tar: Removing leading `/' from member names\n" +
-        'tar: /data/t/sealed: Cannot open: Permission denied\n' +
         'tar: /data/t/locked/y: Cannot open: Permission denied\n' +
+        'tar: /data/t/sealed: Cannot open: Permission denied\n' +
         'tar: Exiting with failure status due to previous errors\n' +
         'policy denied: frozen\n',
     )
     const [, listOut] = await line(ws, 'tar -tf /data/a.tar')
-    expect(listOut).toContain('data/t/sealed/\n')
+    // GNU tar leaves a directory it cannot open out of the archive.
+    expect(listOut).not.toContain('data/t/sealed/')
     expect(listOut).not.toContain('locked/y')
     expect(listOut).toContain('data/t/private/k\n')
     expect(listOut).not.toContain('ghost')

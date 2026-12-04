@@ -26,6 +26,7 @@ export interface SlackMessage {
   user?: string
   text?: string
   thread_ts?: string
+  reply_count?: number
   [key: string]: unknown
 }
 

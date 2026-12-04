@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
+
 from mirage.errors.fs import enoent
 from mirage.utils.sanitize import (
     NAME_MAX_BYTES,
@@ -156,3 +158,16 @@ def parse_id_name(
     if not sep or not resource_id:
         raise enoent(name)
     return label, resource_id
+
+
+def slug(text: str) -> str:
+    """A name in lower-case words joined by dashes: camelCase and
+    acronyms split (``listPRsByID`` reads ``list-prs-by-id``), every run
+    of other characters one dash, none at either end.
+
+    Args:
+        text (str): the name to spell.
+    """
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", text)
+    text = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z]{2})", "-", text)
+    return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower()

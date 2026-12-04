@@ -266,6 +266,11 @@ SPECS: dict[str, CommandSpec] = {
                 "--date",
                 help="Display the time described by the given date string.",
             ),
+            Argument(
+                "-s",
+                "--set",
+                help="Set the time described by the given date string.",
+            ),
             # GNU -I[FMT]: the precision rides attached (-Is) or after
             # `=`, never as the next word, and matches by prefix in
             # GNU's own table order.

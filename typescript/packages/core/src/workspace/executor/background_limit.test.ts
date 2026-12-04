@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { Channel, JobConsole } from '../../shell/console/index.ts'
+import { Channel, JobConsole, JobOutput } from '../../shell/console/index.ts'
 import type * as Constants from '../../execution/job/constants.ts'
 import { Limit, MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
@@ -83,7 +83,7 @@ describe('a job past its limit', () => {
     )
     try {
       const reader = new Held()
-      Object.assign(ws.sessionManager.get(ws.defaultSessionId).tty, { jobs: reader })
+      Object.assign(ws.sessionManager.get(ws.defaultSessionId).tty, { jobs: new JobOutput(reader) })
       expect((await ws.shell('seq 1 1000000000 &')).exitCode).toBe(0)
       await reader.reached
       expect(reader.channels).toEqual([Channel.STDOUT])

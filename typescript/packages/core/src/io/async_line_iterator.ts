@@ -18,7 +18,15 @@ import { YieldBudget } from './yield_budget.ts'
 import { chunks } from './cooperative.ts'
 import { MemoryExhausted } from './errors.ts'
 import { checkMemory, memoryRoom } from './memory.ts'
-import { type ByteSource, DeviceInput, type PipeEnd, PipeStream } from './types.ts'
+import {
+  type ByteSource,
+  DeviceInput,
+  DirectoryInput,
+  type FstatFn,
+  type PipeEnd,
+  PipeStream,
+  UnreadableInput,
+} from './types.ts'
 import type { PathSpec } from '../types.ts'
 
 // Read bytes past which a mostly read buffer keeps only what is left.
@@ -64,6 +72,8 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   private started = false
   holders = 0
   private released = false
+  private discarded = false
+  private closeFailed = false
 
   constructor(readonly input: ByteSource | AsyncIterator<Uint8Array>) {
     const s = this.input as AsyncIterable<Uint8Array>
@@ -134,22 +144,47 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     return found || line.byteLength > 0 ? line : null
   }
 
+  /**
+   * Read the next line (without its newline) when all of it has arrived;
+   * null, reading nothing, for a longer wait, a line too long to hand out at
+   * once, one a backslash may carry on, or one holding a NUL. Mirrors Python's
+   * ready_line.
+   */
+  readyLine(): Uint8Array | null {
+    const end = this.buf.subarray(0, RELEASE).indexOf(0x0a)
+    if (end < 0 || this.buf[end - 1] === 0x5c) return null
+    const room = memoryRoom()
+    if (room !== null && end > room) return null
+    const line = this.buf.subarray(0, end)
+    if (line.includes(0)) return null
+    this.buf = this.buf.subarray(end + 1)
+    this.trim()
+    return line
+  }
+
   // The stdin buffer survives individual builtins; cancellation belongs to each read.
   /** Close the source and drop what it buffered, for input a failed line abandoned. */
   discard(): Promise<void> {
     return this.close()
   }
 
-  /** Close once no descriptor names this reader, or when the last job still holding it ends. */
+  /**
+   * Close once no descriptor names this reader, or when the last job still
+   * holding it ends; a reader a failed read already closed is let go of only
+   * that once.
+   */
   async release(): Promise<void> {
     this.released = true
-    if (this.holders === 0) await this.close()
+    if (this.holders === 0 && !this.discarded) await this.close()
   }
 
-  /** End a job's hold, closing a reader its shell already closed. */
+  /**
+   * End a job's hold, closing a reader its shell already closed unless a
+   * failed read closed it first (a job killed mid-read).
+   */
   async unhold(): Promise<void> {
     this.holders -= 1
-    if (this.holders === 0 && this.released) await this.close()
+    if (this.holders === 0 && this.released && !this.discarded) await this.close()
   }
 
   /**
@@ -195,20 +230,40 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     if (pending !== undefined) return pending.then(() => signal?.throwIfAborted())
   }
 
+  // Only a close that went through counts: one that failed is tried again
+  // when the last owner lets go.
   private async close(): Promise<void> {
     this.exhausted = true
     this.buf = new Uint8Array(0)
     // A return queued behind a pull that never settles would hang the
     // abort itself; that one is not awaited.
     const closing = this.source.return?.()
-    if (closing !== undefined) {
-      if (this.pulling) void closing.catch(() => undefined)
-      else await closing
+    if (closing !== undefined && this.pulling) {
+      void closing.then(
+        () => {
+          this.discarded = true
+        },
+        () => {
+          this.closeFailed = true
+        },
+      )
+      return
     }
-    if (!this.started) {
+    if (closing !== undefined) {
+      try {
+        await closing
+      } catch (error) {
+        this.closeFailed = true
+        throw error
+      }
+    }
+    // The reader's own wrapper is spent once its close failed, so a retry
+    // closes what it wraps itself.
+    if (!this.started || this.closeFailed) {
       const original = this.input as AsyncIterator<Uint8Array>
       await original.return?.()
     }
+    this.discarded = true
   }
 
   private async pull(signal?: AbortSignal): Promise<IteratorResult<Uint8Array>> {
@@ -431,17 +486,32 @@ export class SharedInput implements AsyncIterableIterator<Uint8Array> {
    * (`f() { exec 3<"$1"; }; f <(cmd)`) and clears the name.
    */
   pipe: PathSpec | null
+  /**
+   * The directory the descriptor opened, which every read of it fails on and
+   * a command asks of what is attached as `fstat` answers.
+   */
+  readonly directory: DirectoryInput | null
 
   /** `source` is what the descriptor reads, or the line buffer of the
    * descriptor it duplicates, whose live pipe `pipe` names; one built over
-   * a `PipeStream` takes that stream's. */
+   * a `PipeStream` takes that stream's. `seekable` says it reads a file;
+   * `fstat` answers the stat of the file a redirect opened, asked only by a
+   * command that wants it (`wc < file` sizes its output by it, `stat -`
+   * reports it), as one asks `fstat`; `directory` is the directory it
+   * opened, which one built over a `DirectoryInput` takes; `path` is the
+   * file a redirect opened, its links resolved, which descriptor 0's own
+   * link names, null for anything else. */
   constructor(
     source: ByteSource | AsyncLineIterator,
     pipe: PathSpec | null = null,
     readonly seekable = false,
+    readonly fstat: FstatFn | null = null,
+    directory: DirectoryInput | null = null,
+    readonly path: string | null = null,
   ) {
     this.lines = source instanceof AsyncLineIterator ? source : new AsyncLineIterator(source)
     this.pipe = source instanceof PipeStream || source instanceof PipeInput ? source.path : pipe
+    this.directory = source instanceof DirectoryInput ? source : directory
   }
 
   [Symbol.asyncIterator](): AsyncIterableIterator<Uint8Array> {
@@ -451,7 +521,14 @@ export class SharedInput implements AsyncIterableIterator<Uint8Array> {
   /** Another descriptor on the same open file, as `dup` makes: a read
    * through either moves the one offset. */
   dup(): SharedInput {
-    return new SharedInput(this.lines, this.pipe, this.seekable)
+    return new SharedInput(
+      this.lines,
+      this.pipe,
+      this.seekable,
+      this.fstat,
+      this.directory,
+      this.path,
+    )
   }
 
   async next(): Promise<IteratorResult<Uint8Array>> {
@@ -467,12 +544,20 @@ export class SharedInput implements AsyncIterableIterator<Uint8Array> {
 }
 
 /**
- * The one descriptor a construct hands every command it runs. `<
- * /dev/null` stays as it is: it reads nothing, so there is no position
- * to share, and its type tells a command no file is attached.
+ * The one descriptor a construct hands every command it runs. `< /dev/null`,
+ * `< dir` and `<&-` stay as they are: none reads a byte, so there is no
+ * position to share, and the type tells a command what is attached.
  */
 export function share(stdin: ByteSource | null): ByteSource | null {
-  if (stdin === null || stdin instanceof SharedInput || stdin instanceof DeviceInput) return stdin
+  if (
+    stdin === null ||
+    stdin instanceof SharedInput ||
+    stdin instanceof DeviceInput ||
+    stdin instanceof DirectoryInput ||
+    stdin instanceof UnreadableInput
+  ) {
+    return stdin
+  }
   return new SharedInput(stdin)
 }
 

@@ -12,58 +12,21 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { TimeoutConfig } from '../../core/api/config.ts'
-import { secretSchema, secretStr, z } from '../secrets.ts'
+import { DropboxConfig as SharedDropboxConfig } from '../dropbox/config.ts'
+import { secretStr, z } from '../secrets.ts'
 
-// Stricter than core's DropboxConfig on purpose: a server is a confidential
-// client and python requires the secret too, while the browser refreshes as a
-// PKCE public client that has none. The class in core takes either.
-export interface DropboxConfig {
-  timeout?: number
-  clientId?: string
+export interface DropboxConfig extends SharedDropboxConfig {
+  /** Required when the server uses a refresh token. */
   clientSecret?: string
-  refreshToken?: string
-  accessToken?: string
-  rootPath?: string
-  endpoint?: string
-  refreshFn?: (refreshToken: string) => Promise<{ accessToken: string; expiresIn: number }>
 }
 
+// A confidential client must supply the app secret for a refresh login.
 export const DropboxConfig = z
   .object({
-    ...TimeoutConfig.shape,
-    clientId: z.string().optional().describe('Dropbox app key; needed with `refreshToken`.'),
+    ...SharedDropboxConfig.shape,
     clientSecret: secretStr()
       .optional()
       .describe('Dropbox app secret; needed with `refreshToken`.'),
-    refreshToken: secretStr()
-      .optional()
-      .describe('Long-lived OAuth refresh token; mirage mints short-lived access tokens from it.'),
-    accessToken: secretStr()
-      .optional()
-      .describe(
-        'Dropbox access token, used as is with no refresh; it expires after about four hours. It wins over the refresh token.',
-      ),
-    rootPath: z
-      .string()
-      .optional()
-      .describe(
-        'Dropbox folder the mount uses as its root, such as `/Projects`; unset or `/` is the account root. `..` segments are rejected.',
-      ),
-    endpoint: z
-      .string()
-      .optional()
-      .describe(
-        "Base URL that replaces Dropbox's OAuth, API and content hosts, such as a test server. Unset uses Dropbox's hosts.",
-      ),
-    // Declared so parse keeps it, marked secret so no snapshot carries it.
-    refreshFn: secretSchema(
-      z.custom<NonNullable<DropboxConfig['refreshFn']>>((value) => typeof value === 'function'),
-    )
-      .optional()
-      .describe(
-        "Function that takes the refresh token and returns `{ accessToken, expiresIn }` (seconds), called instead of Dropbox's token endpoint, for example so the app secret stays on a backend.",
-      ),
   })
   .refine(
     ({ accessToken, clientId, clientSecret, refreshToken }) =>

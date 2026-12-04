@@ -172,7 +172,7 @@ impl Parser<'_> {
             b'`' => !self.in_backtick,
             b'}' => !ctx.brace,
             b']' => !ctx.bracket,
-            b'\\' => !(self.at(1) == b'\n' || (self.at(1) == b'\r' && self.at(2) == b'\n')),
+            b'\\' => self.at(1) != b'\n',
             _ => true,
         }
     }
@@ -291,13 +291,12 @@ impl Parser<'_> {
             let mut lead = self.i;
             loop {
                 match self.peek() {
-                    b' ' | b'\t' | 0x0b | 0x0c => self.i += 1,
-                    b'\n' | b'\r' => {
+                    b' ' | b'\t' => self.i += 1,
+                    b'\n' => {
                         self.i += 1;
                         lead = self.i;
                     }
                     b'\\' if self.at(1) == b'\n' => self.i += 2,
-                    b'\\' if self.at(1) == b'\r' && self.at(2) == b'\n' => self.i += 3,
                     _ => break,
                 }
                 if self.eof() {
@@ -335,14 +334,8 @@ impl Parser<'_> {
                     self.i = lead;
                     while !self.eof() {
                         match self.peek() {
-                            b'"' | b'`' | b'$' | b'\n' | b'\r' => break,
-                            b'\\' => {
-                                self.i += if self.at(1) == b'\r' && self.at(2) == b'\n' {
-                                    3
-                                } else {
-                                    2
-                                };
-                            }
+                            b'"' | b'`' | b'$' | b'\n' => break,
+                            b'\\' => self.i += 2,
                             _ => self.i += 1,
                         }
                     }

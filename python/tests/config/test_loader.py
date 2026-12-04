@@ -34,10 +34,11 @@ from mirage.config import (
     S3StoreBlock,
     WorkspaceConfig,
     _build_machines,
-    build_mcp_clis,
+    build_source_clis,
     load_config,
     resolve_secrets,
 )
+from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.redis import RedisExecutionStore
 from mirage.io.memory import MAX_MEMORY
@@ -66,6 +67,8 @@ from mirage.workspace.store import (
     RedisWorkspaceStateStore,
 )
 from tests.fixtures.mcp_server import TOKEN, served_mcp
+from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
+from tests.fixtures.openapi_server import served_openapi
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -2049,7 +2052,7 @@ def test_an_mcp_entry_needs_its_cli_built_first():
             },
         }
     )
-    with pytest.raises(ValueError, match="build_mcp_clis"):
+    with pytest.raises(ValueError, match="build_source_clis"):
         cfg.to_workspace_kwargs()
 
 
@@ -2077,7 +2080,9 @@ async def test_an_mcp_entry_builds_from_its_server_with_an_env_token(
                 }
             )
         )
-        kwargs = cfg.to_workspace_kwargs(mcp_clis=await build_mcp_clis(cfg))
+        kwargs = cfg.to_workspace_kwargs(
+            source_clis=await build_source_clis(cfg)
+        )
         ws = Workspace(**kwargs)
         try:
             result = await ws.shell("fx list-items")
@@ -2103,7 +2108,7 @@ async def test_an_mcp_entry_is_listed_only_where_its_network_lets_it():
             }
         )
         with pytest.raises(MCPToolsError):
-            await build_mcp_clis(cfg)
+            await build_source_clis(cfg)
     assert fake.requests == []
 
 
@@ -2173,6 +2178,87 @@ def test_a_profile_mounts_key_that_is_a_mount_or_under_none_loads():
     )
 
 
+def _openapi_block(config):
+    return {
+        "mounts": {},
+        "clis": {
+            "items": {
+                "cli": "openapi",
+                "machine": "in_process",
+                "config": config,
+            }
+        },
+    }
+
+
+def test_an_openapi_entry_needs_its_built_cli():
+    cfg = load_config(
+        _openapi_block({"spec": "http://x/o.json", "base_url": "http://x"})
+    )
+    with pytest.raises(ValueError, match="build_source_clis"):
+        cfg.to_workspace_kwargs()
+
+
+@pytest.mark.asyncio
+async def test_an_openapi_entry_builds_from_its_url():
+    async with served_openapi() as fake:
+        cfg = load_config(
+            _openapi_block({"spec": fake.spec_url, "base_url": fake.url})
+        )
+        ws = Workspace(
+            **cfg.to_workspace_kwargs(source_clis=await build_source_clis(cfg))
+        )
+        try:
+            result = await ws.shell("""items list-items '{"limit": 1}'""")
+        finally:
+            await ws.close()
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["query"] == "limit=1"
+
+
+@pytest.mark.asyncio
+async def test_an_openapi_entry_reads_a_spec_path(tmp_path):
+    spec = tmp_path / "items.json"
+    titled = {**OPENAPI_SPEC, "info": {"title": "Ítems — ü", "version": "1"}}
+    spec.write_bytes(json.dumps(titled, ensure_ascii=False).encode())
+    async with served_openapi() as fake:
+        cfg = load_config(
+            _openapi_block({"spec": str(spec), "base_url": fake.url})
+        )
+        ws = Workspace(
+            **cfg.to_workspace_kwargs(source_clis=await build_source_clis(cfg))
+        )
+        try:
+            result = await ws.shell("items list-items")
+            helped = await ws.shell("items --help")
+        finally:
+            await ws.close()
+    assert result.exit_code == 0
+    assert "Ítems — ü" in helped.stdout.decode()
+    assert fake.spec_auth == []
+
+
+@pytest.mark.asyncio
+async def test_an_openapi_spec_path_that_cannot_be_read_is_refused(tmp_path):
+    cfg = load_config(
+        _openapi_block(
+            {"spec": str(tmp_path / "gone.json"), "base_url": "https://x.io"}
+        )
+    )
+    with pytest.raises(OpenAPISpecError, match="^cannot read the spec: "):
+        await build_source_clis(cfg)
+
+
+@pytest.mark.asyncio
+async def test_an_openapi_spec_is_read_only_where_its_network_lets_it():
+    async with served_openapi() as fake:
+        block = _openapi_block({"spec": fake.spec_url, "base_url": fake.url})
+        cfg = load_config({**block, "network": False})
+        with pytest.raises(OpenAPISpecError, match="cannot read the spec"):
+            await build_source_clis(cfg)
+    assert fake.spec_auth == []
+
+
 @pytest.mark.asyncio
 async def test_a_flat_mcp_entry_installs_each_tool_as_a_command():
     async with served_mcp() as fake:
@@ -2189,7 +2275,9 @@ async def test_a_flat_mcp_entry_installs_each_tool_as_a_command():
                 },
             }
         )
-        kwargs = cfg.to_workspace_kwargs(mcp_clis=await build_mcp_clis(cfg))
+        kwargs = cfg.to_workspace_kwargs(
+            source_clis=await build_source_clis(cfg)
+        )
         ws = Workspace(**kwargs)
         try:
             listed = await ws.shell("list-items")

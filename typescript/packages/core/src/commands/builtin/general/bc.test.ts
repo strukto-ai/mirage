@@ -26,24 +26,27 @@ async function runBc(
   flags: Record<string, string | boolean | number | string[]> = {},
   env?: Record<string, string>,
 ): Promise<{ out: string; err: string; exitCode: number }> {
-  const vfs = new RAMVFS()
   const cmd = GENERAL_BC[0]
   if (cmd === undefined) throw new Error('bc not registered')
-  const result = await cmd.fn((vfs as { accessor?: unknown }).accessor as never, [], [], {
+  const result = await cmd.fn(new RAMVFS().accessor, [], [], {
     stdin: ENC.encode(stdin),
     flags,
     cwd: PathSpec.fromStrPath('/'),
     ...(env === undefined ? {} : { env }),
   })
-  if (result === null) return { out: '', err: '', exitCode: -1 }
+  if (result === null) throw new Error('bc returned no result')
   const [out, ioResult] = result
-  const buf =
-    out === null
-      ? new Uint8Array()
-      : out instanceof Uint8Array
-        ? out
-        : await materialize(out as AsyncIterable<Uint8Array>)
+  const buf = await materialize(out)
   return { out: DEC.decode(buf), err: await ioResult.stderrStr(), exitCode: ioResult.exitCode }
+}
+
+async function expectBc(
+  input: string,
+  out: string,
+  err = '',
+  flags: Parameters<typeof runBc>[1] = {},
+): Promise<void> {
+  expect(await runBc(input, flags), input).toEqual({ out, err, exitCode: 0 })
 }
 
 // 2^300 is 91 digits: GNU prints 68 of them, a backslash, then the
@@ -55,24 +58,14 @@ const POWER_300 =
 const UNFOLDED_300 = POWER_300.replace('\\\n', '')
 
 describe('bc', () => {
-  it('simple addition', async () => {
-    expect(await runBc('2+3\n')).toEqual({ out: '5\n', err: '', exitCode: 0 })
-  })
-
-  it('multiple lines', async () => {
-    expect(await runBc('1+1\n2*3\n')).toEqual({ out: '2\n6\n', err: '', exitCode: 0 })
-  })
-
-  it('operator precedence', async () => {
-    expect(await runBc('2+3*4\n')).toEqual({ out: '14\n', err: '', exitCode: 0 })
-  })
-
-  it('parentheses', async () => {
-    expect(await runBc('(2+3)*4\n')).toEqual({ out: '20\n', err: '', exitCode: 0 })
-  })
-
-  it('exponentiation with ^', async () => {
-    expect(await runBc('2^10\n')).toEqual({ out: '1024\n', err: '', exitCode: 0 })
+  it.each([
+    ['simple addition', '2+3\n', '5\n'],
+    ['multiple lines', '1+1\n2*3\n', '2\n6\n'],
+    ['operator precedence', '2+3*4\n', '14\n'],
+    ['parentheses', '(2+3)*4\n', '20\n'],
+    ['exponentiation with ^', '2^10\n', '1024\n'],
+  ] as const)('%s', async (_name, input, out) => {
+    await expectBc(input, out)
   })
 
   it('^ is exact where float64 is exact', async () => {
@@ -83,21 +76,13 @@ describe('bc', () => {
       ['3^5', '243'],
     ]
     for (const [line, out] of want) {
-      expect(await runBc(line + '\n')).toEqual({ out: out + '\n', err: '', exitCode: 0 })
+      await expectBc(line + '\n', out + '\n')
     }
   })
 
   it('^ of a fractional base agrees between the hosts', async () => {
-    expect(await runBc('7.8041^15\n')).toEqual({
-      out: '24257295885134.4544\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('9.87^15\n')).toEqual({
-      out: '821783259531709.90\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('7.8041^15\n', '24257295885134.4544\n')
+    await expectBc('9.87^15\n', '821783259531709.90\n')
   })
 
   // Measured: a non-negative exponent gives the result
@@ -119,7 +104,7 @@ describe('bc', () => {
       ['0^0', '1'],
     ]
     for (const [line, out] of want) {
-      expect(await runBc(line + '\n')).toEqual({ out: out + '\n', err: '', exitCode: 0 })
+      await expectBc(line + '\n', out + '\n')
     }
   })
 
@@ -128,40 +113,35 @@ describe('bc', () => {
   // value is whole -- so the test is the operand's scale, not its
   // fraction. `3/2` is 1 at scale 0, an exponent with no scale.
   it('a non-integer exponent is truncated with a warning', async () => {
-    expect(await runBc('2^1.5\n')).toEqual({
-      out: '2\n',
-      err: 'Runtime warning (func=(main), adr=3): non-zero scale in exponent\n',
-      exitCode: 0,
-    })
-    expect(await runBc('2^1.0\n')).toEqual({
-      out: '2\n',
-      err: 'Runtime warning (func=(main), adr=3): non-zero scale in exponent\n',
-      exitCode: 0,
-    })
-    expect(await runBc('2^(3/2)\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
-    expect(await runBc('2^2.5^2\n')).toEqual({
-      out: '64\n',
-      err: 'Runtime warning (func=(main), adr=3): non-zero scale in exponent\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      '2^1.5\n',
+      '2\n',
+      'Runtime warning (func=(main), adr=3): non-zero scale in exponent\n',
+    )
+    await expectBc(
+      '2^1.0\n',
+      '2\n',
+      'Runtime warning (func=(main), adr=3): non-zero scale in exponent\n',
+    )
+    await expectBc('2^(3/2)\n', '2\n')
+    await expectBc(
+      '2^2.5^2\n',
+      '64\n',
+      'Runtime warning (func=(main), adr=3): non-zero scale in exponent\n',
+    )
   })
 
   // GNU words this one in lowercase where `1/0` is capitalised: the two
   // are raised from different places in its source. The exponent
   // warning is reported before the refusal.
   it('zero to a negative power is a lowercase divide by zero', async () => {
-    expect(await runBc('0^-1\n')).toEqual({
-      out: '',
-      err: 'Runtime error (func=(main), adr=3): divide by zero\n',
-      exitCode: 0,
-    })
-    expect(await runBc('0^-1.5\n')).toEqual({
-      out: '',
-      err:
-        'Runtime warning (func=(main), adr=3): non-zero scale in exponent\n' +
+    await expectBc('0^-1\n', '', 'Runtime error (func=(main), adr=3): divide by zero\n')
+    await expectBc(
+      '0^-1.5\n',
+      '',
+      'Runtime warning (func=(main), adr=3): non-zero scale in exponent\n' +
         'Runtime error (func=(main), adr=3): divide by zero\n',
-      exitCode: 0,
-    })
+    )
   })
 
   it('the hundredth digit is truncated, not rounded', async () => {
@@ -169,11 +149,7 @@ describe('bc', () => {
     // line at after 68 characters of value.
     const head = '3944304526105059027058642826413931148'
     const tail = '366032175545115023851394653320312'
-    expect(await runBc('scale=100; 2^-101\n')).toEqual({
-      out: '.' + '0'.repeat(30) + head + '\\\n' + tail + '\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('scale=100; 2^-101\n', '.' + '0'.repeat(30) + head + '\\\n' + tail + '\n')
   })
 
   // GNU's `bc_sqrt` short-circuits an argument of exactly one to its own
@@ -199,7 +175,7 @@ describe('bc', () => {
       ['scale=5; sqrt(1.0000001)', '1.0000000'],
     ]
     for (const [line, out] of want) {
-      expect(await runBc(line + '\n')).toEqual({ out: out + '\n', err: '', exitCode: 0 })
+      await expectBc(line + '\n', out + '\n')
     }
     // A one the math library produced still pads, so it is `sqrt`'s
     // rule and not a rule about the value one.
@@ -229,22 +205,18 @@ describe('bc', () => {
   // from GNU's, which is the file-wide `RUNTIME_ERROR_ADDR` divergence
   // (GNU says 4 here).
   it('sqrt of a negative number is refused', async () => {
-    expect(await runBc('sqrt(-1)\n')).toEqual({
-      out: '',
-      err: 'Runtime error (func=(main), adr=3): Square root of a negative number\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      'sqrt(-1)\n',
+      '',
+      'Runtime error (func=(main), adr=3): Square root of a negative number\n',
+    )
     expect((await runBc('1+sqrt(-1)\n')).out).toBe('')
     expect((await runBc('sqrt(-1)\n2+2\n')).out).toBe('4\n')
   })
 
   it('a long value folds at sixty-eight characters', async () => {
-    expect(await runBc('2^300\n')).toEqual({ out: POWER_300, err: '', exitCode: 0 })
-    expect(await runBc('obase=2; 2^100\n')).toEqual({
-      out: '1' + '0'.repeat(67) + '\\\n' + '0'.repeat(33) + '\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('2^300\n', POWER_300)
+    await expectBc('obase=2; 2^100\n', '1' + '0'.repeat(67) + '\\\n' + '0'.repeat(33) + '\n')
   })
 
   // 2^-67 renders as 68 characters and does not fold; 2^-68 renders as
@@ -269,11 +241,11 @@ describe('bc', () => {
   // the output stream's.
   it('a long diagnostic does not fold', async () => {
     const name = 'f'.repeat(60)
-    expect(await runBc(name + '(1)\n')).toEqual({
-      out: '',
-      err: 'Runtime error (func=(main), adr=3): Function ' + name + ' not defined.\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      name + '(1)\n',
+      '',
+      'Runtime error (func=(main), adr=3): Function ' + name + ' not defined.\n',
+    )
   })
 
   // `BC_LINE_LENGTH=0` turns folding off outright, and any other width
@@ -315,148 +287,60 @@ describe('bc', () => {
 
   it('right-associative ^', async () => {
     // 2^3^2 = 2^9 = 512
-    expect(await runBc('2^3^2\n')).toEqual({ out: '512\n', err: '', exitCode: 0 })
+    await expectBc('2^3^2\n', '512\n')
   })
 
-  it('floats keep the product scale', async () => {
+  it.each([
     // `*` scales to min(1+0, max(scale, 1, 0)) = 1, so GNU prints 3.0.
-    expect(await runBc('1.5*2\n')).toEqual({ out: '3.0\n', err: '', exitCode: 0 })
-  })
-
-  it('negative unary', async () => {
-    expect(await runBc('-5+10\n')).toEqual({ out: '5\n', err: '', exitCode: 0 })
-  })
-
-  it('modulus', async () => {
-    expect(await runBc('10%3\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
-  })
-
-  it('default scale is 0', async () => {
-    expect(await runBc('scale\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
-  })
-
-  it('division truncates at the default scale', async () => {
-    expect(await runBc('7/2\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-  })
-
-  it('negative division truncates toward zero', async () => {
-    expect(await runBc('-7/2\n')).toEqual({ out: '-3\n', err: '', exitCode: 0 })
-  })
-
-  it('remainder takes the dividend sign', async () => {
-    expect(await runBc('-7%2\n')).toEqual({ out: '-1\n', err: '', exitCode: 0 })
-  })
-
-  it('scale is assignable and pads the quotient', async () => {
-    expect(await runBc('scale=2; 7/2\n')).toEqual({ out: '3.50\n', err: '', exitCode: 0 })
-  })
-
-  it('addition keeps the wider operand scale and drops the leading zero', async () => {
-    expect(await runBc('0.1+0.2\n')).toEqual({ out: '.3\n', err: '', exitCode: 0 })
-  })
-
-  it('a product that lands on a half truncates toward zero', async () => {
+    ['floats keep the product scale', '1.5*2\n', '3.0\n'],
+    ['negative unary', '-5+10\n', '5\n'],
+    ['modulus', '10%3\n', '1\n'],
+    ['default scale is 0', 'scale\n', '0\n'],
+    ['division truncates at the default scale', '7/2\n', '3\n'],
+    ['negative division truncates toward zero', '-7/2\n', '-3\n'],
+    ['remainder takes the dividend sign', '-7%2\n', '-1\n'],
+    ['scale is assignable and pads the quotient', 'scale=2; 7/2\n', '3.50\n'],
+    ['addition keeps the wider operand scale and drops the leading zero', '0.1+0.2\n', '.3\n'],
     // 2.25 at scale 1: truncation and half-to-even agree here, which is
     // exactly why this row alone never caught the rounding bug.
-    expect(await runBc('1.5*1.5\n')).toEqual({ out: '2.2\n', err: '', exitCode: 0 })
-  })
-
-  it('an exact power prints every digit', async () => {
-    expect(await runBc('2^100\n')).toEqual({
-      out: '1267650600228229401496703205376\n',
-      err: '',
-      exitCode: 0,
-    })
-  })
-
-  it('tabs are blanks, not a hard error', async () => {
-    expect(await runBc('2\t+\t3\n')).toEqual({ out: '5\n', err: '', exitCode: 0 })
-  })
-
-  it('sqrt is a builtin, available without -l', async () => {
-    expect(await runBc('sqrt(16)\n')).toEqual({ out: '4\n', err: '', exitCode: 0 })
+    ['a product that lands on a half truncates toward zero', '1.5*1.5\n', '2.2\n'],
+    ['an exact power prints every digit', '2^100\n', '1267650600228229401496703205376\n'],
+    ['tabs are blanks, not a hard error', '2\t+\t3\n', '5\n'],
+    ['sqrt is a builtin, available without -l', 'sqrt(16)\n', '4\n'],
+  ] as const)('%s', async (_name, input, out) => {
+    await expectBc(input, out)
   })
 
   it('a math-library name without -l is an undefined function', async () => {
-    expect(await runBc('s(0)\n')).toEqual({
-      out: '',
-      err: 'Runtime error (func=(main), adr=3): Function s not defined.\n',
-      exitCode: 0,
-    })
+    await expectBc('s(0)\n', '', 'Runtime error (func=(main), adr=3): Function s not defined.\n')
   })
 
   it('an unknown function under -l is a runtime error', async () => {
-    expect(await runBc('zz(1)\n', { mathlib: true })).toEqual({
-      out: '',
-      err: 'Runtime error (func=(main), adr=3): Function zz not defined.\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      'zz(1)\n',
+      '',
+      'Runtime error (func=(main), adr=3): Function zz not defined.\n',
+      { mathlib: true },
+    )
   })
 
-  it('-l raises scale to 20', async () => {
-    expect(await runBc('scale\n', { mathlib: true })).toEqual({ out: '20\n', err: '', exitCode: 0 })
-  })
-
-  it('-l stops division truncating', async () => {
-    expect(await runBc('7/2\n', { mathlib: true })).toEqual({
-      out: '3.50000000000000000000\n',
-      err: '',
-      exitCode: 0,
-    })
-  })
-
-  it('-l sqrt', async () => {
-    expect(await runBc('sqrt(2)\n', { mathlib: true })).toEqual({
-      out: '1.41421356237309504880\n',
-      err: '',
-      exitCode: 0,
-    })
-  })
-
-  it('-l sine of zero is a bare zero', async () => {
-    expect(await runBc('s(0)\n', { mathlib: true })).toEqual({ out: '0\n', err: '', exitCode: 0 })
-  })
-
-  it('-l cosine of zero is padded', async () => {
-    expect(await runBc('c(0)\n', { mathlib: true })).toEqual({
-      out: '1.00000000000000000000\n',
-      err: '',
-      exitCode: 0,
-    })
-  })
-
-  it('-l arctangent of one', async () => {
-    expect(await runBc('a(1)\n', { mathlib: true })).toEqual({
-      out: '.78539816339744830961\n',
-      err: '',
-      exitCode: 0,
-    })
-  })
-
-  it('-l log of one is a bare zero', async () => {
-    expect(await runBc('l(1)\n', { mathlib: true })).toEqual({ out: '0\n', err: '', exitCode: 0 })
-  })
-
-  it('-l exponential of one', async () => {
+  it.each([
+    ['-l raises scale to 20', 'scale\n', '20\n'],
+    ['-l stops division truncating', '7/2\n', '3.50000000000000000000\n'],
+    ['-l sqrt', 'sqrt(2)\n', '1.41421356237309504880\n'],
+    ['-l sine of zero is a bare zero', 's(0)\n', '0\n'],
+    ['-l cosine of zero is padded', 'c(0)\n', '1.00000000000000000000\n'],
+    ['-l arctangent of one', 'a(1)\n', '.78539816339744830961\n'],
+    ['-l log of one is a bare zero', 'l(1)\n', '0\n'],
     // GNU: 2.71828182845904523536.
-    expect(await runBc('e(1)\n', { mathlib: true })).toEqual({
-      out: '2.71828182845904523536\n',
-      err: '',
-      exitCode: 0,
-    })
+    ['-l exponential of one', 'e(1)\n', '2.71828182845904523536\n'],
+  ] as const)('%s', async (_name, input, out) => {
+    await expectBc(input, out, '', { mathlib: true })
   })
 
   it('-l cosine and log are computed from series, not from a libm', async () => {
-    expect(await runBc('c(.1)\n', { mathlib: true })).toEqual({
-      out: '.99500416527802576609\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('l(3)\n', { mathlib: true })).toEqual({
-      out: '1.09861228866810969139\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('c(.1)\n', '.99500416527802576609\n', '', { mathlib: true })
+    await expectBc('l(3)\n', '1.09861228866810969139\n', '', { mathlib: true })
   })
 
   it('-l matches GNU exactly up to scale fifteen', async () => {
@@ -472,11 +356,7 @@ describe('bc', () => {
       ['scale=10; e(2)', '7.3890560989'],
     ]
     for (const [line, out] of want) {
-      expect(await runBc(line + '\n', { mathlib: true })).toEqual({
-        out: out + '\n',
-        err: '',
-        exitCode: 0,
-      })
+      await expectBc(line + '\n', out + '\n', '', { mathlib: true })
     }
   })
 
@@ -488,237 +368,177 @@ describe('bc', () => {
       ['e(2^10000-2^10000)', '1.00000000000000000000'],
     ]
     for (const [line, out] of want) {
-      expect(await runBc(line + '\n', { mathlib: true })).toEqual({
-        out: out + '\n',
-        err: '',
-        exitCode: 0,
-      })
+      await expectBc(line + '\n', out + '\n', '', { mathlib: true })
     }
   })
 
   it('-l log of a non-positive argument answers from scale', async () => {
-    expect(await runBc('scale=5; l(0)\n', { mathlib: true })).toEqual({
-      out: '-99999.00000\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('scale=5; l(-1)\n', { mathlib: true })).toEqual({
-      out: '-99999.00000\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('scale=5; l(0)\n', '-99999.00000\n', '', { mathlib: true })
+    await expectBc('scale=5; l(-1)\n', '-99999.00000\n', '', { mathlib: true })
   })
 
   it('divide by zero is non-fatal and later statements still run', async () => {
-    expect(await runBc('1/0\n2+2\n')).toEqual({
-      out: '4\n',
-      err: 'Runtime error (func=(main), adr=3): Divide by zero\n',
-      exitCode: 0,
-    })
+    await expectBc('1/0\n2+2\n', '4\n', 'Runtime error (func=(main), adr=3): Divide by zero\n')
   })
 
   it('modulo by zero has its own wording', async () => {
-    expect(await runBc('1%0\n')).toEqual({
-      out: '',
-      err: 'Runtime error (func=(main), adr=3): Modulo by zero\n',
-      exitCode: 0,
-    })
+    await expectBc('1%0\n', '', 'Runtime error (func=(main), adr=3): Modulo by zero\n')
   })
 
   it('skips blank lines', async () => {
-    expect(await runBc('1+1\n\n2+2\n')).toEqual({ out: '2\n4\n', err: '', exitCode: 0 })
+    await expectBc('1+1\n\n2+2\n', '2\n4\n')
   })
 
   it('a product truncates rather than rounding', async () => {
     // The decisive row: 1.5*2.5 is exactly 3.75 and the product's scale
     // is 1, so it has to be reduced. Rounding either way says 3.8.
-    expect(await runBc('1.5*2.5\n')).toEqual({ out: '3.7\n', err: '', exitCode: 0 })
+    await expectBc('1.5*2.5\n', '3.7\n')
   })
 
   it('the rest of the product truncation table', async () => {
-    expect(await runBc('0.7*0.7\n')).toEqual({ out: '.4\n', err: '', exitCode: 0 })
-    expect(await runBc('0.29*0.3\n')).toEqual({ out: '.08\n', err: '', exitCode: 0 })
+    await expectBc('0.7*0.7\n', '.4\n')
+    await expectBc('0.29*0.3\n', '.08\n')
   })
 
   it('truncation is toward zero, not floor', async () => {
     // A floor would answer -.5 and -3.8 here.
-    expect(await runBc('-0.7*0.7\n')).toEqual({ out: '-.4\n', err: '', exitCode: 0 })
-    expect(await runBc('-1.5*2.5\n')).toEqual({ out: '-3.7\n', err: '', exitCode: 0 })
-    expect(await runBc('1.5*-2.5\n')).toEqual({ out: '-3.7\n', err: '', exitCode: 0 })
-    expect(await runBc('0-1.5*2.5\n')).toEqual({ out: '-3.7\n', err: '', exitCode: 0 })
+    await expectBc('-0.7*0.7\n', '-.4\n')
+    await expectBc('-1.5*2.5\n', '-3.7\n')
+    await expectBc('1.5*-2.5\n', '-3.7\n')
+    await expectBc('0-1.5*2.5\n', '-3.7\n')
   })
 
   it('a quotient truncates rather than rounding', async () => {
-    expect(await runBc('scale=1; 2/3\n')).toEqual({ out: '.6\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=1; 7/8\n')).toEqual({ out: '.8\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=0; 9/10\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=1; 1.99/1\n')).toEqual({ out: '1.9\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=1; 1.95/1\n')).toEqual({ out: '1.9\n', err: '', exitCode: 0 })
+    await expectBc('scale=1; 2/3\n', '.6\n')
+    await expectBc('scale=1; 7/8\n', '.8\n')
+    await expectBc('scale=0; 9/10\n', '0\n')
+    await expectBc('scale=1; 1.99/1\n', '1.9\n')
+    await expectBc('scale=1; 1.95/1\n', '1.9\n')
   })
 
   it('a negative quotient truncates toward zero', async () => {
-    expect(await runBc('scale=1; -7/8\n')).toEqual({ out: '-.8\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=1; -2/3\n')).toEqual({ out: '-.6\n', err: '', exitCode: 0 })
+    await expectBc('scale=1; -7/8\n', '-.8\n')
+    await expectBc('scale=1; -2/3\n', '-.6\n')
     // An exact zero prints as a bare `0`, with no minus sign.
-    expect(await runBc('scale=0; -9/10\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
+    await expectBc('scale=0; -9/10\n', '0\n')
   })
 
   it('dividing by one at scale 0 rules out both rounding modes', async () => {
     // The cleanest tie set of all: `/1` reduces a literal without
     // changing its value. 0,1,2 rules out half-to-even (0,2,2) and
     // half-up (1,2,3) at once.
-    expect(await runBc('scale=0; 0.5/1\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=0; 1.5/1\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=0; 2.5/1\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=0; -1.5/1\n')).toEqual({ out: '-1\n', err: '', exitCode: 0 })
+    await expectBc('scale=0; 0.5/1\n', '0\n')
+    await expectBc('scale=0; 1.5/1\n', '1\n')
+    await expectBc('scale=0; 2.5/1\n', '2\n')
+    await expectBc('scale=0; -1.5/1\n', '-1\n')
   })
 
   it('powers and function results truncate too', async () => {
-    expect(await runBc('scale=1; 1.05^3\n')).toEqual({ out: '1.15\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=1; 1.5^2\n')).toEqual({ out: '2.2\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=2; sqrt(0.5)\n')).toEqual({ out: '.70\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=5; l(2)\n', { mathlib: true })).toEqual({
-      out: '.69314\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('scale=5; a(1)\n', { mathlib: true })).toEqual({
-      out: '.78539\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('scale=1; 1.05^3\n', '1.15\n')
+    await expectBc('scale=1; 1.5^2\n', '2.2\n')
+    await expectBc('scale=2; sqrt(0.5)\n', '.70\n')
+    await expectBc('scale=5; l(2)\n', '.69314\n', '', { mathlib: true })
+    await expectBc('scale=5; a(1)\n', '.78539\n', '', { mathlib: true })
   })
 
   it('a literal is never reduced, and neither is a sum', async () => {
-    expect(await runBc('scale=0; 1.9\n')).toEqual({ out: '1.9\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=0; 1.5\n')).toEqual({ out: '1.5\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=0; -1.5\n')).toEqual({ out: '-1.5\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=1; 1.99\n')).toEqual({ out: '1.99\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=0; 1.9+0\n')).toEqual({ out: '1.9\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=1; 1.25+1.25\n')).toEqual({ out: '2.50\n', err: '', exitCode: 0 })
+    await expectBc('scale=0; 1.9\n', '1.9\n')
+    await expectBc('scale=0; 1.5\n', '1.5\n')
+    await expectBc('scale=0; -1.5\n', '-1.5\n')
+    await expectBc('scale=1; 1.99\n', '1.99\n')
+    await expectBc('scale=0; 1.9+0\n', '1.9\n')
+    await expectBc('scale=1; 1.25+1.25\n', '2.50\n')
   })
 
   it('the value is reduced before it is formatted', async () => {
     // Formatting 0.4999999999 at one place would round it up to `.5`.
-    expect(await runBc('scale=1; 0.4999999999/1\n')).toEqual({ out: '.4\n', err: '', exitCode: 0 })
+    await expectBc('scale=1; 0.4999999999/1\n', '.4\n')
   })
 
   // -- Section P: the symbol table ------------------------------------
 
   it('an undefined variable reads as zero', async () => {
-    expect(await runBc('x\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
-    expect(await runBc('x+1\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
-    expect(await runBc('q*3+1\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
+    await expectBc('x\n', '0\n')
+    await expectBc('x+1\n', '1\n')
+    await expectBc('q*3+1\n', '1\n')
   })
 
   it('variables survive between statements', async () => {
-    expect(await runBc('x=5; x*2\n')).toEqual({ out: '10\n', err: '', exitCode: 0 })
-    expect(await runBc('abc=7\nabc+1\n')).toEqual({ out: '8\n', err: '', exitCode: 0 })
-    expect(await runBc('x=5\ny\nx+y\n')).toEqual({ out: '0\n5\n', err: '', exitCode: 0 })
+    await expectBc('x=5; x*2\n', '10\n')
+    await expectBc('abc=7\nabc+1\n', '8\n')
+    await expectBc('x=5\ny\nx+y\n', '0\n5\n')
   })
 
   it('a name is lowercase with digits and underscores', async () => {
-    expect(await runBc('x1=3; x1\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-    expect(await runBc('x_=1; x_\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
-    expect(await runBc('a_b=4; a_b\n')).toEqual({ out: '4\n', err: '', exitCode: 0 })
+    await expectBc('x1=3; x1\n', '3\n')
+    await expectBc('x_=1; x_\n', '1\n')
+    await expectBc('a_b=4; a_b\n', '4\n')
   })
 
   it('an assignment prints nothing but a parenthesised one does', async () => {
-    expect(await runBc('x=5\n')).toEqual({ out: '', err: '', exitCode: 0 })
-    expect(await runBc('(x=5)\n')).toEqual({ out: '5\n', err: '', exitCode: 0 })
-    expect(await runBc('x=y=3; x; y\n')).toEqual({ out: '3\n3\n', err: '', exitCode: 0 })
+    await expectBc('x=5\n', '')
+    await expectBc('(x=5)\n', '5\n')
+    await expectBc('x=y=3; x; y\n', '3\n3\n')
   })
 
   it('compound assignments', async () => {
-    expect(await runBc('x=1; x+=2; x\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-    expect(await runBc('x=1; x+=2\n')).toEqual({ out: '', err: '', exitCode: 0 })
-    expect(await runBc('x=10; x-=3; x\n')).toEqual({ out: '7\n', err: '', exitCode: 0 })
-    expect(await runBc('x=10; x*=3; x\n')).toEqual({ out: '30\n', err: '', exitCode: 0 })
-    expect(await runBc('x=10; x/=3; x\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-    expect(await runBc('x=10; x%=3; x\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
-    expect(await runBc('x=10; x^=2; x\n')).toEqual({ out: '100\n', err: '', exitCode: 0 })
+    await expectBc('x=1; x+=2; x\n', '3\n')
+    await expectBc('x=1; x+=2\n', '')
+    await expectBc('x=10; x-=3; x\n', '7\n')
+    await expectBc('x=10; x*=3; x\n', '30\n')
+    await expectBc('x=10; x/=3; x\n', '3\n')
+    await expectBc('x=10; x%=3; x\n', '1\n')
+    await expectBc('x=10; x^=2; x\n', '100\n')
   })
 
   it('an increment prints where an assignment does not', async () => {
-    expect(await runBc('x=5; x++; x\n')).toEqual({ out: '5\n6\n', err: '', exitCode: 0 })
-    expect(await runBc('x=5; ++x; x\n')).toEqual({ out: '6\n6\n', err: '', exitCode: 0 })
-    expect(await runBc('x=5; x--; x\n')).toEqual({ out: '5\n4\n', err: '', exitCode: 0 })
-    expect(await runBc('x=5; --x; x\n')).toEqual({ out: '4\n4\n', err: '', exitCode: 0 })
-    expect(await runBc('x=5; y=x++; y; x\n')).toEqual({ out: '5\n6\n', err: '', exitCode: 0 })
-    expect(await runBc('x=5; y=++x; y; x\n')).toEqual({ out: '6\n6\n', err: '', exitCode: 0 })
+    await expectBc('x=5; x++; x\n', '5\n6\n')
+    await expectBc('x=5; ++x; x\n', '6\n6\n')
+    await expectBc('x=5; x--; x\n', '5\n4\n')
+    await expectBc('x=5; --x; x\n', '4\n4\n')
+    await expectBc('x=5; y=x++; y; x\n', '5\n6\n')
+    await expectBc('x=5; y=++x; y; x\n', '6\n6\n')
   })
 
   it('=- is an assignment then a negation, not -=', async () => {
-    expect(await runBc('x=1; x =- 2; x\n')).toEqual({ out: '-2\n', err: '', exitCode: 0 })
+    await expectBc('x=1; x =- 2; x\n', '-2\n')
   })
 
   it('a variable carries its own scale', async () => {
-    expect(await runBc('scale=2; x=1/3; x\n')).toEqual({ out: '.33\n', err: '', exitCode: 0 })
-    expect(await runBc('x=1/3; scale=5; x\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
+    await expectBc('scale=2; x=1/3; x\n', '.33\n')
+    await expectBc('x=1/3; scale=5; x\n', '0\n')
     // The stored value is already truncated, so raising scale cannot
     // recover digits, and lowering it does not re-truncate.
-    expect(await runBc('scale=2; x=1/3; scale=5; x\n')).toEqual({
-      out: '.33\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('scale=2; x=1/3; scale=5; x+0\n')).toEqual({
-      out: '.33\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('scale=5; x=1/3; scale=1; x\n')).toEqual({
-      out: '.33333\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('scale=2; x=1/3; y=x*3; y\n')).toEqual({
-      out: '.99\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('scale=2; x=1/3; scale=5; x\n', '.33\n')
+    await expectBc('scale=2; x=1/3; scale=5; x+0\n', '.33\n')
+    await expectBc('scale=5; x=1/3; scale=1; x\n', '.33333\n')
+    await expectBc('scale=2; x=1/3; y=x*3; y\n', '.99\n')
   })
 
   it('an assignment does not reduce a literal', async () => {
-    expect(await runBc('scale=2; x=1.23456; x\n')).toEqual({
-      out: '1.23456\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('x=1.23456; scale\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
+    await expectBc('scale=2; x=1.23456; x\n', '1.23456\n')
+    await expectBc('x=1.23456; scale\n', '0\n')
   })
 
   it('uppercase letters are digits, not names', async () => {
     // A single digit keeps its own value whatever ibase is; every digit
     // of a multi-digit literal is clamped to ibase-1, so `FF` is 99.
-    expect(await runBc('A\n')).toEqual({ out: '10\n', err: '', exitCode: 0 })
-    expect(await runBc('X\n')).toEqual({ out: '33\n', err: '', exitCode: 0 })
-    expect(await runBc('Z\n')).toEqual({ out: '35\n', err: '', exitCode: 0 })
-    expect(await runBc('FF\n')).toEqual({ out: '99\n', err: '', exitCode: 0 })
+    await expectBc('A\n', '10\n')
+    await expectBc('X\n', '33\n')
+    await expectBc('Z\n', '35\n')
+    await expectBc('FF\n', '99\n')
   })
 
   it('assigning to an uppercase letter is a syntax error', async () => {
-    expect(await runBc('X=5\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('X=5\n', '', '(standard_in) 1: syntax error\n')
   })
 
   it('a mixed-case name is a syntax error', async () => {
-    expect(await runBc('aBc=1\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('aBc=1\n', '', '(standard_in) 1: syntax error\n')
   })
 
   it('a leading underscore is an illegal character', async () => {
-    expect(await runBc('_x=1\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: illegal character: _\n',
-      exitCode: 0,
-    })
+    await expectBc('_x=1\n', '', '(standard_in) 1: illegal character: _\n')
   })
 
   it('reserved words are not names', async () => {
@@ -734,97 +554,81 @@ describe('bc', () => {
       'read',
       'halt',
     ]) {
-      expect(await runBc(`${word}=1\n`)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(`${word}=1\n`, '', '(standard_in) 1: syntax error\n')
     }
   })
 
   it('variable and function namespaces are separate', async () => {
     // `s` the variable does not shadow `s` the sine under -l.
-    expect(await runBc('s=5; s; s(0)\n', { mathlib: true })).toEqual({
-      out: '5\n0\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('s=5; s\n')).toEqual({ out: '5\n', err: '', exitCode: 0 })
+    await expectBc('s=5; s; s(0)\n', '5\n0\n', '', { mathlib: true })
+    await expectBc('s=5; s\n', '5\n')
   })
 
   it('an unknown function is a runtime error', async () => {
-    expect(await runBc('foo(1)\n')).toEqual({
-      out: '',
-      err: 'Runtime error (func=(main), adr=3): Function foo not defined.\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      'foo(1)\n',
+      '',
+      'Runtime error (func=(main), adr=3): Function foo not defined.\n',
+    )
   })
 
   // -- Section P5: the registers --------------------------------------
 
   it('register defaults', async () => {
-    expect(await runBc('ibase; obase; scale\n')).toEqual({
-      out: '10\n10\n0\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('last\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
+    await expectBc('ibase; obase; scale\n', '10\n10\n0\n')
+    await expectBc('last\n', '0\n')
   })
 
   it('last tracks each printed statement', async () => {
-    expect(await runBc('1+1; last\n')).toEqual({ out: '2\n2\n', err: '', exitCode: 0 })
-    expect(await runBc('1+1; last+1; last\n')).toEqual({ out: '2\n3\n3\n', err: '', exitCode: 0 })
+    await expectBc('1+1; last\n', '2\n2\n')
+    await expectBc('1+1; last+1; last\n', '2\n3\n3\n')
   })
 
   it('a bare dot is an alias for last', async () => {
-    expect(await runBc('1+1; .\n')).toEqual({ out: '2\n2\n', err: '', exitCode: 0 })
-    expect(await runBc('x=5; .=9; last\n')).toEqual({ out: '9\n', err: '', exitCode: 0 })
+    await expectBc('1+1; .\n', '2\n2\n')
+    await expectBc('x=5; .=9; last\n', '9\n')
   })
 
   it('ibase reads literals in the input base', async () => {
-    expect(await runBc('ibase=16; FF\n')).toEqual({ out: '255\n', err: '', exitCode: 0 })
-    expect(await runBc('ibase=16; ibase\n')).toEqual({ out: '16\n', err: '', exitCode: 0 })
-    expect(await runBc('ibase=20; J\n')).toEqual({ out: '19\n', err: '', exitCode: 0 })
+    await expectBc('ibase=16; FF\n', '255\n')
+    await expectBc('ibase=16; ibase\n', '16\n')
+    await expectBc('ibase=20; J\n', '19\n')
   })
 
   it('obase prints results in the output base', async () => {
-    expect(await runBc('obase=16; 255\n')).toEqual({ out: 'FF\n', err: '', exitCode: 0 })
-    expect(await runBc('obase=2; 10\n')).toEqual({ out: '1010\n', err: '', exitCode: 0 })
+    await expectBc('obase=16; 255\n', 'FF\n')
+    await expectBc('obase=2; 10\n', '1010\n')
     // The trap: 16 printed in base 16 is `10`.
-    expect(await runBc('obase=16; obase\n')).toEqual({ out: '10\n', err: '', exitCode: 0 })
+    await expectBc('obase=16; obase\n', '10\n')
     // Fractional digits come out in the output base too.
-    expect(await runBc('obase=16; scale=4; 1/3\n')).toEqual({
-      out: '.5553\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('obase=16; scale=4; 1/3\n', '.5553\n')
   })
 
   it('an obase above sixteen prints two-digit groups', async () => {
     // GNU prints a base above 16 as space-separated decimal groups,
     // with a leading space: 255 at base 100 is exactly ` 02 55`.
-    expect(await runBc('obase=100; 255\n')).toEqual({ out: ' 02 55\n', err: '', exitCode: 0 })
+    await expectBc('obase=100; 255\n', ' 02 55\n')
   })
 
   it('a clamped register warns and still exits 0', async () => {
-    expect(await runBc('ibase=1; ibase\n')).toEqual({
-      out: '2\n',
-      err: 'Runtime warning (func=(main), adr=3): ibase too small, set to 2\n',
-      exitCode: 0,
-    })
-    expect(await runBc('obase=0; 5\n')).toEqual({
-      out: '101\n',
-      err: 'Runtime warning (func=(main), adr=3): obase too small, set to 2\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      'ibase=1; ibase\n',
+      '2\n',
+      'Runtime warning (func=(main), adr=3): ibase too small, set to 2\n',
+    )
+    await expectBc(
+      'obase=0; 5\n',
+      '101\n',
+      'Runtime warning (func=(main), adr=3): obase too small, set to 2\n',
+    )
     // GNU reports adr=4 for this one; the address is an internal
     // bytecode offset and is documented as not worth matching on, so
     // both hosts print the same constant everywhere.
-    expect(await runBc('scale=-1; scale\n')).toEqual({
-      out: '0\n',
-      err: 'Runtime warning (func=(main), adr=3): negative scale, set to 0\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      'scale=-1; scale\n',
+      '0\n',
+      'Runtime warning (func=(main), adr=3): negative scale, set to 0\n',
+    )
   })
 
   // -- Section M: a parse error is not fatal and the exit code is 0 ---
@@ -832,293 +636,189 @@ describe('bc', () => {
   it('an incomplete construct is charged to the next line', async () => {
     // Line 1 is a legal prefix, so the parser only fails when line 2
     // (here, the end of the input) arrives.
-    expect(await runBc('(1+2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 2: syntax error\n',
-      exitCode: 0,
-    })
-    expect(await runBc('1+\n')).toEqual({
-      out: '',
-      err: '(standard_in) 2: syntax error\n',
-      exitCode: 0,
-    })
-    expect(await runBc('scale=\n')).toEqual({
-      out: '',
-      err: '(standard_in) 2: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('(1+2\n', '', '(standard_in) 2: syntax error\n')
+    await expectBc('1+\n', '', '(standard_in) 2: syntax error\n')
+    await expectBc('scale=\n', '', '(standard_in) 2: syntax error\n')
   })
 
   it('an unexpected token is charged to its own line', async () => {
     for (const text of ['1+2)\n', '1 2\n', '1.2.3\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: syntax error\n')
     }
   })
 
   it('an illegal character has its own wording', async () => {
-    expect(await runBc('@\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: illegal character: @\n',
-      exitCode: 0,
-    })
+    await expectBc('@\n', '', '(standard_in) 1: illegal character: @\n')
   })
 
   it('evaluation continues after a parse error', async () => {
-    expect(await runBc('(1+2\n3+4\n')).toEqual({
-      out: '7\n',
-      err: '(standard_in) 2: syntax error\n',
-      exitCode: 0,
-    })
-    expect(await runBc('1 2\n5+5\n')).toEqual({
-      out: '10\n',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('(1+2\n3+4\n', '7\n', '(standard_in) 2: syntax error\n')
+    await expectBc('1 2\n5+5\n', '10\n', '(standard_in) 1: syntax error\n')
   })
 
   it('line numbers are absolute within the invocation', async () => {
-    expect(await runBc('1+1\n@\n2+2\n')).toEqual({
-      out: '2\n4\n',
-      err: '(standard_in) 2: illegal character: @\n',
-      exitCode: 0,
-    })
-    expect(await runBc('1 2\n3 4\n9+9\n')).toEqual({
-      out: '18\n',
-      err: '(standard_in) 1: syntax error\n(standard_in) 2: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('1+1\n@\n2+2\n', '2\n4\n', '(standard_in) 2: illegal character: @\n')
+    await expectBc(
+      '1 2\n3 4\n9+9\n',
+      '18\n',
+      '(standard_in) 1: syntax error\n(standard_in) 2: syntax error\n',
+    )
   })
 
   // -- Section W: comments, quit/halt, the builtins and ++ tokenization
 
   it('a hash comment runs to the end of the line', async () => {
-    expect(await runBc('# comment\n')).toEqual({ out: '', err: '', exitCode: 0 })
-    expect(await runBc('1+1 # trailing\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
-    expect(await runBc('1+1#c\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
+    await expectBc('# comment\n', '')
+    await expectBc('1+1 # trailing\n', '2\n')
+    await expectBc('1+1#c\n', '2\n')
     // The newline is still the statement terminator, so the next line is
     // a separate statement rather than being glued on.
-    expect(await runBc('1+1 #c\n2+2\n')).toEqual({ out: '2\n4\n', err: '', exitCode: 0 })
+    await expectBc('1+1 #c\n2+2\n', '2\n4\n')
   })
 
   it('a comment does not split on its semicolons', async () => {
     // The statement splitter cuts on `;`, so comment removal has to come
     // first or a `;` inside a comment would cut the line in half.
-    expect(await runBc('1+1 # a;b;c\n2+2\n')).toEqual({ out: '2\n4\n', err: '', exitCode: 0 })
-    expect(await runBc('1;#c;2\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
+    await expectBc('1+1 # a;b;c\n2+2\n', '2\n4\n')
+    await expectBc('1;#c;2\n', '1\n')
   })
 
   it('a comment line still advances the line counter', async () => {
     // The whole reason comments matter for diagnostics: GNU charges the
     // second illegal character to line 3, not line 2.
-    expect(await runBc('@\n#nope\n$\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: illegal character: @\n(standard_in) 3: illegal character: $\n',
-      exitCode: 0,
-    })
-    expect(await runBc('1+1 #c\n@\n')).toEqual({
-      out: '2\n',
-      err: '(standard_in) 2: illegal character: @\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      '@\n#nope\n$\n',
+      '',
+      '(standard_in) 1: illegal character: @\n(standard_in) 3: illegal character: $\n',
+    )
+    await expectBc('1+1 #c\n@\n', '2\n', '(standard_in) 2: illegal character: @\n')
   })
 
   it('block comments separate tokens rather than vanishing', async () => {
-    expect(await runBc('/* block */ 1+1\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
-    expect(await runBc('1+/*c*/2\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-    expect(await runBc('x/*c*/=5;x\n')).toEqual({ out: '5\n', err: '', exitCode: 0 })
+    await expectBc('/* block */ 1+1\n', '2\n')
+    await expectBc('1+/*c*/2\n', '3\n')
+    await expectBc('x/*c*/=5;x\n', '5\n')
     // `1/*c*/2` is `1 2`, so it is a syntax error rather than `12`.
-    expect(await runBc('1/*c*/2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('1/*c*/2\n', '', '(standard_in) 1: syntax error\n')
   })
 
   it('a block comment spanning lines advances the counter', async () => {
     // The comment's newlines count, but they do not end the statement.
-    expect(await runBc('1+1/*\n*/+1\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-    expect(await runBc('/*\nmulti\n*/@\n')).toEqual({
-      out: '',
-      err: '(standard_in) 3: illegal character: @\n',
-      exitCode: 0,
-    })
+    await expectBc('1+1/*\n*/+1\n', '3\n')
+    await expectBc('/*\nmulti\n*/@\n', '', '(standard_in) 3: illegal character: @\n')
     // The illegal character sits on line 2 although its statement starts
     // on line 1, which is why the diagnostic maps an offset to a line.
-    expect(await runBc('1+1/*\n*/ @\n')).toEqual({
-      out: '',
-      err: '(standard_in) 2: illegal character: @\n',
-      exitCode: 0,
-    })
+    await expectBc('1+1/*\n*/ @\n', '', '(standard_in) 2: illegal character: @\n')
   })
 
   it('an unterminated block comment has its own wording', async () => {
     // GNU reports this one with no input name and no line number, and
     // the statements it was still reading never run.
-    expect(await runBc('1+1\n/* unterminated\n')).toEqual({
-      out: '2\n',
-      err: 'EOF encountered in a comment.\n',
-      exitCode: 0,
-    })
+    await expectBc('1+1\n/* unterminated\n', '2\n', 'EOF encountered in a comment.\n')
   })
 
   it('quit ends the run at lex time', async () => {
-    expect(await runBc('quit\n')).toEqual({ out: '', err: '', exitCode: 0 })
+    await expectBc('quit\n', '')
     // Earlier lines have already printed; later ones are never read.
-    expect(await runBc('1+1\nquit\n2+2\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
+    await expectBc('1+1\nquit\n2+2\n', '2\n')
     // Nothing after it on its own line is even scanned, so neither the
     // trailing expression nor the illegal character is reported.
-    expect(await runBc('quit 1+1\n')).toEqual({ out: '', err: '', exitCode: 0 })
-    expect(await runBc('quit@\n')).toEqual({ out: '', err: '', exitCode: 0 })
+    await expectBc('quit 1+1\n', '')
+    await expectBc('quit@\n', '')
   })
 
   it('a line a quit cuts short is parsed but not executed', async () => {
     // GNU compiles a line and runs it at its newline, and `quit` exits
     // before that newline arrives, so `1+1` never prints and `1/0` never
     // divides -- but a syntax error on the same line is still reported.
-    expect(await runBc('1+1;quit\n3+3\n')).toEqual({ out: '', err: '', exitCode: 0 })
-    expect(await runBc('1/0;quit\n3+3\n')).toEqual({ out: '', err: '', exitCode: 0 })
-    expect(await runBc('1 2;quit\n3+3\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('1+1;quit\n3+3\n', '')
+    await expectBc('1/0;quit\n3+3\n', '')
+    await expectBc('1 2;quit\n3+3\n', '', '(standard_in) 1: syntax error\n')
   })
 
   it('quit is only a whole word and never inside a comment', async () => {
-    expect(await runBc('quitx\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
-    expect(await runBc('1+1 #quit\n2+2\n')).toEqual({ out: '2\n4\n', err: '', exitCode: 0 })
-    expect(await runBc('/*quit*/1+1\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
+    await expectBc('quitx\n', '0\n')
+    await expectBc('1+1 #quit\n2+2\n', '2\n4\n')
+    await expectBc('/*quit*/1+1\n', '2\n')
   })
 
   it('quit anywhere but a statement start is also a syntax error', async () => {
     // GNU hands `quit` to the parser, which refuses it mid-expression and
     // still ends the run, so nothing after it is evaluated either.
-    expect(await runBc('1 quit\n2+2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
-    expect(await runBc('1+quit\n2+2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('1 quit\n2+2\n', '', '(standard_in) 1: syntax error\n')
+    await expectBc('1+quit\n2+2\n', '', '(standard_in) 1: syntax error\n')
   })
 
   it('halt is a runtime statement, not a lexer exit', async () => {
-    expect(await runBc('halt\n')).toEqual({ out: '', err: '', exitCode: 0 })
-    expect(await runBc('1+1\nhalt\n2+2\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
+    await expectBc('halt\n', '')
+    await expectBc('1+1\nhalt\n2+2\n', '2\n')
     // The difference from `quit`: everything earlier on halt's own line
     // has already run and printed by the time halt is reached.
-    expect(await runBc('1+1;halt;2+2\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
-    expect(await runBc('x=5;halt;x\n')).toEqual({ out: '', err: '', exitCode: 0 })
+    await expectBc('1+1;halt;2+2\n', '2\n')
+    await expectBc('x=5;halt;x\n', '')
     // And nothing after it is read, so the illegal character never is.
-    expect(await runBc('1+1\nhalt\n@\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
+    await expectBc('1+1\nhalt\n@\n', '2\n')
   })
 
   it('halt with anything after it stays a syntax error', async () => {
     // `halt` is a statement, so it is not an expression operand either.
     for (const text of ['halt 1+1\n', '1+halt\n', 'x=halt\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: syntax error\n')
     }
-    expect(await runBc('haltx\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
+    await expectBc('haltx\n', '0\n')
   })
 
   it('length counts significant digits', async () => {
-    expect(await runBc('length(0)\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
-    expect(await runBc('length(100)\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-    expect(await runBc('length(-123)\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-    expect(await runBc('length(1.23456)\n')).toEqual({ out: '6\n', err: '', exitCode: 0 })
-    expect(await runBc('length(1.230)\n')).toEqual({ out: '4\n', err: '', exitCode: 0 })
+    await expectBc('length(0)\n', '1\n')
+    await expectBc('length(100)\n', '3\n')
+    await expectBc('length(-123)\n', '3\n')
+    await expectBc('length(1.23456)\n', '6\n')
+    await expectBc('length(1.230)\n', '4\n')
     // The integer part's leading zeros do not count and the fraction's
     // do, so `0.5` is 1 digit and `0.05` is 2.
-    expect(await runBc('length(0.5)\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
-    expect(await runBc('length(0.05)\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
-    expect(await runBc('length(007)\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
-    expect(await runBc('length(0.000)\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-    expect(await runBc('length(2^100)\n')).toEqual({ out: '31\n', err: '', exitCode: 0 })
+    await expectBc('length(0.5)\n', '1\n')
+    await expectBc('length(0.05)\n', '2\n')
+    await expectBc('length(007)\n', '1\n')
+    await expectBc('length(0.000)\n', '3\n')
+    await expectBc('length(2^100)\n', '31\n')
   })
 
   it('scale of a value is the scale it carries', async () => {
-    expect(await runBc('scale(0)\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
-    expect(await runBc('scale(1.230)\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-    expect(await runBc('scale(1.23456)\n')).toEqual({ out: '5\n', err: '', exitCode: 0 })
+    await expectBc('scale(0)\n', '0\n')
+    await expectBc('scale(1.230)\n', '3\n')
+    await expectBc('scale(1.23456)\n', '5\n')
     // A literal is not reduced, so the global scale does not touch it.
-    expect(await runBc('scale=2;scale(1.23456)\n')).toEqual({ out: '5\n', err: '', exitCode: 0 })
-    expect(await runBc('scale(2^100)\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
-    expect(await runBc('x=1.50;length(x);scale(x)\n')).toEqual({
-      out: '3\n2\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('scale=2;scale(1.23456)\n', '5\n')
+    await expectBc('scale(2^100)\n', '0\n')
+    await expectBc('x=1.50;length(x);scale(x)\n', '3\n2\n')
   })
 
   it('both builtins follow the global scale of a quotient', async () => {
     // At the default scale of 0, `1/3` is 0, so both answer for that.
-    expect(await runBc('length(1/3)\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
-    expect(await runBc('scale(1/3)\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
-    expect(await runBc('scale=3;length(1/3);scale(1/3)\n')).toEqual({
-      out: '3\n3\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('length(1/3)\n', '1\n')
+    await expectBc('scale(1/3)\n', '0\n')
+    await expectBc('scale=3;length(1/3);scale(1/3)\n', '3\n3\n')
     // `-l` only moves the initial scale, which both builtins then see.
-    expect(await runBc('length(1/3)\n', { mathlib: true })).toEqual({
-      out: '20\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('scale(1/3)\n', { mathlib: true })).toEqual({
-      out: '20\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('length(0)\n', { mathlib: true })).toEqual({
-      out: '1\n',
-      err: '',
-      exitCode: 0,
-    })
-    expect(await runBc('scale(0)\n', { mathlib: true })).toEqual({
-      out: '0\n',
-      err: '',
-      exitCode: 0,
-    })
+    await expectBc('length(1/3)\n', '20\n', '', { mathlib: true })
+    await expectBc('scale(1/3)\n', '20\n', '', { mathlib: true })
+    await expectBc('length(0)\n', '1\n', '', { mathlib: true })
+    await expectBc('scale(0)\n', '0\n', '', { mathlib: true })
   })
 
   it('a builtin needs its argument and only one', async () => {
     for (const text of ['length()\n', 'scale()\n', 'length(1,2)\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: syntax error\n')
     }
     // `scale` stays a readable register when no `(` follows it.
-    expect(await runBc('scale\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
-    expect(await runBc('length=2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('scale\n', '0\n')
+    await expectBc('length=2\n', '', '(standard_in) 1: syntax error\n')
   })
 
   it('a builtin without its paren is an incomplete construct', async () => {
     // A legal prefix, so GNU charges the failure to the next line -- the
     // same rule `sqrt` follows.
     for (const text of ['length\n', 'sqrt\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 2: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 2: syntax error\n')
     }
   })
 
@@ -1126,56 +826,36 @@ describe('bc', () => {
     // GNU's lexer reads `++` and `--` as single tokens, so `1++2` is a
     // syntax error rather than `1 + (+2)`.
     for (const text of ['1++2\n', '1--2\n', '1+++2\n', '1---2\n', '1++\n', '5++2\n', '5++\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: syntax error\n')
     }
-    expect(await runBc('1- -2\n')).toEqual({ out: '3\n', err: '', exitCode: 0 })
-    expect(await runBc('1+ +2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('1- -2\n', '3\n')
+    await expectBc('1+ +2\n', '', '(standard_in) 1: syntax error\n')
     // A postfix step still binds to its name, so these keep working.
-    expect(await runBc('x=5; x++ + 1\n')).toEqual({ out: '6\n', err: '', exitCode: 0 })
-    expect(await runBc('x=5;x+++1;x\n')).toEqual({ out: '6\n6\n', err: '', exitCode: 0 })
+    await expectBc('x=5; x++ + 1\n', '6\n')
+    await expectBc('x=5;x+++1;x\n', '6\n6\n')
   })
 
   it('there is no unary plus', async () => {
     for (const text of ['+5\n', '2-+3\n', '(+5)\n', 'x=+5\n', '++5\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: syntax error\n')
     }
     // Unary minus does exist, so these are the control rows.
-    expect(await runBc('-5\n')).toEqual({ out: '-5\n', err: '', exitCode: 0 })
-    expect(await runBc('2+-3\n')).toEqual({ out: '-1\n', err: '', exitCode: 0 })
+    await expectBc('-5\n', '-5\n')
+    await expectBc('2+-3\n', '-1\n')
   })
 
   it('a bare sign charges the two to different lines', async () => {
     // `+` cannot start an expression at all, so it is charged to its own
     // line; `-` is a legal prefix, so it is charged to the next one.
-    expect(await runBc('+\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
-    expect(await runBc('-\n')).toEqual({
-      out: '',
-      err: '(standard_in) 2: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('+\n', '', '(standard_in) 1: syntax error\n')
+    await expectBc('-\n', '', '(standard_in) 2: syntax error\n')
   })
 
   it('prefix and postfix steps on an undefined name', async () => {
-    expect(await runBc('++x\n')).toEqual({ out: '1\n', err: '', exitCode: 0 })
-    expect(await runBc('x++\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
-    expect(await runBc('--x\n')).toEqual({ out: '-1\n', err: '', exitCode: 0 })
-    expect(await runBc('x--\n')).toEqual({ out: '0\n', err: '', exitCode: 0 })
+    await expectBc('++x\n', '1\n')
+    await expectBc('x++\n', '0\n')
+    await expectBc('--x\n', '-1\n')
+    await expectBc('x--\n', '0\n')
   })
 
   // -- Section Z: a parse error discards the whole line ---------------
@@ -1186,51 +866,34 @@ describe('bc', () => {
 
   it('a parse error discards the whole line', async () => {
     for (const text of ['1 2;5+5\n', '5+5;1 2\n', 'x=5;1 2;x\n', 'scale=2;7/2;1 2\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: syntax error\n')
     }
     // Only the bad line is discarded; the next one still runs.
-    expect(await runBc('1 2; 5+5\n9+9\n')).toEqual({
-      out: '18\n',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
-    expect(await runBc('1+1;1 2\n2+2\n')).toEqual({
-      out: '4\n',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('1 2; 5+5\n9+9\n', '18\n', '(standard_in) 1: syntax error\n')
+    await expectBc('1+1;1 2\n2+2\n', '4\n', '(standard_in) 1: syntax error\n')
   })
 
   it('each bad statement on a line still reports', async () => {
     // The discard is about output, not diagnostics: two bad statements on
     // one line are two syntax errors, both charged to that line.
-    expect(await runBc('1 2;3 4\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
-    expect(await runBc('1 2;3 4;5 6\n')).toEqual({
-      out: '',
-      err:
-        '(standard_in) 1: syntax error\n' +
+    await expectBc(
+      '1 2;3 4\n',
+      '',
+      '(standard_in) 1: syntax error\n(standard_in) 1: syntax error\n',
+    )
+    await expectBc(
+      '1 2;3 4;5 6\n',
+      '',
+      '(standard_in) 1: syntax error\n' +
         '(standard_in) 1: syntax error\n' +
         '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    )
   })
 
   it('a discarded line rolls back every write', async () => {
     // None of the line ran, so neither did its assignments -- the symbol
     // table and all three registers go back to what they were.
-    expect(await runBc('x=5;1 2\nx\n')).toEqual({
-      out: '0\n',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('x=5;1 2\nx\n', '0\n', '(standard_in) 1: syntax error\n')
     expect((await runBc('x=5;x=6;1 2\nx\n')).out).toBe('0\n')
     expect((await runBc('ibase=1;1 2\nibase\n')).out).toBe('10\n')
     expect((await runBc('scale=3;1 2\nscale\n')).out).toBe('0\n')
@@ -1244,11 +907,7 @@ describe('bc', () => {
     // its clamped register never happened either.
     const texts = ['1/0;1 2\n', '1 2;1/0\n', 'foo(1);1 2\n', '1 2;foo(1)\n', 'ibase=1;1 2\n']
     for (const text of texts) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: syntax error\n')
     }
   })
 
@@ -1256,11 +915,7 @@ describe('bc', () => {
     // Only a *parse* failure discards. A runtime error is non-fatal, the
     // values already printed on its line stay printed, and the writes
     // already made stay made.
-    expect(await runBc('2+2;1/0\n')).toEqual({
-      out: '4\n',
-      err: 'Runtime error (func=(main), adr=3): Divide by zero\n',
-      exitCode: 0,
-    })
+    await expectBc('2+2;1/0\n', '4\n', 'Runtime error (func=(main), adr=3): Divide by zero\n')
     expect((await runBc('x=5;1/0\nx\n')).out).toBe('5\n')
     expect((await runBc('ibase=1;1+1;ibase\n')).out).toBe('2\n2\n')
   })
@@ -1278,53 +933,33 @@ describe('bc', () => {
       'halt;2^1000000 2\nx\n',
     ]
     for (const text of texts) {
-      expect(await runBc(text)).toEqual({
-        out: '0\n',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '0\n', '(standard_in) 1: syntax error\n')
     }
-    expect(await runBc('print "a", 1/0 2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('print "a", 1/0 2\n', '', '(standard_in) 1: syntax error\n')
   })
 
   it('the discarded unit is the logical line', async () => {
     // A block comment stretches one statement list over two input lines,
     // and the whole list is still one unit: the `1+1` is discarded by the
     // illegal character that sits on input line 2.
-    expect(await runBc('1+1/*\n*/;@\nx\n')).toEqual({
-      out: '0\n',
-      err: '(standard_in) 2: illegal character: @\n',
-      exitCode: 0,
-    })
+    await expectBc('1+1/*\n*/;@\nx\n', '0\n', '(standard_in) 2: illegal character: @\n')
   })
 
   it('a halt on a discarded line does not run', async () => {
     // GNU compiles the whole line before running any of it, so a halt on
     // a line that does not parse never happens and the run carries on.
-    expect(await runBc('1+1;halt;1 2\n3+3\n')).toEqual({
-      out: '6\n',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('1+1;halt;1 2\n3+3\n', '6\n', '(standard_in) 1: syntax error\n')
     expect((await runBc('1 2;halt\n3+3\n')).out).toBe('6\n')
     expect((await runBc('halt;1 2\n3+3\n')).out).toBe('6\n')
     // And a halt on a line that does parse still ends the run.
-    expect(await runBc('1+1;halt;2+2\n3+3\n')).toEqual({ out: '2\n', err: '', exitCode: 0 })
+    await expectBc('1+1;halt;2+2\n3+3\n', '2\n')
   })
 
   it('the discard does not disturb quit', async () => {
     // A `quit` line is already never executed, so the only thing the
     // discard adds is that its parse errors are still reported.
-    expect(await runBc('x=5;1 2;quit\nx\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
-    expect(await runBc('1+1;quit;1 2\n')).toEqual({ out: '', err: '', exitCode: 0 })
+    await expectBc('x=5;1 2;quit\nx\n', '', '(standard_in) 1: syntax error\n')
+    await expectBc('1+1;quit;1 2\n', '')
     // An earlier line's output is still safe from both of them.
     expect((await runBc('1+1\n2+2\n1 2;x\n3+3\n')).out).toBe('2\n4\n6\n')
     expect((await runBc('1+1\n2+2\nquit\n3+3\n')).out).toBe('2\n4\n')
@@ -1335,11 +970,7 @@ describe('bc', () => {
   // rules are about different scopes, and only a parse error rolls back.
 
   it('a runtime error abandons the rest of its line', async () => {
-    expect(await runBc('1/0;2+2\n')).toEqual({
-      out: '',
-      err: 'Runtime error (func=(main), adr=3): Divide by zero\n',
-      exitCode: 0,
-    })
+    await expectBc('1/0;2+2\n', '', 'Runtime error (func=(main), adr=3): Divide by zero\n')
     // Non-fatal across lines, as before: the next line still runs.
     expect((await runBc('1/0;2+2\n3+3\n')).out).toBe('6\n')
     // A statement before the error keeps its printed value.
@@ -1357,21 +988,21 @@ describe('bc', () => {
   })
 
   it('an undefined function abandons the line the same way', async () => {
-    expect(await runBc('1+1;foo(1);2+2\n')).toEqual({
-      out: '2\n',
-      err: 'Runtime error (func=(main), adr=3): Function foo not defined.\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      '1+1;foo(1);2+2\n',
+      '2\n',
+      'Runtime error (func=(main), adr=3): Function foo not defined.\n',
+    )
     expect((await runBc('s(0);2+2\n')).out).toBe('')
   })
 
   it('a runtime warning is not an error and abandons nothing', async () => {
     // `ibase=1` warns and carries on, where `1/0` stops the line.
-    expect(await runBc('ibase=1;2+2\n')).toEqual({
-      out: '4\n',
-      err: 'Runtime warning (func=(main), adr=3): ibase too small, set to 2\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      'ibase=1;2+2\n',
+      '4\n',
+      'Runtime warning (func=(main), adr=3): ibase too small, set to 2\n',
+    )
     expect((await runBc('ibase=1;1+1;ibase\n')).out).toBe('2\n2\n')
   })
 
@@ -1380,17 +1011,13 @@ describe('bc', () => {
     expect((await runBc('1/0;halt;2+2\n3+3\n')).out).toBe('6\n')
     expect((await runBc('1+1;1/0;halt\n3+3\n')).out).toBe('2\n6\n')
     // The other order: halt first, so the division never happens.
-    expect(await runBc('halt;1/0\n3+3\n')).toEqual({ out: '', err: '', exitCode: 0 })
+    await expectBc('halt;1/0\n3+3\n', '')
     // And a `quit` line never runs at all, error included.
-    expect(await runBc('1/0;quit\n3+3\n')).toEqual({ out: '', err: '', exitCode: 0 })
+    await expectBc('1/0;quit\n3+3\n', '')
   })
 
   it('a parse error still outranks a runtime one on its line', async () => {
-    expect(await runBc('1/0;1 2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('1/0;1 2\n', '', '(standard_in) 1: syntax error\n')
     expect((await runBc('1/0;3 4\n5+5\n')).out).toBe('10\n')
   })
 
@@ -1414,11 +1041,7 @@ describe('bc', () => {
       '(1+2;3\n',
     ]
     for (const text of texts) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: syntax error\n')
     }
     // The line is discarded too, so the assignment before it is undone.
     expect((await runBc('(1+;x=5\nx\n')).out).toBe('0\n')
@@ -1428,29 +1051,21 @@ describe('bc', () => {
     // The control rows: nothing follows, so the newline is the token that
     // fails and it has already moved the counter on.
     for (const text of ['x=5;(1+\n', '1+\n', 'scale=\n', '(1+2\n', 'x=5;-\n', '-\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 2: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 2: syntax error\n')
     }
   })
 
   it('the terminating semicolon carries its own line', async () => {
     // A block comment moves the `;` onto input line 2, and the diagnostic
     // follows it there rather than staying with the statement's start.
-    expect(await runBc('1+/*\n*/;2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 2: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('1+/*\n*/;2\n', '', '(standard_in) 2: syntax error\n')
     // An illegal character after such a `;` is still reported by itself,
     // and both diagnostics land on line 1.
-    expect(await runBc('1+;@\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n(standard_in) 1: illegal character: @\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      '1+;@\n',
+      '',
+      '(standard_in) 1: syntax error\n(standard_in) 1: illegal character: @\n',
+    )
   })
 
   // -- `print` and string statements ------------------------------------
@@ -1498,11 +1113,7 @@ describe('bc', () => {
     // `last` is state, so a syntax error later on the line rolls it back
     // with everything else the line wrote.
     expect((await runBc('print 5\nlast\n')).out).toBe('55\n')
-    expect(await runBc('print 5; 1 2\nlast\n')).toEqual({
-      out: '0\n',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('print 5; 1 2\nlast\n', '0\n', '(standard_in) 1: syntax error\n')
     // A runtime error does not roll it back: the element before it
     // stands.
     expect((await runBc('print 5, 1/0\nlast\n')).out).toBe('55\n')
@@ -1557,21 +1168,13 @@ describe('bc', () => {
 
   it('a string is never an expression', async () => {
     for (const text of ['1+"a"\n', '"a"1\n', 'print "a" "b"\n', 'print "a" 1\n', 'print , "a"\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: syntax error\n')
     }
   })
 
   it('print stays a reserved word', async () => {
     for (const text of ['print=1\n', '1+print\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: syntax error\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: syntax error\n')
     }
     // Only a whole identifier is the keyword.
     expect((await runBc('printx=5\nprintx\n')).out).toBe('5\n')
@@ -1582,24 +1185,12 @@ describe('bc', () => {
   it('print with no element is charged to the next line', async () => {
     // A legal prefix that ran out of input, so GNU charges the newline's
     // line rather than the keyword's, and the next line still runs.
-    expect(await runBc('print\n1+1\n')).toEqual({
-      out: '2\n',
-      err: '(standard_in) 2: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('print\n1+1\n', '2\n', '(standard_in) 2: syntax error\n')
     // A trailing comma is the same shape.
-    expect(await runBc('print "a",\n')).toEqual({
-      out: '',
-      err: '(standard_in) 2: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('print "a",\n', '', '(standard_in) 2: syntax error\n')
     // A second element with nothing between them is not: `2` is the
     // token that fails, and it sits on its own line.
-    expect(await runBc('print 1 2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('print 1 2\n', '', '(standard_in) 1: syntax error\n')
   })
 
   it('a string hides a separator and a comment', async () => {
@@ -1617,11 +1208,7 @@ describe('bc', () => {
     // The token has no line limit, so the statement stays open and the
     // line counter still advances: the `1 2` below is on line 3.
     expect((await runBc('print "a\nb"\n')).out).toBe('a\nb')
-    expect(await runBc('print "a\nb"\n1 2\n')).toEqual({
-      out: 'a\nb',
-      err: '(standard_in) 3: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('print "a\nb"\n1 2\n', 'a\nb', '(standard_in) 3: syntax error\n')
     // A `#` or a `/*` on the string's later line is content too.
     expect((await runBc('print "a\nb # c"\nprint "d"\n')).out).toBe('a\nb # cd')
     expect((await runBc('print "a\n/*x*/b"\nprint "d"\n')).out).toBe('a\n/*x*/bd')
@@ -1633,51 +1220,35 @@ describe('bc', () => {
     // way `@` is and scanning resumes right after it -- the next line
     // runs, comments included.
     for (const text of ['"abc\n', 'print "abc\n', '1+"abc\n']) {
-      expect(await runBc(text)).toEqual({
-        out: '',
-        err: '(standard_in) 1: illegal character: "\n',
-        exitCode: 0,
-      })
+      await expectBc(text, '', '(standard_in) 1: illegal character: "\n')
     }
-    expect(await runBc('"abc\n1+1\n')).toEqual({
-      out: '2\n',
-      err: '(standard_in) 1: illegal character: "\n',
-      exitCode: 0,
-    })
+    await expectBc('"abc\n1+1\n', '2\n', '(standard_in) 1: illegal character: "\n')
     // The `;` behind it still separates, so the `1 2` is its own bad
     // statement and reports separately.
-    expect(await runBc('"abc; 1 2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: illegal character: "\n(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      '"abc; 1 2\n',
+      '',
+      '(standard_in) 1: illegal character: "\n(standard_in) 1: syntax error\n',
+    )
     // Two quotes on different lines are one token, so nothing is
     // illegal: the `def` after it is simply a name in the wrong place.
-    expect(await runBc('"abc\n"def\n')).toEqual({
-      out: '',
-      err: '(standard_in) 2: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('"abc\n"def\n', '', '(standard_in) 2: syntax error\n')
   })
 
   it('a syntax error discards what its line printed', async () => {
     // GNU compiles a whole line before running any of it, so a later
     // statement's refusal undoes an earlier one's `print`.
-    expect(await runBc('print "x"; 1 2\n')).toEqual({
-      out: '',
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc('print "x"; 1 2\n', '', '(standard_in) 1: syntax error\n')
   })
 
   it('a runtime error keeps what the statement already wrote', async () => {
     // A runtime error is not a parse error: everything written before it
     // stays, the rest of the line is abandoned, and the next line runs.
-    expect(await runBc('print "a", 1/0, "z"\n')).toEqual({
-      out: 'a',
-      err: 'Runtime error (func=(main), adr=3): Divide by zero\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      'print "a", 1/0, "z"\n',
+      'a',
+      'Runtime error (func=(main), adr=3): Divide by zero\n',
+    )
     expect((await runBc('print "x", 1/0\n2+2\n')).out).toBe('x4\n')
   })
 
@@ -1733,11 +1304,11 @@ describe('bc', () => {
   it('a discarded line rolls the column back', async () => {
     // The line never ran, so its `print` never moved the counter and the
     // 20 characters after it do not fold.
-    expect(await runBc(`print "${'x'.repeat(60)}"; 1 2\nprint "${'y'.repeat(20)}"\n`)).toEqual({
-      out: 'y'.repeat(20),
-      err: '(standard_in) 1: syntax error\n',
-      exitCode: 0,
-    })
+    await expectBc(
+      `print "${'x'.repeat(60)}"; 1 2\nprint "${'y'.repeat(20)}"\n`,
+      'y'.repeat(20),
+      '(standard_in) 1: syntax error\n',
+    )
     // A runtime error does not roll it back: the 60 characters stand.
     expect((await runBc(`print "${'x'.repeat(60)}", 1/0\nprint "${'y'.repeat(20)}"\n`)).out).toBe(
       `${'x'.repeat(60)}${'y'.repeat(8)}\\\n${'y'.repeat(12)}`,

@@ -16,7 +16,10 @@ import { describe, expect, it } from 'vitest'
 import { eacces, eexist, enoent, fsError } from '../../errors/fs.ts'
 import { PathSpec } from '../../types.ts'
 import type { Files } from '../../workspace/files.ts'
-import { ensureDir, firstText, readOperand } from './operand.ts'
+import { flagOccurrences, FlagView } from '../spec/flag_view.ts'
+import type { FlagValue, ParsedFlagValue } from '../spec/types.ts'
+import { ensureDir, firstText, flagObject, jsonObject, readOperand } from './operand.ts'
+import type { FlagInput } from './types.ts'
 
 const ENC = new TextEncoder()
 
@@ -100,4 +103,135 @@ describe('ensureDir', () => {
     await expect(ensureDir(vfs, path('/a/denied'))).rejects.toMatchObject({ code: 'EACCES' })
     expect(created).toEqual([])
   })
+})
+
+describe('jsonObject', () => {
+  it('reads one object', () => {
+    expect(jsonObject(['{"b": [1, 2], "a": "x"}'])).toEqual({ b: [1, 2], a: 'x' })
+  })
+
+  it('reads a whole-number float as an integer', () => {
+    expect(jsonObject(['{"a": 5.0, "b": 1e2, "c": 1.5}'])).toEqual({ a: 5, b: 100, c: 1.5 })
+  })
+
+  it('keeps the largest safe integer', () => {
+    expect(jsonObject(['{"id": 9007199254740991}'])).toEqual({ id: Number.MAX_SAFE_INTEGER })
+  })
+
+  it('reads no operand as an empty object', () => {
+    expect(jsonObject([])).toEqual({})
+  })
+
+  it.each([
+    [['{}', '{}'], 'takes one JSON object'],
+    [['{nope'], 'invalid JSON'],
+    [['{"n": NaN}'], 'invalid JSON'],
+    [['{"n": 1e999}'], 'invalid JSON'],
+    [[`{"n": ${'1'.repeat(400)}}`], 'invalid JSON'],
+    [['[1]'], 'JSON must be an object'],
+    [['{"id": 9007199254740993}'], 'invalid JSON'],
+    [['{"n": 1e20}'], 'invalid JSON'],
+  ])('refuses %j: %s', (texts, reason) => {
+    expect(() => jsonObject(texts)).toThrow(new Error(reason))
+  })
+})
+
+function input(option: string, key: string, kind: FlagInput['kind'], extra = {}): FlagInput {
+  return { option, key, kind, many: false, negation: null, required: false, ...extra }
+}
+
+const INPUTS: FlagInput[] = [
+  input('--name', 'name', 'str'),
+  input('--count', 'count', 'int'),
+  input('--ratio', 'ratio', 'float'),
+  input('--tags', 'tags', 'str', { many: true }),
+  input('--meta', 'meta', 'json'),
+  input('--draft', 'isDraft', 'bool', { negation: '--no-draft' }),
+]
+
+function view(...typed: [string, ParsedFlagValue][]): FlagView {
+  const bag: Record<string, FlagValue> = {}
+  for (const [dest, value] of typed) {
+    if (dest === 'tags')
+      bag[dest] = [...((bag[dest] as string[] | undefined) ?? []), value as string]
+    else bag[dest] = value
+    flagOccurrences(bag).push([dest, value])
+  }
+  return new FlagView(bag)
+}
+
+describe('flagObject', () => {
+  it('reads each kind under its property', () => {
+    const flags = view(
+      ['name', 'pear'],
+      ['count', '7'],
+      ['ratio', '2.0'],
+      ['tags', 'a'],
+      ['tags', 'b,c'],
+      ['meta', '{"k": [1, null]}'],
+      ['draft', true],
+    )
+    expect(flagObject(INPUTS, flags, [])).toEqual({
+      name: 'pear',
+      count: 7,
+      ratio: 2,
+      tags: ['a', 'b,c'],
+      meta: { k: [1, null] },
+      isDraft: true,
+    })
+  })
+
+  it('leaves out what was not typed', () => {
+    expect(flagObject(INPUTS, view(), [])).toEqual({})
+  })
+
+  it.each([
+    ['true', true],
+    ['false', false],
+  ])('reads a boolean without a negation by its word (%s)', (word, value) => {
+    const inputs = [input('--draft', 'isDraft', 'bool')]
+    expect(flagObject(inputs, view(['draft', word]), [])).toEqual({ isDraft: value })
+  })
+
+  it.each([
+    [
+      [
+        ['draft', true],
+        ['no_draft', true],
+      ] as [string, ParsedFlagValue][],
+      false,
+    ],
+    [
+      [
+        ['no_draft', true],
+        ['draft', true],
+      ] as [string, ParsedFlagValue][],
+      true,
+    ],
+  ])('takes the last spelling of a boolean (%j)', (typed, value) => {
+    expect(flagObject(INPUTS, view(...typed), [])).toEqual({ isDraft: value })
+  })
+
+  it.each([
+    [INPUTS, [], ['extra'], 'unrecognized arguments: extra'],
+    [
+      [input('--draft', 'd', 'bool', { negation: '--no-draft', required: true })],
+      [],
+      [],
+      "option '--draft' or '--no-draft' is required",
+    ],
+    [
+      INPUTS,
+      [['count', '9007199254740993']],
+      [],
+      '--count: 9007199254740993 is past the largest safe integer',
+    ],
+    [INPUTS, [['ratio', '1e400']], [], '--ratio: 1e400 is not a finite number'],
+    [INPUTS, [['meta', '{']], [], '--meta: invalid JSON'],
+  ] as [FlagInput[], [string, ParsedFlagValue][], string[], string][])(
+    'refuses %#',
+    (inputs, typed, texts, reason) => {
+      expect(() => flagObject(inputs, view(...typed), texts)).toThrow(reason)
+    },
+  )
 })

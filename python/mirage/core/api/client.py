@@ -31,6 +31,7 @@ from tenacity import (
     retry_if_exception_type,
     stop_after_attempt,
 )
+from yarl import URL
 
 from mirage.core.api.constants import DEFAULT_TIMEOUT
 from mirage.core.api.errors import ApiError, ResponseTooLargeError
@@ -563,7 +564,7 @@ async def _read_text(
 async def _attempt(
     session: aiohttp.ClientSession,
     method: str,
-    url: str,
+    url: str | URL,
     error_of: ErrorOf,
     headers: Mapping[str, str] | None,
     params: Mapping[str, Any] | None,
@@ -574,6 +575,8 @@ async def _attempt(
     read: ReadMode,
     window: ByteWindow | None,
     max_body_bytes: int,
+    allow_redirects: bool,
+    skip_auto_headers: tuple[str, ...],
 ) -> Any:
     if json_body_present and json_body is None:
         request = session.request(
@@ -582,6 +585,8 @@ async def _attempt(
             headers=headers,
             params=params,
             data=JsonPayload(None),
+            allow_redirects=allow_redirects,
+            skip_auto_headers=skip_auto_headers,
         )
     elif json_body_present:
         request = session.request(
@@ -591,6 +596,8 @@ async def _attempt(
             params=params,
             json=json_body,
             data=data,
+            allow_redirects=allow_redirects,
+            skip_auto_headers=skip_auto_headers,
         )
     else:
         request = session.request(
@@ -599,6 +606,8 @@ async def _attempt(
             headers=headers,
             params=params,
             data=data,
+            allow_redirects=allow_redirects,
+            skip_auto_headers=skip_auto_headers,
         )
     async with request as resp:
         if resp.status in retry.statuses:
@@ -643,7 +652,7 @@ async def _attempt(
 
 async def api_request(
     method: str,
-    url: str,
+    url: str | URL,
     *,
     error_of: ErrorOf,
     headers: Mapping[str, str] | None = None,
@@ -658,12 +667,15 @@ async def api_request(
     session: SessionArg = None,
     timeout: float = DEFAULT_TIMEOUT,
     sleep: Callable[[float], Awaitable[None]] | None = None,
+    allow_redirects: bool = True,
+    skip_auto_headers: tuple[str, ...] = (),
 ) -> Any:
     """One round-trip against an HTTP API, with retry and error mapping.
 
     Args:
         method (str): HTTP method.
-        url (str): full request URL.
+        url (str | URL): full request URL; a URL built with
+            ``encoded=True`` is sent as it is.
         error_of (ErrorOf): maps a >= 400 response and its body text to the
             backend's own exception; the kit never invents an error shape.
         headers (Mapping[str, str] | None): request headers, already merged
@@ -702,6 +714,12 @@ async def api_request(
         sleep (Callable[[float], Awaitable[None]] | None): the wait
             between attempts, in seconds, injectable so a test or a
             simulated clock spends no real time; None is ``asyncio.sleep``.
+        allow_redirects (bool): follow a 3xx answer; when False it comes
+            back as the answer.
+        skip_auto_headers (tuple[str, ...]): headers aiohttp would add
+            on its own and must not, such as the
+            ``application/octet-stream`` Content-Type it gives a bodiless
+            POST, PUT or PATCH.
     """
 
     if max_body_bytes is None:
@@ -767,6 +785,8 @@ async def api_request(
                 read,
                 window,
                 max_body_bytes,
+                allow_redirects,
+                skip_auto_headers,
             )
         except _RetryableStatus as exhausted:
             # retries ran dry: the final retryable response maps through

@@ -21,7 +21,7 @@ import { CycleError, resolvePath } from '../../../../utils/path.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { formatOptionalRecords } from '../../utils/output.ts'
 import { operandsIo } from '../../utils/operands.ts'
-import { linkLocation, linksOf, mountRoot } from '../../utils/links.ts'
+import { linkLocation, linksOf, mountRoot, mountsOf } from '../../utils/links.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { CommandFn } from '../../../config.ts'
@@ -86,7 +86,21 @@ const rmdir: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const lines: string[] = []
   const errors: string[] = []
   const links = linksOf(ctx) ?? null
+  const mounts = mountsOf(ctx) ?? null
   const remove = async (p: PathSpec): Promise<string | null> => {
+    // rmdir(2) refuses a final `.` with EINVAL, where the simplified path
+    // would remove the directory itself, and a final `..` as not empty, once
+    // what is in front of the dot resolved.
+    const last = p.rawPath.replace(/\/+$/, '').split('/').pop()
+    if (last === '.' || last === '..') {
+      try {
+        await files.stat(p)
+      } catch (exc) {
+        if (!isFsError(exc)) throw exc
+        return fsStrerror(exc) ?? String(exc)
+      }
+      return posixPhrase(last === '.' ? 'EINVAL' : 'ENOTEMPTY')
+    }
     // rmdir(2) never follows, so a link operand never reaches the
     // directory it points at. GNU words the two spellings apart: a bare
     // link is the plain ENOTDIR, while one typed with a trailing slash
@@ -105,6 +119,8 @@ const rmdir: CommandFn = async (_accessor, paths, _texts, ctx) => {
       return fsStrerror(exc) ?? String(exc)
     }
     if (!isDir) return posixPhrase('ENOTDIR')
+    // A mount point is busy whatever it holds, as rmdir(2) says it.
+    if (mounts?.isRoot(p.virtual) === true) return posixPhrase('EBUSY')
     if ((await files.readdir(p)).length > 0) return posixPhrase('ENOTEMPTY')
     try {
       await files.rmdir(p)

@@ -11,13 +11,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { PathSpec } from '../../../types.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { describe, expect, it } from 'vitest'
 
 import type { Context } from '../../config.ts'
 import { ensureStream } from '../../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { uniqFlags, uniqGeneric } from './uniq.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
 
@@ -161,4 +163,34 @@ it.each<[Context['flags'], string]>([
 ])('uniq groups survive one-byte chunks %j', async (flags, expected) => {
   const [out] = await run(oneByteChunks('A\na\nA\nb\nC\nc'), flags)
   expect(DEC.decode(await materialize(out))).toBe(expected)
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_uniq.py.
+it.each([
+  [
+    [
+      ['write', '/d/o', 'EACCES'],
+      ['create', '/d/o', 'EACCES'],
+    ],
+    "mkdir d; printf 'b\\na\\n' > f; uniq f d/o; echo rc=$?",
+    'rc=1\n',
+    'uniq: d/o: Permission denied\n',
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

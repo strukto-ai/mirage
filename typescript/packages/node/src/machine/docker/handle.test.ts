@@ -102,6 +102,8 @@ describe('DockerMachine', () => {
       '/',
       '-e',
       'E=1',
+      '-e',
+      'PWD=/root/ws',
       'cid-42',
       '/bin/sh',
       '-c',

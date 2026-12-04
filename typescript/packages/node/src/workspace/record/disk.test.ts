@@ -148,6 +148,29 @@ describe('DiskRecordClient lock reclaim and release', () => {
     expect(readdirSync(root)).toEqual(['k.json'])
   })
 
+  // Another waiter is reclaiming the stale lock: its guard is fresh, so
+  // this one leaves both alone and loses the claim. Concurrent writers
+  // reach this only when their timing lines up.
+  it('leaves a lock another waiter is reclaiming', async () => {
+    const client = new DiskRecordClient(root, '')
+    staleLock(client, 'k')
+    writeFileSync(`${client.path('k')}.lock.reclaim`, '424242')
+    expect(await client.casPut('k', { generation: 1 }, 0)).toBe(false)
+    expect(readdirSync(root).sort()).toEqual(['k.json.lock', 'k.json.lock.reclaim'])
+  })
+
+  // A waiter for the lock reclaims a stale one and takes it on its next
+  // turn. Over a live lock it gets there only when the holder lets go
+  // between its two looks.
+  it('takes over a stale lock when asked for the lock', async () => {
+    const client = new DiskRecordClient(root, '')
+    const lock = staleLock(client, 'k')
+    const fh = await client.lock('k')
+    expect(readFileSync(lock, 'utf8')).toBe(String(process.pid))
+    await client.unlock('k', fh)
+    expect(readdirSync(root)).toEqual([])
+  })
+
   it('lets the claim win when its guard is reclaimed mid-reclaim', async () => {
     const client = new DiskRecordClient(root, '')
     const lock = staleLock(client, 'k')

@@ -16,7 +16,11 @@ import functools
 from collections.abc import Awaitable, Callable
 
 from mirage.accessor.linear import LinearAccessor
-from mirage.commands.cli.builtin.linear.util import resolve_issue
+from mirage.commands.cli.builtin.linear.util import (
+    all_users,
+    find_user,
+    resolve_issue,
+)
 from mirage.commands.cli.operand import first_text
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
@@ -47,7 +51,7 @@ from mirage.core.linear.normalize import (
 from mirage.core.render.json import json_bytes
 from mirage.errors.fs import enoent
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import JsonValue, PathSpec
+from mirage.types import PathSpec
 
 
 def _require_team(fl: FlagView) -> str:
@@ -205,35 +209,18 @@ async def _comment_list(
     )
 
 
-async def _all_users(accessor: LinearAccessor) -> list[dict[str, JsonValue]]:
-    teams = await list_teams(accessor)
-    seen: set[str] = set()
-    users: list[dict[str, JsonValue]] = []
-    for team in teams:
-        for user in await list_team_members(accessor, team["id"]):
-            uid = user.get("id")
-            if not isinstance(uid, str) or uid in seen:
-                continue
-            seen.add(uid)
-            users.append(user)
-    return users
-
-
 async def _user_list(
     accessor: LinearAccessor, texts: list[str], fl: FlagView
 ) -> bytes:
-    users = await _all_users(accessor)
+    users = await all_users(accessor)
     return json_bytes([normalize_user(user) for user in users])
 
 
 async def _user_get(
     accessor: LinearAccessor, texts: list[str], fl: FlagView
 ) -> bytes:
-    email = first_text(texts, "user email")
-    for user in await _all_users(accessor):
-        if user.get("email") == email:
-            return json_bytes(normalize_user(user))
-    raise enoent(email)
+    who = first_text(texts, "user email")
+    return json_bytes(normalize_user(await find_user(accessor, who)))
 
 
 async def _document_list(

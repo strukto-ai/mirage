@@ -52,7 +52,10 @@ dependencies = [
     "jsonschema>=4.26.0",
     "multidict>=6.0",
     "limits>=5.8.0",
-    "opentelemetry-api>=1.45.2",
+    # Held below 1.46: its get_logger takes the version and the provider by
+    # keyword only, and FastAPI (through 0.165.1) passes them by position
+    # on every request, so any FastAPI app beside it answers 500.
+    "opentelemetry-api>=1.45.2,<1.46",
 ]
 
 [project.urls]

@@ -1,0 +1,570 @@
+{
+  "cases": [
+    {
+      "id": "loop_write_into_a_reader_that_leaves_ends_at_sigpipe",
+      "seq": 502726,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "for i in $(seq 100000); do echo $i; done | head -n 2; echo \"${PIPESTATUS[@]}\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n2\n141 0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_keeps_its_place_among_stderr",
+      "seq": 502727,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "for i in 1 2; do echo out$i; echo err$i >&2; done 2>&1",
+      "expect": {
+        "exit": 0,
+        "stdout": "out1\nerr1\nout2\nerr2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_follows_an_exec_redirect",
+      "seq": 502728,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "( exec >/data/loopw.txt; for i in 1 2; do echo $i; printf \"<%s>\" $i; done ); cat /data/loopw.txt; rm /data/loopw.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n<1>2\n<2>",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_named_by_a_function_runs_the_function",
+      "seq": 502729,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "echo() { printf \"f:%s\\n\" \"$1\"; }; for i in 1 2; do echo $i; done; unset -f echo; echo after",
+      "expect": {
+        "exit": 0,
+        "stdout": "f:1\nf:2\nafter\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_named_by_an_alias_runs_the_alias",
+      "seq": 502730,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "shopt -s expand_aliases; alias echo=\"printf X%s\\\\\\\\n\"\nfor i in 1 2; do echo $i; done; unalias echo; shopt -u expand_aliases",
+      "expect": {
+        "exit": 0,
+        "stdout": "X1\nX2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_colon_true_false_and_printf",
+      "seq": 502731,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "for i in 1 2 3; do printf \"%s-\" \"$i\"; :; true; false; done; echo \" $?\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "1-2-3- 1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_beside_a_read_on_the_host",
+      "seq": 502732,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "printf \"%s\\n\" a b c | while read l; do echo \"<$l>\"; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "<a>\n<b>\n<c>\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_lands_in_a_capture_and_a_job",
+      "seq": 502733,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "x=$(for i in 1 2; do echo $i; done); echo \"$x\"; for i in 3 4; do echo $i; done & wait",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n2\n3\n4\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_the_builtin_answers_itself_runs_on_the_host",
+      "seq": 502734,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "for i in 1; do echo -e \"a\\tb\"; printf \"%d|%s\\n\" 07 x; printf \"%5s|%-3d|\\n\" ab 7; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\tb\n7|x\n   ab|7  |\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_a_profile_refuses_is_refused",
+      "seq": 502735,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {
+          "commands": {
+            "*": "allow",
+            "echo": {
+              "decision": "deny",
+              "reason": "no echo"
+            }
+          }
+        }
+      },
+      "command": "for i in 1 2; do echo $i; done; printf \"s=%s\\n\" $?",
+      "expect": {
+        "exit": 126,
+        "stdout": "",
+        "stderr": "echo: Permission denied\n"
+      }
+    },
+    {
+      "id": "loop_write_a_script_refuses_at_run_time_and_the_loop_goes_on",
+      "seq": 502736,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {
+          "policy": {
+            "pre_command": [
+              {
+                "script": {
+                  "source": "def pre_command(ctx):\n    if ctx['command'] == 'echo' and '2' in ctx['argv']:\n        return {'kind': 'deny', 'reason': 'no twos'}\n",
+                  "language": "python"
+                },
+                "runtime": "monty"
+              }
+            ]
+          }
+        }
+      },
+      "command": "for i in 1 2 3; do echo $i; done; printf \"s=%s\\n\" $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n3\ns=0\n",
+        "stderr": "echo: Permission denied\n"
+      }
+    },
+    {
+      "id": "loop_write_without_end_stops_when_its_reader_leaves",
+      "seq": 502737,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "while :; do echo y; done | head -n 1; echo \"${PIPESTATUS[@]}\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "y\n141 0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_printf_reuses_its_format_while_arguments_remain",
+      "seq": 502738,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "for i in 1 2; do printf '%s-%d|' \"$i\" \"$i\" x; printf '%%\\n'; done; printf '%d\\n' -0 007 +1",
+      "expect": {
+        "exit": 0,
+        "stdout": "1-1|x-0|%\n2-2|x-0|%\n0\n7\n1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_write_a_shell_ignoring_pipe_fails_each_echo_and_the_loop_goes_on",
+      "seq": 502739,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "trap '' PIPE; { sleep 0.2; for i in 1 2 3; do echo y; done; } | true; echo \"${PIPESTATUS[*]}\"; trap - PIPE",
+      "expect": {
+        "exit": 0,
+        "stdout": "1 0\n",
+        "stderr": "bash: line 1: echo: write error: Broken pipe\nbash: line 1: echo: write error: Broken pipe\nbash: line 1: echo: write error: Broken pipe\n"
+      }
+    }
+  ]
+}

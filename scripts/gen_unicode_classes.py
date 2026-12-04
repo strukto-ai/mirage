@@ -43,21 +43,6 @@ FILES = {
 # The no-break spaces, which are graphic and no blank or space.
 NO_BREAK = {0xA0, 0x2007, 0x202F}
 
-CLASSES = (
-    "alnum",
-    "alpha",
-    "blank",
-    "cntrl",
-    "digit",
-    "graph",
-    "lower",
-    "print",
-    "punct",
-    "space",
-    "upper",
-    "xdigit",
-)
-
 
 def fetch(name: str) -> str:
     url = f"https://www.unicode.org/Public/{VERSION}/ucd/{name}"
@@ -77,13 +62,13 @@ def single(table: dict[int, list[int]]) -> dict[int, int]:
     }
 
 
-def case_maps() -> tuple[dict[int, int], dict[int, int]]:
+def case_maps(unicode_data: str) -> tuple[dict[int, int], dict[int, int]]:
     """Each code point's full uppercase and lowercase mapping when it is
     one other code point: SpecialCasing.txt's unconditional mappings, and
     UnicodeData.txt's simple ones where it has none."""
     upper: dict[int, list[int]] = {}
     lower: dict[int, list[int]] = {}
-    for line in fetch("UnicodeData.txt").splitlines():
+    for line in unicode_data.splitlines():
         fields = line.split(";")
         cp = int(fields[0], 16)
         if fields[12]:
@@ -102,55 +87,39 @@ def case_maps() -> tuple[dict[int, int], dict[int, int]]:
 
 
 def classes() -> dict[str, list[int]]:
-    """Each class's members under a UTF-8 locale, from the properties as
-    the C.UTF-8 locale draws them:
-    - alpha takes the decimal digits of other scripts;
-    - the no-break spaces are no space or blank, and NEL is no space;
-    - the line and paragraph separators are controls;
-    - graph and print take private use and format characters;
-    - a letter with a case mapping is upper or lower (so the titlecase
-      letters are upper, and the Latin ones lower too).
-
-    Digits stay ASCII, as POSIX asks of digit and xdigit.
-    """
-    category, _ = categories(fetch("UnicodeData.txt"))
-    props = entries(fetch("PropList.txt")) + entries(
-        fetch("DerivedCoreProperties.txt")
-    )
+    """Locale-specific ranges not already provided by regex-syntax."""
+    unicode_data = fetch("UnicodeData.txt")
+    category, _ = categories(unicode_data)
+    props = entries(fetch("DerivedCoreProperties.txt"))
     named = {
         name: {cp for span, value in props if value == name for cp in span}
-        for name in ("White_Space", "Alphabetic", "Lowercase", "Uppercase")
+        for name in ("Lowercase", "Uppercase")
     }
-    upper_of, lower_of = case_maps()
-    out: dict[str, list[int]] = {name: [] for name in CLASSES}
-    for cp in range(0x110000):
-        if 0xD800 <= cp <= 0xDFFF:
-            continue
-        gc = category.get(cp, "Cn")
-        alnum = cp in named["Alphabetic"] or gc == "Nd"
-        graph = (
-            gc not in ("Cc", "Cn") and not gc.startswith("Z")
-        ) or cp in NO_BREAK
-        member = {
-            "alnum": alnum,
-            "alpha": alnum and not 0x30 <= cp <= 0x39,
-            "blank": cp == 0x09 or (gc == "Zs" and cp not in NO_BREAK),
-            "cntrl": gc in ("Cc", "Zl", "Zp"),
-            "digit": 0x30 <= cp <= 0x39,
-            "graph": graph,
-            "lower": cp in named["Lowercase"] or cp in upper_of,
-            "print": gc not in ("Cc", "Cn", "Zl", "Zp"),
-            "punct": graph and not alnum,
-            "space": cp in named["White_Space"]
-            and cp != 0x85
-            and cp not in NO_BREAK,
-            "upper": cp in named["Uppercase"] or cp in lower_of,
-            "xdigit": chr(cp) in "0123456789ABCDEFabcdef",
-        }
-        for name, inside in member.items():
-            if inside:
-                out[name].append(cp)
-    return out
+    upper_of, lower_of = case_maps(unicode_data)
+    return {
+        "blank": sorted(
+            {9}
+            | {
+                cp
+                for cp, gc in category.items()
+                if gc == "Zs" and cp not in NO_BREAK
+            }
+        ),
+        "lower_extra": sorted(upper_of.keys() - named["Lowercase"]),
+        "upper_extra": sorted(lower_of.keys() - named["Uppercase"]),
+        "print": sorted(
+            cp
+            for cp, gc in category.items()
+            if gc not in ("Cc", "Cn", "Cs", "Zl", "Zp")
+        ),
+        "space": [
+            cp
+            for span, prop in entries(fetch("PropList.txt"))
+            if prop == "White_Space"
+            for cp in span
+            if cp != 0x85 and cp not in NO_BREAK
+        ],
+    }
 
 
 def table(name: str, codes: list[int]) -> str:
@@ -170,7 +139,7 @@ def render(members: dict[str, list[int]]) -> str:
 // DerivedCoreProperties.txt, SpecialCasing.txt). Do not edit by hand;
 // rerun the script.
 
-// The POSIX character classes of a UTF-8 locale, as code point ranges.
+// C.UTF-8 character class ranges and additions to Unicode case properties.
 
 {tables}
 """

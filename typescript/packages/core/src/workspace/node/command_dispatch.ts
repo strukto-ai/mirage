@@ -35,6 +35,7 @@ import {
   sessionAccess,
   syntaxHead,
 } from '../../context/session_context.ts'
+import { withFlagsOf } from '../../io/stream.ts'
 import { type ByteSource, type OutputState, IOResult, materialize } from '../../io/types.ts'
 import { commandRecords } from '../../observe/context.ts'
 import type { OpRecord } from '../../observe/record.ts'
@@ -344,7 +345,7 @@ async function runNamespaceProgram(
     case NamespaceProgram.LN:
       return handleLn(namespace, made, session, operands, linksElsewhere)
     case NamespaceProgram.READLINK:
-      return handleReadlink(namespace, made, session, operands)
+      return handleReadlink(namespace, made, session, operands, stdin)
 
     // Extended attributes: the dispatcher's node table and the backend's own
     // facts; they read -h themselves.
@@ -991,6 +992,10 @@ async function runArgv(
         paths,
         signal,
         claimant,
+        false,
+        new Set(),
+        false,
+        context.frame.takeDryGate([name, ...argv.args], claimant),
       )
       if (!(verdict instanceof Admitted)) return refused([name, ...argv.args].join(' '), verdict)
       admitted = verdict
@@ -1216,7 +1221,7 @@ async function runArgv(
         await settle()
       }
     }
-    return [drained(), io, node]
+    return [withFlagsOf(stdout, drained()), io, node]
   }
   const run = (): Promise<RedirectResult> =>
     runner !== null
@@ -1649,13 +1654,15 @@ export async function landed(
       }
     }
   }
-  return [drained(), io, node]
+  return [withFlagsOf(stdout, drained()), io, node]
 }
 
 /**
  * Whether the running call is being cancelled: a reader aborted while a
- * command's output waits closes it, which is no early stop. Mirrors Python's
- * `_cancelling`, which reads the running task.
+ * command's output waits closes it, which is no early stop. An `OutputStream`
+ * closes in its closer's own call, so this is the reader's signal. Mirrors
+ * Python's `_cancelling`, which reads the reader's task, since a Python
+ * `OutputStream` closes in a task of its own.
  */
 function cancelling(): boolean {
   return callerSignal()?.aborted === true

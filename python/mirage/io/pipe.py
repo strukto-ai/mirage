@@ -14,12 +14,28 @@ class BytePipe:
     A completed write means the pipe accepted the bytes. ``drain`` waits
     for their consumption. Closing either endpoint wakes blocked writers;
     ending the producer lets the reader consume the remaining bytes first.
+
+    Args:
+        capacity (int): the most bytes held before a write waits.
+        gate (Callable[[], Awaitable[None]] | None): awaited before each
+            write and read, to hold a paused job.
+        shell (bool): a pipe between two commands of a shell line, which
+            a steadily fed writer goes on filling once its reader left
+            (``runs_on``), as a writer process fills a kernel pipe.
+
+    Attributes:
+        feeders (list[BytePipe]): the pipes the writer may read: its
+            stdin, the ``<( )`` files of the command writing now and those
+            open where the pipe was made.
+        fed_unsteadily (bool): the writer reads an input that is no pipe
+            of a shell line, which may wait on anything.
     """
 
     def __init__(
         self,
         capacity: int = CAPACITY,
         gate: Callable[[], Awaitable[None]] | None = None,
+        shell: bool = False,
     ) -> None:
         if (
             isinstance(capacity, bool)
@@ -31,12 +47,18 @@ class BytePipe:
             )
         self._capacity = capacity
         self._gate = gate
+        self._shell = shell
+        self._steady_writer = False
+        self._written = False
+        self.feeders: list[BytePipe] = []
+        self.fed_unsteadily = False
         self._chunks: deque[bytes] = deque()
         self._bytes = 0
         self._ended = False
         self._reader_closed = False
         self._reading = False
         self._delivered = 0
+        self._given = 0
         self._accepted = 0
         self._failure: BaseException | None = None
         self._changed = asyncio.Event()
@@ -48,6 +70,40 @@ class BytePipe:
     @property
     def closed_reader(self) -> bool:
         return self._reader_closed
+
+    @property
+    def capacity(self) -> int:
+        return self._capacity
+
+    def steadily_fed(self) -> bool:
+        """Whether what reaches this pipe waits on no clock or program:
+        its writer is one command writing a steady stream
+        (``begin_writer``), from no input but pipes that are steadily
+        fed in turn."""
+        return (
+            self._steady_writer
+            and not self.fed_unsteadily
+            and all(feeder.steadily_fed() for feeder in self.feeders)
+        )
+
+    def begin_writer(self, steady: bool) -> None:
+        """Note a command starting to write here. The first one's stream
+        says whether the writer is steady (``OutputStream.steady``); a
+        second one means the writer runs several commands, which may
+        wait between them on a clock or an input, so it is steady no
+        more.
+
+        Args:
+            steady (bool): the command's output waits on no clock or
+                program.
+        """
+        self._steady_writer = steady and not self._written
+        self._written = True
+
+    def runs_on(self) -> bool:
+        """Whether the writer goes on once the reader left, into the room
+        the buffer had: a shell's pipe, steadily fed."""
+        return self._shell and self.steadily_fed()
 
     async def write(self, data: bytes) -> None:
         """Accept bytes in bounded chunks, waiting for available capacity.
@@ -67,7 +123,7 @@ class BytePipe:
                 self._changed.clear()
                 await self._changed.wait()
             if self._reader_closed or self._ended:
-                raise PipeClosed()
+                raise PipeClosed(start)
             self._chunks.append(chunk)
             self._bytes += len(chunk)
             self._delivered += 1
@@ -76,6 +132,13 @@ class BytePipe:
     async def drain(self) -> None:
         """Wait until the reader consumes accepted writes or closes."""
         while self._accepted < self._delivered and not self._reader_closed:
+            self._changed.clear()
+            await self._changed.wait()
+
+    async def handed(self) -> None:
+        """Wait until the reader has been handed every accepted write, or
+        closes: unlike ``drain``, not until it comes back for more."""
+        while self._given < self._delivered and not self._reader_closed:
             self._changed.clear()
             await self._changed.wait()
 
@@ -140,6 +203,8 @@ class BytePipe:
                     self._changed.set()
                     if self._gate is not None:
                         await self._gate()
+                    self._given += count
+                    self._changed.set()
                     yield chunk
                     self._accepted += count
                     self._changed.set()

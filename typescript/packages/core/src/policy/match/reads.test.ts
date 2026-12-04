@@ -15,7 +15,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { trees } from '../../test-utils.ts'
-import { closed, closedByDefault, hasRules, readsArgs, scopesPaths } from './reads.ts'
+import { AdmissionRules } from '../types.ts'
+import { closed, closedByDefault, hasRules, readsArgs, scopesPaths, watches } from './reads.ts'
 
 // Mirrors python/tests/policy/match/test_reads.py.
 
@@ -71,5 +72,29 @@ describe('reads', () => {
     expect(closedByDefault(trees({ '*': { decision: 'deny', paths: ['/x'] } }))).toBe(false)
     expect(closedByDefault(trees(null, { '/a': { '*': 'deny' } }))).toBe(false)
     expect(closed(null)).toBe(false)
+  })
+
+  it('watches only a command a leaf could refuse', () => {
+    const rules = trees(
+      { '*': 'allow', rm: 'deny', git: { push: { '--force': 'ask' } }, cp: 'allow' },
+      { '/repo': { ls: 'deny' } },
+    )
+    expect(watches(rules, 'rm')).toBe(true)
+    expect(watches(rules, 'git')).toBe(true)
+    expect(watches(rules, 'ls')).toBe(true)
+    expect(watches(rules, 'cp')).toBe(false)
+    expect(watches(rules, '[')).toBe(false)
+    expect(watches(null, 'rm')).toBe(false)
+    expect(watches({ trees: [] }, 'rm')).toBe(false)
+  })
+
+  it('a root that refuses watches every command', () => {
+    expect(watches(trees({ '*': 'deny', '[': 'allow' }), '[')).toBe(true)
+    expect(watches(trees({ '*': { decision: 'ask', paths: ['/x/*'] } }), '[')).toBe(true)
+  })
+
+  it('a command named past its grammar is watched', () => {
+    const rules = new AdmissionRules(trees({ rm: 'deny' }).trees, new Set(['x']))
+    expect(watches(rules, 'x')).toBe(true)
   })
 })

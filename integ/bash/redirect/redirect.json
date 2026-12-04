@@ -1015,10 +1015,10 @@
         "gdrive",
         "gdrive-folder"
       ],
-      "command": "{ echo z; echo a >&2; } 2>&1 | sort; false || { echo e1 >&2; echo o; } | { cat; echo e2 >&2; } 2>&1",
+      "command": "{ echo z; echo a >&2; } 2>&1 | sort; false || { echo e1 >&2; echo o; } | { cat; echo e2 >&2; } 2>&1; { true | { echo 1; echo e >&2; echo 3; }; } 2>&1",
       "expect": {
         "exit": 0,
-        "stdout": "a\nz\no\ne2\n",
+        "stdout": "a\nz\no\ne2\n1\ne\n3\n",
         "stderr": "e1\n"
       }
     },

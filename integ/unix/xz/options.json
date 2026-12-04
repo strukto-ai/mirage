@@ -15,6 +15,166 @@
         "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
         "stderr": "xz: x: Value is not a non-negative decimal integer\nxz: bad: Unsupported integrity check type\nxz: bad: Unknown file format type\nxz: : Invalid filename suffix\nxz: unrecognized option '--bogus'\nxz: Try 'xz --help' for more information.\nxz: invalid option -- 'Z'\nxz: Try 'xz --help' for more information.\nunxz: unrecognized option '--bogus'\nunxz: Try 'unxz --help' for more information.\n"
       }
+    },
+    {
+      "id": "xz_warns_on_a_check_it_cannot_verify",
+      "seq": 16200027,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ez_xw/s; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a' > /data/ez_xw/u.xz; xz -d /data/ez_xw/u.xz; echo rc=$?; ls /data/ez_xw; cat /data/ez_xw/u; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a' | xz -dcv; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x04\\xe6\\xd6\\xb4\\x46\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x1f\\xb6\\xf3\\x7d\\x01\\x00\\x00\\x00\\x00\\x04\\x59\\x5a\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a' > /data/ez_xw/m.xz; xz -dcv /data/ez_xw/m.xz; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a' | xz -dcv; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a' | xz -dcq; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a' | xz -dcvQ; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a' | xz -dc --ignore-check; echo rc=$?; xz -Q /data/ez_xw/s; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a' | head -c 40 | xz -dcv; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a' | head -c 40 | xz -dcq; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x05\\x70\\xe6\\xb3\\x31\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x89\\x86\\xf4\\x0a\\x01\\x00\\x00\\x00\\x00\\x05\\x59\\x5a' | head -c 40 | xz -dcqq; echo rc=$?; rm -r /data/ez_xw",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\ns\nu\nhello\nhello\nrc=2\nhello\nhello\nrc=2\nhello\nhello\nrc=2\nhello\nrc=2\nhello\nrc=0\nhello\nrc=0\nrc=0\nhellorc=1\nhellorc=1\nhellorc=1\n",
+        "stderr": "xz: /data/ez_xw/u.xz: Unsupported type of integrity check; not verifying file integrity\nxz: (stdin): Unsupported type of integrity check; not verifying file integrity\n(stdin): 72 B / 6 B > 9.999\n/data/ez_xw/m.xz: 58.3 %, 84 B / 6 B > 9.999\nxz: /data/ez_xw/m.xz: Unsupported type of integrity check; not verifying file integrity\n/data/ez_xw/m.xz: 144 B / 12 B > 9.999\nxz: (stdin): Unsupported type of integrity check; not verifying file integrity\n(stdin): 84 B / 6 B > 9.999\nxz: (stdin): Unsupported type of integrity check; not verifying file integrity\n(stdin): 144 B / 12 B > 9.999\nxz: (stdin): Unsupported type of integrity check; not verifying file integrity\n(stdin): 72 B / 6 B > 9.999\nxz: /data/ez_xw/s: Is a directory, skipping\nxz: (stdin): Unsupported type of integrity check; not verifying file integrity\n(stdin): 40 B / 5 B = 8.000\nxz: (stdin): Unexpected end of input\n(stdin): 40 B / 5 B = 8.000\nxz: (stdin): Unexpected end of input\n"
+      }
+    },
+    {
+      "id": "xz_v_frames_a_failure_with_the_counts_it_reached",
+      "seq": 16200028,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ez_xv; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x04\\xe6\\xd6\\xb4\\x46\\x04' | xz -dcv; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x04\\xe6\\xd6\\xb4\\x46\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x1f\\xb6\\xf3\\x7d\\x01\\x00\\x00\\x00\\x00\\x04\\x59\\x5ajunk' | xz -dcv; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x04\\xe6\\xd6\\xb4\\x46\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\x5a\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x1f\\xb6\\xf3\\x7d\\x01\\x00\\x00\\x00\\x00\\x04\\x59\\x5a' | xz -dcv; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x04\\xe6\\xd6\\xb4\\x46\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\x5a\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x1f\\xb6\\xf3\\x7d\\x01\\x00\\x00\\x00\\x00\\x04\\x59\\x5a' | xz -dc --ignore-check; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x04\\xe6\\xd6\\xb4\\x46\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\x5a\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x1f\\xb6\\xf3\\x7d\\x01\\x00\\x00\\x00\\x00\\x04\\x59\\x5a' > /data/ez_xv/bad.xz; xz -tv /data/ez_xv/bad.xz; echo rc=$?; printf '\\x4c\\x5a\\x49\\x50\\x01\\x0c\\x00\\x34\\x19\\x49\\xee\\x8d\\xdd\\x3d\\x3a\\xdf\\xff\\xff\\xdd\\x12\\x00\\x00\\x20\\x30\\x3a\\x36\\x06\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x2a\\x00\\x00\\x00\\x00\\x00\\x00\\x00X' | xz -dcv; echo rc=$?; printf '\\x4c\\x5a\\x49\\x50\\x01\\x0c\\x00\\x34\\x19\\x49\\xee\\x8d\\xdd\\x3d\\x3a\\xdf\\xff\\xff\\xdd\\x12\\x00\\x00\\x20\\x30\\x3a\\x36\\x06\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x2a\\x00\\x00\\x00\\x00\\x00\\x00\\x00LX' | xz -dcv; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x04\\xe6\\xd6\\xb4\\x46\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x1f\\xb6\\xf3\\x7d\\x01\\x00\\x00\\x00\\x00\\x04\\x59\\x5a\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x04\\xe6\\xd6\\xb4\\x46\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x1f\\xb6\\xf3\\x7d\\x01\\x00\\x00\\x00\\x00\\x04\\x59\\x5a' | xz -dcv --single-stream; echo rc=$?; printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x04\\xe6\\xd6\\xb4\\x46\\x04\\xc0\\x0a\\x06\\x21\\x01\\x16\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\xaa\\x30\\x8e\\xa6\\x01\\x00\\x05\\x68\\x65\\x6c\\x6c\\x6f\\x0a\\x00\\x00\\x00\\xa5\\x60\\x97\\xf1\\x94\\xf6\\xfd\\xe0\\x00\\x01\\x26\\x06\\x3a\\x93\\x3b\\x0a\\x1f\\xb6\\xf3\\x7d\\x01\\x00\\x00\\x00\\x00\\x04\\x59\\x5ajunk' | xz -dc --single-stream; echo rc=$?; rm -r /data/ez_xv",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nhello\nrc=1\nhello\nrc=1\nhello\nrc=0\nrc=1\nhello\nrc=0\nhello\nrc=0\nhello\nrc=0\nhello\nrc=0\n",
+        "stderr": "xz: (stdin): Unexpected end of input\n(stdin): 76 B / 6 B > 9.999\nxz: (stdin): Unexpected end of input\n(stdin): 76 B / 6 B > 9.999\n(stdin): 52 B / 6 B = 8.667\nxz: (stdin): Compressed data is corrupt\n(stdin): 52 B / 6 B = 8.667\n/data/ez_xv/bad.xz: 72.2 %, 52 B / 6 B = 8.667\nxz: /data/ez_xv/bad.xz: Compressed data is corrupt\n/data/ez_xv/bad.xz: 72.2 %, 52 B / 6 B = 8.667\n(stdin): 42 B / 6 B = 7.000\n(stdin): 43 B / 6 B = 7.167\n(stdin): 72 B / 6 B > 9.999\n"
+      }
+    },
+    {
+      "id": "xz_answers_help_and_version_before_any_file",
+      "seq": 16200032,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ez_zv; printf x > /data/ez_zv/f; xz -h 2>/dev/null | head -c1 | wc -c; xz -H 2>/dev/null | head -c1 | wc -c; xz -V 2>/dev/null | head -c1 | wc -c; unxz -H 2>/dev/null | head -c1 | wc -c; xzcat -V 2>/dev/null | head -c1 | wc -c; lzcat -h 2>/dev/null | head -c1 | wc -c; xz -h --bogus >/dev/null; echo rc=$?; xz --bogus -h >/dev/null; echo rc=$?; xz -V /data/ez_zv/f >/dev/null; echo rc=$?; ls /data/ez_zv; rm -r /data/ez_zv",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n1\n1\n1\n1\n1\nrc=0\nrc=1\nrc=0\nf\n",
+        "stderr": "xz: unrecognized option '--bogus'\nxz: Try 'xz --help' for more information.\n"
+      }
+    },
+    {
+      "id": "xz_vv_describes_its_encoder_before_any_input",
+      "seq": 16200035,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ex_vv; printf 'hello\\n' | xz -vv 2>&1 >/dev/null; printf 'hello\\n' | xz -0vv -T4 2>&1 >/dev/null; printf 'hello\\n' | xz -9evv -T1 2>&1 >/dev/null; printf 'hello\\n' | xz -1vv -T +1 2>&1 >/dev/null; printf 'hello\\n' | lzma -3evv 2>&1 >/dev/null; printf 'hello\\n' | xz -vv -F raw 2>&1 >/dev/null; printf 'hello\\n' | xz -vvq 2>&1 >/dev/null; printf 'hello\\n' > /data/ex_vv/f; cp /data/ex_vv/f /data/ex_vv/g; xz -vv /data/ex_vv/f /data/ex_vv/g /data/ex_vv/nope 2>&1; echo rc=$?; ls /data/ex_vv; xz -dvv /data/ex_vv/f.xz 2>&1; echo rc=$?; rm -r /data/ex_vv",
+      "expect": {
+        "exit": 0,
+        "stdout": "xz: Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: Using up to 1 threads.\nxz: 166 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 9 MiB of memory.\n(stdin): 72 B / 6 B > 9.999\nxz: Filter chain: --lzma2=dict=256KiB,lc=3,lp=0,pb=2,mode=fast,nice=128,mf=hc3,depth=4\nxz: Using up to 4 threads.\nxz: 23 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 1 MiB of memory.\n(stdin): 68 B / 6 B > 9.999\nxz: Filter chain: --lzma2=dict=64MiB,lc=3,lp=0,pb=2,mode=normal,nice=273,mf=bt4,depth=512\nxz: 674 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 65 MiB of memory.\n(stdin): 64 B / 6 B > 9.999\nxz: Filter chain: --lzma2=dict=1MiB,lc=3,lp=0,pb=2,mode=fast,nice=128,mf=hc4,depth=8\nxz: Using up to 1 threads.\nxz: 18 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 2 MiB of memory.\n(stdin): 72 B / 6 B > 9.999\nlzma: Filter chain: --lzma1=dict=4MiB,lc=3,lp=0,pb=2,mode=normal,nice=192,mf=bt4,depth=0\nlzma: 48 MiB of memory is required. The limiter is disabled.\nlzma: Decompression will need 5 MiB of memory.\n(stdin): 29 B / 6 B = 4.833\nxz: Using a preset in raw mode is discouraged.\nxz: The exact options of the presets may vary between software versions.\nxz: Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: 94 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 9 MiB of memory.\n(stdin): 10 B / 6 B = 1.667\n(stdin): 72 B / 6 B > 9.999\nxz: Filter chain: --lzma2=dict=8MiB,lc=3,lp=0,pb=2,mode=normal,nice=64,mf=bt4,depth=0\nxz: Using up to 1 threads.\nxz: 166 MiB of memory is required. The limiter is disabled.\nxz: Decompression will need 9 MiB of memory.\n/data/ex_vv/f: 72 B / 6 B > 9.999\n/data/ex_vv/g: 72 B / 6 B > 9.999\nxz: /data/ex_vv/nope: No such file or directory\nrc=1\nf.xz\ng.xz\n/data/ex_vv/f.xz: 72 B / 6 B > 9.999\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xz_l_lists_streams_blocks_and_totals",
+      "seq": 16200036,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ex_xl; printf 'hello\\n' | xz > /data/ex_xl/f.xz; cat /data/ex_xl/f.xz /data/ex_xl/f.xz > /data/ex_xl/m.xz; xz -l /data/ex_xl/f.xz /data/ex_xl/m.xz; xz -lv /data/ex_xl/m.xz /data/ex_xl/nope; echo rc=$?; xz --robot -lvv /data/ex_xl/f.xz; xz -lvv /data/ex_xl/f.xz; echo rc=$?; ls /data/ex_xl; rm -r /data/ex_xl",
+      "expect": {
+        "exit": 0,
+        "stdout": "Strms  Blocks   Compressed Uncompressed  Ratio  Check   Filename\n    1       1         72 B          6 B    ---  CRC64   /data/ex_xl/f.xz\n    2       2        144 B         12 B    ---  CRC64   /data/ex_xl/m.xz\n-------------------------------------------------------------------------------\n    3       3        216 B         18 B    ---  CRC64   2 files\n/data/ex_xl/m.xz (1/2)\n  Streams:           2\n  Blocks:            2\n  Compressed size:   144 B\n  Uncompressed size: 12 B\n  Ratio:             ---\n  Check:             CRC64\n  Stream Padding:    0 B\n  Streams:\n    Stream    Blocks      CompOffset    UncompOffset        CompSize      UncompSize  Ratio  Check      Padding\n         1         1               0               0              72               6    ---  CRC64            0\n         2         1              72               6              72               6    ---  CRC64            0\n  Blocks:\n    Stream     Block      CompOffset    UncompOffset       TotalSize      UncompSize  Ratio  Check\n         1         1              12               0              40               6  6.667  CRC64\n         2         1              84               6              40               6  6.667  CRC64\n\n/data/ex_xl/nope (2/2)\nrc=1\nname\t/data/ex_xl/f.xz\nfile\t1\t1\t72\t6\t---\tCRC64\t0\nstream\t1\t1\t0\t0\t72\t6\t---\tCRC64\t0\nblock\t1\t1\t1\t12\t0\t40\t6\t6.667\tCRC64\te0fdf694f19760a5\t20\tcu\t10\t8454776\t--lzma2=dict=8MiB\nsummary\t8454776\tyes\t50000002\ntotals\t1\t1\t72\t6\t---\tCRC64\t0\t1\t8454776\tyes\t50000002\n/data/ex_xl/f.xz (1/1)\n  Streams:           1\n  Blocks:            1\n  Compressed size:   72 B\n  Uncompressed size: 6 B\n  Ratio:             ---\n  Check:             CRC64\n  Stream Padding:    0 B\n  Streams:\n    Stream    Blocks      CompOffset    UncompOffset        CompSize      UncompSize  Ratio  Check      Padding\n         1         1               0               0              72               6    ---  CRC64            0\n  Blocks:\n    Stream     Block      CompOffset    UncompOffset       TotalSize      UncompSize  Ratio  Check      CheckVal          Header  Flags        CompSize    MemUsage  Filters\n         1         1              12               0              40               6  6.667  CRC64      e0fdf694f19760a5      20  cu                 10       9 MiB  --lzma2=dict=8MiB\n  Memory needed:     9 MiB\n  Sizes in headers:  Yes\n  Minimum XZ Utils version: 5.0.0\nrc=0\nf.xz\nm.xz\n",
+        "stderr": "xz: /data/ex_xl/nope: No such file or directory\n"
+      }
+    },
+    {
+      "id": "xz_l_refuses_stdin_and_other_formats_and_skips_a_directory",
+      "seq": 16200037,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ex_xl2/dd; printf 'hello\\n' | xz > /data/ex_xl2/f.xz; xz -l < /data/ex_xl2/f.xz; echo rc=$?; lzma -l /data/ex_xl2/f.xz; echo rc=$?; xz -lv /data/ex_xl2/dd /data/ex_xl2/f.xz - < /data/ex_xl2/f.xz; echo rc=$?; xz -lQ /data/ex_xl2/dd; echo rc=$?; rm -r /data/ex_xl2",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\n/data/ex_xl2/dd (1/3)\n\n/data/ex_xl2/f.xz (2/3)\n  Streams:           1\n  Blocks:            1\n  Compressed size:   72 B\n  Uncompressed size: 6 B\n  Ratio:             ---\n  Check:             CRC64\n  Stream Padding:    0 B\n  Streams:\n    Stream    Blocks      CompOffset    UncompOffset        CompSize      UncompSize  Ratio  Check      Padding\n         1         1               0               0              72               6    ---  CRC64            0\n  Blocks:\n    Stream     Block      CompOffset    UncompOffset       TotalSize      UncompSize  Ratio  Check\n         1         1              12               0              40               6  6.667  CRC64\n\n(stdin) (3/3)\nrc=1\nrc=0\n",
+        "stderr": "xz: --list does not support reading from standard input\nlzma: --list works only on .xz files (--format=xz or --format=auto)\nlzma: Try 'lzmainfo' with .lzma files.\nxz: /data/ex_xl2/dd: Is a directory, skipping\nxz: --list does not support reading from standard input\nxz: /data/ex_xl2/dd: Is a directory, skipping\n"
+      }
+    },
+    {
+      "id": "xz_masks_names_and_refuses_robot_outside_list",
+      "seq": 16200038,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ex_xm; printf 'hi\\n' > $'/data/ex_xm/a\\tb'; xz -v $'/data/ex_xm/a\\tb' 2>&1; xz -l $'/data/ex_xm/a\\tb.xz'; xz --robot $'/data/ex_xm/a\\tb.xz'; echo rc=$?; xz --robot -lv /data/ex_xm/nope; echo rc=$?; rm -r /data/ex_xm",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/ex_xm/a?b: 68 B / 3 B > 9.999\nStrms  Blocks   Compressed Uncompressed  Ratio  Check   Filename\n    1       1         68 B          3 B    ---  CRC64   /data/ex_xm/a?b.xz\nrc=1\ntotals\t0\t0\t0\t0\t---\tNone\t0\t0\nrc=1\n",
+        "stderr": "xz: Compression and decompression with --robot are not supported yet.\nxz: /data/ex_xm/nope: No such file or directory\n"
+      }
+    },
+    {
+      "id": "xz_counts_each_q_and_v_in_turn",
+      "seq": 110000300,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "xz -qqv /data/nope; echo rc=$?; xz -qqvq /data/nope; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\n",
+        "stderr": "xz: /data/nope: No such file or directory\n"
+      }
+    },
+    {
+      "id": "xz_lvv_calls_a_block_its_check_leaves_no_header_corrupt",
+      "seq": 110000306,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "printf '\\xfd\\x37\\x7a\\x58\\x5a\\x00\\x00\\x04\\xe6\\xd6\\xb4\\x46\\x02\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\\x05\\x00\\x6e\\x41\\xf1\\x5d\\x1f\\xb6\\xf3\\x7d\\x01\\x00\\x00\\x00\\x00\\x04\\x59\\x5a' > /data/xztiny.xz; xz -l /data/xztiny.xz | tail -n 1; xz -lvv --robot /data/xztiny.xz; echo rc=$?; rm /data/xztiny.xz",
+      "expect": {
+        "exit": 0,
+        "stdout": "    1       1         40 B          0 B    ---  CRC64   /data/xztiny.xz\nname\t/data/xztiny.xz\nfile\t1\t1\t40\t0\t---\tCRC64\t0\nstream\t1\t1\t0\t0\t40\t0\t---\tCRC64\t0\ntotals\t0\t0\t0\t0\t---\tNone\t0\t0\t0\tyes\t50000002\nrc=1\n",
+        "stderr": "xz: /data/xztiny.xz: Compressed data is corrupt\n"
+      }
+    },
+    {
+      "id": "xz_settles_filter_chains_and_block_lists",
+      "seq": 615008,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "seq 1 20000 > /data/mo_xz; xz -c --x86 --delta=dist=2 --lzma2=dict=64KiB /data/mo_xz | sha256sum; xz -c --filters='delta lzma2:preset=1' /data/mo_xz | sha256sum; xz -c -T1 --filters1='lzma2:preset=0' --block-list=30000,1:30000 /data/mo_xz | sha256sum; xz -c -F raw --lzma1=dict=64KiB /data/mo_xz | xz -dc -F raw --lzma1=dict=64KiB | cmp - /data/mo_xz; echo rc=$?; xz -c --lzma2=dict=1 /data/mo_xz; echo rc=$?; xz -c --filters='lzma2 delta' /data/mo_xz; echo rc=$?; xz -c --block-list=1:1000 /data/mo_xz; echo rc=$?; xz -c -F lzma --block-list=30000 --lzma2 /data/mo_xz; echo rc=$?; xz -c --arm=start=3 --lzma2 /data/mo_xz | wc -c; rm /data/mo_xz",
+      "expect": {
+        "exit": 0,
+        "stdout": "b7d1730eb2684be679d7e4acfe56e58d4069a917c2b247d736ec1e2e99c23032  -\nea2cb1fe1c4ec8bdbafdb2a99aa703c57280f452600dc80b3bbaf7e87bbba0fc  -\n76d5774c3bb8fd0f2ceba2367a1e1a368dee2156f8319eabf21d9fa66641b12f  -\nrc=0\nrc=1\nrc=1\nrc=1\nrc=1\n12\n",
+        "stderr": "xz: Value of the option 'dict' must be in the range [4096, 1610612736]\nxz: Error in --filters=FILTERS option:\nxz: lzma2 delta\nxz:            ^\nxz: Invalid filter chain ('lzma2' missing at the end?)\nxz: filter chain 1 used by --block-list but not specified with --filters1=\nxz: --block-list is ignored unless compressing to the .xz format\nxz: The .lzma format supports only the LZMA1 filter\nxz: /data/mo_xz: Unsupported options\n"
+      }
     }
   ]
 }

@@ -72,6 +72,9 @@ enum Request {
     ScopesPaths {
         name: Text,
     },
+    Watches {
+        name: Text,
+    },
     Decide {
         facts: CommandFacts,
     },
@@ -195,6 +198,7 @@ impl Policy {
             Request::Runs { name } => reply(out, rules.runs(&name)),
             Request::ReadsArgs { name } => reply(out, rules.reads_args(&name)),
             Request::ScopesPaths { name } => reply(out, rules.scopes_paths(&name)),
+            Request::Watches { name } => reply(out, rules.watches(&name)),
             Request::Decide { facts } => reply(out, rules.decide(&facts)),
             Request::Redirect { paths } => reply(out, rules.redirect(&paths)),
             Request::NamingRules { tokens, line, tool } => {
@@ -321,6 +325,17 @@ mod tests {
         let held = format!(r#"{{"op": "io_reach", "walked": {cp}, "path": [47,114]}}"#);
         assert_eq!(ask(&config, &held), "true");
         assert!(ask(&config, r#"{"op": "rules"}"#).contains(r#""at":[47,114,109,47,42]"#));
+    }
+
+    #[test]
+    fn tells_whether_a_tree_watches_a_command() {
+        let config = tree(r#"{"rm": {"decision": "deny", "reason": "no"}}"#);
+        assert_eq!(
+            ask(&config, r#"{"op": "watches", "name": [114,109]}"#),
+            "true"
+        );
+        assert_eq!(ask(&config, r#"{"op": "watches", "name": [91]}"#), "false");
+        assert_eq!(ask("{}", r#"{"op": "watches", "name": [91]}"#), "false");
     }
 
     #[test]

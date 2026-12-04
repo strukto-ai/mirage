@@ -48,11 +48,9 @@ describe('UploadStdin', () => {
       const upload = new UploadStdin(capacity)
       for (let i = 0; i < capacity / CHUNK_SIZE; i++)
         await upload.feed(new Uint8Array(CHUNK_SIZE).fill(i))
-      const blocked = upload.feed(Buffer.from('next'))
-      expect(await settled(blocked)).toBe(true)
+      await upload.feed(Buffer.from('next'))
       const reading = upload[Symbol.asyncIterator]()
       expect((await reading.next()).value).toEqual(new Uint8Array(CHUNK_SIZE))
-      await blocked
       upload.close()
       const remaining: Uint8Array[] = []
       for await (const chunk of reading) remaining.push(chunk)
@@ -71,10 +69,8 @@ describe('UploadStdin', () => {
     const upload = new UploadStdin()
     for (let i = 0; i < CAPACITY / CHUNK_SIZE; i++)
       await upload.feed(new Uint8Array(CHUNK_SIZE).fill(i))
-    const blocked = upload.feed(Buffer.from('next'))
-    expect(await settled(blocked)).toBe(true)
+    await upload.feed(Buffer.from('next'))
     await upload.discard()
-    await blocked
     await upload.feed(Buffer.from('later'))
     upload.close()
     expect((await upload[Symbol.asyncIterator]().next()).done).toBe(true)

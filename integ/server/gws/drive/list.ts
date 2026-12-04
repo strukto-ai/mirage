@@ -21,6 +21,7 @@ import { DOC_MIME, FOLDER_MIME, SHEET_MIME } from '../wire/mime.ts'
 import { driveError, googleError } from '../wire/reply.ts'
 import { DEFAULTS, driveReply, listedFile, quotaBytes } from './resource.ts'
 import { FILE_LIST } from './schema.ts'
+import { pdfOf } from './pdf.ts'
 import { matchQuery, parseDriveQuery } from './query.ts'
 import { tabToCsv } from '../sheets/grid.ts'
 
@@ -131,7 +132,10 @@ export function listFiles(st: GwsState, query: URLSearchParams): Reply {
   const start = rawToken === null ? 0 : parsedStart
   const page = items.slice(start, start + pageSize)
   // The envelope in the order live Drive writes it.
-  const body: JsonObj = { files: page.map(listedFile) as JsonValue[], kind: 'drive#fileList' }
+  const body: JsonObj = {
+    files: page.map((item) => listedFile(st, item)) as JsonValue[],
+    kind: 'drive#fileList',
+  }
   if (start + pageSize < items.length) {
     body.nextPageToken = String(start + pageSize)
   }
@@ -139,15 +143,18 @@ export function listFiles(st: GwsState, query: URLSearchParams): Reply {
   return driveReply(query, body, FILE_LIST, DEFAULTS.fileList)
 }
 
+const PDF = 'application/pdf'
+
 export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Reply {
-  if (item.mimeType === DOC_MIME && mimeType === 'text/plain') {
+  if (item.mimeType === DOC_MIME && ['text/plain', 'text/markdown', PDF].includes(mimeType)) {
     const doc = st.docs.get(item.id)
+    const text = doc === undefined ? '' : docPlainText(doc)
     // An export is of the document, not of one tab, so every tab's text
     // is in it; a single-tab doc renders exactly as it always did.
     return {
       status: 200,
-      body: Buffer.from(doc === undefined ? '' : docPlainText(doc)),
-      headers: { 'Content-Type': 'text/plain' },
+      body: mimeType === PDF ? pdfOf(text) : Buffer.from(text),
+      headers: { 'Content-Type': mimeType },
     }
   }
   if (item.mimeType === SHEET_MIME && mimeType === 'text/csv') {

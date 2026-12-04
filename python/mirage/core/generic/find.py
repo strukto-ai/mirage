@@ -21,6 +21,10 @@ from mirage.view.types import LinkView
 
 logger = logging.getLogger(__name__)
 
+# The most rows a walk hands over at once, about the 4 KiB findutils writes
+# to a pipe at a time.
+RUN_ROWS = 128
+
 
 def modified_ts(modified: str | None) -> float | None:
     # Missing or unparseable timestamps exclude the entry from -mtime
@@ -110,9 +114,15 @@ async def walk_find(
     | None = None,
     links: LinkView | None = None,
     stopped: list[str] | None = None,
-) -> AsyncGenerator[str, None]:
-    """Walk readdir/stat under one start point, yielding each entry the
-    expression keeps as the walk reaches it.
+    reached: dict[str, tuple[int, ...]] | None = None,
+) -> AsyncGenerator[list[str], None]:
+    """Walk readdir/stat under one start point, yielding the entries the
+    expression keeps as the walk reaches them, a run at a time.
+
+    A run ends before the walk lists a directory, which can take a while
+    and which a reader that stops never needs, once it is as long as
+    ``RUN_ROWS``, and where the walk met a failure, so what it collects or
+    raises comes after the rows before it.
 
     A directory's entries are visited in name order, where findutils
     takes them in the order the directory lists them, so the rows come in
@@ -162,6 +172,9 @@ async def walk_find(
             walk follows them, which ``-xtype`` reads past.
         stopped (list[str] | None): receives the entry a ``-quit`` was
             reached on; the walk evaluates nothing after it.
+        reached (dict[str, tuple[int, ...]] | None): receives, for each
+            entry an action reached, the places of the actions it
+            reached, in order.
     """
     stat = partial(followed_stat, stat, follow)
     root_path = (
@@ -248,7 +261,12 @@ async def walk_find(
             target=target,
         )
         judged = failing if need_mtime and mtime is None else tree
-        kept, prunes = find_eval.verdict(entry, judged, args.mindepth, acts)
+        found: list[int] = []
+        kept, prunes = find_eval.verdict(
+            entry, judged, args.mindepth, acts, found
+        )
+        if reached is not None and found:
+            reached[p] = tuple(found)
         if prunes:
             pruned = p
         if quits and find_eval.quit_fired(judged):
@@ -303,6 +321,15 @@ async def walk_find(
             return []
         return sorted(children, key=lambda child: child.rstrip("/"))
 
+    def failures() -> int:
+        return sum(
+            len(met)
+            for met in (unreadable, unstatted, loops)
+            if met is not None
+        )
+
+    run: list[str] = []
+    told = 0
     start = root if root is not None else await _stat_entry(stat, root_path)
     chain = ((root_path, real(root_path)),) if real is not None else ()
     # Each open directory: its path, depth, the -L chain above it, the
@@ -338,8 +365,11 @@ async def walk_find(
         kind = printf_kind(start)
         first = not args.depth_first or kind != "d"
         if first and await judge(root_path, kind, 0, start):
-            yield root_path
+            run.append(root_path)
         if kind == "d" and not quit:
+            if run:
+                yield run
+                run = []
             frames.append(
                 (
                     root_path,
@@ -350,54 +380,73 @@ async def walk_find(
                     start,
                 )
             )
-    while frames and not quit:
-        p, depth, above, left, judged, known = frames[-1]
-        child = next(left, None)
-        if child is None:
-            frames.pop()
-            if (
-                args.depth_first
-                and judged
-                and await judge(p, "d", depth, known)
-            ):
-                yield p
-            continue
-        # Classification is stat's job (an index lookup right after the
-        # readdir that populated it). The one in-band proof is a trailing
-        # slash on a cold listing: no backend renders a file with one.
-        trimmed = child.rstrip("/")
-        found = (
-            None
-            if child.endswith("/")
-            else await _stat_entry(stat, trimmed, unstatted)
-        )
-        kind = "d" if child.endswith("/") else printf_kind(found)
-        inner = above
-        if kind == "d" and real is not None:
-            # Under -L a directory is the one it resolves to, and one
-            # already open above is find's file system loop: never a row,
-            # never entered.
-            here = real(trimmed)
-            ancestor = next((v for v, r in above if r == here), None)
-            if ancestor is not None:
-                if loops is not None:
-                    loops.append((trimmed, ancestor))
+    try:
+        while frames and not quit:
+            p, depth, above, left, judged, known = frames[-1]
+            child = next(left, None)
+            if child is None:
+                frames.pop()
+                if args.depth_first and judged:
+                    if need_empty and run:
+                        yield run
+                        run, told = [], failures()
+                    if await judge(p, "d", depth, known):
+                        if failures() != told or len(run) == RUN_ROWS:
+                            yield run
+                            run, told = [], failures()
+                        run.append(p)
                 continue
-            inner = (*above, (trimmed, here))
-        first = not args.depth_first or kind != "d"
-        if first and await judge(trimmed, kind, depth + 1, found):
-            yield trimmed
-        if kind == "d" and not quit:
-            frames.append(
-                (
-                    trimmed,
-                    depth + 1,
-                    inner,
-                    iter(await entries(trimmed, depth + 1)),
-                    True,
-                    found,
-                )
+            # Classification is stat's job (an index lookup right after the
+            # readdir that populated it). The one in-band proof is a trailing
+            # slash on a cold listing: no backend renders a file with one.
+            trimmed = child.rstrip("/")
+            found = (
+                None
+                if child.endswith("/")
+                else await _stat_entry(stat, trimmed, unstatted)
             )
+            kind = "d" if child.endswith("/") else printf_kind(found)
+            inner = above
+            if kind == "d" and real is not None:
+                # Under -L a directory is the one it resolves to, and one
+                # already open above is find's file system loop: never a row,
+                # never entered.
+                here = real(trimmed)
+                ancestor = next((v for v, r in above if r == here), None)
+                if ancestor is not None:
+                    if loops is not None:
+                        loops.append((trimmed, ancestor))
+                    continue
+                inner = (*above, (trimmed, here))
+            if need_empty and kind == "d" and run:
+                yield run
+                run, told = [], failures()
+            first = not args.depth_first or kind != "d"
+            if first and await judge(trimmed, kind, depth + 1, found):
+                if failures() != told or len(run) == RUN_ROWS:
+                    yield run
+                    run, told = [], failures()
+                run.append(trimmed)
+            if kind == "d" and not quit:
+                if run:
+                    yield run
+                    run = []
+                frames.append(
+                    (
+                        trimmed,
+                        depth + 1,
+                        inner,
+                        iter(await entries(trimmed, depth + 1)),
+                        True,
+                        found,
+                    )
+                )
+    except Exception:
+        if run:
+            yield run
+        raise
+    if run:
+        yield run
 
 
 def depth_first_order(path: str) -> tuple[tuple[str, int], ...]:

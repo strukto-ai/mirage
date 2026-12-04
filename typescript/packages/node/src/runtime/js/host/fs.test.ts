@@ -247,6 +247,56 @@ describe('patchNodeFs — routed calls', () => {
     await ws.close()
   })
 
+  it('leaves a call the workspace makes while it answers one to node', async () => {
+    // The patch is for the embedding program's own code. What the workspace
+    // runs on the way to an answer is not that code, and under a mount at /
+    // the host file it reaches for is spelled like a mounted path.
+    writeFileSync(join(scratch, 'own.txt'), 'host')
+    const fs = requireCjs('fs') as Fs
+    const found: string[] = []
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    ws.policies.add({
+      preVfs: async () => {
+        if (found.length > 0) return null
+        found.push(fs.readFileSync(join(scratch, 'own.txt'), 'utf8'))
+        found.push(await fs.promises.readFile(join(scratch, 'own.txt'), 'utf8'))
+        return null
+      },
+    })
+    restore = patchNodeFs(ws)
+
+    await fs.promises.writeFile('/mine.txt', 'R')
+    expect(found).toEqual(['host', 'host'])
+    // The program's own calls stay the mount's, and its sync ones refused.
+    expect(await fs.promises.readFile('/mine.txt', 'utf8')).toBe('R')
+    expect(() => fs.readFileSync('/mine.txt')).toThrow(/sync fs methods not supported/)
+    await ws.close()
+  })
+
+  it('loads a module the workspace first needs while it answers a call', async () => {
+    // A backend loads its client on first use (redis, ssh2), and node's
+    // loader reads the module's file synchronously. Under a mount at / that
+    // read was refused, so the first write to such a mount failed unless
+    // something earlier in the process had loaded the client.
+    const client = join(scratch, 'client.cjs')
+    writeFileSync(client, "module.exports = { name: 'client' }\n")
+    const fs = requireCjs('fs') as Fs
+    const loaded: string[] = []
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    ws.policies.add({
+      preVfs: () => {
+        if (loaded.length === 0) loaded.push((requireCjs(client) as { name: string }).name)
+        return null
+      },
+    })
+    restore = patchNodeFs(ws)
+
+    await fs.promises.writeFile('/mine.txt', 'R')
+    expect(loaded).toEqual(['client'])
+    expect(await fs.promises.readFile('/mine.txt', 'utf8')).toBe('R')
+    await ws.close()
+  })
+
   it('takes null for options, as node does', async () => {
     const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
     restore = patchNodeFs(ws)

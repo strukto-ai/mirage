@@ -588,9 +588,9 @@ async def test_a_search_past_the_scope_cap_stops_there(
 @pytest.mark.asyncio
 async def test_a_tree_diff_past_the_scope_cap_is_refused(repo, monkeypatch):
     out, err, code = await _on_github(
-        repo, "diff -r /gh /gh", monkeypatch, limit=4
+        repo, "diff -r /gh /gh/src", monkeypatch, limit=4
     )
-    assert (out, err, code) == (b"", b"diff: " + REFUSED_AT_4, 1)
+    assert (out, err, code) == (b"", b"diff: " + REFUSED_AT_4, 2)
     assert await repo.count("blob") == 0
 
 
@@ -762,7 +762,9 @@ async def test_the_scope_count_after_an_expiry_counts_the_refetched_tree(
         await ws._registry.mount_for(prefix).index.invalidate()
         await repo.run.record_requests()
         target = f"{prefix}{scope}"
-        result = await ws.shell(f"diff -r {target} {target}")
+        # Two trees, the refetched one first: one tree named twice is
+        # never walked.
+        result = await ws.shell(f"diff -r {target} {prefix}/new")
         assert (
             result.stderr
             == (

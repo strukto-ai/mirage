@@ -106,5 +106,6 @@ export async function runMv(
     vfs === undefined || mounts === undefined
       ? undefined
       : (src: PathSpec, target: PathSpec) => renames(readerOf(vfs), mounts, src, target),
+    mounts === undefined ? undefined : (p: string) => mounts.rootOf(p),
   )
 }

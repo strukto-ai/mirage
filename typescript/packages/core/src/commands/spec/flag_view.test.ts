@@ -179,11 +179,8 @@ function jqView(...words: string[]): FlagView {
 }
 
 describe('FlagView.texts', () => {
-  it('reads a numeric shorthand where it was typed', () => {
-    expect(view('tail', '-n', 'x', '-4').texts('lines')).toEqual([
-      ['lines', 'x'],
-      ['lines', '4'],
-    ])
+  it('reads an obsolete count where it was typed', () => {
+    expect(view('tail', '+4').texts('lines')).toEqual([['lines', '+4']])
     expect(view('head', '-4', '-n', 'x').texts('lines')).toEqual([
       ['lines', '4'],
       ['lines', 'x'],

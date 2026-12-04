@@ -33,6 +33,7 @@ import { Files } from '../../../workspace/files.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { type Context } from '../../config.ts'
 import { statGeneric } from './stat.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const MTIME = '2026-01-02T15:30:45Z'
 const MTIME_SHOWN = '2026-01-02 15:30:45.000000000 +0000'
@@ -406,3 +407,164 @@ it('names a device type in the default layout', async () => {
   expect(lines[1]?.endsWith('character special file')).toBe(true)
   expect(lines[2]).toBe('Device: ?\tInode: ?           Links: 1     Device type: 1,3')
 })
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_stat.py.
+it.each([
+  [
+    "printf a > f; mkdir d; stat -c '%n %s %F %a' f d",
+    'f 1 regular file 644\nd 4096 directory 755\n',
+    '',
+    0,
+  ],
+  ["printf a > f; ln -s f l; stat -c '%N' l", "'l' -> 'f'\n", '', 0],
+  ["printf a > f; ln -s f l; stat -L -c '%n %F' l", 'l regular file\n', '', 0],
+  ['stat nope; echo rc=$?', 'rc=1\n', "stat: cannot statx 'nope': No such file or directory\n", 0],
+  ["printf abc > f; stat --printf='%n:%s\\n' f", 'f:3\n', '', 0],
+  ["printf a > f; chmod 640 f; stat -c '%A %a' f", '-rw-r----- 640\n', '', 0],
+  ["printf 'abc' > f; stat -c '%s %n' f", '3 f\n', '', 0],
+  ["printf 'abc' > f; stat -c '%F' f; mkdir d; stat -c '%F' d", 'regular file\ndirectory\n', '', 0],
+  [
+    ": > e; stat -c '%F %s' e; stat -c %F - < e; stat e | sed -n 2p; printf x > e; stat -c %F e",
+    'regular empty file 0\nregular empty file\n  Size: 0         \tBlocks: 0          IO Block: 4096   regular empty file\nregular file\n',
+    '',
+    0,
+  ],
+  ["printf 'abc' > f; chmod 640 f; stat -c '%a %A' f", '640 -rw-r-----\n', '', 0],
+  ["printf 'abc' > f; stat -c '%U %G %u %g' f", 'root root 0 0\n', '', 0],
+  [
+    "printf 'abc' > f; touch -d '2000-01-02 03:04:05' f; TZ=UTC stat -c '%y' f",
+    '2000-01-02 03:04:05.000000000 +0000\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'abc' > f; touch -d '2000-01-02 03:04:05' f; stat -c '%Y %X' f | cut -d' ' -f1",
+    '946782245\n',
+    '',
+    0,
+  ],
+  ["printf 'abc' > f; stat --printf='%s\\n' f", '3\n', '', 0],
+  ["printf 'abc' > f; stat --printf='%s\\t%n\\\\n' f", '3\tf\\n', '', 0],
+  ["printf 'abc' > f; stat -c '%%' f", '%\n', '', 0],
+  ["printf 'abc' > f; stat -c '%q' f", '?\n', '', 0],
+  ["printf 'abc' > f; ln -s f l; stat -c '%N' l", "'l' -> 'f'\n", '', 0],
+  ["printf 'abc' > f; ln -s f l; stat -L -c '%F' l", 'regular file\n', '', 0],
+  ["printf 'abc' > f; ln -s f l; stat -c '%F' l", 'symbolic link\n', '', 0],
+  ['stat nope; echo rc=$?', 'rc=1\n', "stat: cannot statx 'nope': No such file or directory\n", 0],
+  [
+    "printf 'abc' > f; stat -c '%s' f nope; echo rc=$?",
+    '3\nrc=1\n',
+    "stat: cannot statx 'nope': No such file or directory\n",
+    0,
+  ],
+  ["printf 'abc' > f; stat -t f | cut -d' ' -f1,2", 'f 3\n', '', 0],
+  ["printf 'abc' > f; stat -c '%b %B' f", '8 512\n', '', 0],
+  ["printf 'abc' > f; stat -c '%h' f", '1\n', '', 0],
+  ["printf 'abc' > f; stat -c '%n' --terse f; echo rc=$?", 'f\nrc=0\n', '', 0],
+])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_stat.py.
+it.each([
+  [
+    [
+      ['stat', '/d/f', 'EACCES'],
+      ['read', '/d/f', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+    ],
+    'mkdir d; printf a > d/f; stat -c %n d/f; echo rc=$?',
+    'rc=1\n',
+    "stat: cannot statx 'd/f': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['stat', '/d/e', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'mkdir d d/e; test -e .arm; stat -c %n d/e; echo rc=$?',
+    'rc=1\n',
+    "stat: cannot statx 'd/e': Permission denied\n",
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a fresh
+// directory: /dev/stdin is root's link to /proc/self/fd/0, and /dev/fd/0 the
+// owner's link to what the descriptor has open, gone with none open.
+it.each([
+  [
+    "stat -c '%N %F' /dev/stdin; echo rc=$?",
+    "'/dev/stdin' -> '/proc/self/fd/0' symbolic link\nrc=0\n",
+    '',
+    0,
+  ],
+  [
+    "stat -c '%N %F' /dev/fd/0 < /dev/null; echo rc=$?",
+    "'/dev/fd/0' -> '/dev/null' symbolic link\nrc=0\n",
+    '',
+    0,
+  ],
+  [
+    "echo hi > f; stat -c '%N %F' /dev/fd/0 < f; echo rc=$?",
+    "'/dev/fd/0' -> '/data/f' symbolic link\nrc=0\n",
+    '',
+    0,
+  ],
+  [
+    "stat -c '%N %F' /dev/fd/0 <&-; echo rc=$?",
+    'rc=1\n',
+    "stat: cannot statx '/dev/fd/0': No such file or directory\n",
+    0,
+  ],
+] as [string, string, string, number][])(
+  'stat sees the stdin names in %s as Linux links',
+  async (line, stdout, stderr, status) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('cd /data')
+      const io = await ws.shell(line)
+      const dec = new TextDecoder()
+      expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+        stdout,
+        stderr,
+        status,
+      ])
+    } finally {
+      await ws.close()
+    }
+  },
+)

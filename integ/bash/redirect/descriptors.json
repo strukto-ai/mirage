@@ -432,7 +432,7 @@
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nrc=1\nrc=0\nhi\nrc=1\n",
-        "stderr": "cat: -: Bad file descriptor\ncat: -: Bad file descriptor\nbash: line 1: read: read error: 0: Bad file descriptor\n"
+        "stderr": "cat: -: Bad file descriptor\ncat: -: Bad file descriptor\ncat: closing standard input: Bad file descriptor\nbash: line 1: read: read error: 0: Bad file descriptor\n"
       }
     },
     {
@@ -1898,7 +1898,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "{ echo a; sleep 0.2; echo b; } 2>&1 | head -1; echo ${PIPESTATUS[*]}",
+      "command": "{ echo a; while echo b; do sleep 0.05; done; } 2>&1 | head -1; echo ${PIPESTATUS[*]}",
       "expect": {
         "exit": 0,
         "stdout": "a\n141 0\n",

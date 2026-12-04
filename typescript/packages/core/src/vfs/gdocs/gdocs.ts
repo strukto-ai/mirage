@@ -14,24 +14,18 @@
 
 import { GDocsAccessor } from '../../accessor/gdocs.ts'
 import { MIME } from '../../core/gdocs/constants.ts'
-import { read as gdocsRead } from '../../core/gdocs/read.ts'
-import { readdir as gdocsReaddir } from '../../core/gdocs/readdir.ts'
-import { rename as gdocsRename } from '../../core/gdocs/rename.ts'
-import { stat as gdocsStat } from '../../core/gdocs/stat.ts'
-import { unlink as gdocsUnlink } from '../../core/gdocs/unlink.ts'
-import { TokenManager } from '../../core/google/client.ts'
-import type { GoogleConfig } from '../../core/google/config.ts'
-import { appDeltaHook } from '../../core/google/events.ts'
-import { filesContaining as googleFilesContaining } from '../../core/google/search.ts'
-import type { DeltaHook } from '../../events/base.ts'
-import type { FileStat, PathSpec } from '../../types.ts'
-import { VFSName, type DirListing } from '../../types.ts'
+import { read } from '../../core/gdocs/read.ts'
+import { readdir } from '../../core/gdocs/readdir.ts'
+import { rename } from '../../core/gdocs/rename.ts'
+import { stat } from '../../core/gdocs/stat.ts'
+import { unlink } from '../../core/gdocs/unlink.ts'
+import type { PathSpec } from '../../types.ts'
+import { VFSName } from '../../types.ts'
 import { DOCS_WORDS } from '../../utils/generated/google_vocabulary.ts'
 import { sliceWindow } from '../../utils/ranges.ts'
-import { BaseVFS } from '../base.ts'
-import type { RedactedSchema } from '../secrets.ts'
-import type { ConfigState, Handed } from '../types.ts'
-import { GDocsConfig } from './config.ts'
+import { type GoogleApp, GoogleAppVFS } from '../google_app.ts'
+import type { Handed } from '../types.ts'
+import type { GDocsConfig } from './config.ts'
 import { makeFilename } from './doc_entry.ts'
 
 export const VFS_MD = `\`\`\`text
@@ -53,43 +47,23 @@ export const VFS_MD = `\`\`\`text
 - On a \`write\` path, \`rm\` a file to delete it from Drive, or \`mv\` it to a
   new \`<title>\` with the same folder, date and id to rename it.`
 
-export class GDocsVFS extends BaseVFS {
+const APP: GoogleApp<GDocsAccessor> = {
+  mime: MIME,
+  vocabulary: DOCS_WORDS,
+  makeFilename,
+  readdir,
+  stat,
+  unlink,
+  rename,
+}
+
+export class GDocsVFS extends GoogleAppVFS<GDocsAccessor> {
   override readonly name: string = VFSName.GDOCS
-  override readonly cachesReads: boolean = true
-  override readonly indexTtl: number = 86_400
-  // Reads stamp listing metadata; a fresh stat checks Drive by file ID.
-  override readonly readRevalidatable: boolean = true
   override vfsMd: string = VFS_MD
-  override readonly wholeWordSearch: boolean = true
-  override readonly searchNeedsWalkLimit: boolean = true
-  readonly config: GDocsConfig
-  override readonly accessor: GDocsAccessor
-
-  constructor(config: GDocsConfig) {
-    super()
-    this.config = config
-    const tm = new TokenManager(config)
-    this.accessor = new GDocsAccessor({ tokenManager: tm })
-  }
-
-  override readonly handed = {
-    unlink: ['entry'],
-    rename: ['entry'],
-  } as const
-
   override readonly renderers: Readonly<Record<string, string>> = { '.gdoc.json': 'readDoc' }
 
-  override filesContaining(
-    path: PathSpec,
-    text: string,
-    opts: { wholeWord: boolean; ignoreCase: boolean },
-  ): Promise<PathSpec[] | null> {
-    if (!opts.wholeWord || this.walkLimit < 0) return Promise.resolve(null)
-    return googleFilesContaining(this.accessor, gdocsReaddir, MIME, DOCS_WORDS, text, [path])
-  }
-
-  override readdir(path: PathSpec): Promise<FileStat[] | DirListing> {
-    return gdocsReaddir(this.accessor, path)
+  constructor(config: GDocsConfig) {
+    super(config, GDocsAccessor, APP)
   }
 
   /** Render the file as the JSON its `.gdoc.json` name holds. */
@@ -99,27 +73,7 @@ export class GDocsVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<Uint8Array> {
-    const data = await gdocsRead(this.accessor, path)
+    const data = await read(this.accessor, path)
     return offset === 0 && size === null ? data : sliceWindow(data, offset, size)
-  }
-
-  override stat(path: PathSpec): Promise<FileStat> {
-    return gdocsStat(this.accessor, path)
-  }
-
-  override unlink(path: PathSpec, handed?: Handed): Promise<void> {
-    return gdocsUnlink(this.accessor, path, handed?.entry)
-  }
-
-  override rename(src: PathSpec, dst: PathSpec, handed?: Handed): Promise<void> {
-    return gdocsRename(this.accessor, src, dst, handed?.entry ?? null)
-  }
-
-  override deltaHook(): DeltaHook {
-    return appDeltaHook(this.accessor, MIME, makeFilename)
-  }
-
-  override getState(): Promise<ConfigState<RedactedSchema<typeof GoogleConfig>>> {
-    return Promise.resolve(this.configState(GDocsConfig, this.config))
   }
 }

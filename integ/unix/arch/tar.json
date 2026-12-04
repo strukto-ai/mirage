@@ -31,7 +31,7 @@
       "command": "tar -c -v -z -f /data/arch/a.tgz /data/arch/g.txt",
       "expect": {
         "exit": 0,
-        "stdout": "data/arch/g.txt\n",
+        "stdout": "/data/arch/g.txt\n",
         "stderr": "tar: Removing leading `/' from member names\n"
       }
     },
@@ -136,8 +136,8 @@
       "command": "echo noise | tee /data/arch/skip.log > /dev/null && tar -c -v -f /data/arch/b.tar --exclude '*.log' /data/arch/g.txt /data/arch/skip.log",
       "expect": {
         "exit": 0,
-        "stdout": "data/arch/g.txt\n",
-        "stderr": "tar: Removing leading `/' from member names\n"
+        "stdout": "/data/arch/g.txt\n",
+        "stderr": "tar: Removing leading `/' from member names\ntar: Removing leading `/' from hard link targets\n"
       }
     },
     {
@@ -200,7 +200,7 @@
       "command": "mkdir -p /data/otar4 && echo four | tee /data/otar4/j.txt > /dev/null && tar cvzf /data/otar4/d.tgz /data/otar4/j.txt",
       "expect": {
         "exit": 0,
-        "stdout": "data/otar4/j.txt\n",
+        "stdout": "/data/otar4/j.txt\n",
         "stderr": "tar: Removing leading `/' from member names\n"
       }
     },
@@ -1432,6 +1432,22 @@
         "z",
         "f"
       ]
+    },
+    {
+      "id": "arch_tar_names_a_missing_operand_among_the_listing",
+      "seq": 30500003,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "cd /data && mkdir -p tarord/d && cd tarord && printf a > d/f && printf b > g && tar -cvf x.tar d missing g 2>&1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "d/\nd/f\ntar: missing: Cannot stat: No such file or directory\ng\ntar: Exiting with failure status due to previous errors\nrc=2\n",
+        "stderr": ""
+      }
     }
   ]
 }

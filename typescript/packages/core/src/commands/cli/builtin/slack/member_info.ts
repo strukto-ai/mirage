@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FlagView } from '../../../spec/flag_view.ts'
-import { getUserProfile } from '../../../../core/slack/users.ts'
+import { getUserProfile, ownUserId } from '../../../../core/slack/users.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -27,6 +27,7 @@ export async function memberInfo(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const user = await getUserProfile(accessor, fl.asStr('user', ''))
+  const userId = fl.asStr('user') ?? (await ownUserId(accessor))
+  const user = await getUserProfile(accessor, userId)
   return [compactJsonBytes(user), new IOResult()]
 }

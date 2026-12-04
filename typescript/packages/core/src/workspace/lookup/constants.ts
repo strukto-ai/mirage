@@ -89,6 +89,7 @@ export const ROUTED_COMMANDS: ReadonlySet<string> = new Set([
   'chown',
   'df',
   'mount',
+  'touch',
 ])
 
 // The namespace and routed programs that change what they name. No mount
@@ -99,6 +100,7 @@ export const WRITING_PROGRAMS: ReadonlySet<string> = new Set([
   'chown',
   'ln',
   'setfattr',
+  'touch',
 ])
 
 // The programs Debian ships as a script that runs another one with an option
@@ -445,6 +447,8 @@ export const PROGRAM_LOOKUPS: ReadonlyMap<string, ReadonlyMap<string, ProgramLoo
     new Map([
       ['-exec', ProgramLookup.EXISTS],
       ['-execdir', ProgramLookup.EXISTS],
+      ['-ok', ProgramLookup.EXISTS],
+      ['-okdir', ProgramLookup.EXISTS],
     ]),
   ],
   ['xargs', new Map([['', ProgramLookup.EXISTS]])],

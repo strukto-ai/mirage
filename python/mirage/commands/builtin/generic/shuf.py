@@ -45,7 +45,6 @@ from mirage.rs.stream import (
 )
 from mirage.types import JsonValue, LineFacts, PathSpec, PolymorphicReadFn
 from mirage.utils.ids import IdSource, SystemIdSource
-from mirage.utils.key_prefix import mount_key
 
 logger = logging.getLogger(__name__)
 
@@ -370,7 +369,6 @@ async def shuf_generic(
     output: PathSpec | None = None,
     write_bytes: Callable[[PathSpec, ByteSource], Awaitable[None]]
     | None = None,
-    root: str = "",
     ids: IdSource | None = None,
     random_source: PathSpec | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
@@ -408,13 +406,8 @@ async def shuf_generic(
         except StreamRefusal as refusal:
             return None, refused(refusal)
     elif echo:
-        # An operand -e echoes is named below the mount the command runs
-        # on, ``root``.
-        items = (
-            ["/" + mount_key(p.virtual, root) for p in paths]
-            if paths
-            else list(texts)
-        )
+        # -e echoes its operands as typed: the spec reads them as words.
+        items = list(texts)
         rendered = await _sample_items(
             draws, items, count, with_replacement, ord(sep)
         )

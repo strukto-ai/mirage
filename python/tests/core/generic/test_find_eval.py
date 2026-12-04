@@ -15,6 +15,8 @@ from mirage.core.generic.find_eval import (
     without_prune,
 )
 from mirage.core.generic.types import (
+    ELSE_PLACE,
+    QUIT_PLACE,
     Action,
     And,
     Effects,
@@ -27,6 +29,7 @@ from mirage.core.generic.types import (
     Or,
     Path,
     Prune,
+    Quit,
     Size,
     TrueNode,
     Type,
@@ -130,6 +133,106 @@ def test_or_any():
 
 def test_true_node_matches_everything():
     assert evaluate(TrueNode(), _entry(), Effects()) is True
+
+
+def test_a_quit_after_a_command_run_per_entry_waits_for_its_status():
+    # The walk does not know what the command exits with, so the quit is
+    # left as the row's last place for the executor, and the walk goes on.
+    waiting = Quit()
+    effects = Effects()
+    tree = And([Action("exec", index=0), Action("print", index=1), waiting])
+    assert evaluate(tree, _entry(), effects) is True
+    assert effects.reached == [0, 1, QUIT_PLACE]
+    assert (effects.quit, waiting.fired) == (True, [])
+
+
+def test_a_quit_no_such_command_comes_before_ends_the_walk():
+    for before in (
+        Action("print", index=0),
+        Action("exec", batch=True, index=0),
+    ):
+        fired = Quit()
+        effects = Effects()
+        assert evaluate(And([before, fired]), _entry(), effects) is True
+        assert effects.reached == [0]
+        assert (effects.quit, fired.fired) == (True, ["/data/a.txt"])
+
+
+def test_a_quit_after_a_delete_waits_for_the_removal():
+    # A -delete that fails is false, so the quit past it is the
+    # executor's to reach.
+    waiting = Quit()
+    effects = Effects()
+    tree = And([Action("delete", index=0), waiting])
+    assert evaluate(tree, _entry(), effects) is True
+    assert effects.reached == [0, QUIT_PLACE]
+    assert (effects.quit, waiting.fired) == (True, [])
+
+
+def _places(tree, **entry):
+    reached: list[int] = []
+    assert keep(_entry(**entry), tree, None, True, reached) is True
+    return reached
+
+
+def test_what_follows_a_failed_delete_comes_after_an_else_place():
+    delete = Action("delete", index=0)
+    shown = Action("print", index=1)
+    # -delete -o -print: the print is only for a -delete that failed,
+    # which the place after the ELSE_PLACE names.
+    assert _places(Or([delete, shown])) == [0, ELSE_PLACE, 0, 1]
+    # ! -delete -print, the same.
+    assert _places(And([Not(delete), shown])) == [0, ELSE_PLACE, 0, 1]
+    # -delete -print: a failure ends the entry, so nothing is added.
+    assert _places(And([delete, shown])) == [0, 1]
+    assert _places(delete) == [0]
+    # A test past the failure decides as the walk read the entry.
+    named = Or([delete, And([Name("*.md"), shown])])
+    assert _places(named) == [0]
+    assert _places(named, name="a.md") == [0, ELSE_PLACE, 0, 1]
+
+
+def test_a_delete_reached_past_a_failure_gets_its_own_else_place():
+    first = Action("delete", index=0)
+    second = Action("delete", index=1)
+    shown = Action("print", index=2)
+    last = Action("print0", index=3)
+    # ( -delete -o -delete -o -print ) -print0
+    tree = And([Or([first, second, shown]), last])
+    assert _places(tree) == [
+        *[0, 3],
+        *[ELSE_PLACE, 0, 1, 3],
+        *[ELSE_PLACE, 1, 2, 3],
+    ]
+    # -delete -o -print -quit: the quit waits for the failure too.
+    waiting = Quit()
+    quits = Or([first, And([Action("print", index=1), waiting])])
+    assert _places(quits) == [0, ELSE_PLACE, 0, 1, QUIT_PLACE]
+    assert waiting.fired == []
+
+
+def test_a_delete_that_fails_after_one_that_succeeded_has_its_own_place():
+    first = Action("delete", index=0)
+    second = Action("delete", index=1)
+    shown = Action("print", index=2)
+    # -delete ! -delete -print: only the second failing reaches the
+    # print, and the first failing reaches nothing.
+    assert _places(And([first, Not(second), shown])) == [
+        *[0, 1],
+        *[ELSE_PLACE, 1, 2],
+    ]
+    # ( -delete -o -true ) -delete -print: the first failing goes on to
+    # the second, whose own failure ends the entry either way.
+    either = And([Or([first, TrueNode()]), second, shown])
+    assert _places(either) == [*[0, 1, 2], *[ELSE_PLACE, 0, 1, 2]]
+    # ( -delete -o -true ) ! -delete -print: one place for the second's
+    # failure, whichever way the first went.
+    twice = And([Or([first, TrueNode()]), Not(second), shown])
+    assert _places(twice) == [
+        *[0, 1],
+        *[ELSE_PLACE, 0, 1],
+        *[ELSE_PLACE, 1, 2],
+    ]
 
 
 def test_keep_applies_mindepth():

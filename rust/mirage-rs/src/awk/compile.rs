@@ -59,6 +59,9 @@ pub(super) enum Op {
     Arith(u8),
     /// `op=`, whose division by zero is worded apart.
     ArithAssign(u8),
+    /// `op=` on a variable, read once the value on top is computed, as
+    /// awk reads it: the result takes the value's place.
+    ArithAssignVar(Var, u8),
     Neg,
     ToNum,
     Not,
@@ -496,16 +499,16 @@ impl<'a> Compiler<'a> {
             Expr::Assign(target, Some(op), value) => match target.as_ref() {
                 Expr::Var(name) => {
                     let var = self.var(name);
-                    self.emit(Op::Load(var));
                     self.expr(value);
-                    self.emit(Op::ArithAssign(*op));
-                    self.emit(Op::Store(var));
+                    self.emit(Op::ArithAssignVar(var, *op));
                 }
                 Expr::Field(index) => {
                     self.expr(index);
                     self.emit(Op::Dup);
-                    self.emit(Op::LoadField);
                     self.expr(value);
+                    self.emit(Op::Swap);
+                    self.emit(Op::LoadField);
+                    self.emit(Op::Swap);
                     self.emit(Op::ArithAssign(*op));
                     self.emit(Op::StoreField);
                 }
@@ -513,8 +516,13 @@ impl<'a> Compiler<'a> {
                     let arr = self.arr(name);
                     self.key(subs);
                     self.emit(Op::Dup);
+                    self.emit(Op::Dup);
                     self.emit(Op::LoadElem(arr));
+                    self.emit(Op::Pop);
                     self.expr(value);
+                    self.emit(Op::Swap);
+                    self.emit(Op::LoadElem(arr));
+                    self.emit(Op::Swap);
                     self.emit(Op::ArithAssign(*op));
                     self.emit(Op::StoreElem(arr));
                 }
@@ -642,6 +650,7 @@ impl<'a> Compiler<'a> {
         let op = match name {
             b"length" => match args.first() {
                 None => Op::LengthRecord,
+                Some(Expr::Field(index)) if **index == Expr::Num(0.0) => Op::LengthRecord,
                 Some(Expr::Var(name)) => {
                     let var = self.var(name);
                     Op::LengthVar(var)

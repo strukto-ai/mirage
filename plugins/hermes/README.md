@@ -31,7 +31,7 @@ A Mirage workspace mounts services as folders, such as S3, GitHub, Slack, Linear
        config: { token: "${GITHUB_TOKEN}", owner: strukto-ai, repo: mirage }
    ```
 
-   Hermes keeps its shell state and background-job logs in `/tmp`, and polls a background job from another session than the one that started it, so the backend needs both `/tmp` and `processes: workspace`.
+   Hermes keeps its background-job logs in `/tmp`, and polls a background job from another session than the one that started it, so the backend needs both `/tmp` and `processes: workspace`.
 
 1. Point Hermes at it:
 

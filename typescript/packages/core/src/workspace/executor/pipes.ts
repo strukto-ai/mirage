@@ -42,7 +42,7 @@ import type { ExecuteNodeDeps } from './deps.ts'
 import type { PipeWriter } from '../frame.ts'
 import type { SessionState } from '../session/session.ts'
 import { ExecutionNode } from '../types.ts'
-import { StatementRecorder } from '../node/program.ts'
+import { recordedLaunch, StatementRecorder } from '../node/program.ts'
 import { divertStatement, divertedFile } from './builtins/exec/index.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, ended, isUnwinding, LoopSignal } from './control.ts'
@@ -158,7 +158,14 @@ export async function handlePipe(
   // the caller applies this pipeline's own negation after it finishes.
   session.errexitImmune = false
   const pipes = commands.map(
-    (_, i) => new PipeConsole(stderrFlags[i] === true, bufferBytes, whilePaused, sink),
+    (_, i) =>
+      new PipeConsole(
+        stderrFlags[i] === true,
+        bufferBytes,
+        whilePaused,
+        sink,
+        i === commands.length - 1,
+      ),
   )
   const ios: IOResult[] = commands.map(() => new IOResult())
   // A stage the top shell forks for a simple command is that command's
@@ -177,6 +184,8 @@ export async function handlePipe(
   if (parentSignal?.aborted === true) onAbort()
 
   const inputs: (ByteSource | null)[] = [stdin, ...pipes.slice(0, -1).map((pipe) => pipe.stream())]
+  const substitutions = context.substitutionPipes()
+  for (const [i, pipe] of pipes.entries()) pipe.reads(inputs[i] ?? null, substitutions)
   const writers = stageWriters(
     commands,
     inputs,
@@ -636,32 +645,38 @@ export async function handleSubshell(
     const isBg = isBackgrounded(child)
     const armed = errTrapArmed(session)
     if (isBg) {
-      let launched: RedirectResult
-      try {
-        launched = await handleBackground(
-          executeNode,
-          child,
-          null,
-          context,
-          jobTable,
-          stdin,
-          callStack,
-          handed,
-          decisions,
-        )
-      } catch (err) {
-        if (!(err instanceof ExitSignal)) throw err
+      const [launched, landed] = await recordedLaunch(
+        session,
+        sink,
+        session.terminal,
+        allStdout,
+        mergedIo,
+        () =>
+          handleBackground(
+            executeNode,
+            child,
+            null,
+            context,
+            jobTable,
+            stdin,
+            callStack,
+            handed,
+            decisions,
+          ),
+      )
+      mergedIo = landed
+      if (launched instanceof ExitSignal) {
         // A job the subshell cannot fork ends the subshell only, its
         // status the subshell's.
         mergedIo = await mergedIo.merge(
-          new IOResult({ exitCode: err.containedCode, stderr: err.stderr }),
+          new IOResult({ exitCode: launched.containedCode, stderr: launched.stderr }),
         )
-        mergedIo.exitCode = err.containedCode
-        recordStatus(session, err.containedCode)
+        mergedIo.exitCode = launched.containedCode
+        recordStatus(session, launched.containedCode)
         lastExec = new ExecutionNode({
           command: '()',
-          exitCode: err.containedCode,
-          stderr: err.stderr,
+          exitCode: launched.containedCode,
+          stderr: launched.stderr,
         })
         break
       }

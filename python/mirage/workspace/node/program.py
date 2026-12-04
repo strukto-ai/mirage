@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 from typing import Any
@@ -22,6 +23,7 @@ from mirage.context.session_context import (
     reset_caller,
 )
 from mirage.io import IOResult
+from mirage.io.errors import PipeClosed
 from mirage.io.pipe import BytePipe
 from mirage.io.stream import async_chain, materialize
 from mirage.io.types import ByteSource
@@ -77,6 +79,8 @@ from mirage.workspace.history.line import LineHistory
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.types import ExecutionNode
 
+logger = logging.getLogger(__name__)
+
 
 class StatementRecorder(Recorder):
     """Forward ordinary output while retaining chunks needing descriptor routing."""
@@ -105,6 +109,59 @@ class StatementRecorder(Recorder):
             await sink.emit(channel, data)
         else:
             await super().emit(channel, data)
+
+
+async def recorded_launch(
+    session: SessionState,
+    sink: JobConsole | None,
+    own: StreamOwner | None,
+    all_stdout: list[ByteSource | None],
+    merged_io: IOResult,
+    launch: Callable[
+        [], Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]]
+    ],
+) -> tuple[
+    tuple[ByteSource | None, IOResult, ExecutionNode] | ExitSignal, IOResult
+]:
+    """Launch a job as the statement it is.
+
+    What jobs write meanwhile, the job itself as it runs first
+    (``handle_background``) included, goes into a recorder of the
+    launch's own and lands among what the shell's statements write, as
+    any statement's does (``record_jobs``), behind what they wrote
+    before it. A closed pipe ends the job that wrote to it, so the shell
+    goes on. A shell that cannot fork the job gives the signal that ends
+    it in place of the launch's result.
+
+    Args:
+        session (SessionState): the shell launching the job.
+        sink (JobConsole | None): the shell's sink, if it has one.
+        own (StreamOwner | None): the stream owner of the shell's
+            terminal.
+        all_stdout (list[ByteSource | None]): stdout the shell returns.
+        merged_io (IOResult): the shell's result so far.
+        launch (Callable[[], Awaitable[tuple[ByteSource | None,
+            IOResult, ExecutionNode]]]): launches the job.
+    """
+    recorder = StatementRecorder(session, sink)
+    recorder.output_file = diverted_file(session, sink)
+    leave = record_jobs(session, recorder)
+    launched: tuple[ByteSource | None, IOResult, ExecutionNode] | ExitSignal
+    try:
+        try:
+            launched = await launch()
+        except ExitSignal as sig:
+            launched = sig
+        try:
+            merged_io = await land_late(
+                recorder, leave, own, sink, all_stdout, merged_io
+            )
+        except PipeClosed:
+            logger.debug("job: its output found a closed pipe")
+            await recorder.close()
+        return launched, merged_io
+    finally:
+        leave()
 
 
 async def execute_program(
@@ -327,8 +384,14 @@ async def _run_program(
 
         last_row = child.end_point[0]
         if not reread and is_backgrounded(child):
-            try:
-                stdout, io, last_exec = await handle_background(
+            launched, merged_io = await recorded_launch(
+                session,
+                sink,
+                own,
+                all_stdout,
+                merged_io,
+                partial(
+                    handle_background,
                     recurse,
                     child,
                     None,
@@ -338,24 +401,27 @@ async def _run_program(
                     call_stack,
                     handed,
                     decisions,
-                )
-            except ExitSignal as sig:
+                ),
+            )
+            if isinstance(launched, ExitSignal):
                 # A job the shell cannot fork ends the line, as a failed
                 # fork(2) ends bash's.
                 merged_io = await merged_io.merge(
                     IOResult(
-                        exit_code=sig.exit_code, stderr=sig.stderr or None
+                        exit_code=launched.exit_code,
+                        stderr=launched.stderr or None,
                     )
                 )
-                merged_io.exit_code = sig.exit_code
-                record_status(session, sig.exit_code)
+                merged_io.exit_code = launched.exit_code
+                record_status(session, launched.exit_code)
                 last_exec = ExecutionNode(
                     command=get_text(child),
-                    exit_code=sig.exit_code,
-                    stderr=sig.stderr,
+                    exit_code=launched.exit_code,
+                    stderr=launched.stderr,
                 )
                 ran.append(last_exec)
                 break
+            stdout, io, last_exec = launched
             ran.append(last_exec)
             # Launching a job is itself a statement: bash sets $? to 0
             # (the launch status), so `false; cmd & echo $?` prints 0.
@@ -647,6 +713,7 @@ async def _exit_shell(
         merged_io (IOResult): its result so far.
     """
     session = context.session
+    session.shell_exited = True
     cleanup = await run_exit_trap(
         execute_fn, session, code, stdin, call_stack, sink
     )

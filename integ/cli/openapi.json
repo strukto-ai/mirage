@@ -1,0 +1,363 @@
+{
+  "cases": [
+    {
+      "id": "openapi_help",
+      "seq": 573000,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "items --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items [-h] {list-items,create-item,rename-item,delete-item,tag-item} ...\n\nInteg Items API\n\ncommands:\n  list-items   List the items.\n  create-item  Create an item.\n  rename-item  Rename an item.\n  delete-item  Delete an item.\n  tag-item     Tag an item.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as a single JSON string; its --help shows the schema.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_leaf_help_shows_schema",
+      "seq": 573001,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items create-item --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items create-item [-h] [JSON]\n\nCreate an item.\n\npositional arguments:\n  JSON  the operation's arguments as one object\n\noptions:\n  -h, --help  Show this help and exit\n\nStores it under its name.\n\nJSON arguments (schema):\n{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"Its name.\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"name\"]}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_query_and_header_params",
+      "seq": 573002,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "items list-items '{\"limit\": 2, \"X-Trace\": \"t1\"}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":\"limit=2\",\"trace\":\"t1\",\"type\":\"\",\"body\":\"\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_json_body_from_the_flat_object",
+      "seq": 573003,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "items create-item '{\"name\": \"pear\", \"tags\": [\"ripe\"]}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"{\\\"name\\\":\\\"pear\\\",\\\"tags\\\":[\\\"ripe\\\"]}\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_form_body_and_a_clashing_path_param",
+      "seq": 573004,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items rename-item '{\"name__path\": \"old/one\", \"name\": \"new one\", \"metadata\": {\"plan\": \"pro\"}}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"PUT\",\"path\":\"/items/old%2Fone\",\"query\":\"\",\"trace\":null,\"type\":\"application/x-www-form-urlencoded\",\"body\":\"name=new%20one&metadata%5Bplan%5D=pro\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_non_object_body_under_body",
+      "seq": 573005,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items tag-item '{\"name\": \"pear\", \"body\": [\"a\", \"b\"]}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items/pear/tags\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"[\\\"a\\\",\\\"b\\\"]\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_whole_body_sent_as_null",
+      "seq": 573013,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items tag-item '{\"name\": \"pear\", \"body\": null}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items/pear/tags\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"null\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_query_encodes_each_item",
+      "seq": 573014,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "items list-items '{\"tags\": [\"a,b\", \"c d\"]}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":\"tags=a%2Cb,c%20d\",\"trace\":null,\"type\":\"\",\"body\":\"\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_missing_required_key_exits_2",
+      "seq": 573015,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items create-item '{\"tags\": []}'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "create-item: missing 'name'\n"
+      }
+    },
+    {
+      "id": "openapi_header_line_break_exits_2",
+      "seq": 573016,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items list-items '{\"X-Trace\": \"a\\nb\"}'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "list-items: 'X-Trace' cannot hold a line break or NUL\n"
+      }
+    },
+    {
+      "id": "openapi_empty_error_body_prints_the_status",
+      "seq": 573017,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items delete-item '{\"name\": \"gone\"}'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "delete-item: HTTP 404\n"
+      }
+    },
+    {
+      "id": "openapi_redirect_is_refused_without_its_location",
+      "seq": 573018,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "items delete-item '{\"name\": \"moved\"}'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "delete-item: HTTP 301: redirect not followed\n"
+      }
+    },
+    {
+      "id": "openapi_output_pipes_into_jq",
+      "seq": 573006,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "items list-items | jq -r .method",
+      "expect": {
+        "exit": 0,
+        "stdout": "GET\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_error_status_exits_1",
+      "seq": 573007,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items delete-item '{\"name\": \"missing\"}'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "delete-item: HTTP 404: {\"error\":\"no such item\"}\n"
+      }
+    },
+    {
+      "id": "openapi_bad_json_exits_2",
+      "seq": 573008,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items list-items '{nope'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "list-items: invalid JSON\n"
+      }
+    },
+    {
+      "id": "openapi_unknown_key_exits_2",
+      "seq": 573009,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items list-items '{\"nope\": 1}'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "list-items: unknown argument 'nope'\n"
+      }
+    },
+    {
+      "id": "openapi_missing_path_value_exits_2",
+      "seq": 573010,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items delete-item",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "delete-item: missing 'name'\n"
+      }
+    },
+    {
+      "id": "openapi_profile_denies_a_write_by_name",
+      "seq": 573011,
+      "targets": [
+        "cli-openapi"
+      ],
+      "session": "guarded",
+      "command": "items delete-item '{\"name\": \"pear\"}'",
+      "expect": {
+        "exit": 126,
+        "stdout": "",
+        "stderr": "items: Permission denied\n"
+      }
+    },
+    {
+      "id": "openapi_profile_allows_the_reads",
+      "seq": 573012,
+      "targets": [
+        "cli-openapi"
+      ],
+      "session": "guarded",
+      "command": "items list-items",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":\"\",\"trace\":null,\"type\":\"\",\"body\":\"\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_flags_help",
+      "seq": 573107,
+      "targets": [
+        "cli-openapi-flags"
+      ],
+      "command": "items --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items [-h] {list-items,create-item,rename-item,delete-item,tag-item} ...\n\nInteg Items API\n\ncommands:\n  list-items   List the items.\n  create-item  Create an item.\n  rename-item  Rename an item.\n  delete-item  Delete an item.\n  tag-item     Tag an item.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_flags_leaf_help",
+      "seq": 573100,
+      "targets": [
+        "cli-openapi-flags"
+      ],
+      "command": "items create-item --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items create-item --name NAME [--tags TAGS] [-h]\n\nCreate an item.\n\noptions:\n  --name NAME  Its name. (required)\n  --tags TAGS  (repeatable)\n  -h, --help   Show this help and exit\n\nStores it under its name.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_flags_query_and_header_params",
+      "seq": 573101,
+      "targets": [
+        "cli-openapi-flags"
+      ],
+      "command": "items list-items --limit 2 --x-trace t1",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":\"limit=2\",\"trace\":\"t1\",\"type\":\"\",\"body\":\"\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_flags_repeated_option",
+      "seq": 573102,
+      "targets": [
+        "cli-openapi-flags"
+      ],
+      "command": "items create-item --name pear --tags a --tags b",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"{\\\"name\\\":\\\"pear\\\",\\\"tags\\\":[\\\"a\\\",\\\"b\\\"]}\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_flags_clashing_path_param_and_json_option",
+      "seq": 573103,
+      "targets": [
+        "cli-openapi-flags"
+      ],
+      "command": "items rename-item --name-path old/one --name 'new one' --metadata '{\"plan\": \"pro\"}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"PUT\",\"path\":\"/items/old%2Fone\",\"query\":\"\",\"trace\":null,\"type\":\"application/x-www-form-urlencoded\",\"body\":\"name=new%20one&metadata%5Bplan%5D=pro\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_flags_whole_body",
+      "seq": 573104,
+      "targets": [
+        "cli-openapi-flags"
+      ],
+      "command": "items tag-item --name pear --body a --body b",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items/pear/tags\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"[\\\"a\\\",\\\"b\\\"]\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_flags_missing_required_exits_2",
+      "seq": 573105,
+      "targets": [
+        "cli-openapi-flags"
+      ],
+      "command": "items create-item",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "items create-item: option '--name' is required\nTry 'items create-item --help' for more information.\n"
+      }
+    },
+    {
+      "id": "openapi_flags_bad_json_option_exits_2",
+      "seq": 573106,
+      "targets": [
+        "cli-openapi-flags"
+      ],
+      "command": "items rename-item --name-path x --metadata '{'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "rename-item: --metadata: invalid JSON\n"
+      }
+    }
+  ]
+}

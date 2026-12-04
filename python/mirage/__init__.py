@@ -33,6 +33,7 @@ if TYPE_CHECKING:
         register_cli_spec,
     )
     from mirage.commands.cli.mcp import MCPToolsError, mcp_cli
+    from mirage.commands.cli.openapi import openapi_cli
     from mirage.commands.config import Context, command
     from mirage.commands.errors import UsageError
     from mirage.commands.spec import (
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
         FlagView,
     )
     from mirage.commands.spec.types import UsageStyle
+    from mirage.core.openapi.errors import OpenAPISpecError
     from mirage.io import IOResult
     from mirage.io.config import IOConfig
     from mirage.machine import MachineConfig, MachineHandle
@@ -135,6 +137,8 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "register_cli_spec",
     ),
     "mirage.commands.cli.mcp": ("MCPToolsError", "mcp_cli"),
+    "mirage.commands.cli.openapi": ("openapi_cli",),
+    "mirage.core.openapi.errors": ("OpenAPISpecError",),
     "mirage.commands.spec": (
         "Argument",
         "SPECS",
@@ -256,7 +260,9 @@ __all__ = [
     "Argument",
     "register_cli_spec",
     "MCPToolsError",
+    "OpenAPISpecError",
     "mcp_cli",
+    "openapi_cli",
     "command",
     "new_session_id",
     "new_workspace_id",

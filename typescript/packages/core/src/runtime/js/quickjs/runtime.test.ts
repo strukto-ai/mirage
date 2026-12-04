@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { NODE_SHIM } from './node.ts'
 import { QuickJsRuntime } from './runtime.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -34,6 +36,14 @@ function execute(
 function answered(rt: QuickJsRuntime, ctx: Context): Promise<RunAnswer> {
   return answerOf((output, errors) => rt.execute([], [], ctx, { output, errors }))
 }
+
+it('embeds the QuickJS guest shipped in the Python package', () => {
+  const path = new URL(
+    '../../../../../../../python/mirage/runtime/js/quickjs/shim.js',
+    import.meta.url,
+  )
+  expect(NODE_SHIM).toBe(readFileSync(path, 'utf8'))
+})
 
 describe('QuickJS cwd', () => {
   it("a bound run takes the caller's cwd, not the session's", async () => {

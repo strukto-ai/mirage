@@ -1,0 +1,229 @@
+{
+  "cases": [
+    {
+      "id": "diff_dirs_name_an_entry_only_one_holds",
+      "seq": 31200062,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr1/a /data/dnr1/b && touch /data/dnr1/b/x && diff /data/dnr1/a /data/dnr1/b; echo rc=$?; rm -rf /data/dnr1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Only in /data/dnr1/b: x\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_compare_their_files",
+      "seq": 31200063,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr2/a /data/dnr2/b && printf 'x\\n' > /data/dnr2/a/f && printf 'y\\n' > /data/dnr2/b/f && diff /data/dnr2/a /data/dnr2/b; echo rc=$?; rm -rf /data/dnr2",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff /data/dnr2/a/f /data/dnr2/b/f\n1c1\n< x\n---\n> y\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_name_common_subdirectories_unread",
+      "seq": 31200064,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr3/a/s /data/dnr3/b/s && printf 'x\\n' > /data/dnr3/a/s/f && printf 'y\\n' > /data/dnr3/b/s/f && diff /data/dnr3/a /data/dnr3/b; echo rc=$?; rm -rf /data/dnr3",
+      "expect": {
+        "exit": 0,
+        "stdout": "Common subdirectories: /data/dnr3/a/s and /data/dnr3/b/s\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_dir_beside_a_file_entry",
+      "seq": 31200065,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr4/a/s /data/dnr4/b && touch /data/dnr4/b/s && diff /data/dnr4/a /data/dnr4/b; echo rc=$?; rm -rf /data/dnr4",
+      "expect": {
+        "exit": 0,
+        "stdout": "File /data/dnr4/a/s is a directory while file /data/dnr4/b/s is a regular empty file\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_brief_still_names_common_subdirectories",
+      "seq": 31200066,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr5/a/s /data/dnr5/b/s && printf 'x\\n' > /data/dnr5/a/f && printf 'y\\n' > /data/dnr5/b/f && diff -q /data/dnr5/a /data/dnr5/b; echo rc=$?; rm -rf /data/dnr5",
+      "expect": {
+        "exit": 0,
+        "stdout": "Files /data/dnr5/a/f and /data/dnr5/b/f differ\nCommon subdirectories: /data/dnr5/a/s and /data/dnr5/b/s\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_report_identical_files",
+      "seq": 31200067,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr6/a /data/dnr6/b && printf 'x\\n' > /data/dnr6/a/f && printf 'y\\n' > /data/dnr6/b/f && printf 'x\\n' > /data/dnr6/a/g && printf 'x\\n' > /data/dnr6/b/g && diff -s /data/dnr6/a /data/dnr6/b; echo rc=$?; rm -rf /data/dnr6",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff -s /data/dnr6/a/f /data/dnr6/b/f\n1c1\n< x\n---\n> y\nFiles /data/dnr6/a/g and /data/dnr6/b/g are identical\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_new_file_reads_a_missing_file_empty",
+      "seq": 31200068,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr7/a /data/dnr7/b && printf 'x\\n' > /data/dnr7/a/f && diff -N /data/dnr7/a /data/dnr7/b; echo rc=$?; rm -rf /data/dnr7",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff -N /data/dnr7/a/f /data/dnr7/b/f\n1d0\n< x\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_new_file_calls_a_missing_dir_common",
+      "seq": 31200069,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr8/a/s /data/dnr8/b && touch /data/dnr8/a/s/f && diff -N /data/dnr8/a /data/dnr8/b; echo rc=$?; rm -rf /data/dnr8",
+      "expect": {
+        "exit": 0,
+        "stdout": "Common subdirectories: /data/dnr8/a/s and /data/dnr8/b/s\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_unidirectional_left_missing_dir_is_common",
+      "seq": 31200070,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr9/a /data/dnr9/b/s && diff --unidirectional-new-file /data/dnr9/a /data/dnr9/b; echo rc=$?; rm -rf /data/dnr9",
+      "expect": {
+        "exit": 0,
+        "stdout": "Common subdirectories: /data/dnr9/a/s and /data/dnr9/b/s\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_unidirectional_right_missing_dir_is_only",
+      "seq": 31200071,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr10/a/s /data/dnr10/b && diff --unidirectional-new-file /data/dnr10/a /data/dnr10/b; echo rc=$?; rm -rf /data/dnr10",
+      "expect": {
+        "exit": 0,
+        "stdout": "Only in /data/dnr10/a: s\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_side_by_side",
+      "seq": 31200072,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr11/a/s /data/dnr11/b/s && printf 'x\\n' > /data/dnr11/a/f && printf 'y\\n' > /data/dnr11/b/f && diff -y /data/dnr11/a /data/dnr11/b; echo rc=$?; rm -rf /data/dnr11",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff -y /data/dnr11/a/f /data/dnr11/b/f\nx\t\t\t\t\t\t\t      |\ty\nCommon subdirectories: /data/dnr11/a/s and /data/dnr11/b/s\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_labels_leave_common_names",
+      "seq": 31200073,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr12/a/s /data/dnr12/b/s && diff --label L --label R /data/dnr12/a /data/dnr12/b; echo rc=$?; rm -rf /data/dnr12",
+      "expect": {
+        "exit": 0,
+        "stdout": "Common subdirectories: /data/dnr12/a/s and /data/dnr12/b/s\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_relative_names_as_typed",
+      "seq": 31200074,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "( mkdir -p /data/dnr13/a/s /data/dnr13/b/s && cd /data/dnr13 && diff a/ b; echo rc=$? ); rm -rf /data/dnr13",
+      "expect": {
+        "exit": 0,
+        "stdout": "Common subdirectories: a/s and b/s\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_excluded_subdirectory",
+      "seq": 31200075,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr14/a/s /data/dnr14/b/s && diff --exclude=s /data/dnr14/a /data/dnr14/b; echo rc=$?; rm -rf /data/dnr14",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dirs_unified_header",
+      "seq": 31200076,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dnr15/a /data/dnr15/b && printf 'x\\n' > /data/dnr15/a/f && printf 'y\\n' > /data/dnr15/b/f && diff -u /data/dnr15/a /data/dnr15/b | sed 's/\\t.*//'; echo rc=$?; rm -rf /data/dnr15",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff -u /data/dnr15/a/f /data/dnr15/b/f\n--- /data/dnr15/a/f\n+++ /data/dnr15/b/f\n@@ -1 +1 @@\n-x\n+y\nrc=0\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

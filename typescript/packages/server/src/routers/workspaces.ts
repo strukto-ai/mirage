@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { MCPToolsError } from '@struktoai/mirage-core/commands/cli/mcp/errors'
+import { OpenAPISpecError } from '@struktoai/mirage-core/core/openapi/errors'
 import { runWithNetwork } from '@struktoai/mirage-core/io/network'
 import type { Policy } from '@struktoai/mirage-core/policy/base'
 import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
@@ -235,6 +236,7 @@ function refusedBuild(err: unknown, fixed: string): unknown {
     err instanceof z.ZodError ||
     err instanceof VFSConfigError ||
     err instanceof MCPToolsError ||
+    err instanceof OpenAPISpecError ||
     err instanceof WritePolicyError ||
     err instanceof SharedStorageError
   ) {

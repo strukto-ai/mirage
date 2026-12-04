@@ -31,4 +31,6 @@ export interface MCPTool {
 export interface MCPSource {
   readonly title: string
   readonly tools: readonly MCPTool[]
+  /** Each subcommand takes one option per argument instead of one JSON object. */
+  readonly flags?: boolean
 }

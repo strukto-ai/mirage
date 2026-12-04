@@ -101,3 +101,21 @@ def scopes_paths(rules: AdmissionRules | None, name: str) -> bool:
         and admission_matcher(rules).ask("scopes_paths", name=units(name))
         is True
     )
+
+
+def watches(rules: AdmissionRules | None, name: str) -> bool:
+    """Whether a tree in force could refuse or question a line of the
+    command: a leaf other than an allow in a tree's root, which every
+    line meets, or at the command's node or below it, or a node naming
+    options or subcommands of it that no grammar reads yet. A command no
+    tree watches is allowed whatever its words, so its words need not be
+    read to judge it.
+
+    Args:
+        rules (AdmissionRules | None): the session's command trees.
+        name (str): the command name, as the line runs it.
+    """
+    return rules is not None and (
+        name in rules.unread
+        or admission_matcher(rules).ask("watches", name=units(name)) is True
+    )

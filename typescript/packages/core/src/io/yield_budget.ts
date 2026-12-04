@@ -13,6 +13,55 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 export const YIELD_INTERVAL = 2
 export const YIELD_CALLS = 4096
+export const FIRST_CALLS = 16
+
+// How many callers wait for what they started to run first.
+let firstRuns = 0
+
+/**
+ * One turn of the loop, not Promise.resolve()'s microtask continuation: the
+ * microtask queue drains first, and timers and I/O due by now run. A nested
+ * setTimeout(0) idles 1 ms in Node and 4 ms in a page; an immediate (Node,
+ * Bun) or a message a page posts itself goes on without that wait.
+ */
+function turn(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const { setImmediate: immediate } = globalThis as {
+      setImmediate?: (callback: () => void) => unknown
+    }
+    if (immediate !== undefined) {
+      immediate(resolve)
+      return
+    }
+    const channel = new MessageChannel()
+    channel.port1.onmessage = () => {
+      channel.port1.close()
+      resolve()
+    }
+    channel.port2.postMessage(null)
+  })
+}
+
+/**
+ * Let what the caller just started run first, up to its first wait or for
+ * one slice, as a forked child runs before its parent goes on. The caller
+ * takes one turn of the loop. Until it is back a budget's first
+ * `FIRST_CALLS` runs do not yield: a yield for time would hand the turn back
+ * to the caller as soon as a slow host or another line had used the interval
+ * up. Work that goes on past them yields as ever. The bound is each budget's
+ * own, as short work spends a few runs of many budgets and long work many
+ * runs of one. A started job runs first so (`handleBackground`): its redirect
+ * lands before what its line runs next, the next line included, reads the
+ * file.
+ */
+export async function runFirst(): Promise<void> {
+  firstRuns += 1
+  try {
+    await turn()
+  } finally {
+    firstRuns -= 1
+  }
+}
 
 /**
  * A per-consumer time budget between opportunities for timers and
@@ -26,6 +75,8 @@ export const YIELD_CALLS = 4096
  * The interval is read on `performance.now()`, the clock fake timers replace
  * along with the timer its yield waits on; where that clock stands still while
  * a task computes, the call bound is what lets a busy line be cancelled.
+ * While something started runs first (`runFirst`) a budget's first runs do
+ * not yield.
  */
 export class YieldBudget {
   private nextYield: number | null = null
@@ -44,30 +95,13 @@ export class YieldBudget {
       this.nextYield = performance.now() + YIELD_INTERVAL
       return
     }
+    if (firstRuns > 0 && this.calls <= FIRST_CALLS) return
     if (performance.now() < this.nextYield && this.calls < YIELD_CALLS) return
     return this.yield()
   }
 
   private async yield(): Promise<void> {
-    // A turn of the loop, not Promise.resolve()'s microtask continuation, so
-    // timers and I/O due by now run first. A nested setTimeout(0) idles 1 ms in
-    // Node and 4 ms in a page at every yield; an immediate (Node, Bun) or a
-    // message a page posts itself goes on without that wait.
-    await new Promise<void>((resolve) => {
-      const { setImmediate: immediate } = globalThis as {
-        setImmediate?: (callback: () => void) => unknown
-      }
-      if (immediate !== undefined) {
-        immediate(resolve)
-        return
-      }
-      const channel = new MessageChannel()
-      channel.port1.onmessage = () => {
-        channel.port1.close()
-        resolve()
-      }
-      channel.port2.postMessage(null)
-    })
+    await turn()
     this.calls = 0
     this.nextYield = performance.now() + YIELD_INTERVAL
     this.signal?.throwIfAborted()

@@ -12,17 +12,26 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
+
 import pytest
 
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.types import Argument, CommandSpec
-from mirage.io.types import DeviceInput
-from mirage.types import MountMode, PathSpec
+from mirage.io.async_line_iterator import SharedInput
+from mirage.io.types import (
+    ByteSource,
+    DeviceInput,
+    DirectoryInput,
+    UnreadableInput,
+)
+from mirage.types import Follow, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.executor.command import routing
 from mirage.workspace.executor.command.routing import (
     default_cwd_operand,
+    followed_stdin,
     merge_scopes,
     path_flag_scopes,
     routable_scopes,
@@ -212,3 +221,94 @@ async def test_rg_searches_the_cwd_when_stdin_is_a_device():
         assert default_cwd_operand(["rg", "a"], "rg", reg, "/ram", b"") is None
     finally:
         await ws.close()
+
+
+@pytest.mark.parametrize(
+    "raw, stdin, follows, virtual, walk_error",
+    [
+        (
+            "/dev/fd/0",
+            UnreadableInput(True),
+            Follow.NONE,
+            "/dev/fd/0",
+            "ENOENT",
+        ),
+        ("/dev/stdin", UnreadableInput(True), Follow.NONE, "/dev/stdin", None),
+        (
+            "/dev/stdin",
+            UnreadableInput(True),
+            Follow.LAST,
+            "/dev/stdin",
+            "ENOENT",
+        ),
+        (
+            "/dev/stdin/",
+            UnreadableInput(True),
+            Follow.NONE,
+            "/dev/stdin",
+            "ENOENT",
+        ),
+        (
+            "/dev/stdin/",
+            DirectoryInput("/data/d"),
+            Follow.NONE,
+            "/data/d",
+            None,
+        ),
+        (
+            "/dev/stdin",
+            DirectoryInput("/data/d"),
+            Follow.DIRECTORY,
+            "/data/d",
+            None,
+        ),
+        (
+            "/dev/stdin",
+            SharedInput(b"x", path="/data/f"),
+            Follow.LAST,
+            "/data/f",
+            None,
+        ),
+        (
+            "/dev/stdin",
+            SharedInput(b"x", path="/data/f"),
+            Follow.DIRECTORY,
+            "/dev/stdin",
+            None,
+        ),
+        ("/dev/stdin", SharedInput(b"x"), Follow.LAST, "/dev/stdin", None),
+        (
+            "/dev/fd/0/",
+            SharedInput(b"x", path="/data/f"),
+            Follow.NONE,
+            "/dev/fd/0",
+            "ENOTDIR",
+        ),
+        ("/dev/stdin", None, Follow.LAST, "/dev/null", None),
+    ],
+)
+def test_followed_stdin_resolves_the_descriptor_link(
+    raw: str,
+    stdin: ByteSource | None,
+    follows: Follow,
+    virtual: str,
+    walk_error: str | None,
+):
+    operand = replace(PathSpec.from_str_path(raw.rstrip("/")), raw_path=raw)
+    (word,) = followed_stdin([operand], stdin, follows)
+    assert isinstance(word, PathSpec)
+    assert (word.virtual, word.raw_path, word.walk_error) == (
+        virtual,
+        raw,
+        walk_error,
+    )
+
+
+def test_followed_stdin_leaves_other_words_alone():
+    word = PathSpec.from_str_path("/data/f")
+    assert followed_stdin(
+        ["-l", word], UnreadableInput(True), Follow.LAST
+    ) == [
+        "-l",
+        word,
+    ]

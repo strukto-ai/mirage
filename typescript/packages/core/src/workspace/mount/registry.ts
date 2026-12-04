@@ -65,7 +65,7 @@ import { parseLimit } from '../../utils/size.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { normDir, ownerPrefix } from '../../utils/path.ts'
+import { normDir } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
@@ -119,6 +119,23 @@ export class MountCommandUnsupported extends Error {
   }
 }
 
+/**
+ * The mount owning `path` by `ownerPrefix`'s rule, every lookup of a file call
+ * going through it: a mount keeps its prefix in the form the rule compares.
+ */
+function owningMount(mounts: readonly MountEntry[], path: string): MountEntry | null {
+  const target = normDir(path)
+  let found: MountEntry | null = null
+  for (const mount of mounts) {
+    if (
+      target.startsWith(mount.prefix) &&
+      (found === null || mount.prefix.length > found.prefix.length)
+    )
+      found = mount
+  }
+  return found
+}
+
 export class MountRegistry {
   diff?: DiffComputer
   private readonly indexConfig: IndexConfig | undefined
@@ -134,6 +151,7 @@ export class MountRegistry {
   readonly retiringMounts = new Map<BaseVFS, Promise<void>>()
   readonly retiredMounts = new WeakSet<BaseVFS>()
   private rootRef: MountEntry | null = null
+  private anchor: MountEntry | null = null
   private defaultRead: ReadSpec = DEFAULT_READ_SPEC
   private defaultWrite: WritePolicy = WritePolicy.UNCONDITIONAL
   private cacheStore: FileCacheMixin | null = null
@@ -763,6 +781,19 @@ export class MountRegistry {
     return this.rootRef
   }
 
+  // Mark `entry` as the root the workspace added, not one mounted: the
+  // scratch root made because no mount claims `/`, or the one a restore
+  // mounts from a saved scratch root. Mirrors Python's anchor_root.
+  anchorRoot(entry: MountEntry): void {
+    this.anchor = entry
+  }
+
+  // Whether `entry` is the root the workspace added (`anchorRoot`). Mirrors
+  // Python's is_anchor.
+  isAnchor(entry: MountEntry): boolean {
+    return entry === this.anchor
+  }
+
   get fileCache(): FileCacheMixin | null {
     return this.cacheStore
   }
@@ -799,12 +830,21 @@ export class MountRegistry {
 
   /** The mount that handles this path, or null when none does. */
   tryMountFor(path: string): MountEntry | null {
-    const owner = ownerPrefix(
-      this.visibleMounts().map((m) => m.prefix),
-      path,
-    )
-    if (owner === null) return null
-    return this.visibleMounts().find((m) => m.prefix === owner) ?? null
+    return owningMount(this.visibleMounts(), path)
+  }
+
+  /**
+   * The mount whose storage holds `path`: the mount that shows it, or, where
+   * that mount is a view leaving `path` to what lies beneath, the mount
+   * beneath; null when no mount shows it.
+   *
+   * @param path an absolute virtual path.
+   */
+  mountHolding(path: string): MountEntry | null {
+    const entry = this.tryMountFor(path)
+    if (entry === null || !(entry.vfs instanceof BinViewVFS)) return entry
+    if (!entry.vfs.leaves(mountKey(path, rstripSlash(entry.prefix)))) return entry
+    return this.mountBeneath(entry, path) ?? entry
   }
 
   /**
@@ -816,14 +856,10 @@ export class MountRegistry {
    * @param path an absolute virtual path under it.
    */
   mountBeneath(entry: MountEntry, path: string): MountEntry | null {
-    const owner = ownerPrefix(
-      this.visibleMounts()
-        .filter((m) => m !== entry)
-        .map((m) => m.prefix),
+    return owningMount(
+      this.visibleMounts().filter((m) => m !== entry),
       path,
     )
-    if (owner === null) return null
-    return this.tryMountForPrefix(owner)
   }
 
   /**
@@ -935,6 +971,16 @@ export class MountRegistry {
    * scans every mount (mirroring mountForCommand) and returns the longest
    * prefix any mount recognises, or 1 (bare first token) when none does.
    */
+  /**
+   * Whether some mount serves a command tree under `cmdName`, visible or not:
+   * where none does, no invocation of the name walks one, whichever mount it
+   * selects. Mirrors Python's serves_tree.
+   */
+  servesTree(cmdName: string): boolean {
+    if ((this.rootRef?.cliFor(cmdName) ?? null) !== null) return true
+    return this.mountList.some((mount) => mount.cliFor(cmdName) !== null)
+  }
+
   matchCommandPrefix(words: string[]): number {
     if (words.length === 0) return 0
     // An installed CLI head wins over any multiword mount command
@@ -965,15 +1011,11 @@ export class MountRegistry {
   ): MountEntry[] {
     const first = pathScopes[0]
     const visible = this.visibleMounts(access?.sessionId)
-    const owner = ownerPrefix(
-      visible.map((mount) => mount.prefix),
-      first?.virtual ?? cwd,
-    )
-    const mount = visible.find((candidate) => candidate.prefix === owner)
-    if (mount !== undefined && mount.resolveCommand(cmdName) !== null) {
+    const mount = owningMount(visible, first?.virtual ?? cwd)
+    if (mount !== null && mount.resolveCommand(cmdName) !== null) {
       return [mount]
     }
-    if (mount !== undefined && first !== undefined) return []
+    if (mount !== null && first !== undefined) return []
     return this.fallbackCandidates(cmdName, access, visible)
   }
 

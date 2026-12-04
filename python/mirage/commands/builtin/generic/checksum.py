@@ -33,10 +33,14 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
-from mirage.commands.spec.usage import usage_exit_code, usage_hint
+from mirage.commands.spec.usage import (
+    usage_exit_code,
+    usage_hint,
+    word_refusal_error,
+)
 from mirage.context.session_context import current_caller
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
-from mirage.errors.fs import fs_strerror
+from mirage.errors.fs import enoent, fs_strerror
 from mirage.errors.render import fs_error_line
 from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.spool import ByteSpool
@@ -52,11 +56,23 @@ from mirage.utils.path import resolve_path
 
 @dataclass(frozen=True, slots=True)
 class ChecksumFlags:
+    """One checksum command's options, read before its operands.
+
+    ``algorithm`` is a digest (``md5``, ``blake2b-256``), one of the sums
+    (``crc``, ``crc32b``, ``bsd``, ``sysv``), or empty for a cksum
+    ``--check`` with no ``-a``, which takes whatever digest each line's tag
+    names. ``prog`` names the command on stderr; ``cksum`` reads checksum
+    lists as cksum does.
+    """
+
     algorithm: str = "md5"
+    prog: str = "md5sum"
     check: bool = False
     binary: bool = False
     tag: bool = False
     zero: bool = False
+    encoding: str = "hex"
+    cksum: bool = False
     strict: bool = False
     ignore_missing: bool = False
     status: bool = False
@@ -73,6 +89,27 @@ _CHECK_ONLY = (
     ("strict", "--strict"),
 )
 
+BLAKE2B = "blake2b"
+# The bits of a whole BLAKE2b digest.
+_FULL_BITS = 512
+# The checksums that print a number and a size rather than a digest.
+SUMS = frozenset({"crc", "crc32b", "bsd", "sysv"})
+# cksum's -a words, in the order its refusal lists them.
+CKSUM_ALGORITHMS = (
+    "bsd",
+    "sysv",
+    "crc",
+    "crc32b",
+    "md5",
+    "sha1",
+    "sha224",
+    "sha256",
+    "sha384",
+    "sha512",
+    BLAKE2B,
+    "sm3",
+)
+
 
 def _read_mode(fl: FlagView) -> str | None:
     """The last of -b, -t and --tag (which reads in binary mode), as
@@ -83,6 +120,22 @@ def _read_mode(fl: FlagView) -> str | None:
     """
     order = fl.typed_order("binary", "text", "tag")
     return order[-1] if order else None
+
+
+def _refusal(name: str, message: str) -> UsageError:
+    return UsageError(
+        f"{name}: {message}\n{usage_hint(name)}", usage_exit_code(name)
+    )
+
+
+def _refuse_check_only(fl: FlagView, name: str, check: bool) -> None:
+    for flag, word in _CHECK_ONLY:
+        if not check and fl.as_bool(flag):
+            raise _refusal(
+                name,
+                f"the {word} option is meaningful only when verifying "
+                "checksums",
+            )
 
 
 def _refuse_conflicts(fl: FlagView, name: str) -> None:
@@ -96,51 +149,26 @@ def _refuse_conflicts(fl: FlagView, name: str) -> None:
     Raises:
         UsageError: a combination GNU refuses.
     """
-
-    def refuse(message: str) -> UsageError:
-        return UsageError(
-            f"{name}: {message}\n{usage_hint(name)}", usage_exit_code(name)
-        )
-
     mode = _read_mode(fl)
     check = fl.as_bool("check")
     tag = fl.as_bool("tag")
     if tag and mode == "text":
-        raise refuse("--tag does not support --text mode")
+        raise _refusal(name, "--tag does not support --text mode")
     if check and fl.as_bool("zero"):
-        raise refuse(
-            "the --zero option is not supported when verifying checksums"
+        raise _refusal(
+            name, "the --zero option is not supported when verifying checksums"
         )
     if check and tag:
-        raise refuse(
-            "the --tag option is meaningless when verifying checksums"
+        raise _refusal(
+            name, "the --tag option is meaningless when verifying checksums"
         )
     if check and mode is not None:
-        raise refuse(
+        raise _refusal(
+            name,
             "the --binary and --text options are meaningless when "
-            "verifying checksums"
+            "verifying checksums",
         )
-    for flag, word in _CHECK_ONLY:
-        if not check and fl.as_bool(flag):
-            raise refuse(
-                f"the {word} option is meaningful only when verifying "
-                "checksums"
-            )
-
-
-BLAKE2B = "blake2b"
-# The bits of a whole BLAKE2b digest.
-_FULL_BITS = 512
-
-
-def _prog(algorithm: str) -> str:
-    """The *sum command that computes ``algorithm``.
-
-    Args:
-        algorithm (str): a hashlib name, or ``blake2b-N`` for BLAKE2b at N
-            bits.
-    """
-    return "b2sum" if algorithm.startswith(BLAKE2B) else f"{algorithm}sum"
+    _refuse_check_only(fl, name, check)
 
 
 def _tag(algorithm: str) -> str:
@@ -155,19 +183,25 @@ def _tag(algorithm: str) -> str:
     return algorithm.upper()
 
 
-def _blake2b(fl: FlagView) -> str | IOResult:
-    """b2sum's digest for its -l, which the digest engine reads as GNU
-    reads it in the option loop, or b2sum's refusal of it.
+def _blake2b(
+    value: str | None, command: str, number_only: bool = False
+) -> str | IOResult:
+    """The BLAKE2b digest a -l asks for, which the digest engine reads as
+    the option loop reads it, or the command's refusal of it.
 
     Args:
-        fl (FlagView): The command's flags.
+        value (str | None): -l as typed, or None for none.
+        command (str): the command the refusal names.
+        number_only (bool): read the length only as a whole number, as
+            cksum's option loop reads each -l before it knows the digest.
     """
-    value = fl.as_text("length")
     if value is None:
         return BLAKE2B
     config: dict[str, JsonValue] = {
         "algorithm": BLAKE2B,
         "length": byte_view(value),
+        "command": command,
+        "number_only": number_only,
     }
     try:
         engine = open_stream("digest", config)
@@ -194,12 +228,17 @@ def parse_flags(
         UsageError: a combination GNU refuses.
     """
     fl = FlagView(flags, spec=SPECS[name])
-    algorithm = _blake2b(fl) if name == "b2sum" else name.removesuffix("sum")
+    algorithm = (
+        _blake2b(fl.as_text("length"), "b2sum")
+        if name == "b2sum"
+        else name.removesuffix("sum")
+    )
     if isinstance(algorithm, IOResult):
         return algorithm
     _refuse_conflicts(fl, name)
     return ChecksumFlags(
         algorithm=algorithm,
+        prog=name,
         check=fl.as_bool("check"),
         binary=_read_mode(fl) in ("binary", "tag"),
         tag=fl.as_bool("tag"),
@@ -212,25 +251,147 @@ def parse_flags(
     )
 
 
+def _cksum_mode(fl: FlagView) -> tuple[bool, str | None]:
+    """Whether cksum tags its lines, and its read mode, as its option loop
+    leaves them: --tag tags and reads in binary, an --untagged after an
+    explicit --tag forgets that mode, and -b and -t set theirs.
+
+    Args:
+        fl (FlagView): cksum's flags.
+    """
+    tagged: bool | None = None
+    mode: str | None = None
+    for name, _ in fl.texts("binary", "text", "tag", "untagged"):
+        if name == "untagged":
+            if tagged:
+                mode = None
+            tagged = False
+        elif name == "tag":
+            tagged, mode = True, "binary"
+        else:
+            mode = name
+    return tagged is not False, mode
+
+
+def _failure(message: str) -> IOResult:
+    """A refusal that carries no usage hint: the message and exit 1.
+
+    Args:
+        message (str): the stderr line, without its newline.
+    """
+    return IOResult(exit_code=1, stderr=encode_text(message + "\n"))
+
+
+def parse_cksum(flags: Mapping[str, FlagValue]) -> ChecksumFlags | IOResult:
+    """Parse cksum's options, refusing what coreutils 9.7 refuses in its
+    order: each -a and -l as typed, then -l without BLAKE2b, BLAKE2b's
+    length, --check of a sum, --base64 with --raw, --text when tagged,
+    then the refusals the *sum commands share.
+
+    Args:
+        flags (Mapping[str, FlagValue]): The raw flag bag.
+
+    Raises:
+        UsageError: a refusal that carries cksum's usage hint.
+    """
+    fl = FlagView(flags, spec=SPECS["cksum"])
+    algorithm: str | None = None
+    length: str | None = None
+    for name, value in fl.texts("algorithm", "length"):
+        if name == "algorithm":
+            if value not in CKSUM_ALGORITHMS:
+                raise word_refusal_error(
+                    "cksum", "--algorithm", value, CKSUM_ALGORITHMS
+                )
+            algorithm = value
+            continue
+        checked = _blake2b(value, "cksum", number_only=True)
+        if isinstance(checked, IOResult):
+            return checked
+        length = value
+    if length is not None and algorithm != BLAKE2B:
+        return _failure(
+            "cksum: --length is only supported with --algorithm=blake2b"
+        )
+    digest = _blake2b(length, "cksum") if algorithm == BLAKE2B else algorithm
+    if isinstance(digest, IOResult):
+        return digest
+    check = fl.as_bool("check")
+    if check and digest in SUMS:
+        return _failure(
+            "cksum: --check is not supported with "
+            "--algorithm={bsd,sysv,crc,crc32b}"
+        )
+    base64, raw = fl.as_bool("base64"), fl.as_bool("raw")
+    if base64 and raw:
+        raise _refusal("cksum", "--base64 and --raw are mutually exclusive")
+    tagged, mode = _cksum_mode(fl)
+    if mode == "text" and tagged:
+        raise _refusal(
+            "cksum", "--text mode is only supported with --untagged"
+        )
+    if check and fl.as_bool("zero"):
+        raise _refusal(
+            "cksum",
+            "the --zero option is not supported when verifying checksums",
+        )
+    if check and mode is not None:
+        raise _refusal(
+            "cksum",
+            "the --binary and --text options are meaningless when "
+            "verifying checksums",
+        )
+    _refuse_check_only(fl, "cksum", check)
+    return ChecksumFlags(
+        algorithm=digest if digest is not None else ("" if check else "crc"),
+        prog="cksum",
+        check=check,
+        binary=mode == "binary",
+        tag=tagged,
+        zero=fl.as_bool("zero"),
+        encoding="raw" if raw else "base64" if base64 else "hex",
+        cksum=True,
+        strict=fl.as_bool("strict"),
+        ignore_missing=fl.as_bool("ignore_missing"),
+        status=fl.as_bool("status"),
+        quiet=fl.as_bool("quiet"),
+        warn=fl.as_bool("warn"),
+    )
+
+
+def parse_sum(flags: Mapping[str, FlagValue]) -> ChecksumFlags:
+    """sum's options: the last of -r (BSD, the default) and -s.
+
+    Args:
+        flags (Mapping[str, FlagValue]): The raw flag bag.
+    """
+    fl = FlagView(flags, spec=SPECS["sum"])
+    order = [name for name, _ in fl.texts("r", "sysv")]
+    sysv = bool(order) and order[-1] == "sysv"
+    return ChecksumFlags(algorithm="sysv" if sysv else "bsd", prog="sum")
+
+
 # The mount's stored digest of a file for an algorithm, or None to read it.
 StoredDigest = Callable[[PathSpec, str], Awaitable[str | None]]
 
 
-async def hash_source(source: ByteSource, algorithm: str) -> str:
+async def hash_source(
+    source: ByteSource, algorithm: str, encoding: str = "hex"
+) -> bytes:
     """Hash bounded chunks without collecting the source.
 
     Args:
         source (ByteSource): bytes or a producer consumed through EOF.
-        algorithm (str): the digest name, e.g. ``"sha256"``, or
-            ``blake2b-N`` for BLAKE2b at N bits.
+        algorithm (str): the digest name, e.g. ``"sha256"``, ``blake2b-N``
+            for BLAKE2b at N bits, or one of the sums.
+        encoding (str): ``hex``, ``base64`` or ``raw``.
     """
     family, _, bits = algorithm.partition("-")
-    config: dict[str, JsonValue] = {"algorithm": family}
+    config: dict[str, JsonValue] = {"algorithm": family, "encoding": encoding}
     if bits:
         config["length"] = bits
     async with aclosing(run_stream("digest", config, source)) as parts:
-        hexdigest = b"".join([part async for part in parts])
-    return hexdigest.decode()
+        return b"".join([part async for part in parts])
 
 
 async def _report(
@@ -247,8 +408,9 @@ async def hash_operands(
     read: Callable[[PathSpec], ByteSource],
     algorithm: str,
     prog: str,
-    render: Callable[[str, str], bytes],
+    render: Callable[[bytes, str], bytes],
     stored: StoredDigest | None = None,
+    encoding: str = "hex",
 ) -> tuple[AsyncIterator[bytes], IOResult]:
     """One line per operand, its digest asked of ``stored`` before the
     file is read; one that fails is reported where it stood and the rest
@@ -261,9 +423,10 @@ async def hash_operands(
             opened now, inside the command's cache scope.
         algorithm (str): the digest name.
         prog (str): the command named on stderr.
-        render (Callable[[str, str], bytes]): the line for a digest and
-            the operand as spelled.
-        stored (StoredDigest | None): the mount's stored digest.
+        render (Callable[[bytes, str], bytes]): the line for a checksum
+            and the operand as spelled.
+        stored (StoredDigest | None): the mount's stored digest, in hex.
+        encoding (str): how the checksum is written.
     """
     io = IOResult()
 
@@ -272,9 +435,9 @@ async def hash_operands(
     ) -> AsyncIterator[bytes]:
         try:
             yield render(
-                digest
+                digest.encode()
                 if digest is not None
-                else await hash_source(source, algorithm),
+                else await hash_source(source, algorithm, encoding),
                 p.raw_path,
             )
         except FS_ERRORS as exc:
@@ -300,35 +463,94 @@ async def hash_operands(
     return in_order(parts, io), io
 
 
+def _asks_stored(parsed: ChecksumFlags) -> bool:
+    """Whether a mount's stored digest may stand in for the read: a
+    digest the ``checksum`` op names (MD5, the SHA family, BLAKE2b),
+    written in hex, never a sum or SM3.
+
+    Args:
+        parsed (ChecksumFlags): the options.
+    """
+    return (
+        parsed.encoding == "hex"
+        and parsed.algorithm not in SUMS
+        and parsed.algorithm != "sm3"
+    )
+
+
+def _escaped_name(name: str) -> str:
+    """A name a digest line cannot hold as it is, escaped as GNU escapes it:
+    backslash, newline and carriage return as two characters each.
+
+    Args:
+        name (str): the operand as spelled.
+    """
+    return name.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+
+
 def _hash_line(
-    digest: str,
-    label: str,
-    algorithm: str,
-    binary: bool,
-    tag: bool,
-    zero: bool,
+    digest: bytes, label: str, parsed: ChecksumFlags, named: bool
 ) -> bytes:
-    ending = "\0" if zero else "\n"
-    if tag:
-        return f"{_tag(algorithm)} ({label}) = {digest}{ending}".encode()
-    marker = "*" if binary else " "
-    return f"{digest} {marker}{label}{ending}".encode()
+    """One operand's line: a sum's number and size, then the name when the
+    line named operands; a digest BSD-style or before its name, the line
+    marked with a backslash when the name is escaped; or the bare bytes
+    for --raw.
+
+    Args:
+        digest (bytes): the checksum as the engine wrote it.
+        label (str): the operand as spelled.
+        parsed (ChecksumFlags): the options.
+        named (bool): whether the line named operands; a sum read from
+            stdin for want of any prints no name.
+    """
+    if parsed.encoding == "raw":
+        return digest
+    ending = b"\0" if parsed.zero else b"\n"
+    if parsed.algorithm in SUMS:
+        name = b" " + encode_text(label) if named else b""
+        return digest + name + ending
+    escape = not parsed.zero and any(c in label for c in "\\\n\r")
+    lead = b"\\" if escape else b""
+    shown = _escaped_name(label) if escape else label
+    if parsed.tag:
+        head = encode_text(f"{_tag(parsed.algorithm)} ({shown}) = ")
+        return lead + head + digest + ending
+    marker = "*" if parsed.binary else " "
+    return lead + digest + encode_text(f" {marker}{shown}") + ending
 
 
 class CheckLine(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     line: int
-    parsed: tuple[str, str, str] | None
+    parsed: tuple[str, str, str, str] | None
+    tag: str = ""
+    reversed: bool | None = None
     error: str | None = None
 
 
+@dataclass(slots=True)
+class _ListState:
+    """What the lists read so far leave for the next one: the form their
+    first untagged line settled, and the tag a malformed line is reported
+    under when any tag may come."""
+
+    reversed: bool | None
+    tag: str
+
+
 async def _check_lines(
-    source: ByteSource, algorithm: str
+    source: ByteSource, parsed: ChecksumFlags, state: _ListState
 ) -> AsyncGenerator[CheckLine, None]:
-    parsed = run_stream(
-        "digest", {"algorithm": algorithm, "check_lines": True}, source
-    )
-    lines = AsyncLineIterator(parsed)
+    config: dict[str, JsonValue] = {
+        "check_lines": True,
+        "cksum": parsed.cksum,
+        "reversed": state.reversed,
+        "tag": state.tag,
+    }
+    algorithm = parsed.algorithm.partition("-")[0]
+    if algorithm:
+        config["algorithm"] = algorithm
+    lines = AsyncLineIterator(run_stream("digest", config, source))
     try:
         async for line in lines:
             yield CheckLine.model_validate_json(line)
@@ -360,6 +582,24 @@ def _check_target(filename: str, cwd: str, mount_prefix: str) -> PathSpec:
     )
 
 
+def _listed_file(
+    read: Callable[[PathSpec], AsyncIterator[bytes]], target: PathSpec
+) -> AsyncIterator[bytes]:
+    """A listed file's bytes; an empty name names no file, as opening
+    the empty path finds none.
+
+    Args:
+        read (Callable[[PathSpec], AsyncIterator[bytes]]): the reader.
+        target (PathSpec): the listed name, resolved.
+
+    Raises:
+        FileNotFoundError: for an empty name.
+    """
+    if not target.raw_path:
+        raise enoent(target)
+    return read(target)
+
+
 def dispatched_reader(
     dispatch: DispatchFn,
     stream: Callable[[PathSpec], AsyncIterator[bytes]],
@@ -389,9 +629,7 @@ def _count_noun(count: int, singular: str, plural: str) -> str:
     return singular if count == 1 else f"{count} {plural}"
 
 
-def _check_list_error(
-    algorithm: str, path: PathSpec, exc: BaseException
-) -> bytes:
+def _check_list_error(prog: str, path: PathSpec, exc: BaseException) -> bytes:
     """GNU stderr line for a checksum-list operand that cannot be read.
 
     GNU verifies every ``--check`` operand in turn and keeps going when
@@ -400,7 +638,7 @@ def _check_list_error(
     reports the strerror (pinned on coreutils 9.7).
 
     Args:
-        algorithm (str): digest name, e.g. ``"sha256"``.
+        prog (str): the command named on stderr.
         path (PathSpec): the list operand as resolved.
         exc (BaseException): the failure raised by the list read.
     """
@@ -410,23 +648,19 @@ def _check_list_error(
         if isinstance(exc, IsADirectoryError)
         else (fs_strerror(exc) or str(exc))
     )
-    return f"{_prog(algorithm)}: {label}: {detail}\n".encode()
+    return f"{prog}: {label}: {detail}\n".encode()
 
 
 async def _hash_check(
     path: PathSpec,
     read_list: PolymorphicReadFn,
     read_stream: Callable[..., AsyncIterator[bytes]],
-    algorithm: str,
+    parsed: ChecksumFlags,
+    state: _ListState,
     cwd: str,
     cwd_prefix: str,
-    strict: bool,
-    ignore_missing: bool,
-    status: bool,
-    quiet: bool,
-    warn: bool,
 ) -> tuple[ByteSource, ByteSource, int]:
-    prog = _prog(algorithm)
+    prog = parsed.prog
     # A list read from stdin names files on the mount the command runs on.
     mount_prefix = (
         cwd_prefix
@@ -446,53 +680,52 @@ async def _hash_check(
     mismatched = 0
     read_failures = 0
     malformed = 0
-    records = _check_lines(normalized_read(read_list)(path), algorithm)
+    records = _check_lines(normalized_read(read_list)(path), parsed, state)
     try:
         async for record in records:
-            lineno, parsed = record.line, record.parsed
             if record.error is not None:
                 await _check_note(
                     stderr_lines, f"{prog}: {check_label}: {record.error}"
                 )
                 return await lines.output(), await stderr_lines.output(), 1
-            if parsed is None:
+            state.reversed, state.tag = record.reversed, record.tag
+            if record.parsed is None:
                 malformed += 1
-                if warn:
+                if parsed.warn:
                     await _check_note(
                         stderr_lines,
-                        f"{prog}: {check_label}: {lineno}: improperly formatted "
-                        f"{_tag(algorithm)} checksum line",
+                        f"{prog}: {check_label}: {record.line}: improperly "
+                        f"formatted {record.tag} checksum line",
                     )
                 continue
             parsed_lines += 1
-            expected_hash, filename, named = parsed
+            expected_hash, filename, named, shown = record.parsed
             target = _check_target(filename, cwd, mount_prefix)
             try:
-                digest = await hash_source(read_stream(target), named)
+                digest = await hash_source(
+                    _listed_file(read_stream, target), named
+                )
             except WALK_ERRORS as exc:
                 # GNU --ignore-missing skips only absence; a permission or
                 # transport-shaped failure still reports and fails the check.
-                if ignore_missing and isinstance(
+                if parsed.ignore_missing and isinstance(
                     exc, (FileNotFoundError, ValueError)
                 ):
                     continue
-                strerror = fs_strerror(exc) or str(exc)
-                await _check_note(
-                    stderr_lines, f"{prog}: {filename}: {strerror}"
+                await stderr_lines.append(
+                    encode_text(fs_error_line(prog, target, exc))
                 )
-                if not status:
-                    await _check_note(
-                        lines, f"{filename}: FAILED open or read"
-                    )
+                if not parsed.status:
+                    await _check_note(lines, f"{shown}: FAILED open or read")
                 read_failures += 1
                 continue
-            if digest == expected_hash:
+            if digest.decode() == expected_hash:
                 verified += 1
-                if not status and not quiet:
-                    await _check_note(lines, f"{filename}: OK")
+                if not parsed.status and not parsed.quiet:
+                    await _check_note(lines, f"{shown}: OK")
             else:
-                if not status:
-                    await _check_note(lines, f"{filename}: FAILED")
+                if not parsed.status:
+                    await _check_note(lines, f"{shown}: FAILED")
                 mismatched += 1
         # GNU's terminal diagnostics and WARNING block, in its order (pinned
         # against coreutils 9.7): a file with no properly formatted line is
@@ -507,8 +740,8 @@ async def _hash_check(
                 "found",
             )
             return await lines.output(), await stderr_lines.output(), 1
-        nothing_verified = ignore_missing and not verified
-        if not status:
+        nothing_verified = parsed.ignore_missing and not verified
+        if not parsed.status:
             if malformed:
                 noun = _count_noun(malformed, "1 line is", "lines are")
                 await _check_note(
@@ -540,7 +773,7 @@ async def _hash_check(
                 mismatched
                 or read_failures
                 or nothing_verified
-                or (strict and malformed)
+                or (parsed.strict and malformed)
             )
             else 0
         )
@@ -553,6 +786,57 @@ async def _hash_check(
         await records.aclose()
 
 
+async def _verify(
+    parsed: ChecksumFlags,
+    paths: list[PathSpec],
+    ctx: Context,
+    stream: PolymorphicReadFn,
+) -> tuple[ByteSource | None, IOResult]:
+    read_list = normalized_read(stream)
+    read_stream = (
+        dispatched_reader(ctx.vfs.dispatch, read_list)
+        if ctx.vfs is not None
+        else read_list
+    )
+    cwd_prefix = mount_prefix_of(ctx.cwd.virtual, ctx.cwd.vfs_path)
+    state = _ListState(reversed=None, tag="CRC")
+    outs = ByteSpool()
+    errs = ByteSpool()
+    exit_code = 0
+    try:
+        # Every operand is its own checksum list: GNU verifies each in turn
+        # and keeps going when one cannot be read (coreutils 9.7). With no
+        # operand the checksum list is stdin. The form untagged lines take
+        # and the last tag named carry from one list to the next.
+        for p in paths or [STDIN_OPERAND]:
+            try:
+                out, stderr, code = await _hash_check(
+                    p,
+                    read_list,
+                    read_stream,
+                    parsed,
+                    state,
+                    ctx.cwd.virtual,
+                    cwd_prefix,
+                )
+            except WALK_ERRORS as exc:
+                await errs.append(_check_list_error(parsed.prog, p, exc))
+                exit_code = 1
+                continue
+            await outs.fill(out)
+            if stderr is not None:
+                await errs.fill(stderr)
+            if code:
+                exit_code = 1
+        return await outs.output(), IOResult(
+            exit_code=exit_code, stderr=await errs.output()
+        )
+    except BaseException:
+        await outs.close()
+        await errs.close()
+        raise
+
+
 async def checksum_generic(
     parsed: ChecksumFlags,
     paths: list[PathSpec],
@@ -561,15 +845,15 @@ async def checksum_generic(
     stat: StatFn,
     stream: PolymorphicReadFn,
     *,
-    name: str,
     stored: StoredDigest | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
-    """Run a GNU ``*sum`` over resolved operands; mirrors checksumGeneric.
+    """Run a GNU ``*sum``, ``cksum`` or ``sum`` over resolved operands;
+    mirrors checksumGeneric.
 
     The wiring resolves globs and binds one backend reader; everything
-    else lives here: flag parsing, the per-operand report-and-continue
-    split, the ``--check`` verification pass (which resolves recorded
-    names against ``ctx.cwd``), and the stdin fallback.
+    else lives here: the per-operand report-and-continue split, the
+    ``--check`` verification pass (which resolves recorded names against
+    ``ctx.cwd``), and the stdin fallback.
 
     Args:
         parsed (ChecksumFlags): the options, read before the operands were.
@@ -579,62 +863,19 @@ async def checksum_generic(
         stat (StatFn): Bound stat called as ``stat(path)``.
         stream (PolymorphicReadFn): Bound reader called as
             ``stream(path)``.
-        name (str): The invoked command name (``md5sum``, ...), for its
-            spec and stderr; its digest is the name without ``sum``, or
-            BLAKE2b for b2sum.
         stored (StoredDigest | None): the mount's ``checksum``, the
-            digest it keeps, asked before an operand is read.
+            digest it keeps in hex, asked before an operand is read.
     """
     stat = stdin_stat(stat)
     stream = stdin_stream(stream, ctx.stdin)
     if parsed.check:
-        algorithm = parsed.algorithm.partition("-")[0]
-        read_list = normalized_read(stream)
-        read_stream = (
-            dispatched_reader(ctx.vfs.dispatch, read_list)
-            if ctx.vfs is not None
-            else read_list
+        return await _verify(parsed, paths, ctx, stream)
+    if parsed.encoding == "raw" and len(paths) > 1:
+        return None, _failure(
+            f"{parsed.prog}: the --raw option is not supported with "
+            "multiple files"
         )
-        cwd_prefix = mount_prefix_of(ctx.cwd.virtual, ctx.cwd.vfs_path)
-        outs = ByteSpool()
-        errs = ByteSpool()
-        exit_code = 0
-        try:
-            # Every operand is its own checksum list: GNU verifies each in
-            # turn and keeps going when one cannot be read (coreutils 9.7).
-            # With no operand the checksum list is stdin.
-            for p in paths or [STDIN_OPERAND]:
-                try:
-                    out, stderr, code = await _hash_check(
-                        p,
-                        read_list,
-                        read_stream,
-                        algorithm,
-                        ctx.cwd.virtual,
-                        cwd_prefix,
-                        parsed.strict,
-                        parsed.ignore_missing,
-                        parsed.status,
-                        parsed.quiet,
-                        parsed.warn,
-                    )
-                except WALK_ERRORS as exc:
-                    await errs.append(_check_list_error(algorithm, p, exc))
-                    exit_code = 1
-                    continue
-                await outs.fill(out)
-                if stderr is not None:
-                    await errs.fill(stderr)
-                if code:
-                    exit_code = 1
-            return await outs.output(), IOResult(
-                exit_code=exit_code, stderr=await errs.output()
-            )
-        except BaseException:
-            await outs.close()
-            await errs.close()
-            raise
-    order = await split_in_order(paths, stat, name)
+    order = await split_in_order(paths, stat, parsed.prog)
     if order and all(isinstance(p, bytes) for p in order):
         return None, IOResult(
             exit_code=1,
@@ -644,15 +885,10 @@ async def checksum_generic(
         order or [STDIN_OPERAND],
         normalized_read(stream),
         parsed.algorithm,
-        _prog(parsed.algorithm),
-        partial(
-            _hash_line,
-            algorithm=parsed.algorithm,
-            binary=parsed.binary,
-            tag=parsed.tag,
-            zero=parsed.zero,
-        ),
-        stored,
+        parsed.prog,
+        partial(_hash_line, parsed=parsed, named=bool(paths)),
+        stored if _asks_stored(parsed) else None,
+        parsed.encoding,
     )
 
 

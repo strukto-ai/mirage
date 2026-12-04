@@ -1,0 +1,13 @@
+pub(super) const BZ_MAX_ALPHA_SIZE: usize = 258;
+pub(super) const BZ_MAX_CODE_LEN: usize = 23;
+pub(super) const BZ_N_GROUPS: usize = 6;
+pub(super) const BZ_N_ITERS: usize = 4;
+pub(super) const BZ_G_SIZE: usize = 50;
+pub(super) const BZ_MAX_SELECTORS: u16 = (2 + 900000 / BZ_G_SIZE) as u16;
+pub(super) const BZ_RUNA: u16 = 0;
+pub(super) const BZ_RUNB: u16 = 1;
+pub(super) const BZ_N_RADIX: u32 = 2;
+pub(super) const BZ_N_QSORT: u32 = 12;
+const BZ_N_SHELL: u32 = 18;
+pub(super) const BZ_N_OVERSHOOT: usize = (BZ_N_RADIX + BZ_N_QSORT + BZ_N_SHELL + 2) as usize;
+pub(super) const FTAB_LEN: usize = u16::MAX as usize + 2;

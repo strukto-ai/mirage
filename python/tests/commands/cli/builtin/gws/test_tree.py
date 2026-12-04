@@ -33,6 +33,7 @@ def test_tree_lists_every_service():
         "slides",
         "calendar",
         "forms",
+        "people",
         "gmail",
     ]
 
@@ -47,6 +48,17 @@ def test_passthroughs_nest_by_discovery_resource():
         "delete",
         "export",
     ]
+    assert [
+        v.name for v in leaf("sheets", "spreadsheets", "values").subcommands
+    ] == [
+        "get",
+        "update",
+        "append",
+        "clear",
+        "batchGet",
+        "batchUpdate",
+        "batchClear",
+    ]
     assert [v.name for v in leaf("slides").subcommands] == ["presentations"]
     assert [v.name for v in leaf("slides", "presentations").subcommands] == [
         "get",
@@ -60,7 +72,23 @@ def test_passthroughs_nest_by_discovery_resource():
     ]
     assert [
         v.name for v in leaf("gmail", "users", "messages").subcommands
-    ] == ["list", "get", "send", "trash", "attachments"]
+    ] == [
+        "list",
+        "get",
+        "send",
+        "trash",
+        "batchModify",
+        "modify",
+        "untrash",
+        "attachments",
+    ]
+    assert [v.name for v in leaf("gmail", "users", "threads").subcommands] == [
+        "get",
+        "list",
+        "modify",
+        "trash",
+        "untrash",
+    ]
     assert GWS.handlers["gmail users messages attachments get"].fn is not None
 
 
@@ -101,12 +129,14 @@ def test_calendar_passthroughs_nest_by_discovery_resource():
         "calendars",
         "events",
         "freebusy",
+        "settings",
     ]
     assert [v.name for v in leaf("calendar", "events").subcommands] == [
         "list",
         "get",
         "insert",
         "patch",
+        "update",
         "delete",
     ]
     assert not GWS.handlers["calendar events list"].write
@@ -115,6 +145,19 @@ def test_calendar_passthroughs_nest_by_discovery_resource():
     # freebusy.query is a POST that mutates nothing, but write follows the
     # HTTP verb everywhere else in the tree and a second rule would be worse.
     assert GWS.handlers["calendar freebusy query"].write
+
+
+def test_people_passthroughs_nest_by_discovery_resource():
+    assert [v.name for v in leaf("people").subcommands] == [
+        "people",
+        "otherContacts",
+        "contactGroups",
+    ]
+    assert [
+        v.name for v in leaf("people", "people", "connections").subcommands
+    ] == ["list"]
+    assert not GWS.handlers["people people searchContacts"].write
+    assert GWS.handlers["people people updateContact"].write
 
 
 def test_forms_passthroughs_nest_by_discovery_resource():

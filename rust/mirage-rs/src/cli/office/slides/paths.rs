@@ -5,6 +5,8 @@
 //! names lower-cased, `cell[r,c]` and `row[N]` rewritten, `@id=`/`@name=`
 //! and `last()` resolved to positions), then dispatched on its shape.
 
+use std::sync::LazyLock;
+
 use fancy_regex::Regex;
 
 use super::super::errors::Fail;
@@ -21,6 +23,17 @@ use super::text::{
     underline_name,
 };
 use super::{boolean, cnvpr_of, content_kids, int, long, nv_of, ph_of, ph_type, segment};
+
+/// Text within a slide shape or placeholder, addressed by its paragraph or run.
+static TEXT_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^/slide\[(?P<slide>\d+)\]/",
+        r"(?:shape\[(?P<shape>\d+)\]|placeholder\[(?P<placeholder>\w+)\])/",
+        r"(?:(?:run|r)\[(?P<shape_run>\d+)\]|",
+        r"(?:paragraph|p)\[(?P<paragraph>\d+)\](?:/(?:run|r)\[(?P<paragraph_run>\d+)\])?)$",
+    ))
+    .expect("valid slide text path")
+});
 
 fn caps(pattern: &str, text: &str) -> Option<Vec<Option<String>>> {
     let re = Regex::new(pattern).ok()?;
@@ -1045,157 +1058,75 @@ impl<'p> Deck<'p> {
             }
             return Ok(node);
         }
-        if let Some(c) = caps(
-            r"^/slide\[(\d+)\]/shape\[(\d+)\]/(?:run|r)\[(\d+)\]$",
-            &path,
-        ) {
-            let (si, shi, ri) = (num(&c[1]), num(&c[2]), num(&c[3]));
-            let (part, shape) = self.shape_at(si, shi)?;
-            let runs: Vec<E<'_>> = shape
-                .child(P, "txBody")
-                .map(|b| b.children(A, "p"))
-                .unwrap_or_default()
-                .iter()
-                .flat_map(|p| p.children(A, "r"))
-                .collect();
+        if let Some(c) = TEXT_PATH.captures(&path).ok().flatten() {
+            let index = |name| {
+                c.name(name)
+                    .and_then(|m| m.as_str().parse::<usize>().ok())
+                    .unwrap_or(0)
+            };
+            let si = index("slide");
+            let (part, shape, seg, label) = if let Some(id) = c.name("placeholder") {
+                let id = id.as_str();
+                let part = self.slide_at(si)?;
+                let shape = self.placeholder_shape(&part, id)?;
+                (part, shape, format!("placeholder[{id}]"), "placeholder")
+            } else {
+                let shi = index("shape");
+                let (part, shape) = self.shape_at(si, shi)?;
+                (part, shape, segment("shape", shape, shi), "shape")
+            };
+            let base = format!("/slide[{si}]/{seg}");
+            let slide = Slide {
+                part: &part,
+                num: si,
+            };
+            let body = shape.child(P, "txBody");
+            let (runs, ri, base, owner) = if c.name("shape_run").is_some() {
+                let runs = body
+                    .into_iter()
+                    .flat_map(|b| b.children(A, "p"))
+                    .flat_map(|p| p.children(A, "r"))
+                    .collect();
+                (runs, index("shape_run"), base, label)
+            } else {
+                let body = body.ok_or_else(|| {
+                    fail(if label == "shape" {
+                        "Shape has no text body".to_string()
+                    } else {
+                        "Placeholder has no text body".to_string()
+                    })
+                })?;
+                let pi = index("paragraph");
+                let paras = body.children(A, "p");
+                if pi < 1 || pi > paras.len() {
+                    return Err(fail(format!(
+                        "Paragraph {pi} not found ({label} has {} paragraphs)",
+                        paras.len()
+                    )));
+                }
+                let para = paras[pi - 1];
+                let base = format!("{base}/paragraph[{pi}]");
+                if c.name("paragraph_run").is_none() {
+                    return Ok(self.direct_paragraph(para, &base, depth, slide));
+                }
+                (
+                    para.children(A, "r"),
+                    index("paragraph_run"),
+                    base,
+                    "paragraph",
+                )
+            };
             if ri < 1 || ri > runs.len() {
                 return Err(fail(format!(
-                    "Run {ri} not found (shape has {} runs)",
+                    "Run {ri} not found ({owner} has {} runs)",
                     runs.len()
                 )));
             }
-            let slide = Slide {
-                part: &part,
-                num: si,
-            };
             return Ok(self.run_node(
                 runs[ri - 1],
-                &format!("/slide[{si}]/{}/run[{ri}]", segment("shape", shape, shi)),
+                &format!("{base}/run[{ri}]"),
                 Some(slide),
                 Some(&part),
-            ));
-        }
-        if let Some(c) = caps(
-            r"^/slide\[(\d+)\]/shape\[(\d+)\]/(?:paragraph|p)\[(\d+)\](?:/(?:run|r)\[(\d+)\])?$",
-            &path,
-        ) {
-            let (si, shi, pi) = (num(&c[1]), num(&c[2]), num(&c[3]));
-            let (part, shape) = self.shape_at(si, shi)?;
-            let seg = segment("shape", shape, shi);
-            let body = shape
-                .child(P, "txBody")
-                .ok_or_else(|| fail("Shape has no text body".to_string()))?;
-            let paras = body.children(A, "p");
-            if pi < 1 || pi > paras.len() {
-                return Err(fail(format!(
-                    "Paragraph {pi} not found (shape has {} paragraphs)",
-                    paras.len()
-                )));
-            }
-            let para = paras[pi - 1];
-            let slide = Slide {
-                part: &part,
-                num: si,
-            };
-            if c[4].is_some() {
-                let ri = num(&c[4]);
-                let runs = para.children(A, "r");
-                if ri < 1 || ri > runs.len() {
-                    return Err(fail(format!(
-                        "Run {ri} not found (paragraph has {} runs)",
-                        runs.len()
-                    )));
-                }
-                return Ok(self.run_node(
-                    runs[ri - 1],
-                    &format!("/slide[{si}]/{seg}/paragraph[{pi}]/run[{ri}]"),
-                    Some(slide),
-                    Some(&part),
-                ));
-            }
-            return Ok(self.direct_paragraph(
-                para,
-                &format!("/slide[{si}]/{seg}/paragraph[{pi}]"),
-                depth,
-                slide,
-            ));
-        }
-        if let Some(c) = caps(
-            r"^/slide\[(\d+)\]/placeholder\[(\w+)\]/(?:run|r)\[(\d+)\]$",
-            &path,
-        ) {
-            let (si, ri) = (num(&c[1]), num(&c[3]));
-            let id = c[2].clone().unwrap_or_default();
-            let part = self.slide_at(si)?;
-            let shape = self.placeholder_shape(&part, &id)?;
-            let runs: Vec<E<'_>> = shape
-                .child(P, "txBody")
-                .map(|b| b.children(A, "p"))
-                .unwrap_or_default()
-                .iter()
-                .flat_map(|p| p.children(A, "r"))
-                .collect();
-            if ri < 1 || ri > runs.len() {
-                return Err(fail(format!(
-                    "Run {ri} not found (placeholder has {} runs)",
-                    runs.len()
-                )));
-            }
-            let slide = Slide {
-                part: &part,
-                num: si,
-            };
-            return Ok(self.run_node(
-                runs[ri - 1],
-                &format!("/slide[{si}]/placeholder[{id}]/run[{ri}]"),
-                Some(slide),
-                Some(&part),
-            ));
-        }
-        if let Some(c) = caps(
-            r"^/slide\[(\d+)\]/placeholder\[(\w+)\]/(?:paragraph|p)\[(\d+)\](?:/(?:run|r)\[(\d+)\])?$",
-            &path,
-        ) {
-            let (si, pi) = (num(&c[1]), num(&c[3]));
-            let id = c[2].clone().unwrap_or_default();
-            let part = self.slide_at(si)?;
-            let shape = self.placeholder_shape(&part, &id)?;
-            let body = shape
-                .child(P, "txBody")
-                .ok_or_else(|| fail("Placeholder has no text body".to_string()))?;
-            let paras = body.children(A, "p");
-            if pi < 1 || pi > paras.len() {
-                return Err(fail(format!(
-                    "Paragraph {pi} not found (placeholder has {} paragraphs)",
-                    paras.len()
-                )));
-            }
-            let para = paras[pi - 1];
-            let slide = Slide {
-                part: &part,
-                num: si,
-            };
-            if c[4].is_some() {
-                let ri = num(&c[4]);
-                let runs = para.children(A, "r");
-                if ri < 1 || ri > runs.len() {
-                    return Err(fail(format!(
-                        "Run {ri} not found (paragraph has {} runs)",
-                        runs.len()
-                    )));
-                }
-                return Ok(self.run_node(
-                    runs[ri - 1],
-                    &format!("/slide[{si}]/placeholder[{id}]/paragraph[{pi}]/run[{ri}]"),
-                    Some(slide),
-                    Some(&part),
-                ));
-            }
-            return Ok(self.direct_paragraph(
-                para,
-                &format!("/slide[{si}]/placeholder[{id}]/paragraph[{pi}]"),
-                depth,
-                slide,
             ));
         }
         if let Some(c) = caps(

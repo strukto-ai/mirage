@@ -46,6 +46,7 @@ export interface DriveItem {
   version: number
   // The name the content arrived under, which a rename keeps and new content
   // takes the current name for; empty means the item's name.
+  description: string
   originalFilename: string
   content: Buffer
   revisions: Revision[]
@@ -172,6 +173,8 @@ export interface CalendarEvent {
   // reads into an attendee, and narrowing a non-list to [] would answer with a
   // field the caller did not send.
   attendees?: JsonValue
+  // The other fields a caller set, echoed back the same way.
+  details: JsonObj
   created: string
   updated: string
 }
@@ -197,4 +200,20 @@ export interface FormDoc {
   items: FormItem[]
   responses: JsonObj[]
   revision: number
+}
+
+export type PersonSource = 'CONTACT' | 'OTHER_CONTACT' | 'DOMAIN_PROFILE' | 'PROFILE'
+
+// `fields` is the person as a caller writes one: each field's list of entries,
+// without the metadata and the read-only parts an answer adds.
+export interface Person {
+  id: string
+  source: PersonSource
+  fields: JsonObj
+  updated: string
+}
+
+export interface ContactGroup {
+  name: string
+  updated: string
 }

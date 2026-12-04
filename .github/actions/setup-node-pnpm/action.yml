@@ -21,18 +21,6 @@ inputs:
 runs:
   using: composite
   steps:
-    # uv builds mirage-rs and the TypeScript build embeds its wasm, both
-    # with cargo, so every job that sets up either language gets Rust too.
-    # Building the wasm is the only use these jobs make of rust/target, so
-    # they share one entry, not one each: 32 entries had held 2.8 GB. Only a
-    # job that compiles the modules saves it (below). embed-rs builds each
-    # module in a target directory of its own, and an entry is saved once
-    # per lockfile, so the name moved with that layout.
-    - uses: ./.github/actions/setup-rust
-      with:
-        shared-key: mirage-rs-wasm
-        save: "false"
-
     - name: Install pnpm
       uses: pnpm/action-setup@v6.0.10
       with:
@@ -95,6 +83,33 @@ runs:
         path: ~/.cache/node-gyp
         key: node-gyp-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node-version }}
 
+    # Prisma ships its two engines outside its packages and fetches them on
+    # first use, and pnpm runs no install script that would, so every job
+    # that generated the integ clients downloaded both. That fetch has no
+    # deadline: on 2026-12-03 one stalled for sixteen minutes and ended a
+    # unit-test leg on ECONNRESET, as others did on 2026-11-16 and
+    # 2026-12-02. Prisma takes an engine from its own cache, checked by its
+    # hash, before it asks the network. The entry is named by the Prisma
+    # version the lockfile resolves and starts from nothing, so a job that
+    # runs no prisma has no directory and saves nothing. Named by the
+    # lockfile's hash and started from the newest entry, such a job (the
+    # build bootstrap ends first) could save the old engines under the new
+    # name after a Prisma upgrade, and every later run would hit that entry
+    # and download again.
+    - name: Name Prisma's engine cache
+      id: prisma
+      shell: bash
+      run: |
+        versions=$(sed -n "s/^  '@prisma\/engines@\(.*\)':$/\1/p" typescript/pnpm-lock.yaml | sort -u | paste -sd+ -)
+        [ -n "$versions" ] || { echo "typescript/pnpm-lock.yaml names no @prisma/engines" >&2; exit 1; }
+        echo "key=prisma-engines-${{ runner.os }}-${{ runner.arch }}-$versions" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Prisma's engines
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/prisma
+        key: ${{ steps.prisma.outputs.key }}
+
     # Compiling the three wasm modules was four and a half of the five minutes
     # a full `pnpm install` took, in each of some twenty jobs a run. Rust
     # sources, core build scripts and the pinned Binaryen version determine
@@ -120,6 +135,21 @@ runs:
       with:
         path: ${{ runner.temp }}/embed-rs
         key: ${{ steps.wasm.outputs.key }}
+
+    # The TypeScript build embeds mirage-rs's wasm with cargo, its only use
+    # of Rust. A job that found the modules kept never runs cargo, so it
+    # skips the toolchain and the 440 MB entry below: seventeen seconds in
+    # each of some eleven jobs a run. One that sets up uv afterwards gets
+    # Rust there. Building the wasm is the only use these jobs make of
+    # rust/target, so they share one entry, not one each: 32 entries had
+    # held 2.8 GB. Only a job that compiles the modules saves it (below).
+    # embed-rs builds each module in a target directory of its own, and an
+    # entry is saved once per lockfile, so the name moved with that layout.
+    - uses: ./.github/actions/setup-rust
+      if: inputs.wasm-cache != 'true' || steps.kept.outputs.cache-hit != 'true'
+      with:
+        shared-key: mirage-rs-wasm
+        save: "false"
 
     # A job that takes the modules from the cache never compiles, so on main
     # it would save the Rust entry empty, and the entry, keyed on the

@@ -43,6 +43,7 @@ from mirage.commands.builtin.generic.cp import (
     suffix_flag,
     target_dir_error,
     target_flags,
+    transfer_line,
     type_mismatch_error,
     update_gates,
     update_mode,
@@ -79,6 +80,7 @@ from mirage.types import (
     StatFn,
 )
 from mirage.utils.key_prefix import under_path
+from mirage.utils.path import parent
 from mirage.utils.stat_view import is_fifo
 from mirage.view.types import MountIsRoot
 
@@ -435,6 +437,7 @@ async def mv_generic(
     mount_root: MountIsRoot | None = None,
     dispatch: DispatchFn | None = None,
     renames: Callable[[PathSpec, PathSpec], bool] | None = None,
+    mount_of: Callable[[str], str] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Move sources to a destination, fanning out into a directory.
 
@@ -479,6 +482,8 @@ async def mv_generic(
         renames (Callable | None): whether a source can be renamed to its
             target, which ``PrimitiveMove`` then does through
             ``dispatch`` instead of copying it; None copies every source.
+        mount_of (Callable | None): the root of the mount a path lives
+            on; None outside a workspace.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Verbose output, with
@@ -645,12 +650,19 @@ async def mv_generic(
         if mount_root is not None and mount_root(target.virtual):
             # A mount root stands on another filesystem than the directory
             # holding it, so the rename crosses devices, and the root can
-            # be neither renamed aside nor removed (coreutils 9.7).
+            # be neither renamed aside nor removed (coreutils 9.7). From
+            # the mount holding the root, the rename meets the mount point
+            # itself and is busy before it crosses anything.
             busy_phrase = posix_phrase(FsCondition.EBUSY)
+            beside = mount_of is not None and mount_of(
+                src.virtual
+            ) == mount_of(parent(target.virtual))
             if backup_displaces(flags.backup):
                 errors.append(
                     f"mv: cannot backup '{target.raw_path}': {busy_phrase}"
                 )
+            elif beside:
+                errors.append(_move_error(src, target, busy_phrase))
             elif flags.no_copy:
                 errors.append(
                     _move_error(src, target, posix_phrase(FsCondition.EXDEV))
@@ -786,6 +798,14 @@ async def mv_generic(
                 await rename_link(copies, src, target)
             except FS_ERRORS as exc:
                 errors.append(_move_error(src, target, strerror_of(exc)))
+                continue
+            if across and flags.verbose:
+                # A link moved to another mount crosses devices, which GNU
+                # does by copying it and removing the original, and -v
+                # says both (coreutils 9.7).
+                lines.append(transfer_line(src, target, backup, "mv"))
+                lines.append(f"removed '{src.raw_path}'")
+                created.add(key_of(target))
                 continue
         elif isinstance(move, PrimitiveMove):
             if target_err is FsCondition.ENOENT:

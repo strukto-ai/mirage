@@ -17,7 +17,20 @@ import { describe, expect, it } from 'vitest'
 import { IOResult } from '../../../io/types.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import { resolvePathStat } from './paths.ts'
+import { CycleError } from '../../../utils/path.ts'
+import {
+  defaultPaths,
+  dispatchStat,
+  dotRefusal,
+  followedTarget,
+  hiddenWalk,
+  isImplicitDir,
+  linkFollow,
+  linkTarget,
+  readHitADir,
+  resolvePathStat,
+  walkSpelling,
+} from './paths.ts'
 
 /** Fake op dispatcher answering stat and readdir independently. */
 function dispatcher(
@@ -81,4 +94,87 @@ describe('resolvePathStat', () => {
     const { fn } = dispatcher(denied, [])
     await expect(resolvePathStat(fn, spec('/data/locked'))).rejects.toThrow('permission denied')
   })
+})
+
+const DENIED = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+const MISSING = Object.assign(new Error('missing'), { code: 'ENOENT' })
+const looping = (path: string): string => {
+  throw new CycleError(path)
+}
+
+// A dispatcher answering nothing for a stat is a miss to a probe written
+// against a stat that raises.
+it('reads a stat that answers nothing as a miss', async () => {
+  const fn = (() => Promise.resolve([null, new IOResult()])) as unknown as DispatchFn
+  await expect(dispatchStat(fn)(spec('/data/f'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+// A mount's root has no parent to list, so its own listing decides: anything
+// in it makes a directory, a miss makes none, any other failure propagates.
+it('reads a mount root as a directory by its own listing', async () => {
+  const root = new PathSpec({ virtual: '/data', directory: '/data', vfsPath: '' })
+  const listing = (answer: string[] | Error) => () =>
+    answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)
+  expect(await isImplicitDir(listing(['/data/a']), root)).toBe(true)
+  expect(await isImplicitDir(listing([]), root)).toBe(false)
+  expect(await isImplicitDir(listing(MISSING), root)).toBe(false)
+  await expect(isImplicitDir(listing(DENIED), root)).rejects.toThrow('permission denied')
+})
+
+// A probe after a failed read never surfaces its own failure: a parent
+// listing that fails proves no directory, and the read's error stands.
+it('reads a failed listing probe as no directory', async () => {
+  const stat = () => Promise.reject(MISSING)
+  const readdir = () => Promise.reject(DENIED)
+  expect(await readHitADir(stat, readdir, spec('/data/d/f'), MISSING)).toBe(false)
+})
+
+// With no link in the workspace there is nothing to follow or read.
+it('follows and reads no link without a link view', () => {
+  expect([linkFollow(null), linkTarget(null), linkTarget(undefined)]).toEqual([null, null, null])
+})
+
+// The typed spelling names the path while its dots simplify to it; a path
+// derived from it carries the spelling but is shown as itself, and a loop
+// met while following its links spells nothing.
+it('keeps the typed spelling only while it names the path', () => {
+  const typed = PathSpec.fromStrPath('/data/a/../f', undefined, '/')
+  expect(typed.dotted).toBe('/data/a/../f')
+  expect(walkSpelling(typed, null)).toBe('/data/a/../f')
+  const derived = new PathSpec({
+    virtual: '/data/x/f',
+    directory: '/data/x',
+    vfsPath: 'x/f',
+    dotted: '/data/a/../f',
+  })
+  expect(walkSpelling(derived, null)).toBe('/data/x/f')
+  expect(walkSpelling(derived, looping)).toBe('/data/x/f')
+})
+
+// Read as typed, links before `..`, as the open walked it: `l/..` through a
+// link to /data/d/e is /data/d, not /data; with no link view the target is
+// itself, and a loop of links names itself. Mirrors test_paths.py.
+it('names the file the links of a target lead to', () => {
+  const typed = PathSpec.fromStrPath('/data/l/..', undefined, '/')
+  const follow = (path: string): string => path.replace('/data/l', '/data/d/e')
+  expect(followedTarget(typed, follow)).toBe('/data/d')
+  expect(followedTarget(typed, null)).toBe(typed.virtual)
+  expect(followedTarget(typed, looping)).toBe(typed.virtual)
+})
+
+// A link loop met while walking a path's dots is ELOOP, for the hides' walk
+// and the kernel's alike.
+it('refuses a dot walk through a link loop as ELOOP', async () => {
+  const typed = PathSpec.fromStrPath('/data/lnk/../f', undefined, '/')
+  const visible = () => true
+  expect(hiddenWalk(typed, looping, visible)?.code).toBe('ELOOP')
+  const stat = () => Promise.resolve(new FileStat({ name: 'd', type: FileType.DIRECTORY }))
+  expect((await dotRefusal(stat, typed, looping))?.code).toBe('ELOOP')
+})
+
+// The shell's default operand is the cwd when a command is given none.
+it('defaults the operands to the cwd', () => {
+  const given = [spec('/data/f')]
+  expect(defaultPaths(given, '/w')).toBe(given)
+  expect(defaultPaths([], '/w').map((p) => p.virtual)).toEqual(['/w'])
 })

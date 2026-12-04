@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { PipeClosed } from '../../io/errors.ts'
 import type { BytePipe } from '../../io/pipe.ts'
 import { currentCaller, type RedirectResult, bindCaller } from '../../context/session_context.ts'
 import { isFsError } from '../../errors/fs.ts'
@@ -83,6 +84,45 @@ export class StatementRecorder extends Recorder {
     const sink = this.forward()
     if (sink !== null) await sink.emit(channel, data)
     else await super.emit(channel, data)
+  }
+}
+
+/**
+ * Launch a job as the statement it is: what jobs write meanwhile, the job
+ * itself as it runs first (`handleBackground`) included, goes into a recorder
+ * of the launch's own and lands among what the shell's statements write, as
+ * any statement's does (`recordJobs`), behind what they wrote before it. A
+ * closed pipe ends the job that wrote to it, so the shell goes on. A shell that
+ * cannot fork the job gives the signal that ends it in place of the launch's
+ * result.
+ */
+export async function recordedLaunch(
+  session: SessionState,
+  sink: JobConsole | null,
+  own: StreamOwner | null,
+  allStdout: (ByteSource | null)[],
+  mergedIo: IOResult,
+  launch: () => Promise<RedirectResult>,
+): Promise<[RedirectResult | ExitSignal, IOResult]> {
+  const recorder = new StatementRecorder(session, sink)
+  recorder.outputFile = divertedFile(session, sink)
+  const leave = recordJobs(session, recorder)
+  try {
+    const launched = await launch().catch((err: unknown) => {
+      if (err instanceof ExitSignal) return err
+      throw err
+    })
+    let landed = mergedIo
+    try {
+      landed = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
+    } catch (err) {
+      if (!(err instanceof PipeClosed)) throw err
+      console.debug('job: its output found a closed pipe')
+      await recorder.close()
+    }
+    return [launched, landed]
+  } finally {
+    leave()
   }
 }
 
@@ -272,9 +312,8 @@ async function runProgram(
 
     lastRow = endRow
     if (!reread && isBackgrounded(child)) {
-      let launched: [ByteSource | null, IOResult, ExecutionNode]
-      try {
-        launched = await handleBackground(
+      const [launched, landed] = await recordedLaunch(session, sink, own, allStdout, mergedIo, () =>
+        handleBackground(
           recurse,
           child,
           null,
@@ -284,20 +323,21 @@ async function runProgram(
           callStack,
           handed,
           decisions,
-        )
-      } catch (err) {
-        if (!(err instanceof ExitSignal)) throw err
+        ),
+      )
+      mergedIo = landed
+      if (launched instanceof ExitSignal) {
         // A job the shell cannot fork ends the line, as a failed fork(2)
         // ends bash's.
         mergedIo = await mergedIo.merge(
-          new IOResult({ exitCode: err.exitCode, stderr: err.stderr }),
+          new IOResult({ exitCode: launched.exitCode, stderr: launched.stderr }),
         )
-        mergedIo.exitCode = err.exitCode
-        recordStatus(session, err.exitCode)
+        mergedIo.exitCode = launched.exitCode
+        recordStatus(session, launched.exitCode)
         lastExec = new ExecutionNode({
           command: child.text,
-          exitCode: err.exitCode,
-          stderr: err.stderr,
+          exitCode: launched.exitCode,
+          stderr: launched.stderr,
         })
         ran.push(lastExec)
         break
@@ -545,6 +585,7 @@ async function exitShell(
   mergedIo: IOResult,
 ): Promise<IOResult> {
   const session = context.session
+  session.shellExited = true
   const cleanup = await runExitTrap(executeFn, session, code, stdin, callStack, sink)
   if (cleanup === null) {
     mergedIo.exitCode = code

@@ -16,6 +16,7 @@ import { TICK_MS } from '../../kit/typescript/index.ts'
 import type {
   CalendarEntry,
   CalendarEvent,
+  ContactGroup,
   DocBody,
   DriveEntry,
   DriveItem,
@@ -25,16 +26,36 @@ import type {
   GmailDraft,
   GmailLabel,
   GmailMessage,
+  Person,
   Presentation,
   Spreadsheet,
 } from './types.ts'
 
-export const SYSTEM_LABELS = ['INBOX', 'SENT', 'DRAFT', 'UNREAD', 'TRASH']
+export interface Account {
+  emailAddress: string
+  displayName: string
+}
+
+export const SYSTEM_LABELS = [
+  'INBOX',
+  'SENT',
+  'DRAFT',
+  'UNREAD',
+  'TRASH',
+  'SPAM',
+  'STARRED',
+  'IMPORTANT',
+  'CHAT',
+  'CATEGORY_PERSONAL',
+  'CATEGORY_SOCIAL',
+  'CATEGORY_PROMOTIONS',
+  'CATEGORY_UPDATES',
+  'CATEGORY_FORUMS',
+]
 
 // Non-UTC on purpose: a UTC default would hide exactly the day-bucketing
 // bugs this mock exists to catch. /reset can pin a different one.
 export const DEFAULT_CALENDAR_TZ = 'Asia/Hong_Kong'
-export const PRIMARY_CALENDAR_ID = 'integ@example.com'
 
 export const ID_WIDTH = 4
 export const EVENT_ID_WIDTH = 23
@@ -73,6 +94,8 @@ export class GwsState {
   calendars = new Map<string, CalendarEntry>()
   events = new Map<string, Map<string, CalendarEvent>>()
   forms = new Map<string, FormDoc>()
+  people = new Map<string, Person>()
+  contactGroups = new Map<string, ContactGroup>()
   counters = new Map<string, number>()
   // Each Drive change: its seq, the file, and when it happened.
   changes: [number, string, string][] = []
@@ -84,6 +107,15 @@ export class GwsState {
   constructor(epochMs: number, ticks = 0) {
     this.epochMs = epochMs
     this.ticks = ticks
+  }
+
+  // The account every call acts as: the one whose primary calendar this is.
+  // Google names that calendar by the account's address.
+  account(): Account {
+    const own = [...this.calendars.values()].find((cal) => cal.primary === true)
+    return own === undefined
+      ? { emailAddress: 'integ@example.com', displayName: 'Integ User' }
+      : { emailAddress: own.id, displayName: own.summary }
   }
 
   // Record that a Drive file was made, changed or removed, for changes.list,

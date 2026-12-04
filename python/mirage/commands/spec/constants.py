@@ -67,10 +67,13 @@ STDIN_DASH_COMMANDS = frozenset(
     {
         "awk",
         "b2sum",
+        "base32",
         "base64",
         "bunzip2",
+        "bzcat",
         "bzip2",
         "cat",
+        "cksum",
         "cmp",
         "comm",
         "csplit",
@@ -84,6 +87,8 @@ STDIN_DASH_COMMANDS = frozenset(
         "gzip",
         "head",
         "join",
+        "lzcat",
+        "lzma",
         "md5sum",
         "nl",
         "od",
@@ -97,14 +102,17 @@ STDIN_DASH_COMMANDS = frozenset(
         "sha512sum",
         "sort",
         "split",
+        "sum",
         "tac",
         "tail",
         "unexpand",
         "uniq",
+        "unlzma",
         "unxz",
         "wc",
         "xxd",
         "xz",
+        "xzcat",
         "zcat",
     }
 )
@@ -138,6 +146,13 @@ OPERAND = ""
 # a -d (UnZip 6.00). find reads its link options only before the first start
 # point, so `find -L x` follows and `find x -L` does not (findutils 4.10).
 IN_ORDER_OPERANDS = frozenset({"find", "jq", "join", "uniq", "unzip"})
+
+# The programs with an option that holds for the operands typed after it
+# and no others, so the tape keeps each operand where it was typed, as it
+# does for an IN_ORDER_OPERANDS program, while the line is still read
+# whole: tar's --no-recursion and --recursion (GNU tar 1.35: `tar -cf a.tar
+# --no-recursion d --recursion e` stores d alone and all of e).
+TAPED_OPERANDS = frozenset({"tar"})
 
 # The option words an IN_ORDER_OPERANDS program's own loop reads by their
 # spelling, so the tape keeps each one where it was typed, as (SPELLED,
@@ -266,11 +281,20 @@ SOLE_ARGUMENT_LONG_OPTIONS = frozenset({"expr"})
 # `usage` and exits INSIDE the loop.
 STANDARD_AFTER_SCAN = frozenset({"grep", "rg"})
 
-# The short options a builtin answers as it answers --help or --version
-# (grep 3.11, ripgrep 14.1.1).
-SHORT_STANDARD = {
+# The other spellings a builtin answers as it answers --help or --version,
+# each keyed by the name its spec gives it (grep 3.11, ripgrep 14.1.1,
+# gzip 1.13, bzip2 1.0.8, xz 5.8.1): gzip's and bzip2's -L, --license,
+# print their version, and xz's -H, --long-help, its longer help page.
+_GZIP_SPELLINGS = {"-h": "--help", "-V": "--version", "--license": "--version"}
+_XZ_SPELLINGS = {"-h": "--help", "--long-help": "--help", "-V": "--version"}
+STANDARD_SPELLINGS = {
     "grep": {"-V": "--version"},
     "rg": {"-h": "--help", "-V": "--version"},
+    **dict.fromkeys(("gzip", "gunzip", "zcat"), _GZIP_SPELLINGS),
+    **dict.fromkeys(("bzip2", "bunzip2", "bzcat"), _GZIP_SPELLINGS),
+    **dict.fromkeys(
+        ("xz", "unxz", "xzcat", "lzma", "unlzma", "lzcat"), _XZ_SPELLINGS
+    ),
 }
 
 # The options a builtin answers like --version with a line of its own:
@@ -293,6 +317,17 @@ STANDARD_LAST_WINS = frozenset({"rg"})
 # keep only the whole-word `-NUM` that numeric_shorthand reads. grep
 # 3.11 reads them the same way into its -C (`grep -1n` and `-n1`).
 DIGIT_OPTIONS = frozenset({"grep", "split"})
+
+# The programs whose first word may be an obsolete count, which
+# expand_obsolete_count rewrites before the scan (`head -2`, `tail -2`,
+# `tail +2`), and what each answers for a digit option anywhere else:
+# the line, and whether the usage hint follows it. Measured on coreutils
+# 9.7: `tail -2 -q f` and `tail -q2 f` are `option used in invalid
+# context -- 2`, `head -q -2 f` is `invalid trailing option -- 2`.
+OBSOLETE_COUNTS = {
+    "tail": ("option used in invalid context -- {}", False),
+    "head": ("invalid trailing option -- {}", True),
+}
 
 # The long spellings that are one option under two names, keyed by
 # (program, synonym) to the spelling it duplicates: glibc's several
@@ -742,7 +777,6 @@ FLOAT_VALUE = re.compile(
 # here would be a cycle; StrEnum members hash as their values, so lookups
 # with CommandName still hit.
 USAGE_EXIT = {
-    "fd": 2,
     "grep": 2,
     "egrep": 2,
     "fgrep": 2,
@@ -829,9 +863,11 @@ PYTHON_NAMES = frozenset({"python", "python3"})
 # --version=2` is `Unknown option: --version=2`, `jq --tab=2` is `jq:
 # Unknown option --tab=2`, and find reads the word as a predicate. Every
 # other command here is a GNU tool whose getopt_long words the refusal
-# the other way, so the set is the exception list and not the rule.
+# the other way, so the set is the exception list and not the rule. tree
+# 2.2.1 compares each word against its own table: `tree --du=x` is
+# `Invalid argument` with the word as typed.
 # Plain strings for the same no-cycle reason as USAGE_EXIT.
-NOT_GETOPT_LONG = frozenset({"curl", "jq", "find", *PYTHON_NAMES})
+NOT_GETOPT_LONG = frozenset({"curl", "jq", "find", "tree", *PYTHON_NAMES})
 
 # Pinned on CPython 3.12.13, including two quirks worth keeping: the
 # hint always spells the program `python` (never `python3`, whichever
@@ -849,13 +885,25 @@ OLD_OPTION_EXIT = 2
 
 # Commands whose `Try '--help'` hint line is prefixed with the command
 # name (GNU diffutils style: `diff: Try 'diff --help' ...`).
-USAGE_HINT_PREFIX = frozenset({"diff", "cmp", "patch", "xz", "unxz"})
+USAGE_HINT_PREFIX = frozenset(
+    {
+        "diff",
+        "cmp",
+        "patch",
+        "xz",
+        "unxz",
+        "xzcat",
+        "lzma",
+        "unlzma",
+        "lzcat",
+    }
+)
 
 # Commands that print their usage page where the rest print the
 # `Try '--help'` line: sed follows every option error, and a missing
 # script, with its usage. The page is mirage's own, rendered from the
 # spec.
-USAGE_PAGE = frozenset({"sed", "bzip2", "bunzip2"})
+USAGE_PAGE = frozenset({"sed", "bzip2", "bunzip2", "bzcat"})
 
 # Commands that print their synopsis line above the `Try '--help'` line
 # after every usage error: grep 3.11, whose zgrep, egrep and rgrep hand
@@ -866,8 +914,21 @@ USAGE_LINE = frozenset({"grep"})
 # know is theirs, not the wrapper's.
 COMPARE_PROGRAMS = {"zcmp": "cmp", "zdiff": "diff"}
 
-# The two programs that say `Bad flag` with their usage page.
-BZIP2_FAMILY = frozenset({"bzip2", "bunzip2"})
+# gunzip and zcat run gzip, which refuses an option in its own name
+# (gzip 1.13).
+GZIP_WRAPPERS = {"gunzip": "gzip", "zcat": "gzip"}
+
+# Commands whose `Try '--help'` hint opens its quote with a backquote, as
+# gzip 1.13 still writes it.
+USAGE_HINT_BACKQUOTE = frozenset({"gzip"})
+
+# The programs that say `Bad flag` with their usage page. Each reads
+# every short cluster, letter by letter, before any long option, and
+# compares a long option's whole word: `bzip2 --bogus -V` prints the
+# version and `bzip2 -kx` is refused as ``Bad flag `-kx'`` (bzip2 1.0.8).
+# Each prints its help page and version on standard error, as bzip2's
+# usage and license are.
+BZIP2_FAMILY = frozenset({"bzip2", "bunzip2", "bzcat"})
 
 # How many distinct readings one spec keeps before it starts over. A
 # line reads each command's words from classification, admission,

@@ -14,6 +14,23 @@
 import { CommandSpec, Argument } from '../types.ts'
 import { PATH2_OPERAND, PATHS_OPERAND, TEXT_OPERAND, TEXTS_OPERAND } from '../constants.ts'
 
+const HEXDUMP_ARGUMENTS: readonly Argument[] = [
+  new Argument(['-b', '--one-byte-octal'], { action: 'store_true' }),
+  new Argument(['-X', '--one-byte-hex'], { action: 'store_true' }),
+  new Argument(['-c', '--one-byte-char'], { action: 'store_true' }),
+  new Argument(['-C', '--canonical'], { action: 'store_true' }),
+  new Argument(['-d', '--two-bytes-decimal'], { action: 'store_true' }),
+  new Argument(['-o', '--two-bytes-octal'], { action: 'store_true' }),
+  new Argument(['-x', '--two-bytes-hex'], { action: 'store_true' }),
+  new Argument(['-L', '--color'], { nargs: '?', attachedOnly: true }),
+  new Argument(['-e', '--format'], { action: 'append' }),
+  new Argument(['-f', '--format-file'], { type: 'path', action: 'append' }),
+  new Argument(['-n', '--length']),
+  new Argument(['-s', '--skip']),
+  new Argument(['-v', '--no-squeezing'], { action: 'store_true' }),
+  PATHS_OPERAND,
+]
+
 export const SPECS: Record<string, CommandSpec> = {
   cat: new CommandSpec({
     arguments: [
@@ -84,7 +101,7 @@ export const SPECS: Record<string, CommandSpec> = {
   }),
   head: new CommandSpec({
     arguments: [
-      new Argument(['-n', '--lines'], { numericShorthand: true }),
+      new Argument(['-n', '--lines']),
       new Argument(['-c', '--bytes']),
       new Argument(['-q', '--quiet'], { action: 'store_true' }),
       new Argument('--silent', { action: 'store_true' }),
@@ -145,25 +162,10 @@ export const SPECS: Record<string, CommandSpec> = {
   }),
   // util-linux's hexdump: each display option and format string adds its
   // formats where it stands, so they read in the order typed, and an
-  // abbreviated long name is ambiguous in the order listed here.
-  hexdump: new CommandSpec({
-    arguments: [
-      new Argument(['-b', '--one-byte-octal'], { action: 'store_true' }),
-      new Argument(['-X', '--one-byte-hex'], { action: 'store_true' }),
-      new Argument(['-c', '--one-byte-char'], { action: 'store_true' }),
-      new Argument(['-C', '--canonical'], { action: 'store_true' }),
-      new Argument(['-d', '--two-bytes-decimal'], { action: 'store_true' }),
-      new Argument(['-o', '--two-bytes-octal'], { action: 'store_true' }),
-      new Argument(['-x', '--two-bytes-hex'], { action: 'store_true' }),
-      new Argument(['-L', '--color'], { nargs: '?', attachedOnly: true }),
-      new Argument(['-e', '--format'], { action: 'append' }),
-      new Argument(['-f', '--format-file'], { type: 'path', action: 'append' }),
-      new Argument(['-n', '--length']),
-      new Argument(['-s', '--skip']),
-      new Argument(['-v', '--no-squeezing'], { action: 'store_true' }),
-      PATHS_OPERAND,
-    ],
-  }),
+  // abbreviated long name is ambiguous in the order listed here. As hd it
+  // reads the same options.
+  hexdump: new CommandSpec({ arguments: HEXDUMP_ARGUMENTS }),
+  hd: new CommandSpec({ arguments: HEXDUMP_ARGUMENTS }),
   rev: new CommandSpec({
     arguments: [new Argument(['-0', '--zero'], { action: 'store_true' }), PATHS_OPERAND],
   }),
@@ -177,7 +179,7 @@ export const SPECS: Record<string, CommandSpec> = {
   }),
   tail: new CommandSpec({
     arguments: [
-      new Argument(['-n', '--lines'], { numericShorthand: true }),
+      new Argument(['-n', '--lines']),
       new Argument(['-c', '--bytes']),
       new Argument(['-q', '--quiet'], { action: 'store_true' }),
       new Argument('--silent', { action: 'store_true' }),

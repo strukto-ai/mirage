@@ -62,6 +62,14 @@ SPECS: dict[str, CommandSpec] = {
             Argument("--files0-from", type="path"),
             Argument("--batch-size", action="append"),
             Argument("--compress-program", action="append"),
+            Argument("--sort", action="append"),
+            Argument("--debug", action="store_true"),
+            # mirage sorts in memory under the workspace's own budget, so
+            # a buffer size and a thread count are checked and dropped, and
+            # a temporary directory is never opened.
+            Argument("-S", "--buffer-size", action="append"),
+            Argument("--parallel", action="append"),
+            Argument("-T", "--temporary-directory", action="append"),
             PATHS_OPERAND,
         )
     ),
@@ -229,7 +237,15 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-i", "--input-range", action="append"),
             Argument("-o", "--output", type="path", action="append"),
             Argument("--random-source", type="path", action="append"),
-            PATHS_OPERAND,
+            # -e makes every operand a line to shuffle, wherever it sits,
+            # so those are words rather than files (coreutils 9.7).
+            Argument(
+                "paths",
+                type="path",
+                nargs="*",
+                metavar="",
+                text_when=("--echo",),
+            ),
         )
     ),
     "comm": CommandSpec(

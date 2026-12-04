@@ -155,7 +155,7 @@ describe('KubernetesMachine', () => {
       '--',
       '/bin/sh',
       '-c',
-      wrapLine(['/bin/sh', '-c', 'wc -l'], { E: '1' }, '/work'),
+      wrapLine(['/bin/sh', '-c', 'wc -l'], { E: '1', PWD: '/work' }, '/work'),
     ])
     expect(DEC.decode(stdin ?? new Uint8Array())).toBe('a\n')
   })
@@ -171,7 +171,7 @@ describe('KubernetesMachine', () => {
       '--',
       '/bin/sh',
       '-c',
-      `: | {\n${wrapLine(['/bin/sh', '-c', 'wc -c'], {}, '/')}\n}`,
+      `: | {\n${wrapLine(['/bin/sh', '-c', 'wc -c'], { PWD: '/' }, '/')}\n}`,
     ])
     expect(stdin).toBeNull()
   })

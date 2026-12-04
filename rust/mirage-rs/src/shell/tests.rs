@@ -1199,3 +1199,58 @@ fn warnings_stop_at_the_rows_a_refused_input_read_first() {
          bash: line 6: warning: here-document at line 5 delimited by end-of-file (wanted `Q')\n"
     );
 }
+
+#[test]
+fn a_reader_reads_on_while_a_command_is_open() {
+    for open in [
+        "if true; then\n",
+        "echo a |\n",
+        "echo a &&\n",
+        "f() {\n",
+        "echo 'a\n",
+        "echo \"a\\\n",
+        "echo a \\\n",
+        "echo $(\n",
+        "cat <<E\nbody\n",
+        "cat <<'E'\nab\\\n",
+        "cat <<E; cat <<F\nx\nE\n",
+        "x=$(cat <<E)\n",
+    ] {
+        assert!(parse(open.as_bytes()).reads_on(), "{open:?} reads on");
+    }
+    for whole in [
+        "echo a\n",
+        "echo a; echo b\n",
+        "# a comment \\\n",
+        "echo 'a \\\n'\n",
+        "cat <<E\nbody\nE\n",
+        "cat <<E; cat <<F\nx\nE\ny\nF\n",
+        "fi\n",
+        "echo a\nfi\n",
+        "x=$(cat <<E)\nabc\nE\n",
+        "\n",
+    ] {
+        assert!(!parse(whole.as_bytes()).reads_on(), "{whole:?} runs");
+    }
+}
+
+#[test]
+fn a_reader_awaits_the_delimiter_of_the_body_it_is_in() {
+    let awaited = |source: &str| {
+        parse(source.as_bytes())
+            .awaited()
+            .map(|(delimiter, dash)| (String::from_utf8_lossy(delimiter).into_owned(), dash))
+    };
+    assert_eq!(awaited("cat <<E\nbody\n"), Some(("E".into(), false)));
+    assert_eq!(
+        awaited("cat <<-'X' <<Y\n\tbody\n"),
+        Some(("X".into(), true))
+    );
+    assert_eq!(awaited("cat <<X <<Y\nx\nX\n"), Some(("Y".into(), false)));
+    assert_eq!(
+        awaited("if true; then\ncat <<E\n"),
+        Some(("E".into(), false))
+    );
+    assert_eq!(awaited("cat <<E\nbody\nE\n"), None);
+    assert_eq!(awaited("if true; then\n"), None);
+}

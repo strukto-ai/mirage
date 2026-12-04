@@ -13,28 +13,32 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+from mirage.io.types import IOResult
 from tests.commands.builtin.conftest import output_bytes as _bytes
 from tests.commands.builtin.conftest import ram_workspace as _ws
 from tests.commands.builtin.conftest import run_raw as _run_raw
 from tests.commands.builtin.conftest import stderr_text as _stderr_text
 
 
-def test_bc_add():
-    ws, _ = _ws()
-    stdout, _ = _run_raw(ws, "bc", stdin=b"2+3\n")
-    assert _bytes(stdout).strip() == b"5"
-
-
-def test_bc_multiply():
-    ws, _ = _ws()
-    stdout, _ = _run_raw(ws, "bc", stdin=b"6*7\n")
-    assert _bytes(stdout).strip() == b"42"
-
-
-def _out(cmd, stdin):
+def _out(cmd: str, stdin: bytes) -> tuple[bytes, IOResult]:
     ws, _ = _ws()
     stdout, io = _run_raw(ws, cmd, stdin=stdin)
     return (b"" if stdout is None else _bytes(stdout)), io
+
+
+def _expect_bc(
+    program: bytes, out: bytes, err: str = "", *, command: str = "bc"
+) -> None:
+    stdout, io = _out(command, program)
+    assert (stdout, _stderr_text(io), io.exit_code) == (out, err, 0), program
+
+
+def test_bc_add():
+    _expect_bc(b"2+3\n", b"5\n")
+
+
+def test_bc_multiply():
+    _expect_bc(b"6*7\n", b"42\n")
 
 
 def test_bc_default_scale_is_zero_so_division_truncates():
@@ -102,18 +106,16 @@ def test_bc_a_non_integer_exponent_is_truncated_with_a_warning():
     # value it truncated carried a scale at all -- `2^1.0` warns
     # although its value is whole -- so the test of the warning is the
     # operand's scale, not its fraction.
-    stdout, io = _out("bc", b"2^1.5\n")
-    assert stdout == b"2\n"
-    assert _stderr_text(io) == (
-        "Runtime warning (func=(main), adr=3): non-zero scale in exponent\n"
+    _expect_bc(
+        b"2^1.5\n",
+        b"2\n",
+        "Runtime warning (func=(main), adr=3): non-zero scale in exponent\n",
     )
     stdout, io = _out("bc", b"2^1.0\n")
     assert stdout == b"2\n"
     assert "non-zero scale in exponent" in _stderr_text(io)
     # `3/2` is 1 at scale 0, an exponent with no scale, so no warning.
-    stdout, io = _out("bc", b"2^(3/2)\n")
-    assert stdout == b"2\n"
-    assert _stderr_text(io) == ""
+    _expect_bc(b"2^(3/2)\n", b"2\n")
     # `^` is right associative, so this is 2^(2.5^2) = 2^6.
     assert _out("bc", b"2^2.5^2\n")[0] == b"64\n"
 
@@ -121,19 +123,15 @@ def test_bc_a_non_integer_exponent_is_truncated_with_a_warning():
 def test_bc_zero_to_a_negative_power_is_a_lowercase_divide_by_zero():
     # GNU words this one in lowercase where `1/0` is capitalised: the
     # two are raised from different places in its source.
-    stdout, io = _out("bc", b"0^-1\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): divide by zero\n"
+    _expect_bc(
+        b"0^-1\n", b"", "Runtime error (func=(main), adr=3): divide by zero\n"
     )
-    assert io.exit_code == 0
     # The exponent warning is reported before the refusal.
-    stdout, io = _out("bc", b"0^-1.5\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "Runtime warning (func=(main), adr=3): "
-        "non-zero scale in exponent\n"
-        "Runtime error (func=(main), adr=3): divide by zero\n"
+    _expect_bc(
+        b"0^-1.5\n",
+        b"",
+        "Runtime warning (func=(main), adr=3): non-zero scale in exponent\n"
+        "Runtime error (func=(main), adr=3): divide by zero\n",
     )
 
 
@@ -185,13 +183,11 @@ def test_bc_sqrt_of_a_negative_number_is_refused():
     # GNU reports it rather than answering a NaN, keeps going, and still
     # exits 0. Only the bytecode address differs from GNU's, which is
     # the file-wide `RUNTIME_ERROR_ADDR` divergence (GNU says 4 here).
-    stdout, io = _out("bc", b"sqrt(-1)\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): "
-        "Square root of a negative number\n"
+    _expect_bc(
+        b"sqrt(-1)\n",
+        b"",
+        "Runtime error (func=(main), adr=3): Square root of a negative number\n",
     )
-    assert io.exit_code == 0
     # Inside a larger expression it abandons the rest of its line.
     assert _out("bc", b"1+sqrt(-1)\n")[0] == b""
     # A later line still runs, as after any runtime error.
@@ -246,11 +242,12 @@ def test_bc_the_fold_column_is_counted_per_value():
 def test_bc_a_long_diagnostic_does_not_fold():
     # 118 characters on one line: the fold is the printed value's, not
     # the output stream's.
-    stdout, io = _out("bc", b"f" * 60 + b"(1)\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): "
-        "Function " + "f" * 60 + " not defined.\n"
+    _expect_bc(
+        b"f" * 60 + b"(1)\n",
+        b"",
+        "Runtime error (func=(main), adr=3): Function "
+        + "f" * 60
+        + " not defined.\n",
     )
 
 
@@ -293,30 +290,23 @@ def test_bc_line_length_is_read_the_way_c_reads_it():
 def test_bc_divide_by_zero_is_non_fatal_and_keeps_evaluating():
     # GNU prints the runtime error on stderr, still evaluates the next
     # statement, and exits 0.
-    stdout, io = _out("bc", b"1/0\n2+2\n")
-    assert stdout == b"4\n"
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): Divide by zero\n"
+    _expect_bc(
+        b"1/0\n2+2\n",
+        b"4\n",
+        "Runtime error (func=(main), adr=3): Divide by zero\n",
     )
-    assert io.exit_code == 0
 
 
 def test_bc_divide_by_zero_alone_prints_nothing_on_stdout():
-    stdout, io = _out("bc", b"1/0\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): Divide by zero\n"
+    _expect_bc(
+        b"1/0\n", b"", "Runtime error (func=(main), adr=3): Divide by zero\n"
     )
-    assert io.exit_code == 0
 
 
 def test_bc_modulo_by_zero_has_its_own_wording():
-    stdout, io = _out("bc", b"1%0\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): Modulo by zero\n"
+    _expect_bc(
+        b"1%0\n", b"", "Runtime error (func=(main), adr=3): Modulo by zero\n"
     )
-    assert io.exit_code == 0
 
 
 def test_bc_math_library_sets_scale_to_twenty():
@@ -409,12 +399,11 @@ def test_bc_does_not_evaluate_python():
 def test_bc_math_function_without_the_library_is_undefined():
     # GNU: `s` is not a name bc knows without -l, and a call to an
     # unknown function is the runtime shape, with a trailing period.
-    stdout, io = _out("bc", b"s(0)\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): Function s not defined.\n"
+    _expect_bc(
+        b"s(0)\n",
+        b"",
+        "Runtime error (func=(main), adr=3): Function s not defined.\n",
     )
-    assert io.exit_code == 0
 
 
 # -- Section S: reducing to a scale TRUNCATES TOWARD ZERO ---------------
@@ -588,24 +577,15 @@ def test_bc_uppercase_letters_are_digits_not_names():
 
 
 def test_bc_assigning_to_an_uppercase_letter_is_a_syntax_error():
-    stdout, io = _out("bc", b"X=5\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
-    assert io.exit_code == 0
+    _expect_bc(b"X=5\n", b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_a_mixed_case_name_is_a_syntax_error():
-    stdout, io = _out("bc", b"aBc=1\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
-    assert io.exit_code == 0
+    _expect_bc(b"aBc=1\n", b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_a_leading_underscore_is_an_illegal_character():
-    stdout, io = _out("bc", b"_x=1\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: illegal character: _\n"
-    assert io.exit_code == 0
+    _expect_bc(b"_x=1\n", b"", "(standard_in) 1: illegal character: _\n")
 
 
 def test_bc_reserved_words_are_not_names():
@@ -621,10 +601,7 @@ def test_bc_reserved_words_are_not_names():
         b"read",
         b"halt",
     ):
-        stdout, io = _out("bc", word + b"=1\n")
-        assert stdout == b"", word
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", word
-        assert io.exit_code == 0, word
+        _expect_bc(word + b"=1\n", b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_variable_and_function_namespaces_are_separate():
@@ -635,12 +612,11 @@ def test_bc_variable_and_function_namespaces_are_separate():
 
 
 def test_bc_an_unknown_function_is_a_runtime_error():
-    stdout, io = _out("bc", b"foo(1)\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): Function foo not defined.\n"
+    _expect_bc(
+        b"foo(1)\n",
+        b"",
+        "Runtime error (func=(main), adr=3): Function foo not defined.\n",
     )
-    assert io.exit_code == 0
 
 
 # -- Section P5: the registers -----------------------------------------
@@ -683,27 +659,24 @@ def test_bc_obase_above_sixteen_prints_two_digit_groups():
 
 
 def test_bc_a_clamped_register_warns_and_still_exits_zero():
-    stdout, io = _out("bc", b"ibase=1; ibase\n")
-    assert stdout == b"2\n"
-    assert _stderr_text(io) == (
-        "Runtime warning (func=(main), adr=3): ibase too small, set to 2\n"
+    _expect_bc(
+        b"ibase=1; ibase\n",
+        b"2\n",
+        "Runtime warning (func=(main), adr=3): ibase too small, set to 2\n",
     )
-    assert io.exit_code == 0
-    stdout, io = _out("bc", b"obase=0; 5\n")
-    assert stdout == b"101\n"
-    assert _stderr_text(io) == (
-        "Runtime warning (func=(main), adr=3): obase too small, set to 2\n"
+    _expect_bc(
+        b"obase=0; 5\n",
+        b"101\n",
+        "Runtime warning (func=(main), adr=3): obase too small, set to 2\n",
     )
-    assert io.exit_code == 0
     # GNU reports adr=4 for this one; the address is an internal bytecode
     # offset and is documented as not worth matching on, so both hosts
     # print the same constant everywhere.
-    stdout, io = _out("bc", b"scale=-1; scale\n")
-    assert stdout == b"0\n"
-    assert _stderr_text(io) == (
-        "Runtime warning (func=(main), adr=3): negative scale, set to 0\n"
+    _expect_bc(
+        b"scale=-1; scale\n",
+        b"0\n",
+        "Runtime warning (func=(main), adr=3): negative scale, set to 0\n",
     )
-    assert io.exit_code == 0
 
 
 # -- Section M: a parse error is not fatal and the exit code is 0 ------
@@ -712,10 +685,7 @@ def test_bc_a_clamped_register_warns_and_still_exits_zero():
 def test_bc_an_incomplete_construct_is_charged_to_the_next_line():
     # Line 1 is a legal prefix, so the parser only fails when line 2
     # (here, the end of the input) arrives.
-    stdout, io = _out("bc", b"(1+2\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 2: syntax error\n"
-    assert io.exit_code == 0
+    _expect_bc(b"(1+2\n", b"", "(standard_in) 2: syntax error\n")
     assert _stderr_text(_out("bc", b"1+\n")[1]) == (
         "(standard_in) 2: syntax error\n"
     )
@@ -726,41 +696,27 @@ def test_bc_an_incomplete_construct_is_charged_to_the_next_line():
 
 def test_bc_an_unexpected_token_is_charged_to_its_own_line():
     for text in (b"1+2)\n", b"1 2\n", b"1.2.3\n"):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_an_illegal_character_has_its_own_wording():
-    stdout, io = _out("bc", b"@\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: illegal character: @\n"
-    assert io.exit_code == 0
+    _expect_bc(b"@\n", b"", "(standard_in) 1: illegal character: @\n")
 
 
 def test_bc_evaluation_continues_after_a_parse_error():
-    stdout, io = _out("bc", b"(1+2\n3+4\n")
-    assert stdout == b"7\n"
-    assert _stderr_text(io) == "(standard_in) 2: syntax error\n"
-    assert io.exit_code == 0
-    stdout, io = _out("bc", b"1 2\n5+5\n")
-    assert stdout == b"10\n"
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
-    assert io.exit_code == 0
+    _expect_bc(b"(1+2\n3+4\n", b"7\n", "(standard_in) 2: syntax error\n")
+    _expect_bc(b"1 2\n5+5\n", b"10\n", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_line_numbers_are_absolute_within_the_invocation():
-    stdout, io = _out("bc", b"1+1\n@\n2+2\n")
-    assert stdout == b"2\n4\n"
-    assert _stderr_text(io) == "(standard_in) 2: illegal character: @\n"
-    assert io.exit_code == 0
-    stdout, io = _out("bc", b"1 2\n3 4\n9+9\n")
-    assert stdout == b"18\n"
-    assert _stderr_text(io) == (
-        "(standard_in) 1: syntax error\n(standard_in) 2: syntax error\n"
+    _expect_bc(
+        b"1+1\n@\n2+2\n", b"2\n4\n", "(standard_in) 2: illegal character: @\n"
     )
-    assert io.exit_code == 0
+    _expect_bc(
+        b"1 2\n3 4\n9+9\n",
+        b"18\n",
+        "(standard_in) 1: syntax error\n(standard_in) 2: syntax error\n",
+    )
 
 
 # -- Section W: comments, quit/halt, the builtins and ++ tokenization -
@@ -785,13 +741,12 @@ def test_bc_a_comment_does_not_split_on_its_semicolons():
 def test_bc_a_comment_line_still_advances_the_line_counter():
     # The whole reason comments matter for diagnostics: GNU charges the
     # second illegal character to line 3, not line 2.
-    stdout, io = _out("bc", b"@\n#nope\n$\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
+    _expect_bc(
+        b"@\n#nope\n$\n",
+        b"",
         "(standard_in) 1: illegal character: @\n"
-        "(standard_in) 3: illegal character: $\n"
+        "(standard_in) 3: illegal character: $\n",
     )
-    assert io.exit_code == 0
     assert _stderr_text(_out("bc", b"1+1 #c\n@\n")[1]) == (
         "(standard_in) 2: illegal character: @\n"
     )
@@ -802,19 +757,15 @@ def test_bc_block_comments_separate_tokens_rather_than_vanishing():
     assert _out("bc", b"1+/*c*/2\n")[0] == b"3\n"
     assert _out("bc", b"x/*c*/=5;x\n")[0] == b"5\n"
     # `1/*c*/2` is `1 2`, so it is a syntax error rather than `12`.
-    stdout, io = _out("bc", b"1/*c*/2\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
-    assert io.exit_code == 0
+    _expect_bc(b"1/*c*/2\n", b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_a_block_comment_spanning_lines_advances_the_counter():
     # The comment's newlines count, but they do not end the statement.
     assert _out("bc", b"1+1/*\n*/+1\n")[0] == b"3\n"
-    stdout, io = _out("bc", b"/*\nmulti\n*/@\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 3: illegal character: @\n"
-    assert io.exit_code == 0
+    _expect_bc(
+        b"/*\nmulti\n*/@\n", b"", "(standard_in) 3: illegal character: @\n"
+    )
     # The illegal character sits on line 2 although its statement starts
     # on line 1, which is why the diagnostic maps an offset to a line.
     assert _stderr_text(_out("bc", b"1+1/*\n*/ @\n")[1]) == (
@@ -825,10 +776,9 @@ def test_bc_a_block_comment_spanning_lines_advances_the_counter():
 def test_bc_an_unterminated_block_comment_has_its_own_wording():
     # GNU reports this one with no input name and no line number, and
     # the statements it was still reading never run.
-    stdout, io = _out("bc", b"1+1\n/* unterminated\n")
-    assert stdout == b"2\n"
-    assert _stderr_text(io) == "EOF encountered in a comment.\n"
-    assert io.exit_code == 0
+    _expect_bc(
+        b"1+1\n/* unterminated\n", b"2\n", "EOF encountered in a comment.\n"
+    )
 
 
 def test_bc_quit_ends_the_run_at_lex_time():
@@ -837,13 +787,8 @@ def test_bc_quit_ends_the_run_at_lex_time():
     assert _out("bc", b"1+1\nquit\n2+2\n")[0] == b"2\n"
     # Nothing after it on its own line is even scanned, so neither the
     # trailing expression nor the illegal character is reported.
-    stdout, io = _out("bc", b"quit 1+1\n")
-    assert stdout == b""
-    assert _stderr_text(io) == ""
-    stdout, io = _out("bc", b"quit@\n")
-    assert stdout == b""
-    assert _stderr_text(io) == ""
-    assert io.exit_code == 0
+    _expect_bc(b"quit 1+1\n", b"")
+    _expect_bc(b"quit@\n", b"")
 
 
 def test_bc_a_line_a_quit_cuts_short_is_parsed_but_not_executed():
@@ -851,13 +796,8 @@ def test_bc_a_line_a_quit_cuts_short_is_parsed_but_not_executed():
     # before that newline arrives, so `1+1` never prints and `1/0` never
     # divides -- but a syntax error on the same line is still reported.
     assert _out("bc", b"1+1;quit\n3+3\n")[0] == b""
-    stdout, io = _out("bc", b"1/0;quit\n3+3\n")
-    assert stdout == b""
-    assert _stderr_text(io) == ""
-    stdout, io = _out("bc", b"1 2;quit\n3+3\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
-    assert io.exit_code == 0
+    _expect_bc(b"1/0;quit\n3+3\n", b"")
+    _expect_bc(b"1 2;quit\n3+3\n", b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_quit_is_only_a_whole_word_and_never_inside_a_comment():
@@ -869,13 +809,8 @@ def test_bc_quit_is_only_a_whole_word_and_never_inside_a_comment():
 def test_bc_quit_anywhere_but_a_statement_start_is_also_a_syntax_error():
     # GNU hands `quit` to the parser, which refuses it mid-expression and
     # still ends the run, so nothing after it is evaluated either.
-    stdout, io = _out("bc", b"1 quit\n2+2\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
-    assert io.exit_code == 0
-    stdout, io = _out("bc", b"1+quit\n2+2\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
+    _expect_bc(b"1 quit\n2+2\n", b"", "(standard_in) 1: syntax error\n")
+    _expect_bc(b"1+quit\n2+2\n", b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_halt_is_a_runtime_statement_not_a_lexer_exit():
@@ -886,19 +821,13 @@ def test_bc_halt_is_a_runtime_statement_not_a_lexer_exit():
     assert _out("bc", b"1+1;halt;2+2\n")[0] == b"2\n"
     assert _out("bc", b"x=5;halt;x\n")[0] == b""
     # And nothing after it is read, so the illegal character never is.
-    stdout, io = _out("bc", b"1+1\nhalt\n@\n")
-    assert stdout == b"2\n"
-    assert _stderr_text(io) == ""
-    assert io.exit_code == 0
+    _expect_bc(b"1+1\nhalt\n@\n", b"2\n")
 
 
 def test_bc_halt_with_anything_after_it_stays_a_syntax_error():
     # `halt` is a statement, so it is not an expression operand either.
     for text in (b"halt 1+1\n", b"1+halt\n", b"x=halt\n"):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 1: syntax error\n")
     assert _out("bc", b"haltx\n")[0] == b"0\n"
 
 
@@ -941,10 +870,7 @@ def test_bc_both_builtins_follow_the_global_scale_of_a_quotient():
 
 def test_bc_a_builtin_needs_its_argument_and_only_one():
     for text in (b"length()\n", b"scale()\n", b"length(1,2)\n"):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 1: syntax error\n")
     # `scale` stays a readable register when no `(` follows it.
     assert _out("bc", b"scale\n")[0] == b"0\n"
     assert _out("bc", b"length=2\n")[0] == b""
@@ -957,10 +883,7 @@ def test_bc_a_builtin_without_its_paren_is_an_incomplete_construct():
     # A legal prefix, so GNU charges the failure to the next line -- the
     # same rule `sqrt` follows.
     for text in (b"length\n", b"sqrt\n"):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 2: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 2: syntax error\n")
 
 
 def test_bc_double_signs_are_one_token_each():
@@ -975,10 +898,7 @@ def test_bc_double_signs_are_one_token_each():
         b"5++2\n",
         b"5++\n",
     ):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 1: syntax error\n")
     # A separated sign is not the doubled token, and `-` is the only
     # unary sign there is, so `1- -2` works where `1+ +2` does not.
     assert _out("bc", b"1- -2\n")[0] == b"3\n"
@@ -992,10 +912,7 @@ def test_bc_double_signs_are_one_token_each():
 
 def test_bc_there_is_no_unary_plus():
     for text in (b"+5\n", b"2-+3\n", b"(+5)\n", b"x=+5\n", b"++5\n"):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 1: syntax error\n")
     # Unary minus does exist, so these are the control rows.
     assert _out("bc", b"-5\n")[0] == b"-5\n"
     assert _out("bc", b"2+-3\n")[0] == b"-1\n"
@@ -1032,28 +949,20 @@ def test_bc_a_parse_error_discards_the_whole_line():
         b"x=5;1 2;x\n",
         b"scale=2;7/2;1 2\n",
     ):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 1: syntax error\n")
     # Only the bad line is discarded; the next one still runs.
-    stdout, io = _out("bc", b"1 2; 5+5\n9+9\n")
-    assert stdout == b"18\n"
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
-    stdout, io = _out("bc", b"1+1;1 2\n2+2\n")
-    assert stdout == b"4\n"
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
+    _expect_bc(b"1 2; 5+5\n9+9\n", b"18\n", "(standard_in) 1: syntax error\n")
+    _expect_bc(b"1+1;1 2\n2+2\n", b"4\n", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_each_bad_statement_on_a_line_still_reports():
     # The discard is about output, not diagnostics: two bad statements on
     # one line are two syntax errors, both charged to that line.
-    stdout, io = _out("bc", b"1 2;3 4\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "(standard_in) 1: syntax error\n(standard_in) 1: syntax error\n"
+    _expect_bc(
+        b"1 2;3 4\n",
+        b"",
+        "(standard_in) 1: syntax error\n(standard_in) 1: syntax error\n",
     )
-    assert io.exit_code == 0
     assert _stderr_text(_out("bc", b"1 2;3 4;5 6\n")[1]) == (
         "(standard_in) 1: syntax error\n"
         "(standard_in) 1: syntax error\n"
@@ -1083,22 +992,18 @@ def test_bc_a_discarded_line_suppresses_its_runtime_diagnostics():
         b"1 2;foo(1)\n",
         b"ibase=1;1 2\n",
     ):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_a_runtime_error_alone_discards_nothing():
     # Only a *parse* failure discards. A runtime error is non-fatal, the
     # values already printed on its line stay printed, and the writes
     # already made stay made.
-    stdout, io = _out("bc", b"2+2;1/0\n")
-    assert stdout == b"4\n"
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): Divide by zero\n"
+    _expect_bc(
+        b"2+2;1/0\n",
+        b"4\n",
+        "Runtime error (func=(main), adr=3): Divide by zero\n",
     )
-    assert io.exit_code == 0
     assert _out("bc", b"x=5;1/0\nx\n")[0] == b"5\n"
     assert _out("bc", b"ibase=1;1+1;ibase\n")[0] == b"2\n2\n"
 
@@ -1115,31 +1020,25 @@ def test_bc_a_refusal_does_not_hide_a_later_syntax_error():
         b"x=5;" + big + b" 2\nx\n",
         b"halt;2^1000000 2\nx\n",
     ):
-        stdout, io = _out("bc", text)
-        assert stdout == b"0\n", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
-    stdout, io = _out("bc", b'print "a", 1/0 2\n')
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
+        _expect_bc(text, b"0\n", "(standard_in) 1: syntax error\n")
+    _expect_bc(b'print "a", 1/0 2\n', b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_the_discarded_unit_is_the_logical_line():
     # A block comment stretches one statement list over two input lines,
     # and the whole list is still one unit: the `1+1` is discarded by the
     # illegal character that sits on input line 2.
-    stdout, io = _out("bc", b"1+1/*\n*/;@\nx\n")
-    assert stdout == b"0\n"
-    assert _stderr_text(io) == "(standard_in) 2: illegal character: @\n"
-    assert io.exit_code == 0
+    _expect_bc(
+        b"1+1/*\n*/;@\nx\n", b"0\n", "(standard_in) 2: illegal character: @\n"
+    )
 
 
 def test_bc_a_halt_on_a_discarded_line_does_not_run():
     # GNU compiles the whole line before running any of it, so a halt on
     # a line that does not parse never happens and the run carries on.
-    stdout, io = _out("bc", b"1+1;halt;1 2\n3+3\n")
-    assert stdout == b"6\n"
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
-    assert io.exit_code == 0
+    _expect_bc(
+        b"1+1;halt;1 2\n3+3\n", b"6\n", "(standard_in) 1: syntax error\n"
+    )
     assert _out("bc", b"1 2;halt\n3+3\n")[0] == b"6\n"
     assert _out("bc", b"halt;1 2\n3+3\n")[0] == b"6\n"
     # And a halt on a line that does parse still ends the run.
@@ -1149,10 +1048,7 @@ def test_bc_a_halt_on_a_discarded_line_does_not_run():
 def test_bc_the_discard_does_not_disturb_quit():
     # A `quit` line is already never executed, so the only thing the
     # discard adds is that its parse errors are still reported.
-    stdout, io = _out("bc", b"x=5;1 2;quit\nx\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
-    assert io.exit_code == 0
+    _expect_bc(b"x=5;1 2;quit\nx\n", b"", "(standard_in) 1: syntax error\n")
     assert _out("bc", b"1+1;quit;1 2\n")[0] == b""
     assert _stderr_text(_out("bc", b"1+1;quit;1 2\n")[1]) == ""
     # An earlier line's output is still safe from both of them.
@@ -1166,12 +1062,11 @@ def test_bc_the_discard_does_not_disturb_quit():
 
 
 def test_bc_a_runtime_error_abandons_the_rest_of_its_line():
-    stdout, io = _out("bc", b"1/0;2+2\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): Divide by zero\n"
+    _expect_bc(
+        b"1/0;2+2\n",
+        b"",
+        "Runtime error (func=(main), adr=3): Divide by zero\n",
     )
-    assert io.exit_code == 0
     # Non-fatal across lines, as before: the next line still runs.
     assert _out("bc", b"1/0;2+2\n3+3\n")[0] == b"6\n"
     # A statement before the error keeps its printed value.
@@ -1189,23 +1084,21 @@ def test_bc_a_runtime_error_stops_execution_without_rolling_back():
 
 
 def test_bc_an_undefined_function_abandons_the_line_the_same_way():
-    stdout, io = _out("bc", b"1+1;foo(1);2+2\n")
-    assert stdout == b"2\n"
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): Function foo not defined.\n"
+    _expect_bc(
+        b"1+1;foo(1);2+2\n",
+        b"2\n",
+        "Runtime error (func=(main), adr=3): Function foo not defined.\n",
     )
-    assert io.exit_code == 0
     assert _out("bc", b"s(0);2+2\n")[0] == b""
 
 
 def test_bc_a_runtime_warning_is_not_an_error_and_abandons_nothing():
     # `ibase=1` warns and carries on, where `1/0` stops the line.
-    stdout, io = _out("bc", b"ibase=1;2+2\n")
-    assert stdout == b"4\n"
-    assert _stderr_text(io) == (
-        "Runtime warning (func=(main), adr=3): ibase too small, set to 2\n"
+    _expect_bc(
+        b"ibase=1;2+2\n",
+        b"4\n",
+        "Runtime warning (func=(main), adr=3): ibase too small, set to 2\n",
     )
-    assert io.exit_code == 0
     assert _out("bc", b"ibase=1;1+1;ibase\n")[0] == b"2\n2\n"
 
 
@@ -1214,21 +1107,13 @@ def test_bc_a_runtime_error_stops_a_later_halt_on_its_line():
     assert _out("bc", b"1/0;halt;2+2\n3+3\n")[0] == b"6\n"
     assert _out("bc", b"1+1;1/0;halt\n3+3\n")[0] == b"2\n6\n"
     # The other order: halt first, so the division never happens.
-    stdout, io = _out("bc", b"halt;1/0\n3+3\n")
-    assert stdout == b""
-    assert _stderr_text(io) == ""
+    _expect_bc(b"halt;1/0\n3+3\n", b"")
     # And a `quit` line never runs at all, error included.
-    stdout, io = _out("bc", b"1/0;quit\n3+3\n")
-    assert stdout == b""
-    assert _stderr_text(io) == ""
-    assert io.exit_code == 0
+    _expect_bc(b"1/0;quit\n3+3\n", b"")
 
 
 def test_bc_a_parse_error_still_outranks_a_runtime_one_on_its_line():
-    stdout, io = _out("bc", b"1/0;1 2\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
-    assert io.exit_code == 0
+    _expect_bc(b"1/0;1 2\n", b"", "(standard_in) 1: syntax error\n")
     assert _out("bc", b"1/0;3 4\n5+5\n")[0] == b"10\n"
 
 
@@ -1252,10 +1137,7 @@ def test_bc_an_incomplete_construct_followed_by_a_semicolon():
         b"x=5;1+;y=6\n",
         b"(1+2;3\n",
     ):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 1: syntax error\n")
     # The line is discarded too, so the assignment before it is undone.
     assert _out("bc", b"(1+;x=5\nx\n")[0] == b"0\n"
 
@@ -1271,28 +1153,20 @@ def test_bc_the_last_statement_of_a_line_is_still_charged_to_the_next():
         b"x=5;-\n",
         b"-\n",
     ):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 2: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 2: syntax error\n")
 
 
 def test_bc_the_terminating_semicolon_carries_its_own_line():
     # A block comment moves the `;` onto input line 2, and the diagnostic
     # follows it there rather than staying with the statement's start.
-    stdout, io = _out("bc", b"1+/*\n*/;2\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 2: syntax error\n"
-    assert io.exit_code == 0
+    _expect_bc(b"1+/*\n*/;2\n", b"", "(standard_in) 2: syntax error\n")
     # An illegal character after such a `;` is still reported by itself,
     # and both diagnostics land on line 1.
-    stdout, io = _out("bc", b"1+;@\n")
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        "(standard_in) 1: syntax error\n"
-        "(standard_in) 1: illegal character: @\n"
+    _expect_bc(
+        b"1+;@\n",
+        b"",
+        "(standard_in) 1: syntax error\n(standard_in) 1: illegal character: @\n",
     )
-    assert io.exit_code == 0
 
 
 # -- `print` and string statements --------------------------------------
@@ -1341,9 +1215,9 @@ def test_bc_last_follows_its_line_being_discarded():
     # `last` is state, so a syntax error later on the line rolls it back
     # with everything else the line wrote.
     assert _out("bc", b"print 5\nlast\n")[0] == b"55\n"
-    stdout, io = _out("bc", b"print 5; 1 2\nlast\n")
-    assert stdout == b"0\n"
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
+    _expect_bc(
+        b"print 5; 1 2\nlast\n", b"0\n", "(standard_in) 1: syntax error\n"
+    )
     # A runtime error does not roll it back: the element before it stands.
     assert _out("bc", b"print 5, 1/0\nlast\n")[0] == b"55\n"
 
@@ -1407,17 +1281,12 @@ def test_bc_a_string_is_never_an_expression():
         b'print "a" 1\n',
         b'print , "a"\n',
     ):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
-        assert io.exit_code == 0, text
+        _expect_bc(text, b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_print_stays_a_reserved_word():
     for text in (b"print=1\n", b"1+print\n"):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == "(standard_in) 1: syntax error\n", text
+        _expect_bc(text, b"", "(standard_in) 1: syntax error\n")
     # Only a whole identifier is the keyword.
     assert _out("bc", b"printx=5\nprintx\n")[0] == b"5\n"
     # And no space is needed after it.
@@ -1427,18 +1296,12 @@ def test_bc_print_stays_a_reserved_word():
 def test_bc_print_with_no_element_is_charged_to_the_next_line():
     # A legal prefix that ran out of input, so GNU charges the newline's
     # line rather than the keyword's, and the next line still runs.
-    stdout, io = _out("bc", b"print\n1+1\n")
-    assert stdout == b"2\n"
-    assert _stderr_text(io) == "(standard_in) 2: syntax error\n"
+    _expect_bc(b"print\n1+1\n", b"2\n", "(standard_in) 2: syntax error\n")
     # A trailing comma is the same shape.
-    stdout, io = _out("bc", b'print "a",\n')
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 2: syntax error\n"
+    _expect_bc(b'print "a",\n', b"", "(standard_in) 2: syntax error\n")
     # A second element with nothing between them is not: `2` is the token
     # that fails, and it sits on its own line.
-    stdout, io = _out("bc", b"print 1 2\n")
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
+    _expect_bc(b"print 1 2\n", b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_a_string_hides_a_separator_and_a_comment():
@@ -1456,9 +1319,9 @@ def test_bc_a_string_runs_to_the_next_quote_across_lines():
     # The token has no line limit, so the statement stays open and the
     # line counter still advances: the `1 2` below is on line 3.
     assert _out("bc", b'print "a\nb"\n')[0] == b"a\nb"
-    stdout, io = _out("bc", b'print "a\nb"\n1 2\n')
-    assert stdout == b"a\nb"
-    assert _stderr_text(io) == "(standard_in) 3: syntax error\n"
+    _expect_bc(
+        b'print "a\nb"\n1 2\n', b"a\nb", "(standard_in) 3: syntax error\n"
+    )
     # A `#` or a `/*` on the string's later line is content too.
     assert _out("bc", b'print "a\nb # c"\nprint "d"\n')[0] == b"a\nb # cd"
     assert _out("bc", b'print "a\n/*x*/b"\nprint "d"\n')[0] == b"a\n/*x*/bd"
@@ -1470,45 +1333,35 @@ def test_bc_an_unclosed_quote_is_an_illegal_character():
     # way `@` is and scanning resumes right after it -- the next line
     # runs, comments included.
     for text in (b'"abc\n', b'print "abc\n', b'1+"abc\n'):
-        stdout, io = _out("bc", text)
-        assert stdout == b"", text
-        assert _stderr_text(io) == '(standard_in) 1: illegal character: "\n', (
-            text
-        )
-        assert io.exit_code == 0, text
-    stdout, io = _out("bc", b'"abc\n1+1\n')
-    assert stdout == b"2\n"
-    assert _stderr_text(io) == '(standard_in) 1: illegal character: "\n'
+        _expect_bc(text, b"", '(standard_in) 1: illegal character: "\n')
+    _expect_bc(
+        b'"abc\n1+1\n', b"2\n", '(standard_in) 1: illegal character: "\n'
+    )
     # The `;` behind it still separates, so the `1 2` is its own bad
     # statement and reports separately.
-    stdout, io = _out("bc", b'"abc; 1 2\n')
-    assert stdout == b""
-    assert _stderr_text(io) == (
-        '(standard_in) 1: illegal character: "\n'
-        "(standard_in) 1: syntax error\n"
+    _expect_bc(
+        b'"abc; 1 2\n',
+        b"",
+        '(standard_in) 1: illegal character: "\n(standard_in) 1: syntax error\n',
     )
     # Two quotes on different lines are one token, so nothing is illegal:
     # the `def` after it is simply a name in the wrong place.
-    stdout, io = _out("bc", b'"abc\n"def\n')
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 2: syntax error\n"
+    _expect_bc(b'"abc\n"def\n', b"", "(standard_in) 2: syntax error\n")
 
 
 def test_bc_a_syntax_error_discards_what_its_line_printed():
     # GNU compiles a whole line before running any of it, so a later
     # statement's refusal undoes an earlier one's `print`.
-    stdout, io = _out("bc", b'print "x"; 1 2\n')
-    assert stdout == b""
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
+    _expect_bc(b'print "x"; 1 2\n', b"", "(standard_in) 1: syntax error\n")
 
 
 def test_bc_a_runtime_error_keeps_what_the_statement_already_wrote():
     # A runtime error is not a parse error: everything written before it
     # stays, the rest of the line is abandoned, and the next line runs.
-    stdout, io = _out("bc", b'print "a", 1/0, "z"\n')
-    assert stdout == b"a"
-    assert _stderr_text(io) == (
-        "Runtime error (func=(main), adr=3): Divide by zero\n"
+    _expect_bc(
+        b'print "a", 1/0, "z"\n',
+        b"a",
+        "Runtime error (func=(main), adr=3): Divide by zero\n",
     )
     assert _out("bc", b'print "x", 1/0\n2+2\n')[0] == b"x4\n"
 
@@ -1571,11 +1424,11 @@ def test_bc_a_newline_anywhere_starts_the_column_over():
 def test_bc_a_discarded_line_rolls_the_column_back():
     # The line never ran, so its `print` never moved the counter and the
     # 20 characters after it do not fold.
-    stdout, io = _out(
-        "bc", b'print "' + b"x" * 60 + b'"; 1 2\nprint "' + b"y" * 20 + b'"\n'
+    _expect_bc(
+        b'print "' + b"x" * 60 + b'"; 1 2\nprint "' + b"y" * 20 + b'"\n',
+        b"y" * 20,
+        "(standard_in) 1: syntax error\n",
     )
-    assert stdout == b"y" * 20
-    assert _stderr_text(io) == "(standard_in) 1: syntax error\n"
     # A runtime error does not roll it back: the 60 characters stand.
     stdout, io = _out(
         "bc", b'print "' + b"x" * 60 + b'", 1/0\nprint "' + b"y" * 20 + b'"\n'

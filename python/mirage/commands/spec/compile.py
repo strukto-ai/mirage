@@ -15,7 +15,11 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from mirage.commands.spec.constants import FLOAT_VALUE, INT_VALUE
+from mirage.commands.spec.constants import (
+    FLOAT_VALUE,
+    INT_VALUE,
+    flag_kwarg_name,
+)
 from mirage.commands.spec.types import Argument, CommandSpec, ValueType
 
 
@@ -99,14 +103,10 @@ def argument_shapes(
                 argument.nargs is not None or argument.type != "str"
             ):
                 raise ValueError("zero-token actions cannot declare nargs")
-            if argument.nargs in ("*", "+"):
+            if argument.nargs in ("*", "+", "REMAINDER"):
                 raise ValueError(
                     "variadic nargs belongs to positional arguments"
                 )
-            if argument.nargs == "REMAINDER" and (
-                argument.action != "store" or argument.type != "str"
-            ):
-                raise ValueError("a REMAINDER option stores its words as text")
             if isinstance(argument.nargs, int) and argument.action == "append":
                 raise ValueError(
                     "multi-value options use action='extend' or 'store'"
@@ -228,13 +228,12 @@ class CompiledSpec:
         remainder (bool): the rest operand gathers every word from the
             first operand on, options included (``Argument.nargs``,
             argparse's ``nargs=REMAINDER``).
-        rest_dests (frozenset[str]): canonical spellings of options that
-            take every word after them up to a lone ``;``, as find's
-            ``-exec`` does, or the end of the line, as argparse's
-            ``nargs=REMAINDER`` option does.
         base_dest (str | None): canonical spelling of the option that
             re-bases the path operands after it (``CommandSpec.
             operand_base``, tar's -C).
+        flag_names (frozenset[str]): the kwarg name of each option's
+            canonical spelling, the names a spec-bound ``FlagView``
+            reads.
     """
 
     options: tuple[Argument, ...] = ()
@@ -262,12 +261,12 @@ class CompiledSpec:
     rest_kind: ValueType | None = None
     base_dest: str | None = None
     nargs_by_dest: dict[str, int] = field(default_factory=dict)
-    rest_dests: frozenset[str] = frozenset()
     value_types_by_dest: dict[str, tuple[ValueType, ...]] = field(
         default_factory=dict
     )
     detached_optional_spellings: frozenset[str] = frozenset()
     remainder: bool = False
+    flag_names: frozenset[str] = frozenset()
 
     def dest_of(self, spelling: str) -> str:
         """Canonical spelling for a typed spelling.
@@ -591,9 +590,6 @@ def compile_spec(spec: CommandSpec) -> CompiledSpec:
         positional=positional,
         rest=rest,
         nargs_by_dest=nargs_by_dest,
-        rest_dests=frozenset(
-            argument_dest(opt) for opt in options if opt.nargs == "REMAINDER"
-        ),
         value_types_by_dest={
             argument_dest(opt): opt.value_types
             for opt in options
@@ -627,6 +623,9 @@ def compile_spec(spec: CommandSpec) -> CompiledSpec:
         rest_kind=rest.type if rest is not None else None,
         base_dest=base_dest,
         remainder=rest is not None and rest.nargs == "REMAINDER",
+        flag_names=frozenset(
+            flag_kwarg_name(argument_dest(opt)) for opt in options
+        ),
     )
     object.__setattr__(spec, "_compiled", compiled)
     return compiled

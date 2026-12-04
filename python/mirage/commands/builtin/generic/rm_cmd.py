@@ -134,3 +134,30 @@ async def remove_tree(
 
     await remove(root, True)
     return removed, failures
+
+
+async def gone_entries(
+    listed: list[tuple[PathSpec, bool]],
+    stat: Callable[[PathSpec], Awaitable[FileStat]],
+) -> list[tuple[PathSpec, bool]]:
+    """The entries of a tree's listing that a failed removal still took.
+
+    A one-call removal that fails part-way has removed what it could, and
+    ``rm -v`` names each entry gone, as GNU's walk does: the entries of
+    the listing taken before it that no longer stat. One that still
+    answers, or that a directory it cannot open hides, stays.
+
+    Args:
+        listed (list[tuple[PathSpec, bool]]): the tree as listed before
+            the removal, as ``(path, is_dir)``.
+        stat (Callable): stats a path.
+    """
+    gone: list[tuple[PathSpec, bool]] = []
+    for path, is_dir in listed:
+        try:
+            await stat(path)
+        except FileNotFoundError:
+            gone.append((path, is_dir))
+        except FS_ERRORS as exc:
+            logger.debug("rm: %s stays: %r", path.virtual, exc)
+    return gone

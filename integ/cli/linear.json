@@ -477,7 +477,7 @@
       "command": "man linear issue create | sed -n '3,4p;/^SYNOPSIS/,/^$/p'",
       "expect": {
         "exit": 0,
-        "stdout": "NAME\n       linear-issue-create - Create an issue\nSYNOPSIS\n       linear issue create --team TEAM --title TITLE [--description\n       DESCRIPTION] [-h]\n\n",
+        "stdout": "NAME\n       linear-issue-create - Create an issue\nSYNOPSIS\n       linear issue create --team TEAM --title TITLE [--description\n       DESCRIPTION] [--assignee ASSIGNEE] [--state STATE] [--priority PRIORITY]\n       [--label LABEL] [--due-date DUE_DATE] [--parent PARENT] [-h]\n\n",
         "stderr": ""
       }
     },
@@ -724,7 +724,95 @@
       "command": "linear() { echo shadowed; }; type -a linear",
       "expect": {
         "exit": 0,
-        "stdout": "linear is a function\nlinear () \n{ \n    echo shadowed\n}\nlinear is /usr/bin/linear\n",
+        "stdout": "linear is a function\nlinear () \n{ \n    echo shadowed\n}\nlinear is /usr/bin/linear\nlinear is /bin/linear\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cli_issue_create_with_fields",
+      "seq": 567699,
+      "targets": ["cli-linear"],
+      "command": "linear issue create --team WEB --title 'send the notices' --priority 2 --state Done --due-date 2026-07-08 --parent PLAT-1 | jq -c '{priority,state_id,due_date,parent_key}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"priority\":2,\"state_id\":\"st_web_done\",\"due_date\":\"2026-07-08\",\"parent_key\":\"PLAT-1\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cli_issue_update_fields",
+      "seq": 567949,
+      "targets": ["cli-linear"],
+      "command": "k=$(linear issue create --team WEB --title notice | jq -r .issue_key); linear issue update $k --due-date 2026-07-08 --parent PLAT-1 --state Done --priority 1 | jq -c '{title,priority,state_id,due_date,parent_key}'; linear issue update $k --clear-due-date --clear-parent | jq -c '{due_date,parent_key,priority}'; linear issue update $k; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"title\":\"notice\",\"priority\":1,\"state_id\":\"st_web_done\",\"due_date\":\"2026-07-08\",\"parent_key\":\"PLAT-1\"}\n{\"due_date\":null,\"parent_key\":null,\"priority\":1}\nrc=1\n",
+        "stderr": "linear issue update: no updates provided\n"
+      }
+    },
+    {
+      "id": "ln_cli_issue_transition_on_its_own_team",
+      "seq": 567971,
+      "targets": ["cli-linear"],
+      "command": "k=$(linear issue create --team WEB --title 'same state name' | jq -r .issue_key); linear issue transition $k --state-name Done | jq -r .state_id; linear issue transition $k --state-name 'In Progress'; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "st_web_done\nrc=1\n",
+        "stderr": "linear issue transition: In Progress: No such file or directory\n"
+      }
+    },
+    {
+      "id": "ln_cli_issue_people_and_labels",
+      "seq": 567972,
+      "targets": ["cli-linear"],
+      "command": "k=$(linear issue create --team PLAT --title 'labelled' --assignee sam@strukto.ai --label bug --label feature); echo \"$k\" | jq -c '[.assignee_email,.label_names]'; u=$(echo \"$k\" | jq -r .assignee_id); k=$(echo \"$k\" | jq -r .issue_key); linear issue update $k --label bug --description 'more words' | jq -c '[.label_names,.description]'; linear issue update $k --assignee $u | jq -r .assignee_email; linear issue assign $k --assignee-id $u | jq -r .assignee_email; s=$(linear issue transition $k --state-name Done | jq -r .state_id); linear issue transition $k --state-id $s | jq -r .state_name; l=$(linear issue get $k | jq -r '.label_ids[0]'); linear issue remove-label $k --label $l | jq -c .label_names; linear comment add $k --body 'a note' | jq -r .body; linear issue update $k --label Nope; linear issue transition $k; linear issue set-project $k --project-name Nope",
+      "expect": {
+        "exit": 1,
+        "stdout": "[\"sam@strukto.ai\",[\"bug\",\"feature\"]]\n[[\"bug\"],\"more words\"]\nsam@strukto.ai\nsam@strukto.ai\nDone\n[]\na note\n",
+        "stderr": "linear issue update: Nope: No such file or directory\nlinear issue transition: --state-id or --state-name is required\nlinear issue set-project: Nope: No such file or directory\n"
+      }
+    },
+    {
+      "id": "ln_cmd_search_by_option",
+      "seq": 567973,
+      "targets": ["cli-linear"],
+      "command": "[ \"$(linear search --query index)\" = \"$(linear search index)\" ] && linear search --query index | jq -r '.[].identifier'",
+      "expect": {
+        "exit": 0,
+        "stdout": "PLAT-1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cli_assign_by_name_or_me",
+      "seq": 567974,
+      "targets": ["cli-linear"],
+      "command": "k=$(linear issue create --team PLAT --title 'who owns this' | jq -r .issue_key); for w in me sam@strukto.ai \"$(linear user get sam@strukto.ai | jq -r .name)\" nobody; do linear issue update $k --assignee \"$w\" | jq -r .assignee_email; done; [ \"$(linear user get me | jq -r .email)\" = \"$(linear user list | jq -r '.[0].email')\" ] && echo me",
+      "expect": {
+        "exit": 0,
+        "stdout": "alex@strukto.ai\nsam@strukto.ai\nsam@strukto.ai\nme\n",
+        "stderr": "linear issue update: nobody: No such file or directory\n"
+      }
+    },
+    {
+      "id": "ln_cli_state_by_type",
+      "seq": 567975,
+      "targets": ["cli-linear"],
+      "command": "k=$(linear issue create --team PLAT --title 'state by type' | jq -r .issue_key); for s in completed 'in progress' nope; do linear issue update $k --state \"$s\" | jq -r .state_name; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "Done\nIn Progress\n",
+        "stderr": "linear issue update: nope: No such file or directory\n"
+      }
+    },
+    {
+      "id": "ln_cmd_search_any_word",
+      "seq": 567976,
+      "targets": ["cli-linear"],
+      "command": "k=$(linear issue create --team PLAT --title \"Replace Isela's boiler-room gasket\" | jq -r .issue_key); linear comment add $k --body 'ask the plumber' > /dev/null; for q in 'gasket zebra' isela room boil plumbers '\"room gasket\"' 'boil zebra' '\"boiler gasket\"' asket; do linear search \"$q\" | jq -r --arg k \"$k\" '[.[].identifier] | index($k) != null'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "true\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\n",
         "stderr": ""
       }
     }

@@ -14,6 +14,11 @@ icon: /images/openai-logo.svg
 
 The [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/) gives an agent a local `ShellTool` and `ApplyPatchTool`, and a `SandboxAgent` that works inside a sandbox session. Mirage backs each of them with a `Workspace`, so every command, patch and file read the agent makes runs in the workspace's mounts, not on the host.
 
+<div className="my-6">
+  <img noZoom src="/images/agent-openai-agents-light.svg" alt="The agent's shell and apply_patch tools run through MirageShellExecutor and MirageEditor in a workspace in the same process." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-openai-agents-dark.svg" alt="The agent's shell and apply_patch tools run through MirageShellExecutor and MirageEditor in a workspace in the same process." className="hidden dark:block w-full" />
+</div>
+
 ## Install
 
 ```bash

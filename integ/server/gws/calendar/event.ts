@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue, Reply } from '../../kit/typescript/index.ts'
-import { PRIMARY_CALENDAR_ID } from '../store/state.ts'
 import type { GwsState } from '../store/state.ts'
 import type { CalendarEntry, CalendarEvent, EventTime } from '../store/types.ts'
-import { asObj, asStr } from '../wire/json.ts'
+import { asObj, asObjArr, asStr } from '../wire/json.ts'
+import { holdsPhrase, termsOf } from '../wire/words.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { googleError, ok } from '../wire/reply.ts'
 import {
@@ -32,7 +32,7 @@ import {
 const DEFAULT_MAX_RESULTS = 250
 
 export function calendarOr404(st: GwsState, id: string): CalendarEntry | null {
-  const key = id === 'primary' ? PRIMARY_CALENDAR_ID : id
+  const key = id === 'primary' ? st.account().emailAddress : id
   return st.calendars.get(key) ?? null
 }
 
@@ -69,14 +69,47 @@ export function fmtEvent(cal: CalendarEntry, ev: CalendarEvent, renderTz?: strin
     if (ev.description !== undefined) out.description = ev.description
     if (ev.location !== undefined) out.location = ev.location
     if (ev.attendees !== undefined) out.attendees = ev.attendees
+    Object.assign(out, ev.details)
   }
   return out
 }
 
+// Each word is looked for on its own and whole, among the event's text and its
+// guests.
 export function matchesQ(ev: CalendarEvent, q: string): boolean {
-  const needle = q.toLowerCase()
-  const hay = [ev.summary, ev.description, ev.location].filter((v) => v !== undefined)
-  return hay.some((v) => v.toLowerCase().includes(needle))
+  const guests = asObjArr(ev.attendees).flatMap((guest) => [guest.displayName, guest.email])
+  const text = [ev.summary, ev.description, ev.location, ...guests].join(' ')
+  return termsOf(q).every((term) => holdsPhrase(text, term))
+}
+
+const STATUSES = ['confirmed', 'tentative', 'cancelled']
+const DETAILS = [
+  'anyoneCanAddSelf',
+  'attachments',
+  'colorId',
+  'conferenceData',
+  'eventType',
+  'extendedProperties',
+  'guestsCanInviteOthers',
+  'guestsCanModify',
+  'guestsCanSeeOtherGuests',
+  'recurrence',
+  'reminders',
+  'source',
+  'transparency',
+  'visibility',
+]
+
+/** The status a body sets, `fallback` when it sets none, or the 400 for a bad one. */
+export function statusOf(body: JsonObj, fallback: string): string | Reply {
+  if (body.status === undefined) return fallback
+  const status = asStr(body.status) ?? ''
+  return STATUSES.includes(status) ? status : invalidArgument('Invalid event status.')
+}
+
+/** The other fields a body sets, kept as they came. */
+export function detailsOf(body: JsonObj): JsonObj {
+  return Object.fromEntries(Object.entries(body).filter(([name]) => DETAILS.includes(name)))
 }
 
 export function listCalendarEvents(
@@ -241,9 +274,10 @@ export function makeEvent(
   const now = st.now()
   const ev: CalendarEvent = {
     id: id ?? freeEventId(st),
-    status: 'confirmed',
+    status: asStr(body.status) ?? 'confirmed',
     start: times.start,
     end: times.end,
+    details: detailsOf(body),
     created: now,
     updated: now,
   }

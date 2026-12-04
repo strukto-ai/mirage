@@ -130,3 +130,36 @@ it('keeps the stdin operand on an installed CLI before an fd redirect', async ()
     await ws.close()
   }
 })
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim).
+it.each([
+  [
+    'printf abc > f; cat /dev/fd/0/. < f; echo rc=$?',
+    'rc=1\n',
+    'cat: /dev/fd/0/.: Not a directory\n',
+    0,
+  ],
+  ['mkdir d; touch d/x; ls /dev/stdin/. < d', 'x\n', '', 0],
+  [
+    'printf abc > f; wc -c /missing/../dev/fd/0 < f; echo rc=$?',
+    'rc=1\n',
+    'wc: /missing/../dev/fd/0: No such file or directory\n',
+    0,
+  ],
+  ['printf abc > f; cat /dev/../dev/stdin < f', 'abc', '', 0],
+  [
+    'printf abc > f; cat f/../dev/stdin < f; echo rc=$?',
+    'rc=1\n',
+    'cat: f/../dev/stdin: Not a directory\n',
+    0,
+  ],
+])('%s names stdin only through folders that exist', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([stdout, stderr, status])
+  } finally {
+    await ws.close()
+  }
+})

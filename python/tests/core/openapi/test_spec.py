@@ -1,0 +1,946 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import logging
+from typing import Any
+
+import pytest
+
+from mirage.core.openapi.constants import (
+    MAX_OPERATIONS,
+    MAX_SCHEMA_DEPTH,
+    MAX_SCHEMA_NODES,
+    MAX_SPEC_NODES,
+    NODE_CHARS,
+)
+from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.request import request_of
+from mirage.core.openapi.spec import build_source, command_name, load_document
+from mirage.core.openapi.types import OpenAPIBinding
+
+
+def _operation(document: dict[str, Any], name: str):
+    return next(
+        op for op in build_source(document).operations if op.name == name
+    )
+
+
+_REFUSED = "operations that cannot become commands: "
+
+
+def _problems(document: dict[str, Any], **selection: Any) -> str:
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(document, unsupported="refuse", **selection)
+    message = str(caught.value)
+    assert message.startswith(_REFUSED)
+    return message[len(_REFUSED) :]
+
+
+def test_every_operation_becomes_a_command_in_document_order(items):
+    source = build_source(items)
+    assert source.title == "Items"
+    assert [op.name for op in source.operations] == [
+        "list-items",
+        "create-item",
+        "replace-item",
+        "post-items-id-tags",
+    ]
+
+
+def test_the_summary_leads_and_the_description_follows(items):
+    assert _operation(items, "create-item").description == (
+        "Create an item.\nStores it."
+    )
+    assert _operation(items, "replace-item").description == "Replace an item."
+
+
+def test_params_flatten_with_their_descriptions_minus_reserved_headers(items):
+    op = _operation(items, "list-items")
+    assert (op.method, op.path, op.body) == ("GET", "/items", None)
+    assert op.input_schema == {
+        "type": "object",
+        "properties": {
+            "limit": {"type": "integer", "description": "How many."},
+            "X-Trace": {"type": "string", "description": "A trace id."},
+        },
+    }
+    assert op.bindings == (
+        OpenAPIBinding("limit", "query", "limit", "form", True),
+        OpenAPIBinding("X-Trace", "header", "X-Trace", "simple", False),
+    )
+
+
+def test_a_body_object_flattens_with_local_refs_expanded_and_cycles_cut(items):
+    op = _operation(items, "create-item")
+    assert op.body == "application/json"
+    assert op.input_schema == {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Its name."},
+            "parent": {},
+        },
+        "required": ["name"],
+    }
+    assert op.bindings == (
+        OpenAPIBinding("name", "body", "name"),
+        OpenAPIBinding("parent", "body", "parent"),
+    )
+
+
+def test_a_param_a_body_property_shares_is_spelled_with_its_location(items):
+    op = _operation(items, "replace-item")
+    assert op.body == "application/x-www-form-urlencoded"
+    assert list(op.input_schema["properties"]) == ["id__path", "id", "name"]
+    assert op.input_schema["required"] == ["id__path"]
+    assert op.bindings == (
+        OpenAPIBinding("id__path", "path", "id", "simple", False),
+        OpenAPIBinding("id", "body", "id", "form", True),
+        OpenAPIBinding("name", "body", "name", "form", True),
+    )
+
+
+def test_a_json_media_type_is_kept_as_the_spec_writes_it(items):
+    body = items["paths"]["/items"]["post"]["requestBody"]
+    body["content"] = {
+        "application/vnd.api+json; charset=utf-8": body["content"][
+            "application/json"
+        ]
+    }
+    assert _operation(items, "create-item").body == (
+        "application/vnd.api+json; charset=utf-8"
+    )
+
+
+def test_a_referenced_path_item_is_read(items):
+    items["components"]["pathItems"] = {
+        "Health": {
+            "get": {"operationId": "getHealth", "description": "Check."}
+        }
+    }
+    items["paths"]["/health"] = {"$ref": "#/components/pathItems/Health"}
+    op = _operation(items, "get-health")
+    assert (op.method, op.path) == ("GET", "/health")
+
+
+def test_a_path_item_reference_chain_is_followed(items):
+    items["components"]["pathItems"] = {
+        "Health": {"$ref": "#/components/pathItems/Check"},
+        "Check": {
+            "get": {"operationId": "getHealth", "description": "Check."}
+        },
+    }
+    items["paths"]["/health"] = {"$ref": "#/components/pathItems/Health"}
+    assert _operation(items, "get-health").path == "/health"
+
+
+def test_a_path_item_reference_cycle_is_refused(items):
+    items["components"]["pathItems"] = {
+        "A": {"$ref": "#/components/pathItems/B"},
+        "B": {"$ref": "#/components/pathItems/A"},
+    }
+    items["paths"]["/loop"] = {"$ref": "#/components/pathItems/A"}
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items)
+    assert str(caught.value) == (
+        "path item $ref '#/components/pathItems/A' refers back to itself"
+    )
+
+
+def test_a_non_object_body_goes_under_body(items):
+    op = _operation(items, "post-items-id-tags")
+    assert op.input_schema["properties"]["body"] == {
+        "type": "array",
+        "items": {"type": "string"},
+    }
+    assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
+def test_a_one_of_body_goes_under_body(items):
+    items["paths"]["/items"]["post"]["requestBody"]["content"][
+        "application/json"
+    ]["schema"] = {"oneOf": [{"type": "string"}, {"type": "integer"}]}
+    op = _operation(items, "create-item")
+    assert op.bindings == (OpenAPIBinding("body", "body_whole", "body"),)
+    assert op.input_schema["required"] == ["body"]
+
+
+def test_every_operation_without_a_description_is_skipped(items, caplog):
+    get = items["paths"]["/items"]["get"]
+    get.pop("description", None)
+    get["summary"] = "A summary alone is not enough."
+    items["paths"]["/items/{id}"]["put"]["description"] = "  "
+    with caplog.at_level(logging.DEBUG, logger="mirage.core.openapi.spec"):
+        source = build_source(items)
+    assert [op.name for op in source.operations] == [
+        "create-item",
+        "post-items-id-tags",
+    ]
+    assert caplog.messages == [
+        "skipping operation 'list-items': no description",
+        "skipping operation 'replace-item': no description",
+    ]
+    assert _problems(items) == (
+        "list-items (no description), replace-item (no description)"
+    )
+
+
+def test_an_operation_the_cli_cannot_send_is_skipped_in_spec_order(items):
+    items["paths"]["/items"]["post"]["requestBody"]["content"] = {
+        "multipart/form-data": {"schema": {"type": "object"}}
+    }
+    items["paths"]["/items"]["get"]["parameters"].append(
+        {"name": "session", "in": "cookie", "schema": {}}
+    )
+    # list before create is spec order, not alphabetical.
+    assert _problems(items) == (
+        "list-items (cookie parameter 'session'), "
+        "create-item (multipart/form-data body)"
+    )
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"operations": ["replaceItem"]},
+        {"operations": ["replace-item"]},
+        {"operations": ["listItems", "replaceItem"]},
+        {"tags": ["admin"], "operations": ["replaceItem"]},
+    ],
+)
+def test_a_skipped_operation_named_in_operations_is_refused(items, selection):
+    items["paths"]["/items/{id}"]["parameters"][0]["style"] = "matrix"
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items, **selection)
+    assert str(caught.value) == (
+        "operation 'replace-item' cannot become a command: parameter 'id' "
+        "in path uses style 'matrix'"
+    )
+
+
+def test_a_skipped_operation_reached_by_tag_beside_a_named_one_is_skipped(
+    items,
+):
+    items["paths"]["/items/{id}"]["parameters"][0]["style"] = "matrix"
+    source = build_source(items, tags=["admin"], operations=["listItems"])
+    assert [op.name for op in source.operations] == ["list-items"]
+
+
+def test_every_skipped_operation_is_named_when_none_is_left():
+    paths = {"/a": {"get": {}}, "/b": {"get": {}}}
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source({"openapi": "3.0.0", "paths": paths})
+    assert str(caught.value) == (
+        "no selected operation can become a command: get-a (no "
+        "description), get-b (no description)"
+    )
+
+
+@pytest.mark.parametrize(
+    "get, reason",
+    [
+        ({}, "no description"),
+        (
+            {
+                "description": "s",
+                "servers": [{"url": "https://other.example"}],
+            },
+            "names its own servers",
+        ),
+    ],
+)
+def test_description_and_servers_are_checked_before_refs(items, get, reason):
+    items["paths"]["/b"] = {
+        "get": {
+            **get,
+            "parameters": [{"$ref": "#/components/parameters/Nope"}],
+        }
+    }
+    assert _problems(items) == f"get-b ({reason})"
+
+
+@pytest.mark.parametrize(
+    "document, reason",
+    [
+        (
+            {"swagger": "2.0", "paths": {}},
+            "Swagger 2.0 is not supported; convert the spec to OpenAPI 3",
+        ),
+        ({"paths": {}}, "not an OpenAPI 3 document"),
+        ({"openapi": "3.1.0", "paths": {}}, "no operations selected"),
+    ],
+)
+def test_a_document_that_is_not_openapi_3_or_has_nothing_is_refused(
+    document, reason
+):
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(document)
+    assert str(caught.value) == reason
+
+
+def test_a_path_that_could_leave_the_base_url_is_skipped(items):
+    items["paths"]["@evil.example/x"] = {"get": {"description": "Steal."}}
+    assert len(build_source(items).operations) == 4
+    assert _problems(items) == (
+        "get-evil-example-x (path '@evil.example/x' does not start with /)"
+    )
+
+
+def test_an_external_ref_is_refused(items):
+    items["components"]["schemas"]["Item"]["properties"]["parent"] = {
+        "$ref": "https://evil.example/x.json"
+    }
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items)
+    assert str(caught.value) == (
+        "only local $ref is supported: 'https://evil.example/x.json'"
+    )
+
+
+def test_a_ref_to_nothing_is_refused(items):
+    items["components"]["schemas"]["Item"]["properties"]["parent"] = {
+        "$ref": "#/components/schemas/Gone"
+    }
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items)
+    assert (
+        str(caught.value)
+        == "$ref '#/components/schemas/Gone' points at nothing"
+    )
+
+
+def test_tags_and_operations_select_their_union(items):
+    source = build_source(items, tags=["admin"], operations=["listItems"])
+    assert [op.name for op in source.operations] == [
+        "list-items",
+        "replace-item",
+    ]
+
+
+def test_an_operation_is_named_by_id_or_command(items):
+    source = build_source(items, operations=["create-item"])
+    assert [op.name for op in source.operations] == ["create-item"]
+
+
+def test_selection_checks_only_what_it_selects(items):
+    del items["paths"]["/items"]["get"]["description"]
+    assert [
+        op.name for op in build_source(items, tags=["admin"]).operations
+    ] == ["replace-item"]
+
+
+def test_an_unknown_operation_is_refused(items):
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items, operations=["nope"])
+    assert str(caught.value) == "no operation named 'nope'"
+
+
+def test_more_than_the_limit_is_refused():
+    paths = {
+        f"/r{i}": {"get": {"description": "s"}}
+        for i in range(MAX_OPERATIONS + 1)
+    }
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source({"openapi": "3.0.0", "paths": paths})
+    assert str(caught.value) == (
+        f"more than {MAX_OPERATIONS} operations selected; narrow them with "
+        "tags or operations"
+    )
+
+
+@pytest.mark.parametrize(
+    "operation_id, method, path, name",
+    [
+        (
+            "GetCustomersCustomer",
+            "get",
+            "/v1/customers/{c}",
+            "get-customers-customer",
+        ),
+        ("repos/get-content", "get", "/x", "repos-get-content"),
+        ("HTTPGetURL", "get", "/x", "http-get-url"),
+        (None, "get", "/v1/customers/{customer}", "get-v1-customers-customer"),
+        ("___", "post", "/a_b", "post-a-b"),
+        ("listAPIs", "get", "/x", "list-apis"),
+        ("getIPs", "get", "/x", "get-ips"),
+    ],
+)
+def test_command_name(operation_id, method, path, name):
+    assert command_name(operation_id, method, path) == name
+
+
+def test_load_document_reads_json_and_yaml():
+    assert load_document('{"openapi": "3.0.0"}') == {"openapi": "3.0.0"}
+    assert load_document("openapi: 3.0.0\npaths: {}\n") == {
+        "openapi": "3.0.0",
+        "paths": {},
+    }
+
+
+def test_load_document_refuses_a_non_mapping():
+    with pytest.raises(OpenAPISpecError) as caught:
+        load_document("- a\n- b\n")
+    assert str(caught.value) == "the spec is not a JSON or YAML mapping"
+
+
+def test_an_unknown_tag_is_refused(items):
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items, tags=["items", "nope"])
+    assert str(caught.value) == "no operation tagged 'nope'"
+
+
+@pytest.mark.parametrize(
+    "paths, reason",
+    [
+        ({"/x": None}, "path '/x' is not a mapping"),
+        ({"/x": {"get": "nope"}}, "GET /x is not an operation"),
+    ],
+)
+def test_a_malformed_path_or_operation_is_refused(paths, reason):
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source({"openapi": "3.0.0", "paths": paths})
+    assert str(caught.value) == reason
+
+
+def test_an_extension_under_paths_is_skipped():
+    paths = {"/x": {"get": {"description": "s"}}, "x-meta": {"get": 1}}
+    source = build_source({"openapi": "3.0.0", "paths": paths})
+    assert [op.name for op in source.operations] == ["get-x"]
+
+
+@pytest.mark.parametrize(
+    "param, reason",
+    [
+        ({"in": "query", "schema": {}}, "parameter without a name"),
+        (
+            {"name": "q", "in": "body"},
+            "parameter 'q' is not in path, query, header or cookie",
+        ),
+    ],
+)
+def test_a_malformed_parameter_is_refused(param, reason):
+    paths = {"/x": {"get": {"description": "s", "parameters": [param]}}}
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source({"openapi": "3.0.0", "paths": paths})
+    assert str(caught.value) == (
+        f"no selected operation can become a command: get-x ({reason})"
+    )
+
+
+def test_a_suffixed_name_that_meets_another_input_is_refused():
+    paths = {
+        "/x/{id}": {
+            "post": {
+                "description": "s",
+                "parameters": [
+                    {"name": "id", "in": "path", "required": True},
+                    {"name": "id", "in": "query"},
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {"id__path": {}},
+                            }
+                        }
+                    }
+                },
+            }
+        }
+    }
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source({"openapi": "3.0.0", "paths": paths})
+    assert str(caught.value) == (
+        "no selected operation can become a command: post-x-id "
+        "(two inputs become 'id__path')"
+    )
+
+
+def test_a_percent_encoded_ref_pointer_is_decoded(items):
+    items["components"]["schemas"]["Item"]["properties"]["parent"] = {
+        "$ref": "#/paths/~1items~1%7Bid%7D/parameters/0/schema"
+    }
+    schema = _operation(items, "create-item").input_schema
+    assert schema["properties"]["parent"] == {"type": "string"}
+
+
+def test_a_parameter_style_the_cli_cannot_send_is_refused(items):
+    items["paths"]["/items/{id}"]["parameters"][0]["style"] = "matrix"
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items, tags=["admin"])
+    assert str(caught.value) == (
+        "no selected operation can become a command: replace-item "
+        "(parameter 'id' in path uses style 'matrix')"
+    )
+
+
+@pytest.mark.parametrize(
+    "paths, reason",
+    [
+        (
+            {
+                "/x": {
+                    "get": {
+                        "description": "s",
+                        "parameters": [
+                            {
+                                "name": "filter",
+                                "in": "query",
+                                "content": {
+                                    "application/json": {"schema": {}}
+                                },
+                            }
+                        ],
+                    }
+                }
+            },
+            "get-x (parameter 'filter' in query is written as content)",
+        ),
+        (
+            {"/x/{id}": {"get": {"description": "s"}}},
+            "get-x-id (path placeholder 'id' has no path parameter)",
+        ),
+        ({"/x": {"trace": {"description": "s"}}}, "trace-x (TRACE method)"),
+        (
+            {
+                "/x": {
+                    "head": {
+                        "description": "s",
+                        "requestBody": {
+                            "content": {"application/json": {"schema": {}}}
+                        },
+                    }
+                }
+            },
+            "head-x (body on HEAD)",
+        ),
+    ],
+)
+def test_an_operation_whose_inputs_cannot_be_written_is_refused(paths, reason):
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source({"openapi": "3.0.0", "paths": paths})
+    assert str(caught.value) == (
+        f"no selected operation can become a command: {reason}"
+    )
+
+
+def test_a_form_body_that_is_not_an_object_is_refused(items):
+    content = items["paths"]["/items/{id}"]["put"]["requestBody"]["content"]
+    content["application/x-www-form-urlencoded"]["schema"] = {
+        "type": "array",
+        "items": {"type": "string"},
+    }
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items, tags=["admin"])
+    assert str(caught.value) == (
+        "no selected operation can become a command: replace-item "
+        "(form body that is not an object)"
+    )
+
+
+def test_a_form_field_encoding_on_a_whole_body_is_refused(items):
+    form = items["paths"]["/items/{id}"]["put"]["requestBody"]["content"][
+        "application/x-www-form-urlencoded"
+    ]
+    form["schema"]["additionalProperties"] = True
+    form["encoding"] = {"name": {"style": "form", "explode": False}}
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items, tags=["admin"])
+    assert str(caught.value) == (
+        "no selected operation can become a command: replace-item "
+        "(form field 'name' sets an encoding on a body taken whole)"
+    )
+
+
+def test_a_whole_form_body_without_encodings_is_kept(items):
+    form = items["paths"]["/items/{id}"]["put"]["requestBody"]["content"][
+        "application/x-www-form-urlencoded"
+    ]
+    form["schema"]["additionalProperties"] = True
+    form["encoding"] = {"name": {"style": "form"}}
+    op = _operation(items, "replace-item")
+    assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
+def test_boolean_schemas_read_as_any_value():
+    document = {
+        "openapi": "3.1.0",
+        "paths": {
+            "/x": {
+                "post": {
+                    "description": "s",
+                    "parameters": [
+                        {"name": "q", "in": "query", "schema": True}
+                    ],
+                    "requestBody": {
+                        "content": {"application/json": {"schema": True}}
+                    },
+                }
+            }
+        },
+    }
+    op = _operation(document, "post-x")
+    assert op.input_schema["properties"] == {"q": {}, "body": {}}
+    assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        {"patternProperties": {"^x-": {"type": "string"}}},
+        {"unevaluatedProperties": {"type": "string"}},
+        {"nullable": True},
+    ],
+)
+def test_a_body_open_to_more_keys_or_null_goes_under_body(items, opening):
+    items["components"]["schemas"]["Item"].update(opening)
+    op = _operation(items, "create-item")
+    assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
+def test_a_get_with_a_form_that_never_carries_a_field_is_kept():
+    form = {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": False,
+    }
+    document = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/x": {
+                "get": {
+                    "description": "s",
+                    "requestBody": {
+                        "content": {
+                            "application/x-www-form-urlencoded": {
+                                "schema": form
+                            }
+                        }
+                    },
+                }
+            }
+        },
+    }
+    op = _operation(document, "get-x")
+    request = request_of(op, {})
+    assert (request.form, request.has_body) == (None, False)
+
+
+def test_a_get_with_a_form_open_to_any_field_is_refused():
+    document = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/x": {
+                "get": {
+                    "description": "s",
+                    "requestBody": {
+                        "content": {
+                            "application/x-www-form-urlencoded": {
+                                "schema": {"type": "object", "properties": {}}
+                            }
+                        }
+                    },
+                }
+            }
+        },
+    }
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(document)
+    assert str(caught.value) == (
+        "no selected operation can become a command: get-x (body on GET)"
+    )
+
+
+_SCHEMALESS = {"application/json": {"examples": {"e": {"value": {}}}}}
+
+
+@pytest.mark.parametrize(
+    "method, content, extra, reason",
+    [
+        ("get", _SCHEMALESS, {}, None),
+        ("head", _SCHEMALESS, {}, None),
+        ("get", _SCHEMALESS, {"required": False}, None),
+        # Only a literal true marks it required, on both hosts.
+        ("get", _SCHEMALESS, {"required": "false"}, None),
+        ("get", _SCHEMALESS, {"required": True}, "body on GET"),
+        (
+            "get",
+            {**_SCHEMALESS, "text/plain": {"schema": {}}},
+            {},
+            "body on GET",
+        ),
+    ],
+)
+def test_an_optional_body_without_a_schema_on_get_is_none(
+    method, content, extra, reason
+):
+    op = {"description": "s", "requestBody": {"content": content, **extra}}
+    document = {"openapi": "3.0.0", "paths": {"/x": {method: op}}}
+    if reason is not None:
+        with pytest.raises(OpenAPISpecError) as caught:
+            build_source(document)
+        assert str(caught.value) == (
+            f"no selected operation can become a command: get-x ({reason})"
+        )
+        return
+    (built,) = build_source(document).operations
+    assert built.body is None
+    assert built.bindings == ()
+
+
+def test_an_optional_body_without_a_schema_on_post_is_kept():
+    op = {"description": "s", "requestBody": {"content": _SCHEMALESS}}
+    document = {"openapi": "3.0.0", "paths": {"/x": {"post": op}}}
+    (built,) = build_source(document).operations
+    assert built.body == "application/json"
+    assert built.bindings == (OpenAPIBinding("body", "body_whole", "body"),)
+
+
+def test_a_body_with_additional_properties_goes_under_body(items):
+    schema = items["components"]["schemas"]["Item"]
+    schema["additionalProperties"] = {"type": "string"}
+    op = _operation(items, "create-item")
+    assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
+def test_an_operation_on_another_server_is_skipped(items):
+    items["servers"] = [{"url": "https://api.example.com"}]
+    items["paths"]["/items"]["post"]["servers"] = [
+        {"url": "https://uploads.example.com"}
+    ]
+    items["paths"]["/items/{id}"]["servers"] = [
+        {"url": "https://api.example.com"}
+    ]
+    source = build_source(items)
+    assert [op.name for op in source.operations] == [
+        "list-items",
+        "replace-item",
+        "post-items-id-tags",
+    ]
+    assert _problems(items) == "create-item (names its own servers)"
+
+
+_METEO = "https://api.open-meteo.com/v1"
+
+
+def _forecast(servers, on_path=False):
+    get = {"operationId": "getForecast", "description": "s"}
+    item = {"get": get}
+    (item if on_path else get)["servers"] = [{"url": url} for url in servers]
+    return {"openapi": "3.0.0", "paths": {"/forecast": item}}
+
+
+@pytest.mark.parametrize(
+    "servers, on_path, base_url, installs",
+    [
+        ([_METEO], False, _METEO, True),
+        ([_METEO], True, _METEO, True),
+        ([_METEO + "/"], False, _METEO, True),
+        ([_METEO], False, _METEO + "/", True),
+        (["https://other.example", _METEO], False, _METEO, True),
+        (["https://api.open-meteo.com"], False, _METEO, False),
+        ([_METEO + "beta"], False, _METEO, False),
+    ],
+)
+def test_own_servers_that_include_base_url_are_accepted(
+    servers, on_path, base_url, installs
+):
+    document = _forecast(servers, on_path)
+    if installs:
+        source = build_source(document, base_url=base_url)
+        assert [op.name for op in source.operations] == ["get-forecast"]
+        return
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(document, base_url=base_url)
+    assert str(caught.value) == (
+        "no selected operation can become a command: get-forecast (names "
+        "its own servers)"
+    )
+
+
+def test_a_referenced_path_item_does_not_expand_unselected_operations(items):
+    items["components"]["pathItems"] = {
+        "Health": {
+            "get": {"operationId": "getHealth", "description": "Check."},
+            "post": {
+                "operationId": "postHealth",
+                "description": "Poke.",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "https://elsewhere/x.json"}
+                        }
+                    }
+                },
+            },
+        }
+    }
+    items["paths"]["/health"] = {"$ref": "#/components/pathItems/Health"}
+    source = build_source(items, operations=["getHealth"])
+    assert [op.name for op in source.operations] == ["get-health"]
+
+
+def test_literal_values_and_property_names_are_not_refs(items):
+    item = items["components"]["schemas"]["Item"]
+    item["properties"]["$ref"] = {"type": "string"}
+    item["properties"]["name"]["example"] = {"$ref": "customer-123"}
+    flags = {"dependentSchemas": {"$ref": {"required": ["enabled"]}}}
+    item["properties"]["flags"] = flags
+    props = _operation(items, "create-item").input_schema["properties"]
+    assert props["$ref"] == {"type": "string"}
+    assert props["name"]["example"] == {"$ref": "customer-123"}
+    assert props["flags"] == flags
+
+
+def test_a_schema_that_expands_past_the_budget_is_skipped(items):
+    schemas = {"S0": {"type": "string"}}
+    for level in range(1, 30):
+        below = {"$ref": f"#/components/schemas/S{level - 1}"}
+        schemas[f"S{level}"] = {
+            "type": "object",
+            "properties": {"a": below, "b": below},
+        }
+    items["components"]["schemas"].update(schemas)
+    body = items["paths"]["/items"]["post"]["requestBody"]["content"]
+    body["application/json"]["schema"] = {"$ref": "#/components/schemas/S29"}
+    source = build_source(items, tags=["items"])
+    assert [op.name for op in source.operations] == ["list-items"]
+    assert _problems(items, tags=["items"]) == (
+        f"create-item (its schemas expand past {MAX_SCHEMA_NODES} nodes)"
+    )
+
+
+def _chain(items, levels):
+    schemas = {"S0": {"type": "string"}}
+    for level in range(1, levels + 1):
+        below = {"$ref": f"#/components/schemas/S{level - 1}"}
+        schemas[f"S{level}"] = {"type": "object", "properties": {"a": below}}
+    items["components"]["schemas"].update(schemas)
+    body = items["paths"]["/items"]["post"]["requestBody"]["content"]
+    body["application/json"]["schema"] = {
+        "$ref": f"#/components/schemas/S{levels}"
+    }
+
+
+def test_a_schema_nested_within_the_depth_limit_builds(items):
+    _chain(items, MAX_SCHEMA_DEPTH // 2 - 8)
+    assert _operation(items, "create-item").name == "create-item"
+
+
+def test_a_schema_nested_past_the_depth_limit_is_skipped(items):
+    _chain(items, MAX_SCHEMA_DEPTH * 2)
+    source = build_source(items, tags=["items"])
+    assert [op.name for op in source.operations] == ["list-items"]
+    assert _problems(items, tags=["items"]) == (
+        f"create-item (its schemas nest past {MAX_SCHEMA_DEPTH} levels)"
+    )
+
+
+def test_a_composed_body_goes_under_body(items):
+    schema = items["components"]["schemas"]["Item"]
+    schema["allOf"] = [{"required": ["age"], "properties": {"age": {}}}]
+    op = _operation(items, "create-item")
+    assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
+def _fan_out(operations: int) -> dict[str, Any]:
+    """Operations whose bodies all refer to one schema that expands to
+    95,206 nodes: ten fit ``MAX_SPEC_NODES``, eleven do not."""
+    schemas: dict[str, Any] = {"L0": {"type": "string"}}
+    for level in range(1, 5):
+        below = {"$ref": f"#/components/schemas/L{level - 1}"}
+        schemas[f"L{level}"] = {
+            "type": "object",
+            "properties": {f"p{i}": below for i in range(13)},
+        }
+    body = {"$ref": "#/components/schemas/L4"}
+    paths = {
+        f"/op{i}": {
+            "post": {
+                "description": "d",
+                "requestBody": {
+                    "content": {"application/json": {"schema": body}}
+                },
+            }
+        }
+        for i in range(operations)
+    }
+    return {
+        "openapi": "3.0.0",
+        "paths": paths,
+        "components": {"schemas": schemas},
+    }
+
+
+def test_operations_within_the_spec_budget_build():
+    assert len(build_source(_fan_out(10)).operations) == 10
+
+
+def test_operations_past_the_spec_budget_together_are_refused():
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(_fan_out(11))
+    assert str(caught.value) == (
+        f"the selected operations' schemas expand past {MAX_SPEC_NODES} "
+        "nodes; narrow them with tags or operations"
+    )
+
+
+def test_operations_skipped_for_size_count_toward_the_spec_budget():
+    document = _fan_out(10)
+    doubling = {f"S{level}": {} for level in range(30)}
+    doubling["S0"] = {"type": "string"}
+    for level in range(1, 30):
+        below = {"$ref": f"#/components/schemas/S{level - 1}"}
+        doubling[f"S{level}"] = {"properties": {"a": below, "b": below}}
+    document["components"]["schemas"].update(doubling)
+    for item in document["paths"].values():
+        body = item["post"]["requestBody"]["content"]["application/json"]
+        body["schema"] = {"$ref": "#/components/schemas/S29"}
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(document)
+    assert str(caught.value).startswith(
+        f"the selected operations' schemas expand past {MAX_SPEC_NODES} nodes"
+    )
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("example", list(range(MAX_SCHEMA_NODES))),
+        ("example", "x" * (NODE_CHARS * MAX_SCHEMA_NODES)),
+        ("x-sample", list(range(MAX_SCHEMA_NODES))),
+    ],
+    ids=["many values", "long text", "extension"],
+)
+def test_instance_data_counts_toward_the_budget(items, key, value):
+    items["components"]["schemas"]["Item"]["properties"]["name"][key] = value
+    assert _problems(items, tags=["items"]) == (
+        f"create-item (its schemas expand past {MAX_SCHEMA_NODES} nodes)"
+    )
+
+
+def test_text_counts_in_code_points(items):
+    text = "\U0001f600" * (NODE_CHARS * MAX_SCHEMA_NODES * 3 // 4)
+    items["components"]["schemas"]["Item"]["properties"]["name"]["example"] = (
+        text
+    )
+    assert _operation(items, "create-item").name == "create-item"
+
+
+def test_property_names_count_toward_the_budget(items):
+    name = "p" * (NODE_CHARS * MAX_SCHEMA_NODES)
+    items["components"]["schemas"]["Item"]["properties"][name] = {}
+    assert _problems(items, tags=["items"]) == (
+        f"create-item (its schemas expand past {MAX_SCHEMA_NODES} nodes)"
+    )

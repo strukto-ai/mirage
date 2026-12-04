@@ -127,10 +127,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mv /data/slashx/src.txt /data/slashx/reg/",
+      "command": "echo z > /data/slashx/z && mv /data/slashx/z /data/slashx/dlnk && cat /data/slashx/sd/z && rm /data/slashx/sd/z; mv /data/slashx/src.txt /data/slashx/reg/",
       "expect": {
         "exit": 1,
-        "stdout": "",
+        "stdout": "z\n",
         "stderr": "mv: cannot stat '/data/slashx/reg/': Not a directory\n"
       }
     },

@@ -19,6 +19,7 @@ import { create as sqlCreate } from '../../core/sql/create.ts'
 import { exists as sqlExists } from '../../core/sql/exists.ts'
 import { mkdir as sqlMkdir } from '../../core/sql/mkdir.ts'
 import { walk, type Walk } from '../../core/sql/path.ts'
+import { pwrite as sqlPwrite } from '../../core/sql/pwrite.ts'
 import { read as sqlRead, batchRead as sqlBatchRead } from '../../core/sql/read.ts'
 import { readdir as sqlReaddir, tree as sqlTree } from '../../core/sql/readdir.ts'
 import { rename as sqlRename } from '../../core/sql/rename.ts'
@@ -239,6 +240,26 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
         const walked = mark === this.accessor.structure() ? found : undefined
         await sqlWrite(this.accessor, path, held.stream(data, append), append, atomic, walked)
         held.after = (append ? held.before : 0) + held.written
+      },
+      async () => {
+        mark = this.accessor.structure()
+        found = await walk(this.accessor, path)
+        return sqlSizeOf(this.accessor, path, found)
+      },
+    )
+  }
+
+  // As a capped write does, a capped pwrite walks its path once, and the
+  // size it answers is what the file holds after.
+  override pwrite(path: PathSpec, data: Uint8Array, offset: number): Promise<void> {
+    let found: Walk | undefined
+    let mark = -1
+    return this.charge(
+      path,
+      async (held) => {
+        if (data.byteLength > 0) held.growTo(offset + data.byteLength)
+        const walked = mark === this.accessor.structure() ? found : undefined
+        held.after = await sqlPwrite(this.accessor, path, data, offset, walked)
       },
       async () => {
         mark = this.accessor.structure()

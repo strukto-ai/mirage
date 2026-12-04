@@ -20,11 +20,12 @@ import {
   isProgramInvocation,
   clearProgramInvocation,
 } from '../../../../context/session_context.ts'
+import { SharedInput } from '../../../../io/async_line_iterator.ts'
 import { yieldBytes } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import { IOResult, materialize } from '../../../../io/types.ts'
+import { IOResult } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
-import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 import { endsEscaped } from '../../../../shell/escapes.ts'
 import { CallStack } from '../../../../shell/call_stack.ts'
 import { type JobConsole, JobOutput } from '../../../../shell/console/index.ts'
@@ -41,7 +42,7 @@ import { clearTraps, finishShell } from '../../traps.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import { BASH_LONG_OPTIONS, BASH_START_FLAGS, BASH_UNSUPPORTED_LONG_OPTIONS } from './constants.ts'
-import { namesStdin, readScriptFile, scriptError } from './script.ts'
+import { namesStdin, readScriptFile, runInput, scriptError } from './script.ts'
 import type { BashArgs } from './types.ts'
 
 function bashArgs(partial: Partial<BashArgs>): BashArgs {
@@ -165,6 +166,9 @@ export async function handleBash(
   jobTable?: JobTable,
   // The caller's frames, whose nesting the nested shell counts on from.
   callStack: CallStack | null = null,
+  // Fires when the run is cancelled: a shell reading its input in place
+  // stops a read that waits for more.
+  stop?: AbortSignal,
 ): Promise<RedirectResult> {
   let session = context.session
   const parsed = parseBashArgs(args)
@@ -198,31 +202,30 @@ export async function handleBash(
   let script = parsed.script
   let scriptName = script !== null && parsed.argv.length > 0 ? (parsed.argv[0] ?? name) : name
   const positional = script !== null ? parsed.argv.slice(1) : parsed.argv
+  // A script read from the shell's input runs a command at a time off it,
+  // sharing it with what it runs (`runInput`).
+  let source: SharedInput | null = null
   if (script === null && parsed.path !== null) {
     scriptName = parsed.path
-    if (namesStdin(parsed.path, session.cwd)) {
-      script = decodeText(stdin === null ? new Uint8Array() : await materialize(stdin))
-      stdin = null
-    } else {
+    if (!namesStdin(parsed.path, session.cwd)) {
       const [text, failure] = await readScriptFile(dispatch, name, parsed.path, session)
       if (failure !== null) return failure
       script = text
     }
   }
   if (script === null && stdin !== null) {
-    const data = await materialize(stdin)
-    if (data.length > 0) {
-      script = decodeText(data)
-      stdin = null
-    }
+    source = stdin instanceof SharedInput ? stdin : new SharedInput(stdin)
+    stdin = source
   }
-  if (script === null) {
+  if (script === null && source === null) {
     return [null, new IOResult(), new ExecutionNode({ command: name, exitCode: 0 })]
   }
-  // bash reads a file's or stdin's final backslash as a line continuation
-  // onto nothing, where -c keeps it; the newline it would have ended leaves
-  // it to the reader, so a quoted heredoc's `END\` still closes.
-  if (name === 'bash' && parsed.script === null && endsEscaped(script)) script += '\n'
+  // bash reads a file's final backslash as a line continuation onto
+  // nothing, where -c keeps it; the newline it would have ended leaves it to
+  // the reader, so a quoted heredoc's `END\` still closes.
+  if (name === 'bash' && script !== null && parsed.script === null && endsEscaped(script)) {
+    script += '\n'
+  }
   const cs = callStack ?? new CallStack(session.shellNesting)
   cs.admit(name)
   const parentPid = session.processId
@@ -247,7 +250,9 @@ export async function handleBash(
   // sourced one does.
   session.parseName = parsed.script === null ? parsed.path : null
   session.sourceFiles = session.parseName === null ? [] : [session.parseName]
-  session.parseHead = session.parseName === null ? null : `${session.parseName}: `
+  // Its own input names them by the shell alone (`bash: line 2:`).
+  session.parseHead =
+    session.parseName !== null ? `${session.parseName}: ` : source !== null ? `${name}: ` : null
   for (const [option, enable] of parsed.settings) session.shellOptions[option] = enable
   // A nested shell is its own process, with its own jobs: its `jobs` and
   // `wait` see only them, its EXIT action's included, and they are not its
@@ -259,23 +264,28 @@ export async function handleBash(
   const shellContext = context
   const shellSession = session
   const program = script
+  const input = source
   const run = async (signal: AbortSignal | null = null): Promise<IOResult> => {
     const stops = signal === null ? {} : { signal }
     clearTraps(shellSession)
+    const execute = (text: string): Promise<IOResult> =>
+      executeFn(text, {
+        context: shellContext,
+        sessionId: shellSession.sessionId,
+        stdin,
+        ...(sink === undefined ? {} : { sink }),
+        ...jobs,
+        ...stops,
+      })
     try {
       return await clearProgramInvocation(async () =>
         finishShell(
           (action, opts) =>
             executeFn(action, { ...opts, ...jobs, ...stops, context: shellContext }),
           shellSession,
-          await executeFn(program, {
-            context: shellContext,
-            sessionId: shellSession.sessionId,
-            stdin,
-            ...(sink === undefined ? {} : { sink }),
-            ...jobs,
-            ...stops,
-          }),
+          input !== null
+            ? await runInput(execute, shellSession, input, signal ?? stop ?? null)
+            : await execute(program ?? ''),
           stdin,
           null,
           sink ?? null,
@@ -286,7 +296,12 @@ export async function handleBash(
     }
   }
 
-  const label = parsed.path !== null ? `${name} ${parsed.path}` : `${name} -c ${script}`
+  const label =
+    parsed.path !== null
+      ? `${name} ${parsed.path}`
+      : script === null
+        ? name
+        : `${name} -c ${script}`
   let io: IOResult
   if (shell === null || jobTable === undefined) {
     // Run in place of the program bash replaces (`bash -c ... &`), its pid
@@ -369,5 +384,6 @@ export async function bashBuiltin(call: BuiltinCall): Promise<RedirectResult> {
     call.sink,
     call.jobTable,
     call.callStack,
+    call.signal,
   )
 }

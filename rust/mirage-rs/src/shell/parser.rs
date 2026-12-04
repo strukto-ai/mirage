@@ -287,6 +287,7 @@ fn joined(
     // line that started in single quotes.
     let kept = super::heredoc_body::ends_escaped(source)
         && !(super::heredoc_body::ends_escaped(&text) && dropped.last() == Some(&(text.len() - 1)));
+    let mut continued = false;
     let text = if dropped.is_empty() {
         text
     } else {
@@ -314,6 +315,7 @@ fn joined(
             (logical, places) = without(&text, &dropped);
             pass = parse_pass(&logical, options, ended);
         }
+        continued = text.ends_with(b"\n") && dropped.last() == Some(&(text.len() - 1));
         offsets = places.remap(&offsets);
         for heredoc in &mut heredocs {
             heredoc.at -= dropped.partition_point(|&at| at < heredoc.at);
@@ -405,6 +407,7 @@ fn joined(
     tree.offsets = offsets;
     tree.heredocs = heredocs;
     tree.closes = closes;
+    tree.continued = continued;
     tree
 }
 
@@ -513,6 +516,7 @@ fn refusals(source: &[u8], options: &Options, ended: bool, kept: bool, first: Fa
             .flat_map(|fail| said(source, &newlines, kept, fail))
             .collect(),
         status: found.last().map_or(2, |last| last.status),
+        eof: found.last().is_some_and(|last| last.eof),
     }
 }
 
@@ -1041,8 +1045,6 @@ impl Parser<'_> {
                 self.i += 1;
             } else if byte == b'\\' && self.at(1) == b'\n' {
                 self.i += 2;
-            } else if byte == b'\\' && self.at(1) == b'\r' && self.at(2) == b'\n' {
-                self.i += 3;
             } else if byte == b'#' {
                 self.comment();
             } else {

@@ -18,13 +18,32 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 
 from mirage.commands.builtin.utils.paths import resolve_path_stat
+from mirage.commands.builtin.utils.stream import stdin_target
 from mirage.commands.config import Context
 from mirage.context.session_context import current_caller
-from mirage.errors.fs import eloop
+from mirage.errors.fs import eloop, enoent
 from mirage.io.cooperative import chunks
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, UnreadableInput
 from mirage.runtime.types import DispatchFn
-from mirage.types import FileStat, Limit, PathSpec
+from mirage.shell.constants import (
+    DESCRIPTOR_FOLDER_LINK,
+    DESCRIPTOR_FOLDER_TARGET,
+    DESCRIPTOR_LINK_SIZE,
+    PROC_ROOT,
+    PROC_SELF,
+    STDIN_ENTRY,
+    STDIN_LINK,
+    STDIN_LINK_TARGET,
+    STDIN_PATHS,
+)
+from mirage.types import (
+    LINK_TARGET_KEY,
+    FileStat,
+    FileType,
+    Limit,
+    PathSpec,
+    StatFn,
+)
 from mirage.utils.path import CycleError, resolve_path
 from mirage.view.types import FollowOperands, LinkView, MountView
 from mirage.workspace.files import Files, operands_of, reader_of
@@ -393,6 +412,99 @@ def mount_root(ctx: Context) -> str:
     """
     mount = current_caller().mount if ctx.vfs is not None else None
     return mount[0].rstrip("/") if mount is not None else ""
+
+
+def stdin_link(path: PathSpec, stdin: ByteSource | None) -> FileStat | None:
+    """The row of the link an operand naming standard input is, as
+    lstat answers it on Linux: ``/dev/stdin`` is root's link to the
+    descriptor's own entry, and that entry (``/dev/fd/0``) a link to what
+    the descriptor has open, which only its owner may follow, and only
+    as the descriptor was opened; None for any other operand, or one
+    whose walk failed.
+
+    Args:
+        path (PathSpec): the operand.
+        stdin (ByteSource | None): the command's standard input.
+
+    Raises:
+        FileNotFoundError: the descriptor's entry, with no descriptor
+            open (``<&-``).
+    """
+    if path.virtual not in STDIN_PATHS or path.walk_error is not None:
+        return None
+    if path.virtual != STDIN_ENTRY:
+        return FileStat(
+            name=path.raw_path,
+            type=FileType.SYMLINK,
+            size=len(STDIN_LINK_TARGET),
+            mode=0o777,
+            uid=0,
+            gid=0,
+            extra={LINK_TARGET_KEY: STDIN_LINK_TARGET},
+        )
+    target = stdin_target(stdin)
+    if target is None:
+        raise enoent(path)
+    return FileStat(
+        name=path.raw_path,
+        type=FileType.SYMLINK,
+        size=DESCRIPTOR_LINK_SIZE,
+        mode=0o300 if isinstance(stdin, UnreadableInput) else 0o500,
+        uid=0,
+        gid=0,
+        extra={LINK_TARGET_KEY: target},
+    )
+
+
+def stdin_walk(
+    readlink: Callable[[str], str | None] | None,
+    stat: StatFn,
+    stdin: ByteSource | None,
+    pid: int,
+) -> tuple[Callable[[str], str | None], StatFn]:
+    """The link hops and stats a canonicalizing walk (``realpath``,
+    ``readlink -f``) takes through standard input's names, laid out as on
+    Linux: ``/dev/stdin`` points at ``/proc/self/fd/0`` and ``/dev/fd`` at
+    ``/proc/self/fd``, ``/proc/self`` at the process running the command,
+    and that process's descriptor 0 at what it has open
+    (``stdin_target``), at nothing with none open. The process's folder,
+    its descriptor folder and ``/proc`` stand as directories, so a closed
+    descriptor walks to ``/proc/PID/fd/0``, a missing name in a folder
+    that is there, and a pipe to ``pipe:[0]`` beside it.
+
+    Args:
+        readlink (Callable[[str], str | None] | None): the namespace's
+            hop, None while it holds no link.
+        stat (StatFn): the workspace's stat of one path.
+        stdin (ByteSource | None): the command's standard input.
+        pid (int): the process running the command.
+    """
+    own = posixpath.join(PROC_ROOT, str(pid))
+    folder = posixpath.join(own, "fd")
+    entry = posixpath.join(folder, "0")
+    hops = {
+        STDIN_LINK: STDIN_LINK_TARGET,
+        DESCRIPTOR_FOLDER_LINK: DESCRIPTOR_FOLDER_TARGET,
+        PROC_SELF: str(pid),
+    }
+    folders = {PROC_ROOT, own, folder}
+
+    def hop(path: str) -> str | None:
+        if path == entry:
+            return stdin_target(stdin)
+        if path in hops:
+            return hops[path]
+        return None if readlink is None else readlink(path)
+
+    async def walked(path: PathSpec) -> FileStat:
+        if path.virtual in folders:
+            return FileStat(
+                name=posixpath.basename(path.virtual),
+                type=FileType.DIRECTORY,
+            )
+        return await stat(path)
+
+    return hop, walked
 
 
 def own_output(ctx: Context) -> Callable[[PathSpec], bool]:

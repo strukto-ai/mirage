@@ -10,7 +10,7 @@
       "command": "items --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n\noptions:\n  -h, --help  Show this help and exit\n",
+        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as a single JSON string; its --help shows the schema.\n",
         "stderr": ""
       }
     },
@@ -236,6 +236,136 @@
         "exit": 1,
         "stdout": "",
         "stderr": "repeat-x: MCP server reply exceeds 16777216 bytes\n"
+      }
+    },
+    {
+      "id": "mcp_flags_help",
+      "seq": 571108,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags, except echo-args, which takes a single JSON string; a subcommand's --help shows its usage.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_free_form_tool_takes_json",
+      "seq": 571109,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items echo-args '{\"query\": \"login\"}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"query\":\"login\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_leaf_help",
+      "seq": 571100,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items add-item --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items add-item --name NAME [-h]\n\nAdd an item.\n\noptions:\n  --name NAME  (required)\n  -h, --help   Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_write_tool",
+      "seq": 571101,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items add-item --name pear",
+      "expect": {
+        "exit": 0,
+        "stdout": "added pear\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_integer_option",
+      "seq": 571102,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items repeat-x --count 3",
+      "expect": {
+        "exit": 0,
+        "stdout": "xxx\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_missing_required_exits_2",
+      "seq": 571103,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items add-item",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "items add-item: option '--name' is required\nTry 'items add-item --help' for more information.\n"
+      }
+    },
+    {
+      "id": "mcp_flags_bad_integer_exits_2",
+      "seq": 571104,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items repeat-x --count x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "items repeat-x: invalid int value: 'x' for '--count'\nTry 'items repeat-x --help' for more information.\n"
+      }
+    },
+    {
+      "id": "mcp_flags_unsafe_integer_exits_2",
+      "seq": 571105,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items repeat-x --count 9007199254740993",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "repeat-x: --count: 9007199254740993 is past the largest safe integer\n"
+      }
+    },
+    {
+      "id": "mcp_flags_no_abbreviation_exits_2",
+      "seq": 571106,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items add-item --na pear",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "items add-item: unrecognized option '--na'\nTry 'items add-item --help' for more information.\n"
+      }
+    },
+    {
+      "id": "mcp_flags_stray_operand_exits_2",
+      "seq": 571107,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items add-item --name pear extra",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "add-item: unrecognized arguments: extra\n"
       }
     }
   ]

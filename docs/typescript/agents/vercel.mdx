@@ -14,6 +14,11 @@ iconType: solid
 
 The [Vercel AI SDK](https://sdk.vercel.ai) (`ai`) drives tool-calling agents around any provider in its registry. Mirage ships an AI SDK 7 tool factory that gives `generateText`, `streamText` and agent loops a session's seven tools.
 
+<div className="my-6">
+  <img noZoom src="/images/agent-vercel-light.svg" alt="An AI SDK agent calls Mirage's seven tools from mirageTools(ws), which run in a workspace in the same process." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-vercel-dark.svg" alt="An AI SDK agent calls Mirage's seven tools from mirageTools(ws), which run in a workspace in the same process." className="hidden dark:block w-full" />
+</div>
+
 ## Install
 
 `@struktoai/mirage-vercel` is runtime-agnostic. Pair it with `@struktoai/mirage-node` for Node or `@struktoai/mirage-browser` for the browser.

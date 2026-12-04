@@ -131,6 +131,105 @@
         "stdout": "rc=0\nA\nA\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "cp_sparse_reflink_context_options",
+      "seq": 615004,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_cp; echo x > /data/mo_cp/a; cp --sparse=always /data/mo_cp/a /data/mo_cp/b; cp --reflink=auto /data/mo_cp/a /data/mo_cp/c; cp -Z /data/mo_cp/a /data/mo_cp/d; cp --keep-directory-symlink /data/mo_cp/a /data/mo_cp/e; cat /data/mo_cp/b /data/mo_cp/c /data/mo_cp/d /data/mo_cp/e; cp --reflink=always /data/mo_cp/a /data/mo_cp/f; echo rc=$?; cp --context=foo /data/mo_cp/a /data/mo_cp/g; echo rc=$?; cp --sparse=bogus /data/mo_cp/a /data/mo_cp/h; echo rc=$?; cp --reflink --sparse=never /data/mo_cp/a /data/mo_cp/h; echo rc=$?; ls /data/mo_cp",
+      "expect": {
+        "exit": 0,
+        "stdout": "x\nx\nx\nx\nrc=1\nrc=0\nrc=1\nrc=1\na\nb\nc\nd\ne\ng\n",
+        "stderr": "cp: failed to clone '/data/mo_cp/f' from '/data/mo_cp/a': Operation not supported\ncp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\ncp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n"
+      }
+    },
+    {
+      "id": "cp_refused_clone_puts_back_the_backup_and_removes_the_destination",
+      "seq": 615011,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_clone/s /data/mo_clone/t; echo new > /data/mo_clone/a; echo old > /data/mo_clone/b; cp -vb --reflink=always /data/mo_clone/a /data/mo_clone/b; cat /data/mo_clone/b; cp -v --remove-destination --reflink=always /data/mo_clone/a /data/mo_clone/b; ls /data/mo_clone; echo n > /data/mo_clone/s/f; echo o > /data/mo_clone/t/f; cp -rb --reflink=always /data/mo_clone/s/. /data/mo_clone/t; ls /data/mo_clone/t; cat /data/mo_clone/t/f; rm -r /data/mo_clone",
+      "expect": {
+        "exit": 0,
+        "stdout": "'/data/mo_clone/a' -> '/data/mo_clone/b' (backup: '/data/mo_clone/b~')\n'/data/mo_clone/b~' -> '/data/mo_clone/b' (unbackup)\nold\nremoved '/data/mo_clone/b'\n'/data/mo_clone/a' -> '/data/mo_clone/b'\na\ns\nt\nf\no\n",
+        "stderr": "cp: failed to clone '/data/mo_clone/b' from '/data/mo_clone/a': Operation not supported\ncp: failed to clone '/data/mo_clone/b' from '/data/mo_clone/a': Operation not supported\ncp: failed to clone '/data/mo_clone/t/./f' from '/data/mo_clone/s/./f': Operation not supported\n"
+      }
+    },
+    {
+      "id": "cp_refuses_a_followed_links_clone_and_warns_before_its_target",
+      "seq": 615015,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_cl/s /data/mo_cl/t; echo new > /data/mo_cl/src; ln -s ../src /data/mo_cl/s/f; echo old > /data/mo_cl/t/f; cp -rLbv --reflink=always /data/mo_cl/s/. /data/mo_cl/t; ls /data/mo_cl/t; cat /data/mo_cl/t/f; cp -rLv --remove-destination --reflink=always /data/mo_cl/s/. /data/mo_cl/t; ls /data/mo_cl/t; echo x > /data/mo_cl/a; echo y > /data/mo_cl/b; cp --context=foo /data/mo_cl/a /data/mo_cl/b /data/mo_cl/missing; echo rc=$?; rm -r /data/mo_cl",
+      "expect": {
+        "exit": 0,
+        "stdout": "'/data/mo_cl/s/./f' -> '/data/mo_cl/t/./f' (backup: '/data/mo_cl/t/./f~')\n'/data/mo_cl/t/./f~' -> '/data/mo_cl/t/./f' (unbackup)\nf\nold\nremoved '/data/mo_cl/t/./f'\n'/data/mo_cl/s/./f' -> '/data/mo_cl/t/./f'\nrc=1\n",
+        "stderr": "cp: failed to clone '/data/mo_cl/t/./f' from '/data/mo_cl/s/./f': Operation not supported\ncp: failed to clone '/data/mo_cl/t/./f' from '/data/mo_cl/s/./f': Operation not supported\ncp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target '/data/mo_cl/missing': No such file or directory\n"
+      }
     }
   ]
 }

@@ -1,5 +1,6 @@
 pub mod arith;
 mod awk;
+mod base32;
 mod base64;
 mod bc;
 mod block_size;
@@ -105,13 +106,14 @@ pub(crate) use deserialize::{
     saturating_usize, saturating_usize_opt,
 };
 pub(crate) use quote::{quoted, shell_quoted};
+pub(crate) use stream::{Held, byte_text, descriptor, latin1_bytes};
 pub use stream::{Stream, StreamError, drain_steps, release_capacity};
-pub(crate) use stream::{byte_text, latin1_bytes};
 
 /// Open the stream `kind` from its JSON configuration.
 pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     match kind {
         "awk" => awk::open(config),
+        "base32" => base32::open(config),
         "base64" => base64::open(config),
         "bc" => bc::open(config),
         "cmp" => cmp::open(config),

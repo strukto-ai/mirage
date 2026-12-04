@@ -1,9 +1,11 @@
 import type { ByteSource } from '../io/types.ts'
 
-export type DiffMode = 'normal' | 'unified' | 'ed' | 'context' | 'rcs' | 'sides'
+export type DiffMode = 'normal' | 'unified' | 'ed' | 'context' | 'rcs' | 'sides' | 'merged'
 
 /** One pair's comparison and output, as the diff engine reads them; each
- * pattern and width is spelled one character per byte. */
+ * pattern, width and format is spelled one character per byte. A merged
+ * output writes its old, new and unchanged lines by `line_formats` and its
+ * old, new, unchanged and changed groups by `group_formats`. */
 export interface DiffOptions {
   readonly mode: DiffMode
   readonly context: number
@@ -24,11 +26,15 @@ export interface DiffOptions {
   readonly left_column: boolean
   readonly text: boolean
   readonly brief: boolean
+  readonly minimal: boolean
   readonly utf8: boolean
   readonly old_label: string
   readonly new_label: string
   readonly old_header: string
   readonly new_header: string
+  readonly tab_size: number
+  readonly line_formats: [string, string, string]
+  readonly group_formats: [string, string, string, string]
 }
 export type PairOutcome = 'equal' | 'different'
 export interface PairResult {

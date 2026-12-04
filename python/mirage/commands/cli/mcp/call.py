@@ -12,14 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-import math
 from collections.abc import Iterator
 
 from mcp import types
 
 from mirage.accessor.mcp import MCPAccessor, refusal, timed_out
+from mirage.commands.cli.operand import flag_object, json_object
+from mirage.commands.cli.types import FlagInput
 from mirage.commands.config import Context
+from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult
 from mirage.types import PathSpec
@@ -45,30 +46,6 @@ def command_name(tool_name: str) -> str:
         tool_name (str): the MCP tool name.
     """
     return tool_name.replace("_", "-")
-
-
-def _whole(digits: str) -> int:
-    """Read a whole number, refusing one too large for a double, which
-    JSON.parse reads as Infinity.
-
-    Args:
-        digits (str): the number's digits.
-    """
-    _finite(digits)
-    return int(digits)
-
-
-def _finite(constant: str) -> float:
-    """Refuse ``NaN``, ``Infinity`` and a number too large for a double,
-    which JSON cannot carry; read any other number as a float.
-
-    Args:
-        constant (str): the constant or number the parser met.
-    """
-    value = float(constant)
-    if not math.isfinite(value):
-        raise ValueError(f"{constant} is not a finite number")
-    return value
 
 
 def render(result: types.CallToolResult) -> str:
@@ -97,39 +74,33 @@ def _refuse(message: str, code: int) -> tuple[None, IOResult]:
 
 async def call_tool(
     tool: str,
+    inputs: tuple[FlagInput, ...] | None,
     accessor: MCPAccessor,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[bytes | None, IOResult]:
-    """Run one MCP tool with the JSON object given as its operand.
+    """Run one MCP tool with the JSON object given as its operand, or the
+    object its options describe.
 
     Args:
         tool (str): the tool's MCP name.
+        inputs (tuple[FlagInput, ...] | None): the leaf's options; None
+            when it takes one JSON object.
         accessor (MCPAccessor): the install's server.
         paths (list[PathSpec]): unused; a tool takes no path.
-        texts (list[str]): at most one JSON object.
+        texts (list[str]): at most one JSON object; none with options.
         ctx (Context): the command context.
     """
     command = command_name(tool)
-    if len(texts) > 1:
-        return _refuse(f"{command}: takes one JSON object", 2)
     try:
         arguments = (
-            json.loads(
-                texts[0],
-                parse_constant=_finite,
-                parse_float=_finite,
-                parse_int=_whole,
-            )
-            if texts
-            else {}
+            json_object(texts)
+            if inputs is None
+            else flag_object(inputs, FlagView(ctx.flags, ctx.spec), texts)
         )
-    except ValueError:
-        # The parser's own wording differs by host, so neither host prints it.
-        return _refuse(f"{command}: invalid JSON", 2)
-    if not isinstance(arguments, dict):
-        return _refuse(f"{command}: JSON must be an object", 2)
+    except ValueError as error:
+        return _refuse(f"{command}: {error}", 2)
     try:
         result = await accessor.call_tool(tool, arguments)
     except Exception as error:

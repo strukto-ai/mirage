@@ -19,6 +19,7 @@ import pytest
 from mirage.commands.cli.builtin.slack import (
     SLACK,
     emoji_list,
+    list_files,
     list_members,
     list_pins,
     member_info,
@@ -32,7 +33,12 @@ from mirage.commands.cli.builtin.slack import (
 )
 from mirage.commands.config import Context
 from mirage.io.types import materialize
-from tests.fixtures.slack_workspace import HISTORY, POST, SEARCH_MESSAGES
+from tests.fixtures.slack_workspace import (
+    HISTORY,
+    POST,
+    SEARCH_MESSAGES,
+    SEARCHER,
+)
 
 # "lunch at noon" in general, which ana reacted to with a rocket.
 LUNCH = "1762214460.000001"
@@ -63,10 +69,13 @@ async def test_send_message_threads_when_thread_ts_given(slack_workspace):
         LUNCH,
     )
     posted = (await _json(out))["ts"]
-    assert any(
-        m["ts"] == posted and m.get("thread_ts") == LUNCH
-        for m in await slack_workspace.history("C1")
+    thread, _ = await read_messages(
+        slack_workspace.accessor(),
+        [],
+        [],
+        _ctx("read-messages", channel="C1", thread_ts=LUNCH),
     )
+    assert [m["ts"] for m in await _json(thread)] == [LUNCH, posted]
 
 
 @pytest.mark.asyncio
@@ -158,6 +167,36 @@ async def test_member_info_and_list_members(slack_workspace):
     assert [u["name"] for u in await _json(out)] == ["ana"]
     out, _io = await list_members(accessor, [], [], _ctx("list-members"))
     assert [u["name"] for u in await _json(out)] == ["ana", "ben"]
+    out, _io = await list_members(
+        accessor, [], [], _ctx("list-members", channel="C2")
+    )
+    assert [u["name"] for u in await _json(out)] == ["ana"]
+
+
+@pytest.mark.asyncio
+async def test_member_info_without_a_user_is_your_own(slack_workspace):
+    out, _io = await member_info(
+        slack_workspace.accessor(token=SEARCHER), [], [], _ctx("member-info")
+    )
+    assert (await _json(out))["name"] == "ben"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("flags", "names"),
+    [
+        ({"count": 3}, ["data.bin", "notes.txt", "report.pdf"]),
+        ({"count": 3, "page": 2}, ["plan.txt"]),
+        ({"channel": "C2"}, ["plan.txt"]),
+        ({"user": "U2"}, []),
+    ],
+)
+async def test_list_files(slack_workspace, flags, names):
+    out, _io = await list_files(
+        slack_workspace.accessor(), [], [], _ctx("list-files", **flags)
+    )
+    files = (await _json(out))["files"]
+    assert sorted(f["name"] for f in files) == names
 
 
 @pytest.mark.asyncio

@@ -181,6 +181,8 @@ model Issue {
   cycleId     String?
   assigneeId  String?
   creatorId   String?
+  dueDate     String?
+  parentId    String?
   // Seed inbox only. The fixture states labels as a list of ids on the issue,
   // which is a scalar as far as the generic seeder is concerned; afterSeed
   // expands it into IssueLabel rows and nulls it, so the link table stays the

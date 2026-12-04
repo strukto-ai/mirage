@@ -35,6 +35,21 @@ TEAM_OPTION = Argument("--team", required=True, help="Team key, name, or ID")
 
 ARG = Argument("text", nargs="*", metavar="")
 
+# The fields `issue create` and `issue update` both set, as linear-cli
+# spells them.
+FIELDS = (
+    Argument("--assignee", help="Assignee, by email or user ID"),
+    Argument("--state", help="Workflow state name on the issue's team"),
+    Argument(
+        "--priority",
+        type="int",
+        help="0=none, 1=urgent, 2=high, 3=medium, 4=low",
+    ),
+    Argument("--label", action="append", help="Label name, repeatable"),
+    Argument("--due-date", help="Due date (YYYY-MM-DD)"),
+    Argument("--parent", help="Parent issue key or ID"),
+)
+
 # The linear program tree, keeping the noun/verb grammar the mount
 # commands already spoke (`linear issue create`, `linear team list`).
 # Issues are addressed by positional key or ID (`linear issue get
@@ -86,17 +101,29 @@ LINEAR = CLI(
                                 "--description",
                                 help="Body text (or pipe via stdin)",
                             ),
+                            *FIELDS,
                         ),
                     ),
                     CommandSpec(
                         name="update",
-                        description="Update an issue's title or description",
+                        description="Update an issue",
                         arguments=(
                             ARG,
                             Argument("--title"),
                             Argument(
                                 "--description",
                                 help="Body text (or pipe via stdin)",
+                            ),
+                            *FIELDS,
+                            Argument(
+                                "--clear-due-date",
+                                action="store_true",
+                                help="Remove the due date",
+                            ),
+                            Argument(
+                                "--clear-parent",
+                                action="store_true",
+                                help="Remove the parent issue",
                             ),
                         ),
                     ),

@@ -22,14 +22,21 @@ import { asGrid, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
 import { SHEET_MIME } from '../wire/mime.ts'
 import { NOT_FOUND, googleError, idVerbOf, ok, unknownRoute, verbOf } from '../wire/reply.ts'
 import type { Ctx } from '../../kit/typescript/index.ts'
-import { colIndexToLetter, parseA1, rangeLabel, rangeLabelFor } from './a1.ts'
+import { parseA1, rangeLabel, spanLabel } from './a1.ts'
 import type { A1Range } from './a1.ts'
 import { copySheetTo, sheetsBatchUpdate } from './batch.ts'
-import { clearRange, rangeValues, tabExtent, writeValues } from './grid.ts'
+import { clearRange, rangeLabelFor, rangeValues, tabExtent, writeValues } from './grid.ts'
 import { badField, parseMask, pickMask } from './mask.ts'
 import { SPREADSHEET } from './fields.ts'
 import { fmtSpreadsheet } from './spreadsheet.ts'
-import { batchClearValues, batchGetValues, batchUpdateValues, unparseable } from './values.ts'
+import {
+  batchClearValues,
+  batchGetValues,
+  batchUpdateValues,
+  noInputOption,
+  unparseable,
+  valueRange,
+} from './values.ts'
 
 type GwsCtx = Ctx<GwsState>
 
@@ -52,6 +59,7 @@ function valuesBatchGet(ctx: GwsCtx): Reply {
     ctx.params.id ?? '',
     ctx.query.getAll('ranges'),
     ctx.query.get('valueRenderOption') ?? 'FORMATTED_VALUE',
+    ctx.query.get('majorDimension') === 'COLUMNS',
   )
 }
 
@@ -59,12 +67,10 @@ function valuesBatchWrite(ctx: GwsCtx): Reply {
   const op = ctx.params.op ?? ''
   const body = asObj(ctx.json())
   if (verbOf(op, 'batchUpdate') === 'values') {
-    return batchUpdateValues(
-      ctx.db,
-      ctx.params.id ?? '',
-      asObjArr(body.data),
-      asStr(body.valueInputOption) ?? 'USER_ENTERED',
-    )
+    const option = asStr(body.valueInputOption) ?? null
+    const missing = noInputOption(option)
+    if (missing !== null) return missing
+    return batchUpdateValues(ctx.db, ctx.params.id ?? '', asObjArr(body.data), option ?? '')
   }
   if (verbOf(op, 'batchClear') === 'values') {
     return batchClearValues(ctx.db, ctx.params.id ?? '', asStrArr(body.ranges) ?? [])
@@ -96,11 +102,13 @@ function readValues(ctx: GwsCtx): Reply {
   const rangeStr = splitValuesRange(ctx.params.range ?? '').range
   const range = parseA1(sheet, rangeStr)
   if (range === null) return unparseable(rangeStr)
-  return ok({
-    range: rangeLabelFor(range, rangeStr),
-    majorDimension: 'ROWS',
-    values: rangeValues(range, sheet.tabs, ctx.query.get('valueRenderOption') ?? 'FORMATTED_VALUE'),
-  })
+  const rows = rangeValues(
+    range,
+    sheet.tabs,
+    ctx.query.get('valueRenderOption') ?? 'FORMATTED_VALUE',
+  )
+  const byColumn = ctx.query.get('majorDimension') === 'COLUMNS'
+  return ok(valueRange(rangeLabelFor(range), rows, byColumn))
 }
 
 function writeRange(ctx: GwsCtx): Reply {
@@ -111,11 +119,15 @@ function writeRange(ctx: GwsCtx): Reply {
   const range = parseA1(sheet, parts.range)
   if (range === null) return unparseable(parts.range)
   if (parts.clear) {
+    // A tab's size counts its filled cells, so the label is read first.
+    const clearedRange = rangeLabelFor(range)
     clearRange(range)
     touchNative(ctx.db, id)
-    return ok({ spreadsheetId: id, clearedRange: rangeLabelFor(range, parts.range) })
+    return ok({ spreadsheetId: id, clearedRange })
   }
   if (!parts.append) return unknownRoute('POST', ctx.url.pathname)
+  const missing = noInputOption(ctx.query.get('valueInputOption'))
+  if (missing !== null) return missing
   const values = asGrid(asObj(ctx.json()).values)
   const extent = tabExtent(range.tab)
   const startRow = Math.max(extent.rows, range.startRow)
@@ -131,10 +143,7 @@ function writeRange(ctx: GwsCtx): Reply {
     // The table the append found, which the live API reports only when there
     // was one; an empty tab has no tableRange at all.
     ...(extent.rows > 0
-      ? {
-          tableRange:
-            `${range.tab.title}!A1:` + `${colIndexToLetter(extent.cols - 1)}${String(extent.rows)}`,
-        }
+      ? { tableRange: spanLabel(range.tab, 0, 0, extent.rows - 1, extent.cols - 1) }
       : {}),
     updates: {
       spreadsheetId: id,
@@ -150,6 +159,8 @@ function putValues(ctx: GwsCtx): Reply {
   const id = ctx.params.id ?? ''
   const sheet = ctx.db.sheets.get(id)
   if (sheet === undefined) return NOT_FOUND
+  const missing = noInputOption(ctx.query.get('valueInputOption'))
+  if (missing !== null) return missing
   const rangeStr = splitValuesRange(ctx.params.range ?? '').range
   const range = parseA1(sheet, rangeStr)
   if (range === null) return unparseable(rangeStr)

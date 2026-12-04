@@ -208,3 +208,16 @@ def test_the_mcp_name_is_reserved():
         register_cli_spec(spec)
     with pytest.raises(ValueError, match="mcp_cli"):
         cli_spec_for("mcp")
+
+
+def test_the_openapi_name_is_reserved():
+    tree = CLI(
+        spec=CommandSpec(
+            name="openapi", subcommands=(CommandSpec(name="run"),)
+        ),
+        handlers={"run": CLIHandler(fn=noop)},
+    )
+    with pytest.raises(ValueError, match="openapi_cli"):
+        register_cli_spec(tree)
+    with pytest.raises(ValueError, match="openapi_cli"):
+        cli_spec_for("openapi")

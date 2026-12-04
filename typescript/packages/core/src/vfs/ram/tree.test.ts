@@ -12,42 +12,20 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runRamCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { PathSpec } from '../../types.ts'
-const RAM_TREE = GENERIC_COMMANDS.filter((c) => c.name === 'tree' && c.filetype == null)
-
-const DEC = new TextDecoder()
 
 async function runTree(
   vfs: RAMVFS,
   paths: PathSpec[],
   flags: Record<string, string | boolean | number | string[]> = {},
 ): Promise<{ lines: string[]; exitCode: number }> {
-  const cmd = RAM_TREE[0]
-  if (cmd === undefined) throw new Error('tree not registered')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn((vfs as { accessor?: unknown }).accessor as never, paths, [], {
-      stdin: null,
-      flags,
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return { lines: [], exitCode: -1 }
-  const [out, ioResult] = result
-  const buf =
-    out === null
-      ? new Uint8Array()
-      : out instanceof Uint8Array
-        ? out
-        : await materialize(out as AsyncIterable<Uint8Array>)
-  const text = DEC.decode(buf)
+  const io = await runRamCommand('tree', vfs, { paths, flags })
+  const text = await io.stdoutStr()
   const lines = text === '' ? [] : text.trimEnd().split('\n')
-  return { lines, exitCode: ioResult.exitCode }
+  return { lines, exitCode: io.exitCode }
 }
 
 describe('tree', () => {

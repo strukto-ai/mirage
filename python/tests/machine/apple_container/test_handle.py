@@ -208,6 +208,8 @@ async def test_exec_line_runs_under_the_prelude_with_stdin_and_stderr():
         "/",
         "-e",
         "E=1",
+        "-e",
+        "PWD=/root/workspace",
         "box",
         "/bin/sh",
         "-c",

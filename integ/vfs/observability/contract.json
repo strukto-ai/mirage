@@ -351,9 +351,9 @@
       "seq": 620039,
       "command": "file {mount}/__nf_missing__",
       "expect": {
-        "exit": 1,
-        "stdout": "",
-        "stderr": "file: {mount}/__nf_missing__: No such file or directory\n"
+        "exit": 0,
+        "stdout": "{mount}/__nf_missing__: cannot open `{mount}/__nf_missing__' (No such file or directory)\n",
+        "stderr": ""
       }
     },
     {

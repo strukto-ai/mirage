@@ -121,6 +121,23 @@ fn a_failed_read_or_write_ends_the_run() {
 }
 
 #[test]
+fn csplit_names_a_pattern_it_cannot_meet_ahead_of_every_size() {
+    // GNU csplit 9.7 `csplit s 2 3 4 9 2>&1` over `seq 1 5`: the sizes wait
+    // in its block-buffered standard output, so the error goes first.
+    let (host, status) = run(
+        "csplit",
+        json!({}),
+        &["in", "2", "3", "4", "9"],
+        "1\n2\n3\n4\n5\n",
+    );
+    assert_eq!(status, 1);
+    assert_eq!(
+        String::from_utf8_lossy(&host.merged),
+        "csplit: '9': line number out of range\n2\n2\n2\n4\n"
+    );
+}
+
+#[test]
 fn csplit_cuts_lines_that_cross_the_host_chunks() {
     let cut = |patterns: &[&str], config: Json| {
         let operands: Vec<&str> = std::iter::once("in")

@@ -20,16 +20,16 @@
       "supports_pty"
     ]
   },
-  "python/mirage/agents/hermes/environment.py": {
-    "reason": "hermes' BaseEnvironment hook, which its execute() and init_session() call.",
-    "names": [
-      "_run_bash"
-    ]
-  },
   "python/mirage/agents/hermes/provider.py": {
     "reason": "A class flag of hermes' TerminalEnvironmentProvider, which hermes reads when it picks a starting directory.",
     "names": [
       "default_cwd"
+    ]
+  },
+  "python/mirage/utils/yaml.py": {
+    "reason": "PyYAML's BaseConstructor hook, which yaml.load calls.",
+    "names": [
+      "get_single_data"
     ]
   },
   "python/mirage/environments/openenv/env.py": {
@@ -148,7 +148,12 @@
   "python/mirage/runtime/wasm/execution.py": {
     "reason": "wasmtime Config settings, read when the engine is built.",
     "names": [
-      "epoch_interruption",
+      "epoch_interruption"
+    ]
+  },
+  "python/mirage/runtime/wasm/loader.py": {
+    "reason": "A wasmtime Config setting, read when the engine is built.",
+    "names": [
       "macos_use_mach_ports"
     ]
   },
@@ -217,12 +222,6 @@
     "names": [
       "force_exit",
       "should_exit"
-    ]
-  },
-  "python/mirage/shell/descriptors.py": {
-    "reason": "The yield after the raise makes the function an async generator, so its first read fails, not its call.",
-    "names": [
-      "raise"
     ]
   },
   "python/mirage/utils/timezone.py": {

@@ -15,9 +15,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { AsyncLineIterator } from '../../io/async_line_iterator.ts'
+import { PipeClosed } from '../../io/errors.ts'
+import { YIELD_INTERVAL } from '../../io/yield_budget.ts'
 import { WorkspaceHeldError } from '../../execution/errors.ts'
 import { JobTable } from '../../execution/job/index.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
+import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { EvaluationContext } from '../evaluation.ts'
@@ -38,19 +41,54 @@ function sharing(store: RAMWorkspaceStateStore): Workspace {
   )
 }
 
-// Runners begin in the order they were started: a job begins before the
-// substitution after it in its line, and before the next line, so each
-// reads what the job's redirect wrote.
-it.each([
+const RUNS_NEXT = [
+  [['echo hi > /m/a & (cat /m/a); wait']],
   [['echo hi > /m/a & echo "$(cat /m/a)"; wait']],
   [['echo hi > /m/a &', 'cat /m/a; wait']],
-])('begins a job before what its line runs next: %j', async (lines) => {
+]
+
+/** What the last of `lines` writes, run in turn on a fresh workspace. */
+async function lastOutput(lines: readonly string[]): Promise<[string, string]> {
   const ws = buildWs()
-  const results = []
-  for (const line of lines) results.push(await ws.shell(line))
-  const result = results.at(-1)
-  expect([result?.stdoutText, result?.stderrText]).toEqual(['hi\n', ''])
-  await ws.close()
+  try {
+    let result
+    for (const line of lines) result = await ws.shell(line)
+    return [result?.stdoutText ?? '', result?.stderrText ?? '']
+  } finally {
+    await ws.close()
+  }
+}
+
+// A job runs first, up to its first wait: it begins before the subshell or
+// substitution after it in its line, and before the next line, so each
+// reads what the job's redirect wrote.
+it.each(RUNS_NEXT)('begins a job before what its line runs next: %j', async (lines) => {
+  expect(await lastOutput(lines)).toEqual(['hi\n', ''])
+})
+
+// A budget yields for time at whichever check a slow host, or what else
+// the line ran, makes due. Wherever that falls, the job still runs first:
+// the clock jumps past the interval at one read, each read in turn.
+it.each(RUNS_NEXT)('begins a job first whichever check yields for time: %j', async (lines) => {
+  const real = performance.now.bind(performance)
+  let reads = 0
+  let jumpAt = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => {
+    reads += 1
+    return real() + (reads === jumpAt ? YIELD_INTERVAL + 1 : 0)
+  })
+  try {
+    await lastOutput(lines)
+    const total = reads
+    const overtaken: number[] = []
+    for (jumpAt = 1; jumpAt <= total; jumpAt++) {
+      reads = 0
+      if ((await lastOutput(lines))[0] !== 'hi\n') overtaken.push(jumpAt)
+    }
+    expect(overtaken).toEqual([])
+  } finally {
+    clock.mockRestore()
+  }
 })
 
 const BODY_SHAPES = [
@@ -331,6 +369,109 @@ describe('job builtins honor the process profile', () => {
     }
   })
 
+  // A job's write the line's reader holds is the job's wait, not its shell's:
+  // the line goes on past the launch. The line's end closes its reader beneath
+  // the write, and what it had not taken reaches the next line.
+  it('a job writes on past the line whose reader held it', async () => {
+    const ws = buildWs()
+    let close!: (reason: unknown) => void
+    const closed = new Promise<void>((_, reject) => {
+      close = reject
+    })
+    class Reader extends JobConsole {
+      override emit(): Promise<void> {
+        return closed
+      }
+    }
+    try {
+      const io = await ws.shell('echo hello & true', { sink: new Reader() })
+      expect(io.exitCode).toBe(0)
+      close(new PipeClosed(2))
+      expect(stdoutStr(await ws.shell('wait %1; echo $?'))).toBe('llo\n0\n')
+    } finally {
+      await ws.close()
+    }
+  }, 5_000)
+
+  // A process substitution the shell keeps open outlives its line as a job
+  // does, so a line's end beneath its write ends neither it nor a job it starts.
+  it.each(['printf hello; echo on > /m/on', 'exec 2> /m/e; printf hello & echo on > /m/on; wait'])(
+    'a kept substitution writes on past its line: %s',
+    async (body) => {
+      const ws = buildWs()
+      let close!: (reason: unknown) => void
+      const closed = new Promise<void>((_, reject) => {
+        close = reject
+      })
+      let hold!: () => void
+      const writing = new Promise<void>((resolve) => {
+        hold = resolve
+      })
+      class Reader extends JobConsole {
+        override emit(): Promise<void> {
+          hold()
+          return closed
+        }
+      }
+      // Input that ends once a write is held.
+      async function* untilWriting(): AsyncGenerator<Uint8Array> {
+        await writing
+        yield new Uint8Array()
+      }
+      try {
+        const io = await ws.shell(`exec 3> >(${body}); cat`, {
+          stdin: untilWriting(),
+          sink: new Reader(),
+        })
+        expect(io.exitCode).toBe(0)
+        close(new PipeClosed(2))
+        expect(stdoutStr(await ws.shell('wait $!; cat /m/on'))).toBe('lloon\n')
+      } finally {
+        await ws.close()
+      }
+    },
+    5_000,
+  )
+
+  // The pipe's reader has gone (a write to it fails) by the time the launch
+  // lands what the job wrote: that ends the job alone, so the subshell still
+  // runs its EXIT action.
+  it('a closed pipe under a launch leaves the subshell its exit', async () => {
+    const ws = buildWs()
+    try {
+      await ws.shell(
+        "(trap 'echo bye > /m/c' EXIT; " +
+          'while (printf x); do sleep 0.001; done; exec 2> /m/e; ' +
+          'printf x & echo on > /m/on; wait) | head -c 0',
+      )
+      expect(stdoutStr(await ws.shell('cat /m/on /m/c'))).toBe('on\nbye\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // A fork refused once another job wrote: the launch lands what it
+  // recorded, as a statement that leaves does.
+  it('a refused fork keeps what other jobs wrote', async () => {
+    const ws = buildWs()
+    const { jobs } = ws.getSession(ws.defaultSessionId).tty
+    const submit = vi.spyOn(ws.jobTable, 'submit').mockImplementation(async () => {
+      await jobs.emit(Channel.STDOUT, new TextEncoder().encode('other\n'))
+      throw Object.assign(new Error('refused'), { code: 'EAGAIN' })
+    })
+    try {
+      const io = await ws.shell('exec 2> /m/err; echo first; echo hi & echo no')
+      expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([
+        'first\nother\n',
+        'bash: fork: Resource temporarily unavailable\n',
+        254,
+      ])
+    } finally {
+      submit.mockRestore()
+      await ws.close()
+    }
+  })
+
   it('a runaway loop stops at the process cap', async () => {
     const ws = buildWs()
     ws.createSession('capped', { profile: { processes: { max: 3 } } })
@@ -453,6 +594,62 @@ it.each([
   } finally {
     releasing.mockRestore()
     submitting.mockRestore()
+    await ws.close()
+  }
+})
+
+// The kill lands inside the job's pull (the file has no newline, so `read`
+// pulls past what `exec` buffered): the failed read closes the reader, and
+// the job's hold ending after the shell closed fd 3 must not close it again.
+// Mirrors Python's test_a_job_killed_mid_read_lets_go_of_its_reader_once.
+it.each([
+  ['closed-after', '{ read x <&3; } &', 'kill %1; wait; exec 3<&-'],
+  ['closed-before', '{ read x <&3; } & exec 3<&-', 'kill %1; wait'],
+])('a job killed mid-read lets go of its reader once (%s)', async (_, started, ended) => {
+  interface Reader {
+    holders: number
+    close(): Promise<void>
+    pull(signal?: AbortSignal): Promise<IteratorResult<Uint8Array>>
+  }
+  const proto = AsyncLineIterator.prototype as unknown as Reader
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const pull = proto.pull
+  let armed = false
+  let pulling = (): void => undefined
+  const pulled = new Promise<void>((resolve) => {
+    pulling = resolve
+  })
+  const readers = new Set<Reader>()
+  const closing = vi.spyOn(proto, 'close')
+  const pulls = vi.spyOn(proto, 'pull').mockImplementation(function (
+    this: Reader,
+    signal?: AbortSignal,
+  ) {
+    if (!armed) return pull.call(this, signal)
+    readers.add(this)
+    pulling()
+    return new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => {
+        reject(signal.reason as Error)
+      })
+    })
+  })
+  const ws = buildWs()
+  try {
+    await ws.shell('printf x >/m/f')
+    await ws.shell('exec 3</m/f')
+    armed = true
+    await ws.shell(started)
+    await pulled
+    await ws.shell(ended)
+    const [reader] = [...readers]
+    await vi.waitFor(() => {
+      expect(reader?.holders).toBe(0)
+      expect(closing.mock.contexts.filter((r) => r === reader)).toHaveLength(1)
+    })
+  } finally {
+    closing.mockRestore()
+    pulls.mockRestore()
     await ws.close()
   }
 })
@@ -767,7 +964,7 @@ describe('a statement ending in &', () => {
         statement,
         new EvaluationContext(s),
         null,
-        [null, false],
+        [null, null],
         null,
         null,
       ),

@@ -36,11 +36,13 @@ export function dayOf(ts: unknown): string | null {
  *
  * Both wrap the thing they happened to in an `item` rather than naming it at
  * the top level, and both spell the id `channel` inside it where `file_shared`
- * spells it `channel_id` outside.
+ * spells it `channel_id` outside. A reaction names its message by `ts`; a pin
+ * carries the message.
  */
 export function itemChannel(payload: JsonValue): [string | null, string | null] {
   const item = field(payload, 'item')
-  return [textField(item, 'channel'), textField(item, 'ts')]
+  const ts = textField(item, 'ts') ?? textField(field(item, 'message'), 'ts')
+  return [textField(item, 'channel'), ts]
 }
 
 /**
@@ -84,7 +86,7 @@ export function isBroadcast(payload: JsonValue): boolean {
  *
  * Usually just the message's own, but a thread reply is the case that breaks
  * that: `chat.jsonl` renders `conversations.history`, which returns parents
- * only, so a reply is in no day file at all. What changed is the *parent's*
+ * only, so a reply is in no day's chat. What changed is the *parent's*
  * row, whose `reply_count` and `latest_reply` the same listing carries, in the
  * parent's day. A reply to a week-old thread therefore refreshes a week-old
  * directory and leaves today's alone.

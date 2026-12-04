@@ -27,6 +27,8 @@ import {
 } from '../../tests/fixtures/mcp_server.ts'
 import { GWS } from '../commands/cli/builtin/gws/index.ts'
 import { mcpCli } from '../commands/cli/mcp/index.ts'
+import { openapiCli } from '../commands/cli/openapi/index.ts'
+import { servedOpenapi, TITLE as OPENAPI_TITLE } from '../../tests/fixtures/openapi_server.ts'
 import { registerCliSpec, unregisterCliSpec } from '../commands/cli/specs.ts'
 import { PythonRuntime } from '../runtime/python/base.ts'
 import { registerRuntime } from '../runtime/table.ts'
@@ -1446,7 +1448,11 @@ describe('an MCP CLI snapshot', () => {
       expect(raw.includes(auth.token)).toBe(false)
       const state = (await readSnapshotTar(new Uint8Array(raw))) as { clis: CLISnapshot[] }
       const entry = state.clis[0]
-      expect(entry?.config).toEqual({ url: fake.url, auth: { ...auth, token: REDACTED_SECRET } })
+      expect(entry?.config).toEqual({
+        url: fake.url,
+        auth: { ...auth, token: REDACTED_SECRET },
+        flags: false,
+      })
       expect(entry?.mcp?.title).toBe(MCP_TITLE)
       expect(entry?.mcp?.tools[0]?.input_schema).toEqual({ type: 'object', properties: {} })
       await expect(Workspace.load(path)).rejects.toThrow(/clis= must include/)
@@ -1486,6 +1492,98 @@ describe('an MCP CLI snapshot', () => {
       await clone.close()
       await ws.close()
       await fake.close()
+    }
+  })
+})
+
+describe('an OpenAPI CLI snapshot', () => {
+  it('loads offline with its token redacted', async () => {
+    const path = join(tempDir, 'openapi.tar')
+    const fake = await servedOpenapi()
+    const config = {
+      spec: fake.specUrl,
+      base_url: fake.url,
+      auth: { type: 'bearer', token: 's3cr3t-token' },
+      headers: { 'X-Tenant': 's3cr3t-tenant' },
+    }
+    try {
+      const ws = new Workspace({ '/data': new RAMVFS() })
+      ws.registerCli('items', await openapiCli(config), config)
+      await ws.snapshot(path)
+      await ws.close()
+      const raw = readFileSync(path)
+      expect(raw.includes('s3cr3t-token')).toBe(false)
+      expect(raw.includes('s3cr3t-tenant')).toBe(false)
+      const state = (await readSnapshotTar(new Uint8Array(raw))) as { clis: CLISnapshot[] }
+      const entry = state.clis[0]
+      expect(entry?.openapi?.title).toBe(OPENAPI_TITLE)
+      expect(entry?.openapi?.operations.map((op) => op.name)).toEqual([
+        'list-items',
+        'create-item',
+        'replace-item',
+      ])
+      const fetched = fake.specAuth.length
+      const restored = await Workspace.load(path, {}, {}, { items: config })
+      try {
+        const help = await restored.shell('items --help')
+        expect(help.stdoutText).toContain(OPENAPI_TITLE)
+        const handlers = restored.clis().get('items')?.cli.handlers
+        expect([handlers?.['list-items']?.write, handlers?.['create-item']?.write]).toEqual([
+          false,
+          true,
+        ])
+        const called = await restored.shell(`items replace-item '{"id__path": "a b", "id": "x"}'`)
+        const seen = JSON.parse(called.stdoutText) as {
+          path: string
+          body: string
+          headers: Record<string, string>
+        }
+        expect([seen.path, seen.body, seen.headers.authorization]).toEqual([
+          '/items/a%20b',
+          'id=x',
+          'Bearer s3cr3t-token',
+        ])
+        expect(fake.specAuth.length).toBe(fetched)
+      } finally {
+        await restored.close()
+      }
+    } finally {
+      await fake.close()
+    }
+  })
+})
+
+describe('a flag-mode CLI snapshot', () => {
+  it('loads back taking options', async () => {
+    const path = join(tempDir, 'flags.tar')
+    const mcpFake = await servedMcp()
+    const apiFake = await servedOpenapi()
+    const mcpConfig = { url: mcpFake.url, auth: { type: 'bearer', token: MCP_TOKEN } }
+    const apiConfig = { spec: apiFake.specUrl, base_url: apiFake.url }
+    try {
+      const ws = new Workspace({ '/data': new RAMVFS() })
+      ws.registerCli('fx', await mcpCli({ ...mcpConfig, flags: true }), mcpConfig)
+      ws.registerCli('items', await openapiCli({ ...apiConfig, flags: true }), apiConfig)
+      await ws.snapshot(path)
+      await ws.close()
+      const state = (await readSnapshotTar(new Uint8Array(readFileSync(path)))) as {
+        clis: CLISnapshot[]
+      }
+      const saved = Object.fromEntries(state.clis.map((entry) => [entry.name, entry]))
+      expect([saved.fx?.mcp?.flags, saved.items?.openapi?.flags]).toEqual([true, true])
+      const restored = await Workspace.load(path, {}, {}, { fx: mcpConfig, items: apiConfig })
+      try {
+        const added = await restored.shell('fx add-item --name pear')
+        const called = await restored.shell('items replace-item --id-path a --id x')
+        expect([added.exitCode, added.stdoutText]).toEqual([0, 'added pear\n'])
+        expect(called.exitCode).toBe(0)
+        expect((JSON.parse(called.stdoutText) as { body: string }).body).toBe('id=x')
+      } finally {
+        await restored.close()
+      }
+    } finally {
+      await mcpFake.close()
+      await apiFake.close()
     }
   })
 })

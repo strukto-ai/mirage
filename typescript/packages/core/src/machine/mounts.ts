@@ -314,19 +314,37 @@ export function sourceName(workspaceId: string, machine: string): string {
   return `${SSHFS_SOURCE_PREFIX}${escapeName(workspaceId)}.${escapeName(machine)}`
 }
 
-/** The machine command that lazily unmounts `prefix`. */
-function unmountLine(prefix: string): string {
+/**
+ * The machine command that lazily unmounts `prefix` while `source` is the
+ * mount on top of it, so one run late, after the prefix was served again,
+ * leaves the new mount be. It fails when the mount table cannot be read.
+ */
+export function unmountLine(prefix: string, source: string): string {
   const path = singleQuote(prefix)
-  return `fusermount3 -uz ${path} || fusermount -uz ${path}`
+  return (
+    `M=${singleQuote(mountField(prefix))} S=${singleQuote(mountField(source, true))} awk ` +
+    `'BEGIN { m = ENVIRON["M"]; s = ENVIRON["S"] } ` +
+    `$2 == m { f = ($1 == s) } END { exit !f }' /proc/mounts; ` +
+    `case $? in 0) fusermount3 -uz ${path} || fusermount -uz ${path};; 1) ;; *) false;; esac`
+  )
 }
 
 /**
  * `unmountLine` on a Mac: forced, as macOS cannot detach a mount lazily, at
- * the mount's real path. Mirrors Python's `darwin_unmount_line`.
+ * the mount's real path, reading what `mount` prints. Mirrors Python's
+ * `darwin_unmount_line`.
  */
-function darwinUnmountLine(point: string): string {
+function darwinUnmountLine(point: string, source: string): string {
   const path = singleQuote(point)
-  return `umount -f ${path} 2>/dev/null || diskutil unmount force ${path}`
+  return (
+    `if t=$(/sbin/mount); then printf '%s\\n' "$t" | ` +
+    `P=${path} S=${singleQuote(source)} awk ` +
+    `'BEGIN { p = " on " ENVIRON["P"] " ("; s = ENVIRON["S"] p } ` +
+    `index($0, p) { f = (index($0, s) == 1) } END { exit !f }'; ` +
+    'else (exit 2); fi; ' +
+    `case $? in 0) umount -f ${path} 2>/dev/null || ` +
+    `diskutil unmount force ${path};; 1) ;; *) false;; esac`
+  )
 }
 
 /**
@@ -462,14 +480,14 @@ export function darwinRunningLine(source: string): string {
  * arguments, as an sshfs serving it has, reading `/proc` as `runningLine`
  * does, so it never kills itself. SIGKILL: what the server never answered
  * can no longer land, and only the daemon's death frees a program blocked
- * on the mount.
+ * on the mount. It fails when a kill failed and its program still runs.
  */
 export function killLine(source: string): string {
   return (
-    "for p in /proc/[0-9]*; do tr '\\0\\n' '\\n\\001' <\"$p/cmdline\" 2>/dev/null | " +
+    "r=0; for p in /proc/[0-9]*; do tr '\\0\\n' '\\n\\001' <\"$p/cmdline\" 2>/dev/null | " +
     `S=${singleQuote(source.replaceAll('\n', '\x01'))} awk ` +
     `'BEGIN { s = ENVIRON["S"] } $0 == s { f = 1 } END { exit !f }' && ` +
-    'kill -KILL "${p#/proc/}" 2>/dev/null; done; :'
+    '{ kill -KILL "${p#/proc/}" 2>/dev/null || [ ! -d "$p" ] || r=1; }; done; [ "$r" = 0 ]'
   )
 }
 
@@ -479,11 +497,11 @@ export function killLine(source: string): string {
  */
 export function darwinKillLine(source: string): string {
   return (
-    'for p in $(ps -axww -o pid=,command= 2>/dev/null | ' +
+    'r=0; for p in $(ps -axww -o pid=,command= 2>/dev/null | ' +
     `S=${singleQuote(source)} awk ` +
     `'BEGIN { s = " " ENVIRON["S"] " " } ` +
-    `index(" " $0 " ", s) { print $1 }'); ` +
-    'do kill -KILL "$p" 2>/dev/null; done; :'
+    `index(" " $0 " ", s) { print $1 }'); do ` +
+    'kill -KILL "$p" 2>/dev/null || ! ps -p "$p" >/dev/null 2>&1 || r=1; done; [ "$r" = 0 ]'
   )
 }
 
@@ -495,22 +513,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function within(task: Promise<void>, ms: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    await Promise.race([
-      task,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`still running after ${String(ms)} ms`))
-        }, ms)
-      }),
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 interface Served {
   // The sshfs's source, its own to this serve.
   source: string
@@ -519,7 +521,11 @@ interface Served {
   // Settles when the server ends, never rejecting: `failure` says why.
   serving: Promise<void>
   ended: boolean
+  // Whether a lost connection ended it, its mount maybe still listed.
+  cut: boolean
   failure: Error | null
+  // Its pipe's stop and the server's end, once begun (`end`).
+  ending: Promise<void> | null
 }
 
 /**
@@ -615,6 +621,12 @@ export class MachineMounts {
   private readonly directories = new Map<string, { row: MountRow | null; directory: boolean }>()
   // Each kill of an ended server's sshfs still running, which close stops.
   private readonly kills = new Set<AbortController>()
+  // Each source a lost connection cut, with its prefix, until its kill went
+  // through.
+  private readonly cut = new Map<string, string>()
+  // Each dropped prefix whose unmount has not gone through, with the source
+  // it unmounts, which close unmounts if still on top.
+  private readonly detach = new Map<string, string>()
   // When each served sshfs source's mount began keeping answers, so a change
   // made before it is not waited out.
   private since = new Map<string, number>()
@@ -681,15 +693,74 @@ export class MachineMounts {
   }
 
   /**
-   * Record the line for `sync`, bring the mounts in step, then refuse a line
-   * that may not run: one from a cwd other than `/` that ssh serves no mount
-   * for (126), one the session's restrictions reach past the dispatcher, as a
-   * policy refuses it (126), one the machine cannot serve because another
-   * session or another sshfs holds it, or another mount covers it (1), and
-   * one over a mount of the machine's own that is gone (126). Null when the
-   * line may run, which first waits out what the machine's kernel may still
-   * hold of a change another made under what it is served. A refusal says
-   * why on `errors`.
+   * Refuse a line by the rules that need nothing from the machine, so a
+   * refused line never reaches it: one from a cwd other than `/` that ssh
+   * serves no mount for (126), and one under rules that name paths or a
+   * mount, which this transport cannot enforce (126). Null when the line may
+   * go on to `validate`. A refusal says why on `errors`. A refused line is
+   * recorded for `sync` here, and one that goes on by `validate`, so each
+   * line's `sync` finds its own. Mirrors Python's
+   * `MachineMounts.local_refusal`.
+   */
+  async localRefusal(
+    binding: WorkspaceBinding | null,
+    cwd: string,
+    errors: OutputFn,
+  ): Promise<RunResult | null> {
+    const files = binding?.files ?? null
+    const getSession = binding?.getSession ?? null
+    const mountPrefixes = binding?.mountPrefixes ?? null
+    if (binding === null || files === null || getSession === null || mountPrefixes === null) {
+      throw new Error(`${this.provider}: mountType needs the machine in a workspace`)
+    }
+    const seen = rstripSlash(cwd)
+    const local = binding.machinePrefixes(this.machine)
+    if (
+      this.servesAll &&
+      seen !== '' &&
+      ![...servedPrefixes(mountPrefixes(), local), ...local]
+        .map((p) => rstripSlash(p))
+        .some((p) => seen === p || seen.startsWith(`${p}/`))
+    ) {
+      this.holdLine()
+      await errors(
+        new TextEncoder().encode(
+          `${this.provider}: the machine cannot see the working directory ${seen}; cd into a mount first\n`,
+        ),
+      )
+      return { exitCode: CANNOT_EXECUTE_STATUS }
+    }
+    const rules = getCurrentSession()?.commands
+    if (
+      rules != null &&
+      ruleTable(rules).some((rule) => (rule.paths?.length ?? 0) > 0 || rule.mount)
+    ) {
+      this.holdLine()
+      return refusedRun(
+        this.provider,
+        'this file transport cannot enforce program-specific path rules',
+        errors,
+      )
+    }
+    return null
+  }
+
+  /** Record the running line for `sync`, which lets it go. */
+  private holdLine(): void {
+    const { stop, writeHeld } = currentCaller()
+    this.lines.push({ stop, writeHeld, lent: new Set() })
+  }
+
+  /**
+   * Refuse what `localRefusal` refuses again, against the mounts as they are
+   * once the machine is reached, then record the line for `sync`, bring the
+   * mounts in step, and refuse a line that may not run: one the session's
+   * restrictions reach past the dispatcher, as a policy refuses it (126), one
+   * the machine cannot serve because another session or another sshfs holds
+   * it, or another mount covers it (1), and one over a mount of the machine's
+   * own that is gone (126). Null when the line may run, which first waits out
+   * what the machine's kernel may still hold of a change another made under
+   * what it is served. A refusal says why on `errors`.
    */
   async validate(
     binding: WorkspaceBinding | null,
@@ -697,6 +768,8 @@ export class MachineMounts {
     errors: OutputFn,
     signal?: AbortSignal,
   ): Promise<RunResult | null> {
+    const early = await this.localRefusal(binding, cwd, errors)
+    if (early !== null) return early
     const refuse = async (said: string, exitCode: number): Promise<RunResult> => {
       await errors(new TextEncoder().encode(said))
       return { exitCode }
@@ -707,38 +780,15 @@ export class MachineMounts {
     if (binding === null || files === null || getSession === null || mountPrefixes === null) {
       throw new Error(`${this.provider}: mountType needs the machine in a workspace`)
     }
-    const { stop, writeHeld } = currentCaller()
-    this.lines.push({ stop, writeHeld, lent: new Set() })
-    const begun = binding.changes?.now() ?? 0
-    const seen = rstripSlash(cwd)
-    const local = binding.machinePrefixes(this.machine)
-    if (
-      this.servesAll &&
-      seen !== '' &&
-      ![...servedPrefixes(mountPrefixes(), local), ...local]
-        .map((p) => rstripSlash(p))
-        .some((p) => seen === p || seen.startsWith(`${p}/`))
-    )
-      return refuse(
-        `${this.provider}: the machine cannot see the working directory ${seen}; cd into a mount first\n`,
-        CANNOT_EXECUTE_STATUS,
-      )
     const current = getCurrentSession()
-    const rules = current?.commands
-    if (
-      rules != null &&
-      ruleTable(rules).some((rule) => (rule.paths?.length ?? 0) > 0 || rule.mount)
-    )
-      return refusedRun(
-        this.provider,
-        'this file transport cannot enforce program-specific path rules',
-        errors,
-      )
     if (current === null) {
       throw new Error(
         `${this.provider}: mountType serves a session's view, and this line runs as none`,
       )
     }
+    this.holdLine()
+    const begun = binding.changes?.now() ?? 0
+    const local = binding.machinePrefixes(this.machine)
     const refusal = await this.locked(async () => {
       const id = binding.processes?.workspaceId ?? ''
       if (this.served.size === 0) this.name = id === '' ? this.random : sourceName(id, this.machine)
@@ -852,6 +902,26 @@ export class MachineMounts {
    */
   forget(): void {
     this.seen = null
+  }
+
+  /**
+   * The connection to the machine went: a pause and resume, or a machine
+   * gone. Each served prefix's pipe went with it, though its server may
+   * never hear so, and a machine resumed from a snapshot still lists the
+   * mount, its sshfs or mirage-fuse blocked on a pipe nobody answers. Each
+   * server is ended now, within `UNMOUNT_WAIT_SECONDS`, and the next line
+   * kills what served the prefix and unmounts it before serving it again.
+   * Mirrors Python's `MachineMounts.disconnected`.
+   */
+  disconnected(): void {
+    this.seen = null
+    for (const [prefix, entry] of this.served) {
+      if (entry.cut) continue
+      entry.ended = true
+      entry.cut = true
+      this.cut.set(entry.source, prefix)
+      void this.end(prefix, entry, true)
+    }
   }
 
   /** Unmount every served prefix and end its SFTP server. */
@@ -1064,7 +1134,8 @@ export class MachineMounts {
     this.seen = null
     for (const p of [...every, ...served, ...this.served.keys()]) this.looked.add(p)
     let present = await this.table(signal)
-    for (const p of this.served.keys()) if (!ended.includes(p) && !present.has(p)) ended.push(p)
+    for (const [p, entry] of this.served)
+      if (!ended.includes(p) && (entry.ended || !present.has(p))) ended.push(p)
     const own = [...every]
       .filter(
         (p) =>
@@ -1105,7 +1176,7 @@ export class MachineMounts {
     const dropped = [...this.served.keys()].filter(
       (p) => !wanted.includes(p) || ended.includes(p) || resized.includes(p),
     )
-    for (const prefix of dropped) await this.drop(prefix, present)
+    for (const prefix of dropped) await this.drop(prefix, present, signal)
     // What a drop unmounted is gone from the machine: a prefix served again
     // records what is under it now, not its old sshfs.
     if (dropped.length > 0) present = await this.table(signal)
@@ -1146,7 +1217,7 @@ export class MachineMounts {
           )
         }
       } catch (err) {
-        await this.unmount()
+        await this.unmount(signal)
         throw err
       }
     }
@@ -1220,9 +1291,21 @@ export class MachineMounts {
   ): Promise<void> {
     this.under.set(prefix, JSON.stringify(present.get(prefix) ?? null))
     const [old, kind] = present.get(prefix) ?? ['', '']
+    await this.killCut(prefix, signal)
     if (SERVED_KINDS.has(kind) && this.ours(old, prefix) && !this.sources.has(old))
       await this.reclaim(old, prefix, signal)
-    else if (SERVED_KINDS.has(kind)) await this.run(this.unmountLine(prefix), signal)
+    else if (
+      SERVED_KINDS.has(kind) &&
+      !(await this.tearDown(
+        this.unmountLine(prefix, old),
+        `unmounting ${prefix} in the machine`,
+        signal,
+      )) &&
+      this.cut.has(old)
+    )
+      throw new Error(
+        `${this.provider}: cannot kill or unmount the ${this.program} left on ${prefix}, so it was not served again`,
+      )
     const point = await this.mountpoint(prefix, folder, signal)
     const logPath = `${folder}/${this.program}-${crypto.randomUUID().replaceAll('-', '')}.log`
     const log = singleQuote(logPath)
@@ -1241,7 +1324,9 @@ export class MachineMounts {
       server,
       serving: Promise.resolve(),
       ended: false,
+      cut: false,
       failure: null,
+      ending: null,
     }
     entry.serving = Promise.resolve(
       runDetached(() => SERVED_BY.run(this.machine, () => server.serve(pipe.reader, pipe.writer))),
@@ -1299,16 +1384,18 @@ export class MachineMounts {
 
   /**
    * Kill the sshfs of a prefix whose server ended, unless a line dropped it
-   * already: a program blocked on the mount then gets an error rather than
-   * hanging. With no work on the machine no program of Mirage's is blocked,
-   * and the server most likely ended as the machine paused itself, so the
-   * sshfs is left for the next line. The next line unmounts it and serves
-   * the prefix again, as for any server that ended; a kill that lands late, even after a restart,
+   * already or a lost connection ended it: a program blocked on the mount
+   * then gets an error rather than hanging. With no work on the machine no
+   * program of Mirage's is blocked, and the server most likely ended as the
+   * machine paused itself, so the sshfs is left for the next line. The next
+   * line unmounts it and serves the prefix again, as for any server that
+   * ended; a kill that lands late, even after a restart,
    * reaches only this serve's sshfs, never the one serving the prefix again. A kill the machine does
    * not answer is let go after `UNMOUNT_WAIT_SECONDS`, or when the mounts
    * close.
    */
   private ended(prefix: string, entry: Served): void {
+    if (entry.ended) return
     entry.ended = true
     if (this.served.get(prefix) !== entry || !this.working()) return
     const kill = new AbortController()
@@ -1347,7 +1434,7 @@ export class MachineMounts {
       mergeSignals(signal, AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)),
     )
     const done = await this.run(
-      this.unmountLine(prefix),
+      this.unmountLine(prefix, source),
       mergeSignals(signal, AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)),
     )
     if (done.exitCode !== 0) {
@@ -1412,10 +1499,13 @@ export class MachineMounts {
     return prefix
   }
 
-  /** The command that unmounts `prefix`, at its real path on a Mac. */
-  private unmountLine(prefix: string): string {
-    if (this.darwin === true) return darwinUnmountLine(this.points.get(prefix) ?? prefix)
-    return unmountLine(prefix)
+  /**
+   * The command that unmounts `prefix` while `source` is on top of it, at
+   * its real path on a Mac.
+   */
+  private unmountLine(prefix: string, source: string): string {
+    if (this.darwin === true) return darwinUnmountLine(this.points.get(prefix) ?? prefix, source)
+    return unmountLine(prefix, source)
   }
 
   /** The command that kills what serves `source`. */
@@ -1460,52 +1550,176 @@ export class MachineMounts {
 
   /**
    * Unmount `prefix` if the mount on top is still this instance's, then end
-   * its SFTP server.
+   * its server. The sshfs or mirage-fuse of a server a lost connection
+   * ended is killed first: it is blocked on a pipe nobody answers, and a
+   * lazy unmount alone leaves it so. Each command is let go
+   * after `UNMOUNT_WAIT_SECONDS`, warning. A cut server's end began as the
+   * connection went, and the line never waits on it. A kill not gone
+   * through, or one `signal` stopped, leaves the source cut for the next
+   * serve of `prefix` or close; an unmount not gone through is left to
+   * close.
    */
   private async drop(
     prefix: string,
     present: ReadonlyMap<string, [string, string]>,
+    signal?: AbortSignal,
   ): Promise<void> {
     const entry = this.served.get(prefix)
     if (entry === undefined) return
     this.served.delete(prefix)
     this.under.delete(prefix)
     this.sized.delete(prefix)
-    if (present.get(prefix)?.[0] === entry.source) {
-      try {
-        const done = await this.run(this.unmountLine(prefix))
-        if (done.exitCode !== 0) {
-          console.warn(
-            `${this.provider}: unmounting ${prefix} in the machine failed: ${said(done.stderr)}`,
-          )
-        }
-      } catch (err) {
-        console.warn(`${this.provider}: unmounting ${prefix} in the machine failed:`, err)
-      }
-    }
+    const onTop = present.get(prefix)?.[0] === entry.source
+    if (onTop) this.detach.set(prefix, entry.source)
+    if (entry.cut) await this.killCut(prefix, signal)
+    if (
+      onTop &&
+      (await this.tearDown(
+        this.unmountLine(prefix, entry.source),
+        `unmounting ${prefix} in the machine`,
+      ))
+    )
+      this.detach.delete(prefix)
+    if (!entry.cut) await this.end(prefix, entry)
+  }
+
+  /**
+   * Kill the sshfs serving `source`, let go after `UNMOUNT_WAIT_SECONDS`,
+   * warning when it fails. Mirrors Python's `MachineMounts._kill`.
+   *
+   * @param prefix the served mountpoint, for the warning.
+   * @param source the sshfs's source.
+   * @param signal the line's abort signal, which stops the wait.
+   * @returns whether the kill went through.
+   */
+  private async kill(prefix: string, source: string, signal?: AbortSignal): Promise<boolean> {
+    const what = `killing the ${this.program} for ${prefix}`
+    const deadline = mergeSignals(signal, AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000))
     try {
-      await entry.pipe.stop()
-      await within(entry.serving, UNMOUNT_WAIT_SECONDS * 1000)
-      if (entry.failure !== null) throw entry.failure
+      const killed = await abortable(this.run(this.killLine(source), deadline), deadline)
+      if (killed.exitCode === 0) return true
+      console.warn(`${this.provider}: ${what} failed: ${said(killed.stderr)}`)
     } catch (err) {
-      console.warn(`${this.provider}: ending the file server for ${prefix} failed:`, err)
+      signal?.throwIfAborted()
+      console.warn(`${this.provider}: ${what} failed:`, err)
+    }
+    return false
+  }
+
+  /**
+   * Kill each sshfs or mirage-fuse a lost connection cut that served
+   * `prefix`, and forget it once its kill went through; one not gone
+   * through is tried again by the next serve of `prefix` or by close.
+   * Mirrors Python's `MachineMounts._kill_cut`.
+   *
+   * @param prefix the served mountpoint.
+   * @param signal the line's abort signal, which leaves what is not killed
+   *   yet to the next serve or close.
+   */
+  private async killCut(prefix: string, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted === true) return
+    for (const [source, at] of [...this.cut]) {
+      if (at === prefix && (await this.kill(prefix, source, signal))) this.cut.delete(source)
     }
   }
 
-  private async unmount(): Promise<void> {
-    let present = new Map<string, [string, string]>()
-    if (this.served.size > 0) {
+  /**
+   * Run one command of a teardown, let go after `UNMOUNT_WAIT_SECONDS`,
+   * warning when it fails.
+   *
+   * @param line the command.
+   * @param what what it does, for the warning.
+   * @param signal the line's, whose abort propagates.
+   * @returns whether it went through.
+   */
+  private async tearDown(line: string, what: string, signal?: AbortSignal): Promise<boolean> {
+    const deadline = mergeSignals(signal, AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000))
+    try {
+      const done = await abortable(this.run(line, deadline), deadline)
+      if (done.exitCode === 0) return true
+      console.warn(`${this.provider}: ${what} failed: ${said(done.stderr)}`)
+    } catch (err) {
+      signal?.throwIfAborted()
+      console.warn(`${this.provider}: ${what} failed:`, err)
+    }
+    return false
+  }
+
+  /**
+   * Stop `entry`'s pipe and wait for its server to end, once however often
+   * asked, let go after `UNMOUNT_WAIT_SECONDS` in all. A failure warns, or
+   * only logs once a lost connection cut the pipe (`quiet`).
+   *
+   * @param prefix the served prefix, for the message.
+   * @param entry what serves it.
+   * @param quiet whether a lost connection cut the pipe.
+   */
+  private end(prefix: string, entry: Served, quiet = false): Promise<void> {
+    entry.ending ??= (async () => {
+      const deadline = AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)
       try {
-        present = await this.table()
+        await abortable(entry.pipe.stop(), deadline)
+        await abortable(entry.serving, deadline)
+        if (entry.failure !== null) throw entry.failure
+      } catch (err) {
+        const failed = `${this.provider}: ending the file server for ${prefix} failed:`
+        if (quiet) logger.debug?.(`${failed} ${String(err)}`)
+        else console.warn(failed, err)
+      }
+    })()
+    return entry.ending
+  }
+
+  /**
+   * Unmount every served prefix and every unmount a drop left undone, and
+   * kill each source a lost connection cut. Mirrors Python's
+   * `MachineMounts._unmount`.
+   *
+   * @param signal the line's abort signal: once aborted, the cut sources are
+   *   left to the next serve or close.
+   */
+  private async unmount(signal?: AbortSignal): Promise<void> {
+    let present = new Map<string, [string, string]>()
+    if (this.served.size > 0 || this.cut.size > 0 || this.detach.size > 0) {
+      try {
+        const deadline = AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)
+        present = await abortable(this.table(deadline), deadline)
       } catch (err) {
         console.warn(
           `${this.provider}: reading the mount table to unmount failed; unmounting every served prefix:`,
           err,
         )
-        present = new Map([...this.served].map(([p, entry]) => [p, [entry.source, this.kind]]))
+        present = new Map([
+          ...[...this.detach].map(([p, source]): [string, [string, string]] => [
+            p,
+            [source, this.kind],
+          ]),
+          ...[...this.served].map(([p, entry]): [string, [string, string]] => [
+            p,
+            [entry.source, this.kind],
+          ]),
+        ])
       }
     }
-    for (const prefix of [...this.served.keys()]) await this.drop(prefix, present)
+    const pending = [...this.detach].sort(([a], [b]) => compareCodePoints(a, b))
+    const detached = new Set(
+      [...this.served].filter(([p, entry]) => present.get(p)?.[0] === entry.source).map(([p]) => p),
+    )
+    for (const prefix of [...this.served.keys()]) await this.drop(prefix, present, signal)
+    for (const prefix of [...new Set(this.cut.values())].sort(compareCodePoints))
+      await this.killCut(prefix, signal)
+    for (const [prefix, source] of pending) {
+      if (
+        (detached.has(prefix) ||
+          present.get(prefix)?.[0] !== source ||
+          (await this.tearDown(
+            this.unmountLine(prefix, source),
+            `unmounting ${prefix} in the machine`,
+          ))) &&
+        this.detach.get(prefix) === source
+      )
+        this.detach.delete(prefix)
+    }
     this.seen = null
   }
 }

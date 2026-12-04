@@ -32,13 +32,13 @@ import { newLineId } from '../../execution/context.ts'
 import { share } from '../../io/async_line_iterator.ts'
 import { type ByteSource, IOResult } from '../../io/types.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
-import type { HandOff } from '../../policy/types.ts'
+import type { Claimant, HandOff } from '../../policy/types.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { CallStack } from '../../shell/call_stack.ts'
-import type { JobConsole } from '../../shell/console/index.ts'
+import { Channel, type JobConsole } from '../../shell/console/index.ts'
 import { SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
 import { ArithError, ExitSignal, PipeClosed, ReadonlyVariableError } from '../../shell/errors.ts'
 import {
@@ -77,7 +77,9 @@ import { LineHandle } from '../../execution/line/handle.ts'
 import { aliasMark, aliasView } from '../executor/builtins/alias/index.ts'
 import { installExecRedirects } from '../executor/builtins/exec/index.ts'
 import { handleTest, handleUnset } from '../executor/builtins/index.ts'
+import { brokenPipe, writerWords } from '../executor/broken_pipe.ts'
 import { builtinError, fail, isValidName, result } from '../executor/builtins/shared.ts'
+import { runShellFunction } from '../executor/command/functions.ts'
 import type { ExecuteNodeOpts } from '../executor/command/types.ts'
 import { type ExecuteNodeDeps, withOpts } from '../executor/deps.ts'
 import {
@@ -91,6 +93,8 @@ import {
   handleWhile,
   isUnwinding,
   LoopSignal,
+  type CallResume,
+  type CommandAdmit,
 } from '../executor/control.ts'
 import { drained, reportJobs, reportReaped, startShell, tell } from '../executor/background.ts'
 import { handleConnection, handlePipe, handleSubshell } from '../executor/pipes.ts'
@@ -109,12 +113,20 @@ import { expandArith, expandNode } from '../expand/node.ts'
 import { expandAndClassify } from '../expand/parts.ts'
 import { expandRedirect } from '../expand/redirects.ts'
 import type { ExecuteFn } from '../expand/types.ts'
+import { Consumer, type FunctionTarget } from '../lookup/types.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import { sessionEntry, type SessionState } from '../session/session.ts'
 import { bindLastWord, positionalParams, sessionArith } from '../session/state.ts'
 import { ExecutionNode } from '../types.ts'
-import { type Admitted, admitRedirect, admitTest, isBareExec } from './admission.ts'
+import {
+  type Admitted,
+  admitRedirect,
+  admitTest,
+  isBareExec,
+  loopCommandGate,
+  loopCommandHeld,
+} from './admission.ts'
 import { executeAssignment } from './assignment.ts'
 import { executeCommand } from './command_dispatch.ts'
 import { executeDeclaration } from './declaration.ts'
@@ -492,6 +504,7 @@ async function runRedirected(
       stdin,
       expand,
       redirectGate(context, registry, namespace),
+      (path) => namespace.sessionLinks(context.session).follow(path),
     )
   }
   // A heredoc's operator line reads the routed stdout, so then it is
@@ -699,7 +712,13 @@ export async function executeNode(
   await lineHandle.checkpoint(deps.signal ?? context.frame.abortSignal ?? undefined)
   // The node's own `<(...)` files go when it ends, so a command still
   // reading one is read out first.
-  const processSubs = new ProcessSubScope(context, deps.registry, deps.jobTable, deps.signal)
+  const processSubs = new ProcessSubScope(
+    context,
+    deps.registry,
+    deps.jobTable,
+    deps.signal,
+    deps.sink,
+  )
   const previous = context.frame.processSub
   context.frame.processSub = processSubs.open
   const writers = context.frame.writers
@@ -744,12 +763,9 @@ export async function executeNode(
       }
       if (context.frame.diagnostics.length > 0) {
         const err = diagnosticStderr(node, context)
-        const existing = await io.materializeStderr()
-        const merged = new Uint8Array(err.length + existing.length)
-        merged.set(err)
-        merged.set(existing, err.length)
-        io.stderr = merged
-        execNode.stderr = merged
+        if (deps.sink === undefined) io.stderr = concat([err, await io.materializeStderr()])
+        else await deps.sink.emit(Channel.STDERR, err)
+        execNode.stderr = concat([err, execNode.stderr])
       }
       // A child it reaped is told of after its stderr, with the jobs a signal
       // ended meanwhile, as bash tells once it reaped one.
@@ -1004,6 +1020,77 @@ async function runArith(
   return result(text, { exitCode: value !== 0n ? 0 : 1 })
 }
 
+/**
+ * Whether a command a construct runs on the shell itself may run there, as
+ * the line's placement reads it: the gate answers nothing about it, or no
+ * policy watches it at all, which the second answer says. One the gate
+ * answers goes to the host with that answer, which its own gate reads rather
+ * than asking again; one of a function body the construct runs (`node`
+ * null) goes to the host whenever a policy watches it. `claimants` holds
+ * each command's claimant by its statement's span, found once for the
+ * construct, and `consumer` is what the name must resolve to: the shell's
+ * own builtin, or a function the construct calls. Mirrors Python's
+ * `_loop_command_admitted`.
+ */
+async function loopCommandAdmitted(
+  deps: ExecuteNodeDeps,
+  context: EvaluationContext,
+  claimants: Map<string, Claimant | null>,
+  name: string,
+  words: readonly string[],
+  node: TSNodeLike | null,
+  consumer: Consumer,
+): Promise<[boolean, boolean]> {
+  const session = context.session
+  const registry = deps.registry
+  if (await loopCommandHeld(name, session, registry, context.frame.routing, consumer)) {
+    return [false, true]
+  }
+  if (!(await registry.policies.watchesCommand(name, session.sessionId))) {
+    return [true, false]
+  }
+  if (node === null) return [false, true]
+  const span = `${String(node.startIndex)}:${String(node.endIndex)}`
+  let claimant = claimants.get(span)
+  if (claimant === undefined) {
+    claimant = claimantFor(node, deps.handed)
+    claimants.set(span, claimant)
+  }
+  const answer = await loopCommandGate(name, words, session, registry, deps.namespace, claimant)
+  const [, asked, answers] = answer
+  if (asked === null && answers.length === 0) return [true, true]
+  context.frame.dryGate = { command: [name, ...words], claimant, answer }
+  return [false, true]
+}
+
+/**
+ * Run on from statement `start` a call of the function `name` whose body a
+ * construct ran on the shell up to there, as the command path runs the call,
+ * in a frame of its own called from `node`. Mirrors Python's `_resume_call`.
+ */
+async function resumeCall(
+  deps: ExecuteNodeDeps,
+  recurse: Recurse,
+  context: EvaluationContext,
+  stdin: ByteSource | null,
+  callStack: CallStack,
+  name: string,
+  words: readonly string[],
+  node: TSNodeLike,
+  start: number,
+): Promise<RedirectResult> {
+  const session = context.session
+  const source = session.functions[name]
+  if (source === undefined) throw new Error(`no function ${name} to run on`)
+  session.lineNode = node
+  const target: FunctionTarget = {
+    kind: Consumer.FUNCTION,
+    body: source,
+    site: session.functionSite(name, source),
+  }
+  return runShellFunction(deps, recurse, name, target, words, context, stdin, callStack, start)
+}
+
 /** Run a `for` or `select` over its expanded words. Mirrors Python's `_run_for`. */
 async function runFor(
   deps: ExecuteNodeDeps,
@@ -1015,6 +1102,7 @@ async function runFor(
   callStack: CallStack,
   executeFn: ExecuteFn,
   sink: JobConsole | undefined,
+  resume: CallResume,
 ): Promise<RedirectResult> {
   const session = context.session
   const registry = deps.registry
@@ -1050,8 +1138,23 @@ async function runFor(
       handleSelect(run, variable, resolved, head, body, context, stdin, signal, sink),
     )
   }
+  const claimants = new Map<string, Claimant | null>()
+  const admit: CommandAdmit = (name, words, statement, consumer) =>
+    loopCommandAdmitted(deps, context, claimants, name, words, statement, consumer)
   return callStack.loop(() =>
-    handleFor(run, variable, resolved, head, body, context, executeFn, callStack),
+    handleFor(
+      run,
+      variable,
+      resolved,
+      head,
+      body,
+      context,
+      executeFn,
+      callStack,
+      admit,
+      resume,
+      stdin,
+    ),
   )
 }
 
@@ -1300,29 +1403,43 @@ async function executeNodeBody(
       return sink === undefined ? ran : await drained(sink, ...ran)
     } catch (err) {
       // SIGPIPE ends a program alone; a builtin or a function writes as the
-      // shell, which dies, unless the shell ignores PIPE: then the write
-      // fails, the command says so and ends with 1, and the shell goes on.
-      // What the head expanded to decides (`$cmd` naming printf is the
-      // shell's); a command that never expanded (an alias) leaves it to its
-      // caller.
+      // shell, which dies. When the shell ignores PIPE the write fails
+      // instead: a builtin says so as the shell and ends with 1, a program
+      // in its own words with its own status (`brokenPipe`), and the shell
+      // goes on. What the head expanded to decides (`$cmd` naming printf is
+      // the shell's); a command that never expanded (an alias) leaves it to
+      // its caller.
       if (!(err instanceof PipeClosed) || expanded.words === null) throw err
-      if (!forks(node, session, expanded.words)) {
-        if (!ignoredSignals(session).has(SIGPIPE)) throw err
-        const failed: [ByteSource | null, IOResult, ExecutionNode] = [
+      const program = forks(node, session, expanded.words)
+      if (!ignoredSignals(session).has(SIGPIPE)) {
+        if (!program) throw err
+        return [
           null,
-          new IOResult({
-            exitCode: 1,
-            stderr: builtinError(expanded.words[0] ?? '', 'write error: Broken pipe'),
-          }),
-          new ExecutionNode({ command: getText(node), exitCode: 1 }),
+          new IOResult({ exitCode: SIGPIPE_STATUS }),
+          new ExecutionNode({ command: getText(node), exitCode: SIGPIPE_STATUS }),
         ]
-        return sink === undefined ? failed : await drained(sink, ...failed)
       }
-      return [
+      const [stderr, status] = program
+        ? brokenPipe(expanded.words, session)
+        : [
+            builtinError(writerWords(expanded.words, session)[0] ?? '', 'write error: Broken pipe'),
+            1,
+          ]
+      const failed: [ByteSource | null, IOResult, ExecutionNode] = [
         null,
-        new IOResult({ exitCode: SIGPIPE_STATUS }),
-        new ExecutionNode({ command: getText(node), exitCode: SIGPIPE_STATUS }),
+        new IOResult({ exitCode: status, stderr: stderr.byteLength > 0 ? stderr : null }),
+        new ExecutionNode({ command: getText(node), exitCode: status }),
       ]
+      if (sink === undefined) return failed
+      try {
+        return await drained(sink, ...failed)
+      } catch (error) {
+        if (!(error instanceof PipeClosed)) throw error
+        // Its stderr is the closed pipe too (`{ echo; } 2>&1`): the message
+        // is lost, as bash's is.
+        console.debug(`${expanded.words[0] ?? ''}: its stderr is the closed pipe`)
+        return [null, new IOResult({ exitCode: status }), failed[2]]
+      }
     }
   }
 
@@ -1379,27 +1496,46 @@ async function executeNodeBody(
     return runArith(node, context, executeFn, callStack)
   }
 
-  const run: BodyRun = (nodes, bound, leading) =>
-    executeBody(called, stream, nodes, context, stdin, callStack, bound, leading)
+  const run: BodyRun = (nodes, bound, leading, wrote) =>
+    executeBody(called, stream, nodes, context, stdin, callStack, bound, leading, wrote)
 
   if (kind === NodeKind.COMPOUND) return run(node.namedChildren)
 
+  const claimants = new Map<string, Claimant | null>()
+  const admit: CommandAdmit = (name, words, statement, consumer) =>
+    loopCommandAdmitted(deps, context, claimants, name, words, statement, consumer)
+  const resume: CallResume = (name, words, statement, start) =>
+    resumeCall(called, recurse, context, stdin, callStack, name, words, statement, start)
+
   if (kind === NodeKind.IF) {
     const [branches, elseBody] = getIfBranches(node)
-    return handleIf(run, branches, elseBody, context, executeFn, callStack)
+    return handleIf(run, branches, elseBody, context, executeFn, callStack, admit, resume)
   }
 
   if (scope === ScopeKind.REPEATED) {
     if (kind === NodeKind.CFOR) {
       const [exprs, body] = getCforParts(node)
-      return callStack.loop(() => handleCfor(run, exprs, body, context, executeFn, callStack))
+      return callStack.loop(() =>
+        handleCfor(run, exprs, body, context, executeFn, callStack, admit, resume, stdin),
+      )
     }
     if (kind === NodeKind.FOR || kind === NodeKind.SELECT) {
-      return runFor(deps, kind, node, run, context, stdin, callStack, executeFn, sink)
+      return runFor(deps, kind, node, run, context, stdin, callStack, executeFn, sink, resume)
     }
     const [test, body] = getWhileParts(node)
     return callStack.loop(() =>
-      handleWhile(run, test, body, context, executeFn, callStack, kind === NodeKind.UNTIL),
+      handleWhile(
+        run,
+        test,
+        body,
+        context,
+        executeFn,
+        callStack,
+        kind === NodeKind.UNTIL,
+        admit,
+        resume,
+        stdin,
+      ),
     )
   }
 
@@ -1407,7 +1543,7 @@ async function executeNodeBody(
     if (session.shellOptions.xtrace === true)
       context.frame.diagnostics.push(traceLine(caseHead(node)))
     const word = await expandNode(getCaseWord(node), context, executeFn, callStack)
-    return handleCase(run, word, getCaseItems(node), context, executeFn, callStack)
+    return handleCase(run, word, getCaseItems(node), context, executeFn, callStack, admit, resume)
   }
 
   if (scope === ScopeKind.DEFERRED) {
@@ -1447,7 +1583,17 @@ async function executeNodeBody(
     const admitted = (words: string[]): Promise<Admitted> =>
       admitTest('[[', words, session, registry, deps.namespace, signal, claimant)
     const tree = await expandDoubleBracket(node, context, executeFn, callStack)
-    return handleTest(dispatch, deps.namespace, tree, session, '[[', admitted, signal)
+    return handleTest(
+      dispatch,
+      deps.namespace,
+      tree,
+      session,
+      '[[',
+      admitted,
+      signal,
+      undefined,
+      stdin,
+    )
   }
 
   if (kind === NodeKind.NEGATED) {

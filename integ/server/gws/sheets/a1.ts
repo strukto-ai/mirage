@@ -116,6 +116,22 @@ export function parseA1(sheet: Spreadsheet, range: string): A1Range | null {
   }
 }
 
+// A span the way the API writes one back: a title that is no plain word is
+// quoted, and one cell is no span. The ends are the last row and column.
+export function spanLabel(
+  tab: SheetTab,
+  startRow: number,
+  startCol: number,
+  endRow: number,
+  endCol: number,
+): string {
+  const plain = /^[\p{L}_][\p{L}\p{N}_]*$/u.test(tab.title)
+  const title = plain ? tab.title : `'${tab.title.replaceAll("'", "''")}'`
+  const start = `${colIndexToLetter(startCol)}${String(startRow + 1)}`
+  const end = `${colIndexToLetter(endCol)}${String(endRow + 1)}`
+  return start === end ? `${title}!${start}` : `${title}!${start}:${end}`
+}
+
 export function rangeLabel(
   tab: SheetTab,
   startRow: number,
@@ -124,12 +140,5 @@ export function rangeLabel(
 ): string {
   const rows = Math.max(1, values.length)
   const cols = Math.max(1, ...values.map((r) => r.length))
-  const start = `${colIndexToLetter(startCol)}${String(startRow + 1)}`
-  const end = `${colIndexToLetter(startCol + cols - 1)}${String(startRow + rows)}`
-  return `${tab.title}!${start}:${end}`
-}
-
-export function rangeLabelFor(range: A1Range, requested: string): string {
-  if (requested.includes('!')) return requested
-  return `${range.tab.title}!A1:Z1000`
+  return spanLabel(tab, startRow, startCol, startRow + rows - 1, startCol + cols - 1)
 }

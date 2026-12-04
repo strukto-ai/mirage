@@ -20,6 +20,62 @@ const SEPARATOR: &str = "Expected separator between values";
 const CONTROL: &str =
     "Invalid string: control characters from U+0000 through U+001F must be escaped";
 const SURROGATE: &str = "Invalid \\uXXXX\\uXXXX surrogate pair escape";
+const QUOTED: &str = "Invalid string literal; expected \", but got '";
+const WORD: &str = "Invalid literal";
+const NUMERIC: &str = "Invalid numeric literal";
+
+/// The word a literal token starting with these bytes must spell: `true`,
+/// `false` or `null`.
+fn word(first: Option<u8>, second: Option<u8>) -> Option<&'static [u8]> {
+    match first {
+        Some(b't') => Some(b"true"),
+        Some(b'f') => Some(b"false"),
+        Some(b'n') if second == Some(b'u') => Some(b"null"),
+        _ => None,
+    }
+}
+
+/// The leaf a word spelled whole is.
+fn word_leaf(word: &[u8]) -> Leaf {
+    match word {
+        b"true" => Leaf::Bool(true),
+        b"false" => Leaf::Bool(false),
+        _ => Leaf::Null,
+    }
+}
+
+/// Under values, the number a literal token's text up to its first NUL
+/// is.
+fn number_leaf(text: &[u8]) -> Result<Leaf, &'static str> {
+    std::str::from_utf8(text)
+        .ok()
+        .and_then(number_token)
+        .map(Leaf::Value)
+        .ok_or(NUMERIC)
+}
+
+/// Under values, the leaf a literal token held whole in `bytes`, at most
+/// [`LITERAL`] long, is, as `Token::step` reads it a byte at a time.
+fn literal_leaf(bytes: &[u8]) -> Result<Leaf, &'static str> {
+    if bytes.first() == Some(&b'\'') {
+        return Err(QUOTED);
+    }
+    if let Some(word) = word(bytes.first().copied(), bytes.get(1).copied()) {
+        return if bytes == word {
+            Ok(word_leaf(word))
+        } else {
+            Err(WORD)
+        };
+    }
+    let length = bytes.iter().position(|&ch| ch == 0).unwrap_or(bytes.len());
+    let decimal = bytes[..length]
+        .iter()
+        .fold(Decimal::Start, |decimal, &ch| decimal.byte(ch));
+    if !decimal.valid() {
+        return Err(NUMERIC);
+    }
+    number_leaf(&bytes[..length])
+}
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -129,6 +185,9 @@ enum Leaf {
     String(Bytes),
     /// Under values: a string as it decodes.
     Text(String),
+    /// Under values: a string read whole where an object's key goes, as
+    /// the key it names.
+    Key(Key),
     /// Under values: a number, or an array or object read whole.
     Value(Value),
     Array,
@@ -141,7 +200,7 @@ impl Leaf {
     }
 
     fn is_string(&self) -> bool {
-        matches!(self, Self::String(_) | Self::Text(_))
+        matches!(self, Self::String(_) | Self::Text(_) | Self::Key(_))
     }
 
     /// The value a leaf read under values is.
@@ -154,6 +213,7 @@ impl Leaf {
             Self::Array => Value::array(Vec::new()),
             Self::Object => Value::object(Object::default()),
             Self::Number(..) | Self::String(_) => unreachable!("a leaf kept as text"),
+            Self::Key(_) => unreachable!("a key read where no value goes"),
         }
     }
 }
@@ -349,12 +409,7 @@ struct Token {
 
 impl Token {
     fn literal(bytes: Bytes, after: AfterToken, values: bool) -> Self {
-        let expected: Option<&'static [u8]> = match bytes.get(0) {
-            Some(b't') => Some(b"true"),
-            Some(b'f') => Some(b"false"),
-            Some(b'n') if bytes.get(1) == Some(b'u') => Some(b"null"),
-            _ => None,
-        };
+        let expected = word(bytes.get(0), bytes.get(1));
         Self {
             bytes,
             at: 0,
@@ -422,7 +477,7 @@ impl Token {
                         let run = self.bytes.run_at(text.len());
                         let taken = run.len().min(*length - text.len()).min(*budget);
                         if taken == 0 {
-                            return Some(Err("Invalid numeric literal"));
+                            return Some(Err(NUMERIC));
                         }
                         text.extend_from_slice(&run[..taken]);
                         *budget -= taken;
@@ -432,13 +487,13 @@ impl Token {
                         match number.step(text) {
                             Ok(Some(value)) => return Some(Ok(Leaf::Value(value))),
                             Ok(None) => {}
-                            Err(_) => return Some(Err("Invalid numeric literal")),
+                            Err(_) => return Some(Err(NUMERIC)),
                         }
                     }
                     return None;
                 }
                 if self.bytes.get(0) == Some(b'\'') {
-                    return Some(Err("Invalid string literal; expected \", but got '"));
+                    return Some(Err(QUOTED));
                 }
                 while self.at < self.bytes.len() && *budget > 0 {
                     let ch = self.bytes.get(self.at).unwrap();
@@ -459,16 +514,12 @@ impl Token {
                 }
                 if let Some(pattern) = expected {
                     if !*valid || self.at != pattern.len() {
-                        return Some(Err("Invalid literal"));
+                        return Some(Err(WORD));
                     }
-                    return Some(Ok(match *pattern {
-                        b"true" => Leaf::Bool(true),
-                        b"false" => Leaf::Bool(false),
-                        _ => Leaf::Null,
-                    }));
+                    return Some(Ok(word_leaf(pattern)));
                 }
                 if !decimal.valid() {
-                    return Some(Err("Invalid numeric literal"));
+                    return Some(Err(NUMERIC));
                 }
                 let length = effective.unwrap_or(self.bytes.len());
                 if !self.values {
@@ -476,13 +527,7 @@ impl Token {
                 }
                 let first = self.bytes.run_at(0);
                 if length <= LITERAL && first.len() >= length {
-                    return Some(
-                        std::str::from_utf8(&first[..length])
-                            .ok()
-                            .and_then(number_token)
-                            .map(Leaf::Value)
-                            .ok_or("Invalid numeric literal"),
-                    );
+                    return Some(number_leaf(&first[..length]));
                 }
                 let text = Vec::with_capacity(length);
                 let charge = Charge::open(text.capacity());
@@ -802,7 +847,9 @@ impl Event {
                                 return false;
                             }
                         }
-                        Leaf::Text(_) | Leaf::Value(_) => unreachable!("a leaf read as a value"),
+                        Leaf::Text(_) | Leaf::Key(_) | Leaf::Value(_) => {
+                            unreachable!("a leaf read as a value")
+                        }
                     }
                     self.phase = 6;
                 }
@@ -1287,17 +1334,25 @@ impl Scanner {
                     return Err("Object keys must be strings");
                 }
                 let leaf = self.next.take().unwrap();
-                if let Leaf::Text(text) = leaf {
-                    let key = self.keys.key(&text);
-                    self.give_back(text);
+                let key = match leaf {
+                    Leaf::Text(text) => {
+                        let key = self.keys.key(&text);
+                        self.give_back(text);
+                        Some(key)
+                    }
+                    Leaf::Key(key) => Some(key),
+                    leaf => {
+                        self.discard_leaf(leaf);
+                        None
+                    }
+                };
+                if let Some(key) = key {
                     if let Some(Open::Object(_, slot) | Open::Fields(_, slot)) =
                         self.opened.last_mut()
                     {
                         *slot = Some(key);
                     }
                     self.recharge();
-                } else {
-                    self.discard_leaf(leaf);
                 }
                 self.stack.push(Container::Key);
             }
@@ -1945,6 +2000,73 @@ impl Scanner {
         }
     }
 
+    /// Under values, a string that opened at the last byte read and closes
+    /// in this input with no escape, read in one go: its value made from
+    /// the input, or where an object's key goes the key itself, as the
+    /// token, its decoding and the closing quote would leave them.
+    fn whole_string(&mut self, budget: &mut usize) -> bool {
+        if !self.values || self.config.streaming || !self.token.is_empty() {
+            return false;
+        }
+        let rest = &self.input[self.input_at..];
+        let plain = rest
+            .iter()
+            .take(*budget)
+            .take_while(|b| **b >= 0x20 && **b != b'"' && **b != b'\\')
+            .count();
+        if plain >= *budget || rest[plain..].first() != Some(&b'"') {
+            return false;
+        }
+        let Ok(text) = std::str::from_utf8(&rest[..plain]) else {
+            return false;
+        };
+        let leaf = if matches!(self.stack.last(), Some(Container::Object(_))) {
+            Leaf::Key(self.keys.key(text))
+        } else {
+            Leaf::Value(Value::parsed(text))
+        };
+        self.recharge();
+        self.input_at += plain + 1;
+        self.column = self.column.saturating_add(plain as u64 + 1);
+        self.last_ws = false;
+        *budget = budget.saturating_sub(2 * plain + 1 + plain / 64);
+        self.after_task(AfterToken::String, Ok(leaf));
+        true
+    }
+
+    /// Under values, a literal token that starts at the next byte and ends
+    /// in this input before a byte that delimits it, read in one go: its
+    /// leaf made from the input, as the token, its reading and the
+    /// delimiter would leave them.
+    fn whole_literal(&mut self, budget: &mut usize) -> bool {
+        if !self.values || self.config.streaming || !self.token.is_empty() {
+            return false;
+        }
+        let rest = &self.input[self.input_at..];
+        let plain = rest
+            .iter()
+            .take(*budget)
+            .take_while(|b| literal(**b) && **b != RS)
+            .count();
+        let Some(&ch) = rest.get(plain) else {
+            return false;
+        };
+        if plain == 0 || plain > LITERAL || plain >= *budget || literal(ch) {
+            return false;
+        }
+        let result = literal_leaf(&rest[..plain]);
+        self.input_at += plain + 1;
+        self.column = self.column.saturating_add(plain as u64 + 1);
+        if ch == b'\n' {
+            self.line = self.line.saturating_add(1);
+            self.column = 0;
+        }
+        self.last_ws = false;
+        *budget = budget.saturating_sub(2 * plain + 1);
+        self.after_task(AfterToken::Delimiter(ch), result);
+        true
+    }
+
     fn step(&mut self, out: &mut Vec<u8>) {
         let start = out.len();
         let mut budget = WORK;
@@ -1979,6 +2101,9 @@ impl Scanner {
             if self.ended {
                 return;
             }
+            if self.lex == Lex::String && self.bom >= 3 && self.whole_string(&mut budget) {
+                continue;
+            }
             if self.lex == Lex::String && self.bom >= 3 {
                 let plain = self.input[self.input_at..]
                     .iter()
@@ -1994,6 +2119,9 @@ impl Scanner {
                     budget -= plain;
                     continue;
                 }
+            }
+            if self.lex == Lex::Normal && self.bom >= 3 && self.whole_literal(&mut budget) {
+                continue;
             }
             if self.lex == Lex::Normal && self.bom >= 3 {
                 let plain = self.input[self.input_at..]

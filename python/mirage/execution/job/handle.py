@@ -178,6 +178,13 @@ class JobHandle:
         return self.process.stages[-1].record.shown_pid
 
     @property
+    def ended_by(self) -> int | None:
+        """The signal that ended it, None when it exited or still runs."""
+        if self.signal is not None or self.process is None:
+            return self.signal
+        return self.process.ended_by
+
+    @property
     def named_pids(self) -> list[tuple[int, str]]:
         """Every pid that names it, each with the machine ``ps`` shows it
         on: Mirage's own number, its program's and each stage's."""

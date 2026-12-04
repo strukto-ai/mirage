@@ -578,9 +578,10 @@ impl Shell {
     /// `${BASH_LINENO[@]}`, `${BASH_SOURCE[@]}`, whether the shell is a
     /// `( )` subshell or a forked stage, the bytes left under `max_memory`
     /// (None for no cap), `$LINENO`, `$BASHPID`, the voice the shell's
-    /// own diagnostics lead with, and the time now and when the running
-    /// shell started in epoch microseconds (0 for no clock).
-    #[pyo3(signature = (*, positional, calls, status, pid, last_job, argv0, options, shopts, env_limit, outside, pipe_status, function_names, call_lines, source_files, paren, memory_room, line, bash_pid, voice, err_trap, clock=0, started=0))]
+    /// own diagnostics lead with, the names of the session's functions,
+    /// and the time now and when the running shell started in epoch
+    /// microseconds (0 for no clock).
+    #[pyo3(signature = (*, positional, calls, status, pid, last_job, argv0, options, shopts, env_limit, outside, pipe_status, function_names, call_lines, source_files, paren, memory_room, line, bash_pid, voice, err_trap, functions, clock=0, started=0))]
     #[allow(clippy::too_many_arguments)]
     fn frame(
         &mut self,
@@ -604,6 +605,7 @@ impl Shell {
         bash_pid: u32,
         voice: Bound<'_, PyAny>,
         err_trap: bool,
+        functions: Bound<'_, PyAny>,
         clock: i64,
         started: i64,
     ) -> PyResult<()> {
@@ -664,6 +666,7 @@ impl Shell {
             err_trap,
             clock,
             started,
+            functions: read(&functions)?,
         };
         self.shell_mut()?.apply(frame);
         self.1 = framed;
@@ -1207,10 +1210,69 @@ impl ShellTask {
                 Shell::wrap(shell),
                 run.list,
                 run.test,
+                run.whole,
                 run.start,
                 run.pending,
                 run.framed,
                 py_of(py, &host::diagnostics_out(&run.said))?,
+                run.nodes
+                    .iter()
+                    .map(|&index| self.node(index))
+                    .collect::<Vec<_>>(),
+                run.call
+                    .map(|(name, words, node)| -> PyResult<_> {
+                        Ok((
+                            text_of(py, &name)?,
+                            words
+                                .iter()
+                                .map(|word| text_of(py, word))
+                                .collect::<PyResult<Vec<_>>>()?,
+                            self.node(node),
+                        ))
+                    })
+                    .transpose()?,
+            )
+                .into_pyobject(py)?
+                .into_any(),
+            Ask::Admit {
+                shell,
+                name,
+                words,
+                node,
+            } => (
+                "admit",
+                Shell::wrap(shell),
+                text_of(py, &name)?,
+                words
+                    .iter()
+                    .map(|word| text_of(py, word))
+                    .collect::<PyResult<Vec<_>>>()?,
+                node.map(|node| self.node(node)),
+            )
+                .into_pyobject(py)?
+                .into_any(),
+            Ask::Call {
+                shell,
+                name,
+                words,
+                node,
+            } => (
+                "call",
+                Shell::wrap(shell),
+                text_of(py, &name)?,
+                words
+                    .iter()
+                    .map(|word| text_of(py, word))
+                    .collect::<PyResult<Vec<_>>>()?,
+                node.map(|node| self.node(node)),
+            )
+                .into_pyobject(py)?
+                .into_any(),
+            Ask::Read => ("read",).into_pyobject(py)?.into_any(),
+            Ask::Land { stdout, view } => (
+                "land",
+                Shell::wrap(Inner::new(view)),
+                PyBytes::new(py, &stdout),
             )
                 .into_pyobject(py)?
                 .into_any(),
@@ -1337,8 +1399,83 @@ impl ShellTask {
         )
     }
 
-    fn answer_resumed(&mut self, py: Python<'_>) -> PyResult<()> {
-        self.answer(py, Answer::Resumed)
+    /// Whether a command may run inside its construct, None when the host
+    /// failed to say, which stops the construct, and the shell the task
+    /// lent; `watched` false when no policy watches the command, which
+    /// then runs without asking until the host runs something.
+    #[pyo3(signature = (shell, admitted, watched=true))]
+    fn answer_admitted(
+        &mut self,
+        py: Python<'_>,
+        shell: &Bound<'_, Shell>,
+        admitted: Option<bool>,
+        watched: bool,
+    ) -> PyResult<()> {
+        let inner = shell.borrow_mut().0.take().ok_or_else(running)?;
+        self.answer(
+            py,
+            Answer::Admitted {
+                shell: Box::new(inner),
+                admitted,
+                watched,
+            },
+        )
+    }
+
+    /// The definition a call runs inside its construct, None for the host
+    /// to run the statement, and the shell the task lent; `watched` false
+    /// when no policy watches the call, whose name then runs that
+    /// definition without asking until the host runs something,
+    /// `outside` the bytes the session holds beside its variables as a
+    /// call counts them under max_env (functions, aliases and every
+    /// frame's positional parameters), and `failed` when the host failed
+    /// to say, which stops the construct.
+    #[pyo3(signature = (shell, source, watched=true, outside=0, failed=false))]
+    fn answer_called(
+        &mut self,
+        py: Python<'_>,
+        shell: &Bound<'_, Shell>,
+        source: Option<Bound<'_, PyAny>>,
+        watched: bool,
+        outside: usize,
+        failed: bool,
+    ) -> PyResult<()> {
+        let source = source.as_ref().map(bytes_of).transpose()?;
+        let inner = shell.borrow_mut().0.take().ok_or_else(running)?;
+        self.answer(
+            py,
+            Answer::Called {
+                shell: Box::new(inner),
+                source: (!failed).then_some(source),
+                watched,
+                outside,
+            },
+        )
+    }
+
+    /// The host let others run; `clock` is the time it went on at, in
+    /// epoch microseconds (0 for no clock), and `waiting` whether a
+    /// signal's trap waits for it to run the next statement.
+    #[pyo3(signature = (clock=0, waiting=false))]
+    fn answer_resumed(&mut self, py: Python<'_>, clock: i64, waiting: bool) -> PyResult<()> {
+        self.answer(
+            py,
+            Answer::Resumed {
+                now_us: clock,
+                waiting,
+            },
+        )
+    }
+
+    /// The line read off the construct's input, None for its `read` to
+    /// wait for one.
+    fn answer_read(&mut self, py: Python<'_>, line: Option<&[u8]>) -> PyResult<()> {
+        self.answer(py, Answer::Read(line.map(<[u8]>::to_vec)))
+    }
+
+    /// The host landed what the construct wrote.
+    fn answer_landed(&mut self, py: Python<'_>) -> PyResult<()> {
+        self.answer(py, Answer::Landed)
     }
 
     /// The host could not do what was asked; the operation stops.

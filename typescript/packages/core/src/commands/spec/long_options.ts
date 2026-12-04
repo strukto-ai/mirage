@@ -56,6 +56,27 @@ const GZIP: readonly (readonly string[])[] = [
 
 export const GNU_LONG_OPTIONS: Readonly<Record<string, readonly (readonly string[])[]>> = {
   b2sum: [['--length'], ...CHECKSUM],
+  cksum: [
+    ['--algorithm'],
+    ['--base64'],
+    ['--binary'],
+    ['--check'],
+    ['--debug'],
+    ['--ignore-missing'],
+    ['--length'],
+    ['--quiet'],
+    ['--raw'],
+    ['--status'],
+    ['--strict'],
+    ['--tag'],
+    ['--text'],
+    ['--untagged'],
+    ['--warn'],
+    ['--zero'],
+    ['--help'],
+    ['--version'],
+  ],
+  base32: [['--decode'], ['--ignore-garbage'], ['--wrap'], ['--help'], ['--version']],
   base64: [['--decode'], ['--ignore-garbage'], ['--wrap'], ['--help'], ['--version']],
   basename: [['--multiple'], ['--suffix'], ['--zero'], ['--help'], ['--version']],
   cat: [
@@ -131,6 +152,7 @@ export const GNU_LONG_OPTIONS: Readonly<Record<string, readonly (readonly string
     ['--update'],
     ['--verbose'],
     ['--keep-directory-symlink'],
+    ['--context'],
     ['--help'],
     ['--version'],
   ],
@@ -558,6 +580,7 @@ export const GNU_LONG_OPTIONS: Readonly<Record<string, readonly (readonly string
   sha256sum: CHECKSUM,
   sha384sum: CHECKSUM,
   sha512sum: CHECKSUM,
+  sum: [['--sysv'], ['--help'], ['--version']],
   shuf: [
     ['--echo'],
     ['--input-range'],

@@ -692,23 +692,7 @@ class MachineTable:
             for name, handle in self._handles.items()
             if (ref := _HOLDERS.get(handle)) is not None and ref() is self
         }
-        started = frozenset(
-            name for name, handle in held.items() if handle.started_by_mirage
-        )
-        if destroy:
-            results = await asyncio.shield(self._close_then_destroy(held))
-        elif pause is not None or started:
-            pausing = (pause or frozenset()) | started
-            results = await asyncio.shield(
-                self._close_then_pause(held, pausing)
-            )
-        else:
-            for handle in held.values():
-                _HOLDERS.pop(handle, None)
-            results = await asyncio.gather(
-                *(handle.close() for handle in self._handles.values()),
-                return_exceptions=True,
-            )
+        results = await asyncio.shield(self._close_held(held, pause, destroy))
         failures = [r for r in results if isinstance(r, BaseException)]
         if failures:
             raise (
@@ -716,6 +700,40 @@ class MachineTable:
                 if len(failures) == 1
                 else BaseExceptionGroup("machine close failed", failures)
             )
+
+    async def _close_held(
+        self,
+        held: dict[str, MachineHandle],
+        pause: frozenset[str] | None,
+        destroy: bool,
+    ) -> list[BaseException | None]:
+        """``close``'s body, shielded, so a caller's cancel never leaves its
+        machines running: a machine a connect is still starting is waited
+        for first (``MachineHandle.settled``), so it counts as one Mirage
+        started and is paused too.
+
+        Args:
+            held (dict[str, MachineHandle]): the handles this table held
+                when its close began, by name.
+            pause (frozenset[str] | None): the machines to pause, by name.
+            destroy (bool): remove the machines Mirage started.
+        """
+        await asyncio.gather(*(handle.settled() for handle in held.values()))
+        started = frozenset(
+            name for name, handle in held.items() if handle.started_by_mirage
+        )
+        if destroy:
+            return await self._close_then_destroy(held)
+        if pause is not None or started:
+            return await self._close_then_pause(
+                held, (pause or frozenset()) | started
+            )
+        for handle in held.values():
+            _HOLDERS.pop(handle, None)
+        return await asyncio.gather(
+            *(handle.close() for handle in self._handles.values()),
+            return_exceptions=True,
+        )
 
     async def _close_then_destroy(
         self, held: dict[str, MachineHandle]

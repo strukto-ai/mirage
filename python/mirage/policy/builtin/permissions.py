@@ -13,7 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.policy.base import Policy
-from mirage.policy.match import Outcome, decide
+from mirage.policy.match import Outcome, decide, watches
+from mirage.policy.mixin import CommandScopedMixin
 from mirage.policy.types import (
     Action,
     Ask,
@@ -23,7 +24,7 @@ from mirage.policy.types import (
 )
 
 
-class PermissionsPolicy(Policy):
+class PermissionsPolicy(Policy, CommandScopedMixin):
     """The profile's command trees, enforced.
 
     Seeded by the workspace after ``MountRootPolicy`` (POSIX messages
@@ -48,6 +49,9 @@ class PermissionsPolicy(Policy):
 
     def __init__(self, sessions: SessionCommandsQuery) -> None:
         self._sessions = sessions
+
+    def watches_command(self, command: str, session_id: str) -> bool:
+        return watches(self._sessions.commands_of(session_id), command)
 
     async def pre_command(self, ctx: CommandContext) -> Action | None:
         decision = decide(ctx, self._sessions.commands_of(ctx.session_id))

@@ -86,6 +86,13 @@ export interface Context {
    * reads it in place of its words.
    */
   find?: FindExpr
+  /**
+   * The root of the mount a cross-mount search's operand is on, for a run
+   * over one of the mounts nested in it: that run looks for parent ignore
+   * files up to here, not up to its own mount's root. Absent for a run that
+   * starts its own walk.
+   */
+  scopeRoot?: string
   signal?: AbortSignal
   timeoutSeconds?: number
 }

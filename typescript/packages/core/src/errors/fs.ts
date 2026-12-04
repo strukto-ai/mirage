@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { classify } from './classify.ts'
-import { ERRNO_ARMS, OPERAND_CONDITIONS } from './constants.ts'
+import { ERRNO_ARMS, OPERAND_CONDITIONS, READ_FAILURES } from './constants.ts'
 import { posixPhrase } from './posix.ts'
 import { CommandTimeoutError } from './types.ts'
 import type {
@@ -65,8 +65,18 @@ export function enoent(path: string | { virtual: string }): FsError {
 
 /** EBADF for a read from a descriptor that is closed or write-only, named
  * as the reader names it (`-` for standard input). Mirrors Python's ebadf. */
-export function ebadf(path: string | { virtual: string }): FsError {
-  return fsError(path, 'EBADF')
+export function ebadf(path: string | { virtual: string }, unopened = false): FsError {
+  const err = fsError(path, 'EBADF')
+  err.unopened = unopened
+  return err
+}
+
+/** Whether a failure is a read of a descriptor that was never open (`<&-`),
+ * whose fstat failed before the read could. Mirrors Python's is_unopened. */
+export function isUnopened(err: unknown): boolean {
+  if (!isFsError(err)) return false
+  const failure = err as FsError
+  return failure.code === 'EBADF' && failure.unopened === true
 }
 
 /** EFBIG: a read the backend refuses to render whole (a records file past its
@@ -146,7 +156,7 @@ export function dotWalkError(
 export function walkRefusal(path: {
   virtual: string
   rawPath: string
-  walkError: 'ENOENT' | 'ELOOP' | null
+  walkError: 'ENOENT' | 'ELOOP' | 'ENOTDIR' | null
 }): DotWalkError {
   return dotWalkError(path, path.walkError ?? 'ENOENT')
 }
@@ -303,6 +313,13 @@ export function isMissError(exc: unknown): boolean {
   return /not found|no such file|not a directory|is a directory/i.test(msg)
 }
 
+// True when a failure is a read error: the operand opened and its read
+// failed. Python asks `isinstance(exc, READ_FAILURES)`.
+export function isReadFailure(err: unknown): boolean {
+  const code = (err as { code?: string } | null | undefined)?.code
+  return code !== undefined && READ_FAILURES.has(code)
+}
+
 // True when the error means the path is simply not there: a stamped ENOENT,
 // or a path outside every mount. This is the whole swallow set for the
 // exists-family probes, mirroring Python's `(FileNotFoundError, ValueError)`.
@@ -428,6 +445,12 @@ export function isEfbig(err: unknown): boolean {
 // just the walk-error class.
 export function isEisdir(err: unknown): boolean {
   return hasCode(err, 'EISDIR')
+}
+
+// Python's twin is `except BadDescriptorError`: standard input closed
+// (`<&-`) or open for writing only (`0<&1`).
+export function isEbadf(err: unknown): boolean {
+  return hasCode(err, 'EBADF')
 }
 
 // Python's twin is `except FileExistsError`: the name is taken, which is

@@ -47,6 +47,48 @@ def test_fill_path():
         fill_path("/files/{fileId}", {})
 
 
+def test_fill_path_keeps_the_slashes_of_a_resource_name():
+    path, query = fill_path(
+        "/{+resourceName}/connections", {"resourceName": "people/me"}
+    )
+    assert path == "/people/me/connections"
+    assert query == {}
+    path, _ = fill_path("/{+resourceName}", {"resourceName": "people/c#1"})
+    assert path == "/people/c%231"
+    with pytest.raises(UsageError) as refused:
+        fill_path("/{+resourceName}", {"resourceName": "people/../files"})
+    assert str(refused.value) == (
+        "Resource name must not contain path traversal ('..') "
+        "segments: people/../files"
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_array_parameter_is_sent_once_per_value():
+    method = METHODS[("people", "people", "getBatchGet")]
+    params = {
+        "resourceNames": ["people/c1", "people/c2"],
+        "personFields": "names",
+    }
+    with patch(
+        "mirage.commands.cli.builtin.gws.api.google_get",
+        new_callable=AsyncMock,
+        return_value={"responses": []},
+    ) as get:
+        await run_gws_method(
+            method,
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"params": json.dumps(params)}),
+        )
+    assert get.await_args.args[1].endswith(
+        "/v1/people:batchGet"
+        "?resourceNames=people%2Fc1&resourceNames=people%2Fc2"
+    )
+    assert get.await_args.kwargs["params"] == {"personFields": "names"}
+
+
 @pytest.mark.asyncio
 async def test_documents_get_hits_docs_api():
     method = METHODS[("docs", "documents", "get")]
@@ -220,6 +262,51 @@ async def test_an_export_with_no_query_asks_the_bare_path():
             Context(flags={"params": '{"fileId": "f1"}'}),
         )
     assert get_stream.call_args.args[1].endswith("/files/f1/export")
+
+
+@pytest.mark.asyncio
+async def test_a_media_download_streams_the_file():
+    with patch(
+        "mirage.commands.cli.builtin.gws.api.google_get_stream",
+        return_value=b"%PDF",
+    ) as get_stream:
+        out, _io = await run_gws_method(
+            METHODS[("drive", "files", "get")],
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"params": '{"fileId": "f1", "alt": "media"}'}),
+        )
+    assert out == b"%PDF"
+    assert get_stream.call_args.args[1].endswith("/files/f1?alt=media")
+
+
+@pytest.mark.asyncio
+async def test_a_write_asking_for_media_is_still_sent():
+    asked = {
+        "params": '{"fileId": "f1", "alt": "media"}',
+        "json": '{"name": "renamed.pdf"}',
+    }
+    with (
+        patch(
+            "mirage.commands.cli.builtin.gws.api.google_get_stream"
+        ) as get_stream,
+        patch(
+            "mirage.commands.cli.builtin.gws.api.google_request",
+            new_callable=AsyncMock,
+            return_value={"id": "f1"},
+        ) as sent,
+    ):
+        await run_gws_method(
+            METHODS[("drive", "files", "update")],
+            GOOGLE,
+            [],
+            [],
+            Context(flags=asked),
+        )
+    get_stream.assert_not_called()
+    assert sent.await_args.args[1] == "PATCH"
+    assert sent.await_args.kwargs["json_body"] == {"name": "renamed.pdf"}
 
 
 @pytest.mark.asyncio

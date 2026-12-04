@@ -30,6 +30,9 @@ const GZIP_ARGUMENTS = [
   new Argument(['-S', '--suffix']),
   new Argument(['-t', '--test'], { action: 'store_true' }),
   new Argument(['-v', '--verbose'], { action: 'store_true' }),
+  new Argument('-h', { action: 'store_true' }),
+  new Argument(['-L', '--license'], { action: 'store_true' }),
+  new Argument('-V', { action: 'store_true' }),
   new Argument('--rsyncable', { action: 'store_true' }),
   new Argument('--synchronous', { action: 'store_true' }),
   new Argument(['-1', '--fast'], { action: 'store_true' }),
@@ -41,10 +44,25 @@ const GZIP_ARGUMENTS = [
   PATHS_OPERAND,
 ]
 
+const XZ_FILTERS = [
+  'lzma1',
+  'lzma2',
+  'x86',
+  'powerpc',
+  'ia64',
+  'arm',
+  'armthumb',
+  'arm64',
+  'sparc',
+  'riscv',
+  'delta',
+] as const
+
 const XZ_ARGUMENTS = [
   new Argument(['-z', '--compress'], { action: 'store_true' }),
   new Argument(['-d', '--decompress', '--uncompress'], { action: 'store_true' }),
   new Argument(['-t', '--test'], { action: 'store_true' }),
+  new Argument(['-l', '--list'], { action: 'store_true' }),
   new Argument(['-k', '--keep'], { action: 'store_true' }),
   new Argument(['-f', '--force'], { action: 'store_true' }),
   new Argument(['-c', '--stdout', '--to-stdout'], { action: 'store_true' }),
@@ -65,6 +83,19 @@ const XZ_ARGUMENTS = [
   new Argument(['-C', '--check']),
   new Argument(['-F', '--format']),
   new Argument(['-S', '--suffix']),
+  new Argument(['-Q', '--no-warn'], { action: 'store_true' }),
+  new Argument('--single-stream', { action: 'store_true' }),
+  new Argument('--ignore-check', { action: 'store_true' }),
+  new Argument('--robot', { action: 'store_true' }),
+  new Argument('--block-size'),
+  new Argument('--block-list'),
+  new Argument('--filters'),
+  ...Array.from({ length: 9 }, (_, i) => new Argument(`--filters${String(i + 1)}`)),
+  new Argument('--filters-help', { action: 'store_true' }),
+  ...XZ_FILTERS.map((name) => new Argument(`--${name}`, { nargs: '?', attachedOnly: true })),
+  new Argument('-h', { action: 'store_true' }),
+  new Argument(['-H', '--long-help'], { action: 'store_true' }),
+  new Argument('-V', { action: 'store_true' }),
   PATHS_OPERAND,
 ]
 
@@ -90,6 +121,9 @@ const BZIP2_ARGUMENTS = [
   new Argument('--repetitive-fast', { action: 'store_true' }),
   new Argument('--repetitive-best', { action: 'store_true' }),
   new Argument('--exponential', { action: 'store_true' }),
+  new Argument('-h', { action: 'store_true' }),
+  new Argument(['-L', '--license'], { action: 'store_true' }),
+  new Argument('-V', { action: 'store_true' }),
   PATHS_OPERAND,
 ]
 
@@ -104,10 +138,12 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument(['-r', '--append'], { action: 'store_true' }),
       new Argument(['-u', '--update'], { action: 'store_true' }),
       new Argument('--delete', { action: 'store_true' }),
+      new Argument(['-d', '--diff'], { action: 'store_true' }),
+      new Argument(['-A', '--catenate'], { action: 'store_true' }),
       new Argument(['-z', '--gzip'], { action: 'store_true' }),
       new Argument(['-j', '--bzip2'], { action: 'store_true' }),
       new Argument(['-J', '--xz'], { action: 'store_true' }),
-      new Argument(['-v', '--verbose'], { action: 'store_true' }),
+      new Argument(['-v', '--verbose'], { action: 'count' }),
       new Argument(['-h', '--dereference'], { action: 'store_true' }),
       new Argument(['-O', '--to-stdout'], { action: 'store_true' }),
       new Argument(['-a', '--auto-compress'], { action: 'store_true' }),
@@ -138,11 +174,15 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument('--one-top-level', { nargs: '?', attachedOnly: true }),
       new Argument('--exclude', { action: 'append' }),
       new Argument('--one-file-system', { action: 'store_true' }),
+      // Each holds for the operands typed after it: one that follows
+      // --no-recursion names itself and nothing under it.
+      new Argument('--recursion', { action: 'store_true' }),
+      new Argument('--no-recursion', { action: 'store_true' }),
       new Argument('paths', {
         metavar: '',
         type: 'path',
         nargs: '*',
-        textWhen: ['-x', '-t', '--delete'],
+        textWhen: ['-x', '-t', '--delete', '-d'],
       }),
     ],
     oldOptionStyle: true,
@@ -214,6 +254,22 @@ export const SPECS: Record<string, CommandSpec> = {
     description: 'Decompress .xz files.',
     arguments: XZ_ARGUMENTS,
   }),
+  xzcat: new CommandSpec({
+    description: 'Decompress .xz files to standard output.',
+    arguments: XZ_ARGUMENTS,
+  }),
+  lzma: new CommandSpec({
+    description: 'Compress or decompress .lzma files.',
+    arguments: XZ_ARGUMENTS,
+  }),
+  unlzma: new CommandSpec({
+    description: 'Decompress .lzma files.',
+    arguments: XZ_ARGUMENTS,
+  }),
+  lzcat: new CommandSpec({
+    description: 'Decompress .lzma files to standard output.',
+    arguments: XZ_ARGUMENTS,
+  }),
   bzip2: new CommandSpec({
     description: 'Compress or decompress .bz2 files.',
     arguments: BZIP2_ARGUMENTS,
@@ -221,6 +277,11 @@ export const SPECS: Record<string, CommandSpec> = {
   }),
   bunzip2: new CommandSpec({
     description: 'Decompress .bz2 files.',
+    arguments: BZIP2_ARGUMENTS,
+    allowAbbrev: false,
+  }),
+  bzcat: new CommandSpec({
+    description: 'Decompress .bz2 files to standard output.',
     arguments: BZIP2_ARGUMENTS,
     allowAbbrev: false,
   }),

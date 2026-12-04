@@ -724,9 +724,11 @@ class _Handler(_Sleeper):
     def __init__(self, name: str, handles: int) -> None:
         super().__init__(name)
         self.handles = handles
+        self.heard = asyncio.Event()
 
     async def signal(self, target, signum):
         self.sent.append((target, signum))
+        self.heard.set()
         if signum == self.handles:
             self.ended.set()
         return True
@@ -813,11 +815,15 @@ async def test_a_program_that_handles_quit_outlives_a_timeout(how):
         run = asyncio.ensure_future(
             ws.shell(f"timeout {how}-s QUIT 0.1 train 1")
         )
-        await asyncio.sleep(0.4)
+        want = {3, 18} if how == "" else {3}
+        async with asyncio.timeout(10):
+            while not want <= {signum for _, signum in box.sent}:
+                await box.heard.wait()
+                box.heard.clear()
+        for _ in range(20):
+            await asyncio.sleep(0)
         assert not run.done()
-        assert {signum for _, signum in box.sent} == (
-            {3, 18} if how == "" else {3}
-        )
+        assert {signum for _, signum in box.sent} == want
         box.ended.set()
         assert (await run).exit_code == 124
     finally:
@@ -1018,6 +1024,67 @@ async def test_a_pausing_close_pauses_only_the_held_handles_it_names():
     table.hold_handles()
     await table.close(pause=frozenset({"b"}))
     assert log == ["close a", "close b", "pause b"]
+
+
+class _Starter(_Napper):
+    """A napper whose connect starts its machine, held at ``gate``."""
+
+    starts_on_connect = True
+    pauses = True
+
+    async def connect(self) -> None:
+        assert self.gate is not None
+        await self.gate.wait()
+        self._started_here = True
+
+
+# A close that comes while a connect is still starting the machine waits
+# for it, so the machine Mirage started is paused rather than left running.
+@pytest.mark.asyncio
+async def test_a_close_pauses_a_machine_still_being_started():
+    log: list[str] = []
+    gate = asyncio.Event()
+    box = _Starter("a", log, gate=gate)
+    table = MachineTable({"a": box})
+    table.hold_handles()
+    connecting = asyncio.ensure_future(box.ensure_connected())
+    await asyncio.sleep(0)
+    closing = asyncio.ensure_future(table.close())
+    await asyncio.sleep(0)
+    gate.set()
+    await connecting
+    await closing
+    assert log == ["close a", "pause a", "paused a"]
+
+
+class _Waker(_Box):
+    """A box whose connect starts or resumes it, held at ``gate``, and
+    which never pauses."""
+
+    starts_on_connect = True
+
+    def __init__(self, name: str, gate: asyncio.Event) -> None:
+        super().__init__(name, 0)
+        self.gate = gate
+
+    async def connect(self) -> None:
+        await self.gate.wait()
+
+
+# A machine that never pauses has nothing to settle, so a close does not
+# wait for its connect.
+@pytest.mark.asyncio
+async def test_a_close_waits_for_no_connect_on_a_machine_that_never_pauses():
+    gate = asyncio.Event()
+    box = _Waker("a", gate)
+    table = MachineTable({"a": box})
+    table.hold_handles()
+    connecting = asyncio.ensure_future(box.ensure_connected())
+    await asyncio.sleep(0)
+    await table.close()
+    assert not connecting.done()
+    gate.set()
+    await connecting
 
 
 @pytest.mark.asyncio

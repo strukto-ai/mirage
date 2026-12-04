@@ -353,7 +353,7 @@
       },
       "steps": [
         {
-          "command": "nohup perl -e 'sleep 29' >/dev/null 2>&1 & p=$!; [ \"$p\" -lt 4194304 ] && echo real; kill $p; wait $p; echo $?",
+          "command": "nohup perl -e 'sleep 29' >/dev/null 2>/ram/said & p=$!; [ \"$p\" -lt 4194304 ] && echo real || cat /ram/said; kill $p; wait $p; echo $?",
           "expect": {
             "exit": 0,
             "stdout": "real\n143\n"

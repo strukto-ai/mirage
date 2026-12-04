@@ -45,13 +45,6 @@ describe('find unknown predicate', () => {
     await ws.close()
   })
 
-  it('errors exit 1 on unsupported -ok', async () => {
-    const ws = await buildWs()
-    const { code } = await run(ws, "find /data -ok echo {} ';'")
-    expect(code).toBe(1)
-    await ws.close()
-  })
-
   it('still exits 0 for a supported -name', async () => {
     const ws = await buildWs()
     const { code, out } = await run(ws, "find /data -name '*.txt'")

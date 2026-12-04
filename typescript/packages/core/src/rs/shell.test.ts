@@ -277,6 +277,7 @@ describe('Shell', () => {
       bashPid: 1,
       voice: 'bash: ',
       errTrap: false,
+      functions: [],
       clock: 0,
       started: 0,
     }
@@ -318,6 +319,7 @@ describe('Shell', () => {
       bashPid: 1,
       voice: 'bash: ',
       errTrap: false,
+      functions: [],
       clock: 1_700_000_003_250_000,
       started: 1_700_000_000_500_000,
     })

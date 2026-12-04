@@ -36,7 +36,8 @@ export const TEAM_MEMBERS_QUERY = `query TeamMembers($teamId: String!, $first: I
 // bytes a read delivers; both are built from this. Mirrors python's
 // ISSUE_FIELDS.
 const ISSUE_FIELDS = `
-id identifier title description priority url createdAt updatedAt
+id identifier title description priority dueDate url createdAt updatedAt
+parent { id identifier }
 team { id key name }
 state { id name }
 project { id name }
@@ -116,6 +117,21 @@ export const ISSUE_LOOKUP_QUERY = `query IssueLookup($teamKey: String!, $number:
     nodes { id identifier }
   }
 }`
+
+export const VIEWER_QUERY = `
+query Viewer {
+  viewer {
+    id
+    name
+    displayName
+    email
+    active
+    admin
+    url
+    updatedAt
+  }
+}
+`
 
 export const USER_LOOKUP_QUERY = `query UserLookup($email: String!) {
   users(filter: { email: { eq: $email } }, first: 1) {

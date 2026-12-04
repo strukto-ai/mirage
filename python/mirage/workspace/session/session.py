@@ -14,10 +14,10 @@
 
 import asyncio
 import logging
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field, replace
-from typing import Any, TypeVar
+from dataclasses import MISSING, dataclass, field, fields, replace
+from typing import Any, ClassVar, TypeVar
 
 from mirage.bridge.sync import soon
 from mirage.cache.versions import VersionHistory
@@ -30,6 +30,7 @@ from mirage.execution.process.config import (
 )
 from mirage.io.async_line_iterator import SharedInput, release_inputs
 from mirage.io.network import NetworkSetting
+from mirage.io.types import UnreadableInput
 from mirage.policy.builtin.output_cap import command_limits_to_json
 from mirage.policy.types import (
     AdmissionRules,
@@ -526,6 +527,9 @@ class SessionState:
     # reader's own statements runs the EXIT action where it stands, its
     # redirections still in place, as bash's reader does.
     reads_input: bool = False
+    # The shell has ended, by `exit` or `set -e`, its EXIT action run: a
+    # reader takes no further command from its input.
+    shell_exited: bool = False
     # The host's standing answers to asked lines (design 3.9): session
     # state like functions and cwd, persisted, read and written through
     # the manager by id so a fork shares them, never another session's.
@@ -644,7 +648,9 @@ class SessionState:
     # dropped. `exec_stdin` is the one descriptor an `exec <` opened:
     # every statement after it reads on from where the one before
     # stopped, across lines and into a child shell, which shares it as
-    # bash's fork shares fd 0.
+    # bash's fork shares fd 0. `exec_stdin_unreadable` is what fd 0
+    # gives once an `exec` left it unusable for reading: closed (`exec
+    # <&-`) or open for writing only (`exec 0<&1`).
     # `exec_stdout_input` and `exec_stderr_input` are the read end a
     # stream holds after `exec 1<f` or `exec 1<&0`, which a dup shares
     # the offset of.
@@ -656,7 +662,7 @@ class SessionState:
     exec_stderr_append: bool = False
     exec_stderr_input: SharedInput | None = None
     exec_stdin: SharedInput | None = None
-    exec_stdin_unreadable: bool = False
+    exec_stdin_unreadable: UnreadableInput | None = None
     # What fd 0 holds when it is not its own read end: `CLOSED` after
     # `exec <&-`, a writing stream's identity after `exec 0<&1`, so a
     # later dup from fd 0 copies that (`exec 2<&0` then writes to
@@ -741,6 +747,10 @@ class SessionState:
     _function_sites: dict[str, FunctionSite] = field(
         default_factory=dict, repr=False
     )
+    # What a copy starts anew: the fields with a value they begin at, and
+    # those each session makes its own; set once the class exists.
+    _started: ClassVar[dict[str, Any]]
+    _made: ClassVar[tuple[tuple[str, Callable[[], Any]], ...]]
 
     def open_inputs(self) -> list[SharedInput]:
         return [
@@ -1517,9 +1527,36 @@ class SessionState:
         """
         return self._fork(overrides, None)
 
+    def _copy(self, records: ShellVars) -> "SessionState":
+        """This session as it stands, on ``records``.
+
+        Every child shell is one, so its fields are set at once: each was
+        checked as this session took it, and ``records`` hold what a new
+        session seeds.
+
+        Args:
+            records (ShellVars): the copy's variables.
+        """
+        copied = object.__new__(SessionState)
+        copied.__dict__.update(SessionState._started)
+        for name, start in SessionState._made:
+            copied.__dict__[name] = start()
+        for name in INHERITED_FIELDS:
+            value = getattr(self, name)
+            copied.__dict__[name] = (
+                copy_state(value)
+                if isinstance(value, (dict, set, list))
+                else value
+            )
+        copied.vars = records
+        copied._borrowed = [*self._borrowed, *self.open_inputs()]
+        return copied
+
     def _fork(
         self, overrides: dict[str, Any], records: ShellVars | None
     ) -> "SessionState":
+        if not overrides:
+            return self._copy(self.vars.fork() if records is None else records)
         given = {*overrides, *(() if records is None else ("vars",))}
         defaults: dict[str, Any] = {
             name: copy_state(getattr(self, name))
@@ -1664,3 +1701,16 @@ class SessionState:
         self.functions.pop(name, None)
         self._function_sites.pop(name, None)
         self.exported_functions.discard(name)
+
+
+SessionState._started = {
+    each.name: each.default
+    for each in fields(SessionState)
+    if each.name not in INHERITED_FIELDS and each.default is not MISSING
+}
+SessionState._made = tuple(
+    (each.name, each.default_factory)
+    for each in fields(SessionState)
+    if each.name not in INHERITED_FIELDS
+    and each.default_factory is not MISSING
+)

@@ -34,6 +34,7 @@ import {
   gnuBasename,
   norm,
   parent,
+  posixNormpath,
   resolvePath,
 } from '../../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
@@ -391,6 +392,21 @@ export function walkSpelling(path: PathSpec, follow: ((path: string) => string) 
   const dotted = path.dotted
   if (dotted !== null && spells(dotted, path.virtual, follow)) return rstripSlash(dotted) || '/'
   return path.virtual
+}
+
+/**
+ * The file a target names once its links are resolved, walked as typed, links
+ * before `..`, as its open walked it; a loop of links names itself. Mirrors
+ * Python's followed_target.
+ */
+export function followedTarget(path: PathSpec, follow: ((path: string) => string) | null): string {
+  if (follow === null) return path.virtual
+  try {
+    return posixNormpath(follow(walkSpelling(path, follow)))
+  } catch (error) {
+    if (error instanceof CycleError) return path.virtual
+    throw error
+  }
 }
 
 /**

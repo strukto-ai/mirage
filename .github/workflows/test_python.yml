@@ -571,6 +571,25 @@ jobs:
           PY
           "$HERMES_PYTHON" -m pytest tests/agents/hermes -p no:cacheprovider -rs
 
+      # OpenEnv pulls in gradio and the Antigravity SDK needs protobuf 7 (mem0 holds it below), so neither is an extra; each SDK's adapter tests run in a venv of their own.
+      # Both need newer huggingface-hub or uvicorn than uv.lock holds, so the rest resolves freely around the pinned SDK.
+      - name: OpenEnv and Antigravity adapters against their SDKs
+        working-directory: python
+        env:
+          OPENENV_VERSION: 0.16.0
+          ANTIGRAVITY_VERSION: 0.1.24
+          PYTHONSAFEPATH: "1"
+        run: |
+          uv venv .venv-openenv
+          uv pip install --python .venv-openenv/bin/python . "openenv==$OPENENV_VERSION" pytest pytest-asyncio
+          # The tests skip on a failed import, so a broken install fails here instead.
+          .venv-openenv/bin/python -c "import openenv.core.env_server.mcp_types, openenv.core.rubrics, fastmcp"
+          .venv-openenv/bin/python -m pytest tests/environments/openenv -p no:cacheprovider -rs
+          uv venv .venv-antigravity
+          uv pip install --python .venv-antigravity/bin/python . "google-antigravity==$ANTIGRAVITY_VERSION" pytest pytest-asyncio
+          .venv-antigravity/bin/python -c "import google.antigravity.tools.tool_runner"
+          .venv-antigravity/bin/python -m pytest tests/agents/antigravity -p no:cacheprovider -rs
+
       # Informational: a fresh advisory reports without failing the job.
       - name: Audit dependencies for known vulnerabilities (informational)
         continue-on-error: true

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 from datetime import date, datetime, timezone
 
 import pytest
@@ -21,10 +22,12 @@ from mirage.core.hierarchy.probe import rows_of
 from mirage.core.slack.readdir import _date_range, readdir
 from mirage.core.time_range import TimeRange
 from mirage.types import DirListing, FileStat, FileType, PathSpec
-from tests.fixtures.slack_workspace import HISTORY
+from tests.fixtures.slack_workspace import HISTORY, REPLIES
 
 # general is created on 2025-11-03 and its latest message is on 11-08.
 START = 1762128000
+# "lunch at noon" in general, on 2025-11-04.
+LUNCH = "1762214460.000001"
 
 
 def _channel(
@@ -318,3 +321,44 @@ async def test_files_dir_lists_attachments_and_keeps_their_url(
 async def test_files_dir_empty_on_no_attachments(slack_workspace):
     # 2025-11-04 holds "lunch at noon" and no file.
     assert await _list_files_dir(slack_workspace, "2025-11-04") == []
+
+
+@pytest.mark.asyncio
+async def test_a_thread_is_a_file_of_its_parents_day(slack, slack_workspace):
+    # A day lists threads only once one of its messages has a reply.
+    day = "/slack/channels/general__C1/2025-11-04"
+    assert (await slack(f"ls {day}"))[0].split() == ["chat.jsonl", "files"]
+    await slack_workspace.post("C1", "pizza please", thread_ts=LUNCH)
+    out, *_ = await slack(f"find {day} -type f -printf '%f\\n'")
+    assert sorted(out.split()) == [f"{LUNCH}.jsonl", "chat.jsonl"]
+    out, *_ = await slack(f"cat {day}/threads/*")
+    assert [json.loads(line)["text"] for line in out.splitlines()] == [
+        "lunch at noon",
+        "pizza please",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_listing_threads_reads_none_of_them(slack, slack_workspace):
+    day = "/slack/channels/general__C1/2025-11-04"
+    await slack_workspace.post("C1", "pizza please", thread_ts=LUNCH)
+    out, *_ = await slack(f"ls {day}/threads")
+    assert out.split() == [f"{LUNCH}.jsonl"]
+    assert await slack_workspace.count(REPLIES) == 0
+    await slack(f"cat {day}/threads/{LUNCH}.jsonl")
+    assert await slack_workspace.count(REPLIES) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["du -b", "wc -c", "grep -c pizza"])
+async def test_a_command_reads_a_thread_once_for_its_size_and_its_text(
+    slack, slack_workspace, command
+):
+    # A command stats a file, some more than once, and then reads it.
+    thread = f"/slack/channels/general__C1/2025-11-04/threads/{LUNCH}.jsonl"
+    await slack_workspace.post("C1", "pizza please", thread_ts=LUNCH)
+    _, code, *_ = await slack(f"{command} {thread}")
+    assert (code, await slack_workspace.count(REPLIES)) == (0, 1)
+    sized, *_ = await slack(f"stat -c %s {thread}")
+    body, *_ = await slack(f"cat {thread}")
+    assert int(sized) == len(body.encode())

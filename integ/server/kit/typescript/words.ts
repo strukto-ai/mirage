@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { DatabaseSync } from 'node:sqlite'
+
 // A word a provider's search tokenizes as grep -w does: ASCII letters and
 // digits, with sentence punctuation around them at most.
 const PLAIN_WORD = /^[.,;:!?"'()[\]]*[A-Za-z0-9]+[.,;:!?"'()[\]]*$/
@@ -25,4 +27,40 @@ export function plainWords(text: string): string {
     .split(/\s+/)
     .filter((word) => PLAIN_WORD.test(word))
     .join(' ')
+}
+
+const STEMS = new Map<string, string>()
+let stemmer: DatabaseSync | undefined
+
+// A word's English stem, as SQLite's Porter tokenizer writes it.
+export function stem(word: string): string {
+  const known = STEMS.get(word)
+  if (known !== undefined) return known
+  if (stemmer === undefined) {
+    stemmer = new DatabaseSync(':memory:')
+    stemmer.exec("CREATE VIRTUAL TABLE Word USING fts5(text, tokenize = 'porter unicode61')")
+    stemmer.exec("CREATE VIRTUAL TABLE Stem USING fts5vocab(Word, 'row')")
+  }
+  stemmer.prepare('INSERT INTO Word (text) VALUES (?)').run(word)
+  const found = stemmer.prepare('SELECT term FROM Stem').get()?.term
+  stemmer.exec('DELETE FROM Word')
+  const out = typeof found === 'string' ? found : word
+  STEMS.set(word, out)
+  return out
+}
+
+function spaced(text: string, form: (word: string) => string): string {
+  return ` ${(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map(form).join(' ')} `
+}
+
+// Whether `text` holds the words of `phrase` side by side, in any case: Gmail
+// and Slack match whole words, never part of one. `form` is what two words are
+// compared by, the word itself unless given.
+export function holdsWords(
+  text: string,
+  phrase: string,
+  form: (word: string) => string = (word) => word,
+): boolean {
+  const wanted = spaced(phrase, form)
+  return wanted.trim() === '' || spaced(text, form).includes(wanted)
 }

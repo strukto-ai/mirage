@@ -24,8 +24,10 @@ from pydantic import BaseModel, SecretStr
 from pydantic_core import PydanticUndefined
 
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
+from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.specs import cli_spec_for, known_cli_names
 from mirage.core.mcp.config import MCPConfig
+from mirage.core.openapi.config import OpenAPIConfig
 from mirage.machine.config import MachineConfig
 from mirage.machine.registry import known_providers, machine_class
 from mirage.resources.types import EntryKind
@@ -229,9 +231,12 @@ def vfs_types() -> TypeTable:
 
 
 def cli_types() -> TypeTable:
-    """Every registered CLI that takes a config, and ``mcp``, with its
-    fields."""
-    out: TypeTable = {MCP_CLI: model_fields(MCPConfig)}
+    """Every registered CLI that takes a config, and ``mcp`` and
+    ``openapi``, with its fields."""
+    out: TypeTable = {
+        MCP_CLI: model_fields(MCPConfig),
+        OPENAPI_CLI: model_fields(OpenAPIConfig),
+    }
     for name in known_cli_names():
         try:
             model = cli_spec_for(name).config_model
