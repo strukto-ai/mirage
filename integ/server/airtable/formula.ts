@@ -523,6 +523,18 @@ function isoOf(date: Moment): FValue {
   return date.isValid() ? date.toISOString() : Number.NaN
 }
 
+// A pattern as Airtable's RE2 reads it, so far as this engine does: the flags
+// a pattern opens with, `(?i)` among them, are taken off it and set. One that
+// is no pattern is null, which a formula answers as an error.
+function regexOf(pattern: string): RegExp | null {
+  const flags = /^\(\?([ims]+)\)/.exec(pattern)
+  try {
+    return new RegExp(pattern.slice(flags?.[0].length ?? 0), `u${flags?.[1] ?? ''}`)
+  } catch {
+    return null
+  }
+}
+
 function position(needle: FValue, hay: FValue, start: FValue, fold: boolean): number {
   const from = start === null ? 0 : Math.max(0, (numeric(start) ?? 1) - 1)
   const n = fold ? toText(needle).toLowerCase() : toText(needle)
@@ -671,12 +683,15 @@ function run(node: Node, env: Env, c: Compiled): FValue {
           const unit = arg(2) === null ? 'seconds' : (toText(arg(2)) as unitOfTime.Diff)
           return dateOf(arg(0)).diff(dateOf(arg(1)), unit)
         }
-        case 'DATETIME_PARSE':
-          return isoOf(
-            arg(1) === null ? dateOf(arg(0)) : moment.utc(toText(arg(0)), toText(arg(1))),
-          )
-        case 'DATESTR':
-          return dateOf(arg(0)).format('YYYY-MM-DD')
+        case 'DATETIME_PARSE': {
+          if (arg(1) === null) return isoOf(dateOf(arg(0)))
+          const locale = arg(2) === null ? undefined : toText(arg(2))
+          return isoOf(moment.utc(toText(arg(0)), toText(arg(1)), locale))
+        }
+        case 'DATESTR': {
+          const date = dateOf(arg(0))
+          return date.isValid() ? date.format('YYYY-MM-DD') : Number.NaN
+        }
         case 'WEEKDAY':
           return (dateOf(arg(0)).day() + (arg(1) === 'Monday' ? 6 : 0)) % 7
         case 'TODAY':
@@ -685,10 +700,13 @@ function run(node: Node, env: Env, c: Compiled): FValue {
           return env.now
         case 'CREATED_TIME':
           return env.record.createdTime
+        // A record keeps one modified time, so the fields named do not narrow it.
         case 'LAST_MODIFIED_TIME':
           return env.record.modifiedTime
-        case 'REGEX_MATCH':
-          return new RegExp(toText(arg(1)), 'u').test(toText(arg(0)))
+        case 'REGEX_MATCH': {
+          const pattern = regexOf(toText(arg(1)))
+          return pattern === null ? Number.NaN : pattern.test(toText(arg(0)))
+        }
         default:
           throw new Error(`unimplemented formula function ${node.name}`)
       }

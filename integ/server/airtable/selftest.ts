@@ -813,6 +813,12 @@ async function formulas(origin: string): Promise<void> {
     ['1 / 0', []],
     ['"x" & (1 / 0)', []],
     ['IF({Due}, MONTH({Due}) = 7, FALSE())', [2]],
+    ['DATESTR({Due}) = "2026-07-01"', [2]],
+    ['AND(ISERROR(DATESTR("not a date")), {Priority} = 3)', [2, 7]],
+    ['DATETIME_PARSE("1 juillet 2026", "D MMMM YYYY", "fr") = {Due}', [2]],
+    ['REGEX_MATCH({Name}, "^CSV")', [2]],
+    ['REGEX_MATCH({Name}, "(?i)^csv")', [2]],
+    ['AND(ISERROR(REGEX_MATCH({Name}, "[")), {Priority} = 3)', [2, 7]],
   ]
   for (const [formula, want] of cases) {
     const got = await listAll(features, [['filterByFormula', formula]])

@@ -681,6 +681,17 @@
         "stdout": "",
         "stderr": "hubspot properties get: HubSpot API error: 404 No property named 'nope' exists.\n"
       }
+    },
+    {
+      "id": "hs_search_date_as_epoch",
+      "seq": 110000462,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'createdate>=1780444800000 AND createdate<=1780531200000' | jq -r .id; hubspot objects count --type contacts --filter 'createdate<1780444800000'",
+      "expect": {
+        "exit": 0,
+        "stdout": "102\n{\"object_type\":\"contacts\",\"total\":1}\n",
+        "stderr": ""
+      }
     }
   ]
 }

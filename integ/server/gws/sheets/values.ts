@@ -39,9 +39,14 @@ export function valueRange(range: string, values: JsonValue[][], byColumn: boole
   return { range, majorDimension, values: byColumn ? transposed(values) : values }
 }
 
+// Rows read by column, each column without its empty tail, as a row is.
 function transposed(rows: JsonValue[][]): JsonValue[][] {
   const width = Math.max(0, ...rows.map((row) => row.length))
-  return Array.from({ length: width }, (_, col) => rows.map((row) => row[col] ?? ''))
+  return Array.from({ length: width }, (_, col) => {
+    const column = rows.map((row) => row[col] ?? '')
+    while (column.at(-1) === '') column.pop()
+    return column
+  })
 }
 
 export function batchGetValues(

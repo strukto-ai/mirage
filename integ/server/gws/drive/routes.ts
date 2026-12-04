@@ -365,6 +365,7 @@ function copyFile(ctx: GwsCtx): Reply {
     parents,
     Buffer.from(src.content),
   )
+  copy.description = asStr(body.description) ?? src.description
   const srcDoc = ctx.db.docs.get(src.id)
   if (srcDoc !== undefined) {
     ctx.db.docs.set(copy.id, { title: copy.name, tabs: copyDocTabs(srcDoc.tabs) })

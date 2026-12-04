@@ -222,9 +222,11 @@ function holdsText(text: string, query: string): boolean {
   )
 }
 
-// The addresses a file is shared with in one of these roles or above.
+// The addresses a file is shared with in one of these roles or above. A shared
+// drive's file belongs to the drive, so no one owns it.
 function people(st: GwsState, item: DriveItem, field: string): string[] {
-  const own = colleague(item) === undefined ? [st.account().emailAddress] : []
+  const owned = field !== 'owners' || item.driveId === undefined
+  const own = colleague(item) === undefined && owned ? [st.account().emailAddress] : []
   const granted = item.permissions.filter(
     (p) =>
       field === 'readers' || p.role === 'owner' || (field === 'writers' && p.role === 'writer'),

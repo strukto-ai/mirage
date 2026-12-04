@@ -31,6 +31,7 @@ import {
   messageAt,
   repliesIn,
   pinsIn,
+  sharesOf,
   threadOf,
   userById,
   users,
@@ -149,7 +150,8 @@ export async function conversationsMembers(ctx: Ctx<C>): Promise<Reply> {
   }
 }
 
-// The files shared in the workspace or in one channel, newest first.
+// The files shared in the workspace or in one channel, newest first: those the
+// token's holder sees a share of, in the channels they see it in.
 export async function filesList(ctx: Ctx<C>): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? undefined
@@ -157,16 +159,22 @@ export async function filesList(ctx: Ctx<C>): Promise<Reply> {
   if (user !== null && (await userById(ctx.sql, ctx.tenant, user)) === null) {
     return fail('user_not_found')
   }
-  if (channel !== undefined && (await channelById(ctx.sql, ctx.tenant, channel)) === null) {
-    return fail('channel_not_found')
-  }
+  const holder = holderOf(ctx)
+  const seen = new Set(
+    (await channels(ctx.sql, ctx.tenant)).filter((row) => seenBy(holder, row)).map((row) => row.id),
+  )
+  if (channel !== undefined && !seen.has(channel)) return fail('channel_not_found')
   const rows = await filesSharedIn(ctx.sql, ctx.tenant, channel)
+  const later = await sharesOf(ctx.sql, ctx.tenant)
   const kept: JsonValue[] = []
   for (const file of rows.sort((a, b) => b.timestamp - a.timestamp)) {
     const author = (await messageAt(ctx.sql, ctx.tenant, file.channelId, file.messageTs))?.userId
     if (user !== null && author !== user) continue
+    const shared = later.filter((share) => share.fileId === file.id).map((s) => s.channelId)
+    const where = [...new Set([file.channelId, ...shared])].filter((id) => seen.has(id))
+    if (where.length === 0) continue
     const meta = fileMeta(file, `${ctx.url.origin}${ctx.runPrefix}`) as Record<string, JsonValue>
-    kept.push({ ...meta, user: author ?? '', channels: [file.channelId] })
+    kept.push({ ...meta, user: author ?? '', channels: where })
   }
   const count = Number(args.get('count') ?? '100')
   const page = Number(args.get('page') ?? '1')

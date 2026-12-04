@@ -632,7 +632,37 @@ async function main(): Promise<void> {
     eq('a holder finds no file in a channel they do not see', await scoped('Launch in:#random'), 0)
     eq('a holder finds a file in a channel they see', await scoped('Launch in:#general'), 1)
     eq('a file search leaves out a channel', await scoped('Launch -in:#general'), 0)
+    const planIn = async (token: string, form: Record<string, string>): Promise<JsonValue> =>
+      (((await unit(token, 'files.list', form)).files ?? []) as Json[])
+        .filter((f) => f.id === 'F1')
+        .map((f) => f.channels!)
+    eq('a file list names every channel that shares a file', await planIn(`xoxp-${UNIT}`, {}), [
+      ['C1', 'C2'],
+    ])
+    eq('a holder lists a file only where they see a share', await planIn(`xoxp-${UNIT}.U2`, {}), [
+      ['C1'],
+    ])
+    eq(
+      'a holder lists no file of a channel they do not see',
+      (await unit(`xoxp-${UNIT}.U2`, 'files.list', { channel: 'C2' })).error,
+      'channel_not_found',
+    )
+    eq(
+      'a member lists the files shared in a private channel',
+      await planIn(`xoxp-${UNIT}.U1`, { channel: 'C2' }),
+      [['C1', 'C2']],
+    )
     const db = fake.runtime.pool.sql(UNIT)
+    const home = db.prepare('UPDATE SlackFile SET channelId = ? WHERE tenant = ? AND id = ?')
+    const fileCount = async (token: string): Promise<JsonValue> =>
+      ((await unit(token, 'files.list', {})).paging as Json).total!
+    home.run('C2', UNIT, 'F4')
+    eq(
+      'a holder lists no file shared only where they are not',
+      [await fileCount(`xoxp-${UNIT}.U2`), await fileCount(`xoxp-${UNIT}.U1`)],
+      [3, 4],
+    )
+    home.run('C1', UNIT, 'F4')
     const people = async (form: Record<string, string>): Promise<Json> =>
       await unit(`xoxb-${UNIT}`, 'users.list', form)
     const seeded = ((await people({})).members as Json[]).length

@@ -50,7 +50,15 @@ export function pdfText(pdf: Buffer): string {
   for (const [, dict = '', raw = ''] of pdf.toString('latin1').matchAll(STREAM)) {
     if (/\/(Subtype|Length1|Type)\b/.test(dict)) continue
     let data = dict.includes('ASCII85Decode') ? ascii85(raw) : Buffer.from(raw, 'latin1')
-    if (dict.includes('FlateDecode')) data = inflateSync(data)
+    if (dict.includes('FlateDecode')) {
+      try {
+        data = inflateSync(data)
+      } catch {
+        // A stream that does not inflate shows no text; the file's other
+        // streams and its name are still searched.
+        continue
+      }
+    }
     for (const [, one, many] of data.toString('latin1').matchAll(SHOWN)) {
       const strings =
         one === undefined ? [...(many ?? '').matchAll(/\(((?:\\[^]|[^\\()])*)\)/g)] : []
@@ -62,9 +70,11 @@ export function pdfText(pdf: Buffer): string {
   return text
 }
 
-// A document exported as PDF: its lines, a page at a time.
+// A document exported as PDF: its lines, a page at a time. The one font it
+// names holds Latin-1, so a character past it is drawn as `?`.
 export function pdfOf(text: string): Buffer {
-  const lines = text.split('\n').map((line) => line.replace(/[()\\]/g, '\\$&'))
+  const shown = text.replace(/[^\n\x20-\x7e\xa0-\xff]/g, '?')
+  const lines = shown.split('\n').map((line) => line.replace(/[()\\]/g, '\\$&'))
   const pages = Array.from({ length: Math.ceil(lines.length / LINES) }, (_, page) =>
     lines.slice(page * LINES, (page + 1) * LINES),
   )

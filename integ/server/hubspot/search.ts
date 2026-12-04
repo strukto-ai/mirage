@@ -62,10 +62,12 @@ function tokens(text: string): string[] {
   return text.toLowerCase().match(/[\p{L}\p{N}*]+/gu) ?? []
 }
 
-// Numbers compare as numbers and dates as moments; any other text as text.
+// Numbers compare as numbers and dates as moments, one a filter names by its
+// epoch milliseconds too; any other text as text.
 export function compare(a: string, b: string): number {
   if (NUMBER.test(a) && NUMBER.test(b)) return Number(a) - Number(b)
   if (DAY.test(a) && DAY.test(b)) return Date.parse(a) - Date.parse(b)
+  if (DAY.test(a) && NUMBER.test(b)) return Date.parse(a) - Number(b)
   return a < b ? -1 : a > b ? 1 : 0
 }
 

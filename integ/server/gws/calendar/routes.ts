@@ -83,6 +83,20 @@ function withEvent(
   return { cal, ev, bucket }
 }
 
+// What a patch leaves of a field: an object keeps the keys the patch does not
+// name and loses the ones it sets to null; a list or a value is replaced.
+function patched(held: JsonValue | undefined, sent: JsonValue): JsonValue {
+  const plain = (value: JsonValue | undefined): value is JsonObj =>
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+  if (!plain(held) || !plain(sent)) return sent
+  const kept: JsonObj = { ...held }
+  for (const [key, value] of Object.entries(sent)) {
+    if (value === null) delete kept[key]
+    else kept[key] = patched(kept[key], value)
+  }
+  return kept
+}
+
 function patchEvent(ctx: GwsCtx, replace = false): Reply {
   const found = withEvent(ctx)
   if (isReply(found)) return found
@@ -97,7 +111,9 @@ function patchEvent(ctx: GwsCtx, replace = false): Reply {
     status,
     start: times.start,
     end: times.end,
-    details: { ...(replace ? {} : found.ev.details), ...detailsOf(body) },
+    details: replace
+      ? detailsOf(body)
+      : (patched(found.ev.details, detailsOf(body)) as CalendarEvent['details']),
     updated: ctx.db.now(),
   }
   const summary = asStr(body.summary)
