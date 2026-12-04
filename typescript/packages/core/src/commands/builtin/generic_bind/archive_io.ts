@@ -35,8 +35,8 @@ function walkWith(
     if (findType === 'f') await beforeFullWalk(dispatch, p, command)
     const unreadable: string[] = []
     const paths: string[] = []
-    for await (const row of walkFind(p, { unreadable, readdir, stat }, { type: findType })) {
-      paths.push(row)
+    for await (const run of walkFind(p, { unreadable, readdir, stat }, { type: findType })) {
+      paths.push(...run)
     }
     return { paths: paths.sort(compareCodePoints), unreadable }
   }

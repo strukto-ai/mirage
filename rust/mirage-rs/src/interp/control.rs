@@ -222,7 +222,7 @@ struct Quick {
     line: usize,
     action: Action,
     /// The command substitutions its words hold, in order, by node, each
-    /// with its statements.
+    /// with its statements; a `( )` is one of its own.
     substitutions: Rc<[(usize, Rc<[Quick]>)]>,
 }
 
@@ -235,6 +235,9 @@ enum Action {
     /// An `if` or a `case` whose word expands quietly: it runs here, the
     /// host running any of its lists that cannot.
     Construct(usize),
+    /// A `( )`, which runs as a command substitution does where one takes
+    /// what it writes, or where it writes nothing (`silent`).
+    Subshell(usize),
     /// A call of a function the session holds: the statement, its name
     /// and its words.
     Call(usize, Vec<u8>, Vec<usize>),
@@ -247,7 +250,7 @@ impl Action {
     /// The nodes it expands.
     fn words(&self, tree: &Tree) -> Vec<usize> {
         match self {
-            Action::Arith(node) => vec![*node],
+            Action::Arith(node) | Action::Subshell(node) => vec![*node],
             Action::Assign(_, value) => value.iter().copied().collect(),
             Action::Command(_, _, words) | Action::Call(_, _, words) => words.clone(),
             Action::Read(ifs, words) => ifs.iter().flatten().chain(words).copied().collect(),
@@ -367,8 +370,9 @@ fn ifs_value(tree: &Tree, node: usize) -> Option<Option<usize>> {
     plain.then_some(value)
 }
 
-/// The command substitutions in a node, each with its statements, added
-/// to `found`: None when a statement of one cannot run here.
+/// The command substitutions in a node, or the `( )` it is, each with its
+/// statements, added to `found`: None when a statement of one cannot run
+/// here.
 fn substitutions(
     tree: &Tree,
     node: usize,
@@ -376,19 +380,31 @@ fn substitutions(
     functions: &[Vec<u8>],
     found: &mut Vec<(usize, Rc<[Quick]>)>,
 ) -> Option<()> {
-    if tree.kind(node) != "command_substitution" {
+    if !matches!(tree.kind(node), "command_substitution" | "subshell") {
         return tree
             .named_children(node)
             .try_for_each(|child| substitutions(tree, child, line, functions, found));
     }
     // A backtick's text is read anew when it runs.
-    if tree.kind(tree.children(node).next()?) != "$(" {
+    if !matches!(tree.kind(tree.children(node).next()?), "$(" | "(") {
         return None;
     }
     let statements: Vec<(usize, usize)> =
         tree.named_children(node).map(|node| (node, line)).collect();
     found.push((node, quick_list(tree, &statements, true, functions)?));
     Some(())
+}
+
+/// Whether statements write nothing. A `( )` that writes to a pipe whose
+/// reader left ends alone, where the construct's own write would end the
+/// shell, so the host runs one that may.
+fn silent(statements: &[Quick]) -> bool {
+    statements.iter().all(|statement| match &statement.action {
+        Action::Arith(_) | Action::Assign(..) | Action::Read(..) => true,
+        Action::Command(_, name, _) => name != b"echo" && name != b"printf",
+        Action::Subshell(_) => statement.substitutions.iter().all(|(_, held)| silent(held)),
+        Action::Construct(_) | Action::Call(..) => false,
+    })
 }
 
 fn quick_action(tree: &Tree, node: usize, functions: &[Vec<u8>]) -> Option<Action> {
@@ -452,6 +468,7 @@ fn quick_action(tree: &Tree, node: usize, functions: &[Vec<u8>]) -> Option<Actio
                 .then(|| Action::Call(node, name.to_vec(), words.to_vec()))
         }
         "if_statement" => Some(Action::Construct(node)),
+        "subshell" => Some(Action::Subshell(node)),
         "case_statement" => {
             let word = tree.named_children(node).next()?;
             quick_word(tree, word).then_some(Action::Construct(node))
@@ -788,7 +805,10 @@ impl<H: Host + Runs> Walk<'_, H> {
         self.shell.vars.set_line(statement.line);
         self.shell.vars.set_frame_read(false);
         let status = self.shell.status;
-        let ran = if self.substitute(&statement.substitutions).await? {
+        let writes = self.captured.is_none()
+            && matches!(statement.action, Action::Subshell(_))
+            && !silent(std::slice::from_ref(statement));
+        let ran = if !writes && self.substitute(&statement.substitutions).await? {
             self.act(statement).await?
         } else {
             None
@@ -811,6 +831,7 @@ impl<H: Host + Runs> Walk<'_, H> {
             }
             Action::Command(node, name, words) => self.command(*node, name, words).await?,
             Action::Read(ifs, words) => self.read(*ifs, words).await?,
+            Action::Subshell(_) => self.subshell(),
             action => return Ok(self.write(action).await.map(finished)),
         };
         if status.is_none() {
@@ -1102,11 +1123,7 @@ impl<H: Host + Runs> Walk<'_, H> {
         let Some((status, wrote)) = answer(name, &texts) else {
             return Ok(None);
         };
-        if !wrote.is_empty() && !self.diagnostics.is_empty() {
-            return Ok(None);
-        }
-        let held = self.captured.as_ref().map_or(0, Vec::len);
-        if self.captured.is_some() && held + wrote.len() > FLUSH {
+        if !self.takes_output(&wrote) {
             return Ok(None);
         }
         let named = (self.call.is_none() && self.captured.is_none()).then_some(node);
@@ -1121,6 +1138,27 @@ impl<H: Host + Runs> Walk<'_, H> {
             None => self.host.write(self.shell, wrote).await?,
         }
         Ok(Some(status))
+    }
+
+    /// Whether what a statement wrote may go out from here: after what the
+    /// construct said before it, and within what a substitution holds.
+    fn takes_output(&self, wrote: &[u8]) -> bool {
+        let held = self.captured.as_ref().map_or(0, Vec::len);
+        (wrote.is_empty() || self.diagnostics.is_empty())
+            && (self.captured.is_none() || held + wrote.len() <= FLUSH)
+    }
+
+    /// Hand on what the `( )` running wrote, having run in a child shell of
+    /// its own (`substitute`).
+    fn subshell(&mut self) -> Option<i32> {
+        let (_, ran) = self.ran.pop()?;
+        if !self.takes_output(&ran.stdout) {
+            return None;
+        }
+        if let Some(captured) = &mut self.captured {
+            captured.extend(ran.stdout);
+        }
+        Some(ran.status)
     }
 
     /// Run `read` here on the next line of the construct's input, once all
@@ -2436,6 +2474,22 @@ mod tests {
     }
 
     #[test]
+    fn a_subshell_runs_here_where_its_output_cannot_meet_a_closed_pipe() {
+        let mut shell = shell();
+        let (control, host) = drive_calling(
+            &mut shell,
+            b"(x=in; (false)); y=$(x=in; (f $v; (echo \"$x\")); (false); echo \"$?\"); echo \"$? [$x] $y\"; (false)",
+            &[b"1", b"2"],
+            &[(b"f", b"f() { printf '%s-' $1; }")],
+            Vec::new(),
+        );
+        assert!(host.ran.is_empty());
+        assert_eq!(wrote(&host), b"0 [] 1-in\n1\n0 [] 2-in\n1\n");
+        assert_eq!(control.status, Some(1));
+        assert_eq!(control.pending, Some(1));
+    }
+
+    #[test]
     fn a_substitution_lets_others_run_as_its_lists_go_by() {
         let (_, host) = drive_calling(
             &mut shell(),
@@ -2463,6 +2517,13 @@ mod tests {
             b"x=$(case a in <(echo a)) echo b;; esac)",
             b"x=$(case a in $((1/0))) echo b;; esac)",
             b"x=$(h)",
+            b"(cat f)",
+            b"(x=a; read c)",
+            b"((1/0); x=a)",
+            b"(h)",
+            b"(echo a)",
+            b"(x=a; (printf b))",
+            b"(if true; then echo a; fi)",
         ] {
             let mut shell = shell();
             shell.status = 3;

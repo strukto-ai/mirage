@@ -75,7 +75,7 @@ from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.key_prefix import mount_key
-from mirage.utils.path import norm_dir, owner_prefix
+from mirage.utils.path import norm_dir
 from mirage.utils.size import parse_limit
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.bin import BinViewVFS
@@ -128,6 +128,25 @@ class MountCommandUnsupported(Exception):
         self.backend = backend
         self.operand = operand
         super().__init__(f"{cmd_name}: {operand}: Operation not supported")
+
+
+def _owning_mount(mounts: list[MountEntry], path: str) -> MountEntry | None:
+    """The mount owning ``path`` by ``owner_prefix``'s rule, every lookup
+    of a file call going through it: a mount keeps its prefix in the form
+    the rule compares.
+
+    Args:
+        mounts (list[MountEntry]): the mounts that may own it.
+        path (str): an absolute virtual path.
+    """
+    target = norm_dir(path)
+    found: MountEntry | None = None
+    for mount in mounts:
+        if target.startswith(mount.prefix) and (
+            found is None or len(mount.prefix) > len(found.prefix)
+        ):
+            found = mount
+    return found
 
 
 class MountRegistry:
@@ -811,10 +830,7 @@ class MountRegistry:
 
     def try_mount_for(self, path: str) -> MountEntry | None:
         """The mount that handles this path, or None when none does."""
-        owner = owner_prefix((m.prefix for m in self.visible_mounts()), path)
-        if owner is None:
-            return None
-        return self.try_mount_for_prefix(owner)
+        return _owning_mount(self.visible_mounts(), path)
 
     def mount_holding(self, path: str) -> MountEntry | None:
         """The mount whose storage holds ``path``: the mount that shows
@@ -840,12 +856,9 @@ class MountRegistry:
             entry (MountEntry): the mount on top.
             path (str): an absolute virtual path under it.
         """
-        owner = owner_prefix(
-            (m.prefix for m in self.visible_mounts() if m is not entry), path
+        return _owning_mount(
+            [m for m in self.visible_mounts() if m is not entry], path
         )
-        if owner is None:
-            return None
-        return self.try_mount_for_prefix(owner)
 
     def is_exec_allowed(self) -> bool:
         for m in self._mounts:
@@ -996,11 +1009,9 @@ class MountRegistry:
         visible = self.visible_mounts(
             access.session_id if access is not None else None
         )
-        owner = owner_prefix(
-            (m.prefix for m in visible),
-            path_scopes[0].virtual if path_scopes else cwd,
+        mount = _owning_mount(
+            visible, path_scopes[0].virtual if path_scopes else cwd
         )
-        mount = next((m for m in visible if m.prefix == owner), None)
         if mount is not None and mount.resolve_command(cmd_name) is not None:
             return [mount]
         if mount is not None and path_scopes:

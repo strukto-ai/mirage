@@ -65,7 +65,7 @@ import { parseLimit } from '../../utils/size.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { normDir, ownerPrefix } from '../../utils/path.ts'
+import { normDir } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
@@ -117,6 +117,23 @@ export class MountCommandUnsupported extends Error {
     this.backend = backend
     this.operand = operand
   }
+}
+
+/**
+ * The mount owning `path` by `ownerPrefix`'s rule, every lookup of a file call
+ * going through it: a mount keeps its prefix in the form the rule compares.
+ */
+function owningMount(mounts: readonly MountEntry[], path: string): MountEntry | null {
+  const target = normDir(path)
+  let found: MountEntry | null = null
+  for (const mount of mounts) {
+    if (
+      target.startsWith(mount.prefix) &&
+      (found === null || mount.prefix.length > found.prefix.length)
+    )
+      found = mount
+  }
+  return found
 }
 
 export class MountRegistry {
@@ -813,12 +830,7 @@ export class MountRegistry {
 
   /** The mount that handles this path, or null when none does. */
   tryMountFor(path: string): MountEntry | null {
-    const owner = ownerPrefix(
-      this.visibleMounts().map((m) => m.prefix),
-      path,
-    )
-    if (owner === null) return null
-    return this.visibleMounts().find((m) => m.prefix === owner) ?? null
+    return owningMount(this.visibleMounts(), path)
   }
 
   /**
@@ -844,14 +856,10 @@ export class MountRegistry {
    * @param path an absolute virtual path under it.
    */
   mountBeneath(entry: MountEntry, path: string): MountEntry | null {
-    const owner = ownerPrefix(
-      this.visibleMounts()
-        .filter((m) => m !== entry)
-        .map((m) => m.prefix),
+    return owningMount(
+      this.visibleMounts().filter((m) => m !== entry),
       path,
     )
-    if (owner === null) return null
-    return this.tryMountForPrefix(owner)
   }
 
   /**
@@ -1003,15 +1011,11 @@ export class MountRegistry {
   ): MountEntry[] {
     const first = pathScopes[0]
     const visible = this.visibleMounts(access?.sessionId)
-    const owner = ownerPrefix(
-      visible.map((mount) => mount.prefix),
-      first?.virtual ?? cwd,
-    )
-    const mount = visible.find((candidate) => candidate.prefix === owner)
-    if (mount !== undefined && mount.resolveCommand(cmdName) !== null) {
+    const mount = owningMount(visible, first?.virtual ?? cwd)
+    if (mount !== null && mount.resolveCommand(cmdName) !== null) {
       return [mount]
     }
-    if (mount !== undefined && first !== undefined) return []
+    if (mount !== null && first !== undefined) return []
     return this.fallbackCandidates(cmdName, access, visible)
   }
 

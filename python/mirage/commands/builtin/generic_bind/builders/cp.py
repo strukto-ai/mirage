@@ -95,7 +95,7 @@ async def cp(
             args=parse_find_args((), type=type),
             unreadable=refused,
         )
-        results = sorted([row async for row in rows])
+        results = sorted([row async for run in rows for row in run])
         if unreadable is not None and refused is not None:
             unreadable.extend("/" + path.strip("/") for path in refused)
         return ["/" + path.strip("/") for path in results]

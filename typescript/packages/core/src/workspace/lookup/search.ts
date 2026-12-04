@@ -21,10 +21,12 @@ import { isFsError, isNoMount } from '../../errors/fs.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import type { DispatchFn, RouteDecision } from '../../runtime/types.ts'
 import { BIN_PREFIX, SET_OPTION_DEFAULTS, STANDARD_PATH } from '../../shell/constants.ts'
-import { FileType, PathSpec, type FileStat } from '../../types.ts'
+import { FileType, PathSpec, WritePolicy, type FileStat } from '../../types.ts'
+import { mountKey } from '../../utils/key_prefix.ts'
 import { CycleError, parent, resolvePath } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { NamespaceLinks, StatPath } from '../../view/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
@@ -168,6 +170,14 @@ async function fileAt(
   const mount = registry.mountHolding(held)
   if (mount === null) return null
   if (!pinned && held === target && mount.vfs instanceof MachineVFS) return null
+  // Most of PATH's directories hold nothing, which RAM says at once; a
+  // command's own staged files are not in it yet.
+  if (
+    mount.vfs.constructor === RAMVFS &&
+    mount.write !== WritePolicy.STAGED &&
+    !(mount.vfs as RAMVFS).store.files.has(`/${mountKey(held, rstripSlash(mount.prefix))}`)
+  )
+    return null
   const found = await stat(target)
   if (found?.type !== FileType.FILE) return null
   const executable = found.mode !== null && (found.mode & EXECUTE_BITS) !== 0

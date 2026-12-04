@@ -19,10 +19,13 @@ import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspac
 import type { ByteSource } from '../../io/types.ts'
 import type { Action, CommandContext } from '../../policy/types.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../../runtime/types.ts'
-import { MountMode } from '../../types.ts'
+import { FileStat, FileType, MountMode, type PathSpec, WritePolicy } from '../../types.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { Mount } from '../mount/spec.ts'
+import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import { searchPath } from './search.ts'
 
 // A script that may run in /data/bin, and one without an execute bit in
 // /data/off, both named `tool`.
@@ -320,6 +323,39 @@ describe('command search on PATH', () => {
     )
     expect([stdoutStr(io), io.exitCode]).toEqual(['', 1])
     expect(stderrStr(io).startsWith("find: The relative path 'bin' is included")).toBe(true)
+    await ws.close()
+  })
+
+  // RAM says at once which of PATH's directories hold nothing under a name,
+  // but not for a mount whose commands stage what they write.
+  it.each([
+    [WritePolicy.UNCONDITIONAL, ['/data/bin/tool']],
+    [WritePolicy.STAGED, ['/data/none/tool', '/data/bin/tool']],
+  ])('asks a RAM directory without the name nothing when writes are %s', async (write, asked) => {
+    const ws = new Workspace(
+      { '/data': new Mount(new RAMVFS(), { write }) },
+      { mode: MountMode.EXEC },
+    )
+    await ws.shell(SETUP)
+    const stats: (string | PathSpec)[] = []
+    const stat = (path: string | PathSpec): Promise<FileStat | null> => {
+      stats.push(path)
+      return Promise.resolve(
+        path === '/data/bin/tool'
+          ? new FileStat({ name: 'tool', type: FileType.FILE, mode: 0o755 })
+          : null,
+      )
+    }
+    const found = await searchPath(
+      'tool',
+      new SessionState({ sessionId: 's' }),
+      ws.registry,
+      stat,
+      null,
+      '/data/none:/data/bin',
+    )
+    expect(found.map((file) => file.path)).toEqual(['/data/bin/tool'])
+    expect(stats).toEqual(asked)
     await ws.close()
   })
 })

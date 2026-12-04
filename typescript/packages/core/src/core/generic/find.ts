@@ -144,9 +144,17 @@ async function isEmptyEntry(
   return st !== null && st.type === FileType.FILE && st.size === 0
 }
 
+// The most rows a walk hands over at once, about the 4 KiB findutils writes to
+// a pipe at a time.
+export const RUN_ROWS = 128
+
 /**
- * Walk readdir/stat under one start point, yielding each entry the
- * expression keeps as the walk reaches it. A directory's entries are visited
+ * Walk readdir/stat under one start point, yielding the entries the
+ * expression keeps as the walk reaches them, a run at a time. A run ends
+ * before the walk lists a directory, which can take a while and which a reader
+ * that stops never needs, once it is as long as `RUN_ROWS`, and where the walk
+ * met a failure, so what it collects comes after the rows before it. A
+ * directory's entries are visited
  * in name order, where findutils takes them in the order the directory lists
  * them, so the rows come in a tree walk's order: a directory, then what it
  * holds, or under -depth what it holds, then the directory. Each
@@ -158,7 +166,7 @@ export async function* walkFind(
   path: PathSpec,
   found: WalkFindDeps,
   options: FindArgs = {},
-): AsyncGenerator<string> {
+): AsyncGenerator<string[]> {
   const links = found.follow
   // The last directory read and its names: -empty and the walk each read a
   // directory, and whichever comes second takes what the first read.
@@ -274,6 +282,10 @@ export async function* walkFind(
     }
     return [...children].sort((a, b) => compareCodePoints(rstripSlash(a), rstripSlash(b)))
   }
+  const failures = (): number =>
+    (found.unreadable?.length ?? 0) + (found.unstatted?.size ?? 0) + (found.loops?.length ?? 0)
+  let run: string[] = []
+  let told = 0
   let start: FileStat | null = found.root ?? null
   if (start === null) {
     try {
@@ -305,8 +317,12 @@ export async function* walkFind(
   } else {
     const kind = printfKind(start)
     const first = options.depthFirst !== true || kind !== 'd'
-    if (first && (await judge(rootPath, kind, 0, start))) yield rootPath
+    if (first && (await judge(rootPath, kind, 0, start))) run.push(rootPath)
     if (kind === 'd' && !quitted()) {
+      if (run.length > 0) {
+        yield run
+        run = []
+      }
       const left = (await entries(rootPath, 0)).reverse()
       frames.push({ path: rootPath, depth: 0, chain, left, judged: true, known: start })
     }
@@ -317,12 +333,15 @@ export async function* walkFind(
     const child = frame.left.pop()
     if (child === undefined) {
       frames.pop()
-      if (
-        options.depthFirst === true &&
-        frame.judged &&
-        (await judge(frame.path, 'd', frame.depth, frame.known))
-      )
-        yield frame.path
+      if (options.depthFirst === true && frame.judged) {
+        const kept = await judge(frame.path, 'd', frame.depth, frame.known)
+        if (failures() !== told || run.length === RUN_ROWS) {
+          yield run
+          run = []
+          told = failures()
+        }
+        if (kept) run.push(frame.path)
+      }
       continue
     }
     // Classification is stat's job (an index lookup right after the readdir
@@ -345,12 +364,23 @@ export async function* walkFind(
     }
     const depth = frame.depth + 1
     const first = options.depthFirst !== true || kind !== 'd'
-    if (first && (await judge(trimmed, kind, depth, found))) yield trimmed
+    const kept = first && (await judge(trimmed, kind, depth, found))
+    if (failures() !== told || run.length === RUN_ROWS) {
+      yield run
+      run = []
+      told = failures()
+    }
+    if (kept) run.push(trimmed)
     if (kind === 'd' && !quitted()) {
+      if (run.length > 0) {
+        yield run
+        run = []
+      }
       const left = (await entries(trimmed, depth)).reverse()
       frames.push({ path: trimmed, depth, chain: inner, left, judged: true, known: found })
     }
   }
+  if (run.length > 0) yield run
 }
 
 /**

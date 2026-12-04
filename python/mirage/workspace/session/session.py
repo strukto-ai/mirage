@@ -14,10 +14,10 @@
 
 import asyncio
 import logging
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field, replace
-from typing import Any, TypeVar
+from dataclasses import MISSING, dataclass, field, fields, replace
+from typing import Any, ClassVar, TypeVar
 
 from mirage.bridge.sync import soon
 from mirage.cache.versions import VersionHistory
@@ -747,6 +747,10 @@ class SessionState:
     _function_sites: dict[str, FunctionSite] = field(
         default_factory=dict, repr=False
     )
+    # What a copy starts anew: the fields with a value they begin at, and
+    # those each session makes its own; set once the class exists.
+    _started: ClassVar[dict[str, Any]]
+    _made: ClassVar[tuple[tuple[str, Callable[[], Any]], ...]]
 
     def open_inputs(self) -> list[SharedInput]:
         return [
@@ -1523,9 +1527,36 @@ class SessionState:
         """
         return self._fork(overrides, None)
 
+    def _copy(self, records: ShellVars) -> "SessionState":
+        """This session as it stands, on ``records``.
+
+        Every child shell is one, so its fields are set at once: each was
+        checked as this session took it, and ``records`` hold what a new
+        session seeds.
+
+        Args:
+            records (ShellVars): the copy's variables.
+        """
+        copied = object.__new__(SessionState)
+        copied.__dict__.update(SessionState._started)
+        for name, start in SessionState._made:
+            copied.__dict__[name] = start()
+        for name in INHERITED_FIELDS:
+            value = getattr(self, name)
+            copied.__dict__[name] = (
+                copy_state(value)
+                if isinstance(value, (dict, set, list))
+                else value
+            )
+        copied.vars = records
+        copied._borrowed = [*self._borrowed, *self.open_inputs()]
+        return copied
+
     def _fork(
         self, overrides: dict[str, Any], records: ShellVars | None
     ) -> "SessionState":
+        if not overrides:
+            return self._copy(self.vars.fork() if records is None else records)
         given = {*overrides, *(() if records is None else ("vars",))}
         defaults: dict[str, Any] = {
             name: copy_state(getattr(self, name))
@@ -1670,3 +1701,16 @@ class SessionState:
         self.functions.pop(name, None)
         self._function_sites.pop(name, None)
         self.exported_functions.discard(name)
+
+
+SessionState._started = {
+    each.name: each.default
+    for each in fields(SessionState)
+    if each.name not in INHERITED_FIELDS and each.default is not MISSING
+}
+SessionState._made = tuple(
+    (each.name, each.default_factory)
+    for each in fields(SessionState)
+    if each.name not in INHERITED_FIELDS
+    and each.default_factory is not MISSING
+)

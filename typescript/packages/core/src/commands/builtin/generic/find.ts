@@ -201,7 +201,7 @@ export function findGeneric(
   texts: string[],
   ctx: Context,
   // The walk of one start point, given its stat when this already has it.
-  find: (root: PathSpec, options: FindArgs, start: FileStat | null) => AsyncIterable<string>,
+  find: (root: PathSpec, options: FindArgs, start: FileStat | null) => AsyncIterable<string[]>,
   unreadable?: () => string[],
   unstatted?: () => [string, unknown][],
   // A walker already evaluates times in its predicate tree. Its raw stat is
@@ -432,18 +432,21 @@ export function findGeneric(
       // behavior is decided once for every backend.
       const reader = ctx.vfs === undefined ? null : readerOf(ctx.vfs)
       try {
-        for await (const key of find(root, rootOptions, known)) {
-          const display =
-            root.virtual === '/'
-              ? key
-              : rootKey === '/' && key === '/'
-                ? rstripSlash(root.virtual)
-                : rstripSlash(root.virtual) + key.slice(rootKey === '/' ? 0 : rootKey.length)
-          if (reader !== null && !reader.visible(display)) continue
+        for await (const keys of find(root, rootOptions, known)) {
+          const rows: string[] = []
+          for (const key of keys) {
+            const display =
+              root.virtual === '/'
+                ? key
+                : rootKey === '/' && key === '/'
+                  ? rstripSlash(root.virtual)
+                  : rstripSlash(root.virtual) + key.slice(rootKey === '/' ? 0 : rootKey.length)
+            if (reader !== null && !reader.visible(display)) continue
+            rows.push(respellOne(display, root.virtual, root.rawPath))
+          }
+          if (rows.length > 0) yield ENC.encode(rows.join('\n') + '\n')
+          for (const row of rows) records.push({ path: matchedPath(row, root), run })
           met(root)
-          const row = respellOne(display, root.virtual, root.rawPath)
-          yield ENC.encode(row + '\n')
-          records.push({ path: matchedPath(row, root), run })
         }
       } catch (err) {
         // GNU find reports missing roots and moves on; anything else

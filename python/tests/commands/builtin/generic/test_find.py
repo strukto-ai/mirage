@@ -34,7 +34,7 @@ from tests.fixtures.vfs_io import BatchedRAM
 
 
 async def _rows(*args, **kwargs):
-    return [row async for row in walk_find(*args, **kwargs)]
+    return [row async for run in walk_find(*args, **kwargs) for row in run]
 
 
 async def find_generic(*args, **kwargs):

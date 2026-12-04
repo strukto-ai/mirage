@@ -29,9 +29,11 @@ from mirage.shell.constants import (
     SET_OPTION_DEFAULTS,
     STANDARD_PATH,
 )
-from mirage.types import FileStat, FileType, PathSpec
-from mirage.utils.path import CycleError, resolve_path
+from mirage.types import FileStat, FileType, PathSpec, WritePolicy
+from mirage.utils.key_prefix import mount_key
+from mirage.utils.path import CycleError, norm, resolve_path
 from mirage.vfs.machine.machine import MachineVFS
+from mirage.vfs.ram.ram import RAMVFS
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.lookup.constants import BASH_BUILTINS, KEYWORDS
@@ -234,6 +236,15 @@ async def _file_at(
     if mount is None:
         return None
     if not pinned and held == target and isinstance(mount.vfs, MachineVFS):
+        return None
+    # Most of PATH's directories hold nothing, which RAM says at once; a
+    # command's own staged files are not in it yet.
+    if (
+        type(mount.vfs) is RAMVFS
+        and mount.write is not WritePolicy.STAGED
+        and norm(mount_key(held, mount.prefix.rstrip("/")))
+        not in mount.vfs.accessor.store.files
+    ):
         return None
     found = await stat(target)
     if found is None or found.type is not FileType.FILE:
