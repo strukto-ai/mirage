@@ -989,8 +989,8 @@ async def test_a_line_refused_for_its_cwd_never_wakes_the_machine():
     await ws.close()
 
 
-# A process substitution's pipe is made on the machine only for a line
-# that may run there, so one refused for its cwd wakes nothing.
+# A process substitution's pipe is made on the machine only after the cwd
+# check, so a line refused for its cwd wakes nothing.
 @pytest.mark.asyncio
 async def test_a_process_substitution_refused_for_its_cwd_never_wakes():
     sandbox = SleepingMachine("ssh")

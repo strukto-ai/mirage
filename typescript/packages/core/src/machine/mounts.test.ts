@@ -1148,8 +1148,8 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
-  // A process substitution's pipe is made on the machine only for a line that
-  // may run there, so one refused for its cwd wakes nothing.
+  // A process substitution's pipe is made on the machine only after the cwd
+  // check, so a line refused for its cwd wakes nothing.
   it('never wakes the machine for a process substitution refused for its cwd', async () => {
     const sandbox = new SleepingMachine('ssh')
     const ws = workspace(sandbox)
