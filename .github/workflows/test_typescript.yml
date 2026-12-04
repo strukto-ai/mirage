@@ -11,6 +11,8 @@ permissions:
       # here for knip, which builds its file set through it (root `dist/`
       # is why knip does not see built output).
       - typescript/**
+      - python/mirage/commands/cli/git_*.json
+      - python/mirage/runtime/js/quickjs/shim.js
       # mirage-rs is built into every Python and TypeScript test run.
       - rust/**
       - examples/data/**
@@ -66,6 +68,8 @@ jobs:
             # Keep in lockstep with `push.paths` above.
             hit:
               - 'typescript/**'
+              - 'python/mirage/commands/cli/git_*.json'
+              - 'python/mirage/runtime/js/quickjs/shim.js'
               - 'rust/**'
               - 'examples/data/**'
               - 'examples/typescript/**'

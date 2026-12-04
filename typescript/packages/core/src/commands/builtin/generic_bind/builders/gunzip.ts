@@ -12,29 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { facts, gunzipGeneric } from '../../generic/gunzip.ts'
-import type { CommandFn } from '../../../config.ts'
+import { facts } from '../../generic/gunzip.ts'
 import type { GenericCommand } from '../adapter.ts'
-import { commandFiles, resolveOrEmpty } from '../files.ts'
+import { bindGzip } from './gzip.ts'
 
-const gunzip: CommandFn = async (_accessor, paths, _texts, ctx) => {
-  const files = commandFiles(ctx, paths)
-  const resolved = await resolveOrEmpty(files, paths)
-  return gunzipGeneric(
-    resolved,
-    ctx,
-    files.read,
-    (p, d) => files.write(p, d),
-    (p) => files.unlink(p),
-    files.stat,
-    (p) => files.readdir(p),
-    (p, fields) => files.setAttrs(p, fields),
-  )
-}
+const gunzip = bindGzip('gunzip')
 
 export const BUILDER: GenericCommand = {
   name: 'gunzip',
-  facts: facts,
+  facts,
   write: true,
   fn: gunzip,
 }

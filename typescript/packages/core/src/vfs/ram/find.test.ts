@@ -12,16 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runRamCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import { materialize, type PathRecord } from '../../io/types.ts'
+import type { PathRecord } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { PathSpec } from '../../types.ts'
-const RAM_FIND = GENERIC_COMMANDS.filter((c) => c.name === 'find' && c.filetype == null)
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
 async function runFind(
   vfs: RAMVFS,
@@ -29,27 +26,10 @@ async function runFind(
   flags: Record<string, string | boolean | number | string[]> = {},
   texts: string[] = [],
 ): Promise<{ lines: string[]; exitCode: number; records: PathRecord[] | null }> {
-  const cmd = RAM_FIND[0]
-  if (cmd === undefined) throw new Error('find not registered')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn((vfs as { accessor?: unknown }).accessor as never, paths, texts, {
-      stdin: null,
-      flags,
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return { lines: [], exitCode: -1, records: null }
-  const [out, ioResult] = result
-  const buf =
-    out === null
-      ? new Uint8Array()
-      : out instanceof Uint8Array
-        ? out
-        : await materialize(out as AsyncIterable<Uint8Array>)
-  const text = DEC.decode(buf)
+  const io = await runRamCommand('find', vfs, { paths, texts, flags })
+  const text = await io.stdoutStr()
   const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n')
-  return { lines, exitCode: ioResult.exitCode, records: ioResult.records }
+  return { lines, exitCode: io.exitCode, records: io.records }
 }
 
 describe('find -printf', () => {

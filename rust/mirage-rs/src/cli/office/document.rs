@@ -2,16 +2,15 @@
 // https://github.com/iOfficeAI/OfficeCLI/tree/v1.0.161
 // Licensed under Apache-2.0. See licenses/third_party/officecli.txt.
 
-use super::batch::{self, Item};
+use super::batch::{Item, ItemResult};
 use super::errors::{Fail, SetFail};
 use super::media::{self, Media};
 use super::node::{Json, Node, lines, matches};
 use super::package::*;
 use super::query::{Warning, filter_selector, text_matches};
-use super::types::Place;
-use super::types::{Config, Out, Outcome, Output, unsupported_text};
+use super::types::{Advice, Config, Out, Output, Place, unsupported_text};
 use super::xml::text;
-use super::{VERBS, batch_source, item_warnings, pairs, print_batch};
+use super::{VERBS, pairs};
 use super::{slides, word};
 use crate::request::failure_text;
 use crate::task::Host;
@@ -100,15 +99,15 @@ impl Kind {
         props: &[(String, String)],
     ) -> Result<(String, Vec<String>), SetFail> {
         match self {
-            Kind::Word => word::api::set(pkg, path, props),
-            Kind::Slides => slides::api::set(pkg, path, props),
+            Kind::Word => word::edit::set(pkg, path, props),
+            Kind::Slides => slides::edit::set(pkg, path, props),
         }
     }
 
     fn remove(self, pkg: &mut Pkg<'_>, path: &str) -> Result<(String, Vec<String>), Fail> {
         match self {
-            Kind::Word => word::api::remove(pkg, path),
-            Kind::Slides => slides::api::remove(pkg, path),
+            Kind::Word => word::edit::remove(pkg, path),
+            Kind::Slides => slides::edit::remove(pkg, path),
         }
     }
 
@@ -124,92 +123,54 @@ impl Kind {
     }
 }
 
-/// What a placed shape's position line and overlap check read: the
-/// shape's own properties and those of the other shapes on its slide.
-struct PlacementView {
-    own: Option<(String, Vec<(String, String)>)>,
-    siblings: Vec<(String, Vec<(String, String)>)>,
-}
-
-/// The view `placement` reads, taken before the package is saved: empty
-/// unless `wanted` and the deck placed a shape at `path`.
-fn placement_view(kind: Kind, pkg: &Pkg<'_>, wanted: bool, path: &str) -> PlacementView {
-    let empty = PlacementView {
-        own: None,
-        siblings: Vec::new(),
-    };
-    if !wanted || !matches!(kind, Kind::Slides) {
-        return empty;
+/// A placed shape's position line and a warning for each other shape at
+/// the same spot. Read them while the edited package is still open.
+fn placement(kind: Kind, pkg: &Pkg<'_>, wanted: bool, path: &str) -> (Option<String>, Vec<Advice>) {
+    if !wanted || kind != Kind::Slides {
+        return (None, Vec::new());
     }
-    let props = |n: &Node| -> Vec<(String, String)> {
-        n.format
-            .iter()
-            .map(|(k, v)| (k.clone(), v.text()))
-            .collect()
-    };
     let Ok(node) = kind.get(pkg, path, 1) else {
-        return empty;
+        return (None, Vec::new());
     };
     if matches!(
         node.kind.as_str(),
         "slide" | "paragraph" | "run" | "cell" | "row" | "tc" | "tr"
     ) {
-        return empty;
-    }
-    let slide = path
-        .strip_prefix("/slide[")
-        .and_then(|r| r.split_once(']'))
-        .map(|(n, _)| format!("/slide[{n}]"));
-    let siblings = slide
-        .and_then(|s| kind.get(pkg, &s, 1).ok())
-        .map(|s| {
-            s.children
-                .iter()
-                .filter(|c| c.path != path && c.path != node.path)
-                .map(|c| (c.path.clone(), props(c)))
-                .collect()
-        })
-        .unwrap_or_default();
-    PlacementView {
-        own: Some((node.path.clone(), props(&node))),
-        siblings,
-    }
-}
-
-/// A placed shape's position line, `x: X  y: Y  width: W  height: H`, and
-/// a warning for each other shape at exactly its spot.
-fn placement(
-    _kind: Kind,
-    view: &PlacementView,
-    _path: &str,
-) -> (Option<String>, Vec<super::types::Advice>) {
-    let Some((_, own)) = &view.own else {
         return (None, Vec::new());
-    };
-    let get =
-        |p: &[(String, String)], k: &str| p.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-    let (Some(x), Some(y)) = (get(own, "x"), get(own, "y")) else {
+    }
+    let property =
+        |node: &Node, key: &str| node.props().find(|(k, _)| k == key).map(|(_, v)| v.text());
+    let (Some(x), Some(y)) = (property(&node, "x"), property(&node, "y")) else {
         return (None, Vec::new());
     };
     let line = format!(
         "x: {x}  y: {y}  width: {}  height: {}",
-        get(own, "width").unwrap_or_else(|| "?".to_string()),
-        get(own, "height").unwrap_or_else(|| "?".to_string())
+        property(&node, "width").unwrap_or_else(|| "?".to_string()),
+        property(&node, "height").unwrap_or_else(|| "?".to_string())
     );
-    let names: Vec<String> = view
-        .siblings
-        .iter()
-        .filter(|(_, p)| {
-            get(p, "x").as_deref() == Some(x.as_str())
-                && get(p, "y").as_deref() == Some(y.as_str())
-                && !(x == "0cm" && y == "0cm")
-        })
-        .map(|(path, p)| get(p, "name").unwrap_or_else(|| path.clone()))
-        .collect();
+    if x == "0cm" && y == "0cm" {
+        return (Some(line), Vec::new());
+    }
+    let slide = path
+        .strip_prefix("/slide[")
+        .and_then(|r| r.split_once(']'))
+        .and_then(|(n, _)| kind.get(pkg, &format!("/slide[{n}]"), 1).ok());
+    let mut names = Vec::new();
+    if let Some(slide) = slide {
+        for sibling in slide.children {
+            if sibling.path != path
+                && sibling.path != node.path
+                && property(&sibling, "x").as_deref() == Some(&x)
+                && property(&sibling, "y").as_deref() == Some(&y)
+            {
+                names.push(property(&sibling, "name").unwrap_or(sibling.path));
+            }
+        }
+    }
     let advice = if names.is_empty() {
         Vec::new()
     } else {
-        vec![super::types::Advice {
+        vec![Advice {
             message: format!("Same position as {}", names.join(", ")),
             code: "position_overlap",
             suggestion: Some("Use --prop x=... y=... to set distinct positions".to_string()),
@@ -452,13 +413,12 @@ pub(super) async fn run(host: &Host, config: &Config, kind: Kind) -> i32 {
                         .iter()
                         .any(|p| k.eq_ignore_ascii_case(p))
                 });
-            let view = placement_view(kind, &pkg, moved, &path);
+            let (spatial, advice) = placement(kind, &pkg, moved, &path);
             if pkg.dirty() {
                 if let Some(reply) = pkg.save(host, &config.absolute).await {
                     return out.fail(&Fail::of(text(&failure_text(&reply))));
                 }
             }
-            let (spatial, advice) = placement(kind, &view, &path);
             let message = match &spatial {
                 Some(line) => format!("{message}\n  {line}"),
                 None => message,
@@ -477,7 +437,6 @@ pub(super) async fn run(host: &Host, config: &Config, kind: Kind) -> i32 {
                 _ => out.done(&message),
             }
         }
-        "batch" => run_batch(&out, config, kind).await,
         "create" => super::create(&out, config).await,
         "add" | "move" | "swap" => {
             if config.command == "add" {
@@ -544,14 +503,13 @@ pub(super) async fn run(host: &Host, config: &Config, kind: Kind) -> i32 {
             for w in &warnings {
                 host.warn(format!("{w}\n").as_bytes());
             }
-            let pkg_view = placement_view(kind, &pkg, config.command == "add", &line);
+            let (spatial, advice) = placement(kind, &pkg, config.command == "add", &line);
             if pkg.dirty() {
                 if let Some(reply) = pkg.save(host, &config.absolute).await {
                     return out.fail(&Fail::of(text(&failure_text(&reply))));
                 }
             }
             if config.command == "add" {
-                let (spatial, advice) = placement(kind, &pkg_view, &line);
                 super::added(
                     &out,
                     &kind_name,
@@ -568,14 +526,35 @@ pub(super) async fn run(host: &Host, config: &Config, kind: Kind) -> i32 {
     }
 }
 
-fn run_item(
+pub(super) async fn run_item(
+    pkg: &mut Pkg<'_>,
+    kind: Kind,
+    item: &Item,
+    out: &Out<'_>,
+    notes: &mut Vec<String>,
+) -> ItemResult<Output> {
+    let snapshot = pkg.snapshot();
+    let images = if item.command.eq_ignore_ascii_case("add") {
+        let kind_name = item.field("type").unwrap_or_default();
+        media::gather(out.host, media::sources(&kind_name, item.props())).await
+    } else {
+        Media::new()
+    };
+    let result = edit_item(pkg, kind, item, out, notes, &images);
+    if result.is_err() {
+        pkg.restore(snapshot);
+    }
+    result
+}
+
+fn edit_item(
     pkg: &mut Pkg<'_>,
     kind: Kind,
     item: &Item,
     out: &Out<'_>,
     notes: &mut Vec<String>,
     images: &Media,
-) -> Result<Output, (String, Option<&'static str>)> {
+) -> ItemResult<Output> {
     let fail = |f: Fail| (f.message, f.code);
     let verb = item.command.to_ascii_lowercase();
     match verb.as_str() {
@@ -592,16 +571,9 @@ fn run_item(
             })
         }
         "query" => {
-            let selector = item
-                .selector
-                .clone()
-                .or_else(|| item.path.clone())
-                .unwrap_or_default();
-            if selector.is_empty() {
-                return Err(("'query' command requires 'selector' field. Example: {\"command\": \"query\", \"selector\": \"row[Score>80]\"}".to_string(), None));
-            }
+            let selector = item.selector()?;
             let (mut results, warnings) = kind
-                .query(pkg, &selector, item.text.as_deref())
+                .query(pkg, selector, item.text.as_deref())
                 .map_err(fail)?;
             notes.extend(warnings.into_iter().map(|w| w.message));
             for n in &mut results {
@@ -614,14 +586,8 @@ fn run_item(
             })
         }
         "set" => {
-            let Some(path) = item.path.clone().filter(|p| !p.is_empty()) else {
-                return Err(("'set' command requires 'path' field. Example: {\"command\": \"set\", \"path\": \"/slide[1]\", \"props\": {\"bold\": \"true\"}}".to_string(), None));
-            };
-            let props = item.props.clone().unwrap_or_default();
-            if props.is_empty() {
-                return Err(("'set' command requires 'props' field with at least one key=value. Got empty/missing props.".to_string(), None));
-            }
-            match kind.set(pkg, &path, &props) {
+            let path = item.set_target()?;
+            match kind.set(pkg, path, item.props()) {
                 Ok((message, warnings)) => {
                     notes.extend(warnings);
                     Ok(Output::Text(message))
@@ -648,52 +614,21 @@ fn run_item(
             }
         }
         "remove" => {
-            let Some(path) = item.path.clone().filter(|p| !p.is_empty()) else {
-                return Err(("'remove' command requires 'path' field. Example: {\"command\": \"remove\", \"path\": \"/slide[1]/shape[2]\"}".to_string(), None));
-            };
-            let (message, warnings) = kind.remove(pkg, &path).map_err(fail)?;
+            let path = item.remove_target()?;
+            let (message, warnings) = kind.remove(pkg, path).map_err(fail)?;
             notes.extend(warnings);
             Ok(Output::Text(message))
         }
         "add" => {
-            let Some(parent) = item
-                .field("parent")
-                .or_else(|| item.path.clone())
-                .filter(|p| !p.is_empty())
-            else {
-                return Err(("'add' command requires 'parent' field. Example: {\"command\": \"add\", \"parent\": \"/slide[1]\", \"type\": \"shape\", \"props\": {\"text\": \"Hello\"}}".to_string(), None));
-            };
-            let kind_name = item.field("type").unwrap_or_default();
-            if kind_name.is_empty() && item.field("from").is_none_or(|f| f.is_empty()) {
-                return Err(("'add' command requires 'type' or 'from' field. Example: {\"command\": \"add\", \"parent\": \"/\", \"type\": \"slide\"}".to_string(), None));
-            }
+            let (parent, kind_name) = item.add_target()?;
             let (after, before) = (item.field("after"), item.field("before"));
-            let index = item.index();
-            let place = Place {
-                index,
-                after: if index.is_none() {
-                    after.as_deref().filter(|a| !a.is_empty())
-                } else {
-                    None
-                },
-                before: if index.is_none() && after.as_deref().is_none_or(str::is_empty) {
-                    before.as_deref().filter(|b| !b.is_empty())
-                } else {
-                    None
-                },
-            };
-            let props = item.props.clone().unwrap_or_default();
+            let place = Place::for_item(item.index(), after.as_deref(), before.as_deref());
+            let props = item.props();
             let (at, unread, warnings) = match kind {
-                Kind::Word => word::edit::add(
-                    pkg,
-                    &parent,
-                    &kind_name,
-                    &place,
-                    &props,
-                    images,
-                    out.program,
-                ),
-                Kind::Slides => slides::edit::add(pkg, &parent, &kind_name, &place, &props, images),
+                Kind::Word => {
+                    word::edit::add(pkg, &parent, &kind_name, &place, props, images, out.program)
+                }
+                Kind::Slides => slides::edit::add(pkg, &parent, &kind_name, &place, props, images),
             }
             .map_err(fail)?;
             notes.extend(warnings);
@@ -720,20 +655,7 @@ fn run_item(
         "move" => {
             let path = item.path.clone().unwrap_or_else(|| "/".to_string());
             let (after, before) = (item.field("after"), item.field("before"));
-            let index = item.index();
-            let place = Place {
-                index,
-                after: if index.is_none() {
-                    after.as_deref().filter(|a| !a.is_empty())
-                } else {
-                    None
-                },
-                before: if index.is_none() && after.as_deref().is_none_or(str::is_empty) {
-                    before.as_deref().filter(|b| !b.is_empty())
-                } else {
-                    None
-                },
-            };
+            let place = Place::for_item(item.index(), after.as_deref(), before.as_deref());
             let to = item.field("to");
             match kind {
                 Kind::Word => word::edit::move_to(pkg, &path, to.as_deref(), &place),
@@ -776,82 +698,6 @@ fn run_item(
             None,
         )),
     }
-}
-
-async fn run_batch(out: &Out<'_>, config: &Config, kind: Kind) -> i32 {
-    let host = out.host;
-    let source = match batch_source(host, config).await {
-        Ok(s) => s,
-        Err(f) => return out.fail(&f),
-    };
-    let items: Vec<Item> = match batch::items(&source) {
-        Ok(items) => items
-            .into_iter()
-            .filter(|i| !i.command.eq_ignore_ascii_case("meta"))
-            .collect(),
-        Err(message) => return out.fail(&Fail::of(message)),
-    };
-    if items.is_empty() {
-        if host.stat(&config.absolute).await.is_none() {
-            return out.fail(&Fail::missing(&config.absolute));
-        }
-        print_batch(out, &items, &[], false, &[]);
-        return 0;
-    }
-    let mut pkg = match Pkg::open(host, config).await {
-        Ok(p) => p,
-        Err(f) => return out.fail(&f),
-    };
-    let atomic = !config.best_effort
-        && items.iter().any(|i| {
-            !matches!(
-                i.command.to_ascii_lowercase().as_str(),
-                "get" | "query" | "view" | "validate" | "meta"
-            )
-        });
-    let mut outcomes = Vec::new();
-    let mut stderr = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        let warnings = item_warnings(item);
-        let snap = pkg.snapshot();
-        let mut notes = Vec::new();
-        let images = if item.command.eq_ignore_ascii_case("add") {
-            let kind_name = item.field("type").unwrap_or_default();
-            let props = item.props.clone().unwrap_or_default();
-            media::gather(host, media::sources(&kind_name, &props)).await
-        } else {
-            Media::new()
-        };
-        let result = run_item(&mut pkg, kind, item, out, &mut notes, &images);
-        if result.is_err() {
-            pkg.restore(snap);
-        }
-        if config.json {
-            stderr.extend(notes);
-        } else {
-            for n in &notes {
-                host.warn(format!("{n}\n").as_bytes());
-            }
-        }
-        let stop = result.is_err() && config.stop_on_error;
-        outcomes.push(Outcome {
-            index,
-            result,
-            warnings,
-        });
-        if stop {
-            break;
-        }
-    }
-    let any_failed = outcomes.iter().any(|o| o.result.is_err());
-    let rolled_back = atomic && any_failed;
-    if !rolled_back && pkg.dirty() {
-        if let Some(reply) = pkg.save(host, &config.absolute).await {
-            return out.fail(&Fail::of(text(&failure_text(&reply))));
-        }
-    }
-    print_batch(out, &items, &outcomes, rolled_back, &stderr);
-    i32::from(any_failed)
 }
 
 /// The properties `get` shows on the node at `path`, as text, or none

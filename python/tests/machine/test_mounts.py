@@ -1969,12 +1969,20 @@ async def test_a_line_that_times_out_still_lands_its_writes(
     await ws.close()
 
 
+def landing_clock(monkeypatch) -> ManualClock:
+    loop = asyncio.get_running_loop()
+    clock = ManualClock(loop.time())
+    monkeypatch.setattr(loop, "time", clock.now)
+    return clock
+
+
 @pytest.mark.asyncio
 async def test_a_landing_the_deadline_stops_logs_what_failed_before_it(
     monkeypatch, caplog
 ):
     # One prefix's landing failed and the next one ran out the deadline:
     # the line hears of neither, so the failure that came back is logged.
+    clock = landing_clock(monkeypatch)
     calls = []
 
     class Server(Drain):
@@ -1983,13 +1991,14 @@ async def test_a_landing_the_deadline_stops_logs_what_failed_before_it(
             if len(calls) == 1:
                 return [("/data/a.bin", QuotaExceededError(errno.EDQUOT, ""))]
             if len(calls) == 2:
-                await asyncio.sleep(5)
+                clock.advance(1)
+                await asyncio.Event().wait()
             return []
 
     monkeypatch.setattr(mounts, "pipe_server", lambda transport: Server)
     ws = workspace(
         FakeMachine("ssh"),
-        command_limits={"@line": Limit(timeout_seconds=0.05)},
+        command_limits={"@line": Limit(timeout_seconds=1)},
     )
     agent = await ws.session("agent", profile="agent")
     with caplog.at_level("WARNING"):
@@ -2025,19 +2034,21 @@ async def test_a_line_whose_deadline_stops_its_landing_still_lands(
     # The landing at the program's exit counts against the line's
     # deadline; one the deadline stops is landed again before the line
     # returns.
+    clock = landing_clock(monkeypatch)
     synced = []
 
     class Server(Drain):
         async def sync(self):
             synced.append(line_running())
             if len(synced) == 1:
-                await asyncio.sleep(5)
+                clock.advance(1)
+                await asyncio.Event().wait()
             return []
 
     monkeypatch.setattr(mounts, "pipe_server", lambda transport: Server)
     ws = workspace(
         FakeMachine("ssh"),
-        command_limits={"@line": Limit(timeout_seconds=0.05)},
+        command_limits={"@line": Limit(timeout_seconds=1)},
     )
     agent = await ws.session("agent", profile="agent")
     assert (await agent.shell("python3 job.py")).exit_code == 124

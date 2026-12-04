@@ -13,25 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { GSlidesAccessor } from '../../accessor/gslides.ts'
-import { TokenManager } from '../../core/google/client.ts'
-import type { GoogleConfig } from '../../core/google/config.ts'
-import { appDeltaHook } from '../../core/google/events.ts'
-import { filesContaining as googleFilesContaining } from '../../core/google/search.ts'
 import { MIME } from '../../core/gslides/constants.ts'
-import { read as gslidesRead } from '../../core/gslides/read.ts'
-import { readdir as gslidesReaddir } from '../../core/gslides/readdir.ts'
-import { rename as gslidesRename } from '../../core/gslides/rename.ts'
-import { stat as gslidesStat } from '../../core/gslides/stat.ts'
-import { unlink as gslidesUnlink } from '../../core/gslides/unlink.ts'
-import type { DeltaHook } from '../../events/base.ts'
-import type { FileStat, PathSpec } from '../../types.ts'
-import { VFSName, type DirListing } from '../../types.ts'
+import { read } from '../../core/gslides/read.ts'
+import { readdir } from '../../core/gslides/readdir.ts'
+import { rename } from '../../core/gslides/rename.ts'
+import { stat } from '../../core/gslides/stat.ts'
+import { unlink } from '../../core/gslides/unlink.ts'
+import type { PathSpec } from '../../types.ts'
+import { VFSName } from '../../types.ts'
 import { SLIDES_WORDS } from '../../utils/generated/google_vocabulary.ts'
 import { sliceWindow } from '../../utils/ranges.ts'
-import { BaseVFS } from '../base.ts'
-import type { RedactedSchema } from '../secrets.ts'
-import type { ConfigState, Handed } from '../types.ts'
-import { GSlidesConfig } from './config.ts'
+import { type GoogleApp, GoogleAppVFS } from '../google_app.ts'
+import type { Handed } from '../types.ts'
+import type { GSlidesConfig } from './config.ts'
 import { makeFilename } from './slide_entry.ts'
 
 export const VFS_MD = `\`\`\`text
@@ -53,43 +47,23 @@ export const VFS_MD = `\`\`\`text
 - On a \`write\` path, \`rm\` a file to delete it from Drive, or \`mv\` it to a
   new \`<title>\` with the same folder, date and id to rename it.`
 
-export class GSlidesVFS extends BaseVFS {
+const APP: GoogleApp<GSlidesAccessor> = {
+  mime: MIME,
+  vocabulary: SLIDES_WORDS,
+  makeFilename,
+  readdir,
+  stat,
+  unlink,
+  rename,
+}
+
+export class GSlidesVFS extends GoogleAppVFS<GSlidesAccessor> {
   override readonly name: string = VFSName.GSLIDES
-  override readonly cachesReads: boolean = true
-  override readonly indexTtl: number = 86_400
-  // Reads stamp listing metadata; a fresh stat checks Drive by file ID.
-  override readonly readRevalidatable: boolean = true
   override vfsMd: string = VFS_MD
-  override readonly wholeWordSearch: boolean = true
-  override readonly searchNeedsWalkLimit: boolean = true
-  readonly config: GSlidesConfig
-  override readonly accessor: GSlidesAccessor
-
-  constructor(config: GSlidesConfig) {
-    super()
-    this.config = config
-    const tm = new TokenManager(config)
-    this.accessor = new GSlidesAccessor({ tokenManager: tm })
-  }
-
-  override readonly handed = {
-    unlink: ['entry'],
-    rename: ['entry'],
-  } as const
-
   override readonly renderers: Readonly<Record<string, string>> = { '.gslide.json': 'readDeck' }
 
-  override filesContaining(
-    path: PathSpec,
-    text: string,
-    opts: { wholeWord: boolean; ignoreCase: boolean },
-  ): Promise<PathSpec[] | null> {
-    if (!opts.wholeWord || this.walkLimit < 0) return Promise.resolve(null)
-    return googleFilesContaining(this.accessor, gslidesReaddir, MIME, SLIDES_WORDS, text, [path])
-  }
-
-  override readdir(path: PathSpec): Promise<FileStat[] | DirListing> {
-    return gslidesReaddir(this.accessor, path)
+  constructor(config: GSlidesConfig) {
+    super(config, GSlidesAccessor, APP)
   }
 
   /** Render the file as the JSON its `.gslide.json` name holds. */
@@ -99,27 +73,7 @@ export class GSlidesVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<Uint8Array> {
-    const data = await gslidesRead(this.accessor, path)
+    const data = await read(this.accessor, path)
     return offset === 0 && size === null ? data : sliceWindow(data, offset, size)
-  }
-
-  override stat(path: PathSpec): Promise<FileStat> {
-    return gslidesStat(this.accessor, path)
-  }
-
-  override unlink(path: PathSpec, handed?: Handed): Promise<void> {
-    return gslidesUnlink(this.accessor, path, handed?.entry)
-  }
-
-  override rename(src: PathSpec, dst: PathSpec, handed?: Handed): Promise<void> {
-    return gslidesRename(this.accessor, src, dst, handed?.entry ?? null)
-  }
-
-  override deltaHook(): DeltaHook {
-    return appDeltaHook(this.accessor, MIME, makeFilename)
-  }
-
-  override getState(): Promise<ConfigState<RedactedSchema<typeof GoogleConfig>>> {
-    return Promise.resolve(this.configState(GSlidesConfig, this.config))
   }
 }

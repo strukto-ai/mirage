@@ -27,6 +27,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.workspace.executor.command.flags import parse_flags
+from tests.fixtures.compression import check_case, compression_cases
 
 
 async def _hello(path):
@@ -94,6 +95,12 @@ def test_the_digit_flags_select_the_level(argv: list[str], level: int):
     zlib's default. Of several, the highest digit wins.
     """
     assert _level(argv) == level
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line,stdout,stderr,code", compression_cases("gzip"))
+async def test_gzip(line, stdout, stderr, code):
+    await check_case(line, stdout, stderr, code)
 
 
 @pytest.mark.asyncio

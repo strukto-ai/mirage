@@ -16,6 +16,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { GoogleApiAccessor } from '../../../src/accessor/google_api.ts'
 import type { TokenManager } from '../../../src/core/google/client.ts'
 import type { GoogleConfig } from '../../../src/core/google/config.ts'
+import type { DetectFn } from '../../../src/core/hierarchy/scope.ts'
+import { stripSlash } from '../../../src/utils/slash.ts'
 import { recordingScope } from '../../../src/observe/context.ts'
 import { PathSpec, type FileStat } from '../../../src/types.ts'
 import { ManualClock } from '../../../src/utils/clock.ts'
@@ -154,5 +156,46 @@ export function testEditorFiles<A extends GoogleApiAccessor>(editor: Editor<A>):
         expect(info.fingerprint).toBe(token)
       })
     }
+  })
+}
+
+export function testEditorScope(name: string, suffix: string, detectScope: DetectFn): void {
+  const ps = (p: string) => new PathSpec({ vfsPath: stripSlash(p), virtual: p, directory: p })
+  describe(`${name} detectScope`, () => {
+    it('classifies the root', () => {
+      expect(detectScope(ps('/')).kind).toBe('root')
+    })
+
+    it('classifies the corpus dirs', () => {
+      for (const name of ['owned', 'shared']) {
+        const match = detectScope(ps(`/${name}`))
+        expect(match.kind).toBe('corpus')
+        expect(match.slots).toEqual({ corpus: name })
+      }
+    })
+
+    it('splits a file into label and id', () => {
+      const match = detectScope(ps(`/owned/2024-01-05_Notes__abc12${suffix}`))
+      expect(match.kind).toBe('file')
+      expect(match.slots).toEqual({
+        corpus: 'owned',
+        name: '2024-01-05_Notes',
+        file_id: 'abc12',
+      })
+    })
+
+    it('matches a shared file too', () => {
+      const match = detectScope(ps(`/shared/Plan__xyz${suffix}`))
+      expect(match.kind).toBe('file')
+      expect(match.slots.file_id).toBe('xyz')
+    })
+
+    it('answers invalid for unrecognized shapes', () => {
+      expect(detectScope(ps('/bogus')).kind).toBe('invalid')
+      expect(detectScope(ps(`/bogus/File__id${suffix}`)).kind).toBe('invalid')
+      expect(detectScope(ps(`/owned/plain${suffix}`)).kind).toBe('invalid')
+      expect(detectScope(ps('/owned/File__id.wrong.json')).kind).toBe('invalid')
+      expect(detectScope(ps(`/owned/File__id${suffix}/deep`)).kind).toBe('invalid')
+    })
   })
 }

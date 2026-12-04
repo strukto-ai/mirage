@@ -267,34 +267,7 @@ fn base64(text: &str) -> Option<Vec<u8>> {
         .bytes()
         .filter(|c| !matches!(c, b' ' | b'\t' | b'\r' | b'\n'))
         .collect();
-    if clean.len() % 4 != 0 {
-        return None;
-    }
-    let pad = clean.iter().rev().take_while(|c| **c == b'=').count();
-    if pad > 2 {
-        return None;
-    }
-    let digit = |c: u8| -> Option<u32> {
-        Some(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32)
-    };
-    let body = &clean[..clean.len() - pad];
-    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
-    for chunk in body.chunks(4) {
-        let mut acc = 0u32;
-        for (i, c) in chunk.iter().enumerate() {
-            acc |= digit(*c)? << (18 - 6 * i);
-        }
-        let bytes = acc.to_be_bytes();
-        out.extend_from_slice(&bytes[1..chunk.len()]);
-    }
-    Some(out)
+    crate::base64::decode_padded(&clean)
 }
 
 fn be32(b: &[u8], at: usize) -> i32 {

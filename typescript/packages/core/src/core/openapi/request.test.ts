@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { requestOf } from './request.ts'
 import { buildSource } from './spec.ts'
@@ -19,143 +20,13 @@ import type { OpenAPIOperation } from './types.ts'
 
 type Doc = Record<string, unknown>
 
-// Mirrors python's ITEMS in tests/core/openapi/conftest.py.
-const ITEMS: Doc = {
-  openapi: '3.0.3',
-  info: {
-    title: 'Items',
-    version: '1',
-  },
-  paths: {
-    '/items': {
-      get: {
-        operationId: 'listItems',
-        description: 'List the items.',
-        tags: ['items'],
-        parameters: [
-          {
-            name: 'limit',
-            in: 'query',
-            description: 'How many.',
-            schema: {
-              type: 'integer',
-            },
-          },
-          {
-            name: 'Accept',
-            in: 'header',
-            schema: {},
-          },
-          {
-            name: 'X-Trace',
-            in: 'header',
-            description: 'A trace id.',
-            schema: {
-              type: 'string',
-            },
-          },
-        ],
-      },
-      post: {
-        operationId: 'createItem',
-        summary: 'Create an item.',
-        description: 'Stores it.',
-        tags: ['items'],
-        requestBody: {
-          required: true,
-          content: {
-            'application/json': {
-              schema: {
-                $ref: '#/components/schemas/Item',
-              },
-            },
-          },
-        },
-      },
-    },
-    '/items/{id}': {
-      parameters: [
-        {
-          name: 'id',
-          in: 'path',
-          required: true,
-          schema: {
-            type: 'string',
-          },
-        },
-      ],
-      put: {
-        operationId: 'replaceItem',
-        description: 'Replace an item.',
-        tags: ['admin'],
-        requestBody: {
-          content: {
-            'application/x-www-form-urlencoded': {
-              schema: {
-                type: 'object',
-                properties: {
-                  id: {
-                    type: 'string',
-                  },
-                  name: {
-                    type: 'string',
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-    '/items/{id}/tags': {
-      post: {
-        description: 'Tag an item.',
-        parameters: [
-          {
-            name: 'id',
-            in: 'path',
-            required: true,
-            schema: {
-              type: 'string',
-            },
-          },
-        ],
-        requestBody: {
-          content: {
-            'application/json': {
-              schema: {
-                type: 'array',
-                items: {
-                  type: 'string',
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-  },
-  components: {
-    schemas: {
-      Item: {
-        type: 'object',
-        required: ['name'],
-        properties: {
-          name: {
-            type: 'string',
-            description: 'Its name.',
-          },
-          parent: {
-            $ref: '#/components/schemas/Item',
-          },
-        },
-      },
-    },
-  },
-}
+const ITEMS = readFileSync(
+  new URL('../../../../../../integ/fixtures/cli/openapi.json', import.meta.url),
+  'utf8',
+)
 
 function operation(name: string): OpenAPIOperation {
-  const found = buildSource(structuredClone(ITEMS)).operations.find((op) => op.name === name)
+  const found = buildSource(JSON.parse(ITEMS) as Doc).operations.find((op) => op.name === name)
   if (found === undefined) throw new Error(name)
   return found
 }

@@ -12,16 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runRamCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { PathSpec } from '../../types.ts'
-const RAM_HEAD = GENERIC_COMMANDS.filter((c) => c.name === 'head' && c.filetype == null)
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
 const TWENTY_LINES = Array.from({ length: 20 }, (_, i) => `line${String(i + 1)}`).join('\n')
 
@@ -30,21 +26,8 @@ async function runHead(
   paths: PathSpec[],
   flags: Record<string, string | boolean | number | string[]> = {},
 ): Promise<string> {
-  const cmd = RAM_HEAD[0]
-  if (cmd === undefined) throw new Error('head not registered')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn(vfs.accessor, paths, [], {
-      stdin: null,
-      flags,
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return ''
-  const [out] = result
-  if (out === null) return ''
-  const buf = out instanceof Uint8Array ? out : await materialize(out as AsyncIterable<Uint8Array>)
-  return DEC.decode(buf)
+  const io = await runRamCommand('head', vfs, { paths, flags })
+  return io.stdoutStr()
 }
 
 describe('head', () => {

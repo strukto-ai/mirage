@@ -1,6 +1,4 @@
-use serde::Deserialize;
-
-use crate::base64::{Lines, scan_wrap};
+use crate::base64::{Config, Lines, NOT_A_DIGIT, digit_table, scan_wrap};
 use crate::scan_grammar::{Typed, Values};
 use crate::{Stream, StreamError, parse_config};
 
@@ -11,18 +9,6 @@ const INVALID: &str = "base32: invalid input";
 const BLOCK: usize = 5 * 1024;
 /// The characters of one group, which stand for five bytes.
 const GROUP: usize = 8;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case", tag = "mode")]
-enum Config {
-    Encode {
-        #[serde(deserialize_with = "crate::saturating_usize")]
-        wrap: usize,
-    },
-    Decode {
-        ignore_garbage: bool,
-    },
-}
 
 pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     scan_wrap("base32", options)
@@ -108,16 +94,7 @@ impl Stream for Encoder {
 }
 
 /// Each byte's digit, or `NOT_A_DIGIT` for a byte outside the alphabet.
-const DIGITS: [u8; 256] = {
-    let mut digits = [NOT_A_DIGIT; 256];
-    let mut index = 0;
-    while index < ALPHABET.len() {
-        digits[ALPHABET[index] as usize] = index as u8;
-        index += 1;
-    }
-    digits
-};
-const NOT_A_DIGIT: u8 = 0x80;
+const DIGITS: [u8; 256] = digit_table(ALPHABET);
 
 /// GNU coreutils 9.7 `base32 -d`: newlines are skipped, `-i` skips any
 /// other byte outside the alphabet and `=`, and what is left reads in

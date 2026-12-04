@@ -167,7 +167,7 @@ export default tseslint.config(
     // require.cache is node's plain object, which a failed load deletes
     // from.
     ...tseslint.configs.disableTypeChecked,
-    files: ['packages/core/src/runtime/js/quickjs/shim.js'],
+    files: ['python/mirage/runtime/js/quickjs/shim.js'],
     languageOptions: {
       parserOptions: { projectService: false },
       sourceType: 'script',

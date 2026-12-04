@@ -78,8 +78,8 @@ def extract_level(fl: FlagView) -> int:
     Args:
         fl (FlagView): Flag view constructed with the gzip spec.
     """
-    typed = [name for name in fl.typed_order(*LEVELS) if fl.as_bool(name)]
-    return LEVELS[typed[-1]] if typed else zlib.Z_DEFAULT_COMPRESSION
+    last = _last_of(fl, *LEVELS)
+    return LEVELS[last] if last is not None else zlib.Z_DEFAULT_COMPRESSION
 
 
 def _last_of(fl: FlagView, *names: str) -> str | None:

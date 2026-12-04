@@ -19,7 +19,7 @@ const WINDOW: usize = 256;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "mode")]
-enum Config {
+pub(crate) enum Config {
     Encode {
         #[serde(deserialize_with = "crate::saturating_usize")]
         wrap: usize,
@@ -126,18 +126,25 @@ struct Encoder {
     held: usize,
 }
 
-impl Encoder {
-    fn group(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
-        let mut quad = [b'='; 4];
-        let value = (u32::from(bytes[0]) << 16)
-            | (u32::from(*bytes.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*bytes.get(2).unwrap_or(&0));
-        let digits = bytes.len() + 1;
-        for (slot, item) in quad.iter_mut().enumerate().take(digits) {
-            *item = ALPHABET[((value >> (18 - 6 * slot)) & 63) as usize];
-        }
-        self.lines.emit(&quad, out);
-    }
+/// The four base64 digits for one to three bytes, padded with `=`.
+pub(crate) fn encode_group(bytes: &[u8]) -> [u8; 4] {
+    let a = bytes[0];
+    let b = bytes.get(1).copied().unwrap_or(0);
+    let c = bytes.get(2).copied().unwrap_or(0);
+    [
+        ALPHABET[usize::from(a >> 2)],
+        ALPHABET[usize::from((a & 3) << 4 | b >> 4)],
+        if bytes.len() > 1 {
+            ALPHABET[usize::from((b & 15) << 2 | c >> 6)]
+        } else {
+            b'='
+        },
+        if bytes.len() > 2 {
+            ALPHABET[usize::from(c & 63)]
+        } else {
+            b'='
+        },
+    ]
 }
 
 impl Stream for Encoder {
@@ -154,21 +161,14 @@ impl Stream for Encoder {
                 return Ok(());
             }
             self.held = 0;
-            self.group(&group, out);
+            self.lines.emit(&encode_group(&group), out);
         }
         let whole = input.len() / 3 * 3;
         let mut block = [0; BLOCK / 3 * 4];
         for groups in input[..whole].chunks(BLOCK) {
             let encoded = &mut block[..groups.len() / 3 * 4];
             for (digits, group) in encoded.chunks_exact_mut(4).zip(groups.chunks_exact(3)) {
-                let value =
-                    (u32::from(group[0]) << 16) | (u32::from(group[1]) << 8) | u32::from(group[2]);
-                digits.copy_from_slice(&[
-                    ALPHABET[(value >> 18) as usize],
-                    ALPHABET[((value >> 12) & 63) as usize],
-                    ALPHABET[((value >> 6) & 63) as usize],
-                    ALPHABET[(value & 63) as usize],
-                ]);
+                digits.copy_from_slice(&encode_group(group));
             }
             self.lines.emit(encoded, out);
         }
@@ -183,7 +183,7 @@ impl Stream for Encoder {
             let pending = self.pending;
             let held = self.held;
             self.held = 0;
-            self.group(&pending[..held], out);
+            self.lines.emit(&encode_group(&pending[..held]), out);
         }
         self.lines.end(out);
         Ok(())
@@ -201,18 +201,21 @@ struct Decoder {
 }
 
 /// Each byte's digit, or `NOT_A_DIGIT` for a byte outside the alphabet.
-const DIGITS: [u8; 256] = {
+const DIGITS: [u8; 256] = digit_table(ALPHABET);
+
+pub(crate) const fn digit_table(alphabet: &[u8]) -> [u8; 256] {
     let mut digits = [NOT_A_DIGIT; 256];
     let mut index = 0;
-    while index < ALPHABET.len() {
-        digits[ALPHABET[index] as usize] = index as u8;
+    while index < alphabet.len() {
+        digits[alphabet[index] as usize] = index as u8;
         index += 1;
     }
     digits
-};
-const NOT_A_DIGIT: u8 = 0x80;
+}
 
-fn digit_of(byte: u8) -> Option<u32> {
+pub(crate) const NOT_A_DIGIT: u8 = 0x80;
+
+pub(crate) fn digit_of(byte: u8) -> Option<u32> {
     let digit = DIGITS[usize::from(byte)];
     (digit != NOT_A_DIGIT).then_some(u32::from(digit))
 }
@@ -221,16 +224,7 @@ fn digit_of(byte: u8) -> Option<u32> {
 pub(crate) fn encode(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
     for group in bytes.chunks(3) {
-        let value = (u32::from(group[0]) << 16)
-            | (u32::from(*group.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*group.get(2).unwrap_or(&0));
-        for slot in 0..4 {
-            out.push(if slot <= group.len() {
-                ALPHABET[((value >> (18 - 6 * slot)) & 63) as usize]
-            } else {
-                b'='
-            });
-        }
+        out.extend_from_slice(&encode_group(group));
     }
     out
 }

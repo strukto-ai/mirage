@@ -39,7 +39,7 @@ mod word;
 mod workbook;
 mod xml;
 
-use self::batch::Item;
+use self::batch::{Item, ItemResult};
 use self::book::{Book, Refusal, package, relationships, rels_of};
 use self::errors::{Fail, SetFail};
 use self::node::{Json, Node, lines, matches};
@@ -314,7 +314,6 @@ async fn run(host: Host, config: Config) -> i32 {
             }
         }
         "add" => add_command(&out, &config, &path).await,
-        "batch" => run_batch(&out, &config).await,
         other => out.fail(&Fail::of(format!("Unknown command: {other}"))),
     }
 }
@@ -1430,7 +1429,7 @@ async fn run_item(
     item: &Item,
     out: &Out<'_>,
     notes: &mut Vec<String>,
-) -> Result<Output, (String, Option<&'static str>)> {
+) -> ItemResult<Output> {
     let fail = |f: Fail| (f.message, f.code);
     let verb = item.command.to_ascii_lowercase();
     let Some(doc) = Doc::load(book).await else {
@@ -1449,17 +1448,10 @@ async fn run_item(
             })
         }
         "query" => {
-            let selector = item
-                .selector
-                .clone()
-                .or_else(|| item.path.clone())
-                .unwrap_or_default();
-            if selector.is_empty() {
-                return Err(("'query' command requires 'selector' field. Example: {\"command\": \"query\", \"selector\": \"row[Score>80]\"}".to_string(), None));
-            }
+            let selector = item.selector()?;
             let mut inputs = formula::InputCache::default();
-            let scope = scope(book, &doc, &selector, false, &mut inputs).await;
-            let result = search(&scope, &selector, item.text.as_deref())
+            let scope = scope(book, &doc, selector, false, &mut inputs).await;
+            let result = search(&scope, selector, item.text.as_deref())
                 .map(|(results, warnings)| {
                     notes.extend(scope.notes.borrow().iter().cloned());
                     notes.extend(warnings.into_iter().map(|w| w.message));
@@ -1475,17 +1467,11 @@ async fn run_item(
             result
         }
         "set" => {
-            let Some(path) = item.path.clone().filter(|p| !p.is_empty()) else {
-                return Err(("'set' command requires 'path' field. Example: {\"command\": \"set\", \"path\": \"/slide[1]\", \"props\": {\"bold\": \"true\"}}".to_string(), None));
-            };
-            let pairs = item.props.clone().unwrap_or_default();
-            if pairs.is_empty() {
-                return Err(("'set' command requires 'props' field with at least one key=value. Got empty/missing props.".to_string(), None));
-            }
-            let Some(goal) = target(&path) else {
+            let path = item.set_target()?;
+            let Some(goal) = target(path) else {
                 return Err((format!("Unsupported path: {path}"), None));
             };
-            match set(book, &doc, &goal, &path, &pairs).await {
+            match set(book, &doc, &goal, path, item.props()).await {
                 Ok(line) => Ok(Output::Text(
                     line.replace(" (applied: type=String)", "")
                         .replace(" (applied: type=Number)", ""),
@@ -1509,45 +1495,33 @@ async fn run_item(
             }
         }
         "remove" => {
-            let Some(path) = item.path.clone().filter(|p| !p.is_empty()) else {
-                return Err(("'remove' command requires 'path' field. Example: {\"command\": \"remove\", \"path\": \"/slide[1]/shape[2]\"}".to_string(), None));
+            let path = item.remove_target()?;
+            let Some(goal) = target(path) else {
+                return Err(fail(unsupported_path("remove", path)));
             };
-            let Some(goal) = target(&path) else {
-                return Err(fail(unsupported_path("remove", &path)));
-            };
-            remove(book, &doc, &goal, &path)
+            remove(book, &doc, &goal, path)
                 .await
                 .map(Output::Text)
                 .map_err(fail)
         }
         "add" => {
-            let Some(parent) = item
-                .field("parent")
-                .or_else(|| item.path.clone())
-                .filter(|p| !p.is_empty())
-            else {
-                return Err(("'add' command requires 'parent' field. Example: {\"command\": \"add\", \"parent\": \"/slide[1]\", \"type\": \"shape\", \"props\": {\"text\": \"Hello\"}}".to_string(), None));
-            };
-            let kind = item.field("type").unwrap_or_default();
-            if kind.is_empty() && item.field("from").is_none_or(|f| f.is_empty()) {
-                return Err(("'add' command requires 'type' or 'from' field. Example: {\"command\": \"add\", \"parent\": \"/\", \"type\": \"slide\"}".to_string(), None));
-            }
-            let props = item.props.clone().unwrap_or_default();
+            let (parent, kind) = item.add_target()?;
+            let props = item.props();
             let (at, unread) = match kind.to_ascii_lowercase().as_str() {
-                "cell" => add_cell(book, &doc, &parent, &props).await,
+                "cell" => add_cell(book, &doc, &parent, props).await,
                 "row" => {
                     append_row(
                         book,
                         &doc,
                         &parent,
-                        &props,
+                        props,
                         ["index", "before", "after"]
                             .iter()
                             .any(|key| item.field(key).is_some()),
                     )
                     .await
                 }
-                "sheet" => workbook::add(book, &doc, &parent, &props).await,
+                "sheet" => workbook::add(book, &doc, &parent, props).await,
                 _ => {
                     return Err((
                         format!("add --type {kind} on .xlsx is not available yet"),
@@ -1668,75 +1642,6 @@ fn item_warnings(item: &Item) -> Vec<String> {
         ));
     }
     warnings
-}
-
-async fn run_batch(out: &Out<'_>, config: &Config) -> i32 {
-    let host = out.host;
-    let source = match batch_source(host, config).await {
-        Ok(s) => s,
-        Err(f) => return out.fail(&f),
-    };
-    let items: Vec<Item> = match batch::items(&source) {
-        Ok(items) => items
-            .into_iter()
-            .filter(|i| !i.command.eq_ignore_ascii_case("meta"))
-            .collect(),
-        Err(message) => return out.fail(&Fail::of(message)),
-    };
-    if items.is_empty() {
-        if host.stat(&config.absolute).await.is_none() {
-            return out.fail(&Fail::missing(&config.absolute));
-        }
-        print_batch(out, &items, &[], false, &[]);
-        return 0;
-    }
-    let (mut book, _) = match open_book(host, config).await {
-        Ok(b) => b,
-        Err(f) => return out.fail(&f),
-    };
-    let atomic = !config.best_effort
-        && items.iter().any(|i| {
-            !matches!(
-                i.command.to_ascii_lowercase().as_str(),
-                "get" | "query" | "view" | "validate" | "meta"
-            )
-        });
-    let mut outcomes = Vec::new();
-    let mut stderr = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        let warnings = item_warnings(item);
-        let mark = book.mark();
-        let mut notes = Vec::new();
-        let result = run_item(&mut book, item, out, &mut notes).await;
-        if result.is_err() {
-            book.restore(mark);
-        }
-        if config.json {
-            stderr.extend(notes);
-        } else {
-            for n in &notes {
-                host.warn(format!("{n}\n").as_bytes());
-            }
-        }
-        let stop = result.is_err() && config.stop_on_error;
-        outcomes.push(Outcome {
-            index,
-            result,
-            warnings,
-        });
-        if stop {
-            break;
-        }
-    }
-    let any_failed = outcomes.iter().any(|o| o.result.is_err());
-    let rolled_back = atomic && any_failed;
-    if !rolled_back && book.changed() {
-        if let Some(reply) = book.save(host, &config.absolute).await {
-            return out.fail(&Fail::of(text(&failure_text(&reply))));
-        }
-    }
-    print_batch(out, &items, &outcomes, rolled_back, &stderr);
-    i32::from(any_failed)
 }
 
 /// What a batch run printed to stderr, as `--json` carries it.

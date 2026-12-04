@@ -1,0 +1,14 @@
+[
+  {
+    "name": "In-place compression",
+    "description": "After a missing input and an output blocked by a directory, gzip -f still compresses the remaining operand and reports failure.",
+    "cases": [
+      [
+        "cd /d && mkdir a.gz && echo first > a && echo second > b; gzip -f missing a b; echo $?; test -d a.gz && test ! -e b && cat a && gunzip -c b.gz",
+        "1\nfirst\nsecond\n",
+        "gzip: missing: No such file or directory\ngzip: a.gz: Is a directory\n",
+        0
+      ]
+    ]
+  }
+]

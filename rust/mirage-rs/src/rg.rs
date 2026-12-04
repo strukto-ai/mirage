@@ -14,7 +14,6 @@ use crate::utf8::Validator as Utf8;
 use crate::{Stream, StreamError, constants::WORK, parse_config};
 
 const INPUT_LIMIT: usize = 96 * 1024;
-const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Which regex engine runs the patterns: Rust's, PCRE2's (-P), or Rust's
 /// with PCRE2 taking any pattern it refuses (--engine auto).
@@ -477,23 +476,8 @@ impl Piece {
                 while range.start < range.end && *budget >= 8 {
                     if binary {
                         let len = (range.end - range.start).min(3);
-                        let a = data[range.start];
-                        let b = if len > 1 { data[range.start + 1] } else { 0 };
-                        let c = if len > 2 { data[range.start + 2] } else { 0 };
-                        out.extend_from_slice(&[
-                            BASE64[(a >> 2) as usize],
-                            BASE64[(((a & 3) << 4) | (b >> 4)) as usize],
-                            if len > 1 {
-                                BASE64[(((b & 15) << 2) | (c >> 6)) as usize]
-                            } else {
-                                b'='
-                            },
-                            if len > 2 {
-                                BASE64[(c & 63) as usize]
-                            } else {
-                                b'='
-                            },
-                        ]);
+                        let group = &data[range.start..range.start + len];
+                        out.extend_from_slice(&crate::base64::encode_group(group));
                         range.start += len;
                         *budget -= 4;
                     } else {

@@ -16,10 +16,11 @@ import json
 from importlib.resources import files
 
 # Node's common APIs over qjs's std and os, as a function that takes the
-# program's argv and script path. shim.js has a twin in the typescript
-# package that must stay byte-identical (test_node.py).
-NODE_SHIM = (files("mirage.runtime.js.quickjs") / "shim.js").read_text(
-    encoding="utf-8"
+# program's argv and script path. The TypeScript build embeds this file too.
+NODE_SHIM = (
+    (files("mirage.runtime.js.quickjs") / "shim.js")
+    .read_bytes()
+    .decode("utf-8")
 )
 
 

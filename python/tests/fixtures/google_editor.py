@@ -27,6 +27,7 @@ from mirage.core.gsheets.read import read as gsheets_read
 from mirage.core.gsheets.stat import stat as stat_sheet
 from mirage.core.gslides.read import read as gslides_read
 from mirage.core.gslides.stat import stat as stat_deck
+from mirage.core.hierarchy.scope import DetectFn, ScopeMatch
 from mirage.types import FileStat, PathSpec
 from mirage.utils.clock import Clock
 from mirage.utils.key_prefix import mount_key
@@ -133,3 +134,47 @@ GSLIDES = Editor(
 EDITOR_CASES = pytest.mark.parametrize(
     "editor", [GDOCS, GSHEETS, GSLIDES], ids=["gdocs", "gsheets", "gslides"]
 )
+
+
+@dataclass(frozen=True)
+class ScopeChecks:
+    detect: DetectFn
+    suffix: str
+
+    def _classify(self, path: str) -> ScopeMatch:
+        return self.detect(
+            PathSpec(virtual=path, directory=path, vfs_path=path.strip("/"))
+        )
+
+    def root(self):
+        assert self._classify("/").kind == "root"
+
+    def corpus_dirs(self):
+        for name in ("owned", "shared"):
+            match = self._classify(f"/{name}")
+            assert match.kind == "corpus"
+            assert match.slots == {"corpus": name}
+
+    def file_splits_label_and_id(self):
+        match = self._classify(f"/owned/2024-01-05_Notes__abc12{self.suffix}")
+        assert match.kind == "file"
+        assert match.slots == {
+            "corpus": "owned",
+            "name": "2024-01-05_Notes",
+            "file_id": "abc12",
+        }
+
+    def shared_file_matches_too(self):
+        match = self._classify(f"/shared/Plan__xyz{self.suffix}")
+        assert match.kind == "file"
+        assert match.slots["file_id"] == "xyz"
+
+    def invalid_shapes(self):
+        for path in (
+            "/bogus",
+            f"/bogus/File__id{self.suffix}",
+            f"/owned/plain{self.suffix}",
+            "/owned/File__id.wrong.json",
+            f"/owned/File__id{self.suffix}/deep",
+        ):
+            assert self._classify(path).kind == "invalid"
