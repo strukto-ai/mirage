@@ -13,10 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import struct
+import threading
+from array import array
+from bisect import bisect_right
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from io import BytesIO
-from typing import IO, Iterator, cast
+from typing import Iterator
 
 from dulwich.object_format import SHA1
 from dulwich.object_store import PackCapableObjectStore
@@ -28,7 +32,16 @@ from dulwich.objects import (
     ShaFile,
     sha_to_hex,
 )
-from dulwich.pack import Pack, PackData, load_pack_index_file
+from dulwich.pack import (
+    Pack,
+    PackData,
+    PackIndex,
+    PackIndex2,
+    UnpackedObject,
+    load_pack_index_file,
+    read_pack_header_at,
+    unpack_object_at,
+)
 from dulwich.repo import BaseRepo
 
 from mirage.bridge.sync import run_async_from_sync
@@ -40,11 +53,13 @@ from mirage.commands.cli.builtin.git.constants import (
     PACK_DIR,
     SHALLOW_FILE,
 )
+from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.format import FULL_SHA, abbrev_length
 from mirage.commands.cli.builtin.git.io import (
     read_file,
     read_names,
     read_optional,
+    read_range,
     write_file,
     write_once,
 )
@@ -54,6 +69,8 @@ from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
 
 PACK_SUFFIX = ".pack"
+PACK_HEADER = 12
+LARGE_OFFSET = 1 << 31
 HEX_DIGITS = frozenset(b"0123456789abcdef")
 # One rewrite of each ``.git/shallow`` at a time, so fetches running side
 # by side keep each other's cuts: a lock and its holders per loop and path,
@@ -247,8 +264,8 @@ class VfsObjectStore(PackCapableObjectStore):
     Loose objects are fetched by id when something asks for them, so a
     repository with thousands of them costs nothing to open. A pack
     contributes its index, which says whether an object is here and
-    where it sits, and its packfile, which dulwich reads whole when the
-    store opens it (see ``load_packs``).
+    where it sits, and its packfile, of which only the objects asked for
+    are read (see ``load_packs``).
 
     Being lazy means the store reflects the backend as it is now rather
     than as it was when the store was built, which is also what git does.
@@ -386,20 +403,126 @@ class VfsObjectStore(PackCapableObjectStore):
         self._loose.put(obj)
 
 
+def _sorted_offsets(index: PackIndex) -> array[int]:
+    """Every object's offset in the pack, in pack order.
+
+    A version 2 index keeps its offsets as one big-endian table, which
+    unpacks at once; one that points into the large-offset table, or
+    another version, is read entry by entry.
+
+    Args:
+        index (PackIndex): the pack's index.
+    """
+    if isinstance(index, PackIndex2):
+        table = struct.unpack_from(
+            f">{len(index)}I", index._contents, index._pack_offset_table_offset
+        )
+        if max(table, default=0) < LARGE_OFFSET:
+            return array("Q", sorted(table))
+    return array("Q", sorted(offset for _, offset, _ in index.iterentries()))
+
+
+class RangePackData(PackData):
+    """A packfile read one object at a time.
+
+    dulwich's own ``PackData`` maps or reads the whole pack when it opens
+    it. This one holds the header and trailer read at open and fetches an
+    object's bytes when it is asked for: from its offset to the next
+    object's, which the index's offsets sorted say, or to the trailer,
+    and one byte past, since dulwich's inflater stops only on seeing
+    bytes beyond the stream. The sort is done once, at the first object
+    read, so a verb that reads none never pays it.
+
+    Anything that walks the pack as one buffer (checksum, indexing,
+    iteration) is refused: git's own verbs stream a pack for that
+    (``fsck``, ``pack``).
+
+    Args:
+        name (str): the pack's file name, without its suffix.
+        file (LazyFile): positional reads of the packfile.
+        size (int): the packfile's byte length.
+        header (bytes): its first 12 bytes.
+        trailer (bytes): its last 20 bytes, the checksum.
+        index (PackIndex): the pack's index.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        file: LazyFile,
+        size: int,
+        header: bytes,
+        trailer: bytes,
+        index: PackIndex,
+    ) -> None:
+        self._filename = name
+        self.object_format = SHA1
+        self._header_size = PACK_HEADER
+        self._file = None  # type: ignore[assignment]
+        self._contents = None
+        self._size = size
+        _, self._num_objects = read_pack_header_at(header)
+        self._init_offset_cache(PACK_CACHE_BYTES)
+        self._reader = file
+        self._trailer = trailer
+        self._index = index
+        self._ends: array[int] | None = None
+        self._ends_lock = threading.Lock()
+
+    def _buffer(self) -> bytes:
+        raise NotImplementedError(
+            f"{self._filename} is read by object, not as a whole"
+        )
+
+    def get_stored_checksum(self) -> bytes:
+        """The checksum the pack's trailer stores."""
+        return self._trailer
+
+    def _end_of(self, offset: int) -> int:
+        """Where the object at ``offset`` ends: the next object, or the
+        trailer.
+
+        Args:
+            offset (int): where the object starts.
+        """
+        with self._ends_lock:
+            if self._ends is None:
+                self._ends = _sorted_offsets(self._index)
+            ends = self._ends
+        at = bisect_right(ends, offset)
+        return ends[at] if at < len(ends) else self._size - len(self._trailer)
+
+    def get_unpacked_object_at(
+        self, offset: int, *, include_comp: bool = False
+    ) -> UnpackedObject:
+        """The object stored at ``offset``, its bytes read alone.
+
+        Args:
+            offset (int): where the object starts in the pack.
+            include_comp (bool): keep the compressed bytes too.
+        """
+        assert offset >= self._header_size
+        raw = self._reader.read_at(offset, self._end_of(offset) - offset + 1)
+        unpacked, _ = unpack_object_at(
+            raw, 0, self.object_format.hash_func, include_comp=include_comp
+        )
+        unpacked.offset = offset
+        return unpacked
+
+
 async def load_packs(
     vfs: Files, gitdir: PathSpec, loop: asyncio.AbstractEventLoop
 ) -> list[Pack]:
     """Open every packfile under ``.git/objects/pack``.
 
     The index is read whole, because dulwich unpacks it through the
-    buffer protocol and it is the small half. The packfile is handed
-    over as a lazy window, but dulwich reads pack data whole when it
-    opens a pack, mapping a real file and reading any other end to end,
-    so the window is read through once rather than block by block. A
-    backend that cannot report a size is read up front instead. The
-    objects dulwich resolves are cached within the same budget as the
-    TypeScript bridge's, not dulwich's 96 MiB default, which a checkout
-    otherwise fills with blobs it has already written.
+    buffer protocol and it is the small half. Of the packfile only the
+    header and the trailer are read here; each object is read by range
+    when it is asked for (``RangePackData``). A backend that cannot
+    report a size has no trailer to find, so its pack is read up front
+    instead. The objects dulwich resolves are cached within the same
+    budget as the TypeScript bridge's, not dulwich's 96 MiB default,
+    which a checkout otherwise fills with blobs it has already written.
 
     Args:
         vfs (Files): the session's files.
@@ -427,17 +550,17 @@ async def load_packs(
                 delta_base_cache_limit=PACK_CACHE_BYTES,
             )
         else:
-            # Cast because LazyFile implements the four methods dulwich
-            # actually calls on pack data (read, seek, tell, close) and
-            # not the rest of IO[bytes], most of which is writing and
-            # means nothing for a read-only window.
-            window = cast(IO[bytes], LazyFile(vfs, pack_path, size, loop))
-            data = PackData(
+            if size < PACK_HEADER + SHA1.oid_length:
+                raise GitError(f"truncated pack: {pack_path.virtual}")
+            data = RangePackData(
                 stem,
-                SHA1,
-                file=window,
-                size=size,
-                delta_base_cache_limit=PACK_CACHE_BYTES,
+                LazyFile(vfs, pack_path, size, loop),
+                size,
+                await read_range(vfs, pack_path, 0, PACK_HEADER),
+                await read_range(
+                    vfs, pack_path, size - SHA1.oid_length, SHA1.oid_length
+                ),
+                index,
             )
         packs.append(Pack.from_objects(data, index))
     return packs
