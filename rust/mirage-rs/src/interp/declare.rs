@@ -428,7 +428,7 @@ impl<H: Host> Run<'_, H> {
     /// The value a `NAME=...` lands on: what a reference names.
     fn held_value(&self, name: &str) -> Option<Value> {
         let target = self.store().deref(name);
-        self.store().record(&target)?.value.clone()
+        self.store().record(target)?.value.clone()
     }
 
     /// The line the name a `-n` operand lands on earns, ahead of its
@@ -521,7 +521,7 @@ impl<H: Host> Run<'_, H> {
     ) -> Result<(), Fault> {
         let follows = follow && attr != NAMEREF;
         let target = if follows {
-            self.store().deref(name)
+            self.store().deref(name).to_owned()
         } else {
             name.to_owned()
         };
@@ -552,7 +552,7 @@ impl<H: Host> Run<'_, H> {
     /// Take the mark off an unaimed `declare -n` reference a declared array
     /// kind is about to land on.
     fn drop_reference(&mut self, name: &str) -> Result<(), Fault> {
-        let target = self.store().deref(name);
+        let target = self.store().deref(name).to_owned();
         if self.store().record(&target).is_some_and(|v| v.has(NAMEREF)) {
             self.writer().mark(&target, Some(NAMEREF), false, true)?;
         }
@@ -713,7 +713,7 @@ impl<H: Host> Run<'_, H> {
                 Err(fault @ Fault::Hidden(_)) => return Ok(Some(fault)),
                 other => other?,
             }
-            let checked = self.store().deref(name);
+            let checked = self.store().deref(name).to_owned();
             let assoc = kind == Some(ArrayKind::Assoc) || self.own_assoc(name).is_some();
             let value = if assoc {
                 let (built, bad) = Self::assoc_literal(self.own_assoc(name), items, *append);
@@ -810,7 +810,7 @@ impl<H: Host> Run<'_, H> {
             .and_then(|_| kind_conflict(held.as_ref(), kind));
         match value.filter(|_| conflict.is_none()) {
             Some(given) => {
-                let checked = self.store().deref(&name);
+                let checked = self.store().deref(&name).to_owned();
                 let integer = self
                     .store()
                     .record(&checked)
@@ -1163,7 +1163,7 @@ impl<H: Host> Run<'_, H> {
         if let Some(conflict) = kind_conflict(held.as_ref(), scope.kind) {
             return Ok(Some(self.named(&key, conflict)));
         }
-        let checked = self.store().deref(&name);
+        let checked = self.store().deref(&name).to_owned();
         self.premark(&name, &shaping, true)?;
         let integer = self
             .store()

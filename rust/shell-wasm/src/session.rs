@@ -955,13 +955,7 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             Item::Bool(run.framed),
             host::diagnostics_out(&run.said),
             Item::list(run.nodes.into_iter().map(Item::int)),
-            Item::opt(run.call, |(name, words, node)| {
-                Item::list([
-                    Item::text(name),
-                    Item::list(words.into_iter().map(Item::text)),
-                    Item::int(node),
-                ])
-            }),
+            Item::Raw(run.unread),
         ]),
         Ask::Admit {
             shell,

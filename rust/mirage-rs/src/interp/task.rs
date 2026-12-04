@@ -158,7 +158,7 @@ struct Slot {
     unwatched: Vec<Vec<u8>>,
     /// The functions no policy watches, each by its name, the definition
     /// a call runs and the host's `outside` for it, as `unwatched`.
-    called: Vec<(Vec<u8>, Vec<u8>, usize)>,
+    called: Vec<(Vec<u8>, Rc<[u8]>, usize)>,
     /// The host failed what it was asked and holds the error it raises once
     /// the operation ends (a cancel's, say), so it runs no list after.
     failed: bool,
@@ -385,7 +385,7 @@ impl Runs for Line {
         name: &[u8],
         words: &[Vec<u8>],
         node: Option<usize>,
-    ) -> Result<Option<Vec<u8>>, Fault> {
+    ) -> Result<Option<Rc<[u8]>>, Fault> {
         // `FUNCNEST`, which a call run here can set, limits the next.
         let held = self
             .slot
@@ -393,7 +393,7 @@ impl Runs for Line {
             .called
             .iter()
             .find(|(held, ..)| held == name && shell.vars.record("FUNCNEST").is_none())
-            .map(|(_, source, outside)| (source.clone(), *outside));
+            .map(|(_, source, outside)| (Rc::clone(source), *outside));
         let (source, outside) = match held {
             Some(held) => held,
             None => {
@@ -413,13 +413,13 @@ impl Runs for Line {
                     } => {
                         *shell = *back;
                         let source = source.ok_or(Fault::Host("the host failed a call"))?;
-                        let Some(source) = source else {
+                        let Some(source) = source.map(Rc::<[u8]>::from) else {
                             return Ok(None);
                         };
                         if !watched {
                             self.slot.borrow_mut().called.push((
                                 name.to_vec(),
-                                source.clone(),
+                                Rc::clone(&source),
                                 outside,
                             ));
                         }

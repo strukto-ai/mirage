@@ -2066,6 +2066,201 @@
         "stdout": "done 0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "loop_function_local_return",
+      "seq": 502863,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "x=out; f() { local x=$1 y; if [ \"$x\" -gt 2 ]; then return 7; fi; echo \"small $x ${y-unset}\"; }; for i in 1 2 3; do f $i; echo \"$? $x\"; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "small 1 unset\n0 out\nsmall 2 unset\n0 out\n7 out\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_function_undone",
+      "seq": 502864,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(n=0; a=(0); f() { local k=$1; n=$((n+1)); (( a[n] = n * 2 )); echo \"$k $n\"; echo $1; return $n; }; for p in a 'q*' b; do f \"$p\"; echo \"$? $n ${k-unset}\"; done; declare -p a)",
+      "expect": {
+        "exit": 0,
+        "stdout": "a 1\na\n1 1 unset\nq* 2\nq*\n2 2 unset\nb 3\nb\n3 3 unset\ndeclare -a a=([0]=\"0\" [1]=\"2\" [2]=\"4\" [3]=\"6\")\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_function_read",
+      "seq": 502865,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "n=0; f() { read -r y; n=$((n+1)); case $n in 2) echo q* ;; esac; echo \"$x $y $n\"; }; seq 6 | while read -r x; do f; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "1 2 1\nq*\n3 4 2\n5 6 3\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_arithmetic_words",
+      "seq": 502866,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "n=0; for i in 1 2 3; do echo $((i*2)) \"a$((i+1))\"; printf '%s\\n' $((i*i)); echo $((n+=i)) $n; done; echo $n",
+      "expect": {
+        "exit": 0,
+        "stdout": "2 a2\n1\n1 1\n4 a3\n4\n3 3\n6 a4\n9\n6 6\n6\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_random_integer",
+      "seq": 502867,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(declare -i x; RANDOM=1; for i in 1 2; do x=$((RANDOM)); echo $x; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "16807\n10791\n",
+        "stderr": ""
+      }
     }
   ]
 }

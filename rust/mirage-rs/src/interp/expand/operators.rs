@@ -142,8 +142,8 @@ impl<H: Host> Expander<'_, H> {
     ) -> Option<Vec<u8>> {
         let utf8 = self.shell.utf8();
         let name = self.shell.vars.deref(name);
-        let computed = listing::computed(&self.shell.vars, &name);
-        let record = computed.as_ref().or(self.shell.vars.visible(&name));
+        let computed = listing::computed(&self.shell.vars, name);
+        let record = computed.as_ref().or(self.shell.vars.visible(name));
         if letter == b'a' {
             return record.map(|var| var.cluster().into_bytes());
         }

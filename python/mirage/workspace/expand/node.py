@@ -134,7 +134,7 @@ class ExpandHost:
         framed: bool,
         said: list[str | bytes],
         nodes: list[ShellNode],
-        call: tuple[str, list[str], ShellNode] | None,
+        unread: bytes,
     ) -> tuple[int, str, int, bool]:
         raise RuntimeError(f"no construct holds list {index} (test={test})")
 

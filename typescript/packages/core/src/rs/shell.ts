@@ -792,7 +792,7 @@ export type Ask =
       boolean,
       readonly (string | Uint8Array)[],
       readonly ShellTreeNode[],
-      readonly [string, readonly string[], ShellTreeNode] | null,
+      Uint8Array,
     ]
   | readonly ['admit', Shell, string, readonly string[], ShellTreeNode | null]
   | readonly ['call', Shell, string, readonly string[], ShellTreeNode | null]
@@ -1524,14 +1524,6 @@ export class ShellTask {
     return new ShellTreeNode(this.tree, index as number)
   }
 
-  /** The call a list resumes: its function, its words and its statement. */
-  private resumed(
-    call: readonly Item[] | null,
-  ): readonly [string, readonly string[], ShellTreeNode] | null {
-    if (call === null) return null
-    return [call[0] as string, call[1] as readonly string[], this.node(call[2] ?? null)]
-  }
-
   /** Keep where a run stopped: `['ask', request]` or `['done', result, said, more]`. */
   private land(step: Item): void {
     const stopped = step as readonly Item[]
@@ -1593,7 +1585,7 @@ export class ShellTask {
           asked[7] as boolean,
           asked[8] as readonly (string | Uint8Array)[],
           (asked[9] as readonly number[]).map((index) => this.node(index)),
-          this.resumed((asked[10] ?? null) as readonly Item[] | null),
+          asked[10] as Uint8Array,
         ]
       case 'admit':
         return [

@@ -79,7 +79,6 @@ import { installExecRedirects } from '../executor/builtins/exec/index.ts'
 import { handleTest, handleUnset } from '../executor/builtins/index.ts'
 import { brokenPipe, writerWords } from '../executor/broken_pipe.ts'
 import { builtinError, fail, isValidName, result } from '../executor/builtins/shared.ts'
-import { runShellFunction } from '../executor/command/functions.ts'
 import type { ExecuteNodeOpts } from '../executor/command/types.ts'
 import { type ExecuteNodeDeps, withOpts } from '../executor/deps.ts'
 import {
@@ -93,7 +92,6 @@ import {
   handleWhile,
   isUnwinding,
   LoopSignal,
-  type CallResume,
   type CommandAdmit,
 } from '../executor/control.ts'
 import { drained, reportJobs, reportReaped, startShell, tell } from '../executor/background.ts'
@@ -113,7 +111,7 @@ import { expandArith, expandNode } from '../expand/node.ts'
 import { expandAndClassify } from '../expand/parts.ts'
 import { expandRedirect } from '../expand/redirects.ts'
 import type { ExecuteFn } from '../expand/types.ts'
-import { Consumer, type FunctionTarget } from '../lookup/types.ts'
+import type { Consumer } from '../lookup/types.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import { sessionEntry, type SessionState } from '../session/session.ts'
@@ -1063,34 +1061,6 @@ async function loopCommandAdmitted(
   return [false, true]
 }
 
-/**
- * Run on from statement `start` a call of the function `name` whose body a
- * construct ran on the shell up to there, as the command path runs the call,
- * in a frame of its own called from `node`. Mirrors Python's `_resume_call`.
- */
-async function resumeCall(
-  deps: ExecuteNodeDeps,
-  recurse: Recurse,
-  context: EvaluationContext,
-  stdin: ByteSource | null,
-  callStack: CallStack,
-  name: string,
-  words: readonly string[],
-  node: TSNodeLike,
-  start: number,
-): Promise<RedirectResult> {
-  const session = context.session
-  const source = session.functions[name]
-  if (source === undefined) throw new Error(`no function ${name} to run on`)
-  session.lineNode = node
-  const target: FunctionTarget = {
-    kind: Consumer.FUNCTION,
-    body: source,
-    site: session.functionSite(name, source),
-  }
-  return runShellFunction(deps, recurse, name, target, words, context, stdin, callStack, start)
-}
-
 /** Run a `for` or `select` over its expanded words. Mirrors Python's `_run_for`. */
 async function runFor(
   deps: ExecuteNodeDeps,
@@ -1102,7 +1072,6 @@ async function runFor(
   callStack: CallStack,
   executeFn: ExecuteFn,
   sink: JobConsole | undefined,
-  resume: CallResume,
 ): Promise<RedirectResult> {
   const session = context.session
   const registry = deps.registry
@@ -1142,19 +1111,7 @@ async function runFor(
   const admit: CommandAdmit = (name, words, statement, consumer) =>
     loopCommandAdmitted(deps, context, claimants, name, words, statement, consumer)
   return callStack.loop(() =>
-    handleFor(
-      run,
-      variable,
-      resolved,
-      head,
-      body,
-      context,
-      executeFn,
-      callStack,
-      admit,
-      resume,
-      stdin,
-    ),
+    handleFor(run, variable, resolved, head, body, context, executeFn, callStack, admit, stdin),
   )
 }
 
@@ -1504,23 +1461,21 @@ async function executeNodeBody(
   const claimants = new Map<string, Claimant | null>()
   const admit: CommandAdmit = (name, words, statement, consumer) =>
     loopCommandAdmitted(deps, context, claimants, name, words, statement, consumer)
-  const resume: CallResume = (name, words, statement, start) =>
-    resumeCall(called, recurse, context, stdin, callStack, name, words, statement, start)
 
   if (kind === NodeKind.IF) {
     const [branches, elseBody] = getIfBranches(node)
-    return handleIf(run, branches, elseBody, context, executeFn, callStack, admit, resume)
+    return handleIf(run, branches, elseBody, context, executeFn, callStack, admit)
   }
 
   if (scope === ScopeKind.REPEATED) {
     if (kind === NodeKind.CFOR) {
       const [exprs, body] = getCforParts(node)
       return callStack.loop(() =>
-        handleCfor(run, exprs, body, context, executeFn, callStack, admit, resume, stdin),
+        handleCfor(run, exprs, body, context, executeFn, callStack, admit, stdin),
       )
     }
     if (kind === NodeKind.FOR || kind === NodeKind.SELECT) {
-      return runFor(deps, kind, node, run, context, stdin, callStack, executeFn, sink, resume)
+      return runFor(deps, kind, node, run, context, stdin, callStack, executeFn, sink)
     }
     const [test, body] = getWhileParts(node)
     return callStack.loop(() =>
@@ -1533,7 +1488,6 @@ async function executeNodeBody(
         callStack,
         kind === NodeKind.UNTIL,
         admit,
-        resume,
         stdin,
       ),
     )
@@ -1543,7 +1497,7 @@ async function executeNodeBody(
     if (session.shellOptions.xtrace === true)
       context.frame.diagnostics.push(traceLine(caseHead(node)))
     const word = await expandNode(getCaseWord(node), context, executeFn, callStack)
-    return handleCase(run, word, getCaseItems(node), context, executeFn, callStack, admit, resume)
+    return handleCase(run, word, getCaseItems(node), context, executeFn, callStack, admit)
   }
 
   if (scope === ScopeKind.DEFERRED) {

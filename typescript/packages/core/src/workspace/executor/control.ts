@@ -80,17 +80,6 @@ export type CommandAdmit = (
   consumer: Consumer,
 ) => Promise<[boolean, boolean]>
 
-/**
- * Run on from statement `start` a call whose body a construct ran up to
- * there: the function's name, the call's words and its statement.
- */
-export type CallResume = (
-  name: string,
-  words: readonly string[],
-  node: TSNodeLike,
-  start: number,
-) => Promise<RedirectResult>
-
 export class LoopSignal extends Error {
   constructor(
     public stdout: ByteSource | null = null,
@@ -413,7 +402,6 @@ class ConstructHost extends ExpandHost {
     callStack: CallStack | null,
     word: TSNodeLike | null,
     private readonly admitCommand: CommandAdmit,
-    private readonly resumeCall: CallResume,
     private readonly stdin: ByteSource | null,
   ) {
     super(context, executeFn, callStack, word)
@@ -475,6 +463,12 @@ class ConstructHost extends ExpandHost {
     return source instanceof SharedInput ? source.lines.readyLine() : null
   }
 
+  /** Give back the lines `read` read, each with its newline. */
+  private unread(data: Uint8Array): void {
+    const source = statementStdin(this.session, this.stdin, this.bound)
+    if (data.byteLength > 0 && source instanceof SharedInput) source.lines.unread(data)
+  }
+
   /** A statement the shell names, read as the construct's own statements are, each read once. */
   private statement(node: ShellTreeNode): TSNodeLike {
     let statement = this.commands.get(node.id)
@@ -494,27 +488,6 @@ class ConstructHost extends ExpandHost {
     keep(this.allStdout, written)
   }
 
-  /**
-   * Run on from statement `start` a call whose body the shell ran up to
-   * there, as a list it hands over: `call` is the function's name, the call's
-   * words and its statement, and `leading` what the shell said since the last
-   * list, which goes out first.
-   */
-  private async resume(
-    call: readonly [string, readonly string[], ShellTreeNode],
-    start: number,
-    leading: Uint8Array,
-  ): Promise<RedirectResult> {
-    const [name, words, node] = call
-    if (leading.byteLength > 0) {
-      const [, io] = await this.body([], this.bound, leading)
-      this.mergedIo = await this.mergedIo.merge(
-        new IOResult({ stderr: io.stderr, exitCode: this.mergedIo.exitCode }),
-      )
-    }
-    return this.resumeCall(name, words, this.statement(node), start)
-  }
-
   override async run(
     index: number,
     test: boolean,
@@ -524,9 +497,10 @@ class ConstructHost extends ExpandHost {
     framed: boolean,
     said: readonly (string | Uint8Array)[],
     nodes: readonly ShellTreeNode[],
-    call: readonly [string, readonly string[], ShellTreeNode] | null,
+    unread: Uint8Array,
   ): Promise<[number, string, number, boolean]> {
     const session = this.session
+    this.unread(unread)
     if (pending !== null) {
       const [status, piped] = pending
       if (piped !== null) recordStatus(session, piped)
@@ -540,8 +514,7 @@ class ConstructHost extends ExpandHost {
           : (this.lists[index] ?? [])
     this.context.frame.diagnostics.push(...said)
     const leading = takeSaid(this.context)
-    const list = (): Promise<RedirectResult> =>
-      call === null ? this.body(statements, this.bound, leading) : this.resume(call, start, leading)
+    const list = (): Promise<RedirectResult> => this.body(statements, this.bound, leading)
     try {
       const [stdout, io, last] = test ? await ignoringErrexit(session, list) : await list()
       if (!test) this.lastExec = last
@@ -582,7 +555,6 @@ async function runConstruct(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
-  resumeCall: CallResume,
   word: TSNodeLike | null = null,
   framed = true,
   stdin: ByteSource | null = null,
@@ -597,7 +569,6 @@ async function runConstruct(
     callStack,
     word,
     admitCommand,
-    resumeCall,
     stdin,
   )
   let outcome: Item
@@ -660,7 +631,6 @@ export async function handleIf(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
-  resumeCall: CallResume,
 ): Promise<RedirectResult> {
   const lists: (readonly TSNodeLike[])[] = [elseBody ?? []]
   const pairs: [number, number][] = []
@@ -676,7 +646,6 @@ export async function handleIf(
     executeFn,
     callStack,
     admitCommand,
-    resumeCall,
     null,
     false,
   )
@@ -694,7 +663,6 @@ export async function handleFor(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
-  resumeCall: CallResume,
   stdin: ByteSource | null = null,
 ): Promise<RedirectResult> {
   const words = values.map((value) => wordText(value))
@@ -706,7 +674,6 @@ export async function handleFor(
     executeFn,
     callStack,
     admitCommand,
-    resumeCall,
     null,
     true,
     stdin,
@@ -724,7 +691,6 @@ export async function handleWhile(
   callStack: CallStack | null,
   until: boolean,
   admitCommand: CommandAdmit,
-  resumeCall: CallResume,
   stdin: ByteSource | null = null,
 ): Promise<RedirectResult> {
   const host = await runConstruct(
@@ -735,7 +701,6 @@ export async function handleWhile(
     executeFn,
     callStack,
     admitCommand,
-    resumeCall,
     null,
     true,
     stdin,
@@ -783,7 +748,6 @@ export async function handleCfor(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
-  resumeCall: CallResume,
   stdin: ByteSource | null = null,
 ): Promise<RedirectResult> {
   const slots = exprs.map(slot)
@@ -796,7 +760,6 @@ export async function handleCfor(
     executeFn,
     callStack,
     admitCommand,
-    resumeCall,
     word,
     true,
     stdin,
@@ -817,7 +780,6 @@ export async function handleCase(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
-  resumeCall: CallResume,
 ): Promise<RedirectResult> {
   const lists = items.map(([, body]) => body)
   const arms = items.map(
@@ -832,7 +794,6 @@ export async function handleCase(
     executeFn,
     callStack,
     admitCommand,
-    resumeCall,
     first,
   )
   return finished(host, 'case')

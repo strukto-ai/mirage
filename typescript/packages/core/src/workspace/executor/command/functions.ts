@@ -53,9 +53,8 @@ function funcnestLimit(session: SessionState): number {
 }
 
 /**
- * Run a user-defined shell function's body statement by statement, from
- * statement `start` when a loop running the call itself ran those before it
- * on the shell. Mirrors Python's run_shell_function.
+ * Run a user-defined shell function's body statement by statement. Mirrors
+ * Python's run_shell_function.
  */
 export async function runShellFunction(
   deps: ExecuteNodeDeps,
@@ -66,7 +65,6 @@ export async function runShellFunction(
   context: EvaluationContext,
   stdin: ByteSource | null,
   callStack: CallStack | null,
-  start = 0,
 ): Promise<RedirectResult> {
   const parser = deps.parser
   if (parser === undefined) throw new Error('function invocation requires a parse scope')
@@ -179,14 +177,7 @@ export async function runShellFunction(
       let io: IOResult
       let lastExec: ExecutionNode
       try {
-        ;[stdout, io, lastExec] = await executeBody(
-          bodyDeps,
-          run,
-          body.slice(start),
-          context,
-          bodyStdin,
-          cs,
-        )
+        ;[stdout, io, lastExec] = await executeBody(bodyDeps, run, body, context, bodyStdin, cs)
       } catch (err) {
         if (!(err instanceof ReturnSignal)) throw err
         stdout = err.stdout

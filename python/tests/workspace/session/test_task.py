@@ -333,12 +333,9 @@ async def test_a_loop_runs_a_substitution_itself(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_call_runs_on_from_the_statement_the_loop_stopped_at(
-    monkeypatch,
-):
-    # A word that expands to a pattern sends the rest of the body to the
-    # host, which runs the call on from there in a frame of its own, the
-    # statements before it run once.
+async def test_a_call_runs_whole_when_its_body_needs_the_host(monkeypatch):
+    # A word that expands to a pattern sends the call to the host, what the
+    # statements before it did in the loop undone.
     ws = Workspace({})
     runs: list[tuple] = []
     run = control_module._ConstructHost.run
@@ -354,9 +351,7 @@ async def test_a_call_runs_on_from_the_statement_the_loop_stopped_at(
             "for i in 'q*'; do f \"$i\" b; done; echo $n $x $y"
         )
         assert await io.stdout_str() == "q*\n1 q* 2\n"
-        assert [(args[3], args[8][:2]) for args in runs] == [
-            (2, ("f", ["q*", "b"]))
-        ]
+        assert [args[3] for args in runs] == [0]
     finally:
         await ws.close()
 

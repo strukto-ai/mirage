@@ -67,10 +67,10 @@ export interface TaskHost {
    * what the construct said since the last list, which goes out first;
    * `nodes` the statements to run in place of list `index`'s, from the first
    * to run, when the list is one the construct found inside its own (a
-   * `case` arm's); `call` the function, the words and the statement of a
-   * call whose body the construct ran up to `start`, which runs on from
-   * there as a call of its own. Answers its status, how it left, the levels
-   * of a `break` or `continue`, and whether `set -e` is ending the shell.
+   * `case` arm's); `unread` what a call the list now runs had read off the
+   * construct's input, which goes back to it first. Answers its status, how it
+   * left, the levels of a `break` or `continue`, and whether `set -e` is ending
+   * the shell.
    */
   run(
     index: number,
@@ -81,7 +81,7 @@ export interface TaskHost {
     framed: boolean,
     said: readonly (string | Uint8Array)[],
     nodes: readonly ShellTreeNode[],
-    call: readonly [string, readonly string[], ShellTreeNode] | null,
+    unread: Uint8Array,
   ): Promise<[number, string, number, boolean]>
   /**
    * Whether a command the construct runs itself may run there, on the shell

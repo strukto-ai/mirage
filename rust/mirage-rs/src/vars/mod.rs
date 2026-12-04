@@ -118,10 +118,23 @@ struct Frame {
     pub(super) seconds: Option<Option<(i64, i64)>>,
 }
 
+/// What a write replaced: a record, or an array's element with the
+/// attributes and the pointer its record had.
+#[derive(Clone)]
+enum Replaced {
+    Record(String, Option<Arc<Var>>),
+    Element(String, Slot, Option<Vec<u8>>, u8, Option<Box<Managed>>),
+}
+
+/// `$RANDOM`'s state, its last value, its seed and its record.
+pub type Generator = (Option<u32>, u32, Seed, Option<Arc<Var>>);
+
 /// A session's variables.
 #[derive(Clone)]
 pub struct Store {
     vars: Arc<HashMap<Arc<str>, Arc<Var>>>,
+    /// What each write since `attempt` replaced, None outside one.
+    replaced: Option<Vec<Replaced>>,
     frames: Vec<Frame>,
     /// The running function's frame, None outside every function.
     local: Option<usize>,
@@ -175,11 +188,11 @@ pub struct Store {
     /// local, one entry per local, innermost last.
     local_plain: Vec<(String, bool)>,
     /// How the shell leads a diagnostic of its own (`bash: line 3: `).
-    voice: Vec<u8>,
+    voice: Arc<[u8]>,
     /// The home a bare `~` names while `HOME` is unset, and each user's
     /// for `~name`: the session's user database.
-    home: Vec<u8>,
-    homes: Vec<(Vec<u8>, Vec<u8>)>,
+    home: Arc<[u8]>,
+    homes: Arc<[(Vec<u8>, Vec<u8>)]>,
 }
 
 impl std::fmt::Debug for Store {
@@ -195,6 +208,7 @@ impl Store {
     pub fn new(ids: Ids) -> Self {
         Self {
             vars: Arc::default(),
+            replaced: None,
             frames: Vec::new(),
             local: None,
             reached: Vec::new(),
@@ -221,9 +235,9 @@ impl Store {
             frame_read: Flag::default(),
             plain: Vec::new(),
             local_plain: Vec::new(),
-            voice: b"bash: ".to_vec(),
-            home: b"/".to_vec(),
-            homes: Vec::new(),
+            voice: b"bash: "[..].into(),
+            home: b"/"[..].into(),
+            homes: Arc::default(),
         }
     }
 
@@ -245,7 +259,7 @@ impl Store {
         self.call_lines = call_lines;
         self.line = line;
         self.bash_pid = bash_pid;
-        self.voice = voice;
+        self.voice = voice.into();
     }
 
     /// Set the clock `SECONDS`, `EPOCHSECONDS` and `EPOCHREALTIME` read:
@@ -326,11 +340,11 @@ impl Store {
 
     fn compute(&self, name: &str, read: bool) -> Option<Vec<u8>> {
         let name = self.target(name);
-        if !self.is_dynamic(&name) {
+        if !self.is_dynamic(name) {
             return None;
         }
         let now = self.now_us;
-        let text = match name.as_str() {
+        let text = match name {
             LINENO => {
                 self.set_frame_read(true);
                 self.line.to_string()
@@ -361,10 +375,10 @@ impl Store {
     /// clock's name only while the host keeps a clock.
     pub fn is_dynamic(&self, name: &str) -> bool {
         let name = self.target(name);
-        let clock = matches!(name.as_str(), SECONDS | EPOCHSECONDS | EPOCHREALTIME);
-        ends_at_unset(&name)
-            && !self.hidden(&name)
-            && !self.plain.contains(&name)
+        let clock = matches!(name, SECONDS | EPOCHSECONDS | EPOCHREALTIME);
+        ends_at_unset(name)
+            && !self.hidden(name)
+            && !self.plain.iter().any(|held| held == name)
             && (!clock || self.now_us != 0)
     }
 
@@ -427,11 +441,11 @@ impl Store {
     /// name, or a hidden one.
     pub fn special(&self, name: &str) -> Option<Indexed> {
         let name = self.target(name);
-        if matches!(name.as_str(), "FUNCNAME" | BASH_SOURCE | BASH_LINENO) {
+        if matches!(name, "FUNCNAME" | BASH_SOURCE | BASH_LINENO) {
             self.set_frame_read(true);
         }
-        let array = match (name.as_str(), &self.function_names) {
-            ("PIPESTATUS", _) if !self.plain.contains(&name) => Indexed::dense(
+        let array = match (name, &self.function_names) {
+            ("PIPESTATUS", _) if !self.plain.iter().any(|held| held == name) => Indexed::dense(
                 self.pipe_status
                     .iter()
                     .map(|status| status.to_string().into_bytes()),
@@ -445,7 +459,7 @@ impl Store {
             ),
             _ => return None,
         };
-        (!self.hidden(&name)).then_some(array)
+        (!self.hidden(name)).then_some(array)
     }
 
     /// The names set now whose value the shell computes at each read, which
@@ -505,7 +519,7 @@ impl Store {
         home: Vec<u8>,
         homes: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>,
     ) {
-        self.home = home;
+        self.home = home.into();
         self.homes = homes.into_iter().collect();
     }
 
@@ -669,7 +683,50 @@ impl Store {
         if let Some(old) = &old {
             self.held -= entry_bytes(name, old.value.as_ref());
         }
+        if let Some(replaced) = &mut self.replaced {
+            replaced.push(Replaced::Record(name.to_owned(), old.clone()));
+        }
         old
+    }
+
+    /// Start what may yet be undone: each write keeps what it replaced
+    /// until `keep` or `undo`, which takes what this answers, the store as
+    /// it stands but for its records.
+    pub fn attempt(&mut self) -> Self {
+        let vars = std::mem::take(&mut self.vars);
+        let before = self.clone();
+        self.vars = vars;
+        self.replaced = Some(Vec::new());
+        before
+    }
+
+    /// Keep what was written since `attempt`.
+    pub fn keep(&mut self) {
+        self.replaced = None;
+    }
+
+    /// Put the store back as `attempt` found it.
+    pub fn undo(&mut self, before: Self) {
+        let replaced = self.replaced.take().unwrap_or_default();
+        let mut records = std::mem::replace(self, before).vars;
+        let vars = Arc::make_mut(&mut records);
+        for replaced in replaced.into_iter().rev() {
+            match replaced {
+                Replaced::Record(name, Some(var)) => {
+                    vars.insert(name.into(), var);
+                }
+                Replaced::Record(name, None) => {
+                    vars.remove(name.as_str());
+                }
+                Replaced::Element(name, slot, text, attrs, managed) => {
+                    if let Some(var) = vars.get_mut(name.as_str()).map(Arc::make_mut) {
+                        var.value.as_mut().and_then(|value| value.put(&slot, text));
+                        (var.attrs, var.managed) = (attrs, managed);
+                    }
+                }
+            }
+        }
+        self.vars = records;
     }
 
     /// The name a `declare -n` reference points at; None for one not yet
@@ -685,37 +742,33 @@ impl Store {
     /// The variable a name stands for, following references. A chain that
     /// comes back to itself is bash's circular reference, read as unset:
     /// the empty name, which no record has.
-    pub fn deref(&self, name: &str) -> String {
+    pub fn deref<'a>(&'a self, name: &'a str) -> &'a str {
         let mut current = name;
         let mut seen = HashSet::new();
         while let Some(target) = self.nameref_target(current) {
             if !seen.insert(current) {
-                return String::new();
+                return "";
             }
             current = target;
         }
-        current.to_owned()
+        current
     }
 
     /// The name a write lands on: its reference's target, or the
     /// reference's own record for a cycle.
-    pub fn target(&self, name: &str) -> String {
+    pub fn target<'a>(&'a self, name: &'a str) -> &'a str {
         let target = self.deref(name);
-        if target.is_empty() {
-            name.to_owned()
-        } else {
-            target
-        }
+        if target.is_empty() { name } else { target }
     }
 
     /// The record a name stands for, references followed; None when
     /// unset or hidden.
     pub fn visible(&self, name: &str) -> Option<&Var> {
         let name = self.deref(name);
-        if self.hidden(&name) {
+        if self.hidden(name) {
             return None;
         }
-        self.record(&name)
+        self.record(name)
     }
 
     /// Whether characters are UTF-8 here, as setlocale reads it: the
@@ -780,19 +833,15 @@ impl Store {
     /// Whether `readonly` marked the name; a hidden name is not, which
     /// would leak it. `follow_ref` asks about a reference's target.
     pub fn is_readonly(&self, name: &str, follow_ref: bool) -> bool {
-        let name = if follow_ref {
-            self.deref(name)
-        } else {
-            name.to_owned()
-        };
-        !self.hidden(&name) && self.record(&name).is_some_and(|var| var.has(READONLY))
+        let name = if follow_ref { self.deref(name) } else { name };
+        !self.hidden(name) && self.record(name).is_some_and(|var| var.has(READONLY))
     }
 
     /// The readonly variable a write to `name` reaches, which a refusal
     /// names; None when the write lands.
     pub fn frozen(&self, name: &str) -> Option<String> {
         let target = self.deref(name);
-        self.is_readonly(&target, false).then_some(target)
+        self.is_readonly(target, false).then(|| target.to_owned())
     }
 
     /// The process environment a command is handed: the exported scalars,
@@ -928,12 +977,16 @@ impl Store {
         let Some(old) = var.value.as_mut().and_then(|value| value.put(slot, text)) else {
             return false;
         };
+        let (attrs, managed) = (var.attrs, var.managed.take());
         var.attrs &= !UNASSIGNED;
-        var.managed = None;
         if allexport {
             var.attrs |= EXPORT;
         }
-        self.held = self.held + grown - old.map_or(0, |old| slot.bytes(&old));
+        self.held = self.held + grown - old.as_deref().map_or(0, |old| slot.bytes(old));
+        if let Some(replaced) = &mut self.replaced {
+            let name = name.to_owned();
+            replaced.push(Replaced::Element(name, slot.clone(), old, attrs, managed));
+        }
         self.stamp = fresh_stamp();
         self.note_written(name);
         true
@@ -955,6 +1008,9 @@ impl Store {
         let Some(var) = Arc::make_mut(&mut self.vars).get_mut(name) else {
             return false;
         };
+        if let Some(replaced) = &mut self.replaced {
+            replaced.push(Replaced::Record(name.to_owned(), Some(Arc::clone(var))));
+        }
         let var = Arc::make_mut(var);
         let Some(Value::Scalar(held)) = var.value.as_mut() else {
             return false;
@@ -1005,6 +1061,7 @@ impl Store {
     /// rather than seeding from the value it holds now.
     pub fn subshell(&self) -> Self {
         let mut child = self.clone();
+        child.replaced = None;
         child.reached = Vec::new();
         // A call's temporary environment is an ordinary saved scope in the
         // child: `export x` there keeps what the call saved under it.
@@ -1190,6 +1247,24 @@ impl Store {
         self.place(RANDOM, Some(Arc::new(var)));
         self.random_seed = Seed::Word(word);
         Ok(Some(value))
+    }
+
+    /// `$RANDOM`'s generator and record, for `set_generator`.
+    pub fn generator(&self) -> Generator {
+        (
+            self.random_state,
+            self.random_last,
+            self.random_seed.clone(),
+            self.vars.get(RANDOM).cloned(),
+        )
+    }
+
+    /// Put the generator back where what drew from it runs again.
+    pub fn set_generator(&mut self, (state, last, seed, record): Generator) {
+        if (self.random_state, self.random_last) != (state, last) {
+            (self.random_state, self.random_last, self.random_seed) = (state, last, seed);
+            self.place(RANDOM, record);
+        }
     }
 
     /// Seed the generator at a `RANDOM=` write: the word's value
@@ -1408,6 +1483,38 @@ mod tests {
         store.seed("z", Value::Scalar(b"3".to_vec()));
         assert!(Arc::ptr_eq(&store.vars["y"], &forked.vars["y"]));
         assert_eq!(forked.scalar("z"), None);
+    }
+
+    #[test]
+    fn an_attempt_undone_leaves_the_store_as_it_was() {
+        let mut store = store();
+        store.seed("x", Value::Scalar(b"1".to_vec()));
+        store.seed("gone", Value::Scalar(b"2".to_vec()));
+        store.seed(
+            "a",
+            Value::Indexed(Indexed::dense([b"p".to_vec(), b"q".to_vec()])),
+        );
+        store.set_attr("a", Some(UNASSIGNED), true);
+        let saved = store.fork();
+        let before = store.attempt();
+        store.enter();
+        store.shadow("x", false);
+        store.seed("x", Value::Scalar(b"local".to_vec()));
+        assert!(store.append_text("x", b" more", false));
+        assert!(store.put_element("a", &Slot::Index(1), Some(b"changed".to_vec()), true));
+        assert!(store.put_element("a", &Slot::Index(7), Some(b"new".to_vec()), false));
+        store.seed("new", Value::Scalar(b"3".to_vec()));
+        store.drop_var("gone");
+        store.undo(before);
+        assert!(!store.in_function());
+        assert_eq!(store.vars, saved.vars);
+        assert_eq!((store.held(), store.stamp), (saved.held(), saved.stamp));
+        let before = store.attempt();
+        store.seed("x", Value::Scalar(b"kept".to_vec()));
+        store.keep();
+        drop(before);
+        assert!(store.replaced.is_none());
+        assert_eq!(store.scalar("x"), Some(&b"kept"[..]));
     }
 
     #[test]
