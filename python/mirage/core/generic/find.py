@@ -381,11 +381,10 @@ async def walk_find(
                     if need_empty and run:
                         yield run
                         run, told = [], failures()
-                    kept = await judge(p, "d", depth, known)
-                    if failures() != told or len(run) == RUN_ROWS:
-                        yield run
-                        run, told = [], failures()
-                    if kept:
+                    if await judge(p, "d", depth, known):
+                        if failures() != told or len(run) == RUN_ROWS:
+                            yield run
+                            run, told = [], failures()
                         run.append(p)
                 continue
             # Classification is stat's job (an index lookup right after the
@@ -414,11 +413,10 @@ async def walk_find(
                 yield run
                 run, told = [], failures()
             first = not args.depth_first or kind != "d"
-            kept = first and await judge(trimmed, kind, depth + 1, found)
-            if failures() != told or len(run) == RUN_ROWS:
-                yield run
-                run, told = [], failures()
-            if kept:
+            if first and await judge(trimmed, kind, depth + 1, found):
+                if failures() != told or len(run) == RUN_ROWS:
+                    yield run
+                    run, told = [], failures()
                 run.append(trimmed)
             if kind == "d" and not quit:
                 if run:

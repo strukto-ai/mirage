@@ -339,13 +339,14 @@ export async function* walkFind(
             run = []
             told = failures()
           }
-          const kept = await judge(frame.path, 'd', frame.depth, frame.known)
-          if (failures() !== told || run.length === RUN_ROWS) {
-            yield run
-            run = []
-            told = failures()
+          if (await judge(frame.path, 'd', frame.depth, frame.known)) {
+            if (failures() !== told || run.length === RUN_ROWS) {
+              yield run
+              run = []
+              told = failures()
+            }
+            run.push(frame.path)
           }
-          if (kept) run.push(frame.path)
         }
         continue
       }
@@ -374,13 +375,14 @@ export async function* walkFind(
         told = failures()
       }
       const first = options.depthFirst !== true || kind !== 'd'
-      const kept = first && (await judge(trimmed, kind, depth, found))
-      if (failures() !== told || run.length === RUN_ROWS) {
-        yield run
-        run = []
-        told = failures()
+      if (first && (await judge(trimmed, kind, depth, found))) {
+        if (failures() !== told || run.length === RUN_ROWS) {
+          yield run
+          run = []
+          told = failures()
+        }
+        run.push(trimmed)
       }
-      if (kept) run.push(trimmed)
       if (kind === 'd' && !quitted()) {
         if (run.length > 0) {
           yield run
