@@ -254,6 +254,11 @@
       "id": "stdin_arrives_as_it_is_written",
       "note": "A data listener sees the first chunk while the producer is still writing; one that waited for the end of input would hit the line's limit. An async loop reads only as it asks, so breaking out of one over an endless pipe ends the run, and a loop begun after the end finishes. Every reader takes from one position, and base64 and UTF-8 text carry what a chunk splits. A chunk a readable listener is told of waits for read(), and input flows only once a data listener or resume() asks for it, and keeps flowing after a once('data') listener is gone; when the last readable listener goes, input flows on only for a data listener still on or a resume() just made that no pause() has undone, and otherwise waits for the next reader, as node's does.",
       "world": {
+        "mounts": {
+          "/data": {
+            "vfs": "ram"
+          }
+        },
         "machines": {
           "quickjs": {
             "provider": "in_process",
@@ -388,7 +393,7 @@
           }
         },
         {
-          "command": "(printf 'a\\n'; sleep 0.2; printf 'b\\n') | node -e \"process.stdin.once('data', () => {}); process.stdin.once('readable', () => { const first = String(process.stdin.read()); setTimeout(() => { let rest = ''; process.stdin.on('data', (c) => (rest += c)).on('end', () => console.log(JSON.stringify([first, rest]))) }, 400) })\"",
+          "command": "(printf 'a\\n'; until [ -e /data/one ]; do sleep 0.05; done; printf 'b\\n') | node -e \"process.stdin.once('data', () => {}); process.stdin.once('readable', () => { const first = String(process.stdin.read()); require('fs').writeFileSync('/data/one', ''); setTimeout(() => { let rest = ''; process.stdin.on('data', (c) => (rest += c)).on('end', () => console.log(JSON.stringify([first, rest]))) }, 400) })\"",
           "expect": {
             "exit": 0,
             "stdout": "[\"a\\n\",\"b\\n\"]\n",
@@ -404,7 +409,7 @@
           }
         },
         {
-          "command": "(printf 'a\\n'; sleep 0.2; printf 'b\\n') | node -e \"let first; process.stdin.once('readable', () => { first = String(process.stdin.read()); process.stdin.resume() }); process.stdin.on('end', () => console.log('ended', JSON.stringify(first)))\"",
+          "command": "(printf 'a\\n'; until [ -e /data/two ]; do sleep 0.05; done; printf 'b\\n') | node -e \"let first; process.stdin.once('readable', () => { first = String(process.stdin.read()); require('fs').writeFileSync('/data/two', ''); process.stdin.resume() }); process.stdin.on('end', () => console.log('ended', JSON.stringify(first)))\"",
           "expect": {
             "exit": 0,
             "stdout": "ended \"a\\n\"\n",
