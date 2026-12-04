@@ -14,8 +14,12 @@
 
 import { defineConfig } from 'vitest/config'
 
+import { onUnhandledError } from './tests/fixtures/unhandled_error.ts'
+
 export default defineConfig({
   test: {
+    // A console line lost as a worker ends fails no run.
+    onUnhandledError,
     // Node 24's V8 tiers a wasm-to-JS import wrapper up after 1000 calls and
     // frees the old one from a process-wide cache. When a terminated worker
     // thread (pyodide, one per python.test.ts case) released it, its JIT
