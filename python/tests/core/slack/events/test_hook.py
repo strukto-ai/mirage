@@ -1,5 +1,6 @@
 import pytest
 
+from mirage.core.slack.client import SlackApiError
 from mirage.core.slack.events.hook import SlackEventHook
 from mirage.core.slack.events.payload import day_of
 from mirage.types import FileChangeKind, PathSpec
@@ -110,6 +111,22 @@ async def test_a_reaction_in_a_thread_updates_the_threads_file(
             (FileChangeKind.UPDATE, f"{_day_of(ts)}/chat.jsonl"),
             (FileChangeKind.UPDATE, f"{day}/threads/{LUNCH}.jsonl"),
         ]
+
+
+@pytest.mark.asyncio
+async def test_a_thread_lookup_that_fails_is_the_consumers_to_retry(
+    slack_workspace,
+):
+    # Slack did not answer the question, so the event is not mapped at all.
+    await slack_workspace.run.answer_next(
+        "GET", REPLIES, 503, {"ok": False, "error": "service_unavailable"}
+    )
+    with pytest.raises(SlackApiError):
+        await _map(
+            _hook(slack_workspace),
+            "reaction_added",
+            _item("reaction_added", LUNCH),
+        )
 
 
 @pytest.mark.asyncio

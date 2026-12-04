@@ -197,9 +197,10 @@ export class SlackEventHook {
       const [first] = (data.messages ?? []) as JsonValue[]
       return first === undefined ? null : textField(first, 'thread_ts')
     } catch (err) {
-      // The message is gone or Slack will not say; the transcript's own
-      // update still goes out.
-      if (!(err instanceof SlackApiError)) throw err
+      // Slack answering that the message is gone or that it will not say
+      // leaves the transcript's own update to go out. A call that failed
+      // throws, for the consumer to deliver the event again.
+      if (!(err instanceof SlackApiError) || err.status !== null) throw err
       console.debug(`slack names no thread for ${ts}: ${String(err)}`)
       return null
     }

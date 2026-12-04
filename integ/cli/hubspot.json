@@ -703,6 +703,17 @@
         "stdout": "2024-01-01T00:00:00Z\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "hs_create_date_past_any_moment",
+      "seq": 110000464,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type deals --property dealname=Late --property closedate=8640000000000001 | jq -r .error.message | grep -o INVALID_LONG",
+      "expect": {
+        "exit": 0,
+        "stdout": "INVALID_LONG\n",
+        "stderr": ""
+      }
     }
   ]
 }

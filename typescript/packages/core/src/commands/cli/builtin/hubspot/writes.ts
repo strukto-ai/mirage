@@ -52,7 +52,7 @@ function properties(fl: FlagView): Record<string, string> {
 }
 
 function held(row: Row): Row {
-  const properties = row.properties ?? {}
+  const properties = row.properties === undefined ? {} : row.properties
   if (!isRecord(properties)) {
     throw new UsageError("a stdin line's properties must be a JSON object")
   }
@@ -112,15 +112,35 @@ function currentWindow(): number {
 }
 
 /**
- * What was written before a failure that is no answer of HubSpot's. Records
- * are written one request at a time, so a failure part way leaves the earlier
- * ones written. Their rows are printed anyway, with the failure on stderr and
- * exit 1, so the line shows what reached the account. A failure before any
- * row throws.
+ * What became of each record when a request got no answer of HubSpot's.
+ * Records are written one request at a time, so a failure part way leaves the
+ * earlier ones written, the request it struck unknown and the later ones
+ * unsent. Every record still gets its row, with the failure on stderr and exit
+ * 1, so the line shows what reached the account. A failure of the first
+ * request throws.
+ *
+ * @param rows the rows of the requests HubSpot answered.
+ * @param failure what stopped the rest.
+ * @param unanswered the ids of the request it struck.
+ * @param unsent the ids of the requests after it.
  */
-function stopped(fl: FlagView, rows: Row[], failure: unknown): CommandFnResult {
+function stopped(
+  fl: FlagView,
+  rows: Row[],
+  failure: unknown,
+  unanswered: (string | null)[],
+  unsent: (string | null)[],
+): CommandFnResult {
   if (rows.length === 0) throw failure
   const said = failure instanceof Error ? failure.message : String(failure)
+  const lost = `no answer, so this may have been written: ${said}`
+  for (const [message, ids] of [
+    [lost, unanswered],
+    ['not sent', unsent],
+  ] as const) {
+    const error = { status: null, message }
+    rows.push(...ids.map((id) => ({ id, ok: false, error })))
+  }
   return [shown(fl, rows), new IOResult({ exitCode: 1, stderr: encodeText(`${said}\n`) })]
 }
 
@@ -178,7 +198,11 @@ async function written(
     try {
       answer = await batchObjects(accessor, kind, verb, chunk)
     } catch (err) {
-      if (!(err instanceof HubSpotApiError)) return stopped(fl, rows, err)
+      if (!(err instanceof HubSpotApiError)) {
+        const idOf = (record: Row): string | null => (record.id ?? null) as string | null
+        const later = inputs.slice(start + MAX_BATCH)
+        return stopped(fl, rows, err, chunk.map(idOf), later.map(idOf))
+      }
       const error = { status: err.status, message: err.message }
       rows.push(...chunk.map((record) => ({ id: record.id ?? null, ok: false, error })))
       continue
@@ -302,11 +326,14 @@ export async function associationsCreate(
   }
   const pairs = links.map(([a, b]) => [recordRef('--from', a), recordRef('--to', b)] as const)
   const rows: Row[] = []
-  for (const [left, right] of pairs) {
+  for (const [at, [left, right]] of pairs.entries()) {
     try {
       rows.push({ id: right[1], ok: true, data: await associate(accessor, left, right) })
     } catch (err) {
-      if (!(err instanceof HubSpotApiError)) return stopped(fl, rows, err)
+      if (!(err instanceof HubSpotApiError)) {
+        const later = pairs.slice(at + 1).map(([, to]) => to[1])
+        return stopped(fl, rows, err, [right[1]], later)
+      }
       const error = { status: err.status, message: err.message }
       rows.push({ id: right[1], ok: false, error })
     }

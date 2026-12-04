@@ -146,15 +146,19 @@ async def _ran(account, leaf, stdin):
 
 
 @pytest.mark.asyncio
-async def test_what_was_written_is_shown_when_a_later_batch_gets_no_answer(
+async def test_every_record_has_its_row_when_a_later_batch_gets_no_answer(
     faulted,
 ):
-    # The first hundred are written, then the connection drops.
+    # The first hundred are written, the connection drops on the second
+    # hundred, and the last record is never sent.
     account, fake = faulted
     await fake.answer_next("POST", BATCH, 201, _created(100))
     await fake.answer_next("POST", BATCH, None)
-    rows, io = await _ran(account, "objects create", NOTES * 101)
-    assert [row["ok"] for row in rows] == [True] * 100
+    rows, io = await _ran(account, "objects create", NOTES * 201)
+    assert [row["ok"] for row in rows] == [True] * 100 + [False] * 101
+    said = [row["error"]["message"] for row in rows[100:]]
+    assert all(text.startswith("no answer, so") for text in said[:100])
+    assert said[100] == "not sent"
     assert (io.exit_code, bool(io.stderr)) == (1, True)
 
 
@@ -177,9 +181,16 @@ async def test_the_links_made_are_shown_when_a_later_one_gets_no_answer(
     piped = (
         b'{"from":"contacts:101","to":"deals:301"}\n'
         b'{"from":"contacts:102","to":"deals:302"}\n'
+        b'{"from":"contacts:103","to":"deals:303"}\n'
     )
     rows, io = await _ran(account, "associations create", piped)
-    assert [(row["id"], row["ok"]) for row in rows] == [("301", True)]
+    assert [(row["id"], row["ok"]) for row in rows] == [
+        ("301", True),
+        ("302", False),
+        ("303", False),
+    ]
+    assert rows[1]["error"]["message"].startswith("no answer, so")
+    assert rows[2]["error"] == {"status": None, "message": "not sent"}
     assert (io.exit_code, bool(io.stderr)) == (1, True)
 
 
@@ -301,6 +312,13 @@ async def test_links_are_created_one_by_one(account):
         ("objects update", b'{"id":"1"}', {}, "--property or properties"),
         ("objects update", b'{"id":"1","properties":"ab"}', {}, "JSON object"),
         ("objects create", b'{"properties":[1]}', {}, "JSON object"),
+        ("objects create", b'{"properties":null}', {}, "JSON object"),
+        (
+            "objects update",
+            b'{"id":"1","properties":null}',
+            {"property": ["a=b"]},
+            "JSON object",
+        ),
         ("associations create", None, {}, "--from and --to"),
         ("associations create", b'{"from":"contacts:101"}', {}, "needs a to"),
         ("associations create", b'{"to":9,"from":3}', {}, "needs a from"),

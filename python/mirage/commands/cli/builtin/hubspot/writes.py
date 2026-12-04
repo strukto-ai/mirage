@@ -14,6 +14,7 @@
 
 import hashlib
 import json
+from collections.abc import Sequence
 from typing import Any
 
 from mirage.accessor.hubspot import HubSpotAccessor
@@ -115,22 +116,34 @@ def _current_window() -> int:
 
 
 def _stopped(
-    fl: FlagView, rows: list[Row], failure: Exception
+    fl: FlagView,
+    rows: list[Row],
+    failure: Exception,
+    unanswered: Sequence[str | None],
+    unsent: Sequence[str | None],
 ) -> CommandOutput:
-    """What was written before a failure that is no answer of HubSpot's.
+    """What became of each record when a request got no answer of HubSpot's.
 
     Records are written one request at a time, so a failure part way
-    leaves the earlier ones written. Their rows are printed anyway, with
-    the failure on stderr and exit 1, so the line shows what reached the
-    account. A failure before any row raises.
+    leaves the earlier ones written, the request it struck unknown and
+    the later ones unsent. Every record still gets its row, with the
+    failure on stderr and exit 1, so the line shows what reached the
+    account. A failure of the first request raises.
 
     Args:
         fl (FlagView): the line's flags.
         rows (list[Row]): the rows of the requests HubSpot answered.
         failure (Exception): what stopped the rest.
+        unanswered (Sequence[str | None]): the ids of the request it
+            struck.
+        unsent (Sequence[str | None]): the ids of the requests after it.
     """
     if not rows:
         raise failure
+    lost = f"no answer, so this may have been written: {failure}"
+    for message, ids in ((lost, unanswered), ("not sent", unsent)):
+        error = {"status": None, "message": message}
+        rows += [{"id": held, "ok": False, "error": error} for held in ids]
     said = encode_text(f"{failure}\n")
     return shown(fl, rows), IOResult(exit_code=1, stderr=said)
 
@@ -199,7 +212,14 @@ async def _written(
             ]
             continue
         except Exception as failure:
-            return _stopped(fl, rows, failure)
+            later = inputs[start + MAX_BATCH :]
+            return _stopped(
+                fl,
+                rows,
+                failure,
+                [record.get("id") for record in chunk],
+                [record.get("id") for record in later],
+            )
         made = {
             row.pop("objectWriteTraceId"): row for row in answer["results"]
         }
@@ -316,14 +336,15 @@ async def associations_create(
         (record_ref("--from", a), record_ref("--to", b)) for a, b in links
     ]
     results: list[Row] = []
-    for left, right in pairs:
+    for at, (left, right) in enumerate(pairs):
         try:
             data = await associate(accessor, left, right)
         except HubSpotApiError as refused:
             error = {"status": refused.status, "message": str(refused)}
             results.append({"id": right[1], "ok": False, "error": error})
         except Exception as failure:
-            return _stopped(fl, results, failure)
+            later = [to[1] for _, to in pairs[at + 1 :]]
+            return _stopped(fl, results, failure, [right[1]], later)
         else:
             results.append({"id": right[1], "ok": True, "data": data})
     failed = any(not row["ok"] for row in results)

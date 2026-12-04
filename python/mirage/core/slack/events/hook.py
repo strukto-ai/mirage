@@ -233,8 +233,11 @@ class SlackEventHook:
                 {"channel": channel_id, "ts": ts, "limit": 1},
             )
         except SlackApiError as exc:
-            # The message is gone or Slack will not say; the transcript's
-            # own update still goes out.
+            # Slack answering that the message is gone or that it will not
+            # say leaves the transcript's own update to go out. A call that
+            # failed raises, for the consumer to deliver the event again.
+            if exc.status is not None:
+                raise
             logger.debug("slack names no thread for %s: %s", ts, exc)
             return None
         found = data.get("messages") or [{}]

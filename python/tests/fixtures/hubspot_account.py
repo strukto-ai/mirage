@@ -36,9 +36,9 @@ async def faulted(
     """The fake's account in a run of its own, and the run that answers
     its next requests as a test says."""
     run = KitRun(hubspot_origin, {"Authorization": "Bearer pat-integ"})
-    await run.call("POST", "/reset", json={})
-    config = HubSpotConfig(token="pat-integ", base_url=run.url)
     try:
+        await run.call("POST", "/reset", json={})
+        config = HubSpotConfig(token="pat-integ", base_url=run.url)
         async with HubSpotAccessor(config) as accessor:
             yield accessor, run
     finally:

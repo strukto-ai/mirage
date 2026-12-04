@@ -230,13 +230,17 @@ it('keeps a digest no longer than its preview says', async () => {
   }
 })
 
-it('shows what was written when a later batch gets no answer', async () => {
-  // The first hundred are written, then the connection drops.
+it('gives every record its row when a later batch gets no answer', async () => {
+  // The first hundred are written, the connection drops on the second
+  // hundred, and the last record is never sent.
   const [on, fake] = await faulted()
   await fake.answerNext('POST', BATCH, 201, created(100))
   await fake.answerNext('POST', BATCH, null)
-  const [rows, io] = await ran('objects create', NOTE.repeat(101), on)
-  expect(rows.map((row) => row.ok)).toEqual(Array.from({ length: 100 }, () => true))
+  const [rows, io] = await ran('objects create', NOTE.repeat(201), on)
+  expect(rows.map((row) => row.ok)).toEqual(Array.from({ length: 201 }, (_, n) => n < 100))
+  const said = rows.slice(100).map((row) => (row.error as { message: string }).message)
+  expect(said.slice(0, 100).every((text) => text.startsWith('no answer, so'))).toBe(true)
+  expect(said[100]).toBe('not sent')
   expect(failed(io)).toEqual([1, true])
   await fake.close()
 })
@@ -252,10 +256,17 @@ it('shows the links made when a later one gets no answer', async () => {
   const [on, fake] = await faulted()
   const second = '/crm/v4/objects/contacts/102/associations/default/deals/302'
   await fake.answerNext('PUT', LINK, null, undefined, 1, second)
-  const piped =
-    '{"from":"contacts:101","to":"deals:301"}\n{"from":"contacts:102","to":"deals:302"}\n'
+  const piped = [1, 2, 3]
+    .map((n) => `{"from":"contacts:10${String(n)}","to":"deals:30${String(n)}"}\n`)
+    .join('')
   const [rows, io] = await ran('associations create', piped, on)
-  expect(rows.map((row) => [row.id, row.ok])).toEqual([['301', true]])
+  expect(rows.map((row) => [row.id, row.ok])).toEqual([
+    ['301', true],
+    ['302', false],
+    ['303', false],
+  ])
+  expect((rows[1]?.error as { message: string }).message).toMatch(/^no answer, so/)
+  expect(rows[2]?.error).toEqual({ status: null, message: 'not sent' })
   expect(failed(io)).toEqual([1, true])
   await fake.close()
 })
@@ -317,6 +328,8 @@ it.each([
   ['objects update', '{"id":"1"}', {}, '--property or properties'],
   ['objects update', '{"id":"1","properties":"ab"}', {}, 'JSON object'],
   ['objects create', '{"properties":[1]}', {}, 'JSON object'],
+  ['objects create', '{"properties":null}', {}, 'JSON object'],
+  ['objects update', '{"id":"1","properties":null}', { property: ['a=b'] }, 'JSON object'],
   ['associations create', undefined, {}, '--from and --to'],
   ['associations create', '{"from":"contacts:101"}', {}, 'needs a to'],
   ['associations create', '{"to":9,"from":3}', {}, 'needs a from'],

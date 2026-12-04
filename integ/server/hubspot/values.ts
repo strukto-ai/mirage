@@ -88,7 +88,8 @@ function problemOf(name: string, value: string, rules: Rules): Problem | null {
   if (property.type === 'number' && !NUMBER.test(value)) {
     return { error: 'INVALID_INTEGER', message: `${value} was not a valid number.`, value }
   }
-  if (property.type === 'datetime' && !NUMBER.test(value) && Number.isNaN(Date.parse(value))) {
+  const moment = NUMBER.test(value) ? new Date(Number(value)).getTime() : Date.parse(value)
+  if (property.type === 'datetime' && Number.isNaN(moment)) {
     const typeId = KINDS[rules.kind]?.typeId ?? ''
     const message = `${value} was not a valid long. Portal ${PORTAL}, object type ${typeId}`
     return { error: 'INVALID_LONG', message, value }
