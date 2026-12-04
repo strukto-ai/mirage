@@ -141,5 +141,5 @@ export function gmailQuery(st: GwsState, q: string): Test {
 
 // Whether a query asks for trash and spam, which a search leaves out.
 export function asksForTrash(q: string): boolean {
-  return /(?<!-)\b(?:in|label):["({]?(?:anywhere|trash|spam)\b/iu.test(q)
+  return /(?<!-)\b(?:in|label):(?:"|[({][^)}]*)?\b(?:anywhere|trash|spam)\b/iu.test(q)
 }

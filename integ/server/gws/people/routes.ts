@@ -294,12 +294,15 @@ function modifyMembers(ctx: GwsCtx): Reply {
   if (groupRow(ctx.db, ctx.params.id ?? '') === null) return NO_ENTITY
   const body = asObj(ctx.json())
   const missing: string[] = []
+  const last: string[] = []
   const edit = (names: string[], change: (groups: string[]) => string[]): void => {
     for (const name of names) {
       const person = ctx.db.people.get(name)
-      if (person?.source !== 'CONTACT') missing.push(name)
+      const groups = person?.source === 'CONTACT' ? change(groupsOf(person)) : null
+      if (person === undefined || groups === null) missing.push(name)
+      else if (groups.length === 0) last.push(name)
       else {
-        setGroups(person, change(groupsOf(person)))
+        setGroups(person, groups)
         person.updated = ctx.db.now()
       }
     }
@@ -308,7 +311,10 @@ function modifyMembers(ctx: GwsCtx): Reply {
   edit(asStrArr(body.resourceNamesToRemove) ?? [], (groups) =>
     groups.filter((g) => g !== resourceName),
   )
-  return ok(missing.length === 0 ? {} : { notFoundResourceNames: missing })
+  return ok({
+    ...(missing.length === 0 ? {} : { notFoundResourceNames: missing }),
+    ...(last.length === 0 ? {} : { canNotRemoveLastContactGroupResourceNames: last }),
+  })
 }
 
 function copyOther(ctx: GwsCtx, person: Person): Reply {

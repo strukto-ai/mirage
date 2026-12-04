@@ -65,7 +65,7 @@ it('forwards the original files under a note', async () => {
         {
           parts: [{ mimeType: 'text/plain', filename: 'note.txt', body: { data: 'eW8=' } }],
         },
-        { mimeType: 'image/png', filename: 'walk.png', body: { attachmentId: 'a1', size: 2 } },
+        { parts: [{ parts: [{ filename: 'walk.png', body: { attachmentId: 'a1', size: 2 } }] }] },
       ],
     },
   }

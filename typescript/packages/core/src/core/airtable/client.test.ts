@@ -146,9 +146,14 @@ describe('airtable client writes and comments', () => {
     expect(found.map((r) => r.fields)).toEqual(
       [7, 6, 5, 4, 3, 2, 1].map((Priority) => ({ Priority })),
     )
-    await expect(
-      listRecords(account.accessor(), ROADMAP, FEATURES, { sort: ['Name:asc:desc'] }),
-    ).rejects.toThrow('Unknown field name: "Name:asc"')
+    for (const [sort, field] of [
+      ['Name:asc:desc', 'Name:asc'],
+      ['desc', 'desc'],
+    ] as const) {
+      await expect(
+        listRecords(account.accessor(), ROADMAP, FEATURES, { sort: [sort] }),
+      ).rejects.toThrow(`field name: "${field}"`)
+    }
   })
 
   it('takes a table name as well as its id', async () => {

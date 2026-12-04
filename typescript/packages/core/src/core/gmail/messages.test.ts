@@ -46,4 +46,8 @@ it('reads the address of a name that holds brackets', () => {
     name: 'Sales <EU>',
     email: 'alice@example.com',
   })
+  expect(parseAddress('Al <al@example.com> (was <old@example.com>)')).toEqual({
+    name: 'Al',
+    email: 'al@example.com',
+  })
 })

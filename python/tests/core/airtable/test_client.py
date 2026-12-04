@@ -366,12 +366,8 @@ async def test_fields_and_sort_ride_the_wire(airtable_account):
     )
     assert [r["fields"]["Priority"] for r in records] == [7, 6, 5, 4, 3, 2, 1]
     assert all(list(r["fields"]) == ["Priority"] for r in records)
-    with pytest.raises(
-        AirtableAPIError, match='Unknown field name: "Name:asc"'
-    ):
-        await list_records(
-            airtable_account.accessor(),
-            ROADMAP,
-            FEATURES,
-            sort=["Name:asc:desc"],
-        )
+    for sort, field in (("Name:asc:desc", "Name:asc"), ("desc", "desc")):
+        with pytest.raises(AirtableAPIError, match=f'field name: "{field}"'):
+            await list_records(
+                airtable_account.accessor(), ROADMAP, FEATURES, sort=[sort]
+            )

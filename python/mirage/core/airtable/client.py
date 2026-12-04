@@ -270,8 +270,8 @@ async def list_records(
     if fields:
         params["fields[]"] = list(fields)
     for index, key in enumerate(sort):
-        field, _, direction = key.rpartition(":")
-        if direction not in ("asc", "desc"):
+        field, colon, direction = key.rpartition(":")
+        if not colon or direction not in ("asc", "desc"):
             field, direction = key, "asc"
         params[f"sort[{index}][field]"] = field
         params[f"sort[{index}][direction]"] = direction

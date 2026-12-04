@@ -25,6 +25,8 @@ from mirage.core.google.client import (
 )
 from mirage.core.render.json import compact_json_bytes
 
+QUOTED = re.compile(r'"(?:\\.|[^"\\])*"')
+
 
 class GmailBody(TypedDict, total=False):
     data: str
@@ -197,10 +199,11 @@ def _extract_header(headers: list[dict[str, str]], name: str) -> str:
 
 
 def _parse_address(raw: str) -> dict[str, str]:
-    if "<" in raw and ">" in raw:
-        name = raw[: raw.rindex("<")].strip().strip('"')
-        email = raw[raw.rindex("<") + 1 : raw.rindex(">")].strip()
-        return {"name": name, "email": email}
+    bare = QUOTED.sub(lambda quoted: " " * len(quoted[0]), raw)
+    start, end = bare.find("<"), bare.find(">")
+    if -1 < start < end:
+        name = raw[:start].strip().strip('"')
+        return {"name": name, "email": raw[start + 1 : end].strip()}
     return {"name": "", "email": raw.strip()}
 
 
@@ -248,8 +251,7 @@ def _extract_attachments(payload: GmailPayload) -> list[dict[str, Any]]:
         list[dict]: attachment info dicts.
     """
     attachments = []
-    parts = payload.get("parts", [])
-    for part in parts:
+    for part in payload.get("parts", []):
         filename = part.get("filename", "")
         body = part.get("body", {})
         attachment_id = body.get("attachmentId", "")
@@ -262,20 +264,7 @@ def _extract_attachments(payload: GmailPayload) -> list[dict[str, Any]]:
                     "mime_type": part.get("mimeType", ""),
                 }
             )
-        if part.get("parts"):
-            for sub in part["parts"]:
-                fn = sub.get("filename", "")
-                bd = sub.get("body", {})
-                aid = bd.get("attachmentId", "")
-                if fn and aid:
-                    attachments.append(
-                        {
-                            "filename": fn,
-                            "attachment_id": aid,
-                            "size": bd.get("size", 0),
-                            "mime_type": sub.get("mimeType", ""),
-                        }
-                    )
+        attachments += _extract_attachments(part)
     return attachments
 
 
