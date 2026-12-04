@@ -14,6 +14,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.fs import fs_strerror
+from mirage.io.memory import memory_room
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.stream import (
     OpenStream,
@@ -190,6 +191,7 @@ async def awk_generic(
     # An empty operand names no file and mawk skips it, as it does an
     # operand ARGV no longer holds; a `var=value` operand is assigned
     # when the input reaches it. FILENAME reports the operand as typed.
+    limit = memory_room()
     engine = open_stream(
         "awk",
         {
@@ -205,6 +207,7 @@ async def awk_generic(
                 byte_view(f"{name}={value}")
                 for name, value in (env or {}).items()
             ],
+            **({} if limit is None else {"memory": limit}),
         },
     )
     if not engine.busy():

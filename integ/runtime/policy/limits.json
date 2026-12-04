@@ -1592,6 +1592,45 @@
       ]
     },
     {
+      "id": "awk_arrays_meet_max_memory",
+      "note": "What awk's arrays hold counts against the workspace's room: past it awk stops as mawk does once memory runs out, keeping what it printed.",
+      "world": {
+        "max_memory": "1MB",
+        "mounts": {
+          "/ram": {
+            "vfs": "ram",
+            "files": {}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "awk 'BEGIN{print \"start\"; for(i=0;i<100000;i++) a[i]=i; print length(a)}'; echo \"awk=$?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "start\nawk=2\n",
+            "stderr": "awk: out of memory\n"
+          }
+        },
+        {
+          "command": "seq 1 100000 | awk '{a[NR]=$0} END{print length(a)}'; echo \"awk=$?\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "awk=2\n",
+            "stderr": "awk: out of memory\n"
+          }
+        },
+        {
+          "command": "seq 1 20000 | awk '{c[$1%50]++; n+=split($0,x,\"\")} END{print length(c), c[7], n}'",
+          "expect": {
+            "exit": 0,
+            "stdout": "50 400 88894\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "a_workspace_without_max_memory_holds_any_object",
       "world": {
         "max_memory": null,
