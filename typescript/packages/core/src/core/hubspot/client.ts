@@ -37,8 +37,8 @@ function errorOf(response: Response, text: string): Error {
   try {
     const body = JSON.parse(text) as unknown
     if (isRecord(body) && typeof body.message === 'string') said = body.message
-  } catch {
-    said = response.statusText
+  } catch (err) {
+    console.debug(`HubSpot error body has no message: ${String(err)}`)
   }
   return new HubSpotApiError(
     `HubSpot API error: ${String(response.status)} ${said}`,

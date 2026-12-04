@@ -64,6 +64,13 @@ def _row_of(line: str) -> dict[str, Any]:
     return row
 
 
+def _end(row: dict[str, Any], name: str) -> str:
+    end = row.get(name)
+    if not isinstance(end, str):
+        raise UsageError(f"every stdin line needs a {name}")
+    return end
+
+
 def _refused(code: str, message: str, next_step: str) -> CommandOutput:
     said = {"code": code, "message": message, "next_step": next_step}
     line = compact_json_text({"ok": False, "error": said})
@@ -228,6 +235,8 @@ async def objects_update(
         ]
     if not inputs:
         raise UsageError("a record ID or records on stdin are required")
+    if any(not record["properties"] for record in inputs):
+        raise UsageError("--property or properties on stdin are required")
     command = f"objects update --type {fl.as_str('type', '')}"
     confirm = inputs[0]["id"] if len(inputs) == 1 else str(len(inputs))
     if fl.as_bool("dry_run"):
@@ -265,7 +274,7 @@ async def associations_create(
         links = [(source, to)]
     else:
         rows = [_row_of(line) for line in await stdin_lines(ctx.stdin)]
-        links = [(str(r.get("from")), str(r.get("to"))) for r in rows]
+        links = [(_end(row, "from"), _end(row, "to")) for row in rows]
     if not links:
         raise UsageError("--from and --to, or links on stdin, are required")
     pairs = [

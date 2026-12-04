@@ -12,14 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-# The program tree follows HubSpot's Agent CLI as its public guide and its
-# skills (Apache-2.0, https://github.com/hubspot/agent-cli-skills) describe
-# it. The install carries the account, so `auth`, `whoami` and `upgrade`
-# are out of scope.
-
 from mirage.accessor.hubspot import HubSpotAccessor
 from mirage.commands.cli.builtin.hubspot.reads import (
-    ACTIVITIES,
     activities_list,
     associations_list,
     objects_count,
@@ -43,6 +37,7 @@ from mirage.commands.cli.builtin.hubspot.writes import (
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.hubspot.config import HubSpotConfig
+from mirage.core.hubspot.constants import ACTIVITIES
 
 FORMAT = Argument(
     "--format",
@@ -71,6 +66,10 @@ DRY_RUN = Argument(
     "--dry-run", action="store_true", help="Show the change without making it"
 )
 
+# The program tree follows HubSpot's Agent CLI as its public guide and its
+# skills (Apache-2.0, https://github.com/hubspot/agent-cli-skills) describe
+# it. The install carries the account, so `auth`, `whoami` and `upgrade`
+# are out of scope.
 HUBSPOT = CLI(
     spec=CommandSpec(
         name="hubspot",
@@ -290,8 +289,8 @@ HUBSPOT = CLI(
         "objects get": CLIHandler(fn=objects_get),
         "objects search": CLIHandler(fn=objects_search),
         "objects count": CLIHandler(fn=objects_count),
-        "objects create": CLIHandler(fn=objects_create),
-        "objects update": CLIHandler(fn=objects_update),
+        "objects create": CLIHandler(fn=objects_create, write=True),
+        "objects update": CLIHandler(fn=objects_update, write=True),
         "properties list": CLIHandler(fn=properties_list),
         "properties get": CLIHandler(fn=properties_get),
         "properties options-list": CLIHandler(fn=properties_options),
@@ -299,7 +298,7 @@ HUBSPOT = CLI(
         "pipelines get": CLIHandler(fn=pipelines_get),
         "pipelines stages": CLIHandler(fn=pipelines_stages),
         "associations list": CLIHandler(fn=associations_list),
-        "associations create": CLIHandler(fn=associations_create),
+        "associations create": CLIHandler(fn=associations_create, write=True),
         "owners list": CLIHandler(fn=owners_list),
         "activities list": CLIHandler(fn=activities_list),
     },

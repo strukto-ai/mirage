@@ -24,7 +24,12 @@ import {
   searchObjects,
   segment,
 } from '../../../../core/hubspot/client.ts'
-import { CREATEDATE_TYPES, OBJECT_TYPES, PAGE_SIZE } from '../../../../core/hubspot/constants.ts'
+import {
+  ACTIVITIES,
+  CREATEDATE_TYPES,
+  OBJECT_TYPES,
+  PAGE_SIZE,
+} from '../../../../core/hubspot/constants.ts'
 import { filterGroup } from '../../../../core/hubspot/filters.ts'
 import { type ByteSource, IOResult, materialize } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
@@ -39,15 +44,6 @@ import { shown } from './render.ts'
 
 const DEC = new TextDecoder()
 
-// Each activity's object type, and the properties its row is made of:
-// title, body and status. A note has only a body.
-export const ACTIVITIES: Record<string, [string, string, string, string]> = {
-  CALL: ['calls', 'hs_call_title', 'hs_call_body', 'hs_call_status'],
-  EMAIL: ['emails', 'hs_email_subject', 'hs_email_text', 'hs_email_status'],
-  NOTE: ['notes', '', 'hs_note_body', ''],
-  MEETING: ['meetings', 'hs_meeting_title', 'hs_meeting_body', 'hs_meeting_outcome'],
-  TASK: ['tasks', 'hs_task_subject', 'hs_task_body', 'hs_task_status'],
-}
 export const ACTIVITY_SHARED = ['hs_timestamp', 'hs_lastmodifieddate', 'hubspot_owner_id']
 export const RECORD_FLAGS: Record<string, string> = {
   contact: 'contacts',
@@ -112,7 +108,7 @@ function groups(fl: FlagView): JsonObject[] {
   try {
     return fl.asList('filter').map(filterGroup)
   } catch (err) {
-    throw new UsageError(err instanceof Error ? err.message : String(err))
+    throw new UsageError((err as Error).message)
   }
 }
 
@@ -142,13 +138,14 @@ export const objectsCount: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths,
 
 function idOf(line: string): string {
   if (!line.startsWith('{')) return line
-  let row: unknown = null
+  const refusal = new UsageError(`stdin line has no id: ${line}`)
+  let row: unknown
   try {
     row = JSON.parse(line) as unknown
   } catch {
-    row = null
+    throw refusal
   }
-  if (!isRecord(row) || row.id === undefined) throw new UsageError(`stdin line has no id: ${line}`)
+  if (!isRecord(row) || row.id === undefined) throw refusal
   return String(row.id as string | number)
 }
 

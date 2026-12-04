@@ -12,17 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// The program tree follows HubSpot's Agent CLI as its public guide and its
-// skills (Apache-2.0, https://github.com/hubspot/agent-cli-skills) describe
-// it. The install carries the account, so `auth`, `whoami` and `upgrade`
-// are out of scope.
-
 import { HubSpotAccessor } from '../../../../accessor/hubspot.ts'
 import { HubSpotConfig } from '../../../../core/hubspot/config.ts'
+import { ACTIVITIES } from '../../../../core/hubspot/constants.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { CLI, CLIHandler } from '../../types.ts'
 import {
-  ACTIVITIES,
   activitiesList,
   associationsList,
   objectsCount,
@@ -68,6 +63,10 @@ const DRY_RUN = new Argument('--dry-run', {
   help: 'Show the change without making it',
 })
 
+// The program tree follows HubSpot's Agent CLI as its public guide and its
+// skills (Apache-2.0, https://github.com/hubspot/agent-cli-skills) describe
+// it. The install carries the account, so `auth`, `whoami` and `upgrade`
+// are out of scope.
 export const HUBSPOT = new CLI({
   spec: new CommandSpec({
     name: 'hubspot',
@@ -251,8 +250,8 @@ export const HUBSPOT = new CLI({
     'objects get': new CLIHandler({ fn: objectsGet }),
     'objects search': new CLIHandler({ fn: objectsSearch }),
     'objects count': new CLIHandler({ fn: objectsCount }),
-    'objects create': new CLIHandler({ fn: objectsCreate }),
-    'objects update': new CLIHandler({ fn: objectsUpdate }),
+    'objects create': new CLIHandler({ fn: objectsCreate, write: true }),
+    'objects update': new CLIHandler({ fn: objectsUpdate, write: true }),
     'properties list': new CLIHandler({ fn: propertiesList }),
     'properties get': new CLIHandler({ fn: propertiesGet }),
     'properties options-list': new CLIHandler({ fn: propertiesOptions }),
@@ -260,7 +259,7 @@ export const HUBSPOT = new CLI({
     'pipelines get': new CLIHandler({ fn: pipelinesGet }),
     'pipelines stages': new CLIHandler({ fn: pipelinesStages }),
     'associations list': new CLIHandler({ fn: associationsList }),
-    'associations create': new CLIHandler({ fn: associationsCreate }),
+    'associations create': new CLIHandler({ fn: associationsCreate, write: true }),
     'owners list': new CLIHandler({ fn: ownersList }),
     'activities list': new CLIHandler({ fn: activitiesList }),
   },

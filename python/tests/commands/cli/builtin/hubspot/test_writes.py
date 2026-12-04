@@ -66,6 +66,36 @@ async def test_an_update_needs_its_preview(account):
     assert json.loads(page)["error"]["code"] == "digest_expired"
 
 
+def test_the_commands_that_change_records_are_writers():
+    writers = [leaf for leaf, held in HUBSPOT.handlers.items() if held.write]
+    assert writers == [
+        "objects create",
+        "objects update",
+        "associations create",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_update_of_one_record_that_changes_nothing_is_refused(
+    account,
+):
+    with pytest.raises(UsageError, match="--property or properties"):
+        await run(
+            account, "objects update", "101", type="contacts", dry_run=True
+        )
+
+
+@pytest.mark.asyncio
+async def test_more_than_a_batch_is_previewed_as_bulk_data(account):
+    piped = b'{"properties":{"hs_note_body":"x"}}\n' * 101
+    page, _ = await run(
+        account, "objects create", stdin=piped, type="notes", dry_run=True
+    )
+    plan = json.loads(page)
+    assert plan["mutation_kind"] == "BulkData"
+    assert plan["impact"]["records_affected"] == 101
+
+
 def test_a_digest_is_for_one_account():
     change = ("objects update --type notes", [{"id": "1"}], 7)
     assert digest_of("1", *change) == digest_of("1", *change)
@@ -169,7 +199,10 @@ async def test_links_are_created_one_by_one(account):
         ("objects create", b"1", {}, "not a JSON object"),
         ("objects update", None, {}, "a record ID or records"),
         ("objects update", b"{}", {}, "needs an id"),
+        ("objects update", b'{"id":"1"}', {}, "--property or properties"),
         ("associations create", None, {}, "--from and --to"),
+        ("associations create", b'{"from":"contacts:101"}', {}, "needs a to"),
+        ("associations create", b'{"to":9,"from":3}', {}, "needs a from"),
     ],
 )
 async def test_a_line_that_names_nothing_is_refused(

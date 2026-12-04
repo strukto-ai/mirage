@@ -40,3 +40,13 @@ export const CREATEDATE_TYPES: ReadonlySet<string> = new Set([
   'deals',
   'tickets',
 ])
+
+// Each activity's object type, and the properties its row is made of:
+// title, body and status. A note has only a body.
+export const ACTIVITIES: Record<string, [string, string, string, string]> = {
+  CALL: ['calls', 'hs_call_title', 'hs_call_body', 'hs_call_status'],
+  EMAIL: ['emails', 'hs_email_subject', 'hs_email_text', 'hs_email_status'],
+  NOTE: ['notes', '', 'hs_note_body', ''],
+  MEETING: ['meetings', 'hs_meeting_title', 'hs_meeting_body', 'hs_meeting_outcome'],
+  TASK: ['tasks', 'hs_task_subject', 'hs_task_body', 'hs_task_status'],
+}

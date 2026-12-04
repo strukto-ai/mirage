@@ -59,6 +59,12 @@ function rowOf(line: string): Row {
   return row
 }
 
+function end(row: Row, name: string): string {
+  const value = row[name]
+  if (typeof value !== 'string') throw new UsageError(`every stdin line needs a ${name}`)
+  return value
+}
+
 function refused(code: string, message: string, nextStep: string): CommandFnResult {
   const error = { code, message, next_step: nextStep }
   const line = compactJsonText({ ok: false, error })
@@ -219,6 +225,9 @@ export async function objectsUpdate(
   if (first === undefined) {
     throw new UsageError('a record ID or records on stdin are required')
   }
+  if (inputs.some((record) => Object.keys(record.properties as Row).length === 0)) {
+    throw new UsageError('--property or properties on stdin are required')
+  }
   const command = `objects update --type ${fl.asStr('type', '')}`
   const confirm = inputs.length === 1 ? (first.id as string) : String(inputs.length)
   if (fl.asBool('dry_run')) return preview(accessor, fl, command, inputs, confirm)
@@ -257,7 +266,7 @@ export async function associationsCreate(
       ? [[source, to]]
       : (await stdinLines(ctx.stdin)).map((line) => {
           const row = rowOf(line)
-          return [row.from as string, row.to as string]
+          return [end(row, 'from'), end(row, 'to')]
         })
   if (links.length === 0) {
     throw new UsageError('--from and --to, or links on stdin, are required')
