@@ -89,6 +89,8 @@ export interface DiffFlags {
   readonly utf8: boolean
   readonly context: number
   readonly brief: boolean
+  /** -d searches every line against every other, however many there are. */
+  readonly minimal: boolean
   readonly recursive: boolean
   /** -N reads a file missing on either side as empty. */
   readonly newFile: boolean
@@ -285,6 +287,7 @@ export function parseFlags(bag: Record<string, FlagValue>, utf8 = false): DiffFl
     utf8,
     context: settled.context,
     brief: fl.asBool('brief'),
+    minimal: fl.asBool('minimal'),
     recursive: fl.asBool('recursive'),
     newFile,
     newFirst: newFile || fl.asBool('unidirectional_new_file'),
@@ -623,6 +626,7 @@ async function diffPair(
             left_column: flags.leftColumn,
             text: flags.text,
             brief: flags.brief,
+            minimal: flags.minimal,
             utf8: flags.utf8,
             old_label: name1,
             new_label: name2,
@@ -1121,7 +1125,7 @@ async function compare(
       real: links === undefined ? null : (virtual: string) => links.resolve(virtual),
       sizeOf,
       links,
-      held: both ? await materialize(stream(p0)) : null,
+      held: both ? await materialize(stream(p0), ctx.signal) : null,
     }
     // GNU stats both operands before it reads either: a missing one is named
     // at once, and a directory beside anything else stands for its entry of

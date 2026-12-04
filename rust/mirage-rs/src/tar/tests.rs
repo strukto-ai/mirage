@@ -865,6 +865,58 @@ fn what_is_not_there_is_a_warning_and_another_type_a_difference() {
     );
 }
 
+// Lines from tar 1.35 (debian:stable-slim).
+#[test]
+fn compare_calls_a_member_what_the_archive_calls_it() {
+    let mut host = two();
+    let mut entry = file("a.txt", 2, None);
+    entry["name"] = json!("./a.txt");
+    entry["mtime"] = json!(100);
+    entry["mode"] = json!(0o644);
+    let root = json!({"name": "./", "kind": "dir", "mode": 0o755, "mtime": 100});
+    packed(&mut host, json!([root, entry]));
+    host.directories.push("/out".into());
+    host.modes.insert("/out".into(), 0o755);
+    host.files.insert("/out/a.txt".into(), "one\n".into());
+    host.mtimes.insert("/out/a.txt".into(), 100);
+    host.modes.insert("/out/a.txt".into(), 0o644);
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (0, String::new(), String::new())
+    );
+    host.modes.insert("/out".into(), 0o700);
+    host.files.insert("/out/a.txt".into(), "ONE\n".into());
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (
+            1,
+            ".: Mode differs\n./a.txt: Contents differ\n".to_owned(),
+            String::new()
+        )
+    );
+    host.files.remove("/out/a.txt");
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (
+            1,
+            ".: Mode differs\n".to_owned(),
+            "tar: ./a.txt: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+    host.files.insert("/out/a.txt".into(), "ONE\n".into());
+    assert_eq!(
+        compared(
+            &mut host,
+            json!({"typed": [["diff", ""], ["strip_components", "1"]]})
+        ),
+        (
+            1,
+            "a.txt: Contents differ\n".to_owned(),
+            "tar: : Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+}
+
 #[test]
 fn a_directory_is_held_to_its_type_and_mode_and_a_link_to_what_it_holds() {
     let mut host = Host::default();
@@ -959,6 +1011,28 @@ fn catenate_adds_each_archives_blocks_where_the_end_marker_stood() {
     assert_eq!(joined(&mut fresh, &["b.tar"]).0, 0);
     assert_eq!(names_in(&mut fresh), "b.txt\n");
     assert_eq!(fresh.files["a.tar"].len(), 2 * RECORD);
+}
+
+#[test]
+fn an_operand_that_fails_partway_leaves_the_archive_alone() {
+    let mut host = pair();
+    let before = host.files["a.tar"].clone();
+    let fault = Fault {
+        after: BLOCK,
+        errno: "EIO",
+        text: "Input/output error",
+    };
+    host.faults.insert("b.tar".into(), fault);
+    let (status, _, err) = joined(&mut host, &["b.tar"]);
+    assert_eq!(
+        (status, err.as_str()),
+        (
+            2,
+            "tar: b.tar: Cannot read: Input/output error\n\
+             tar: Error is not recoverable: exiting now\n"
+        )
+    );
+    assert_eq!(host.files["a.tar"], before);
 }
 
 #[test]

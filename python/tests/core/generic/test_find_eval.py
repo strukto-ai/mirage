@@ -15,6 +15,7 @@ from mirage.core.generic.find_eval import (
     without_prune,
 )
 from mirage.core.generic.types import (
+    QUIT_PLACE,
     Action,
     And,
     Effects,
@@ -27,6 +28,7 @@ from mirage.core.generic.types import (
     Or,
     Path,
     Prune,
+    Quit,
     Size,
     TrueNode,
     Type,
@@ -130,6 +132,30 @@ def test_or_any():
 
 def test_true_node_matches_everything():
     assert evaluate(TrueNode(), _entry(), Effects()) is True
+
+
+def test_a_quit_after_a_command_run_per_entry_waits_for_its_status():
+    # The walk does not know what the command exits with, so the quit is
+    # left as the row's last place for the executor, and the walk goes on.
+    waiting = Quit()
+    effects = Effects()
+    tree = And([Action("exec", index=0), Action("print", index=1), waiting])
+    assert evaluate(tree, _entry(), effects) is True
+    assert effects.reached == [0, 1, QUIT_PLACE]
+    assert (effects.quit, waiting.fired) == (True, [])
+
+
+def test_a_quit_no_such_command_comes_before_ends_the_walk():
+    for before in (
+        Action("print", index=0),
+        Action("exec", batch=True, index=0),
+        Action("delete", index=0),
+    ):
+        fired = Quit()
+        effects = Effects()
+        assert evaluate(And([before, fired]), _entry(), effects) is True
+        assert effects.reached == [0]
+        assert (effects.quit, fired.fired) == (True, ["/data/a.txt"])
 
 
 def test_keep_applies_mindepth():

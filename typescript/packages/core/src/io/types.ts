@@ -182,12 +182,15 @@ export class PipeStream implements AsyncIterable<Uint8Array> {
   }
 }
 
-export async function materialize(source: ByteSource | null | undefined): Promise<Uint8Array> {
+export async function materialize(
+  source: ByteSource | null | undefined,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
   if (source === null || source === undefined) return new Uint8Array()
   if (source instanceof Uint8Array) return source
   const parts: Uint8Array[] = []
   let size = 0
-  for await (const chunk of chunks(source)) {
+  for await (const chunk of chunks(source, signal)) {
     size += chunk.byteLength
     checkMemory(size)
     parts.push(chunk)

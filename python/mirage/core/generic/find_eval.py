@@ -17,6 +17,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from mirage.core.generic.types import (
+    QUIT_PLACE,
     Access,
     Action,
     And,
@@ -348,13 +349,19 @@ def evaluate(node: PredNode, entry: FindEntry, effects: Effects) -> bool:
                 return False
         return False
     if isinstance(node, Quit):
-        node.fired.append(entry.key)
+        if effects.awaits:
+            effects.reached.append(QUIT_PLACE)
+        else:
+            node.fired.append(entry.key)
         effects.quit = True
         return True
     if isinstance(node, TrueNode):
         return True
     if isinstance(node, Action):
         effects.reached.append(node.index)
+        effects.awaits = effects.awaits or (
+            node.kind == "exec" and not node.batch
+        )
         return True
     if isinstance(node, Prune):
         # Only a directory has contents to skip; a file key that is also

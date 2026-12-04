@@ -26,6 +26,7 @@ const OPEN = {
     left_column: false,
     text: false,
     brief: false,
+    minimal: false,
     utf8: false,
     old_label: 'a',
     new_label: 'b',

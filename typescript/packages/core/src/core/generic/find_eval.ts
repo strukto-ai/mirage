@@ -20,6 +20,7 @@ import { fnmatch } from '../../utils/fnmatch.ts'
 import { CycleError, respellOne } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { DIR_SIZE, TYPE_CHARS, idNumber, linkCount, posixMode } from '../../utils/stat_view.ts'
+import { QUIT_PLACE } from './types.ts'
 import type {
   Effects,
   FindEntry,
@@ -214,13 +215,15 @@ export function evaluate(node: PredNode, entry: FindEntry, effects: Effects): bo
       return false
     }
     case 'quit':
-      node.fired.push(entry.key)
+      if (effects.awaits === true) effects.reached.push(QUIT_PLACE)
+      else node.fired.push(entry.key)
       effects.quit = true
       return true
     case 'true':
       return true
     case 'action':
       effects.reached.push(node.index)
+      if (node.kind === 'exec' && !node.batch) effects.awaits = true
       return true
     case 'prune':
       // Only a directory has contents to skip; a file key that is also a

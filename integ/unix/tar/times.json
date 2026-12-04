@@ -37,6 +37,21 @@
         "stdout": "rc=0\nd/a: Contents differ\nd/b: Mod time differs\nd/b: Size differs\nrc=1\nd/a\nd/a: Contents differ\nd/b\nrc=1\nd/a\nd/b\nd/a\nrc=0\nrc=2\n",
         "stderr": "tar: d/b: Warning: Cannot stat: No such file or directory\ntar: missing.tar: Cannot open: No such file or directory\ntar: Exiting with failure status due to previous errors\n"
       }
+    },
+    {
+      "id": "tar_catenates_listed_archives_and_compares_the_root",
+      "seq": 615012,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_tar2/d1 /data/mo_tar2/d2 /data/mo_tar2/e; touch /data/mo_tar2/d1/x /data/mo_tar2/d2/y /data/mo_tar2/e/z; (cd /data/mo_tar2 && tar -c --no-recursion -f a.tar d* --recursion e && tar -tf a.tar && echo b.tar > list && tar -cf b.tar e/z && tar -Af a.tar -T list; echo rc=$?; tar -tf a.tar | wc -l; tar -C e -cf c.tar . && tar -C e -dvf c.tar; echo rc=$?); rm -r /data/mo_tar2",
+      "expect": {
+        "exit": 0,
+        "stdout": "d1/\nd2/\ne/\ne/z\nrc=0\n5\n./\n./z\nrc=0\n",
+        "stderr": ""
+      }
     }
   ]
 }

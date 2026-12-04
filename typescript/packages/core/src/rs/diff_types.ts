@@ -26,6 +26,7 @@ export interface DiffOptions {
   readonly left_column: boolean
   readonly text: boolean
   readonly brief: boolean
+  readonly minimal: boolean
   readonly utf8: boolean
   readonly old_label: string
   readonly new_label: string

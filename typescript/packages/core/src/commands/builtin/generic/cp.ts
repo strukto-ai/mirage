@@ -2159,6 +2159,9 @@ export async function copyEntries(
     // Refuses a file whose -l link would leave its mount, true when it did
     // (hardLinkRefused).
     refuseLink?: ((src: PathSpec, dst: PathSpec) => Promise<boolean>) | null
+    // Under --reflink=always, what refuses each file in place of copying it
+    // (refuseClone).
+    clone?: ((src: PathSpec, dst: PathSpec) => Promise<void>) | null
   } = {},
 ): Promise<boolean> {
   const srcBase = rstripSlash(src.virtual)
@@ -2286,6 +2289,11 @@ export async function copyEntries(
       copiedAll = false
       continue
     }
+    if (opts.clone != null) {
+      await opts.clone(entrySpec, entryDstSpec)
+      copiedAll = false
+      continue
+    }
     let backup: PathSpec | null = entry === src.virtual ? (opts.rootBackup ?? null) : null
     if (opts.policy !== undefined) {
       const made = await makeBackup(
@@ -2337,6 +2345,56 @@ export async function copyEntries(
 // clone_failed.
 function cloneFailed(src: PathSpec, dst: PathSpec): string {
   return `cp: failed to clone '${dst.rawPath}' from '${src.rawPath}': Operation not supported`
+}
+
+/**
+ * Refuse a file --reflink=always wants cloned, leaving what cp leaves once
+ * the clone fails (coreutils 9.7). A backup cp made is put back, so what
+ * stood at the destination stays, and -v names both moves. Under
+ * --remove-destination it is removed, a link standing there itself, and
+ * nothing takes its place. Otherwise a file standing there is left empty, as
+ * cp's open leaves it. Mirrors Python's refuse_clone.
+ */
+async function refuseClone(
+  policy: TransferPolicy,
+  stat: StatFn,
+  readdir: ReaddirFn | undefined,
+  dispatch: DispatchFn | undefined,
+  unlink: ((path: PathSpec) => Promise<void>) | null,
+  copies: TransferLinks | undefined,
+  errors: string[],
+  lines: string[] | undefined,
+  src: PathSpec,
+  target: PathSpec,
+): Promise<void> {
+  const stands = (await pathExists(stat, target)) || copies?.links.statAt(target.virtual) != null
+  let backup: PathSpec | null = null
+  if (policy.backup !== null && stands) {
+    try {
+      backup = await backupTarget(
+        copies?.relay.readdir ?? readdir,
+        target,
+        policy.backup,
+        policy.suffix,
+      )
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      errors.push(`cp: cannot backup '${target.rawPath}': ${String(fsStrerror(err))}`)
+      return
+    }
+  }
+  if (backup !== null) {
+    lines?.push(transferLine(src, target, backup))
+    lines?.push(`'${backup.rawPath}' -> '${target.rawPath}' (unbackup)`)
+  } else {
+    if (unlink !== null) {
+      if (!(await removedFirst(unlink, stat, target, errors, lines))) return
+    } else if (dispatch !== undefined && stands) {
+      await dispatch('write', target, [new Uint8Array()])
+    }
+    lines?.push(transferLine(src, target, null))
+  }
+  errors.push(cloneFailed(src, target))
 }
 
 /**
@@ -2969,6 +3027,21 @@ export async function cpGeneric(
           copiedLines: await debugLine(flags, strategy, stat, src),
           refuseLink,
           removeRefused,
+          clone: cloning
+            ? (entry, entryDst) =>
+                refuseClone(
+                  policy,
+                  stat,
+                  versionReaddir,
+                  dispatch,
+                  unlink,
+                  copies,
+                  errors,
+                  flags.verbose ? lines : undefined,
+                  entry,
+                  entryDst,
+                )
+            : null,
         })
         if (copies !== undefined) {
           await copyTreeLinks(
@@ -3086,6 +3159,21 @@ export async function cpGeneric(
           continue
         }
         if (refuseLink !== null && (await refuseLink(entry, entryDst))) continue
+        if (cloning) {
+          await refuseClone(
+            policy,
+            stat,
+            versionReaddir,
+            dispatch,
+            unlink,
+            copies,
+            errors,
+            flags.verbose ? lines : undefined,
+            entry,
+            entryDst,
+          )
+          continue
+        }
         const made = await makeBackup(
           policy,
           linkMover(copies, entryDst) ?? aside ?? strategy,
@@ -3166,14 +3254,19 @@ export async function cpGeneric(
     }
     if (refuseLink !== null && (await refuseLink(src, target))) continue
     if (cloning) {
-      // cp restores a backup it made once the clone fails, so the refusal
-      // comes before one is made and the file stays.
-      if (flags.verbose) lines.push(transferLine(src, target, null))
+      await refuseClone(
+        policy,
+        stat,
+        versionReaddir,
+        dispatch,
+        unlink,
+        copies,
+        errors,
+        flags.verbose ? lines : undefined,
+        src,
+        target,
+      )
       lines.push(...(await debugLine(flags, copier, stat, src)))
-      errors.push(cloneFailed(src, target))
-      if (policy.backup === null && dispatch !== undefined && (await pathExists(stat, target))) {
-        await dispatch('write', target, [new Uint8Array()])
-      }
       continue
     }
     const made = await makeBackup(policy, mover, stat, versionReaddir, target, errors, copies, src)

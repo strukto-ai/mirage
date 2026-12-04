@@ -396,6 +396,24 @@ function typedOrder(
   return [operands, recursion]
 }
 
+/**
+ * The flags once each typed operand has become the paths it matched, a
+ * glob's several: every match keeps the --no-recursion its word was typed
+ * under, and a -T list its place among them. Flags that hold another count
+ * of operands than the paths came from (the names -t, -x and --delete take,
+ * which are no paths) stay as they are. Mirrors Python's `matched`.
+ */
+export function matched(flags: TarFlags, counts: readonly number[]): TarFlags {
+  if (counts.length !== flags.recursion.length) return flags
+  const starts = [0]
+  for (const count of counts) starts.push((starts.at(-1) ?? 0) + count)
+  const recursion = counts.flatMap((count, at) =>
+    Array.from({ length: count }, () => flags.recursion[at] ?? true),
+  )
+  const listsAt = flags.listsAt.map((at) => starts[Math.min(at, counts.length)] ?? 0)
+  return { ...flags, recursion, listsAt }
+}
+
 // Which selectors name a member alone, each typed after a --no-recursion:
 // the -T names, then the operands. Mirrors Python's `_alone`.
 function alone(listed: Names, flags: TarFlags): util.JSONType[] {
@@ -668,8 +686,10 @@ export async function tarGeneric(
     })
     host = new StreamHost(reads, deps.stream, ctx, false)
   } else if (flags.catenate) {
+    const named = listed.names.map(([name, base]) => listedOperand(name, base, prefix))
+    const [archives] = typedOrder(listed, named, paths, flags)
     // An empty name adds nothing, and tar says nothing of it.
-    const added = paths.filter((path) => path.rawPath !== '')
+    const added = archives.filter((path) => path.rawPath !== '')
     Object.assign(config, {
       mode: 'catenate',
       output: byteView(archive.virtual),

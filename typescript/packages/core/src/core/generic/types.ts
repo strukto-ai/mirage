@@ -187,7 +187,10 @@ export interface Access {
 
 /**
  * `-quit`: true, and nothing after it runs, for this entry or any other.
- * The walk reads `fired` after each entry to stop.
+ * The walk reads `fired` after each entry to stop. One that follows a
+ * command run once for the entry is reached only if that command succeeds,
+ * so it ends the entry's actions with `QUIT_PLACE` and the walk goes on for
+ * the executor to stop.
  */
 export interface Quit {
   op: 'quit'
@@ -294,16 +297,24 @@ export type PredNode =
   | Mtime
   | SameFile
 
+// The place, among the actions a row reached, of a -quit that comes after a
+// command run once for the row: the row's last, and reached only if every
+// such command before it succeeds, which the executor learns as it runs
+// them.
+export const QUIT_PLACE = -1
+
 // What evaluating an expression on one entry did besides answer: the
 // actions it reached, by their place in the expression's list and in the
 // order reached, whether a -prune was reached on a directory, whether a
-// -quit ended the evaluation, and the time tests the entry carried no mtime
-// for on the path that decided the answer so far; a branch whose outcome
-// they could not have changed drops them again.
+// -quit ended the evaluation, whether a command run once for the entry was
+// reached, whose exit status only the executor learns, and the time tests
+// the entry carried no mtime for on the path that decided the answer so far;
+// a branch whose outcome they could not have changed drops them again.
 export interface Effects {
   reached: number[]
   pruned: boolean
   quit?: boolean
+  awaits?: boolean
   deferred: Mtime[]
 }
 

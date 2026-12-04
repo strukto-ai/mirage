@@ -16,10 +16,11 @@ import asyncio
 import gzip
 import io
 import tarfile
+from dataclasses import replace
 
 import pytest
 
-from mirage.commands.builtin.generic.tar.tar import facts
+from mirage.commands.builtin.generic.tar.tar import TarFlags, facts, matched
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.types import MountMode
@@ -2393,6 +2394,239 @@ GNU_TAR = [
         "",
         0,
     ),
+    (
+        "mkdir d1 d2 e; touch d1/x d2/y e/z; tar -c --no-re"
+        "cursion -f a.tar d* --recursion e; echo rc=$?; tar -tf a.tar",
+        "rc=0\nd1/\nd2/\ne/\ne/z\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d1 d2 e; touch d1/x d2/y e/z; tar -c -f a.ta"
+        "r d* --no-recursion e; echo rc=$?; tar -tf a.tar",
+        "rc=0\nd1/\nd1/x\nd2/\nd2/y\ne/\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d1 d2 e; touch d1/x d2/y e/z; tar -c --no-re"
+        "cursion -f a.tar 'd*' --recursion e; echo rc=$?; tar -tf a.tar",
+        "rc=2\ne/\ne/z\n",
+        "tar: d*: Cannot stat: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d1 d2 e; touch d1/x d2/y e/z; printf 'd1\\nd2"
+        "\\n' > list; tar -c --no-recursion -f a.tar -T list"
+        " --recursion e; echo rc=$?; tar -tf a.tar",
+        "rc=0\nd1/\nd2/\ne/\ne/z\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; echo b.tar > list; tar -Af a.tar -T list; "
+        "echo rc=$?; tar -tf a.tar",
+        "rc=0\nf\ng\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; echo z > h; tar -cf a.tar "
+        "f; tar -cf b.tar g; tar -cf c.tar h; echo b.tar > "
+        "list; tar -Af a.tar -T list c.tar; echo rc=$?; tar -tf a.tar",
+        "rc=0\nf\ng\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; echo z > h; tar -cf a.tar "
+        "f; tar -cf b.tar g; tar -cf c.tar h; echo b.tar > "
+        "list; tar -Af a.tar c.tar -T list; echo rc=$?; tar -tf a.tar",
+        "rc=0\nf\nh\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -C d -cf a.tar .; tar -"
+        "C d -df a.tar; echo rc=$?; tar -tf a.tar",
+        "rc=0\n./\n./f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -C d -cf a.tar .; echo "
+        "y > d/f; tar -C d -df a.tar; echo rc=$?",
+        "./f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -C d -cf a.tar .; chmod"
+        " 700 d; tar -C d -df a.tar; echo rc=$?",
+        ".: Mode differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; echo x > d/f; tar -C d -cf a.tar .; tar"
+        " -C e -df a.tar; echo rc=$?",
+        "rc=1\n",
+        "tar: ./f: Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -C d -cf a.tar ./; tar "
+        "-tf a.tar; tar -C d -df a.tar; echo rc=$?",
+        "./\n./f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf a.tar d; echo y > d"
+        "/f; chmod 700 d; tar -df a.tar; echo rc=$?",
+        "d: Mode differs\nd/f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf a.tar d; echo y > d"
+        "/f; cd d; tar --strip-components=1 -df ../a.tar; echo rc=$?",
+        "f: Contents differ\nrc=1\n",
+        "tar: : Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf a.tar d; cd d; tar "
+        "--strip-components=1 -df ../a.tar; echo rc=$?",
+        "rc=1\n",
+        "tar: : Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf a.tar d; tar --stri"
+        "p-components=2 -df a.tar; echo rc=$?",
+        "rc=1\n",
+        "tar: : Warning: Cannot stat: No such file or directory\n"
+        "tar: : Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf a.tar ./d; echo y >"
+        " d/f; tar -df a.tar; echo rc=$?",
+        "./d/f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf a.tar ./d; echo y >"
+        " d/f; tar --strip-components=1 -df a.tar; echo rc=$?",
+        "d/f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf a.tar ./d; echo y >"
+        " d/f; cd d; tar --strip-components=2 -df ../a.tar; echo rc=$?",
+        "f: Contents differ\nrc=1\n",
+        "tar: : Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir -p d/s; echo x > d/s/f; tar -C d -cf a.tar ."
+        "; echo y > d/s/f; rmdir d/none 2>/dev/null; tar -C"
+        " d -dvf a.tar; echo rc=$?",
+        "./\n./s/\n./s/f\n./s/f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/s; echo x > d/s/f; tar -C d -cf a.tar ."
+        "/s/; echo y > d/s/f; tar -C d -df a.tar; echo rc=$?",
+        "./s/f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -C d -cf a.tar .; rm d/"
+        "f; tar -C d -df a.tar; echo rc=$?",
+        "rc=1\n",
+        "tar: ./f: Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; ln -s f d/l; tar -C d -cf a"
+        ".tar .; rm d/l; ln -s g d/l; tar -C d -df a.tar; echo rc=$?",
+        "./l: Symlink differs\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -C d -cf a.tar .; rm -r"
+        " d; echo z > d; tar -C . -df a.tar; echo rc=$?",
+        "rc=1\n",
+        "tar: ./f: Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -C d -cf a.tar .; tar -"
+        "C d -df a.tar ./f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -C d -cf a.tar .; tar -"
+        "C d -df a.tar f; echo rc=$?",
+        "rc=2\n",
+        "tar: f: Not found in archive\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -C d -cf a.tar .; echo "
+        "y > d/f; tar -C d -dOf a.tar; echo rc=$?",
+        "rc=1\n",
+        "./f: Contents differ\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf a.tar d/./f; echo y"
+        " > d/f; tar -df a.tar; echo rc=$?",
+        "d/./f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; tar -cf a.tar d//f; echo y "
+        "> d/f; tar -df a.tar; echo rc=$?",
+        "d//f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d1 d2; touch d1/x d2/y z w; echo z > list; t"
+        "ar -cf a.tar d* -T list w; echo rc=$?; tar -tf a.tar",
+        "rc=0\nd1/\nd1/x\nd2/\nd2/y\nz\nw\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d1 d2; touch d1/x d2/y z w; echo z > list; t"
+        "ar -cf a.tar w -T list d*; echo rc=$?; tar -tf a.tar",
+        "rc=0\nw\nz\nd1/\nd1/x\nd2/\nd2/y\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d1 d2; touch d1/x d2/y z; echo z > list; tar"
+        " -c --no-recursion -f a.tar d* -T list --recursion"
+        " d*; echo rc=$?; tar -tf a.tar",
+        "rc=0\nd1/\nd2/\nz\nd1/\nd1/x\nd2/\nd2/y\n",
+        "",
+        0,
+    ),
 ]
 
 
@@ -2630,3 +2864,13 @@ async def test_tar_verbose_refusals_answer_as_gnu_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+def test_matched_follows_only_flags_read_with_their_operands():
+    typed = TarFlags(create=True, recursion=(False, True), lists_at=(1,))
+    assert matched(typed, [2, 1]) == replace(
+        typed, recursion=(False, False, True), lists_at=(2,)
+    )
+    bare = TarFlags(create=True, unused=("--exclude 'x'",))
+    assert matched(bare, [1]) == bare
+    assert matched(typed, []) == typed

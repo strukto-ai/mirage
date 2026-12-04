@@ -204,7 +204,8 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
 /// `-A`: each operand archive's whole blocks, its own end marker with them,
 /// after what the archive held, as GNU tar adds them; a short last block is
 /// dropped. An operand that cannot be opened is said and the rest go on, to
-/// tar's exit 2; a directory ends the run with the archive as it was.
+/// tar's exit 2; a directory, or a read that fails partway through an
+/// operand, ends the run with the archive as it was.
 async fn catenate(
     host: &Host,
     config: &Config,
@@ -235,7 +236,15 @@ async fn catenate(
         while let Some(block) = input.block().await {
             out.put(&block).await;
         }
+        let unread = input.raw.error.take();
         input.raw.close().await;
+        if let Some(reply) = unread {
+            let text = crate::request::failure_text(&reply);
+            notices.push([b"tar: ", &name[..], b": Cannot read: ", &text].concat());
+            notices.push(FATAL.into());
+            host.warn(&lines(&notices));
+            return FAILED;
+        }
     }
     out.finish().await;
     if failed_run {

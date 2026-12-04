@@ -604,25 +604,40 @@ def test_newermt_accepts_an_epoch_timestamp():
     assert 1700000000 < expr.mtime_min < 1700000000.001
 
 
+_ACTIONS = [
+    ["-exec", "echo", "{}", ";"],
+    ["-exec", "echo", "{}", "+"],
+    ["-print"],
+    ["-delete"],
+    ["-printf", "%p"],
+]
+_TESTS = [
+    ["-name", "*.txt"],
+    ["-type", "f"],
+    ["-size", "+1c"],
+    ["-newermt", "yesterday"],
+    ["-newer", "ref"],
+    ["-empty"],
+]
+# The actions that can change the entry they run on, and the tests no
+# action changes the answer of.
+_CHANGING = (_ACTIONS[0], _ACTIONS[3])
+_NAMED = (_TESTS[0], _TESTS[1])
+_STALE = [
+    (action, test)
+    for action in _CHANGING
+    for test in _TESTS
+    if test not in _NAMED
+]
+
+
 @pytest.mark.parametrize(
-    "action",
+    ("action", "test"),
     [
-        ["-exec", "echo", "{}", ";"],
-        ["-exec", "echo", "{}", "+"],
-        ["-print"],
-        ["-delete"],
-        ["-printf", "%p"],
-    ],
-)
-@pytest.mark.parametrize(
-    "test",
-    [
-        ["-name", "*.txt"],
-        ["-type", "f"],
-        ["-size", "+1c"],
-        ["-newermt", "yesterday"],
-        ["-newer", "ref"],
-        ["-empty"],
+        (action, test)
+        for action in _ACTIONS
+        for test in _TESTS
+        if (action, test) not in _STALE
     ],
 )
 def test_a_test_after_an_action_stays_in_the_tree_and_bounds_no_row(
@@ -636,6 +651,24 @@ def test_a_test_after_an_action_stays_in_the_tree_and_bounds_no_row(
     assert len(expr.tree.kids) == 2
     assert (expr.min_size, expr.max_size) == (None, None)
     assert (expr.mtime_min, expr.mtime_max) == (None, None)
+
+
+@pytest.mark.parametrize(("action", "test"), _STALE)
+def test_a_test_of_an_entrys_state_is_refused_after_what_can_change_it(
+    action, test
+):
+    # The walk answers a test before any action runs, where find stats
+    # the entry afresh, so such a test would read what a command or a
+    # -delete has since changed.
+    after = (
+        "-delete" if action == ["-delete"] else "an -exec that runs per entry"
+    )
+    with pytest.raises(UsageError) as exc:
+        parse_find_expression(action + test)
+    assert str(exc.value) == (
+        "find: only a test of an entry's name or type is supported "
+        f"after {after}"
+    )
 
 
 def test_a_test_before_the_first_action_still_bounds_every_row():

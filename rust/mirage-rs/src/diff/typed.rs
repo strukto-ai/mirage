@@ -288,8 +288,12 @@ pub(super) fn settle(typed: &[(String, Option<String>)]) -> Result<Settled, Stre
         }
     }
     let [old, new, unchanged, changed] = groups;
-    let old = old.unwrap_or_else(|| "%<".to_owned());
-    let new = new.unwrap_or_else(|| "%>".to_owned());
+    let old = old
+        .or_else(|| changed.clone())
+        .unwrap_or_else(|| "%<".to_owned());
+    let new = new
+        .or_else(|| changed.clone())
+        .unwrap_or_else(|| "%>".to_owned());
     let changed = changed.unwrap_or_else(|| [old.as_str(), new.as_str()].concat());
     Ok(Settled {
         mode: mode.unwrap_or(if c_function {

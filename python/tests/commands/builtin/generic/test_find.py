@@ -2145,6 +2145,157 @@ GNU_FIND = [
         "",
         0,
     ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec sh"
+        " -c 'test {} = d/g' \\; -print -quit; echo rc=$?",
+        "d/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec sh"
+        " -c 'test {} = d/f' \\; -print -quit; echo rc=$?",
+        "d/f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec fa"
+        "lse \\; -print -quit; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec sh"
+        " -c 'echo ran' \\; -quit | wc -l; echo rc=$?",
+        "1\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec sh"
+        " -c 'echo ran; false' \\; -quit | wc -l; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -execdir"
+        " sh -c 'echo ran; false' \\; -quit | wc -l; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -execdir"
+        " sh -c 'echo ran' \\; -quit | wc -l; echo rc=$?",
+        "1\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; : > d/h; find d -type f"
+        " -exec sh -c 'echo ran; test {} = d/g' \\; -exec ec"
+        "ho second {} \\; -quit | sort; echo rc=$?",
+        "ran\nran\nsecond d/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec sh"
+        " -c 'echo ran' \\; \\( -name f -o -name g \\) -quit |"
+        " wc -l; echo rc=$?",
+        "1\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec sh"
+        " -c 'echo ran' \\; -name nomatch -quit | wc -l; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d d -type f -exec "
+        "sh -c 'echo ran' \\; -quit | wc -l; echo rc=$?",
+        "1\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; : > d/f; : > e/g; find d e -type f -exe"
+        "c sh -c 'echo ran; test {} = e/g' \\; -quit | wc -l; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir e; : > e/f; find e -type f -ok true \\; -prin"
+        "t -quit < /dev/null; echo rc=$?",
+        "rc=0\n",
+        "< true ... e/f > ? ",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; yes | find d -type f -o"
+        "k sh -c 'echo ran' \\; -quit 2>/dev/null | wc -l; echo rc=$?",
+        "1\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec ec"
+        "ho {} + -quit | wc -w; echo rc=$?",
+        "1\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -print -"
+        "quit | wc -l; echo rc=$?",
+        "1\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec sh"
+        " -c 'echo ran' \\; -print -quit -print | wc -l; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec sh"
+        " -c 'echo ran' \\; -exec echo batch {} + -quit | so"
+        "rt | cut -c1-5; echo rc=$?",
+        "batch\nran\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; find d -type f -exec true \\; -qu"
+        "it; find d -type f -exec false \\; -quit; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -depth -type f -"
+        "exec sh -c 'echo ran; false' \\; -quit | wc -l; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; : > d/f; : > d/g; find d -type f -exec sh"
+        " -c 'echo ran' \\; -fprint out -quit | wc -l; cat o"
+        "ut | wc -l; echo rc=$?",
+        "1\n1\nrc=0\n",
+        "",
+        0,
+    ),
 ]
 
 

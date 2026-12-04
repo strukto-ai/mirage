@@ -1468,6 +1468,7 @@ def parse_flags(
             utf8=utf8,
             context=settled.context,
             brief=fl.as_bool("brief"),
+            minimal=fl.as_bool("minimal"),
             tab_size=settled.tab_size,
             line_formats=settled.line_formats,
             group_formats=settled.group_formats,

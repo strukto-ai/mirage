@@ -67,6 +67,10 @@ struct Config {
     left_column: bool,
     text: bool,
     brief: bool,
+    /// `-d`: search every line against every other, however many there
+    /// are, where a large comparison otherwise pins the lines each side
+    /// holds once.
+    minimal: bool,
     utf8: bool,
     old_label: String,
     new_label: String,
@@ -104,6 +108,7 @@ impl Default for Config {
             left_column: false,
             text: false,
             brief: false,
+            minimal: false,
             utf8: false,
             old_label: "a".into(),
             new_label: "b".into(),
@@ -729,41 +734,40 @@ fn address(range: std::ops::Range<usize>) -> String {
     }
 }
 
-/// A line's text as `-t` writes it: each tab spaced out to the next stop,
-/// one every `tab` columns. Only a printable ASCII byte moves the column,
-/// any other byte staying put in every locale; a backspace steps back, or
-/// goes unwritten at the start; a carriage return starts over, the line's
-/// `prefix` again when more of the line follows.
-fn expanded(text: &[u8], prefix: &[u8], tab: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
+/// A line's text as `-t` writes it, added to `row`: each tab spaced out
+/// to the next stop, one every `tab` columns, its blanks a fill where they
+/// are many. Only a printable ASCII byte moves the column, any other byte
+/// staying put in every locale; a backspace steps back, or goes unwritten
+/// at the start; a carriage return starts over, the line's `prefix` again
+/// when more of the line follows.
+fn expand(row: &mut merged::Row, text: &[u8], prefix: &[u8], tab: usize) {
     let mut column = 0;
     for (at, &byte) in text.iter().enumerate() {
         match byte {
             b'\t' => {
                 let spaces = tab - column % tab;
-                out.resize(out.len() + spaces, b' ');
+                row.blanks(spaces);
                 column += spaces;
             }
             b'\r' => {
-                out.push(byte);
+                row.text(&[byte]);
                 column = 0;
                 if at + 1 < text.len() {
-                    out.extend_from_slice(prefix);
+                    row.text(prefix);
                 }
             }
             0x08 => {
                 if column > 0 {
                     column -= 1;
-                    out.push(byte);
+                    row.text(&[byte]);
                 }
             }
             _ => {
                 column += usize::from((0x20..0x7f).contains(&byte));
-                out.push(byte);
+                row.text(&[byte]);
             }
         }
     }
-    out
 }
 
 /// Line `index` of `input`, its newline kept.
@@ -922,7 +926,8 @@ impl Diff {
             || self.config.ignore_trailing_space
             || self.config.mode == Mode::Ed;
         let filters = self.config.ignore_blank_lines || !self.config.ignore_lines.is_empty();
-        let anchored = (ANCHORED_LINES..u32::MAX as usize).contains(&(old.len() + new.len()));
+        let anchored = !self.config.minimal
+            && (ANCHORED_LINES..u32::MAX as usize).contains(&(old.len() + new.len()));
         let ops = if old.len() + new.len() >= u32::MAX as usize {
             if normalize {
                 let (old_keys, new_keys) = (old.keys(&self.config), new.keys(&self.config));
@@ -1289,7 +1294,7 @@ impl Diff {
                 merged::LineItem::Text(literal) => row.text(literal),
                 merged::LineItem::Line { whole } => {
                     if self.config.expand_tabs {
-                        row.text(&expanded(&source[text.clone()], b"", self.config.tab_size));
+                        expand(&mut row, &source[text.clone()], b"", self.config.tab_size);
                     } else {
                         row.range(input, text.clone(), source);
                     }
@@ -1599,9 +1604,16 @@ impl Diff {
                     self.pieces.push_front(Piece::Text(tail.into(), 0));
                     let text = bytes.start..bytes.end - usize::from(newline);
                     if self.config.expand_tabs {
-                        let wide =
-                            expanded(&self.inputs[input][text], prefix, self.config.tab_size);
-                        self.pieces.push_front(Piece::Text(wide.into(), 0));
+                        let mut row = merged::Row::default();
+                        expand(
+                            &mut row,
+                            &self.inputs[input][text],
+                            prefix,
+                            self.config.tab_size,
+                        );
+                        for part in row.done().into_iter().rev() {
+                            self.pieces.push_front(part.into());
+                        }
                     } else {
                         self.pieces.push_front(Piece::Range { input, bytes: text });
                     }
@@ -2429,6 +2441,151 @@ mod output_tests {
             written(sides, "A\nb\n", "a\nc\n"),
             ("A\n|a\n|A\n".to_owned(), 1)
         );
+    }
+
+    // Outputs from diff 3.10 (debian:stable-slim).
+    #[test]
+    fn a_changed_group_format_writes_an_old_or_new_group_left_unset() {
+        let both = "<%<|%>>";
+        for (options, old, new, expected) in [
+            (
+                json!([["changed_group_format", "ADDED"]]),
+                "a\n",
+                "a\nb\n",
+                "a\nADDED",
+            ),
+            (
+                json!([["changed_group_format", "GONE"]]),
+                "a\nb\n",
+                "a\n",
+                "a\nGONE",
+            ),
+            (
+                json!([["changed_group_format", "CH"]]),
+                "a\nb\n",
+                "a\nc\n",
+                "a\nCH",
+            ),
+            (
+                json!([
+                    ["changed_group_format", "ADDED"],
+                    ["new_group_format", "NEW"]
+                ]),
+                "a\n",
+                "a\nb\n",
+                "a\nNEW",
+            ),
+            (
+                json!([
+                    ["new_group_format", "NEW"],
+                    ["changed_group_format", "ADDED"]
+                ]),
+                "a\n",
+                "a\nb\n",
+                "a\nNEW",
+            ),
+            (
+                json!([
+                    ["changed_group_format", "ADDED"],
+                    ["old_group_format", "OLD"]
+                ]),
+                "a\n",
+                "a\nb\n",
+                "a\nADDED",
+            ),
+            (
+                json!([["changed_group_format", "ADDED"], ["new_group_format", ""]]),
+                "a\n",
+                "a\nb\n",
+                "a\n",
+            ),
+            (
+                json!([["old_group_format", "OLD"]]),
+                "a\nb\n",
+                "a\nc\n",
+                "a\nOLDc\n",
+            ),
+            (
+                json!([["new_group_format", "NEW"]]),
+                "a\nb\n",
+                "a\nc\n",
+                "a\nb\nNEW",
+            ),
+            (
+                json!([
+                    ["unchanged_group_format", "U"],
+                    ["changed_group_format", both]
+                ]),
+                "a\n",
+                "a\nb\n",
+                "U<|b\n>",
+            ),
+            (
+                json!([["line_format", "L"], ["changed_group_format", "C[%<|%>]"]]),
+                "a\n",
+                "a\nb\n",
+                "LC[|L]",
+            ),
+        ] {
+            assert_eq!(
+                written(typed(options.clone()), old, new).0,
+                expected,
+                "{options}"
+            );
+        }
+    }
+
+    // Output from diff 3.10 (debian:stable-slim).
+    #[test]
+    fn minimal_searches_a_large_comparison_whole() {
+        let run = "r\n".repeat(1 << 16);
+        let (old, new) = (format!("{run}A\n"), format!("A\n{run}"));
+        let (out, status) = written(json!({"minimal": true}), &old, &new);
+        assert_eq!((out.as_str(), status), ("0a1\n> A\n65537d65537\n< A\n", 1));
+        let (pinned, _) = written(json!({}), &old, &new);
+        assert!(pinned.len() > out.len());
+    }
+
+    #[test]
+    fn a_line_of_tabs_is_spaced_out_a_window_at_a_time() {
+        let tabs = 2048;
+        let old = format!("{}x\n", "\t".repeat(tabs));
+        for options in [
+            json!({"expand_tabs": true, "tab_size": 1 << 16}),
+            json!({
+                "mode": "merged",
+                "line_formats": ["%L", "%L", "%L"],
+                "group_formats": ["%<", "%>", "%=", "%<%>"],
+                "expand_tabs": true,
+                "tab_size": 1 << 16,
+            }),
+        ] {
+            let mut stream = crate::open("diff", options.to_string().as_bytes()).unwrap();
+            let mut out = Vec::new();
+            for (index, input) in [old.as_bytes(), b"y\n"].into_iter().enumerate() {
+                stream.feed_input(index, input, &mut out).unwrap();
+                stream.end_input(index, &mut out).unwrap();
+            }
+            let (mut blanks, mut rest, mut widest) = (0usize, Vec::new(), out.len());
+            while stream.busy() {
+                out.clear();
+                stream.drain(&mut out).unwrap();
+                widest = widest.max(out.len());
+                blanks += out.iter().filter(|&&byte| byte == b' ').count();
+                rest.extend(out.iter().filter(|&&byte| byte != b' '));
+            }
+            assert!(
+                widest <= super::WINDOW,
+                "{options}: a step wrote {widest} bytes"
+            );
+            let spaced = tabs << 16;
+            let marks = blanks - spaced;
+            assert!(marks <= 2, "{options}: {blanks} blanks");
+            assert!(
+                String::from_utf8(rest).unwrap().contains("x\n"),
+                "{options}"
+            );
+        }
     }
 
     #[test]

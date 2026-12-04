@@ -2286,6 +2286,77 @@ def clone_failed(src: PathSpec, dst: PathSpec) -> str:
     )
 
 
+async def refuse_clone(
+    policy: TransferPolicy,
+    stat: StatFn,
+    readdir: ReaddirFn | None,
+    dispatch: DispatchFn | None,
+    unlink: Callable[[PathSpec], Awaitable[None]] | None,
+    copies: TransferLinks | None,
+    errors: list[str],
+    lines: list[str] | None,
+    src: PathSpec,
+    target: PathSpec,
+) -> None:
+    """Refuse a file ``--reflink=always`` wants cloned, leaving what cp
+    leaves once the clone fails (coreutils 9.7).
+
+    A backup cp made is put back, so what stood at the destination
+    stays, and ``-v`` names both moves. Under ``--remove-destination``
+    it is removed, a link standing there itself, and nothing takes its
+    place. Otherwise a file standing there is left empty, as cp's open
+    leaves it.
+
+    Args:
+        policy (TransferPolicy): the overwrite policy carrying the backup
+            control.
+        stat (StatFn): stats the destination.
+        readdir (ReaddirFn | None): lists a directory for the backup's
+            version scan.
+        dispatch (DispatchFn | None): empties the file standing there;
+            None outside a workspace, where it stays as it is.
+        unlink (Callable[[PathSpec], Awaitable[None]] | None): removes
+            the destination under ``--remove-destination``.
+        copies (TransferLinks | None): the namespace's links.
+        errors (list[str]): collects the error lines.
+        lines (list[str] | None): verbose output; None keeps it silent.
+        src (PathSpec): the file being copied.
+        target (PathSpec): where it was going.
+    """
+    stands = await path_exists(stat, target) or (
+        copies is not None and copies.links.stat_at(target.virtual) is not None
+    )
+    backup = None
+    if policy.backup is not None and stands:
+        try:
+            backup = await backup_target(
+                copies.relay.readdir if copies is not None else readdir,
+                target,
+                policy.backup,
+                policy.suffix,
+            )
+        except FS_ERRORS as exc:
+            errors.append(
+                f"cp: cannot backup '{target.raw_path}': {fs_strerror(exc)}"
+            )
+            return
+    if backup is not None:
+        if lines is not None:
+            lines.append(transfer_line(src, target, backup))
+            lines.append(
+                f"'{backup.raw_path}' -> '{target.raw_path}' (unbackup)"
+            )
+    else:
+        if unlink is not None:
+            if not await removed_first(unlink, stat, target, errors, lines):
+                return
+        elif dispatch is not None and stands:
+            await dispatch("write", target, data=b"")
+        if lines is not None:
+            lines.append(transfer_line(src, target, None))
+    errors.append(clone_failed(src, target))
+
+
 def parented_targets(
     sources: list[PathSpec], dst: PathSpec
 ) -> list[tuple[PathSpec, PathSpec]]:
@@ -3079,6 +3150,7 @@ async def copy_entries(
     copied_lines: Sequence[str] = (),
     refuse_link: Callable[[PathSpec, PathSpec], Awaitable[bool]] | None = None,
     remove_refused: Callable[[PathSpec], Awaitable[None]] | None = None,
+    clone: Callable[[PathSpec, PathSpec], Awaitable[None]] | None = None,
 ) -> bool:
     """Copy a walked source tree entry by entry with GNU per-entry errors.
 
@@ -3126,6 +3198,9 @@ async def copy_entries(
         remove_refused (Callable[[PathSpec], Awaitable[None]] | None):
             under ``-f``, what removes a file at an entry's destination
             the copy may not open (``transfer_file``).
+        clone (Callable[[PathSpec, PathSpec], Awaitable[None]] | None):
+            under ``--reflink=always``, what refuses each file in place
+            of copying it (``refuse_clone``).
 
     Returns:
         bool: Whether every entry landed.
@@ -3251,6 +3326,10 @@ async def copy_entries(
             copied_all = False
             continue
         if refuse_link is not None and await refuse_link(entry, entry_dst):
+            copied_all = False
+            continue
+        if clone is not None:
+            await clone(entry, entry_dst)
             copied_all = False
             continue
         backup = root_backup if entry is src else None
@@ -3853,6 +3932,19 @@ async def cp_generic(
                     copied_lines=await _debug_line(flags, strategy, stat, src),
                     refuse_link=refuse_link,
                     remove_refused=remove_refused,
+                    clone=partial(
+                        refuse_clone,
+                        policy,
+                        stat,
+                        readdir,
+                        dispatch,
+                        unlink,
+                        copies,
+                        errors,
+                        lines if flags.verbose else None,
+                    )
+                    if cloning
+                    else None,
                 )
                 if copies is not None:
                     await copy_tree_links(
@@ -3981,6 +4073,20 @@ async def cp_generic(
                     entry, entry_dst
                 ):
                     continue
+                if cloning:
+                    await refuse_clone(
+                        policy,
+                        stat,
+                        readdir,
+                        dispatch,
+                        unlink,
+                        copies,
+                        errors,
+                        lines if flags.verbose else None,
+                        entry,
+                        entry_dst,
+                    )
+                    continue
                 backup, ok = await make_backup(
                     policy,
                     link_mover(copies, entry_dst) or aside or strategy,
@@ -4068,18 +4174,19 @@ async def cp_generic(
         if refuse_link is not None and await refuse_link(src, target):
             continue
         if cloning:
-            # cp restores a backup it made once the clone fails, so the
-            # refusal comes before one is made and the file stays.
-            if flags.verbose:
-                lines.append(transfer_line(src, target, None))
+            await refuse_clone(
+                policy,
+                stat,
+                readdir,
+                dispatch,
+                unlink,
+                copies,
+                errors,
+                lines if flags.verbose else None,
+                src,
+                target,
+            )
             lines += await _debug_line(flags, copier, stat, src)
-            errors.append(clone_failed(src, target))
-            if (
-                policy.backup is None
-                and dispatch is not None
-                and await path_exists(stat, target)
-            ):
-                await dispatch("write", target, data=b"")
             continue
         backup, ok = await make_backup(
             policy, mover, stat, readdir, target, errors, copies, src

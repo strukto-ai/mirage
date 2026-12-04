@@ -1135,9 +1135,13 @@ async def _apply_find_actions(
                 else [
                     (place, actions[place])
                     for place in places
-                    if place < len(actions)
+                    if 0 <= place < len(actions)
                 ]
             )
+            # A -quit after a command run for the row is reached only once
+            # every such command has succeeded, which ends the rows here.
+            quits = places is not None and find_types.QUIT_PLACE in places
+            whole = False
             # The stat -ls and -printf render is the one find already holds,
             # taken before any action of the chain can remove the row; a row
             # it never statted is looked up by the first action that reads
@@ -1241,10 +1245,14 @@ async def _apply_find_actions(
                         encode_text(path)
                         + (b"\x00" if action.kind == "print0" else b"\n"),
                     )
+            else:
+                whole = True
             if size >= CHUNK_SIZE:
                 async with aclosing(flushed()) as rows:
                     async for chunk in rows:
                         yield chunk
+            if quits and whole:
+                break
         for position, action in enumerate(actions):
             if not isinstance(action, ExecAction):
                 continue

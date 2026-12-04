@@ -139,6 +139,41 @@
         "stdout": "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\n a\n-b\n+c\n1 1:b\nc\n2c2\n< b\n---\n> c\nFiles /data/mo_diff/p/A and /data/mo_diff/q/a differ\nOnly in /data/mo_diff/p: b\nrc=1\nOnly in /data/mo_diff/p: b\nrc=1\nrc=2\nrc=2\nrc=2\n",
         "stderr": "diff: -D option not supported with directories\ndiff: conflicting -D option value '#ifndef BAR\n%<#endif /* ! BAR */\n'\ndiff: Try 'diff --help' for more information.\ndiff: conflicting output style options\ndiff: Try 'diff --help' for more information.\n"
       }
+    },
+    {
+      "id": "diff_changed_group_format_minimal_and_wide_tabs",
+      "seq": 615013,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_diff2; printf 'a\\n' > /data/mo_diff2/x; printf 'a\\nb\\n' > /data/mo_diff2/y; diff --changed-group-format=ADDED /data/mo_diff2/x /data/mo_diff2/y; echo; diff --unchanged-group-format=U --changed-group-format='<%<|%>>' /data/mo_diff2/x /data/mo_diff2/y; echo; (yes r | head -65536; echo A) > /data/mo_diff2/p; (echo A; yes r | head -65536) > /data/mo_diff2/q; diff -d /data/mo_diff2/p /data/mo_diff2/q; echo rc=$?; printf 'a\\tb\\n' > /data/mo_diff2/t; printf 'a\\tc\\n' > /data/mo_diff2/u; diff -t --tabsize=65536 /data/mo_diff2/t /data/mo_diff2/u | wc -c; rm -r /data/mo_diff2",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nADDED\nU<|b\n>\n0a1\n> A\n65537d65537\n< A\nrc=1\n131088\n",
+        "stderr": ""
+      }
     }
   ]
 }

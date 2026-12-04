@@ -8,6 +8,9 @@ use std::ops::Range;
 /// The bytes a row copies into its text; anything longer is queued as its
 /// own piece, so a long line or a wide field is never held twice.
 const SHORT: usize = 4096;
+/// The longest run of blanks a spaced-out tab copies; a longer one is
+/// held as its count, so a line of tabs costs no more than its tabs.
+const BLANKS: usize = 32;
 /// The conditionals one format nests; one opened deeper is written as it
 /// is typed.
 const DEPTH: usize = 128;
@@ -54,6 +57,15 @@ impl Row {
             self.text.resize(self.text.len() + count, byte);
         } else {
             self.part(Part::Fill { byte, count });
+        }
+    }
+
+    /// The blanks a tab is spaced out to.
+    pub(super) fn blanks(&mut self, count: usize) {
+        if count <= BLANKS {
+            self.text.resize(self.text.len() + count, b' ');
+        } else {
+            self.part(Part::Fill { byte: b' ', count });
         }
     }
 

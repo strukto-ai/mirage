@@ -583,6 +583,22 @@ impl Sink<'_> {
     }
 }
 
+/// What `--compare` calls a member: its name as the archive holds it,
+/// `./` and all, past `--strip-components` of it and without its trailing
+/// slashes. A member stripped away is called nothing.
+fn compared(name: &[u8], strip: usize) -> &[u8] {
+    let slashes = |text: &[u8]| text.iter().take_while(|&&b| b == b'/').count();
+    let mut rest = trimmed(name);
+    for _ in 0..strip {
+        rest = &rest[slashes(rest)..];
+        match rest.iter().position(|&b| b == b'/') {
+            Some(at) => rest = &rest[at + 1 + slashes(&rest[at + 1..])..],
+            None => return &[],
+        }
+    }
+    rest
+}
+
 /// What GNU removes from a member's name before it uses it: everything
 /// through its last `..` component, else its leading slashes.
 fn prefix(name: &[u8]) -> &[u8] {
@@ -1078,7 +1094,14 @@ impl Run<'_, '_> {
         let shown = parts.join(&b'/');
         let path = [&base[..], b"/", &shown].concat();
         if config.mode == Mode::Diff {
-            return self.compare(input, member, &path, &shown).await;
+            let called = compared(&target, config.strip);
+            // A member that names the root itself stands where the base is.
+            let place = match trimmed(&path) {
+                [] => b"/".as_slice(),
+                place if parts.is_empty() => place,
+                _ => &path[..],
+            };
+            return self.compare(input, member, place, called).await;
         }
         match member.kind {
             Kind::Dir if !config.to_stdout && !parts.is_empty() => {

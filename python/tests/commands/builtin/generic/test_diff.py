@@ -4712,6 +4712,152 @@ GNU_DIFF = [
         "",
         0,
     ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --chan"
+        "ged-group-format=ADDED x y; echo; echo rc=$?",
+        "a\nADDED\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\n' > y; diff --chan"
+        "ged-group-format=GONE x y; echo; echo rc=$?",
+        "a\nGONE\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "hanged-group-format=CH x y; echo; echo rc=$?",
+        "a\nCH\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --chan"
+        "ged-group-format=ADDED --new-group-format=NEW x y; echo; echo rc=$?",
+        "a\nNEW\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --chan"
+        "ged-group-format=ADDED --old-group-format=OLD x y; echo; echo rc=$?",
+        "a\nADDED\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --chan"
+        "ged-group-format=ADDED --new-group-format= x y; echo; echo rc=$?",
+        "a\n\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --new-"
+        "group-format=NEW --changed-group-format=ADDED x y; echo; echo rc=$?",
+        "a\nNEW\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-group-format=OLD --new-group-format=NEW x y; echo; echo rc=$?",
+        "a\nOLDNEW\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-group-format=OLD x y; echo; echo rc=$?",
+        "a\nOLDc\n\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --n"
+        "ew-group-format=NEW x y; echo; echo rc=$?",
+        "a\nb\nNEW\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --unch"
+        "anged-group-format=U --changed-group-format='<%<|%"
+        ">>' x y; echo; echo rc=$?",
+        "U<|b\n>\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --line"
+        "-format=L --changed-group-format='C[%<|%>]' x y; echo; echo rc=$?",
+        "LC[|L]\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "yes r | head -65536 > x; echo A >> x; (echo A; yes"
+        " r | head -65536) > y; diff -d x y; echo rc=$?",
+        "0a1\n> A\n65537d65537\n< A\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "yes r | head -65536 > x; echo A >> x; (echo A; yes"
+        " r | head -65536) > y; diff --minimal -u x y | hea"
+        "d -4 | tail -2; echo rc=$?",
+        "@@ -1,3 +1,4 @@\n+A\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "yes r | head -70000 > x; echo A >> x; (echo A; yes"
+        " r | head -70000) > y; diff -d x y | wc -l; echo rc=$?",
+        "4\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t "
+        "--tabsize=65536 x y | wc -c; echo rc=$?",
+        "131088\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\tc\\n' > x; printf 'a\\tb\\td\\n' > y; di"
+        "ff -t --tabsize=5000 --line-format='%L' x y | wc -c; echo rc=$?",
+        "20004\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '\\t\\t\\tb\\n' > x; printf '\\t\\t\\tc\\n' > y; di"
+        "ff -t --tabsize=40 x y; echo rc=$?",
+        "1c1\n"
+        "<                                                 "
+        "                                                  "
+        "                      b\n"
+        "---\n"
+        ">                                                 "
+        "                                                  "
+        "                      c\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t "
+        "--tabsize=33 --old-line-format='-%l|' --new-line-f"
+        "ormat='+%l|' x y; echo; echo rc=$?",
+        "-a                                b|+a            "
+        "                    c|\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
 ]
 
 

@@ -421,37 +421,61 @@ describe('-newermt GNU dates', () => {
 })
 
 describe('tests after actions', () => {
-  // A row that reached the action is kept whatever the later test says, so
-  // that test narrows neither the size window nor the time window.
-  for (const action of [
+  const ACTIONS = [
     ['-exec', 'echo', '{}', ';'],
     ['-exec', 'echo', '{}', '+'],
     ['-print'],
     ['-delete'],
     ['-printf', '%p'],
-  ]) {
-    it.each(
-      [
-        ['-name', '*.txt'],
-        ['-type', 'f'],
-        ['-size', '+1c'],
-        ['-newermt', 'yesterday'],
-        ['-newer', 'ref'],
-        ['-empty'],
-      ].map((test) => [test]),
-    )(`keeps a later test in the tree after ${action.join(' ')}`, (test) => {
-      const expr = parseFindExpression([...action, ...test])
-      expect(expr.tree.op).toBe('and')
-      const kids = expr.tree.op === 'and' ? expr.tree.kids : []
-      expect(kids).toHaveLength(2)
-      expect(kids[0]?.op).toBe('action')
-      expect([expr.minSize, expr.maxSize, expr.mtimeMin, expr.mtimeMax]).toEqual([
-        null,
-        null,
-        null,
-        null,
-      ])
-    })
+  ]
+  const TESTS = [
+    ['-name', '*.txt'],
+    ['-type', 'f'],
+    ['-size', '+1c'],
+    ['-newermt', 'yesterday'],
+    ['-newer', 'ref'],
+    ['-empty'],
+  ]
+  // The actions that can change the entry they run on, and the tests no
+  // action changes the answer of.
+  const changing = (action: string[]): boolean =>
+    action[0] === '-delete' || (action[0] === '-exec' && action.at(-1) === ';')
+  const named = (test: string[]): boolean => test[0] === '-name' || test[0] === '-type'
+
+  // The walk answers a test before any action runs, where find stats the
+  // entry afresh, so such a test would read what a command or a -delete has
+  // since changed.
+  for (const action of ACTIONS.filter(changing)) {
+    const after = action[0] === '-delete' ? '-delete' : 'an -exec that runs per entry'
+    it.each(TESTS.filter((test) => !named(test)).map((test) => [test]))(
+      `refuses a test of an entry's state after ${action.join(' ')}`,
+      (test) => {
+        expect(() => parseFindExpression([...action, ...test])).toThrow(
+          `find: only a test of an entry's name or type is supported after ${after}`,
+        )
+      },
+    )
+  }
+
+  // A row that reached the action is kept whatever the later test says, so
+  // that test narrows neither the size window nor the time window.
+  for (const action of ACTIONS) {
+    it.each(TESTS.filter((test) => !changing(action) || named(test)).map((test) => [test]))(
+      `keeps a later test in the tree after ${action.join(' ')}`,
+      (test) => {
+        const expr = parseFindExpression([...action, ...test])
+        expect(expr.tree.op).toBe('and')
+        const kids = expr.tree.op === 'and' ? expr.tree.kids : []
+        expect(kids).toHaveLength(2)
+        expect(kids[0]?.op).toBe('action')
+        expect([expr.minSize, expr.maxSize, expr.mtimeMin, expr.mtimeMax]).toEqual([
+          null,
+          null,
+          null,
+          null,
+        ])
+      },
+    )
   }
 
   it('lets a test before the first action still bound every row', () => {

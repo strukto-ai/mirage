@@ -125,6 +125,14 @@ const POSITIONAL: &str = "under -o, ! or parentheses";
 /// failure ends the entry's evaluation.
 const EXEC_UNDER_NOT: &str = "find: -exec is not supported under !";
 const EXEC_BEFORE_PRUNE: &str = "find: -prune is not supported after an -exec that runs per entry";
+/// A test the host answers during the walk, before any action runs, would
+/// read what the entry was before a command or a `-delete` changed it,
+/// where the reference stats it afresh: only what no action changes is
+/// read after one.
+const STATE_AFTER_EXEC: &str = "find: only a test of an entry's name or type is supported after an \
+     -exec that runs per entry";
+const STATE_AFTER_DELETE: &str =
+    "find: only a test of an entry's name or type is supported after -delete";
 const DELETE_PRUNE: &str = "find: The -delete action automatically turns on -depth, but -prune \
      does nothing when -depth is in effect.  If you want to carry on anyway, just explicitly \
      use the -depth option.";
@@ -470,6 +478,33 @@ impl Node {
             Node::Not(kid) => kid.holds_exec_result(),
             Node::And(kids) | Node::Or(kids) => kids.iter().any(Node::holds_exec_result),
             _ => false,
+        }
+    }
+
+    fn holds_delete(&self) -> bool {
+        match self {
+            Node::Act { kind, .. } => *kind == "delete",
+            Node::Not(kid) => kid.holds_delete(),
+            Node::And(kids) | Node::Or(kids) => kids.iter().any(Node::holds_delete),
+            _ => false,
+        }
+    }
+
+    /// Whether the node tests what an action run on the entry can change:
+    /// anything but its name, its path and the type the walk read it as.
+    fn reads_state(&self) -> bool {
+        match self {
+            Node::Name { .. }
+            | Node::Path { .. }
+            | Node::Regex { .. }
+            | Node::Type(_)
+            | Node::True
+            | Node::Prune
+            | Node::Quit
+            | Node::Act { .. } => false,
+            Node::Not(kid) => kid.reads_state(),
+            Node::And(kids) | Node::Or(kids) => kids.iter().any(Node::reads_state),
+            _ => true,
         }
     }
 
@@ -1288,7 +1323,8 @@ fn reached(tree: &Node, actions: usize) -> usize {
 
 /// Refuse a per-entry `-exec` where its exit status would decide more than
 /// whether the entry's evaluation goes on: under `!`, in an `-o` term that
-/// is not the last, or before a `-prune` of its own chain.
+/// is not the last, or before a `-prune` of its own chain. Refuse as well a
+/// test of the entry's state after such an `-exec` or a `-delete`.
 fn check_exec_result(node: &Node) -> Result<(), Fail> {
     match node {
         Node::Or(kids) => {
@@ -1309,8 +1345,17 @@ fn check_exec_result(node: &Node) -> Result<(), Fail> {
         }
         Node::And(kids) => {
             for (at, kid) in kids.iter().enumerate() {
-                if kid.holds_exec_result() && kids[at + 1..].iter().any(Node::has_prune) {
-                    return Err(text(EXEC_BEFORE_PRUNE));
+                let later = &kids[at + 1..];
+                if kid.holds_exec_result() {
+                    if later.iter().any(Node::has_prune) {
+                        return Err(text(EXEC_BEFORE_PRUNE));
+                    }
+                    if later.iter().any(Node::reads_state) {
+                        return Err(text(STATE_AFTER_EXEC));
+                    }
+                }
+                if kid.holds_delete() && later.iter().any(Node::reads_state) {
+                    return Err(text(STATE_AFTER_DELETE));
                 }
             }
             kids.iter().try_for_each(check_exec_result)
@@ -2253,6 +2298,58 @@ mod tests {
             vec!["-exec", "echo", "{}", "+", "-prune"],
             vec!["-prune", "-exec", "true", ";"],
             vec!["-name", "a", "-o", "-exec", "true", ";"],
+        ] {
+            assert!(run("find", &tokens).is_ok(), "{tokens:?}");
+        }
+    }
+
+    #[test]
+    fn a_test_of_an_entrys_state_may_not_follow_what_can_change_it() {
+        let after_exec = "find: only a test of an entry's name or type is supported after an \
+             -exec that runs per entry";
+        let after_delete =
+            "find: only a test of an entry's name or type is supported after -delete";
+        for (tokens, shown) in [
+            (
+                vec!["-exec", "cp", "s", "{}", ";", "-empty", "-print"],
+                after_exec,
+            ),
+            (vec!["-exec", "true", ";", "-size", "0"], after_exec),
+            (vec!["-execdir", "true", ";", "-newer", "ref"], after_exec),
+            (vec!["-ok", "true", ";", "-readable"], after_exec),
+            (vec!["-exec", "true", ";", "-xtype", "f"], after_exec),
+            (vec!["-exec", "true", ";", "-mtime", "1"], after_exec),
+            (vec!["-exec", "true", ";", "-samefile", "ref"], after_exec),
+            (
+                vec!["-exec", "true", ";", "(", "-name", "a", "-o", "-empty", ")"],
+                after_exec,
+            ),
+            (
+                vec!["(", "-name", "a", "-exec", "true", ";", ")", "-perm", "644"],
+                after_exec,
+            ),
+            (
+                vec!["-name", "a", "-o", "-exec", "true", ";", "!", "-empty"],
+                after_exec,
+            ),
+            (vec!["-delete", "-empty", "-print"], after_delete),
+            (vec!["-type", "f", "-delete", "-size", "0"], after_delete),
+        ] {
+            assert_eq!(refuse(&tokens), shown, "{tokens:?}");
+        }
+        for tokens in [
+            vec!["-exec", "true", ";", "-name", "a", "-print"],
+            vec!["-exec", "true", ";", "-iname", "a", "-path", "*a*"],
+            vec!["-exec", "true", ";", "-regex", ".*a", "-type", "f"],
+            vec!["-exec", "true", ";", "-print", "-quit"],
+            vec!["-exec", "echo", "{}", "+", "-empty", "-print"],
+            vec!["-empty", "-exec", "true", ";", "-print"],
+            vec!["-print", "-empty", "-size", "0"],
+            vec!["-fprint", "out", "-newer", "ref"],
+            vec!["-printf", "%p", "-mtime", "1"],
+            vec!["-ls", "-perm", "644"],
+            vec!["-delete", "-name", "a", "-print"],
+            vec!["-size", "0", "-o", "-exec", "true", ";"],
         ] {
             assert!(run("find", &tokens).is_ok(), "{tokens:?}");
         }

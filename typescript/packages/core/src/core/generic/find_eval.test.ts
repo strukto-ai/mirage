@@ -30,7 +30,7 @@ import {
   verdict,
   withoutPrune,
 } from './find_eval.ts'
-import { type Effects, type FindEntry, type PredNode } from './types.ts'
+import { QUIT_PLACE, type Effects, type FindEntry, type PredNode, type Quit } from './types.ts'
 
 function effects(): Effects {
   return { reached: [], pruned: false, deferred: [] }
@@ -133,6 +133,39 @@ describe('evaluate', () => {
 
   it('true matches everything', () => {
     expect(evaluate({ op: 'true' }, entry(), effects())).toBe(true)
+  })
+
+  // The walk does not know what the command exits with, so the quit is left
+  // as the row's last place for the executor, and the walk goes on.
+  it('leaves a quit after a command run per entry waiting for its status', () => {
+    const waiting: Quit = { op: 'quit', fired: [] }
+    const did = effects()
+    const tree: PredNode = {
+      op: 'and',
+      kids: [
+        { op: 'action', kind: 'exec', batch: false, index: 0 },
+        { op: 'action', kind: 'print', batch: false, index: 1 },
+        waiting,
+      ],
+    }
+    expect(evaluate(tree, entry(), did)).toBe(true)
+    expect(did.reached).toEqual([0, 1, QUIT_PLACE])
+    expect([did.quit, waiting.fired]).toEqual([true, []])
+  })
+
+  it('ends the walk at a quit no such command comes before', () => {
+    const befores: PredNode[] = [
+      { op: 'action', kind: 'print', batch: false, index: 0 },
+      { op: 'action', kind: 'exec', batch: true, index: 0 },
+      { op: 'action', kind: 'delete', batch: false, index: 0 },
+    ]
+    for (const before of befores) {
+      const fired: Quit = { op: 'quit', fired: [] }
+      const did = effects()
+      expect(evaluate({ op: 'and', kids: [before, fired] }, entry(), did)).toBe(true)
+      expect(did.reached).toEqual([0])
+      expect([did.quit, fired.fired]).toEqual([true, ['/data/a.txt']])
+    }
   })
 })
 

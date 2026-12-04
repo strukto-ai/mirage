@@ -22,6 +22,7 @@ const Options = z.object({
   left_column: z.boolean(),
   text: z.boolean(),
   brief: z.boolean(),
+  minimal: z.boolean(),
   utf8: z.boolean(),
   old_label: z.string(),
   new_label: z.string(),

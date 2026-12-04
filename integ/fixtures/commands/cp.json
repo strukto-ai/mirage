@@ -1851,6 +1851,192 @@
       "rc=1\n",
       "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
       0
+    ],
+    [
+      "echo new > a; echo old > b; cp --remove-destination --reflink=always a b; echo rc=$?; ls; cat b",
+      "rc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\ncat: b: No such file or directory\n",
+      1
+    ],
+    [
+      "echo new > a; echo old > b; cp -v --remove-destination --reflink=always a b; echo rc=$?; ls",
+      "removed 'b'\n'a' -> 'b'\nrc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; echo old > b; cp -v --reflink=always a b; echo rc=$?; ls -l b | awk '{print $5}'",
+      "'a' -> 'b'\nrc=1\n0\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; echo old > b; cp -vb --reflink=always a b; echo rc=$?; ls; cat b",
+      "'a' -> 'b' (backup: 'b~')\n'b~' -> 'b' (unbackup)\nrc=1\na\nb\nold\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; echo old > b; cp -vb --remove-destination --reflink=always a b; echo rc=$?; ls; cat b",
+      "'a' -> 'b' (backup: 'b~')\n'b~' -> 'b' (unbackup)\nrc=1\na\nb\nold\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; cp -v --remove-destination --reflink=always a b; echo rc=$?; ls",
+      "'a' -> 'b'\nrc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; ln -s a l; cp -v --remove-destination --reflink=always a l; echo rc=$?; cat a; ls",
+      "removed 'l'\n'a' -> 'l'\nrc=1\ndata\na\n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; echo other > b; ln -s b l; cp -b --reflink=always a l; echo rc=$?; cat b; ls; readlink l",
+      "rc=1\nother\na\nb\nl\nb\n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; ln -s nowhere l; cp --reflink=always a l; echo rc=$?; ls",
+      "rc=1\na\nl\n",
+      "cp: not writing through dangling symlink 'l'\n",
+      0
+    ],
+    [
+      "echo data > a; ln -s nowhere l; cp --remove-destination --reflink=always a l; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -r --remove-destination --reflink=always s/. t; echo rc=$?; ls t",
+      "rc=1\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -rv --remove-destination --reflink=always s/. t; echo rc=$?; ls t",
+      "removed 't/./f'\n's/./f' -> 't/./f'\nrc=1\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -rvb --reflink=always s/. t; echo rc=$?; ls t; cat t/f",
+      "'s/./f' -> 't/./f' (backup: 't/./f~')\n't/./f~' -> 't/./f' (unbackup)\nrc=1\nf\nold\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; echo n2 > s/g; cp -rb --reflink=always s t; echo rc=$?; ls t t/s; cat t/f",
+      "rc=1\nt:\nf\ns\n\nt/s:\nold\n",
+      "cp: failed to clone 't/s/f' from 's/f': Operation not supported\ncp: failed to clone 't/s/g' from 's/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; ln -s f t/l; echo n2 > s/l; cp -r --remove-destination --reflink=always s/. t; echo rc=$?; ls t; cat t/f",
+      "rc=1\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\ncp: failed to clone 't/./l' from 's/./l': Operation not supported\ncat: t/f: No such file or directory\n",
+      1
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; ln -s f t/l; echo n2 > s/l; cp -rb --reflink=always s/. t; echo rc=$?; ls t; cat t/f; readlink t/l",
+      "rc=1\nf\nl\nold\nf\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\ncp: failed to clone 't/./l' from 's/./l': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; ln -s f t/l; echo n2 > s/l; cp -r --reflink=always s/. t; echo rc=$?; ls -l t | awk '{print $5, $9, $10, $11}'",
+      "rc=1\n   \n0 f  \n1 l -> f\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\ncp: failed to clone 't/./l' from 's/./l': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -b --reflink=always s/f t; echo rc=$?; ls t; cat t/f",
+      "rc=1\nf\nold\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp --remove-destination --reflink=always s/f t; echo rc=$?; ls t",
+      "rc=1\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp --backup=numbered --reflink=always s/f t; echo rc=$?; ls t; cat t/f",
+      "rc=1\nf\nold\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -b --reflink=always s/f t/f; echo new2 > s/f; cp -b s/f t/f; echo rc=$?; ls t; cat t/f t/f~",
+      "rc=0\nf\nf~\nnew2\nold\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -rbT --reflink=always s t; echo rc=$?; ls t; cat t/f; cat t/f~",
+      "rc=1\nf\nold\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\ncat: t/f~: No such file or directory\n",
+      1
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -rb --reflink=always s/. t; echo rc=$?; ls t; cat t/f; cat t/f~",
+      "rc=1\nf\nold\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\ncat: t/f~: No such file or directory\n",
+      1
+    ],
+    [
+      "mkdir s t; echo new > s/f; echo old > t/f; cp -r --reflink=always s/. t; echo rc=$?; ls -la t | awk '{print $5, $9}'; cat t/f",
+      "rc=1\n \n4096 .\n4096 ..\n0 f\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > s/f; cp -r --reflink=always s/. t; echo rc=$?; ls -la t | awk '{print $5, $9}'",
+      "rc=1\n \n4096 .\n4096 ..\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; echo old > b; cp -b --reflink=always a b; echo rc=$?; ls; cat b; cat b~",
+      "rc=1\na\nb\nold\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\ncat: b~: No such file or directory\n",
+      1
+    ],
+    [
+      "echo data > a; ln -s a l; cp --remove-destination --reflink=always a l; echo rc=$?; cat a; ls -l | awk '{print $1, $5, $9, $10, $11}'",
+      "rc=1\ndata\ntotal    \n-rw-r--r-- 5 a  \n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; ln -s a l; cp --reflink=always a l; echo rc=$?; cat a; ls -l | awk '{print $1, $5, $9, $10, $11}'",
+      "rc=1\ndata\ntotal    \n-rw-r--r-- 5 a  \nlrwxrwxrwx 1 l -> a\n",
+      "cp: 'a' and 'l' are the same file\n",
+      0
+    ],
+    [
+      "echo data > a; echo other > b; ln -s b l; cp --reflink=always a l; echo rc=$?; cat a; cat b; ls -l | awk '{print $1, $5, $9, $10, $11}'",
+      "rc=1\ndata\ntotal    \n-rw-r--r-- 5 a  \n-rw-r--r-- 0 b  \nlrwxrwxrwx 1 l -> b\n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; echo other > b; ln -s b l; cp --remove-destination --reflink=always a l; echo rc=$?; cat a; cat b; ls -l | awk '{print $1, $5, $9, $10, $11}'",
+      "rc=1\ndata\nother\ntotal    \n-rw-r--r-- 5 a  \n-rw-r--r-- 6 b  \n",
+      "cp: failed to clone 'l' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      "echo data > a; ln a h; cp --remove-destination --reflink=always a h; echo rc=$?; cat a; ls -l | awk '{print $1, $2, $5, $9}'",
+      "rc=1\ndata\ntotal 4  \n-rw-r--r-- 1 5 a\n",
+      "cp: failed to clone 'h' from 'a': Operation not supported\n",
+      0
     ]
   ],
   "cross_mount": [

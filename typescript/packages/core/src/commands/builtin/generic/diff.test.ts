@@ -144,6 +144,27 @@ describe('diffGeneric with stdin', () => {
     expect([out, io.exitCode]).toEqual([null, 0])
   })
 
+  it('stops a stalled read of the input both operands share once the line is cancelled', async () => {
+    const unread = (p: PathSpec): AsyncIterable<Uint8Array> => {
+      throw new Error(`read ${p.virtual}`)
+    }
+    const controller = new AbortController()
+    async function* stalled(): AsyncGenerator<Uint8Array> {
+      yield ENC.encode('a\n')
+      await new Promise<never>(() => undefined)
+    }
+    const ctx = {
+      flags: { side_by_side: true },
+      stdin: stalled(),
+      signal: controller.signal,
+    } as unknown as Context
+    const cancelled = expect(diffRun([DASH, DASH], ctx, unread, readdir, stat)).rejects.toThrow(
+      /abort/i,
+    )
+    controller.abort()
+    await cancelled
+  })
+
   it('names a missing operand before either is read', async () => {
     const unread = (p: PathSpec): AsyncIterable<Uint8Array> => {
       throw new Error(`read ${p.virtual}`)
@@ -3509,6 +3530,120 @@ it.each([
   ["printf 'a\\nb\\n' > x; diff -q -y x x; echo rc=$?", 'rc=0\n', '', 0],
   ["printf 'a\\nb\\n' > x; diff --line-format=%L -q - - < x; echo rc=$?", 'rc=0\n', '', 0],
   ["printf 'a\\nb\\n' > x; diff -y -W 20 x - < x; echo rc=$?", 'a\ta\nb\tb\nrc=0\n', '', 0],
+  [
+    "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED x y; echo; echo rc=$?",
+    'a\nADDED\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\nb\\n' > x; printf 'a\\n' > y; diff --changed-group-format=GONE x y; echo; echo rc=$?",
+    'a\nGONE\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --changed-group-format=CH x y; echo; echo rc=$?",
+    'a\nCH\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED --new-group-format=NEW x y; echo; echo rc=$?",
+    'a\nNEW\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED --old-group-format=OLD x y; echo; echo rc=$?",
+    'a\nADDED\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED --new-group-format= x y; echo; echo rc=$?",
+    'a\n\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --new-group-format=NEW --changed-group-format=ADDED x y; echo; echo rc=$?",
+    'a\nNEW\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --old-group-format=OLD --new-group-format=NEW x y; echo; echo rc=$?",
+    'a\nOLDNEW\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --old-group-format=OLD x y; echo; echo rc=$?",
+    'a\nOLDc\n\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --new-group-format=NEW x y; echo; echo rc=$?",
+    'a\nb\nNEW\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --unchanged-group-format=U --changed-group-format='<%<|%>>' x y; echo; echo rc=$?",
+    'U<|b\n>\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --line-format=L --changed-group-format='C[%<|%>]' x y; echo; echo rc=$?",
+    'LC[|L]\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'yes r | head -65536 > x; echo A >> x; (echo A; yes r | head -65536) > y; diff -d x y; echo rc=$?',
+    '0a1\n> A\n65537d65537\n< A\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    'yes r | head -65536 > x; echo A >> x; (echo A; yes r | head -65536) > y; diff --minimal -u x y | head -4 | tail -2; echo rc=$?',
+    '@@ -1,3 +1,4 @@\n+A\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    'yes r | head -70000 > x; echo A >> x; (echo A; yes r | head -70000) > y; diff -d x y | wc -l; echo rc=$?',
+    '4\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t --tabsize=65536 x y | wc -c; echo rc=$?",
+    '131088\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\tb\\tc\\n' > x; printf 'a\\tb\\td\\n' > y; diff -t --tabsize=5000 --line-format='%L' x y | wc -c; echo rc=$?",
+    '20004\nrc=0\n',
+    '',
+    0,
+  ],
+  [
+    "printf '\\t\\t\\tb\\n' > x; printf '\\t\\t\\tc\\n' > y; diff -t --tabsize=40 x y; echo rc=$?",
+    '1c1\n<                                                                                                                         b\n---\n>                                                                                                                         c\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t --tabsize=33 --old-line-format='-%l|' --new-line-format='+%l|' x y; echo; echo rc=$?",
+    '-a                                b|+a                                c|\nrc=0\n',
+    '',
+    0,
+  ],
 ])('answers %s as GNU diffutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

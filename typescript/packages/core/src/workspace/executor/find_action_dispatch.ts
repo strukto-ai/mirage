@@ -33,6 +33,7 @@ import {
 } from '../../context/session_context.ts'
 import { depthFirstOrder, modifiedTs } from '../../core/generic/find.ts'
 import { printfKind, treeHas, treeHasTime } from '../../core/generic/find_eval.ts'
+import { QUIT_PLACE } from '../../core/generic/types.ts'
 import { ebusy, enoent, enotempty, isEbadf, isFsError, strerrorOf } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
@@ -918,6 +919,10 @@ export async function applyFindActions(
               const action = actions[place]
               return action === undefined ? [] : [[place, action]]
             })
+      // A -quit after a command run for the row is reached only once every
+      // such command has succeeded, which ends the rows here.
+      const quits = places?.includes(QUIT_PLACE) === true
+      let whole = true
       // The stat -ls and -printf render is the one find already holds,
       // taken before any action of the chain can remove the row; a row it
       // never statted is looked up by the first action that reads it, and
@@ -940,11 +945,17 @@ export async function applyFindActions(
             batches.set(position, groups)
             continue
           }
-          if (executeFn === undefined) break
+          if (executeFn === undefined) {
+            whole = false
+            break
+          }
           if (action.ask === true) {
             put(Channel.STDERR, okPrompt(action, path))
             yield* flushed()
-            if (!(await okAnswer(once, kept))) break
+            if (!(await okAnswer(once, kept))) {
+              whole = false
+              break
+            }
           }
           const run = await runExec(
             executeFn,
@@ -963,7 +974,10 @@ export async function applyFindActions(
             options.processes ?? null,
           )
           yield* ran(run)
-          if (run.exitCode !== 0) break
+          if (run.exitCode !== 0) {
+            whole = false
+            break
+          }
         } else if (readsStat(action)) {
           if (known === null) {
             known = await rowStat(match, vfs, statPath, errors, expr.utf8)
@@ -973,6 +987,7 @@ export async function applyFindActions(
             // A row -ls or -printf cannot stat is false, so the chain ends
             // for it, as GNU's does.
             failed = true
+            whole = false
             break
           }
           put(
@@ -991,6 +1006,7 @@ export async function applyFindActions(
           heard()
           if (!deleted) {
             failed = true
+            whole = false
             break
           }
         } else {
@@ -1001,6 +1017,7 @@ export async function applyFindActions(
         }
       }
       if (size >= CHUNK_SIZE) yield* flushed()
+      if (quits && whole) break
     }
     for (const [position, action] of actions.entries()) {
       if (action.kind !== 'exec' || executeFn === undefined) continue

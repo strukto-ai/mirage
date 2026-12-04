@@ -63,10 +63,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/fchain2 && printf x > /data/fchain2/a && printf x > /data/fchain2/b && printf x > /data/fchain2/c && find /data/fchain2 -type f -print \\( -name a -o -name b \\) -delete | sort; find /data/fchain2 -type f -print ! -name a -delete; ls /data/fchain2; printf x > /data/fchain2/a; printf x > /data/fchain2/b; printf x > /data/fchain2/c",
+      "command": "mkdir -p /data/fchain2 && printf x > /data/fchain2/a && printf x > /data/fchain2/b && printf x > /data/fchain2/c && find /data/fchain2 -type f -print \\( -name a -o -name b \\) -delete | sort; find /data/fchain2 -type f -print ! -name c -delete; ls /data/fchain2; printf x > /data/fchain2/a; printf x > /data/fchain2/b",
       "expect": {
         "exit": 0,
-        "stdout": "/data/fchain2/a\n/data/fchain2/b\n/data/fchain2/c\n/data/fchain2/c\n",
+        "stdout": "/data/fchain2/a\n/data/fchain2/b\n/data/fchain2/c\n/data/fchain2/c\nc\n",
         "stderr": ""
       }
     },
@@ -133,11 +133,46 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/mo_find/d/e; echo x > /data/mo_find/d/a; find /data/mo_find/d -print -name e -printf 'E:%p\\n' | sort; find /data/mo_find/d -name e -print -o -printf 'O:%p\\n' | sort; find /data/mo_find/d -fprint /data/mo_find/out -name a; sort /data/mo_find/out; find /data/mo_find -samefile /data/mo_find/d/a; find /data/mo_find -type d ! -samefile /data/mo_find/d | sort; find /data/mo_find -samefile /data/mo_find/missing; echo rc=$?; rm -r /data/mo_find",
+      "command": "mkdir -p /data/mo_find/d /data/mo_find/g; echo x > /data/mo_find/d/a; echo y > /data/mo_find/d/e; echo z > /data/mo_find/g/h; find /data/mo_find/d -print -name e -printf 'E:%p\\n' | sort; find /data/mo_find/d -name e -print -o -printf 'O:%p\\n' | sort; find /data/mo_find/d -fprint /data/mo_find/out -name a; sort /data/mo_find/out; find /data/mo_find -samefile /data/mo_find/d/a; find /data/mo_find -type d ! -samefile /data/mo_find/d | sort; find /data/mo_find -samefile /data/mo_find/missing; echo rc=$?; rm -r /data/mo_find",
       "expect": {
         "exit": 0,
-        "stdout": "/data/mo_find/d\n/data/mo_find/d/a\n/data/mo_find/d/e\nE:/data/mo_find/d/e\n/data/mo_find/d/e\nO:/data/mo_find/d\nO:/data/mo_find/d/a\n/data/mo_find/d\n/data/mo_find/d/a\n/data/mo_find/d/e\n/data/mo_find/d/a\n/data/mo_find\n/data/mo_find/d/e\nrc=1\n",
+        "stdout": "/data/mo_find/d\n/data/mo_find/d/a\n/data/mo_find/d/e\nE:/data/mo_find/d/e\n/data/mo_find/d/e\nO:/data/mo_find/d\nO:/data/mo_find/d/a\n/data/mo_find/d\n/data/mo_find/d/a\n/data/mo_find/d/e\n/data/mo_find/d/a\n/data/mo_find\n/data/mo_find/g\nrc=1\n",
         "stderr": "find: '/data/mo_find/missing': No such file or directory\n"
+      }
+    },
+    {
+      "id": "find_quit_after_exec_waits_for_the_command",
+      "seq": 615014,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_quit; : > /data/mo_quit/f; : > /data/mo_quit/g; find /data/mo_quit -type f -exec sh -c 'test {} = /data/mo_quit/g' \\; -print -quit; find /data/mo_quit -type f -exec false \\; -print -quit; echo rc=$?; find /data/mo_quit -type f -exec sh -c 'echo ran; false' \\; -quit | wc -l; find /data/mo_quit -type f -exec sh -c 'echo ran' \\; -quit | wc -l; rm -r /data/mo_quit",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/mo_quit/g\nrc=0\n2\n1\n",
+        "stderr": ""
       }
     }
   ]

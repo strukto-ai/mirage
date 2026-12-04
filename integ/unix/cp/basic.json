@@ -164,6 +164,39 @@
         "stdout": "x\nx\nx\nx\nrc=1\nrc=0\nrc=1\nrc=1\na\nb\nc\nd\ne\ng\n",
         "stderr": "cp: failed to clone '/data/mo_cp/f' from '/data/mo_cp/a': Operation not supported\ncp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\ncp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n"
       }
+    },
+    {
+      "id": "cp_refused_clone_puts_back_the_backup_and_removes_the_destination",
+      "seq": 615011,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_clone/s /data/mo_clone/t; echo new > /data/mo_clone/a; echo old > /data/mo_clone/b; cp -vb --reflink=always /data/mo_clone/a /data/mo_clone/b; cat /data/mo_clone/b; cp -v --remove-destination --reflink=always /data/mo_clone/a /data/mo_clone/b; ls /data/mo_clone; echo n > /data/mo_clone/s/f; echo o > /data/mo_clone/t/f; cp -rb --reflink=always /data/mo_clone/s/. /data/mo_clone/t; ls /data/mo_clone/t; cat /data/mo_clone/t/f; rm -r /data/mo_clone",
+      "expect": {
+        "exit": 0,
+        "stdout": "'/data/mo_clone/a' -> '/data/mo_clone/b' (backup: '/data/mo_clone/b~')\n'/data/mo_clone/b~' -> '/data/mo_clone/b' (unbackup)\nold\nremoved '/data/mo_clone/b'\n'/data/mo_clone/a' -> '/data/mo_clone/b'\na\ns\nt\nf\no\n",
+        "stderr": "cp: failed to clone '/data/mo_clone/b' from '/data/mo_clone/a': Operation not supported\ncp: failed to clone '/data/mo_clone/b' from '/data/mo_clone/a': Operation not supported\ncp: failed to clone '/data/mo_clone/t/./f' from '/data/mo_clone/s/./f': Operation not supported\n"
+      }
     }
   ]
 }

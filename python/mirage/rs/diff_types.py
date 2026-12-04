@@ -19,7 +19,8 @@ class DiffOptions:
     each pattern, width and format is spelled one character per byte. A
     merged output writes its old, new and unchanged lines by
     ``line_formats`` and its old, new, unchanged and changed groups by
-    ``group_formats``."""
+    ``group_formats``. ``minimal`` (``-d``) searches every line of a
+    large pair against every other."""
 
     mode: DiffMode = "normal"
     context: int = 3
@@ -40,6 +41,7 @@ class DiffOptions:
     left_column: bool = False
     text: bool = False
     brief: bool = False
+    minimal: bool = False
     utf8: bool = False
     old_label: str = "a"
     new_label: str = "b"

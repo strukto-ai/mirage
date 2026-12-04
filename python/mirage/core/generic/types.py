@@ -200,7 +200,10 @@ class Access:
 @dataclass(frozen=True, slots=True)
 class Quit:
     """``-quit``: true, and nothing after it runs, for this entry or any
-    other. The walk reads ``fired`` after each entry to stop."""
+    other. The walk reads ``fired`` after each entry to stop. One that
+    follows a command run once for the entry is reached only if that
+    command succeeds, so it ends the entry's actions with ``QUIT_PLACE``
+    and the walk goes on for the executor to stop."""
 
     fired: list[str] = field(default_factory=list)
 
@@ -338,20 +341,29 @@ PredNode = (
 )
 
 
+# The place, among the actions a row reached, of a ``-quit`` that comes
+# after a command run once for the row: the row's last, and reached only if
+# every such command before it succeeds, which the executor learns as it
+# runs them.
+QUIT_PLACE = -1
+
+
 @dataclass(slots=True)
 class Effects:
     """What evaluating an expression on one entry did besides answer:
     the actions it reached, by their place in the expression's list and
     in the order reached, whether a ``-prune`` was reached on a
-    directory, whether a ``-quit`` ended the evaluation, and the time
-    tests the entry carried no mtime for on the path that decided the
-    answer so far; a branch whose outcome they could not have changed
-    drops them again.
+    directory, whether a ``-quit`` ended the evaluation, whether a
+    command run once for the entry was reached, whose exit status only
+    the executor learns, and the time tests the entry carried no mtime
+    for on the path that decided the answer so far; a branch whose
+    outcome they could not have changed drops them again.
     """
 
     reached: list[int] = field(default_factory=list)
     pruned: bool = False
     quit: bool = False
+    awaits: bool = False
     deferred: list[Mtime] = field(default_factory=list)
 
 

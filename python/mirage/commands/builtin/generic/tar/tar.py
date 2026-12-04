@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import timezone, tzinfo
 from functools import partial
+from itertools import accumulate
 
 from mirage.commands.builtin.generic.archive.extract import extract_dest
 from mirage.commands.builtin.generic.archive.walk import DirProbe, WalkFn
@@ -440,6 +441,30 @@ def _typed_order(
     return operands, recursion
 
 
+def matched(flags: TarFlags, counts: Sequence[int]) -> TarFlags:
+    """The flags once each typed operand has become the paths it matched,
+    a glob's several: every match keeps the ``--no-recursion`` its word
+    was typed under, and a ``-T`` list its place among them. Flags that
+    hold another count of operands than the paths came from (the names
+    ``-t``, ``-x`` and ``--delete`` take, which are no paths) stay as
+    they are.
+
+    Args:
+        flags (TarFlags): the parsed flags, a recursion flag an operand.
+        counts (Sequence[int]): how many paths each typed operand became.
+    """
+    if len(counts) != len(flags.recursion):
+        return flags
+    starts = [0, *accumulate(counts)]
+    recursion = tuple(
+        flags.recursion[at]
+        for at, count in enumerate(counts)
+        for _ in range(count)
+    )
+    lists_at = tuple(starts[min(at, len(counts))] for at in flags.lists_at)
+    return replace(flags, recursion=recursion, lists_at=lists_at)
+
+
 def _alone(listed: _Names, flags: TarFlags) -> list[JsonValue]:
     """Which selectors name a member alone, each typed after a
     ``--no-recursion``: the ``-T`` names, then the operands.
@@ -757,8 +782,10 @@ async def tar(
         }
         host = StreamHost(reads, stream, None, dispatch, cwd, dash=False)
     elif flags.catenate:
+        named = [_listed_operand(name, base) for name, base in listed.names]
+        archives, _ = _typed_order(listed, named, paths, flags)
         # An empty name adds nothing, and tar says nothing of it.
-        added = [path for path in paths if path.raw_path]
+        added = [path for path in archives if path.raw_path]
         config |= {
             "mode": "catenate",
             "output": byte_view(archive.virtual),
