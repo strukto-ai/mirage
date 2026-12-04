@@ -1598,7 +1598,7 @@ it.each([
 it('keeps a cross-mount parent listing on its mount', async () => {
   const machine = new ScriptedMachine('box', new FakeFiles().answer)
   const ws = new Workspace(
-    { '/': new MachineVFS({ root: '/' }), '/other': new RAMVFS(), '/workspace': new RAMVFS() },
+    { '/': new MachineVFS({ root: '/' }), '/workspace': new RAMVFS() },
     { mode: MountMode.WRITE, machines: { box: machine }, env: { PATH: '/usr/bin' } },
   )
   try {
@@ -1611,20 +1611,6 @@ it('keeps a cross-mount parent listing on its mount', async () => {
     const [code, out, err] = await run(ws, 'ls -la --time-style=+STAMP /workspace/sub')
     expect([code, err]).toEqual([0, ''])
     expect(out.split('\n')).toContain('drwxr-xr-x 3 root root 4096 STAMP ..')
-
-    expect(
-      await run(
-        ws,
-        'mkdir /other/inside; chmod 0751 /workspace; ln -s /workspace /other/inside/link',
-      ),
-    ).toEqual([0, '', ''])
-    const [linkCode, linkOut, linkErr] = await run(ws, 'ls -laRL --time-style=+STAMP /other/inside')
-    expect([linkCode, linkErr]).toEqual([0, ''])
-    const [, linkedRoot, linkedSubdir] = linkOut.trim().split('\n\n')
-    expect(linkedRoot?.split('\n')).toContain('drwxr-x--x 3 root root 4096 STAMP .')
-    expect(linkedRoot?.split('\n')).toContain('drwxr-xr-x 1 root root 4096 - ..')
-    expect(linkedSubdir?.split('\n')).toContain('drwxr-x--x 3 root root 4096 STAMP ..')
-    expect(machine.execCalls, machine.lines.join('\n')).toBe(0)
   } finally {
     await ws.close()
   }

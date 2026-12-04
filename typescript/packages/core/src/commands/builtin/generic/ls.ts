@@ -683,7 +683,8 @@ function entryRow(
 }
 
 // Build a row for each visible name, including child mounts. Stat entries one
-// at a time, as GNU does. A failed stat leaves the row and yields a minor warning.
+// at a time, as GNU does. A failed entry stat never fails the whole directory.
+// The entry keeps its row and yields a minor warning.
 // `spell` gives an entry's path as the operand spelled it, for a diagnostic.
 // Mirrors Python ls `_stat_entries`.
 async function statEntries(
@@ -1303,7 +1304,8 @@ export function parseFlags(
 }
 
 // Stat entries only when the listing needs metadata. A plain listing prints the
-// names from readdir. The long format, time and size sorts, -i, -s, -Z and
+// names from readdir. This also decides whether a failed entry stat reaches
+// stderr. The long format, time and size sorts, -i, -s, -Z and
 // --hyperlink read metadata. -R, indicators such as -F, and
 // --group-directories-first need the actual entry type.
 function statNeeded(flags: LsFlags): boolean {
@@ -1477,7 +1479,6 @@ export async function lsGeneric(
     probed.length > 1 ? await sortOperands(probed, sortBy, reverse, stat, timeKind, quote) : probed
 
   type Walked = [PathSpec, FileStat[]] | LsWarning
-  const real = deref && links !== null ? (virtual: string) => links.resolve(virtual) : null
 
   // -R lists each directory below an operand as the walk reaches it, in
   // pre-order, so a reader that stops early stops the walk; what the walk
@@ -1489,6 +1490,7 @@ export async function lsGeneric(
     spell: (virtual: string) => string,
     opts: WalkOpts,
   ): AsyncGenerator<Walked> {
+    const real = deref && links !== null ? (virtual: string) => links.resolve(virtual) : null
     const open = real !== null && chain.length === 0 ? [real(path.virtual)] : chain
     for (const s of entries) {
       if (s.type !== FileType.DIRECTORY) continue
@@ -1558,17 +1560,15 @@ export async function lsGeneric(
     found: LsWarning[],
   ): Promise<FileStat[]> {
     const dots: FileStat[] = []
-    const directory = real === null ? dirSpec.virtual : real(dirSpec.virtual)
-    const prefix =
-      walkOpts.mounts?.rootOf(directory) ?? mountPrefixOf(dirSpec.virtual, dirSpec.vfsPath)
+    const prefix = mountPrefixOf(dirSpec.virtual, dirSpec.vfsPath)
     for (const name of ['.', '..']) {
       if (ignored(flags.ignore, name)) continue
-      const target = posixNormpath(`${directory}/${name}`)
+      const target = posixNormpath(`${dirSpec.virtual}/${name}`)
       let row = new FileStat({ name, type: FileType.DIRECTORY })
       if (
         walkOpts.statNeeded &&
         (walkOpts.mounts !== null
-          ? walkOpts.mounts.rootOf(target) === prefix
+          ? walkOpts.mounts.rootOf(dirSpec.virtual) === walkOpts.mounts.rootOf(target)
           : statPath !== null || underPath(target, prefix))
       ) {
         try {

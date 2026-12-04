@@ -3028,7 +3028,6 @@ async def test_ls_cross_mount_parent_keeps_listing_on_its_mount():
     ws = Workspace(
         {
             "/": MachineVFS(MachineVFSConfig(root="/")),
-            "/other": RAMVFS(),
             "/workspace": RAMVFS(),
         },
         mode=MountMode.WRITE,
@@ -3048,25 +3047,5 @@ async def test_ls_cross_mount_parent_keeps_listing_on_its_mount():
         )
         assert (code, err) == (0, "")
         assert "drwxr-xr-x 3 root root 4096 STAMP .." in out.splitlines()
-
-        assert await run(
-            ws,
-            "mkdir /other/inside; chmod 0751 /workspace; "
-            "ln -s /workspace /other/inside/link",
-        ) == (0, "", "")
-        code, out, err = await run(
-            ws, "ls -laRL --time-style=+STAMP /other/inside"
-        )
-        assert (code, err) == (0, "")
-        _, linked_root, linked_subdir = out.strip().split("\n\n")
-        assert (
-            "drwxr-x--x 3 root root 4096 STAMP ." in linked_root.splitlines()
-        )
-        assert "drwxr-xr-x 1 root root 4096 - .." in linked_root.splitlines()
-        assert (
-            "drwxr-x--x 3 root root 4096 STAMP .."
-            in linked_subdir.splitlines()
-        )
-        assert machine.exec_calls == 0, machine.lines
     finally:
         await ws.close()

@@ -62,12 +62,7 @@ from mirage.types import (
     StatFn,
 )
 from mirage.utils.fnmatch import fnmatch
-from mirage.utils.key_prefix import (
-    mount_key,
-    mount_prefix_of,
-    rekey,
-    under_path,
-)
+from mirage.utils.key_prefix import mount_prefix_of, rekey, under_path
 from mirage.utils.path import respell_one
 from mirage.utils.quote import quote_name
 from mirage.utils.stat_view import content_size
@@ -1044,8 +1039,9 @@ async def _stat_entries(
 ) -> tuple[list[FileStat], list[LsWarning]]:
     """Build a row for each visible name, including child mounts.
 
-    Stat entries one at a time, as GNU does. An entry whose stat fails
-    keeps its row and yields a minor warning.
+    Stat entries one at a time, as GNU does. A failed entry stat never
+    fails the whole directory. The entry keeps its row and yields a
+    minor warning.
 
     Args:
         path (PathSpec): the directory being listed.
@@ -1510,9 +1506,10 @@ def stat_needed(
 ) -> bool:
     """Stat entries only when the listing needs metadata.
 
-    A plain listing prints the names from readdir. The long format,
-    time and size sorts, ``-i``, ``-s``, ``-Z`` and ``--hyperlink`` read
-    metadata. ``-R``, indicators such as ``-F``, and
+    A plain listing prints the names from readdir. This also decides
+    whether a failed entry stat reaches stderr. The long format, time
+    and size sorts, ``-i``, ``-s``, ``-Z`` and ``--hyperlink`` read metadata.
+    ``-R``, indicators such as ``-F``, and
     ``--group-directories-first`` need the actual entry type.
     Mirrors TS ``statNeeded``.
 
@@ -1857,8 +1854,6 @@ async def ls(
             quote=quote,
         )
 
-    real = links.resolve if deref and links is not None else None
-
     async def below(
         path: PathSpec,
         entries: list[FileStat],
@@ -1869,6 +1864,7 @@ async def ls(
         # -R lists each directory below an operand as the walk reaches it,
         # in pre-order, so a reader that stops early stops the walk; what
         # the walk reports goes out where the walk meets it.
+        real = links.resolve if deref and links is not None else None
         if real is not None and not chain:
             chain = (real(path.virtual),)
         for entry in entries:
@@ -1947,21 +1943,14 @@ async def ls(
             found (list[LsWarning]): warnings from this listing.
         """
         dots = []
-        directory = (
-            dir_spec.virtual if real is None else real(dir_spec.virtual)
-        )
-        prefix = (
-            mount_prefix_of(dir_spec.virtual, dir_spec.vfs_path)
-            if mounts is None
-            else mounts.root_of(directory)
-        )
+        prefix = mount_prefix_of(dir_spec.virtual, dir_spec.vfs_path)
         for name in (".", ".."):
             if ignored(ignore, name):
                 continue
-            target = posixpath.normpath(posixpath.join(directory, name))
+            target = posixpath.normpath(posixpath.join(dir_spec.virtual, name))
             row = FileStat(name=name, type=FileType.DIRECTORY)
             if needed and (
-                mounts.root_of(target) == prefix
+                mounts.root_of(dir_spec.virtual) == mounts.root_of(target)
                 if mounts is not None
                 else stat_path is not None or under_path(target, prefix)
             ):
@@ -1973,7 +1962,11 @@ async def ls(
                             PathSpec(
                                 virtual=target,
                                 directory=target,
-                                vfs_path=mount_key(target, prefix),
+                                vfs_path=rekey(
+                                    dir_spec.virtual,
+                                    dir_spec.vfs_path,
+                                    target,
+                                ),
                             ),
                         )
                     if found_row is not None:
