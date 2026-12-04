@@ -1017,8 +1017,6 @@ promise every option of the original program.
 
 `egrep`, `fgrep` and `rgrep` invoke `grep` with `-E`, `-F` and `-r` respectively. `zcmp` and `zdiff` compare gzip files with `cmp` and `diff`. Compressed-file search is covered under [Data & Network](/home/core/data#archives-and-compression).
 
-`rg` reads parent ignore files and looks for `.git` only up to the starting mount's root. Ripgrep can search parents all the way to `/`. Rules and repository state found while walking downward apply across mounts, as in ripgrep.
-
 ## Text processing
 
 {/* BEGIN GENERATED COMMANDS: Text processing */}
@@ -1830,6 +1828,7 @@ through a [runtime](/home/setup/runtime/overview) or a program installed there.
 - `find` supports `-a`, `-o`, `!`, parentheses, both `-exec ... \;` and `-exec ... {} +`, and `-ok ... \;`, which asks on stderr and reads the answer from standard input. Tests must precede actions in each AND chain, and OR branches must use the same action. `-newer` and `-newermt` must be in a top-level AND chain.
 - `rg` cannot sort by creation time. `ls --color` and `grep --color` are accepted without colored output.
 - When `ls -la` lists a mount root whose parent belongs to another mount, `..` uses a synthetic directory row without a timestamp.
+- `rg` reads ignore files and looks for `.git` in parent directories only up to the root of the mount where the search starts; ripgrep reads them in every parent up to `/`. Rules found while walking downward apply across mounts, as in ripgrep.
 - Under a UTF-8 locale (`LANG=C.UTF-8`), `find` names a file or a value between `‘` and `’`, as Linux's does. Other commands keep straight quotes in their messages.
 - Under a UTF-8 locale, `sed`, `grep`, `expr`, `nl`, `[[ =~ ]]` and `git`'s filters match whole characters. A pattern byte that is only part of one, such as `\xa9` against `é` (bytes `C3 A9`), matches nothing there, where Linux's `sed` can match it inside the character.
 - In rare patterns, `sed`, `expr` and `[[ =~ ]]` capture different text in a group than Linux does, or find a match where Linux finds none. Such a pattern repeats a group that holds an anchor (`^`, `$`, `\b`, `\<`, `\>`) or can match nothing, or refers back to one. For example, `[[ ab =~ (a|b|$){1,3} ]]` leaves `BASH_REMATCH[1]` empty where Linux sets it to `b`, and `echo babc | sed 's/\(\<[a-][ab]\|[a-c]\)\{2\}/<&>/'` prints `<ba>bc` where Linux prints `babc`.

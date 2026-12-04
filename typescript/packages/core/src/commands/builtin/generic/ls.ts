@@ -1355,7 +1355,7 @@ function finish(
   return [atOffsets(out, [[0, stderr]], io), io]
 }
 
-// `statPath` stats a mount root or dot entry across mounts; the cross-mount relay passes none.
+// `statPath` stats a mount root or a dot entry on the listed mount; the cross-mount relay passes none.
 export async function lsGeneric(
   paths: PathSpec[],
   ctx: Context,

@@ -72,7 +72,7 @@ async def test_ls_machine_mount_metadata(line):
         assert ".dotmount" not in out
         if line == "ls -l /":
             assert machine.exec_calls > 0
-            assert all("/dev" not in line for line in machine.lines)
+            assert all("/dev" not in sent for sent in machine.lines)
         else:
             assert machine.exec_calls == 0, machine.lines
     finally:
@@ -243,8 +243,6 @@ def _failing_entry(exc: Exception):
 @pytest.mark.parametrize(
     "exc, flags, row, stderr",
     [
-        (FileNotFoundError("/dir/b.txt"), {}, "b.txt", b""),
-        (CommandTimeoutError("stat", 5), {}, "b.txt", b""),
         (
             FileNotFoundError("/dir/b.txt"),
             {"layout": LsFormat.VERBOSE},

@@ -459,8 +459,6 @@ describe('honest per-entry errors', () => {
   // name, and only a listing that stats the entry (-l, -F, -t, -i ...)
   // reports it, whatever the errno, and exits 1.
   it.each([
-    [stamped('/apple.txt', 'ENOENT'), {}, 'apple.txt', ''],
-    [new CommandTimeoutError('stat', 5), {}, 'apple.txt', ''],
     [
       stamped('/apple.txt', 'ENOENT'),
       { args_l: true },

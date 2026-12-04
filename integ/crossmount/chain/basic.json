@@ -6,7 +6,7 @@
       "targets": [
         "ram-chain"
       ],
-      "command": "mkdir /another/search_mount /workspace/search_mount && printf 'outer.txt\\n' > /.gitignore && printf 'inner.txt\\n' > /workspace/.ignore && for root in /another/search_mount /workspace/search_mount; do printf 'foo\\n' > \"$root/outer.txt\" && printf 'foo\\n' > \"$root/inner.txt\"; done && rg --no-require-git --sort path foo /another/search_mount /workspace/search_mount && rm /.gitignore /workspace/.ignore && rm -r /another/search_mount /workspace/search_mount",
+      "command": "mkdir /another/search_mount /workspace/search_mount && printf 'outer.txt\\n' > /.gitignore && printf 'inner.txt\\n' > /workspace/.ignore && for root in /another/search_mount /workspace/search_mount; do printf 'foo\\n' > \"$root/outer.txt\" && printf 'foo\\n' > \"$root/inner.txt\"; done && rg --no-require-git --sort path foo /another/search_mount /workspace/search_mount; status=$?; rm /.gitignore /workspace/.ignore; rm -r /another/search_mount /workspace/search_mount; (exit $status)",
       "expect": {
         "exit": 0,
         "stdout": "/another/search_mount/inner.txt:foo\n/another/search_mount/outer.txt:foo\n/workspace/search_mount/outer.txt:foo\n",
@@ -23,7 +23,7 @@
       "targets": [
         "ram-chain"
       ],
-      "command": "mkdir -p /.git/info /workspace/search_git && touch /.git/info/exclude && printf 'x.txt\\n' > /workspace/search_git/.gitignore && printf 'foo\\n' > /workspace/search_git/x.txt && rg foo /workspace/search_git && rm -r /.git /workspace/search_git",
+      "command": "mkdir -p /.git/info /workspace/search_git && touch /.git/info/exclude && printf 'x.txt\\n' > /workspace/search_git/.gitignore && printf 'foo\\n' > /workspace/search_git/x.txt && rg foo /workspace/search_git; status=$?; rm -r /.git /workspace/search_git; (exit $status)",
       "expect": {
         "exit": 0,
         "stdout": "/workspace/search_git/x.txt:foo\n",
