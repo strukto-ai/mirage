@@ -15,7 +15,7 @@
 import type { SlackAccessor } from '../../../accessor/slack.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../../types.ts'
 import { eventAt, textField } from '../../../events/index.ts'
-import { SlackApiError } from '../client.ts'
+import { REFUSED_ERRORS, SlackApiError } from '../client.ts'
 import { channelDirname, dmDirname } from '../formatters.ts'
 import {
   CHANNEL_LIST_EVENTS,
@@ -84,6 +84,10 @@ import type { ConversationDir } from './types.ts'
  *
  * Mirrors Python `SlackEventHook` (`core/slack/events/hook.py`).
  */
+// What Slack answers when a message's thread cannot be known: the message is
+// gone, or Slack will not show its conversation.
+const UNKNOWN_THREAD: ReadonlySet<string> = new Set([...REFUSED_ERRORS, 'thread_not_found'])
+
 export class SlackEventHook {
   private readonly accessor: SlackAccessor
   private readonly dirs = new Map<string, ConversationDir>()
@@ -197,10 +201,10 @@ export class SlackEventHook {
       const [first] = (data.messages ?? []) as JsonValue[]
       return first === undefined ? null : textField(first, 'thread_ts')
     } catch (err) {
-      // Slack answering that the message is gone or that it will not say
-      // leaves the transcript's own update to go out. A call that failed
-      // throws, for the consumer to deliver the event again.
-      if (!(err instanceof SlackApiError) || err.status !== null) throw err
+      // Slack answering that the message is gone or that it will not show
+      // the conversation leaves the transcript's own update to go out. Any
+      // other failure throws, for the consumer to deliver the event again.
+      if (!(err instanceof SlackApiError) || !UNKNOWN_THREAD.has(err.slackError)) throw err
       console.debug(`slack names no thread for ${ts}: ${String(err)}`)
       return null
     }

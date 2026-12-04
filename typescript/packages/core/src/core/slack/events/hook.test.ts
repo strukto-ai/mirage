@@ -108,15 +108,21 @@ describe('SlackEventHook', () => {
     },
   )
 
-  it('leaves a thread lookup that fails to its consumer to retry', async () => {
-    // Slack did not answer the question, so the event is not mapped at all.
-    const down = { ok: false, error: 'service_unavailable' }
-    await workspace.run.answerNext('GET', REPLIES, 503, down)
-    const hook = new SlackEventHook(workspace.accessor())
-    await expect(
-      hook.toEvents(ROOT, 'reaction_added', item('reaction_added', LUNCH)),
-    ).rejects.toThrow('conversations.replies')
-  })
+  it.each([
+    [503, 'service_unavailable'],
+    [200, 'internal_error'],
+  ])(
+    'leaves a thread lookup that fails to its consumer to retry (%i %s)',
+    async (status, error) => {
+      // Slack did not answer the question, so the event is not mapped at all;
+      // it says so with an HTTP error or in an answer that is not ok.
+      await workspace.run.answerNext('GET', REPLIES, status, { ok: false, error })
+      const hook = new SlackEventHook(workspace.accessor())
+      await expect(
+        hook.toEvents(ROOT, 'reaction_added', item('reaction_added', LUNCH)),
+      ).rejects.toThrow('conversations.replies')
+    },
+  )
 
   it('maps an event that names no message to nothing', async () => {
     const hook = new SlackEventHook(workspace.accessor())

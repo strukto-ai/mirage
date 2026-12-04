@@ -114,12 +114,17 @@ async def test_a_reaction_in_a_thread_updates_the_threads_file(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(503, "service_unavailable"), (200, "internal_error")],
+)
 async def test_a_thread_lookup_that_fails_is_the_consumers_to_retry(
-    slack_workspace,
+    slack_workspace, status, error
 ):
-    # Slack did not answer the question, so the event is not mapped at all.
+    # Slack did not answer the question, so the event is not mapped at all;
+    # it says so with an HTTP error or in an answer that is not ok.
     await slack_workspace.run.answer_next(
-        "GET", REPLIES, 503, {"ok": False, "error": "service_unavailable"}
+        "GET", REPLIES, status, {"ok": False, "error": error}
     )
     with pytest.raises(SlackApiError):
         await _map(

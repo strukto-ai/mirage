@@ -16,7 +16,11 @@ import logging
 from collections.abc import Sequence
 
 from mirage.accessor.slack import SlackAccessor
-from mirage.core.slack.client import SlackApiError, slack_get
+from mirage.core.slack.client import (
+    REFUSED_ERRORS,
+    SlackApiError,
+    slack_get,
+)
 from mirage.core.slack.events.constants import (
     CHANNEL_LIST_EVENTS,
     CHAT_FILE,
@@ -39,6 +43,10 @@ from mirage.events.payload import event_at, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 
 logger = logging.getLogger(__name__)
+
+# What Slack answers when a message's thread cannot be known: the message
+# is gone, or Slack will not show its conversation.
+UNKNOWN_THREAD = REFUSED_ERRORS | {"thread_not_found"}
 
 
 class SlackEventHook:
@@ -234,9 +242,10 @@ class SlackEventHook:
             )
         except SlackApiError as exc:
             # Slack answering that the message is gone or that it will not
-            # say leaves the transcript's own update to go out. A call that
-            # failed raises, for the consumer to deliver the event again.
-            if exc.status is not None:
+            # show the conversation leaves the transcript's own update to
+            # go out. Any other failure raises, for the consumer to deliver
+            # the event again.
+            if exc.slack_error not in UNKNOWN_THREAD:
                 raise
             logger.debug("slack names no thread for %s: %s", ts, exc)
             return None
