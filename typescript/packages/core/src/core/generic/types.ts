@@ -302,7 +302,8 @@ export type PredNode =
 // before it succeeds, which the executor learns as it runs them.
 export const QUIT_PLACE = -1
 // What stands, among the actions a row reached, before those it goes on to
-// when the -delete ahead of it fails: a -delete that fails is false, so find
+// when one of its -delete actions fails: that -delete's place comes next,
+// then what follows its failure. A -delete that fails is false, so find
 // takes up the expression from there, and the executor runs these in place
 // of what followed the -delete.
 export const ELSE_PLACE = -2

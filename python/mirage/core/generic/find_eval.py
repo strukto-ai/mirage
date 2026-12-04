@@ -547,27 +547,38 @@ def tree_has_empty(node: PredNode) -> bool:
 
 
 def _otherwise(tree: PredNode, entry: FindEntry, effects: Effects) -> None:
-    """Add, after an ``ELSE_PLACE``, what the entry goes on to when the
-    first ``-delete`` it reached fails: the actions the expression
-    reaches past that ``-delete`` once it is false. A ``-delete`` among
-    them gets what follows its own failure the same way.
+    """Add, for each ``-delete`` the entry can reach, what it goes on to
+    when that one fails: an ``ELSE_PLACE``, the ``-delete``'s own place,
+    then the actions the expression reaches past it once it is false.
+
+    What follows a ``-delete`` depends on where it stands in the
+    expression and on its outcome alone, never on how the entry came to
+    it, so one evaluation a ``-delete`` answers for all of them: the one
+    where it fails as the ones before it went, and every ``-delete``
+    after it succeeds. Those get what follows their own failure the same
+    way, as do the ones a failure first leads to.
 
     Args:
         tree (PredNode): the predicate tree.
         entry (FindEntry): the entry evaluated.
         effects (Effects): what its evaluation did; ``reached`` grows.
     """
-    failing: frozenset[int] = frozenset()
-    pending = effects.deletes
+    empty: frozenset[int] = frozenset()
+    pending = [(place, empty) for place in effects.deletes]
+    seen: set[int] = set()
     while pending:
-        failing |= {pending[0]}
+        place, failed = pending.pop(0)
+        if place in seen:
+            continue
+        seen.add(place)
+        failing = failed | {place}
         other = Effects(failing=failing)
         evaluate(tree, entry, other)
-        after = other.reached[other.reached.index(pending[0]) + 1 :]
-        if not after:
-            return
-        effects.reached += [ELSE_PLACE, *after]
-        pending = other.deletes[other.deletes.index(pending[0]) + 1 :]
+        after = other.reached[other.reached.index(place) + 1 :]
+        if after:
+            effects.reached += [ELSE_PLACE, place, *after]
+        later = other.deletes[other.deletes.index(place) + 1 :]
+        pending += [(late, failing) for late in later]
 
 
 def verdict(

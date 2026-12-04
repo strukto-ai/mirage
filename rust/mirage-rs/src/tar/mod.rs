@@ -198,6 +198,8 @@ struct Config {
     preserve: bool,
     /// -m: an extracted entry keeps the time it lands at, not its member's.
     touch: bool,
+    /// -h: `-d` holds a member to what a link in its place leads to.
+    dereference: bool,
     /// The host's umask, which -x without -p applies to a member's mode.
     umask: Option<u32>,
     /// --numeric-owner: ids in a listing, none but ids in a new header.

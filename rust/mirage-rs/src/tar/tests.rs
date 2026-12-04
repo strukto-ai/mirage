@@ -969,6 +969,181 @@ fn a_directory_is_held_to_its_type_and_mode_and_a_link_to_what_it_holds() {
     );
 }
 
+/// `a.tar` holding the file `f` and `h`, a hard link member whose target
+/// is `target`, with `f` standing where `-d` looks for it.
+fn hard_linked(target: &str) -> Host {
+    let mut tar = header::encode(b"f", Kind::File, 2, b"", &header::Stamp::default());
+    tar.extend_from_slice(b"x\n");
+    tar.resize(2 * BLOCK, 0);
+    let mut hard = header::encode(
+        b"h",
+        Kind::File,
+        0,
+        target.as_bytes(),
+        &header::Stamp::default(),
+    );
+    hard[156] = b'1';
+    hard[148..156].copy_from_slice(b"        ");
+    let sum: u32 = hard.iter().map(|&b| u32::from(b)).sum();
+    hard[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    tar.extend(hard);
+    tar.extend(vec![0; 2 * BLOCK]);
+    let mut host = Host::default();
+    host.files.insert("a.tar".into(), tar);
+    host.files.insert("/out/f".into(), "x\n".into());
+    host
+}
+
+// Lines from tar 1.35 (debian:stable-slim).
+#[test]
+fn a_hard_link_is_held_to_both_its_names_leading_to_one_file() {
+    let said = |host: &mut Host, options: Json| {
+        let (status, out, err) = compared(host, options);
+        (status, out, err.replace("tar: ", "| "))
+    };
+    let mut host = hard_linked("f");
+    assert_eq!(
+        said(&mut host, json!({"verbose": true})),
+        (
+            1,
+            "f\nh\n".to_owned(),
+            "| h: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+    host.files.insert("/out/h".into(), "x\n".into());
+    assert_eq!(
+        said(&mut host, json!({})),
+        (1, "h: Not linked to f\n".to_owned(), String::new())
+    );
+    assert_eq!(
+        said(&mut host, json!({"to_stdout": true})),
+        (1, String::new(), "h: Not linked to f\n".to_owned())
+    );
+    host.files.remove("/out/h");
+    host.links.insert("/out/h".into(), "f".into());
+    assert_eq!(
+        said(&mut host, json!({})),
+        (1, "h: Not linked to f\n".to_owned(), String::new())
+    );
+    assert_eq!(said(&mut host, json!({"dereference": true})).0, 0);
+    host.links.insert("/out/h".into(), "nope".into());
+    assert_eq!(
+        said(&mut host, json!({})),
+        (1, "h: Not linked to f\n".to_owned(), String::new())
+    );
+    assert_eq!(
+        said(&mut host, json!({"dereference": true})),
+        (
+            1,
+            String::new(),
+            "| h: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+    host.links.insert("/out/h".into(), "f".into());
+    host.files.remove("/out/f");
+    host.files.insert("/out/d/f".into(), "x\n".into());
+    host.links.insert("/out/f".into(), "d/f".into());
+    host.links.insert("/out/h".into(), "/out/d/f".into());
+    assert_eq!(said(&mut host, json!({"dereference": true})).0, 0);
+    host.links.clear();
+    host.files.insert("/out/h".into(), "x\n".into());
+    assert_eq!(
+        said(&mut host, json!({"selectors": ["h"]})),
+        (
+            1,
+            String::new(),
+            "| f: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_hard_links_target_lands_where_a_name_would() {
+    let mut host = hard_linked("/f");
+    host.links.insert("/out/h".into(), "f".into());
+    assert_eq!(
+        compared(&mut host, json!({"dereference": true})),
+        (
+            0,
+            String::new(),
+            "tar: Removing leading `/' from hard link targets\n".to_owned()
+        )
+    );
+    assert_eq!(
+        compared(&mut host, json!({"dereference": true, "absolute": true})),
+        (
+            1,
+            String::new(),
+            "tar: /f: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+    let mut host = hard_linked("f");
+    host.files.insert("/out/q/f".into(), "x\n".into());
+    host.files.insert("/out/q/h".into(), "x\n".into());
+    host.links.insert("/out/h".into(), "q/f".into());
+    for (expression, expected) in [
+        ("s,^,q/,", "q/h: Not linked to q/f\n"),
+        ("s,^,q/,R", "h: Not linked to q/f\n"),
+    ] {
+        let typed = json!([["diff", ""], ["transform", expression]]);
+        assert_eq!(
+            compared(&mut host, json!({"typed": typed})),
+            (1, expected.to_owned(), String::new()),
+            "{expression}"
+        );
+    }
+    let typed = json!([["diff", ""], ["transform", "s,^,q/,H"]]);
+    host.links.insert("/out/q/h".into(), "../f".into());
+    host.files.remove("/out/q/h");
+    assert_eq!(
+        compared(&mut host, json!({"typed": typed, "dereference": true})).0,
+        0
+    );
+}
+
+#[test]
+fn under_dereference_a_link_in_a_members_place_stands_for_what_it_leads_to() {
+    let mut host = standing();
+    host.files.remove("/out/b.txt");
+    host.links.insert("/out/b.txt".into(), "a.txt".into());
+    host.files.insert("/out/a.txt".into(), "two\n".into());
+    assert_eq!(
+        compared(&mut host, json!({"selectors": ["b.txt"]})),
+        (1, "b.txt: File type differs\n".to_owned(), String::new())
+    );
+    assert_eq!(
+        compared(
+            &mut host,
+            json!({"selectors": ["b.txt"], "dereference": true})
+        ),
+        (0, String::new(), String::new())
+    );
+    host.modes.insert("/out/a.txt".into(), 0o600);
+    assert_eq!(
+        compared(
+            &mut host,
+            json!({"selectors": ["b.txt"], "dereference": true})
+        ),
+        (1, "b.txt: Mode differs\n".to_owned(), String::new())
+    );
+    host.links.insert("/out/b.txt".into(), "nope".into());
+    assert_eq!(
+        compared(&mut host, json!({"selectors": ["b.txt"]})),
+        (1, "b.txt: File type differs\n".to_owned(), String::new())
+    );
+    assert_eq!(
+        compared(
+            &mut host,
+            json!({"selectors": ["b.txt"], "dereference": true})
+        ),
+        (
+            1,
+            String::new(),
+            "tar: b.txt: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+}
+
 /// `a.tar` holding `a.txt` and `b.tar` holding `b.txt`.
 fn pair() -> Host {
     let mut host = two();

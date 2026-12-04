@@ -1254,6 +1254,23 @@ export async function copyTreeLinks(
       continue
     }
     const inside = rstripSlash(resolved) || '/'
+    const followed = respelled(PathSpec.fromStrPath(inside), shown)
+    // A directory that leads to its own destination is one file, unless the
+    // copy deals with each name below it instead: -n and
+    // --update=none[-fail] skip them, and -l finds each its own link
+    // (coreutils 9.7).
+    if (
+      inside === rstripSlash(landing) &&
+      !(
+        policy.noClobber ||
+        policy.update === 'none' ||
+        policy.update === 'none-fail' ||
+        refuseLink !== null
+      )
+    ) {
+      errors.push(sameFileError('cp', followed, placed))
+      continue
+    }
     // A link into a directory it stands below, or into one being copied above
     // this tree, leads back into the copy.
     if (
@@ -1263,7 +1280,22 @@ export async function copyTreeLinks(
       errors.push(`cp: cannot copy cyclic symbolic link '${shown}'`)
       continue
     }
-    const followed = respelled(PathSpec.fromStrPath(inside), shown)
+    // A link standing at the directory's name is no directory to copy into:
+    // a backup moves it aside, and nothing else gets past it.
+    if (
+      linkName(copies, placed) !== null &&
+      (await clearForDirectory(
+        policy,
+        copies,
+        copies.relayStat,
+        followed,
+        placed,
+        errors,
+        lines,
+      )) === null
+    ) {
+      continue
+    }
     const entries = await walk(
       copies.relay.readdir,
       copies.relayStat,
@@ -2186,6 +2218,23 @@ export async function copyEntries(
       if (errors.length > errorCount) copiedAll = false
       continue
     }
+    if (cmdName === 'cp' && entrySpec.virtual === entryDstSpec.virtual) {
+      // A followed link that leads to its own destination is one file: -n
+      // and --update=none[-fail] deal with the name first, a file is its own
+      // hard link already, and nothing else may touch it (coreutils 9.7).
+      const errorCount = errors.length
+      const gate = opts.policy
+      if (
+        gate !== undefined &&
+        (gate.noClobber || gate.update === 'none' || gate.update === 'none-fail')
+      ) {
+        await overwriteGate(gate, stat, entrySpec, entryDstSpec, errors)
+      } else if (opts.refuseLink == null) {
+        errors.push(sameFileError('cp', entrySpec, entryDstSpec))
+      }
+      if (errors.length > errorCount) copiedAll = false
+      continue
+    }
     const frees =
       (opts.removeFirst ?? null) !== null ||
       (opts.policy !== undefined && backupDisplaces(opts.policy.backup))
@@ -2297,12 +2346,35 @@ function cloneFailed(src: PathSpec, dst: PathSpec, why: 'EXDEV' | 'ENOTSUP'): st
   return `cp: failed to clone '${dst.rawPath}' from '${src.rawPath}': ${posixPhrase(why)}`
 }
 
+// Whether a file opens for reading, as cp opens its source before it touches
+// the destination; one that does not is that file's failure, in cp's words.
+// Mirrors Python's source_opens.
+async function sourceOpens(
+  copies: TransferLinks,
+  src: PathSpec,
+  errors: string[],
+): Promise<boolean> {
+  if (isStdin(src, false)) return true
+  let data: ByteSource
+  try {
+    data = await primeStream(copies.relay.read(src))
+  } catch (err) {
+    if (!isFsError(err)) throw err
+    errors.push(`cp: cannot open '${src.rawPath}' for reading: ${String(fsStrerror(err))}`)
+    return false
+  }
+  await closeQuietly(data)
+  return true
+}
+
 /**
  * Refuse a file --reflink=always wants cloned, leaving what cp leaves once
  * the clone fails (coreutils 9.7). A backup cp made is put back, so what
  * stood at the destination stays, and -v names both moves. Under
  * --remove-destination it is removed, a link standing there itself, and
- * nothing takes its place. Otherwise a file standing there is left empty, as
+ * nothing takes its place. cp then opens the source, and one that does not
+ * open is the failure it names, with the destination as those steps left it.
+ * Otherwise a file standing there is left empty, as
  * cp's open leaves it; one the mount will not open is that file's failure,
  * which -f removes instead. No mount clones a file, and one on another mount,
  * a followed link's included, is EXDEV. Mirrors Python's refuse_clone.
@@ -2343,14 +2415,15 @@ async function refuseClone(
   } else {
     if (unlink !== null && !(await removedFirst(unlink, stat, target, errors, lines))) return
     lines?.push(transferLine(src, target, null))
-    if (unlink === null && dispatch !== undefined && stands) {
-      try {
-        await dispatch('write', target, [new Uint8Array()])
-      } catch (err) {
-        if (!isFsError(err)) throw err
-        const said = [copyFailed('cp', src, target, err)]
-        if (!(await removedForRetry(removeRefused, target, err, 'cp', errors, said))) return
-      }
+  }
+  if (copies !== undefined && !(await sourceOpens(copies, src, errors))) return
+  if (backup === null && unlink === null && dispatch !== undefined && stands) {
+    try {
+      await dispatch('write', target, [new Uint8Array()])
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      const said = [copyFailed('cp', src, target, err)]
+      if (!(await removedForRetry(removeRefused, target, err, 'cp', errors, said))) return
     }
   }
   const owns = copies?.owns
@@ -2834,25 +2907,61 @@ export async function cpGeneric(
         await overwriteGate(policy, stat, src, target, errors)
       } else if (
         flags.force &&
+        flags.backup !== null &&
         backupDisplaces(flags.backup) &&
         flags.link === null &&
         srcKind === FileType.FILE &&
-        src.rawPath === target.rawPath
+        src.rawPath === target.rawPath &&
+        target === dst
       ) {
         // The manual's special case: with --force and --backup, a regular file
         // named as its own destination is backed up, a copy, since the file
-        // stays where it is.
-        const made = await makeBackup(
-          { ...policy, rename: null },
-          strategy,
-          stat,
-          versionReaddir,
-          src,
-          errors,
-          copies,
-        )
-        if (made.ok && made.backup !== null && flags.verbose) {
-          lines.push(transferLine(src, made.backup, null))
+        // stays where it is. Only the name typed twice is: one reached
+        // through a directory is the same file. --reflink=always wants that
+        // copy cloned too.
+        if (clone === null) {
+          const made = await makeBackup(
+            { ...policy, rename: null },
+            strategy,
+            stat,
+            versionReaddir,
+            src,
+            errors,
+            copies,
+          )
+          if (made.ok && made.backup !== null && flags.verbose) {
+            lines.push(transferLine(src, made.backup, null))
+          }
+          continue
+        }
+        let kept: PathSpec | null
+        try {
+          kept = await backupTarget(
+            copies?.relay.readdir ?? versionReaddir,
+            src,
+            flags.backup,
+            flags.suffix,
+          )
+        } catch (err) {
+          if (!isFsError(err)) throw err
+          errors.push(`cp: cannot backup '${src.rawPath}': ${String(fsStrerror(err))}`)
+          continue
+        }
+        if (kept !== null) {
+          await refuseClone(
+            deviceOf ?? null,
+            { ...policy, backup: null },
+            stat,
+            versionReaddir,
+            dispatch,
+            null,
+            removeRefused,
+            copies,
+            errors,
+            flags.verbose ? lines : undefined,
+            src,
+            kept,
+          )
         }
       } else if (flags.link !== 'hard' || srcIsDir) {
         errors.push(sameFileError('cp', src, target))

@@ -416,22 +416,32 @@ export function treeHasEmpty(node: PredNode): boolean {
   return false
 }
 
-// Add, after an ELSE_PLACE, what the entry goes on to when the first
-// -delete it reached fails: the actions the expression reaches past that
-// -delete once it is false. A -delete among them gets what follows its own
-// failure the same way. Mirrors Python's `_otherwise`.
+// Add, for each -delete the entry can reach, what it goes on to when that
+// one fails: an ELSE_PLACE, the -delete's own place, then the actions the
+// expression reaches past it once it is false. What follows a -delete
+// depends on where it stands in the expression and on its outcome alone,
+// never on how the entry came to it, so one evaluation a -delete answers
+// for all of them: the one where it fails as the ones before it went, and
+// every -delete after it succeeds. Those get what follows their own failure
+// the same way, as do the ones a failure first leads to. Mirrors Python's
+// `_otherwise`.
 function otherwise(tree: PredNode, entry: FindEntry, effects: Effects): void {
-  const failing = new Set<number>()
-  let pending = effects.deletes ?? []
-  for (let first = pending[0]; first !== undefined; first = pending[0]) {
-    failing.add(first)
-    const other: Effects = { reached: [], pruned: false, deferred: [], failing: new Set(failing) }
+  const pending: [number, ReadonlySet<number>][] = (effects.deletes ?? []).map((place) => [
+    place,
+    new Set<number>(),
+  ])
+  const seen = new Set<number>()
+  for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+    const [place, failed] = next
+    if (seen.has(place)) continue
+    seen.add(place)
+    const failing = new Set([...failed, place])
+    const other: Effects = { reached: [], pruned: false, deferred: [], failing }
     evaluate(tree, entry, other)
-    const after = other.reached.slice(other.reached.indexOf(first) + 1)
-    if (after.length === 0) return
-    effects.reached.push(ELSE_PLACE, ...after)
+    const after = other.reached.slice(other.reached.indexOf(place) + 1)
+    if (after.length > 0) effects.reached.push(ELSE_PLACE, place, ...after)
     const deleted = other.deletes ?? []
-    pending = deleted.slice(deleted.indexOf(first) + 1)
+    for (const late of deleted.slice(deleted.indexOf(place) + 1)) pending.push([late, failing])
   }
 }
 

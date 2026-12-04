@@ -728,6 +728,7 @@ export async function tarGeneric(
       preserve: flags.preserve,
       umask: ctx.vfs === undefined ? null : sessionUmask(ctx.session?.access()),
       touch: flags.touch,
+      dereference: flags.dereference,
       to_stdout: flags.toStdout,
       base: byteView(rstripSlash(extractDest(directories.at(-1) ?? null, ctx.cwd.virtual))),
       refusal: refusal.map((line) => byteView(line)),

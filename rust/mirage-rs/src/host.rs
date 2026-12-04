@@ -306,7 +306,7 @@ impl Host {
             }
             "write" => (self.write(&request, data), Vec::new()),
             "stat" => {
-                let path = text(&request["path"]);
+                let path = self.follow(&text(&request["path"]));
                 let mut kind = if self.directories.contains(&path) {
                     json!({"kind": "dir"})
                 } else if let Some(file) = self.files.get(&path) {

@@ -67,6 +67,36 @@
         "stdout": "rc=2\nf\nrc=2\nx\nrc=2\nrc=2\nrc=2\ng\n",
         "stderr": "tar: list:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\n"
       }
+    },
+    {
+      "id": "tar_compare_follows_a_link_in_a_members_place_under_h",
+      "seq": 615019,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_th; cd /data/mo_th; printf x > f; touch -d '2001-02-03 04:05:06' f; ln -s f l; tar -chf a.tar l; tar -dhf a.tar; echo rc=$?; tar -df a.tar; echo rc=$?; printf yy > f; touch -d '2001-02-03 04:05:06' f; tar -dhf a.tar; echo rc=$?; rm l; ln -s nope l; tar -df a.tar; echo rc=$?; tar -dhf a.tar; echo rc=$?; cd /; rm -r /data/mo_th",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\nl: File type differs\nrc=1\nl: Size differs\nrc=1\nl: File type differs\nrc=1\nrc=1\n",
+        "stderr": "tar: l: Warning: Cannot stat: No such file or directory\n"
+      }
+    },
+    {
+      "id": "tar_compare_holds_a_hard_link_to_both_its_names",
+      "seq": 615020,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_tk; cd /data/mo_tk; printf %s 'H4sIAAAAAAACA+3UMQ7CMBAEQD/FT7BDsN9DE9FFSoLE8znRQREqEIiZZnW2Czd7U3q/Eto43jM8Z6ip9OHQeqnHNsR5jynl8oG/pcu6nZac0zLP2967V/c/6pr4Z+ev6H957H+NDRD9r5P+AwAAAAAAAADAnhum9lpbACgAAA==' | base64 -d > a.tgz; printf x > f; TZ=UTC touch -d '2001-02-03 04:05:06' f; tar -dzf a.tgz; echo rc=$?; cp -p f h; tar -dzf a.tgz; echo rc=$?; rm h; ln -s f h; tar -dzf a.tgz; echo rc=$?; tar -dzhf a.tgz; echo rc=$?; rm f; tar -dzf a.tgz h; echo rc=$?; cd /; rm -r /data/mo_tk",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nh: Not linked to f\nrc=1\nh: Not linked to f\nrc=1\nrc=0\nrc=1\n",
+        "stderr": "tar: h: Warning: Cannot stat: No such file or directory\ntar: f: Warning: Cannot stat: No such file or directory\n"
+      }
     }
   ]
 }

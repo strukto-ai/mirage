@@ -4,7 +4,7 @@
 //! next header; a member whose data runs out ends it. Meta headers (GNU long
 //! names, pax records) shape the member after them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::Deserialize;
 
@@ -16,10 +16,11 @@ use super::{
     Codec, Config, Exclusion, FAILED, FATAL, FEED, Mode, TRAILER, WINDOW, escaped, lines,
     open_failure, read, trimmed,
 };
-use crate::Stream;
+use crate::constants::MAX_LINKS;
 use crate::glob::CompiledGlob;
 use crate::request::{Opening, Reply, Request};
 use crate::task::{File, Host};
+use crate::{Stream, latin1_bytes};
 
 /// The archive's input.
 const ARCHIVE: u32 = 1;
@@ -767,13 +768,26 @@ fn normalized(path: &[u8]) -> Vec<Vec<u8>> {
     parts
 }
 
+/// Where `-d` looks for a name landing at `path` with these components:
+/// the root for one that names the root itself, the base for one stripped
+/// to nothing.
+fn spot<'p>(path: &'p [u8], parts: &[Vec<u8>]) -> &'p [u8] {
+    match trimmed(path) {
+        [] => b"/",
+        place if parts.is_empty() => place,
+        _ => path,
+    }
+}
+
 /// The run's state across members.
 struct Run<'c, 'h> {
     config: &'c Config,
     host: &'h Host,
     /// Every stderr line so far, in the order GNU says them.
     notices: Vec<Vec<u8>>,
-    removed: HashSet<Vec<u8>>,
+    /// Each prefix said removed, and from what: member names or hard
+    /// link targets.
+    removed: HashSet<(&'static str, Vec<u8>)>,
     selection: Selection,
     failed: bool,
     /// `-d` found a member that differs or is not there: tar's exit 1.
@@ -891,7 +905,9 @@ impl Run<'_, '_> {
     /// `--compare` reports it: its name under -v, then a line for each way
     /// the two differ, the mode, the time and the size before the contents,
     /// which are read only when the sizes agree. A directory is held to its
-    /// type and mode, a link to what it holds. Owners are not compared: no
+    /// type and mode, a link to what it holds, a hard link to the file its
+    /// target names, and under -h a link in a member's place stands for
+    /// what it leads to. Owners are not compared: no
     /// backend numbers them. False when the input ended inside the member.
     async fn compare(
         &mut self,
@@ -933,6 +949,10 @@ impl Run<'_, '_> {
             }
             return input.skip(member.size).await;
         }
+        if member.kind == Kind::Hard {
+            self.compare_link(member, path, shown).await;
+            return input.skip(member.size).await;
+        }
         if !matches!(member.kind, Kind::File | Kind::Dir | Kind::Other(_)) {
             return input.skip(member.size).await;
         }
@@ -941,8 +961,19 @@ impl Run<'_, '_> {
                 path: path.to_vec(),
             })
             .await;
+        let (link, _) = host
+            .ask(Request::Readlink {
+                path: path.to_vec(),
+            })
+            .await;
         let Some(kind) = found.kind.as_deref() else {
-            self.absent(shown, "stat");
+            // A link to nothing is a link, the wrong type, unless -h
+            // follows it.
+            if link.target.is_some() && !config.dereference {
+                self.differ(shown, "File type differs");
+            } else {
+                self.absent(shown, "stat");
+            }
             return input.skip(member.size).await;
         };
         let wanted = if member.kind == Kind::Dir {
@@ -950,12 +981,7 @@ impl Run<'_, '_> {
         } else {
             "file"
         };
-        let (link, _) = host
-            .ask(Request::Readlink {
-                path: path.to_vec(),
-            })
-            .await;
-        if kind != wanted || link.target.is_some() {
+        if kind != wanted || (link.target.is_some() && !config.dereference) {
             self.differ(shown, "File type differs");
             return input.skip(member.size).await;
         }
@@ -1007,15 +1033,125 @@ impl Run<'_, '_> {
         reply.target.is_some()
     }
 
-    /// Say once a run each prefix a member's name loses.
-    fn announce(&mut self, name: &[u8]) {
+    /// Say once a run each prefix a member's name, or a hard link's
+    /// target (`what`), loses.
+    fn announce(&mut self, name: &[u8], what: &'static str) {
         if self.config.absolute {
             return;
         }
         let prefix = prefix(name);
-        if !prefix.is_empty() && self.removed.insert(prefix.to_vec()) {
-            let line = [b"tar: Removing leading `", prefix, b"' from member names"].concat();
+        if !prefix.is_empty() && self.removed.insert((what, prefix.to_vec())) {
+            let line = [
+                b"tar: Removing leading `",
+                prefix,
+                b"' from ",
+                what.as_bytes(),
+            ]
+            .concat();
             self.say(line);
+        }
+    }
+
+    /// A hard link's target as `--transform` leaves it, past what GNU
+    /// removes from its front.
+    fn linked(&self, member: &Member) -> Vec<u8> {
+        let mut name = self.config.transformed(&member.target, Scope::Hard);
+        if !self.config.absolute {
+            let lost = prefix(&name).len();
+            name.drain(..lost);
+        }
+        name
+    }
+
+    /// Where a name, its front already cut, lands: the root it goes under,
+    /// none for one `-P` or an absolute `--one-top-level` places, and its
+    /// components there.
+    fn landing(&self, name: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
+        let config = self.config;
+        if config.absolute && config.strip == 0 {
+            let joined = if name.starts_with(b"/") {
+                name.to_vec()
+            } else {
+                [&config.base[..], b"/", name].concat()
+            };
+            (Vec::new(), normalized(&joined))
+        } else if config.top.as_ref().is_some_and(|top| top.starts_with(b"/")) {
+            (Vec::new(), self.parts(name))
+        } else {
+            (config.base.clone(), self.parts(name))
+        }
+    }
+
+    /// Whether a name stands where `-d` looks: what a link there leads to
+    /// under `-h`, else the name itself, a link to nothing included.
+    async fn stands(&self, path: &[u8]) -> bool {
+        if self.config.dereference {
+            self.host.stat(path).await.is_some()
+        } else {
+            self.taken(path).await
+        }
+    }
+
+    /// Where a name leads, as a lookup goes: through each link on the way,
+    /// the last one too under `-h`. No backend keeps a second name for a
+    /// file, so two names are one file only when they lead to one place.
+    async fn resolved(&self, path: &[u8]) -> Vec<Vec<u8>> {
+        let mut pending: VecDeque<Vec<u8>> =
+            path.split(|&b| b == b'/').map(<[u8]>::to_vec).collect();
+        let mut parts: Vec<Vec<u8>> = Vec::new();
+        let mut hops = 0;
+        while let Some(part) = pending.pop_front() {
+            match &part[..] {
+                b"" | b"." => continue,
+                b".." => {
+                    parts.pop();
+                    continue;
+                }
+                _ => parts.push(part),
+            }
+            if hops == MAX_LINKS || (pending.is_empty() && !self.config.dereference) {
+                continue;
+            }
+            let path = [b"/".as_slice(), &parts.join(&b'/')].concat();
+            let (reply, _) = self.host.ask(Request::Readlink { path }).await;
+            let Some(target) = reply.target.as_deref().and_then(latin1_bytes) else {
+                continue;
+            };
+            hops += 1;
+            parts.pop();
+            if target.starts_with(b"/") {
+                parts.clear();
+            }
+            for step in target.rsplit(|&b| b == b'/') {
+                pending.push_front(step.to_vec());
+            }
+        }
+        parts
+    }
+
+    /// A hard link member against the two names in its place, as
+    /// `--compare` holds one: each must stand, its own name first, and
+    /// lead where the other does.
+    async fn compare_link(&mut self, member: &Member, path: &[u8], shown: &[u8]) {
+        if !self.stands(path).await {
+            self.absent(shown, "stat");
+            return;
+        }
+        let name = self.linked(member);
+        let called = compared(&name, self.config.strip);
+        let (base, parts) = self.landing(&name);
+        let joined = [&base[..], b"/", &parts.join(&b'/')].concat();
+        let place = spot(&joined, &parts);
+        if called.is_empty() || !self.stands(place).await {
+            self.absent(called, "stat");
+            return;
+        }
+        if self.resolved(path).await != self.resolved(place).await {
+            let what = format!(
+                "Not linked to {}",
+                String::from_utf8_lossy(&escaped(called))
+            );
+            self.differ(shown, &what);
         }
     }
 
@@ -1079,28 +1215,12 @@ impl Run<'_, '_> {
             let lost = prefix(&target).len();
             target.drain(..lost);
         }
-        let (base, parts) = if config.absolute && config.strip == 0 {
-            let joined = if target.starts_with(b"/") {
-                target.clone()
-            } else {
-                [&config.base[..], b"/", &target].concat()
-            };
-            (Vec::new(), normalized(&joined))
-        } else if config.top.as_ref().is_some_and(|top| top.starts_with(b"/")) {
-            (Vec::new(), self.parts(&target))
-        } else {
-            (config.base.clone(), self.parts(&target))
-        };
+        let (base, parts) = self.landing(&target);
         let shown = parts.join(&b'/');
         let path = [&base[..], b"/", &shown].concat();
         if config.mode == Mode::Diff {
             let called = compared(&target, config.strip);
-            // A member that names the root itself stands where the base is.
-            let place = match trimmed(&path) {
-                [] => b"/".as_slice(),
-                place if parts.is_empty() => place,
-                _ => &path[..],
-            };
+            let place = spot(&path, &parts);
             return self.compare(input, member, place, called).await;
         }
         match member.kind {
@@ -1390,13 +1510,17 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
             member.kind = Kind::Dir;
         }
         let target = config.transformed(&member.name, Scope::Regular);
-        run.announce(&target);
+        run.announce(&target, "member names");
         if !run.selection.hit(&member.name) || run.selection.excluded(&member.name) {
             if input.skip(member.size).await {
                 continue;
             }
             cut = true;
             break;
+        }
+        if member.kind == Kind::Hard {
+            let link = config.transformed(&member.target, Scope::Hard);
+            run.announce(&link, "hard link targets");
         }
         if !std::mem::replace(&mut selected, true) && !config.refusal.is_empty() {
             host.warn(&lines(&config.refusal));

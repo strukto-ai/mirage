@@ -424,6 +424,23 @@ async def _run_exec(
     return io
 
 
+def _past_failure(
+    chain: list[tuple[int, FindAction | None]], place: int
+) -> int:
+    """Where a row's chain takes up once the ``-delete`` at ``place`` has
+    failed: past the ``ELSE_PLACE`` that names it, or the chain's end
+    when the row reaches nothing more.
+
+    Args:
+        chain (list[tuple[int, FindAction | None]]): the row's steps.
+        place (int): the place of the ``-delete`` that failed.
+    """
+    for at in range(len(chain) - 1):
+        if chain[at][0] == find_types.ELSE_PLACE and chain[at + 1][0] == place:
+            return at + 2
+    return len(chain)
+
+
 async def _delete_row(
     ps: PathSpec,
     vfs: Files | None,
@@ -925,8 +942,10 @@ async def _apply_find_actions(
     ``-delete`` runs at its position, so a later ``-exec`` sees the row
     gone, and a row it cannot delete gets GNU's line and find's exit 1:
     the ``-delete`` is false, so the row goes on to what its evaluation
-    reached past it (after an ``ELSE_PLACE``), the next ``-o`` term's
-    actions, or ends there. ``-ls`` renders the stat find already holds,
+    reached past that failure (after the ``ELSE_PLACE`` that names the
+    ``-delete``), the next ``-o`` term's actions, or ends there; a
+    second ``-delete`` of a row the first removed fails so. ``-ls``
+    renders the stat find already holds,
     as GNU's does: GNU stats a start point when it opens the walk and any
     other row only when a test needs it (``-size``, ``-mtime``, ``-newer``,
     ``-empty``; ``-name`` and ``-type`` read the directory entry), so
@@ -1141,7 +1160,7 @@ async def _apply_find_actions(
                     if place < len(actions)
                 ]
             )
-            steps = iter(chain)
+            at = 0
             # A -quit after a command run for the row or a -delete is
             # reached only once each has succeeded, which ends the rows
             # here.
@@ -1155,7 +1174,9 @@ async def _apply_find_actions(
                 if stats and (statted or match.virtual in start_virtuals)
                 else None
             )
-            for position, action in steps:
+            while at < len(chain):
+                position, action = chain[at]
+                at += 1
                 if action is None:
                     if position == find_types.QUIT_PLACE:
                         quits = True
@@ -1250,12 +1271,8 @@ async def _apply_find_actions(
                     if not deleted:
                         failed = True
                         # A -delete that fails is false, and the row goes
-                        # on to what its evaluation reached past it.
-                        if not any(
-                            place == find_types.ELSE_PLACE
-                            for place, _ in steps
-                        ):
-                            break
+                        # on to what its evaluation reached past that.
+                        at = _past_failure(chain, position)
                 else:
                     put(
                         route(action.file),

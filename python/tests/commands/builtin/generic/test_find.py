@@ -2410,6 +2410,164 @@ GNU_FIND = [
         "find: cannot delete 'd/a': Directory not empty\n",
         0,
     ),
+    (
+        "echo x > f; find f -delete ! -delete -print; echo $?; ls",
+        "f\n1\n",
+        "find: cannot delete 'f': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; find f -delete -delete; echo $?; ls",
+        "1\n",
+        "find: cannot delete 'f': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; find f -delete -delete -print; echo $?; ls",
+        "1\n",
+        "find: cannot delete 'f': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; find f -delete -o -delete; echo $?; ls",
+        "0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; find f \\( -delete -o -true \\) -delete "
+        "-print; echo $?; ls",
+        "1\n",
+        "find: cannot delete 'f': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; find f \\( -delete -o -true \\) ! -delet"
+        "e -print; echo $?; ls",
+        "f\n1\n",
+        "find: cannot delete 'f': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; find f -delete -print ! -delete -print"
+        "f 'again %p\\n'; echo $?; ls",
+        "f\nagain f\n1\n",
+        "find: cannot delete 'f': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; find f -delete \\( -delete -o -print \\); echo $?; ls",
+        "f\n1\n",
+        "find: cannot delete 'f': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; find f -delete \\( -delete -print -o -p"
+        "rintf 'gone %p\\n' \\); echo $?; ls",
+        "gone f\n1\n",
+        "find: cannot delete 'f': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; find f ! -delete -o ! -delete -print; echo $?; ls",
+        "f\n1\n",
+        "find: cannot delete 'f': No such file or directory\n",
+        0,
+    ),
+    (
+        "echo x > f; find f -delete -exec touch {} \\; -dele"
+        "te -print; echo $?; ls",
+        "f\n0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; find f -delete ! -delete -quit; echo $?; ls",
+        "1\n",
+        "find: cannot delete 'f': No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/f; find d -delete ! -de"
+        "lete -print; echo $?; ls",
+        "d/e/f\nd/e\nd\n1\n",
+        "find: cannot delete 'd/e/f': No such file or directory\n"
+        "find: cannot delete 'd/e': No such file or directory\n"
+        "find: cannot delete 'd': No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/f; find d -depth -type "
+        "d \\( -delete -o -print \\) ! -delete -printf 'twice"
+        " %p\\n'; echo $?; ls -R",
+        "d/e\ntwice d/e\nd\ntwice d\n1\n.:\nd\n\n./d:\ne\n\n./d/e:\nf\n",
+        "find: cannot delete 'd/e': Directory not empty\n"
+        "find: cannot delete 'd/e': Directory not empty\n"
+        "find: cannot delete 'd': Directory not empty\n"
+        "find: cannot delete 'd': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/f; find d -type d -dele"
+        "te -o -type d ! -delete -print; echo $?; ls -R",
+        "d/e\nd\n1\n.:\nd\n\n./d:\ne\n\n./d/e:\nf\n",
+        "find: cannot delete 'd/e': Directory not empty\n"
+        "find: cannot delete 'd/e': Directory not empty\n"
+        "find: cannot delete 'd': Directory not empty\n"
+        "find: cannot delete 'd': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/f; find d -type d ! -de"
+        "lete ! -delete -print; echo $?; ls -R",
+        "d/e\nd\n1\n.:\nd\n\n./d:\ne\n\n./d/e:\nf\n",
+        "find: cannot delete 'd/e': Directory not empty\n"
+        "find: cannot delete 'd/e': Directory not empty\n"
+        "find: cannot delete 'd': Directory not empty\n"
+        "find: cannot delete 'd': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/f; find d -type d ! -de"
+        "lete -delete -print; echo $?; ls -R",
+        "1\n.:\nd\n\n./d:\ne\n\n./d/e:\nf\n",
+        "find: cannot delete 'd/e': Directory not empty\n"
+        "find: cannot delete 'd/e': Directory not empty\n"
+        "find: cannot delete 'd': Directory not empty\n"
+        "find: cannot delete 'd': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; echo x > d/e/f; find d -type d \\( -d"
+        "elete -o -printf 'kept %p\\n' \\) \\( -delete -o -pri"
+        "ntf 'still %p\\n' \\); echo $?; ls -R",
+        "kept d/e\n"
+        "still d/e\n"
+        "kept d\n"
+        "still d\n"
+        "1\n"
+        ".:\n"
+        "d\n"
+        "\n"
+        "./d:\n"
+        "e\n"
+        "\n"
+        "./d/e:\n"
+        "f\n",
+        "find: cannot delete 'd/e': Directory not empty\n"
+        "find: cannot delete 'd/e': Directory not empty\n"
+        "find: cannot delete 'd': Directory not empty\n"
+        "find: cannot delete 'd': Directory not empty\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; find f g -delete ! -delete"
+        " -print; echo $?; ls",
+        "f\ng\n1\n",
+        "find: cannot delete 'f': No such file or directory\n"
+        "find: cannot delete 'g': No such file or directory\n",
+        0,
+    ),
 ]
 
 

@@ -201,12 +201,14 @@ describe('what follows a failed -delete', () => {
   it('comes after an ELSE_PLACE', () => {
     const remove = act('delete', 0)
     const shown = act('print', 1)
-    // -delete -o -print: the print is only for a -delete that failed.
-    expect(places({ op: 'or', kids: [remove, shown] })).toEqual([0, ELSE_PLACE, 1])
+    // -delete -o -print: the print is only for a -delete that failed,
+    // which the place after the ELSE_PLACE names.
+    expect(places({ op: 'or', kids: [remove, shown] })).toEqual([0, ELSE_PLACE, 0, 1])
     // ! -delete -print, the same.
     expect(places({ op: 'and', kids: [{ op: 'not', kid: remove }, shown] })).toEqual([
       0,
       ELSE_PLACE,
+      0,
       1,
     ])
     // -delete -print: a failure ends the entry, so nothing is added.
@@ -218,7 +220,7 @@ describe('what follows a failed -delete', () => {
       kids: [remove, { op: 'and', kids: [{ op: 'name', pattern: '*.md', icase: false }, shown] }],
     }
     expect(places(named)).toEqual([0])
-    expect(places(named, { name: 'a.md' })).toEqual([0, ELSE_PLACE, 1])
+    expect(places(named, { name: 'a.md' })).toEqual([0, ELSE_PLACE, 0, 1])
   })
 
   it('gives a -delete reached past a failure its own ELSE_PLACE', () => {
@@ -228,15 +230,54 @@ describe('what follows a failed -delete', () => {
       op: 'and',
       kids: [{ op: 'or', kids: [first, act('delete', 1), act('print', 2)] }, act('print0', 3)],
     }
-    expect(places(tree)).toEqual([0, 3, ELSE_PLACE, 1, 3, ELSE_PLACE, 2, 3])
+    expect(places(tree)).toEqual([0, 3, ELSE_PLACE, 0, 1, 3, ELSE_PLACE, 1, 2, 3])
     // -delete -o -print -quit: the quit waits for the failure too.
     const waiting: Quit = { op: 'quit', fired: [] }
     const quits: PredNode = {
       op: 'or',
       kids: [first, { op: 'and', kids: [act('print', 1), waiting] }],
     }
-    expect(places(quits)).toEqual([0, ELSE_PLACE, 1, QUIT_PLACE])
+    expect(places(quits)).toEqual([0, ELSE_PLACE, 0, 1, QUIT_PLACE])
     expect(waiting.fired).toEqual([])
+  })
+
+  it('gives a -delete that fails after one that succeeded its own place', () => {
+    const first = act('delete', 0)
+    const second = act('delete', 1)
+    const shown = act('print', 2)
+    const either: PredNode = { op: 'or', kids: [first, { op: 'true' }] }
+    // -delete ! -delete -print: only the second failing reaches the print,
+    // and the first failing reaches nothing.
+    expect(places({ op: 'and', kids: [first, { op: 'not', kid: second }, shown] })).toEqual([
+      0,
+      1,
+      ELSE_PLACE,
+      1,
+      2,
+    ])
+    // ( -delete -o -true ) -delete -print: the first failing goes on to the
+    // second, whose own failure ends the entry either way.
+    expect(places({ op: 'and', kids: [either, second, shown] })).toEqual([
+      0,
+      1,
+      2,
+      ELSE_PLACE,
+      0,
+      1,
+      2,
+    ])
+    // ( -delete -o -true ) ! -delete -print: one place for the second's
+    // failure, whichever way the first went.
+    expect(places({ op: 'and', kids: [either, { op: 'not', kid: second }, shown] })).toEqual([
+      0,
+      1,
+      ELSE_PLACE,
+      0,
+      1,
+      ELSE_PLACE,
+      1,
+      2,
+    ])
   })
 })
 

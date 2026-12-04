@@ -2193,6 +2193,520 @@
       "rc=1\nt\nt/d\n",
       "cp: failed to clone 't/d/f' from 's/d/f': Operation not supported\n",
       0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLv --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLv s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLb s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLb --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLbv --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLf s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLf --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLbf s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLbf --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLbfv --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --remove-destination s/. t; echo $?; ls t",
+      "1\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --remove-destination --reflink=always s/. t; echo $?; ls t",
+      "1\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLv --remove-destination --reflink=always s/. t; echo $?; ls t",
+      "1\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLn s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLn --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --update=none --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --update=none-fail --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: not replacing 't/./f'\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLu --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLu s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --attributes-only s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --attributes-only --reflink=always s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; echo y > s/g; cp -rL s/. t; echo $?; cat t/f t/g; ls t",
+      "1\nx\ny\nf\ng\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --reflink=auto s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rL s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rL --reflink=always s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rLb --reflink=always s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rLv --reflink=always s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s; echo x > f; ln -s ../f s/f; cp -rL --reflink=always s/. .; echo $?; cat f; ls",
+      "1\nx\nf\ns\n",
+      "cp: 's/./f' and '././f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s; echo x > f; ln -s ../f s/f; cp -rL s/. .; echo $?; cat f; ls",
+      "1\nx\nf\ns\n",
+      "cp: 's/./f' and '././f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -L --reflink=always s/f t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp --reflink=always s/f t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -L s/f t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -Lb --reflink=always s/f t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -Lbf --reflink=always s/f t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -L --remove-destination --reflink=always s/f t; echo $?; ls t",
+      "1\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; cp --reflink=always f f; echo $?; cat f",
+      "1\nx\n",
+      "cp: 'f' and 'f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; cp -bf --reflink=always f f; echo $?; cat f; ls",
+      "1\nx\nf\n",
+      "cp: failed to clone 'f~' from 'f': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > f; cp -bfv --reflink=always f f; echo $?; cat f; ls",
+      "'f' -> 'f~'\n1\nx\nf\n",
+      "cp: failed to clone 'f~' from 'f': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > f; ln -s f l; cp --reflink=always l f; echo $?; cat f",
+      "1\nx\n",
+      "cp: 'l' and 'f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; ln -s f l; cp --reflink=always f l; echo $?; cat f",
+      "1\nx\n",
+      "cp: 'f' and 'l' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLl s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLlv s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLi s/. t < /dev/null; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; echo y | cp -rLi s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLp s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --backup=numbered s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --update=all s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL --update=older s/. t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLT s t; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/f' and 't/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL s t; echo $?; cat t/f; ls t t/s",
+      "0\nx\nt:\nf\ns\n\nt/s:\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rL -t t s/.; echo $?; cat t/f; ls t",
+      "1\nx\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s r t; echo x > r/f; ln -s ../r s/d; ln -s ../r t/d; cp -rL s/. t; echo $?; cat r/f; ls t r",
+      "1\nx\nr:\nf\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s r t; echo x > r/f; ln -s ../r s/d; ln -s ../r t/d; cp -rL --reflink=always s/. t; echo $?; cat r/f; ls t r",
+      "1\nx\nr:\nf\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s r t; echo x > r/f; ln -s ../r/f s/f; ln -s ../r/f t/f; cp -rL s/. t; echo $?; cat r/f; ls t r",
+      "1\nx\nr:\nf\n\nt:\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s r t; echo x > r/f; ln -s ../r/f s/f; ln -s ../r/f t/f; cp -rL --reflink=always s/. t; echo $?; cat r/f; ls t r",
+      "1\nx\nr:\nf\n\nt:\nf\n",
+      "cp: 's/./f' and 't/./f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; echo z > t/d/g; ln -s ../t/d s/d; echo y > s/a; cp -rL s/. t; echo $?; cat t/d/f t/a; ls t t/d",
+      "1\nx\ny\nt:\na\nd\n\nt/d:\nf\ng\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s/k t/k; echo x > t/k/f; ln -s ../../t/k/f s/k/f; cp -rL s/. t; echo $?; cat t/k/f; ls t/k",
+      "1\nx\nf\n",
+      "cp: 's/./k/f' and 't/./k/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s/k t/k; echo x > t/k/f; ln -s ../../t/k/f s/k/f; cp -rL --reflink=always s/. t; echo $?; cat t/k/f; ls t/k",
+      "1\nx\nf\n",
+      "cp: 's/./k/f' and 't/./k/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d/e; echo x > t/d/e/f; ln -s ../t/d s/d; cp -rL --reflink=always s/. t; echo $?; cat t/d/e/f; ls -R t",
+      "1\nx\nt:\nd\n\nt/d:\ne\n\nt/d/e:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir -p s t r; echo x > t/f; mkdir r/q; ln -s ../../t/f r/q/f; ln -s ../r/q s/q; mkdir t/q; ln -s ../f t/q/f; cp -rL s/. t; echo $?; cat t/f; ls t t/q",
+      "1\nx\nt:\nf\nq\n\nt/q:\nf\n",
+      "cp: 's/./q/f' and 't/./q/f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; echo old > f~; cp -bf --reflink=always f f; echo $?; cat f f~; ls",
+      "1\nx\nf\nf~\n",
+      "cp: failed to clone 'f~' from 'f': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > f; cp --backup=numbered -f --reflink=always f f; echo $?; cat f; ls -a",
+      "1\nx\n.\n..\nf\n",
+      "cp: failed to clone 'f.~1~' from 'f': Operation not supported\n",
+      0
+    ],
+    ["echo x > f; cp -bf f f; echo $?; cat f f~; ls", "0\nx\nx\nf\nf~\n", "", 0],
+    [
+      "echo x > f; ln -s f l; cp -bf --reflink=always l f; echo $?; cat f; ls",
+      "1\nx\nf\nl\n",
+      "cp: 'l' and 'f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; ln -s f l; cp -bf --reflink=always f l; echo $?; cat f; ls",
+      "1\nx\nf\nl\n",
+      "cp: failed to clone 'l' from 'f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir d; echo x > d/f; cp -bf --reflink=always d/f d; echo $?; cat d/f; ls d",
+      "1\nx\nf\n",
+      "cp: 'd/f' and 'd/f' are the same file\n",
+      0
+    ],
+    [
+      "mkdir d; echo x > d/f; cp -bfv --reflink=always d/f d/f; echo $?; cat d/f; ls d",
+      "'d/f' -> 'd/f~'\n1\nx\nf\n",
+      "cp: failed to clone 'd/f~' from 'd/f': Operation not supported\n",
+      0
+    ],
+    ["echo x > f; cp -bf --reflink=auto f f; echo $?; cat f f~; ls", "0\nx\nx\nf\nf~\n", "", 0],
+    [
+      "mkdir -p s/d r t; echo x > s/d/f; ln -s ../r t/d; cp -r s/. t; echo $?; ls r t",
+      "1\nr:\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s/d r t; echo x > s/d/f; ln -s ../r t/d; cp -rL s/. t; echo $?; ls r t",
+      "1\nr:\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s q r t; echo x > q/f; ln -s ../q s/d; ln -s ../r t/d; cp -rL s/. t; echo $?; ls r t",
+      "1\nr:\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s q r t; echo x > q/f; ln -s ../q s/d; ln -s ../r t/d; cp -rLb s/. t; echo $?; ls r t",
+      "0\nr:\n\nt:\nd\nd~\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s q r t; echo x > q/f; ln -s ../q s/d; ln -s ../r t/d; cp -rL --remove-destination s/. t; echo $?; ls r t",
+      "1\nr:\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s q r t; echo x > q/f; ln -s ../q s/d; ln -s ../r t/d; cp -rLn s/. t; echo $?; ls r t",
+      "1\nr:\n\nt:\nd\n",
+      "cp: cannot overwrite non-directory 't/./d' with directory 's/./d'\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rLn s/. t; echo $?; cat t/d/f; ls t t/d",
+      "0\nx\nt:\nd\n\nt/d:\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rL --update=none-fail s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: not replacing 't/./d/f'\n",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rLl s/. t; echo $?; cat t/d/f; ls t t/d",
+      "0\nx\nt:\nd\n\nt/d:\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s t/d; echo x > t/d/f; ln -s ../t/d s/d; cp -rL --remove-destination s/. t; echo $?; cat t/d/f; ls t t/d",
+      "1\nx\nt:\nd\n\nt/d:\nf\n",
+      "cp: 's/./d' and 't/./d' are the same file\n",
+      0
+    ],
+    [
+      "mkdir s t; echo x > t/f; ln -s ../t/f s/f; cp -rLnv s/. t; echo $?; cat t/f; ls t",
+      "0\nx\nf\n",
+      "",
+      0
+    ],
+    [
+      "mkdir d; echo x > d/f; cp -bf d/f d; echo $?; cat d/f; ls d",
+      "1\nx\nf\n",
+      "cp: 'd/f' and 'd/f' are the same file\n",
+      0
+    ],
+    ["mkdir d; echo x > d/f; cp -bf d/f d/f; echo $?; cat d/f; ls d", "0\nx\nf\nf~\n", "", 0],
+    [
+      "echo x > f; cp -bf f .; echo $?; cat f; ls",
+      "1\nx\nf\n",
+      "cp: 'f' and './f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; cp -bf ./f f; echo $?; cat f; ls",
+      "1\nx\nf\n",
+      "cp: './f' and 'f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; cp -bf f ./f; echo $?; cat f; ls",
+      "1\nx\nf\n",
+      "cp: 'f' and './f' are the same file\n",
+      0
+    ],
+    [
+      "echo x > f; cp -bf -t . f; echo $?; cat f; ls",
+      "1\nx\nf\n",
+      "cp: 'f' and './f' are the same file\n",
+      0
+    ],
+    ["echo x > f; cp -bfT f f; echo $?; cat f; ls", "0\nx\nf\nf~\n", "", 0],
+    [
+      "mkdir d; echo x > d/f; cd d; cp -bf f ../d; echo $?; ls",
+      "1\nf\n",
+      "cp: 'f' and '../d/f' are the same file\n",
+      0
     ]
   ],
   "cross_mount": [
@@ -3122,6 +3636,126 @@
       "echo a > f; echo b > g; test -e .arm; cp -f f g; echo rc=$?; cat g",
       "rc=0\na\n",
       "",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp --reflink=always f g; echo rc=$?; cat g",
+      "rc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -v --reflink=always f g; echo rc=$?; cat g",
+      "'f' -> 'g'\nrc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -f --reflink=always f g; echo rc=$?; cat g",
+      "rc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -fv --reflink=always f g; echo rc=$?; cat g",
+      "'f' -> 'g'\nrc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -b --reflink=always f g; echo rc=$?; ls; cat g",
+      "rc=1\nf\ng\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -bv --reflink=always f g; echo rc=$?; ls; cat g",
+      "'f' -> 'g' (backup: 'g~')\n'g~' -> 'g' (unbackup)\nrc=1\nf\ng\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp --remove-destination --reflink=always f g; echo rc=$?; ls",
+      "rc=1\nf\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp -v --remove-destination --reflink=always f g; echo rc=$?; ls",
+      "removed 'g'\n'f' -> 'g'\nrc=1\nf\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "echo x > f; echo old > g; cp --reflink=auto f g; echo rc=$?; cat g",
+      "rc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/s/f", "EACCES"],
+        ["copy", "/s/f", "EACCES"]
+      ],
+      "mkdir s t; echo x > s/f; echo old > t/f; cp -r --reflink=always s/. t; echo rc=$?; cat t/f",
+      "rc=1\nold\n",
+      "cp: cannot open 's/./f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/s/f", "EACCES"],
+        ["copy", "/s/f", "EACCES"]
+      ],
+      "mkdir s t; echo x > s/f; echo old > t/f; cp -rv --reflink=always s/. t; echo rc=$?; cat t/f",
+      "'s/./f' -> 't/./f'\nrc=1\nold\n",
+      "cp: cannot open 's/./f' for reading: Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["read", "/f", "EACCES"],
+        ["copy", "/f", "EACCES"]
+      ],
+      "mkdir t; echo x > f; echo old > t/f; cp --reflink=always f t; echo rc=$?; cat t/f",
+      "rc=1\nold\n",
+      "cp: cannot open 'f' for reading: Permission denied\n",
       0
     ]
   ],

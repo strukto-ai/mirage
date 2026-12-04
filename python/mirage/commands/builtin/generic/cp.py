@@ -1232,6 +1232,18 @@ async def copy_tree_links(
             )
             continue
         inside = resolved.rstrip("/") or "/"
+        followed = replace(PathSpec.from_str_path(inside), raw_path=shown)
+        # A directory that leads to its own destination is one file,
+        # unless the copy deals with each name below it instead: -n and
+        # --update=none[-fail] skip them, and -l finds each its own link
+        # (coreutils 9.7).
+        if inside == landing.rstrip("/") and not (
+            policy.no_clobber
+            or policy.update in ("none", "none-fail")
+            or refuse_link is not None
+        ):
+            errors.append(same_file_error("cp", followed, placed))
+            continue
         # A link into a directory it stands below, or into one being
         # copied above this tree, leads back into the copy.
         if virtual.startswith(inside.rstrip("/") + "/") or any(
@@ -1240,7 +1252,22 @@ async def copy_tree_links(
         ):
             errors.append(f"cp: cannot copy cyclic symbolic link '{shown}'")
             continue
-        followed = replace(PathSpec.from_str_path(inside), raw_path=shown)
+        # A link standing at the directory's name is no directory to copy
+        # into: a backup moves it aside, and nothing else gets past it.
+        if (
+            link_name(copies, placed) is not None
+            and await _clear_for_directory(
+                policy,
+                copies,
+                copies.relay_stat,
+                followed,
+                placed,
+                errors,
+                lines,
+            )
+            is None
+        ):
+            continue
         entries = await walk(
             copies.relay.readdir,
             copies.relay_stat,
@@ -2212,6 +2239,31 @@ def clone_failed(src: PathSpec, dst: PathSpec, why: FsCondition) -> str:
     )
 
 
+async def source_opens(
+    copies: TransferLinks, src: PathSpec, errors: list[str]
+) -> bool:
+    """Whether a file opens for reading, as cp opens its source before
+    it touches the destination; one that does not is that file's
+    failure, in cp's words.
+
+    Args:
+        copies (TransferLinks): the dispatcher's read.
+        src (PathSpec): the file.
+        errors (list[str]): collects the error line.
+    """
+    if is_stdin(src, dash=False):
+        return True
+    try:
+        data = await prime_stream(copies.relay.read(src))
+    except FS_ERRORS as exc:
+        errors.append(
+            f"cp: cannot open '{src.raw_path}' for reading: {fs_strerror(exc)}"
+        )
+        return False
+    await close_quietly(data)
+    return True
+
+
 async def refuse_clone(
     device_of: Callable[[str], str] | None,
     policy: TransferPolicy,
@@ -2232,7 +2284,9 @@ async def refuse_clone(
     A backup cp made is put back, so what stood at the destination
     stays, and ``-v`` names both moves. Under ``--remove-destination``
     it is removed, a link standing there itself, and nothing takes its
-    place. Otherwise a file standing there is left empty, as cp's open
+    place. cp then opens the source, and one that does not open is the
+    failure it names, with the destination as those steps left it.
+    Otherwise a file standing there is left empty, as cp's open
     leaves it; one the mount will not open is that file's failure, which
     ``-f`` removes instead. No mount clones a file, and one on another
     mount, a followed link's included, is EXDEV.
@@ -2287,15 +2341,17 @@ async def refuse_clone(
             return
         if lines is not None:
             lines.append(transfer_line(src, target, None))
-        if unlink is None and dispatch is not None and stands:
-            try:
-                await dispatch("write", target, data=b"")
-            except FS_ERRORS as exc:
-                said = [copy_failed("cp", src, target, exc)]
-                if not await _removed_for_retry(
-                    remove_refused, target, exc, "cp", errors, said
-                ):
-                    return
+    if copies is not None and not await source_opens(copies, src, errors):
+        return
+    if backup is None and unlink is None and dispatch is not None and stands:
+        try:
+            await dispatch("write", target, data=b"")
+        except FS_ERRORS as exc:
+            said = [copy_failed("cp", src, target, exc)]
+            if not await _removed_for_retry(
+                remove_refused, target, exc, "cp", errors, said
+            ):
+                return
     owns = copies.owns if copies is not None else None
     crosses = (
         device_of(src.virtual) != device_of(target.virtual)
@@ -3245,6 +3301,21 @@ async def copy_entries(
             if len(errors) > error_count:
                 copied_all = False
             continue
+        if cmd_name == "cp" and entry.virtual == entry_dst.virtual:
+            # A followed link that leads to its own destination is one
+            # file: -n and --update=none[-fail] deal with the name first,
+            # a file is its own hard link already, and nothing else may
+            # touch it (coreutils 9.7).
+            error_count = len(errors)
+            if policy is not None and (
+                policy.no_clobber or policy.update in ("none", "none-fail")
+            ):
+                await overwrite_gate(policy, stat, entry, entry_dst, errors)
+            elif refuse_link is None:
+                errors.append(same_file_error("cp", entry, entry_dst))
+            if len(errors) > error_count:
+                copied_all = False
+            continue
         frees = remove_first is not None or (
             policy is not None and backup_displaces(policy.backup)
         )
@@ -3700,25 +3771,61 @@ async def cp_generic(
                 await overwrite_gate(policy, stat, src, target, errors)
             elif (
                 flags.force
+                and flags.backup is not None
                 and backup_displaces(flags.backup)
                 and flags.link is None
                 and src_kind == FileType.FILE
                 and src.raw_path == target.raw_path
+                and target is dst
             ):
                 # The manual's special case: with --force and --backup, a
                 # regular file named as its own destination is backed up,
-                # a copy, since the file stays where it is.
-                backup, ok = await make_backup(
-                    replace(policy, rename=None),
-                    strategy,
-                    stat,
-                    readdir,
-                    src,
-                    errors,
-                    copies,
-                )
-                if ok and backup is not None and flags.verbose:
-                    lines.append(transfer_line(src, backup, None))
+                # a copy, since the file stays where it is. Only the name
+                # typed twice is: one reached through a directory is the
+                # same file. --reflink=always wants that copy cloned too.
+                if clone is None:
+                    backup, ok = await make_backup(
+                        replace(policy, rename=None),
+                        strategy,
+                        stat,
+                        readdir,
+                        src,
+                        errors,
+                        copies,
+                    )
+                    if ok and backup is not None and flags.verbose:
+                        lines.append(transfer_line(src, backup, None))
+                    continue
+                try:
+                    backup_at = await backup_target(
+                        copies.relay.readdir
+                        if copies is not None
+                        else readdir,
+                        src,
+                        flags.backup,
+                        flags.suffix,
+                    )
+                except FS_ERRORS as exc:
+                    errors.append(
+                        f"cp: cannot backup '{src.raw_path}': "
+                        f"{fs_strerror(exc)}"
+                    )
+                    continue
+                if backup_at is not None:
+                    await refuse_clone(
+                        device_of,
+                        replace(policy, backup=None),
+                        stat,
+                        readdir,
+                        dispatch,
+                        None,
+                        remove_refused,
+                        copies,
+                        errors,
+                        lines if flags.verbose else None,
+                        src,
+                        backup_at,
+                    )
             elif flags.link != "hard" or src_is_dir:
                 errors.append(same_file_error("cp", src, target))
             continue

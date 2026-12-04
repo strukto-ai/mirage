@@ -835,6 +835,7 @@ async def tar(
             "preserve": flags.preserve,
             "umask": umask if set_attrs is not None else None,
             "touch": flags.touch,
+            "dereference": flags.deref,
             "to_stdout": flags.to_stdout,
             "base": byte_view(extract_dest(dest, cwd).rstrip("/")),
             "refusal": [byte_view(line) for line in refusal],
