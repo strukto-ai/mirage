@@ -121,6 +121,47 @@ async def test_a_run_ends_before_a_listing_and_at_a_failure():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "depth_first,expected",
+    [
+        (False, [(["/b/a"], ["/", "/b"]), (["/b/c"], ["/", "/b", "/b/c"])]),
+        (
+            True,
+            [
+                (["/b/a"], ["/", "/b"]),
+                (["/b/c", "/b/d"], ["/", "/b", "/b/c"]),
+            ],
+        ),
+    ],
+)
+async def test_a_run_ends_before_empty_lists_a_directory(
+    depth_first, expected
+):
+    tree = {"/": ["/b/"], "/b": ["/b/a", "/b/c/", "/b/d"], "/b/c": []}
+    listed: list[str] = []
+    seen: list[tuple[list[str], list[str]]] = []
+
+    async def readdir(path: PathSpec) -> list[str]:
+        listed.append(path.virtual)
+        return tree[path.virtual]
+
+    async def stat(path: PathSpec) -> FileStat:
+        if path.virtual == "/":
+            return FileStat(name="", type=FileType.DIRECTORY)
+        return FileStat(name=path.virtual, type=FileType.FILE, size=0)
+
+    async for run in walk_find(
+        PathSpec.from_str_path("/"),
+        readdir=readdir,
+        stat=stat,
+        args=FindArgs(empty=True, depth_first=depth_first),
+    ):
+        seen.append((run, list(listed)))
+
+    assert seen[: len(expected)] == expected
+
+
+@pytest.mark.asyncio
 async def test_a_run_holds_at_most_run_rows():
     names = [f"/{i:04}" for i in range(RUN_ROWS * 2 + 1)]
 

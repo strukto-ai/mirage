@@ -378,6 +378,9 @@ async def walk_find(
             if child is None:
                 frames.pop()
                 if args.depth_first and judged:
+                    if need_empty and run:
+                        yield run
+                        run, told = [], failures()
                     kept = await judge(p, "d", depth, known)
                     if failures() != told or len(run) == RUN_ROWS:
                         yield run
@@ -407,6 +410,9 @@ async def walk_find(
                         loops.append((trimmed, ancestor))
                     continue
                 inner = (*above, (trimmed, here))
+            if need_empty and kind == "d" and run:
+                yield run
+                run, told = [], failures()
             first = not args.depth_first or kind != "d"
             kept = first and await judge(trimmed, kind, depth + 1, found)
             if failures() != told or len(run) == RUN_ROWS:

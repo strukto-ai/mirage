@@ -104,6 +104,40 @@ describe('walkFind', () => {
     ])
   })
 
+  it.each([
+    [
+      false,
+      [
+        [['/b/a'], ['/', '/b']],
+        [['/b/c'], ['/', '/b', '/b/c']],
+      ],
+    ],
+    [
+      true,
+      [
+        [['/b/a'], ['/', '/b']],
+        [
+          ['/b/c', '/b/d'],
+          ['/', '/b', '/b/c'],
+        ],
+      ],
+    ],
+  ])('ends a run before -empty lists a directory, with -depth %s', async (depthFirst, expected) => {
+    const tree = makeDeps(
+      { '/': ['/b/'], '/b': ['/b/a', '/b/c/', '/b/d'], '/b/c': [] },
+      { '/': {}, '/b/a': { size: 0 }, '/b/d': { size: 0 } },
+    )
+    const listed: string[] = []
+    const readdir: WalkFindDeps['readdir'] = (path) => {
+      listed.push(path.virtual)
+      return tree.readdir(path)
+    }
+    const seen: [string[], string[]][] = []
+    for await (const run of walkFind(ROOT, { ...tree, readdir }, { empty: true, depthFirst }))
+      seen.push([run, [...listed]])
+    expect(seen.slice(0, expected.length)).toEqual(expected)
+  })
+
   it('holds at most RUN_ROWS in a run', async () => {
     const names = Array.from(
       { length: RUN_ROWS * 2 + 1 },
