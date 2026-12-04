@@ -2456,13 +2456,6 @@ GNU_TAR = [
         0,
     ),
     (
-        "mkdir d; echo x > d/f; tar -C d -cf a.tar .; echo "
-        "y > d/f; tar -C d -df a.tar; echo rc=$?",
-        "./f: Contents differ\nrc=1\n",
-        "",
-        0,
-    ),
-    (
         "mkdir d; echo x > d/f; tar -C d -cf a.tar .; chmod"
         " 700 d; tar -C d -df a.tar; echo rc=$?",
         ".: Mode differs\nrc=1\n",
@@ -2484,20 +2477,6 @@ GNU_TAR = [
         0,
     ),
     (
-        "mkdir d; echo x > d/f; tar -cf a.tar d; echo y > d"
-        "/f; chmod 700 d; tar -df a.tar; echo rc=$?",
-        "d: Mode differs\nd/f: Contents differ\nrc=1\n",
-        "",
-        0,
-    ),
-    (
-        "mkdir d; echo x > d/f; tar -cf a.tar d; echo y > d"
-        "/f; cd d; tar --strip-components=1 -df ../a.tar; echo rc=$?",
-        "f: Contents differ\nrc=1\n",
-        "tar: : Warning: Cannot stat: No such file or directory\n",
-        0,
-    ),
-    (
         "mkdir d; echo x > d/f; tar -cf a.tar d; cd d; tar "
         "--strip-components=1 -df ../a.tar; echo rc=$?",
         "rc=1\n",
@@ -2510,42 +2489,6 @@ GNU_TAR = [
         "rc=1\n",
         "tar: : Warning: Cannot stat: No such file or directory\n"
         "tar: : Warning: Cannot stat: No such file or directory\n",
-        0,
-    ),
-    (
-        "mkdir d; echo x > d/f; tar -cf a.tar ./d; echo y >"
-        " d/f; tar -df a.tar; echo rc=$?",
-        "./d/f: Contents differ\nrc=1\n",
-        "",
-        0,
-    ),
-    (
-        "mkdir d; echo x > d/f; tar -cf a.tar ./d; echo y >"
-        " d/f; tar --strip-components=1 -df a.tar; echo rc=$?",
-        "d/f: Contents differ\nrc=1\n",
-        "",
-        0,
-    ),
-    (
-        "mkdir d; echo x > d/f; tar -cf a.tar ./d; echo y >"
-        " d/f; cd d; tar --strip-components=2 -df ../a.tar; echo rc=$?",
-        "f: Contents differ\nrc=1\n",
-        "tar: : Warning: Cannot stat: No such file or directory\n",
-        0,
-    ),
-    (
-        "mkdir -p d/s; echo x > d/s/f; tar -C d -cf a.tar ."
-        "; echo y > d/s/f; rmdir d/none 2>/dev/null; tar -C"
-        " d -dvf a.tar; echo rc=$?",
-        "./\n./s/\n./s/f\n./s/f: Contents differ\nrc=1\n",
-        "",
-        0,
-    ),
-    (
-        "mkdir -p d/s; echo x > d/s/f; tar -C d -cf a.tar ."
-        "/s/; echo y > d/s/f; tar -C d -df a.tar; echo rc=$?",
-        "./s/f: Contents differ\nrc=1\n",
-        "",
         0,
     ),
     (
@@ -2585,27 +2528,6 @@ GNU_TAR = [
         0,
     ),
     (
-        "mkdir d; echo x > d/f; tar -C d -cf a.tar .; echo "
-        "y > d/f; tar -C d -dOf a.tar; echo rc=$?",
-        "rc=1\n",
-        "./f: Contents differ\n",
-        0,
-    ),
-    (
-        "mkdir d; echo x > d/f; tar -cf a.tar d/./f; echo y"
-        " > d/f; tar -df a.tar; echo rc=$?",
-        "d/./f: Contents differ\nrc=1\n",
-        "",
-        0,
-    ),
-    (
-        "mkdir d; echo x > d/f; tar -cf a.tar d//f; echo y "
-        "> d/f; tar -df a.tar; echo rc=$?",
-        "d//f: Contents differ\nrc=1\n",
-        "",
-        0,
-    ),
-    (
         "mkdir d1 d2; touch d1/x d2/y z w; echo z > list; t"
         "ar -cf a.tar d* -T list w; echo rc=$?; tar -tf a.tar",
         "rc=0\nd1/\nd1/x\nd2/\nd2/y\nz\nw\n",
@@ -2625,6 +2547,203 @@ GNU_TAR = [
         " d*; echo rc=$?; tar -tf a.tar",
         "rc=0\nd1/\nd2/\nz\nd1/\nd1/x\nd2/\nd2/y\n",
         "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; touch -d 2001-01-01 d/f; ta"
+        "r -C d -cf a.tar .; echo y > d/f; touch -d 2001-01"
+        "-01 d/f; tar -C d -df a.tar; echo rc=$?",
+        "./f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; touch -d 2001-01-01 d/f; ta"
+        "r -cf a.tar d; echo y > d/f; touch -d 2001-01-01 d"
+        "/f; chmod 700 d; tar -df a.tar; echo rc=$?",
+        "d: Mode differs\nd/f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; touch -d 2001-01-01 d/f; ta"
+        "r -cf a.tar d; echo y > d/f; touch -d 2001-01-01 d"
+        "/f; cd d; tar --strip-components=1 -df ../a.tar; echo rc=$?",
+        "f: Contents differ\nrc=1\n",
+        "tar: : Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; touch -d 2001-01-01 d/f; ta"
+        "r -cf a.tar ./d; echo y > d/f; touch -d 2001-01-01"
+        " d/f; tar -df a.tar; echo rc=$?",
+        "./d/f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; touch -d 2001-01-01 d/f; ta"
+        "r -cf a.tar ./d; echo y > d/f; touch -d 2001-01-01"
+        " d/f; tar --strip-components=1 -df a.tar; echo rc=$?",
+        "d/f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; touch -d 2001-01-01 d/f; ta"
+        "r -cf a.tar ./d; echo y > d/f; touch -d 2001-01-01"
+        " d/f; cd d; tar --strip-components=2 -df ../a.tar; echo rc=$?",
+        "f: Contents differ\nrc=1\n",
+        "tar: : Warning: Cannot stat: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir -p d/s; echo x > d/s/f; touch -d 2001-01-01 "
+        "d/s/f; tar -C d -cf a.tar .; echo y > d/s/f; touch"
+        " -d 2001-01-01 d/s/f; tar -C d -dvf a.tar; echo rc=$?",
+        "./\n./s/\n./s/f\n./s/f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/s; echo x > d/s/f; touch -d 2001-01-01 "
+        "d/s/f; tar -C d -cf a.tar ./s/; echo y > d/s/f; to"
+        "uch -d 2001-01-01 d/s/f; tar -C d -df a.tar; echo rc=$?",
+        "./s/f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; touch -d 2001-01-01 d/f; ta"
+        "r -C d -cf a.tar .; echo y > d/f; touch -d 2001-01"
+        "-01 d/f; tar -C d -dOf a.tar; echo rc=$?",
+        "rc=1\n",
+        "./f: Contents differ\n",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; touch -d 2001-01-01 d/f; ta"
+        "r -cf a.tar d/./f; echo y > d/f; touch -d 2001-01-"
+        "01 d/f; tar -df a.tar; echo rc=$?",
+        "d/./f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; touch -d 2001-01-01 d/f; ta"
+        "r -cf a.tar d//f; echo y > d/f; touch -d 2001-01-0"
+        "1 d/f; tar -df a.tar; echo rc=$?",
+        "d//f: Contents differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch -d 2001-01-01 d; tar -cf t.tar d; t"
+        "ouch -d 2002-02-02 d; tar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo x > d/f; touch -d 2001-01-01 d/f d; "
+        "tar -C d -cf a.tar .; touch -d 2002-02-02 d; tar -"
+        "C d -df a.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; ln -s f l; touch -h -d 2001-01-01 l; t"
+        "ar -cf t.tar l; touch -h -d 2002-02-02 l; tar -df t.tar; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; printf -- '--bogus\\nb.tar\\n' > list; tar -"
+        "Af a.tar -T list; echo rc=$?; tar -tf a.tar",
+        "rc=2\nf\ng\n",
+        "tar: list:1: unrecognized option\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; printf -- 'b.tar\\n--bogus\\n' > list; tar -"
+        "Af a.tar -T list; echo rc=$?; tar -tf a.tar",
+        "rc=2\nf\ng\n",
+        "tar: list:2: unrecognized option\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; printf -- '--bogus\\n' > list; tar -Af a.ta"
+        "r -T list b.tar; echo rc=$?; tar -tf a.tar",
+        "rc=2\nf\ng\n",
+        "tar: list:1: unrecognized option\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; tar -cf b"
+        ".tar g; printf -- '--bogus\\nnone.tar\\n' > list; ta"
+        "r -Af a.tar -T list b.tar; echo rc=$?; tar -tf a.tar",
+        "rc=2\nf\ng\n",
+        "tar: list:1: unrecognized option\n"
+        "tar: none.tar: Cannot open: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; printf -- '--bogus\\nf\\n' > list; tar -"
+        "cf a.tar -T list; echo rc=$?; tar -tf a.tar",
+        "rc=2\nf\n",
+        "tar: list:1: unrecognized option\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; printf -- '--bogus\\nf"
+        "\\n' > list; tar -tf a.tar -T list; echo rc=$?",
+        "f\nrc=2\n",
+        "tar: list:1: unrecognized option\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; printf -- '--bogus\\nf"
+        "\\n' > list; tar -xOf a.tar -T list; echo rc=$?",
+        "x\nrc=2\n",
+        "tar: list:1: unrecognized option\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f g; printf "
+        "-- '--bogus\\nf\\n' > list; tar --delete -f a.tar -T"
+        " list; echo rc=$?; tar -tf a.tar",
+        "rc=2\ng\n",
+        "tar: list:1: unrecognized option\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; tar -cf a.tar f; printf -- '--bogus\\nf"
+        "\\n' > list; tar -df a.tar -T list; echo rc=$?",
+        "rc=2\n",
+        "tar: list:1: unrecognized option\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "echo x > f; echo y > g; tar -cf a.tar f; printf --"
+        " '--bogus\\ng\\n' > list; tar -rf a.tar -T list; ech"
+        "o rc=$?; tar -tf a.tar",
+        "rc=2\nf\ng\n",
+        "tar: list:1: unrecognized option\n"
+        "tar: Exiting with failure status due to previous errors\n",
         0,
     ),
 ]

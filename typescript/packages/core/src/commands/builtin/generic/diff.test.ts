@@ -149,8 +149,13 @@ describe('diffGeneric with stdin', () => {
       throw new Error(`read ${p.virtual}`)
     }
     const controller = new AbortController()
+    let pulled = (): void => undefined
+    const pending = new Promise<void>((resolve) => {
+      pulled = resolve
+    })
     async function* stalled(): AsyncGenerator<Uint8Array> {
       yield ENC.encode('a\n')
+      pulled()
       await new Promise<never>(() => undefined)
     }
     const ctx = {
@@ -161,6 +166,8 @@ describe('diffGeneric with stdin', () => {
     const cancelled = expect(diffRun([DASH, DASH], ctx, unread, readdir, stat)).rejects.toThrow(
       /abort/i,
     )
+    // The line is cancelled once the read waits on its second pull.
+    await pending
     controller.abort()
     await cancelled
   })

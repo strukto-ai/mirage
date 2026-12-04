@@ -1036,6 +1036,47 @@ fn an_operand_that_fails_partway_leaves_the_archive_alone() {
 }
 
 #[test]
+fn what_the_lists_said_goes_first_and_fails_a_run_that_plans_no_member() {
+    const SAID: &str = "tar: list:1: unrecognized option";
+    const END: &str = "tar: Exiting with failure status due to previous errors";
+    let heard = json!({"notices": [SAID], "status": 2});
+    let both = format!("{SAID}\n{END}\n");
+    let mut host = pair();
+    let mut config = json!({
+        "mode": "catenate",
+        "archive": "a.tar",
+        "output": "a.tar",
+        "archives": ["b.tar"],
+        "places": ["b.tar"],
+    });
+    config["notices"] = heard["notices"].clone();
+    config["status"] = heard["status"].clone();
+    assert_eq!(run(&mut host, config), (2, String::new(), both.clone()));
+    let tar = host.files["a.tar"].clone();
+    assert_eq!(
+        read(&mut host, &tar, heard.clone()),
+        (2, "a.txt\nb.txt\n".into(), both.clone())
+    );
+    let mut config = json!({
+        "mode": "delete",
+        "archive": "a.tar",
+        "output": "a.tar",
+        "selectors": ["a.txt"],
+    });
+    config["notices"] = heard["notices"].clone();
+    config["status"] = heard["status"].clone();
+    assert_eq!(run(&mut host, config), (2, String::new(), both));
+    assert_eq!(names_in(&mut host), "b.txt\n");
+    let missing = json!({"mode": "list", "archive": "none.tar", "notices": [SAID], "status": 2});
+    let (status, _, err) = run(&mut host, missing);
+    assert_eq!(status, 2);
+    assert!(
+        err.starts_with(&format!("{SAID}\ntar: none.tar: Cannot open")),
+        "{err}"
+    );
+}
+
+#[test]
 fn an_archive_added_whole_keeps_its_end_marker() {
     let mut host = pair();
     let third = json!({"archive": "c.tar", "output": "c.tar", "members": [file("a.txt", 2, None)]});

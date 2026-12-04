@@ -33,7 +33,7 @@ import {
 } from '../../context/session_context.ts'
 import { depthFirstOrder, modifiedTs } from '../../core/generic/find.ts'
 import { printfKind, treeHas, treeHasTime } from '../../core/generic/find_eval.ts'
-import { QUIT_PLACE } from '../../core/generic/types.ts'
+import { ELSE_PLACE, QUIT_PLACE } from '../../core/generic/types.ts'
 import { ebusy, enoent, enotempty, isEbadf, isFsError, strerrorOf } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
@@ -719,8 +719,10 @@ function refuse(io: IOResult, line: Uint8Array): void {
  * that cannot be found, which GNU reports per match and carries on from
  * with exit 0. An action other than `-print` suppresses
  * the implicit print. `-delete` runs at its position, so a later `-exec`
- * sees the row gone, and a row it cannot delete ends the chain with GNU's
- * line and find's exit 1. It also turns on `-depth`, which orders every
+ * sees the row gone, and a row it cannot delete gets GNU's line and find's
+ * exit 1: the `-delete` is false, so the row goes on to what its evaluation
+ * reached past it (after an ELSE_PLACE), the next `-o` term's actions, or
+ * ends there. It also turns on `-depth`, which orders every
  * directory after its contents, the only order a tree can be removed in;
  * `-depth` alone reorders the implicit print the same way, and both
  * order one start point's walk at a time: GNU walks each start point to
@@ -911,17 +913,21 @@ export async function applyFindActions(
       signal?.throwIfAborted()
       const path = match.rawPath || match.virtual
       // A row runs the actions its evaluation reached; one that names none
-      // (the implicit print, a row from outside a walk) runs them all.
-      const chain: [number, FindAction][] =
+      // (the implicit print, a row from outside a walk) runs them all. A
+      // place below zero is no action: QUIT_PLACE and ELSE_PLACE mark where
+      // the row quits or ends.
+      const chain: [number, FindAction | null][] =
         places === undefined
           ? [...actions.entries()]
-          : places.flatMap((place): [number, FindAction][] => {
+          : places.flatMap((place): [number, FindAction | null][] => {
+              if (place < 0) return [[place, null]]
               const action = actions[place]
               return action === undefined ? [] : [[place, action]]
             })
-      // A -quit after a command run for the row is reached only once every
-      // such command has succeeded, which ends the rows here.
-      const quits = places?.includes(QUIT_PLACE) === true
+      const steps = chain[Symbol.iterator]()
+      // A -quit after a command run for the row or a -delete is reached only
+      // once each has succeeded, which ends the rows here.
+      let quits = false
       let whole = true
       // The stat -ls and -printf render is the one find already holds,
       // taken before any action of the chain can remove the row; a row it
@@ -931,7 +937,15 @@ export async function applyFindActions(
         stats && (statted || startVirtuals.has(match.virtual))
           ? await rowStat(match, vfs, statPath, [], expr.utf8)
           : null
-      for (const [position, action] of chain) {
+      for (const [position, action] of steps) {
+        if (action === null) {
+          if (position === QUIT_PLACE) {
+            quits = true
+            continue
+          }
+          // What follows is for a -delete that failed.
+          break
+        }
         const formatter = formatters.get(position)
         if (action.kind === 'exec') {
           const [where, arg] = action.inDir === true ? execDir(path) : [null, path]
@@ -1006,8 +1020,14 @@ export async function applyFindActions(
           heard()
           if (!deleted) {
             failed = true
-            whole = false
-            break
+            // A -delete that fails is false, and the row goes on to what
+            // its evaluation reached past it.
+            let step = steps.next()
+            while (step.done !== true && step.value[0] !== ELSE_PLACE) step = steps.next()
+            if (step.done === true) {
+              whole = false
+              break
+            }
           }
         } else {
           put(

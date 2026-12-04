@@ -17,6 +17,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from mirage.core.generic.types import (
+    ELSE_PLACE,
     QUIT_PLACE,
     Access,
     Action,
@@ -359,6 +360,10 @@ def evaluate(node: PredNode, entry: FindEntry, effects: Effects) -> bool:
         return True
     if isinstance(node, Action):
         effects.reached.append(node.index)
+        if node.kind == "delete":
+            effects.awaits = True
+            effects.deletes.append(node.index)
+            return node.index not in effects.failing
         effects.awaits = effects.awaits or (
             node.kind == "exec" and not node.batch
         )
@@ -541,6 +546,30 @@ def tree_has_empty(node: PredNode) -> bool:
     return False
 
 
+def _otherwise(tree: PredNode, entry: FindEntry, effects: Effects) -> None:
+    """Add, after an ``ELSE_PLACE``, what the entry goes on to when the
+    first ``-delete`` it reached fails: the actions the expression
+    reaches past that ``-delete`` once it is false. A ``-delete`` among
+    them gets what follows its own failure the same way.
+
+    Args:
+        tree (PredNode): the predicate tree.
+        entry (FindEntry): the entry evaluated.
+        effects (Effects): what its evaluation did; ``reached`` grows.
+    """
+    failing: frozenset[int] = frozenset()
+    pending = effects.deletes
+    while pending:
+        failing |= {pending[0]}
+        other = Effects(failing=failing)
+        evaluate(tree, entry, other)
+        after = other.reached[other.reached.index(pending[0]) + 1 :]
+        if not after:
+            return
+        effects.reached += [ELSE_PLACE, *after]
+        pending = other.deletes[other.deletes.index(pending[0]) + 1 :]
+
+
 def verdict(
     entry: FindEntry,
     tree: PredNode,
@@ -576,6 +605,7 @@ def verdict(
     effects = Effects()
     matched = evaluate(tree, entry, effects)
     if reached is not None:
+        _otherwise(tree, entry, effects)
         reached.extend(effects.reached)
     pruned = effects.pruned or (
         entry.kind == "d" and bool(effects.deferred) and tree_has_prune(tree)

@@ -842,6 +842,39 @@ describe('per-entry policy still materializes directories', () => {
     expect(dirs.has('/c')).toBe(true)
   })
 
+  it('copies a tree wanted cloned entry by entry', async () => {
+    // No store clones a file, so a tree --reflink=always copies is never the
+    // store's one-call copy: its directories are made and each file is
+    // refused.
+    const files = new Map([['/t/f.txt', new Uint8Array([70])]])
+    const dirs = new Set(['/t', '/t/empt'])
+    const { stat, copy, find, mkdir } = typedBackend(files, dirs)
+    let used = false
+    const dirCopy = (_src: PathSpec, dst: PathSpec): Promise<void> => {
+      used = true
+      dirs.add(key(dst))
+      return Promise.resolve()
+    }
+    const dispatch: DispatchFn = () => Promise.resolve([null, new IOResult()])
+    const [, io] = await cpGeneric(
+      ['/t', '/c'].map(spec),
+      stat,
+      { copy, find, dirCopy, mkdir },
+      cpFlags({ recursive: true, reflink: 'always' }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      dispatch,
+    )
+    expect([used, io.exitCode]).toEqual([false, 1])
+    expect(new TextDecoder().decode(io.stderr as Uint8Array)).toBe(
+      "cp: failed to clone '/c/f.txt' from '/t/f.txt': Operation not supported\n",
+    )
+    expect([dirs.has('/c'), files.has('/c/f.txt')]).toEqual([true, false])
+  })
+
   it.each([walkDeclined, enotsup])(
     'copies entry by entry when the dirCopy is declined (%o)',
     async (refuse) => {

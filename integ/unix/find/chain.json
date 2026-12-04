@@ -174,6 +174,39 @@
         "stdout": "/data/mo_quit/g\nrc=0\n2\n1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "find_goes_on_past_a_delete_that_fails",
+      "seq": 615017,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_fd/a; : > /data/mo_fd/a/x; : > /data/mo_fd/b; : > /data/mo_fd/c; find /data/mo_fd/a /data/mo_fd/b -maxdepth 0 \\( -delete -o -print \\); echo rc=$?; find /data/mo_fd/a /data/mo_fd/c -maxdepth 0 ! -delete -print; find /data/mo_fd/a -maxdepth 0 \\( -delete -o -print -quit \\); ls /data/mo_fd; rm -r /data/mo_fd",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/mo_fd/a\nrc=1\n/data/mo_fd/a\n/data/mo_fd/a\na\n",
+        "stderr": "find: cannot delete '/data/mo_fd/a': Directory not empty\nfind: cannot delete '/data/mo_fd/a': Directory not empty\nfind: cannot delete '/data/mo_fd/a': Directory not empty\n"
+      }
     }
   ]
 }

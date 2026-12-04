@@ -53,7 +53,7 @@ import {
 import { posixPhrase } from '../../../errors/posix.ts'
 import {
   enoent,
-  fsError,
+  errorVirtualPath,
   fsStrerror,
   isDotWalkError,
   isEacces,
@@ -388,70 +388,6 @@ async function emptyWrite(stat: StatFn, dispatch: DispatchFn, dst: PathSpec): Pr
   await madeEmpty(stat, dispatch, dst)
 }
 
-/** A copy --reflink=always wants made as a clone, which no mount makes. */
-export interface CloneRefused extends Error {
-  clone: true
-}
-
-// A copy under --reflink=always: a file standing at the destination is left
-// empty, as cp's open leaves it before the clone is tried, and the copy is
-// refused. Mirrors Python's `_refused_clone`.
-async function refusedClone(
-  stat: StatFn,
-  dispatch: DispatchFn | undefined,
-  _src: PathSpec,
-  dst: PathSpec,
-): Promise<void> {
-  if (dispatch !== undefined && (await pathExists(stat, dst))) {
-    await dispatch('write', dst, [new Uint8Array()])
-  }
-  throw Object.assign(fsError(dst, 'ENOTSUP', 'Operation not supported'), { clone: true })
-}
-
-// A primitive write under --reflink=always.
-async function refusedWrite(
-  stat: StatFn,
-  dispatch: DispatchFn | undefined,
-  dst: PathSpec,
-): Promise<void> {
-  await refusedClone(stat, dispatch, dst, dst)
-}
-
-/**
- * The copy --reflink=always makes: every file is refused, since no mount
- * clones one, while directories are made as any copy makes them. Mirrors
- * Python's `clone_only`.
- */
-export function cloneOnly(
-  strategy: PrimitiveCopy,
-  stat: StatFn,
-  dispatch: DispatchFn | undefined,
-): PrimitiveCopy
-export function cloneOnly(
-  strategy: CopyStrategy,
-  stat: StatFn,
-  dispatch: DispatchFn | undefined,
-): CopyStrategy
-export function cloneOnly(
-  strategy: CopyStrategy,
-  stat: StatFn,
-  dispatch: DispatchFn | undefined,
-): CopyStrategy {
-  if (isPrimitiveCopy(strategy)) {
-    return {
-      read: nothing,
-      write: (dst: PathSpec) => refusedWrite(stat, dispatch, dst),
-      mkdir: strategy.mkdir,
-      readdir: strategy.readdir,
-    }
-  }
-  return {
-    copy: (src: PathSpec, dst: PathSpec) => refusedClone(stat, dispatch, src, dst),
-    find: strategy.find,
-    ...(strategy.mkdir === undefined ? {} : { mkdir: strategy.mkdir }),
-  }
-}
-
 /**
  * The copy --attributes-only makes: no bytes are read or moved, a destination
  * file that is not there is made empty with the mode a new copy gets, and
@@ -690,6 +626,16 @@ export async function symlinkedTree(
 // Unlink one path through the dispatcher, a link itself.
 async function unlinked(dispatch: DispatchFn, path: PathSpec): Promise<void> {
   await dispatch('unlink', path)
+}
+
+// Remove, under -f, a file the copy may not open, which -v names as cp does.
+async function forced(
+  dispatch: DispatchFn,
+  lines: string[] | undefined,
+  path: PathSpec,
+): Promise<void> {
+  await dispatch('unlink', path)
+  lines?.push(`removed '${path.rawPath}'`)
 }
 
 // Rename one path through the dispatcher, a link itself.
@@ -1230,7 +1176,8 @@ export async function makeLink(
  * a tree being copied is refused as GNU names it, `cannot copy cyclic symbolic
  * link`, rather than copied until the name is too long, which is where GNU
  * stops. `refuseLink` refuses a -l link, of a link or of what it leads to,
- * that would leave its mount. Mirrors Python's copy_tree_links.
+ * that would leave its mount, and `clone` a followed file --reflink=always
+ * wants cloned. Mirrors Python's copy_tree_links.
  */
 export async function copyTreeLinks(
   copies: TransferLinks,
@@ -1244,6 +1191,7 @@ export async function copyTreeLinks(
   blocked: readonly string[] = [],
   refuseLink: ((src: PathSpec, dst: PathSpec) => Promise<boolean>) | null = null,
   keeper: Keeper | null = null,
+  clone: ((src: PathSpec, dst: PathSpec) => Promise<void>) | null = null,
 ): Promise<void> {
   const base = rstripSlash(src.virtual) || '/'
   const dstBase = rstripSlash(target.virtual)
@@ -1301,7 +1249,7 @@ export async function copyTreeLinks(
         placed,
         [{ path: entry.virtual, kind: leads.type }],
         errors,
-        { policy, lines, copies, ...(aside === null ? {} : { aside }), refuseLink, keeper },
+        { policy, lines, copies, ...(aside === null ? {} : { aside }), refuseLink, keeper, clone },
       )
       continue
     }
@@ -1341,6 +1289,7 @@ export async function copyTreeLinks(
         ...(aside === null ? {} : { aside }),
         refuseLink,
         keeper,
+        clone,
       },
     )
     await copyTreeLinks(
@@ -1355,6 +1304,7 @@ export async function copyTreeLinks(
       roots,
       refuseLink,
       keeper,
+      clone,
     )
   }
 }
@@ -2343,8 +2293,8 @@ export async function copyEntries(
 
 // cp's line for a file --reflink=always could not clone. Mirrors Python's
 // clone_failed.
-function cloneFailed(src: PathSpec, dst: PathSpec): string {
-  return `cp: failed to clone '${dst.rawPath}' from '${src.rawPath}': Operation not supported`
+function cloneFailed(src: PathSpec, dst: PathSpec, why: 'EXDEV' | 'ENOTSUP'): string {
+  return `cp: failed to clone '${dst.rawPath}' from '${src.rawPath}': ${posixPhrase(why)}`
 }
 
 /**
@@ -2353,14 +2303,18 @@ function cloneFailed(src: PathSpec, dst: PathSpec): string {
  * stood at the destination stays, and -v names both moves. Under
  * --remove-destination it is removed, a link standing there itself, and
  * nothing takes its place. Otherwise a file standing there is left empty, as
- * cp's open leaves it. Mirrors Python's refuse_clone.
+ * cp's open leaves it; one the mount will not open is that file's failure,
+ * which -f removes instead. No mount clones a file, and one on another mount,
+ * a followed link's included, is EXDEV. Mirrors Python's refuse_clone.
  */
 async function refuseClone(
+  deviceOf: ((path: string) => string) | null,
   policy: TransferPolicy,
   stat: StatFn,
   readdir: ReaddirFn | undefined,
   dispatch: DispatchFn | undefined,
   unlink: ((path: PathSpec) => Promise<void>) | null,
+  removeRefused: ((path: PathSpec) => Promise<void>) | null,
   copies: TransferLinks | undefined,
   errors: string[],
   lines: string[] | undefined,
@@ -2387,14 +2341,24 @@ async function refuseClone(
     lines?.push(transferLine(src, target, backup))
     lines?.push(`'${backup.rawPath}' -> '${target.rawPath}' (unbackup)`)
   } else {
-    if (unlink !== null) {
-      if (!(await removedFirst(unlink, stat, target, errors, lines))) return
-    } else if (dispatch !== undefined && stands) {
-      await dispatch('write', target, [new Uint8Array()])
-    }
+    if (unlink !== null && !(await removedFirst(unlink, stat, target, errors, lines))) return
     lines?.push(transferLine(src, target, null))
+    if (unlink === null && dispatch !== undefined && stands) {
+      try {
+        await dispatch('write', target, [new Uint8Array()])
+      } catch (err) {
+        if (!isFsError(err)) throw err
+        const said = [copyFailed('cp', src, target, err)]
+        if (!(await removedForRetry(removeRefused, target, err, 'cp', errors, said))) return
+      }
+    }
   }
-  errors.push(cloneFailed(src, target))
+  const owns = copies?.owns
+  const crosses =
+    deviceOf !== null
+      ? deviceOf(src.virtual) !== deviceOf(target.virtual)
+      : owns !== undefined && owns(src.virtual) !== owns(target.virtual)
+  errors.push(cloneFailed(src, target, crosses ? 'EXDEV' : 'ENOTSUP'))
 }
 
 /**
@@ -2403,7 +2367,6 @@ async function refuseClone(
  * copy_failed.
  */
 function copyFailed(cmdName: string, src: PathSpec, dst: PathSpec, err: unknown): string {
-  if ((err as Partial<CloneRefused>).clone === true) return cloneFailed(src, dst)
   if ((err as { virtualPath?: unknown }).virtualPath === src.virtual) {
     return `${cmdName}: cannot open '${src.rawPath}' for reading: ${String(fsStrerror(err))}`
   }
@@ -2672,12 +2635,6 @@ export async function cpGeneric(
       ? new Keeper(kept, stat, dispatch, umask ?? sessionUmask(), flags.defaultMode)
       : null
   const cloning = flags.reflink === 'always' && !flags.attributesOnly && flags.link === null
-  if (cloning) {
-    strategy = cloneOnly(strategy, stat, dispatch)
-    if (copies !== undefined) {
-      copies = { ...copies, content: cloneOnly(copies.relay, copies.relayStat, dispatch) }
-    }
-  }
   if (flags.attributesOnly && dispatch !== undefined) {
     strategy = attributesOnly(strategy, stat, dispatch)
     // What the relay copies where a link leads off the copy's mount moves no
@@ -2700,8 +2657,6 @@ export async function cpGeneric(
     flags.removeDestination && dispatch !== undefined
       ? (path: PathSpec) => unlinked(dispatch, path)
       : null
-  const removeRefused =
-    flags.force && dispatch !== undefined ? (path: PathSpec) => unlinked(dispatch, path) : null
   const errors: string[] = [...flags.warnings]
   const accepted: string[] = []
   const policy: TransferPolicy = {
@@ -2719,8 +2674,13 @@ export async function cpGeneric(
     updateGates(flags.update) ||
     backupDisplaces(flags.backup) ||
     keeper?.perEntry === true ||
-    unlink !== null
+    unlink !== null ||
+    cloning
   const lines: string[] = []
+  const removeRefused =
+    flags.force && dispatch !== undefined
+      ? (path: PathSpec) => forced(dispatch, flags.verbose ? lines : undefined, path)
+      : null
   const refuseLink =
     flags.link === 'hard'
       ? (src: PathSpec, dst: PathSpec): Promise<boolean> =>
@@ -2736,6 +2696,23 @@ export async function cpGeneric(
             dst,
           )
       : null
+  const clone = cloning
+    ? (src: PathSpec, dst: PathSpec): Promise<void> =>
+        refuseClone(
+          deviceOf ?? null,
+          policy,
+          stat,
+          versionReaddir,
+          dispatch,
+          unlink,
+          removeRefused,
+          copies,
+          errors,
+          flags.verbose ? lines : undefined,
+          src,
+          dst,
+        )
+    : null
   let warned = flags.warnings.length
   // Where each source's first copy went, by source and by link name.
   const firstCopy = new Map<string, PathSpec>()
@@ -2746,9 +2723,17 @@ export async function cpGeneric(
     updateGates(flags.update) ||
     flags.backup === 'numbered'
   )
-  const pairs = flags.parents
-    ? parentedTargets(sources, dst)
-    : copyTargets(sources, dst, dstIsDir, dstExists, dstErr, '.')
+  let pairs: [PathSpec, PathSpec][]
+  try {
+    pairs = flags.parents
+      ? parentedTargets(sources, dst)
+      : copyTargets(sources, dst, dstIsDir, dstExists, dstErr, '.')
+  } catch (err) {
+    if (!isFsError(err) || flags.warnings.length === 0) throw err
+    // What the options earned comes before the target's refusal.
+    const said = `cp: ${errorVirtualPath(err)}: ${String(fsStrerror(err))}`
+    return [null, new IOResult({ stderr: stderrOf([...flags.warnings, said]), exitCode: 1 })]
+  }
   for (const [src, dest] of pairs) {
     let target = dest
     // /dev/stdin is Linux's link to the descriptor, which no store holds, so
@@ -3027,21 +3012,7 @@ export async function cpGeneric(
           copiedLines: await debugLine(flags, strategy, stat, src),
           refuseLink,
           removeRefused,
-          clone: cloning
-            ? (entry, entryDst) =>
-                refuseClone(
-                  policy,
-                  stat,
-                  versionReaddir,
-                  dispatch,
-                  unlink,
-                  copies,
-                  errors,
-                  flags.verbose ? lines : undefined,
-                  entry,
-                  entryDst,
-                )
-            : null,
+          clone,
         })
         if (copies !== undefined) {
           await copyTreeLinks(
@@ -3056,6 +3027,7 @@ export async function cpGeneric(
             leftOut,
             refuseLink,
             keeper,
+            clone,
           )
         }
         continue
@@ -3159,19 +3131,8 @@ export async function cpGeneric(
           continue
         }
         if (refuseLink !== null && (await refuseLink(entry, entryDst))) continue
-        if (cloning) {
-          await refuseClone(
-            policy,
-            stat,
-            versionReaddir,
-            dispatch,
-            unlink,
-            copies,
-            errors,
-            flags.verbose ? lines : undefined,
-            entry,
-            entryDst,
-          )
+        if (clone !== null) {
+          await clone(entry, entryDst)
           continue
         }
         const made = await makeBackup(
@@ -3216,6 +3177,7 @@ export async function cpGeneric(
           mirrored.blocked.map((root) => PathSpec.fromStrPath(root).virtual),
           refuseLink,
           keeper,
+          clone,
         )
       }
       continue
@@ -3253,19 +3215,8 @@ export async function cpGeneric(
       }
     }
     if (refuseLink !== null && (await refuseLink(src, target))) continue
-    if (cloning) {
-      await refuseClone(
-        policy,
-        stat,
-        versionReaddir,
-        dispatch,
-        unlink,
-        copies,
-        errors,
-        flags.verbose ? lines : undefined,
-        src,
-        target,
-      )
+    if (clone !== null) {
+      await clone(src, target)
       lines.push(...(await debugLine(flags, copier, stat, src)))
       continue
     }

@@ -923,10 +923,12 @@ async def _apply_find_actions(
     0.
     An action other than ``-print`` suppresses the implicit print.
     ``-delete`` runs at its position, so a later ``-exec`` sees the row
-    gone, and a row it cannot delete ends the chain with GNU's line and
-    find's exit 1. ``-ls`` renders the stat find already holds, as GNU's
-    does: GNU stats a start point when it opens the walk and any other
-    row only when a test needs it (``-size``, ``-mtime``, ``-newer``,
+    gone, and a row it cannot delete gets GNU's line and find's exit 1:
+    the ``-delete`` is false, so the row goes on to what its evaluation
+    reached past it (after an ``ELSE_PLACE``), the next ``-o`` term's
+    actions, or ends there. ``-ls`` renders the stat find already holds,
+    as GNU's does: GNU stats a start point when it opens the walk and any
+    other row only when a test needs it (``-size``, ``-mtime``, ``-newer``,
     ``-empty``; ``-name`` and ``-type`` read the directory entry), so
     ``find d/f -delete -ls`` and ``find d -size -1k -delete -ls`` list
     the row they removed and exit 0, while ``find d -type f -delete
@@ -1128,20 +1130,22 @@ async def _apply_find_actions(
             path = match.raw_path or match.virtual
             # A row runs the actions its evaluation reached; one that
             # names none (the implicit print, a row from outside a walk)
-            # runs them all.
-            chain = (
+            # runs them all. A place below zero is no action: QUIT_PLACE
+            # and ELSE_PLACE mark where the row quits or ends.
+            chain: list[tuple[int, FindAction | None]] = (
                 list(enumerate(actions))
                 if places is None
                 else [
-                    (place, actions[place])
+                    (place, actions[place] if place >= 0 else None)
                     for place in places
-                    if 0 <= place < len(actions)
+                    if place < len(actions)
                 ]
             )
-            # A -quit after a command run for the row is reached only once
-            # every such command has succeeded, which ends the rows here.
-            quits = places is not None and find_types.QUIT_PLACE in places
-            whole = False
+            steps = iter(chain)
+            # A -quit after a command run for the row or a -delete is
+            # reached only once each has succeeded, which ends the rows
+            # here.
+            quits = whole = False
             # The stat -ls and -printf render is the one find already holds,
             # taken before any action of the chain can remove the row; a row
             # it never statted is looked up by the first action that reads
@@ -1151,7 +1155,14 @@ async def _apply_find_actions(
                 if stats and (statted or match.virtual in start_virtuals)
                 else None
             )
-            for position, action in chain:
+            for position, action in steps:
+                if action is None:
+                    if position == find_types.QUIT_PLACE:
+                        quits = True
+                        continue
+                    # What follows is for a -delete that failed.
+                    whole = True
+                    break
                 if isinstance(action, ExecAction):
                     where, arg = (
                         exec_dir(path) if action.in_dir else (None, path)
@@ -1238,7 +1249,13 @@ async def _apply_find_actions(
                     heard()
                     if not deleted:
                         failed = True
-                        break
+                        # A -delete that fails is false, and the row goes
+                        # on to what its evaluation reached past it.
+                        if not any(
+                            place == find_types.ELSE_PLACE
+                            for place, _ in steps
+                        ):
+                            break
                 else:
                     put(
                         route(action.file),

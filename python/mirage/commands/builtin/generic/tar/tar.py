@@ -639,6 +639,8 @@ async def tar(
         "typed": _typed_config(flags.typed),
         "absolute": flags.absolute,
         "numeric": flags.numeric,
+        "notices": [byte_view(line) for line in listed.notices],
+        "status": listed.status,
     }
     rules = await _exclusions(flags, stream, stdin)
     if isinstance(rules, str) and not flags.sources:

@@ -490,6 +490,31 @@ impl Node {
         }
     }
 
+    /// Whether the node is true whenever a `-delete` it holds has removed
+    /// the entry: nothing in it can turn that into false.
+    fn true_once_deleted(&self) -> bool {
+        match self {
+            Node::Act { kind, .. } => *kind == "delete",
+            Node::And(kids) => kids.iter().position(Node::holds_delete).is_some_and(|at| {
+                kids[at].true_once_deleted() && kids[at + 1..].iter().all(Node::always_true)
+            }),
+            Node::Or(kids) => kids
+                .iter()
+                .all(|kid| !kid.holds_delete() || kid.true_once_deleted()),
+            _ => false,
+        }
+    }
+
+    /// Whether the node is true of every entry: `-true`, `-quit`, and an
+    /// action but a `-delete` or a command run once per entry.
+    fn always_true(&self) -> bool {
+        match self {
+            Node::True | Node::Quit => true,
+            Node::Act { kind, batch, .. } => *kind != "delete" && (*kind != "exec" || *batch),
+            _ => false,
+        }
+    }
+
     /// Whether the node tests what an action run on the entry can change:
     /// anything but its name, its path and the type the walk read it as.
     fn reads_state(&self) -> bool {
@@ -1324,15 +1349,26 @@ fn reached(tree: &Node, actions: usize) -> usize {
 /// Refuse a per-entry `-exec` where its exit status would decide more than
 /// whether the entry's evaluation goes on: under `!`, in an `-o` term that
 /// is not the last, or before a `-prune` of its own chain. Refuse as well a
-/// test of the entry's state after such an `-exec` or a `-delete`.
+/// test of the entry's state after such an `-exec` or a `-delete`, the
+/// tests of a later `-o` term included when a `-delete` that removed the
+/// entry can leave its own term false.
 fn check_exec_result(node: &Node) -> Result<(), Fail> {
     match node {
         Node::Or(kids) => {
-            for kid in &kids[..kids.len() - 1] {
+            let earlier = &kids[..kids.len() - 1];
+            for kid in earlier {
                 if kid.holds_exec_result() {
                     return Err(text(&format!(
                         "find: -exec must end the expression {POSITIONAL}"
                     )));
+                }
+            }
+            for (at, kid) in earlier.iter().enumerate() {
+                if kid.holds_delete()
+                    && !kid.true_once_deleted()
+                    && kids[at + 1..].iter().any(Node::reads_state)
+                {
+                    return Err(text(STATE_AFTER_DELETE));
                 }
             }
             kids.iter().try_for_each(check_exec_result)
@@ -2334,6 +2370,30 @@ mod tests {
             ),
             (vec!["-delete", "-empty", "-print"], after_delete),
             (vec!["-type", "f", "-delete", "-size", "0"], after_delete),
+            (
+                vec!["-delete", "-false", "-o", "-empty", "-print"],
+                after_delete,
+            ),
+            (vec!["!", "-delete", "-o", "-empty", "-print"], after_delete),
+            (vec!["!", "-delete", "-empty"], after_delete),
+            (
+                vec!["-delete", "-name", "x", "-o", "-size", "0", "-delete"],
+                after_delete,
+            ),
+            (
+                vec![
+                    "(", "-delete", "-o", "-print", ")", "-name", "x", "-o", "-empty",
+                ],
+                after_delete,
+            ),
+            (
+                vec!["-delete", "-exec", "true", ";", "-o", "-empty"],
+                "find: -exec must end the expression under -o, ! or parentheses",
+            ),
+            (
+                vec!["-delete", "-delete", "-o", "-empty", "-print"],
+                after_delete,
+            ),
         ] {
             assert_eq!(refuse(&tokens), shown, "{tokens:?}");
         }
@@ -2350,6 +2410,15 @@ mod tests {
             vec!["-ls", "-perm", "644"],
             vec!["-delete", "-name", "a", "-print"],
             vec!["-size", "0", "-o", "-exec", "true", ";"],
+            vec!["-delete", "-o", "-empty", "-print"],
+            vec!["-name", "a", "-delete", "-o", "-empty", "-delete"],
+            vec![
+                "-type", "f", "-delete", "-print", "-o", "-type", "d", "-print",
+            ],
+            vec!["-delete", "-false", "-o", "-name", "a", "-print"],
+            vec!["!", "-delete", "-print"],
+            vec!["-empty", "-o", "-delete"],
+            vec!["-name", "a", "-delete", "-print", "-o", "-empty", "-print"],
         ] {
             assert!(run("find", &tokens).is_ok(), "{tokens:?}");
         }

@@ -288,6 +288,36 @@ describe('parseFindExpression', () => {
     }
   })
 
+  it('a state test is refused past an -o a removed entry can reach', () => {
+    // A -delete that removed the entry can leave its own -o term false, and
+    // the next term's test would read the entry as it was.
+    const afterDelete = "find: only a test of an entry's name or type is supported after -delete"
+    for (const line of [
+      '-delete -false -o -empty -print',
+      '! -delete -o -empty -print',
+      '! -delete -empty',
+      '-delete -name x -o -size 0 -delete',
+      '( -delete -o -print ) -name x -o -empty',
+      '-delete -delete -o -empty -print',
+    ]) {
+      expect(() => parseFindExpression(line.split(' ')), line).toThrow(afterDelete)
+    }
+    // A -delete that fails is false and changes nothing, so what find goes
+    // on to reads the entry as the walk did.
+    const stands: [string, number][] = [
+      ['-delete -o -empty -print', 2],
+      ['-name a -delete -o -empty -delete', 2],
+      ['-name a -delete -print -o -empty -print', 3],
+      ['-type f -delete -print -o -type d -print', 3],
+      ['-delete -false -o -name a -print', 2],
+      ['! -delete -print', 2],
+      ['-maxdepth 0 -delete -o -print', 2],
+    ]
+    for (const [line, actions] of stands) {
+      expect(parseFindExpression(line.split(' ')).actions, line).toHaveLength(actions)
+    }
+  })
+
   it('a batched -exec is true whatever the command exits', () => {
     // GNU: `-exec ... {} +` always returns true, so the next arm never sees
     // a row through it and the executor's late status is harmless.

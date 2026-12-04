@@ -1256,6 +1256,7 @@ fn codec(config: &Config, first: &[u8]) -> Result<Option<Codec>, Vec<u8>> {
 }
 
 pub(super) async fn run(host: &Host, config: &Config) -> i32 {
+    host.warn(&lines(&config.notices));
     let mut raw = Raw::archive(host, config).await;
     if let Some(reply) = raw.error.take() {
         host.warn(&open_failure(config, &reply, true));
@@ -1287,7 +1288,7 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
         notices: Vec::new(),
         removed: HashSet::new(),
         selection: Selection::new(config),
-        failed: false,
+        failed: config.status != 0,
         differs: false,
         rows: Rows {
             numeric: config.numeric,

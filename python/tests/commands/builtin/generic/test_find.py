@@ -2296,6 +2296,120 @@ GNU_FIND = [
         "",
         0,
     ),
+    (
+        "mkdir -p d/e; find d -maxdepth 0 -delete -o -print; echo rc=$?",
+        "d\nrc=1\n",
+        "find: cannot delete 'd': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b; find d -mindepth 1 -maxdepth 1"
+        " \\( -name a -delete -o -print \\) | sort; echo rc=$"
+        "{PIPESTATUS[0]}; ls d",
+        "d/a\nd/b\nrc=1\na\nb\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b; find d -mindepth 1 -maxdepth 1"
+        " ! -delete -print | sort; echo rc=${PIPESTATUS[0]}; ls d",
+        "d/a\nrc=1\na\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 \\( -n"
+        "ame a -delete -o -name 'a*' -delete -o -print \\); echo rc=$?; ls d",
+        "d/a\nd/b\nrc=1\na\nb\n",
+        "find: cannot delete 'd/a': Directory not empty\n"
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 -dele"
+        "te -print; echo rc=$?; ls d",
+        "d/b\nrc=1\na\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b d/c; find d/a d/b d/c -maxdepth"
+        " 0 -delete -quit; echo rc=$?; ls d",
+        "rc=1\na\nc\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 \\( -d"
+        "elete -o -print -quit \\); echo rc=$?; ls d",
+        "d/a\nrc=1\na\nb\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x; find d/a -maxdepth 0 -delete -o -e"
+        "xec echo E {} \\; ; echo rc=$?",
+        "E d/a\nrc=1\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 \\( -t"
+        "ype d -delete -print -o -type d -printf 'D:%p\\n' \\); echo rc=$?",
+        "D:d/a\nd/b\nrc=1\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x; find d/a -maxdepth 0 \\( -delete -o"
+        " -name a \\) -print; echo rc=$?",
+        "d/a\nrc=1\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 \\( ! "
+        "-delete -o -print \\); echo rc=$?; ls d",
+        "d/b\nrc=1\na\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b; find d/a d/b -maxdepth 0 \\( -d"
+        "elete -o -name a -delete -o -print \\) -printf 'P:%p\\n'; echo rc=$?",
+        "d/a\nP:d/a\nP:d/b\nrc=1\n",
+        "find: cannot delete 'd/a': Directory not empty\n"
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b; find d/b d/a -maxdepth 0 \\( -d"
+        "elete -print -o -print0 \\) | tr '\\0' '!'; echo rc=${PIPESTATUS[0]}",
+        "d/b\nd/a!rc=1\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x; find d/a -maxdepth 0 -delete -o -l"
+        "s | wc -l; echo rc=${PIPESTATUS[0]}",
+        "1\nrc=1\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b d/c; find d/b d/c d/a -maxdepth"
+        " 0 \\( -delete -quit -o -print \\); echo rc=$?; ls d",
+        "rc=0\na\nc\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/a/x d/b d/c; find d/a d/b d/c -maxdepth"
+        " 0 \\( -delete -quit -o -print \\); echo rc=$?; ls d",
+        "d/a\nrc=1\na\nc\n",
+        "find: cannot delete 'd/a': Directory not empty\n",
+        0,
+    ),
 ]
 
 

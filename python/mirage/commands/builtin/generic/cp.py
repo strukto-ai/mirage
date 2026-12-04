@@ -61,7 +61,13 @@ from mirage.context import DEFAULT_UMASK, session_umask
 from mirage.context.session_context import copying, reset_caller
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import enoent, fs_strerror, is_aborting, strerror_of
+from mirage.errors.fs import (
+    enoent,
+    error_virtual_path,
+    fs_strerror,
+    is_aborting,
+    strerror_of,
+)
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import (
     DotWalkLoop,
@@ -462,91 +468,6 @@ async def _empty_write(
         data (ByteSource | None): the source's bytes, none here.
     """
     await _made_empty(stat, dispatch, dst)
-
-
-class CloneRefused(OperationNotSupportedError):
-    """A copy ``--reflink=always`` wants made as a clone, which no mount
-    makes."""
-
-
-async def _refused_clone(
-    stat: StatFn,
-    dispatch: DispatchFn | None,
-    src: PathSpec,
-    dst: PathSpec,
-    data: ByteSource | None = None,
-) -> None:
-    """A copy under ``--reflink=always``: a file standing at the
-    destination is left empty, as cp's open leaves it before the clone
-    is tried, and the copy is refused.
-
-    Args:
-        stat (StatFn): stats the destination.
-        dispatch (DispatchFn | None): empties the file standing there;
-            None outside a workspace, where it stays as it is.
-        src (PathSpec): the source, never read.
-        dst (PathSpec): the destination.
-        data (ByteSource | None): the source's bytes, none here.
-
-    Raises:
-        CloneRefused: always.
-    """
-    if dispatch is not None and await path_exists(stat, dst):
-        await dispatch("write", dst, data=b"")
-    raise CloneRefused(errno.ENOTSUP, "Operation not supported")
-
-
-async def _refused_write(
-    stat: StatFn,
-    dispatch: DispatchFn | None,
-    dst: PathSpec,
-    data: ByteSource | None = None,
-) -> None:
-    """A primitive write under ``--reflink=always``.
-
-    Args:
-        stat (StatFn): stats the destination.
-        dispatch (DispatchFn | None): empties the file standing there.
-        dst (PathSpec): the destination.
-        data (ByteSource | None): the source's bytes, none here.
-    """
-    await _refused_clone(stat, dispatch, dst, dst)
-
-
-@overload
-def clone_only(
-    strategy: PrimitiveCopy, stat: StatFn, dispatch: DispatchFn | None
-) -> PrimitiveCopy: ...
-
-
-@overload
-def clone_only(
-    strategy: CopyStrategy, stat: StatFn, dispatch: DispatchFn | None
-) -> CopyStrategy: ...
-
-
-def clone_only(
-    strategy: CopyStrategy, stat: StatFn, dispatch: DispatchFn | None
-) -> CopyStrategy:
-    """The copy ``--reflink=always`` makes: every file is refused, since
-    no mount clones one, while directories are made as any copy makes
-    them.
-
-    Args:
-        strategy (CopyStrategy): the copy it stands in for.
-        stat (StatFn): stats a destination.
-        dispatch (DispatchFn | None): empties a file standing there.
-    """
-    if isinstance(strategy, PrimitiveCopy):
-        return replace(
-            strategy,
-            read=_nothing,
-            write=partial(_refused_write, stat, dispatch),
-            copy=None,
-        )
-    return replace(
-        strategy, copy=partial(_refused_clone, stat, dispatch), dir_copy=None
-    )
 
 
 @overload
@@ -1208,6 +1129,7 @@ async def copy_tree_links(
     blocked: Sequence[str] = (),
     refuse_link: Callable[[PathSpec, PathSpec], Awaitable[bool]] | None = None,
     keeper: Keeper | None = None,
+    clone: Callable[[PathSpec, PathSpec], Awaitable[None]] | None = None,
 ) -> None:
     """Recreate the links below a copied directory, which its copy could
     not see.
@@ -1236,6 +1158,8 @@ async def copy_tree_links(
             or of what it leads to, that would leave its mount.
         keeper (Keeper | None): sets what each copy of a followed link
             carries from what it leads to.
+        clone (Callable | None): refuses a followed file
+            ``--reflink=always`` wants cloned (``refuse_clone``).
     """
     base = src.virtual.rstrip("/") or "/"
     dst_base = target.virtual.rstrip("/")
@@ -1304,6 +1228,7 @@ async def copy_tree_links(
                 aside=aside,
                 refuse_link=refuse_link,
                 keeper=keeper,
+                clone=clone,
             )
             continue
         inside = resolved.rstrip("/") or "/"
@@ -1340,6 +1265,7 @@ async def copy_tree_links(
             aside=aside,
             refuse_link=refuse_link,
             keeper=keeper,
+            clone=clone,
         )
         await copy_tree_links(
             copies,
@@ -1353,6 +1279,7 @@ async def copy_tree_links(
             roots,
             refuse_link,
             keeper,
+            clone,
         )
 
 
@@ -2260,8 +2187,6 @@ def copy_failed(
         dst (PathSpec): where it was going.
         exc (OSError): the failure.
     """
-    if isinstance(exc, CloneRefused):
-        return clone_failed(src, dst)
     if getattr(exc, "filename", None) == src.virtual:
         return (
             f"{cmd_name}: cannot open '{src.raw_path}' "
@@ -2273,25 +2198,28 @@ def copy_failed(
     )
 
 
-def clone_failed(src: PathSpec, dst: PathSpec) -> str:
+def clone_failed(src: PathSpec, dst: PathSpec, why: FsCondition) -> str:
     """cp's line for a file ``--reflink=always`` could not clone.
 
     Args:
         src (PathSpec): the file being copied.
         dst (PathSpec): where it was going.
+        why (FsCondition): what refused the clone.
     """
     return (
         f"cp: failed to clone '{dst.raw_path}' from '{src.raw_path}': "
-        "Operation not supported"
+        f"{posix_phrase(why)}"
     )
 
 
 async def refuse_clone(
+    device_of: Callable[[str], str] | None,
     policy: TransferPolicy,
     stat: StatFn,
     readdir: ReaddirFn | None,
     dispatch: DispatchFn | None,
     unlink: Callable[[PathSpec], Awaitable[None]] | None,
+    remove_refused: Callable[[PathSpec], Awaitable[None]] | None,
     copies: TransferLinks | None,
     errors: list[str],
     lines: list[str] | None,
@@ -2305,9 +2233,13 @@ async def refuse_clone(
     stays, and ``-v`` names both moves. Under ``--remove-destination``
     it is removed, a link standing there itself, and nothing takes its
     place. Otherwise a file standing there is left empty, as cp's open
-    leaves it.
+    leaves it; one the mount will not open is that file's failure, which
+    ``-f`` removes instead. No mount clones a file, and one on another
+    mount, a followed link's included, is EXDEV.
 
     Args:
+        device_of (Callable[[str], str] | None): the mount a path lives
+            on; None where one mount holds every path.
         policy (TransferPolicy): the overwrite policy carrying the backup
             control.
         stat (StatFn): stats the destination.
@@ -2317,6 +2249,8 @@ async def refuse_clone(
             None outside a workspace, where it stays as it is.
         unlink (Callable[[PathSpec], Awaitable[None]] | None): removes
             the destination under ``--remove-destination``.
+        remove_refused (Callable[[PathSpec], Awaitable[None]] | None):
+            under ``-f``, removes a file the mount will not open.
         copies (TransferLinks | None): the namespace's links.
         errors (list[str]): collects the error lines.
         lines (list[str] | None): verbose output; None keeps it silent.
@@ -2347,14 +2281,32 @@ async def refuse_clone(
                 f"'{backup.raw_path}' -> '{target.raw_path}' (unbackup)"
             )
     else:
-        if unlink is not None:
-            if not await removed_first(unlink, stat, target, errors, lines):
-                return
-        elif dispatch is not None and stands:
-            await dispatch("write", target, data=b"")
+        if unlink is not None and not await removed_first(
+            unlink, stat, target, errors, lines
+        ):
+            return
         if lines is not None:
             lines.append(transfer_line(src, target, None))
-    errors.append(clone_failed(src, target))
+        if unlink is None and dispatch is not None and stands:
+            try:
+                await dispatch("write", target, data=b"")
+            except FS_ERRORS as exc:
+                said = [copy_failed("cp", src, target, exc)]
+                if not await _removed_for_retry(
+                    remove_refused, target, exc, "cp", errors, said
+                ):
+                    return
+    owns = copies.owns if copies is not None else None
+    crosses = (
+        device_of(src.virtual) != device_of(target.virtual)
+        if device_of is not None
+        else owns is not None and owns(src.virtual) != owns(target.virtual)
+    )
+    errors.append(
+        clone_failed(
+            src, target, FsCondition.EXDEV if crosses else FsCondition.ENOTSUP
+        )
+    )
 
 
 def parented_targets(
@@ -2635,6 +2587,22 @@ async def unlinked(dispatch: DispatchFn, path: PathSpec) -> None:
         path (PathSpec): the path.
     """
     await dispatch("unlink", path)
+
+
+async def forced(
+    dispatch: DispatchFn, lines: list[str] | None, path: PathSpec
+) -> None:
+    """Remove, under ``-f``, a file the copy may not open, which ``-v``
+    names as cp does.
+
+    Args:
+        dispatch (DispatchFn): the dispatcher.
+        lines (list[str] | None): verbose output; None keeps it silent.
+        path (PathSpec): the file.
+    """
+    await dispatch("unlink", path)
+    if lines is not None:
+        lines.append(f"removed '{path.raw_path}'")
 
 
 async def renamed(dispatch: DispatchFn, src: PathSpec, dst: PathSpec) -> None:
@@ -3518,13 +3486,6 @@ async def cp_generic(
         and not flags.attributes_only
         and flags.link is None
     )
-    if cloning:
-        strategy = clone_only(strategy, stat, dispatch)
-        if copies is not None:
-            copies = replace(
-                copies,
-                content=clone_only(copies.relay, copies.relay_stat, dispatch),
-            )
     if flags.attributes_only and dispatch is not None:
         strategy = attributes_only(strategy, stat, dispatch)
         if copies is not None:
@@ -3549,11 +3510,6 @@ async def cp_generic(
         if flags.remove_destination and dispatch is not None
         else None
     )
-    remove_refused = (
-        partial(unlinked, dispatch)
-        if flags.force and dispatch is not None
-        else None
-    )
     errors: list[str] = list(flags.warnings)
     accepted: list[str] = []
     policy = TransferPolicy(
@@ -3576,8 +3532,14 @@ async def cp_generic(
         or backup_displaces(flags.backup)
         or (keeper is not None and keeper.per_entry)
         or unlink is not None
+        or cloning
     )
     lines: list[str] = []
+    remove_refused = (
+        partial(forced, dispatch, lines if flags.verbose else None)
+        if flags.force and dispatch is not None
+        else None
+    )
     refuse_link = (
         partial(
             hard_link_refused,
@@ -3592,6 +3554,23 @@ async def cp_generic(
         if flags.link == "hard"
         else None
     )
+    clone = (
+        partial(
+            refuse_clone,
+            device_of,
+            policy,
+            stat,
+            readdir,
+            dispatch,
+            unlink,
+            remove_refused,
+            copies,
+            errors,
+            lines if flags.verbose else None,
+        )
+        if cloning
+        else None
+    )
     warned = len(flags.warnings)
     # Where each source's first copy went, by source and by link name.
     first_copy: dict[str, PathSpec] = {}
@@ -3602,13 +3581,22 @@ async def cp_generic(
         or update_gates(flags.update)
         or flags.backup == "numbered"
     )
-    pairs = (
-        parented_targets(sources, dst)
-        if flags.parents
-        else copy_targets(
-            sources, dst, dst_is_dir, dst_exists, dst_err, dotdot="."
+    try:
+        pairs = (
+            parented_targets(sources, dst)
+            if flags.parents
+            else copy_targets(
+                sources, dst, dst_is_dir, dst_exists, dst_err, dotdot="."
+            )
         )
-    )
+    except FS_ERRORS as refused:
+        if not flags.warnings:
+            raise
+        # What the options earned comes before the target's refusal.
+        said = f"cp: {error_virtual_path(refused)}: {fs_strerror(refused)}"
+        return None, IOResult(
+            stderr=stderr_of([*flags.warnings, said]), exit_code=1
+        )
     for src, target in pairs:
         # /dev/stdin is Linux's link to the descriptor, which no store
         # holds, so the policy copies it as it does a namespace link.
@@ -3932,19 +3920,7 @@ async def cp_generic(
                     copied_lines=await _debug_line(flags, strategy, stat, src),
                     refuse_link=refuse_link,
                     remove_refused=remove_refused,
-                    clone=partial(
-                        refuse_clone,
-                        policy,
-                        stat,
-                        readdir,
-                        dispatch,
-                        unlink,
-                        copies,
-                        errors,
-                        lines if flags.verbose else None,
-                    )
-                    if cloning
-                    else None,
+                    clone=clone,
                 )
                 if copies is not None:
                     await copy_tree_links(
@@ -3958,6 +3934,7 @@ async def cp_generic(
                         blocked=left_out,
                         refuse_link=refuse_link,
                         keeper=keeper,
+                        clone=clone,
                     )
                 continue
             # A whole-tree copy cannot honor a merge's per-entry rules (a
@@ -4073,19 +4050,8 @@ async def cp_generic(
                     entry, entry_dst
                 ):
                     continue
-                if cloning:
-                    await refuse_clone(
-                        policy,
-                        stat,
-                        readdir,
-                        dispatch,
-                        unlink,
-                        copies,
-                        errors,
-                        lines if flags.verbose else None,
-                        entry,
-                        entry_dst,
-                    )
+                if clone is not None:
+                    await clone(entry, entry_dst)
                     continue
                 backup, ok = await make_backup(
                     policy,
@@ -4134,6 +4100,7 @@ async def cp_generic(
                     ],
                     refuse_link=refuse_link,
                     keeper=keeper,
+                    clone=clone,
                 )
             continue
         if guards_created and key_of(target) in created:
@@ -4173,19 +4140,8 @@ async def cp_generic(
                     copier = copies.content or copies.relay
         if refuse_link is not None and await refuse_link(src, target):
             continue
-        if cloning:
-            await refuse_clone(
-                policy,
-                stat,
-                readdir,
-                dispatch,
-                unlink,
-                copies,
-                errors,
-                lines if flags.verbose else None,
-                src,
-                target,
-            )
+        if clone is not None:
+            await clone(src, target)
             lines += await _debug_line(flags, copier, stat, src)
             continue
         backup, ok = await make_backup(

@@ -298,24 +298,32 @@ export type PredNode =
   | SameFile
 
 // The place, among the actions a row reached, of a -quit that comes after a
-// command run once for the row: the row's last, and reached only if every
-// such command before it succeeds, which the executor learns as it runs
-// them.
+// command run once for the row or a -delete: reached only if each of those
+// before it succeeds, which the executor learns as it runs them.
 export const QUIT_PLACE = -1
+// What stands, among the actions a row reached, before those it goes on to
+// when the -delete ahead of it fails: a -delete that fails is false, so find
+// takes up the expression from there, and the executor runs these in place
+// of what followed the -delete.
+export const ELSE_PLACE = -2
 
 // What evaluating an expression on one entry did besides answer: the
 // actions it reached, by their place in the expression's list and in the
 // order reached, whether a -prune was reached on a directory, whether a
-// -quit ended the evaluation, whether a command run once for the entry was
-// reached, whose exit status only the executor learns, and the time tests
-// the entry carried no mtime for on the path that decided the answer so far;
-// a branch whose outcome they could not have changed drops them again.
+// -quit ended the evaluation, whether a command run once for the entry or a
+// -delete was reached, whose outcome only the executor learns, the -delete
+// actions reached, and the time tests the entry carried no mtime for on the
+// path that decided the answer so far; a branch whose outcome they could not
+// have changed drops them again. `failing` holds the -delete actions an
+// evaluation takes to fail.
 export interface Effects {
   reached: number[]
   pruned: boolean
   quit?: boolean
   awaits?: boolean
   deferred: Mtime[]
+  deletes?: number[]
+  failing?: ReadonlySet<number>
 }
 
 /** What a find walk filters by: the expression's predicates, parsed. */

@@ -52,6 +52,21 @@
         "stdout": "d1/\nd2/\ne/\ne/z\nrc=0\n5\n./\n./z\nrc=0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "tar_fails_every_mode_over_an_option_its_list_holds",
+      "seq": 615016,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_tl; cd /data/mo_tl; echo x > f; echo y > g; tar -cf a.tar f; tar -cf b.tar g; printf -- '--bogus\\nb.tar\\n' > list; tar -Af a.tar -T list; echo rc=$?; printf -- '--bogus\\nf\\n' > names; tar -tf a.tar -T names; echo rc=$?; tar -xOf a.tar -T names; echo rc=$?; tar -df a.tar -T names; echo rc=$?; tar --delete -f a.tar -T names; echo rc=$?; tar -tf a.tar; cd /; rm -r /data/mo_tl",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\nf\nrc=2\nx\nrc=2\nrc=2\nrc=2\ng\n",
+        "stderr": "tar: list:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\ntar: names:1: unrecognized option\ntar: Exiting with failure status due to previous errors\n"
+      }
     }
   ]
 }

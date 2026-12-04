@@ -2037,6 +2037,162 @@
       "rc=1\ndata\ntotal 4  \n-rw-r--r-- 1 5 a\n",
       "cp: failed to clone 'h' from 'a': Operation not supported\n",
       0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rLbT --reflink=always s t; echo rc=$?; ls t; cat t/f",
+      "rc=1\nf\nold\n",
+      "cp: failed to clone 't/f' from 's/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rLbv --reflink=always s/. t; echo rc=$?; ls t; cat t/f",
+      "'s/./f' -> 't/./f' (backup: 't/./f~')\n't/./f~' -> 't/./f' (unbackup)\nrc=1\nf\nold\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rL --reflink=always s/. t; echo rc=$?; ls -la t | awk '{print $5, $9}'; cat t/f",
+      "rc=1\n \n4096 .\n4096 ..\n0 f\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; cp -rLv --reflink=always s/. t; echo rc=$?; ls -la t | awk '{print $5, $9}'",
+      "'s/./f' -> 't/./f'\nrc=1\n \n4096 .\n4096 ..\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rLv --remove-destination --reflink=always s/. t; echo rc=$?; ls t",
+      "removed 't/./f'\n's/./f' -> 't/./f'\nrc=1\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s t/k real; echo new > real/g; ln -s ../real s/k; echo old > t/k/g; cp -rLbv --reflink=always s/. t; echo rc=$?; ls t/k; cat t/k/g",
+      "'s/./k/g' -> 't/./k/g' (backup: 't/./k/g~')\n't/./k/g~' -> 't/./k/g' (unbackup)\nrc=1\ng\nold\n",
+      "cp: failed to clone 't/./k/g' from 's/./k/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s t/k real; echo new > real/g; ln -s ../real s/k; echo old > t/k/g; cp -rL --reflink=always s/. t; echo rc=$?; ls -la t/k | awk '{print $5, $9}'",
+      "rc=1\n \n4096 .\n4096 ..\n0 g\n",
+      "cp: failed to clone 't/./k/g' from 's/./k/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s t/k real; echo new > real/g; ln -s ../real s/k; echo old > t/k/g; cp -rLv --remove-destination --reflink=always s/. t; echo rc=$?; ls t/k",
+      "removed 't/./k/g'\n's/./k/g' -> 't/./k/g'\nrc=1\n",
+      "cp: failed to clone 't/./k/g' from 's/./k/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p real t; echo new > real/g; ln -s real l; echo old > t/g; cp -rHbvT --reflink=always l t; echo rc=$?; ls t; cat t/g",
+      "'l/g' -> 't/g' (backup: 't/g~')\n't/g~' -> 't/g' (unbackup)\nrc=1\ng\nold\n",
+      "cp: failed to clone 't/g' from 'l/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s/d t/d real; echo new > real/g; ln -s ../../real/g s/d/g; echo old > t/d/g; cp -rLb --suffix=.bak --reflink=always s/. t; echo rc=$?; ls t/d; cat t/d/g",
+      "rc=1\ng\nold\n",
+      "cp: failed to clone 't/./d/g' from 's/./d/g': Operation not supported\n",
+      0
+    ],
+    [
+      "echo new > a; ln -s a l; echo old > b; cp -Lbv --reflink=always l b; echo rc=$?; ls; cat b",
+      "'l' -> 'b' (backup: 'b~')\n'b~' -> 'b' (unbackup)\nrc=1\na\nb\nl\nold\n",
+      "cp: failed to clone 'b' from 'l': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rb --reflink=always s/. t; echo rc=$?; ls -l t | awk '{print $1, $9, $10, $11}'; cat t/f~",
+      "rc=0\ntotal   \nlrwxrwxrwx f -> ../src\n-rw-r--r-- f~  \nold\n",
+      "",
+      0
+    ],
+    [
+      "mkdir s t; echo new > src; ln -s ../src s/f; echo old > t/f; cp -rLb --reflink=auto s/. t; echo rc=$?; ls t; cat t/f t/f~",
+      "rc=0\nf\nf~\nnew\nold\n",
+      "",
+      0
+    ],
+    [
+      "mkdir -p s t/k real; echo new > src; ln -s ../src real/g; ln -s ../real s/k; echo old > t/k/g; cp -rLbv --reflink=always s/. t; echo rc=$?; ls t/k; cat t/k/g",
+      "'s/./k/g' -> 't/./k/g' (backup: 't/./k/g~')\n't/./k/g~' -> 't/./k/g' (unbackup)\nrc=1\ng\nold\n",
+      "cp: failed to clone 't/./k/g' from 's/./k/g': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s t/k real; echo new > src; ln -s ../src real/g; ln -s ../real s/k; echo old > t/k/g; cp -rLv --remove-destination --reflink=always s/. t; echo rc=$?; ls t/k",
+      "removed 't/./k/g'\n's/./k/g' -> 't/./k/g'\nrc=1\n",
+      "cp: failed to clone 't/./k/g' from 's/./k/g': Operation not supported\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; cp --context=foo a b missing; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target 'missing': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; cp -Z a b missing; echo rc=$?",
+      "rc=1\n",
+      "cp: target 'missing': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; echo z > c; cp --context=foo a b c; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target 'c': Not a directory\n",
+      0
+    ],
+    [
+      "cp --context=foo; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: missing file operand\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; cp --context=foo -t missing a b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target directory 'missing': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo a missing/b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: cannot create regular file 'missing/b': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; cp --context=foo nosuch b; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: cannot stat 'nosuch': No such file or directory\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; mkdir d; cp --context=foo a b d; echo rc=$?; ls d",
+      "rc=0\na\nb\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\n",
+      0
+    ],
+    [
+      "echo x > a; echo y > b; cp --context=foo -T a b c; echo rc=$?",
+      "rc=1\n",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: extra operand 'c'\nTry 'cp --help' for more information.\n",
+      0
+    ],
+    [
+      "mkdir -p s/d; echo new > s/d/f; cp -rv --reflink=always s t; echo rc=$?; ls -R t",
+      "'s' -> 't'\n's/d' -> 't/d'\n's/d/f' -> 't/d/f'\nrc=1\nt:\nd\n\nt/d:\n",
+      "cp: failed to clone 't/d/f' from 's/d/f': Operation not supported\n",
+      0
+    ],
+    [
+      "mkdir -p s/d; echo new > s/d/f; cp -r --reflink=always s t; echo rc=$?; find t | sort",
+      "rc=1\nt\nt/d\n",
+      "cp: failed to clone 't/d/f' from 's/d/f': Operation not supported\n",
+      0
     ]
   ],
   "cross_mount": [
@@ -2361,7 +2517,80 @@
       "",
       0
     ],
-    ["mkdir d; printf a > d/f; printf b > m/d; cp -rb d m; ls m", "d\nd~\n", "", 0]
+    ["mkdir d; printf a > d/f; printf b > m/d; cp -rb d m; ls m", "d\nd~\n", "", 0],
+    [
+      "printf a > f; cp --reflink=always f m/g; echo rc=$?; ls m",
+      "rc=1\n",
+      "cp: failed to clone 'm/g' from 'f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "printf a > f; printf old > m/g; cp -bv --reflink=always f m/g; echo rc=$?; ls m; cat m/g",
+      "'f' -> 'm/g' (backup: 'm/g~')\n'm/g~' -> 'm/g' (unbackup)\nrc=1\ng\nold",
+      "cp: failed to clone 'm/g' from 'f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > s/f; echo old > m/t/f; cp -rbv --reflink=always s/. m/t; echo rc=$?; ls m/t; cat m/t/f",
+      "'s/./f' -> 'm/t/./f' (backup: 'm/t/./f~')\n'm/t/./f~' -> 'm/t/./f' (unbackup)\nrc=1\nf\nold\n",
+      "cp: failed to clone 'm/t/./f' from 's/./f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > s/f; echo old > m/t/f; cp -rv --remove-destination --reflink=always s/. m/t; echo rc=$?; ls m/t",
+      "removed 'm/t/./f'\n's/./f' -> 'm/t/./f'\nrc=1\n",
+      "cp: failed to clone 'm/t/./f' from 's/./f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > s/f; echo old > m/t/f; cp -r --reflink=always s/. m/t; echo rc=$?; ls m/t; wc -c < m/t/f",
+      "rc=1\nf\n0\n",
+      "cp: failed to clone 'm/t/./f' from 's/./f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir -p s/d; echo new > s/d/f; cp -rv --reflink=always s m/t; echo rc=$?; ls -R m/t",
+      "'s' -> 'm/t'\n's/d' -> 'm/t/d'\n's/d/f' -> 'm/t/d/f'\nrc=1\nm/t:\nd\n\nm/t/d:\n",
+      "cp: failed to clone 'm/t/d/f' from 's/d/f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > src; ln -s ../src s/f; echo old > m/t/f; cp -rLbv --reflink=always s/. m/t; echo rc=$?; ls m/t; cat m/t/f",
+      "'s/./f' -> 'm/t/./f' (backup: 'm/t/./f~')\n'm/t/./f~' -> 'm/t/./f' (unbackup)\nrc=1\nf\nold\n",
+      "cp: failed to clone 'm/t/./f' from 's/./f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > src; ln -s ../src s/f; echo old > m/t/f; cp -rLv --remove-destination --reflink=always s/. m/t; echo rc=$?; ls m/t",
+      "removed 'm/t/./f'\n's/./f' -> 'm/t/./f'\nrc=1\n",
+      "cp: failed to clone 'm/t/./f' from 's/./f': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir -p s m/t/k real; echo new > real/g; ln -s ../real s/k; echo old > m/t/k/g; cp -rLbv --reflink=always s/. m/t; echo rc=$?; ls m/t/k; cat m/t/k/g",
+      "'s/./k/g' -> 'm/t/./k/g' (backup: 'm/t/./k/g~')\n'm/t/./k/g~' -> 'm/t/./k/g' (unbackup)\nrc=1\ng\nold\n",
+      "cp: failed to clone 'm/t/./k/g' from 's/./k/g': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "mkdir s m/t; echo new > src; ln -s ../src s/f; echo old > m/t/f; cp -rb --reflink=always s/. m/t; echo rc=$?; ls -l m/t | awk '{print $1, $9, $10, $11}'; cat m/t/f~",
+      "rc=0\ntotal   \nlrwxrwxrwx f -> ../src\n-rw-r--r-- f~  \nold\n",
+      "",
+      0
+    ],
+    ["printf a > f; cp --reflink=auto f m/g; echo rc=$?; cat m/g", "rc=0\na", "", 0],
+    [
+      "mkdir s; echo new > s/f; ln -s ../m/x s/l; echo far > m/x; echo old > g; mkdir t; cp -rL --reflink=always s/. t; echo rc=$?; ls t",
+      "rc=1\n",
+      "cp: failed to clone 't/./f' from 's/./f': Operation not supported\ncp: failed to clone 't/./l' from 's/./l': Invalid cross-device link\n",
+      0
+    ],
+    [
+      "echo far > m/x; ln -s m/x l; cp --reflink=always l g; echo rc=$?; ls",
+      "rc=1\nl\nm\n",
+      "cp: failed to clone 'g' from 'l': Invalid cross-device link\n",
+      0
+    ]
   ],
   "refusals": [
     [
@@ -2725,6 +2954,174 @@
       "printf b >> g; printf new | cp /dev/stdin g; echo rc=$?; cat g",
       "rc=1\nb",
       "cp: cannot create regular file 'g': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp --reflink=always a c t; echo rc=$?; ls t; cat t/a",
+      "rc=1\na\nold\n",
+      "cp: cannot create regular file 't/a': Permission denied\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp -v --reflink=always a c t; echo rc=$?; ls t",
+      "'a' -> 't/a'\n'c' -> 't/c'\nrc=1\na\n",
+      "cp: cannot create regular file 't/a': Permission denied\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp -f --reflink=always a c t; echo rc=$?; ls t",
+      "rc=1\n",
+      "cp: failed to clone 't/a' from 'a': Operation not supported\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp -fv --reflink=always a c t; echo rc=$?; ls t",
+      "'a' -> 't/a'\nremoved 't/a'\n'c' -> 't/c'\nrc=1\n",
+      "cp: failed to clone 't/a' from 'a': Operation not supported\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/b", "EACCES"],
+        ["copy_to", "/b", "EACCES"],
+        ["truncate", "/b", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "echo x > a; echo old > b; test -e .arm; cp --reflink=always a b; echo rc=$?; ls; cat b",
+      "rc=1\na\nb\nold\n",
+      "cp: cannot create regular file 'b': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/b", "EACCES"],
+        ["copy_to", "/b", "EACCES"],
+        ["truncate", "/b", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "echo x > a; echo old > b; test -e .arm; cp -f --reflink=always a b; echo rc=$?; ls",
+      "rc=1\na\n",
+      "cp: failed to clone 'b' from 'a': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir s t; echo x > s/a; echo y > s/c; echo old > t/a; test -e .arm; cp -r --reflink=always s/. t; echo rc=$?; ls t; cat t/a",
+      "rc=1\na\nold\n",
+      "cp: cannot create regular file 't/./a': Permission denied\ncp: failed to clone 't/./c' from 's/./c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir s t; echo x > s/a; echo y > s/c; echo old > t/a; test -e .arm; cp -rfv --reflink=always s/. t; echo rc=$?; ls t",
+      "'s/./a' -> 't/./a'\nremoved 't/./a'\n's/./c' -> 't/./c'\nrc=1\n",
+      "cp: failed to clone 't/./a' from 's/./a': Operation not supported\ncp: failed to clone 't/./c' from 's/./c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp -bv --reflink=always a c t; echo rc=$?; ls t",
+      "'a' -> 't/a' (backup: 't/a~')\n't/a~' -> 't/a' (unbackup)\n'c' -> 't/c'\nrc=1\na\n",
+      "cp: failed to clone 't/a' from 'a': Operation not supported\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp -v --remove-destination --reflink=always a c t; echo rc=$?; ls t",
+      "removed 't/a'\n'a' -> 't/a'\n'c' -> 't/c'\nrc=1\n",
+      "cp: failed to clone 't/a' from 'a': Operation not supported\ncp: failed to clone 't/c' from 'c': Operation not supported\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir s t; echo x > src; ln -s ../src s/a; echo old > t/a; test -e .arm; cp -rL --reflink=always s/. t; echo rc=$?; ls t; cat t/a",
+      "rc=1\na\nold\n",
+      "cp: cannot create regular file 't/./a': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/t/a", "EACCES"],
+        ["copy_to", "/t/a", "EACCES"],
+        ["truncate", "/t/a", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "mkdir t; echo x > a; echo y > c; echo old > t/a; test -e .arm; cp a c t; echo rc=$?; ls t; cat t/c",
+      "rc=1\na\nc\ny\n",
+      "cp: cannot create regular file 't/a': Permission denied\n",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "echo a > f; echo b > g; test -e .arm; cp -fv f g; echo rc=$?; cat g",
+      "'f' -> 'g'\nremoved 'g'\nrc=0\na\n",
+      "",
+      0
+    ],
+    [
+      [
+        ["write", "/g", "EACCES"],
+        ["copy_to", "/g", "EACCES"],
+        ["truncate", "/g", "EACCES"],
+        ["arm", "/.arm", "ENOENT"]
+      ],
+      "echo a > f; echo b > g; test -e .arm; cp -f f g; echo rc=$?; cat g",
+      "rc=0\na\n",
+      "",
       0
     ]
   ],

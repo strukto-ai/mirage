@@ -230,7 +230,9 @@ struct Config {
     /// Where each of them stands, for a stat.
     #[serde(deserialize_with = "crate::latin1_list")]
     places: Vec<Vec<u8>>,
-    /// What the host's walk said, and the status it came to.
+    /// What the host's walk said, and the status it came to. A run that
+    /// writes no member has none of a walk's, only what reading the `-T`
+    /// lists said, which goes first.
     #[serde(deserialize_with = "crate::latin1_list")]
     notices: Vec<Vec<u8>>,
     /// For each notice, how many members the walk had planned when it

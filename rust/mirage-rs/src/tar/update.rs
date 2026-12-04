@@ -18,6 +18,12 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
         return config.status;
     }
     let delete = config.mode == Mode::Delete;
+    // Neither mode plans a member, so the notices are the lists' alone.
+    let listless = delete || config.mode == Mode::Catenate;
+    if listless {
+        host.warn(&lines(&config.notices));
+    }
+    let said = listless && config.status != 0;
     let to_stdout = config.archive == b"-";
     let mut raw = Raw::archive(host, config).await;
     let mut absent = false;
@@ -152,7 +158,7 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
     }
     if delete {
         let misses = selection.misses();
-        let failed_run = corrupt || !misses.is_empty();
+        let failed_run = corrupt || said || !misses.is_empty();
         for miss in &misses {
             notices.push([b"tar: ", &miss[..], b": Not found in archive"].concat());
         }
@@ -187,7 +193,7 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
         out.reset_record();
     }
     if config.mode == Mode::Catenate {
-        return catenate(host, config, out, notices, corrupt).await;
+        return catenate(host, config, out, notices, corrupt, said).await;
     }
     let latest = (config.mode == Mode::Update).then_some(&latest);
     let mut written = create::members(&mut out, config, latest).await;
@@ -212,8 +218,9 @@ async fn catenate(
     mut out: Output<'_>,
     mut notices: Vec<Vec<u8>>,
     corrupt: bool,
+    said: bool,
 ) -> i32 {
-    let mut failed_run = corrupt;
+    let mut failed_run = corrupt || said;
     for (at, name) in config.archives.iter().enumerate() {
         let mut raw = Raw::operand(host, name, at + 2);
         raw.gather(1).await;

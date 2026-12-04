@@ -533,6 +533,48 @@ def test_a_per_entry_exec_is_refused_where_its_status_would_decide_more(
     assert str(exc.value) == message
 
 
+_AFTER_DELETE = (
+    "find: only a test of an entry's name or type is supported after -delete"
+)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "-delete -false -o -empty -print",
+        "! -delete -o -empty -print",
+        "! -delete -empty",
+        "-delete -name x -o -size 0 -delete",
+        "( -delete -o -print ) -name x -o -empty",
+        "-delete -delete -o -empty -print",
+    ],
+)
+def test_a_state_test_is_refused_past_an_or_a_removed_entry_can_reach(line):
+    # A -delete that removed the entry can leave its own -o term false,
+    # and the next term's test would read the entry as it was.
+    with pytest.raises(UsageError) as exc:
+        parse_find_expression(line.split())
+    assert str(exc.value) == _AFTER_DELETE
+
+
+@pytest.mark.parametrize(
+    "line, actions",
+    [
+        ("-delete -o -empty -print", 2),
+        ("-name a -delete -o -empty -delete", 2),
+        ("-name a -delete -print -o -empty -print", 3),
+        ("-type f -delete -print -o -type d -print", 3),
+        ("-delete -false -o -name a -print", 2),
+        ("! -delete -print", 2),
+        ("-maxdepth 0 -delete -o -print", 2),
+    ],
+)
+def test_a_delete_stands_before_an_or_and_under_a_not(line, actions):
+    # A -delete that fails is false and changes nothing, so what find
+    # goes on to reads the entry as the walk did.
+    assert len(parse_find_expression(line.split()).actions) == actions
+
+
 @pytest.mark.parametrize(
     "line",
     [

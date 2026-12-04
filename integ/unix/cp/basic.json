@@ -197,6 +197,39 @@
         "stdout": "'/data/mo_clone/a' -> '/data/mo_clone/b' (backup: '/data/mo_clone/b~')\n'/data/mo_clone/b~' -> '/data/mo_clone/b' (unbackup)\nold\nremoved '/data/mo_clone/b'\n'/data/mo_clone/a' -> '/data/mo_clone/b'\na\ns\nt\nf\no\n",
         "stderr": "cp: failed to clone '/data/mo_clone/b' from '/data/mo_clone/a': Operation not supported\ncp: failed to clone '/data/mo_clone/b' from '/data/mo_clone/a': Operation not supported\ncp: failed to clone '/data/mo_clone/t/./f' from '/data/mo_clone/s/./f': Operation not supported\n"
       }
+    },
+    {
+      "id": "cp_refuses_a_followed_links_clone_and_warns_before_its_target",
+      "seq": 615015,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_cl/s /data/mo_cl/t; echo new > /data/mo_cl/src; ln -s ../src /data/mo_cl/s/f; echo old > /data/mo_cl/t/f; cp -rLbv --reflink=always /data/mo_cl/s/. /data/mo_cl/t; ls /data/mo_cl/t; cat /data/mo_cl/t/f; cp -rLv --remove-destination --reflink=always /data/mo_cl/s/. /data/mo_cl/t; ls /data/mo_cl/t; echo x > /data/mo_cl/a; echo y > /data/mo_cl/b; cp --context=foo /data/mo_cl/a /data/mo_cl/b /data/mo_cl/missing; echo rc=$?; rm -r /data/mo_cl",
+      "expect": {
+        "exit": 0,
+        "stdout": "'/data/mo_cl/s/./f' -> '/data/mo_cl/t/./f' (backup: '/data/mo_cl/t/./f~')\n'/data/mo_cl/t/./f~' -> '/data/mo_cl/t/./f' (unbackup)\nf\nold\nremoved '/data/mo_cl/t/./f'\n'/data/mo_cl/s/./f' -> '/data/mo_cl/t/./f'\nrc=1\n",
+        "stderr": "cp: failed to clone '/data/mo_cl/t/./f' from '/data/mo_cl/s/./f': Operation not supported\ncp: failed to clone '/data/mo_cl/t/./f' from '/data/mo_cl/s/./f': Operation not supported\ncp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target '/data/mo_cl/missing': No such file or directory\n"
+      }
     }
   ]
 }

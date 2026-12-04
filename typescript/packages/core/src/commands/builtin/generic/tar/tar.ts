@@ -554,6 +554,8 @@ export async function tarGeneric(
     typed: typedConfig(flags.typed),
     absolute: flags.absolute,
     numeric: flags.numeric,
+    notices: listed.notices.map((line) => byteView(line)),
+    status: listed.status,
   }
   const rules = await exclusions(flags, deps.stream, stdin)
   if (typeof rules === 'string' && !sources) {

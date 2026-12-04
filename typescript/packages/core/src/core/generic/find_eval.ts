@@ -20,7 +20,7 @@ import { fnmatch } from '../../utils/fnmatch.ts'
 import { CycleError, respellOne } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { DIR_SIZE, TYPE_CHARS, idNumber, linkCount, posixMode } from '../../utils/stat_view.ts'
-import { QUIT_PLACE } from './types.ts'
+import { ELSE_PLACE, QUIT_PLACE } from './types.ts'
 import type {
   Effects,
   FindEntry,
@@ -223,6 +223,11 @@ export function evaluate(node: PredNode, entry: FindEntry, effects: Effects): bo
       return true
     case 'action':
       effects.reached.push(node.index)
+      if (node.kind === 'delete') {
+        effects.awaits = true
+        effects.deletes = [...(effects.deletes ?? []), node.index]
+        return effects.failing?.has(node.index) !== true
+      }
       if (node.kind === 'exec' && !node.batch) effects.awaits = true
       return true
     case 'prune':
@@ -411,6 +416,25 @@ export function treeHasEmpty(node: PredNode): boolean {
   return false
 }
 
+// Add, after an ELSE_PLACE, what the entry goes on to when the first
+// -delete it reached fails: the actions the expression reaches past that
+// -delete once it is false. A -delete among them gets what follows its own
+// failure the same way. Mirrors Python's `_otherwise`.
+function otherwise(tree: PredNode, entry: FindEntry, effects: Effects): void {
+  const failing = new Set<number>()
+  let pending = effects.deletes ?? []
+  for (let first = pending[0]; first !== undefined; first = pending[0]) {
+    failing.add(first)
+    const other: Effects = { reached: [], pruned: false, deferred: [], failing: new Set(failing) }
+    evaluate(tree, entry, other)
+    const after = other.reached.slice(other.reached.indexOf(first) + 1)
+    if (after.length === 0) return
+    effects.reached.push(ELSE_PLACE, ...after)
+    const deleted = other.deletes ?? []
+    pending = deleted.slice(deleted.indexOf(first) + 1)
+  }
+}
+
 // Whether `find` reports the entry, and whether a walk stays out of it. With
 // no action in the tree the rows are the entries the whole expression holds
 // for, GNU's implicit `-print`. With one, they are the entries an action
@@ -433,7 +457,10 @@ export function verdict(
   if (minDepth !== null && minDepth !== undefined && entry.depth < minDepth) return [false, false]
   const effects: Effects = { reached: [], pruned: false, deferred: [] }
   const matched = evaluate(tree, entry, effects)
-  reached?.push(...effects.reached)
+  if (reached !== undefined) {
+    otherwise(tree, entry, effects)
+    reached.push(...effects.reached)
+  }
   const pruned =
     effects.pruned || (entry.kind === 'd' && effects.deferred.length > 0 && treeHasPrune(tree))
   return [acts ? effects.reached.length > 0 : matched, pruned]
