@@ -32,9 +32,13 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import materialize
 from mirage.types import FileStat, JsonValue, MountMode, PathSpec
+from mirage.vfs.machine.config import MachineVFSConfig
+from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.files import Files
 from mirage.workspace.mount import Mount
+from tests.fixtures.machine import ScriptedMachine
+from tests.fixtures.machine_files import FakeFiles
 
 # The repository integ/cli/ast_grep.json sets up, whose goldens both hosts
 # print: a TypeScript, a Python and a JSX source, a rule, and a project. A
@@ -1199,3 +1203,38 @@ async def test_a_matcher_with_neither_pattern_nor_kind_is_refused_as_itself():
     with pytest.raises(UsageError) as caught:
         await _check_matcher("TypeScript", FlagView({}, run), 16 * 1024**2)
     assert str(caught.value) == "ast-grep: a pattern or a kind is required"
+
+
+@pytest.mark.asyncio
+async def test_ast_grep_leaves_the_machine_above_the_mount_asleep():
+    files = FakeFiles(
+        {"/.ignore": b"a.py\n", "/sgconfig.yml": b"ruleDirs: [\n"}
+    )
+    box = ScriptedMachine("box", files.answer)
+    ws = Workspace(
+        {"/": MachineVFS(MachineVFSConfig(root="/")), "/workspace": RAMVFS()},
+        mode=MountMode.WRITE,
+        machines={"box": box},
+        env={"PATH": "/usr/bin"},
+    )
+    try:
+        ws.register_cli("ast-grep", AST_GREP, {})
+        setup = await ws.shell(
+            "mkdir /workspace/d && printf 'print(1)\\n' > /workspace/d/a.py"
+            " && printf 'print(2)\\n' > /workspace/d/b.py"
+        )
+        assert setup.exit_code == 0
+        before = box.exec_calls
+        result = await ws.shell(
+            "ast-grep run -l py -p 'print($A)' --files-with-matches d",
+            cwd="/workspace",
+        )
+        assert await result.stderr_str() == ""
+        assert result.exit_code == 0
+        assert sorted((await result.stdout_str()).splitlines()) == [
+            "d/a.py",
+            "d/b.py",
+        ]
+        assert box.exec_calls == before
+    finally:
+        await ws.close()

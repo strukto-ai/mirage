@@ -523,12 +523,12 @@ class _FilesReader:
         self._max_memory = max_memory
 
     def scope_root(self, path: str) -> str:
-        """Ast-grep checks parents up to the workspace root.
+        """The root of the mount serving the starting directory.
 
         Args:
-            path (str): a virtual path in the workspace.
+            path (str): the starting directory's virtual path.
         """
-        return "/"
+        return self._vfs.mount_of(path) or "/"
 
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when no file stands there or it cannot
@@ -817,8 +817,8 @@ async def _project(
     """The project configuration every verb reads before it runs, as
     ast-grep does: the file ``--config`` names, else the nearest
     ``sgconfig.yml``, or ``sgconfig.yaml`` beside none, at or above the
-    working directory; None when there is none. One that cannot be read
-    or parsed fails any verb.
+    working directory up to its mount's root; None when there is none.
+    One that cannot be read or parsed fails any verb.
 
     Args:
         vfs (Files): the session's files.
@@ -827,11 +827,12 @@ async def _project(
         max_memory (int): the most bytes one read may hold.
     """
     folder = cwd
+    top = vfs.mount_of(cwd) or "/"
     while config is None:
         for name in ("sgconfig.yml", "sgconfig.yaml"):
             if config is None and await vfs.exists(folder.join(name)):
                 config = folder.join(name)
-        if config is None and folder.virtual == "/":
+        if config is None and folder.virtual in ("/", top):
             return None
         folder = folder.parent
     text = await _file_text(vfs, config, READ_CONFIGURATION, "", max_memory)
