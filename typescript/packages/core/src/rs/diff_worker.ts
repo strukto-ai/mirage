@@ -28,7 +28,9 @@ const Options = z.object({
   new_label: z.string(),
   old_header: z.string(),
   new_header: z.string(),
-  tab_size: z.number().int().positive(),
+  // The engine raises a zero tab size to one, as Python's direct call
+  // leaves it to; the --tabsize option itself refuses zero earlier.
+  tab_size: z.number().int().nonnegative(),
   line_formats: z.tuple([z.string(), z.string(), z.string()]),
   group_formats: z.tuple([z.string(), z.string(), z.string(), z.string()]),
 })

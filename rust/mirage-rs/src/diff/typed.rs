@@ -178,8 +178,12 @@ pub(super) fn columns(value: Option<i128>, unset: usize) -> usize {
 }
 
 /// Read the options in the order typed, `[name, value]` each, the name the
-/// option's spec name and a bare option's value null.
-pub(super) fn settle(typed: &[(String, Option<String>)]) -> Result<Settled, StreamError> {
+/// option's spec name and a bare option's value null; a pattern is read as
+/// the comparison reads it, as UTF-8 under `utf8`.
+pub(super) fn settle(
+    typed: &[(String, Option<String>)],
+    utf8: bool,
+) -> Result<Settled, StreamError> {
     let mut mode = None;
     let mut c_function = false;
     let mut context: Option<usize> = None;
@@ -239,7 +243,7 @@ pub(super) fn settle(typed: &[(String, Option<String>)]) -> Result<Settled, Stre
                 }
             }
             "ignore_matching_lines" | "show_function_line" => {
-                patterns(std::slice::from_ref(&text.to_owned()), false)?;
+                patterns(std::slice::from_ref(&text.to_owned()), utf8)?;
             }
             "starting_file" => fix(&mut files[0], "-S", text)?,
             "from_file" => fix(&mut files[1], "--from-file", text)?,

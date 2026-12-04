@@ -97,6 +97,21 @@
         "stdout": "rc=1\nh: Not linked to f\nrc=1\nh: Not linked to f\nrc=1\nrc=0\nrc=1\n",
         "stderr": "tar: h: Warning: Cannot stat: No such file or directory\ntar: f: Warning: Cannot stat: No such file or directory\n"
       }
+    },
+    {
+      "id": "tar_reads_recursion_lines_in_a_files_from_list",
+      "seq": 615026,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/mo_tr/d/x /data/mo_tr/e/y; touch /data/mo_tr/d/x/f /data/mo_tr/e/y/f; printf -- '--no-recursion\\n/data/mo_tr/d\\n--recursion\\n/data/mo_tr/e\\n' > /data/mo_tr/L; tar -cf /data/mo_tr/a.tar -T /data/mo_tr/L 2>/dev/null; echo rc=$?; tar -tf /data/mo_tr/a.tar; rm -r /data/mo_tr",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\ndata/mo_tr/d/\ndata/mo_tr/e/\ndata/mo_tr/e/y/\ndata/mo_tr/e/y/f\n",
+        "stderr": ""
+      }
     }
   ]
 }

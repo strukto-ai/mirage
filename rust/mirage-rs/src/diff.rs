@@ -128,6 +128,20 @@ impl Config {
     }
 }
 
+/// A stream's metadata: the outcome and the context, and once the config's
+/// `typed` options were read (`checked`) what they settled: `mode`,
+/// `tab_size`, `line_formats` and `group_formats`.
+fn reported(config: &Config, checked: bool, outcome: &str) -> String {
+    let mut metadata = serde_json::json!({"outcome": outcome, "context": config.context});
+    if checked {
+        metadata["mode"] = serde_json::json!(config.mode);
+        metadata["tab_size"] = serde_json::json!(config.tab_size);
+        metadata["line_formats"] = serde_json::json!(config.line_formats);
+        metadata["group_formats"] = serde_json::json!(config.group_formats);
+    }
+    metadata.to_string()
+}
+
 /// The `-W` width: each value typed a positive decimal, all of them one
 /// width, 130 when none is typed.
 fn output_width(typed: &[String]) -> Result<usize, StreamError> {
@@ -142,7 +156,7 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     let mut config: Config = crate::parse_config(config)?;
     let checked = config.typed.is_some();
     if let Some(typed) = config.typed.take() {
-        let settled = typed::settle(&typed)?;
+        let settled = typed::settle(&typed, config.utf8)?;
         config.mode = settled.mode;
         config.context = settled.context;
         config.tab_size = settled.tab_size;
@@ -175,6 +189,7 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             || config.ignore_trailing_space;
         return Ok(Box::new(Brief {
             config,
+            checked,
             held: [Vec::new(), Vec::new()],
             at: [0; 2],
             searched: [0; 2],
@@ -1694,14 +1709,7 @@ impl Stream for Diff {
     /// `line_formats` and `group_formats`.
     fn metadata(&self, out: &mut Vec<u8>) {
         let outcome = if self.equal { "equal" } else { "different" };
-        let mut metadata = serde_json::json!({"outcome": outcome, "context": self.config.context});
-        if self.checked {
-            metadata["mode"] = serde_json::json!(self.config.mode);
-            metadata["tab_size"] = serde_json::json!(self.config.tab_size);
-            metadata["line_formats"] = serde_json::json!(self.config.line_formats);
-            metadata["group_formats"] = serde_json::json!(self.config.group_formats);
-        }
-        out.extend_from_slice(metadata.to_string().as_bytes());
+        out.extend_from_slice(reported(&self.config, self.checked, outcome).as_bytes());
     }
     fn take_stderr(&mut self, out: &mut Vec<u8>) {
         out.append(&mut self.stderr);
@@ -1716,6 +1724,9 @@ impl Stream for Diff {
 /// read further.
 struct Brief {
     config: Config,
+    /// Whether the config's `typed` options were read, which the metadata
+    /// then reports.
+    checked: bool,
     /// Each input's bytes not yet matched: `held` from `at` on. A side is
     /// compacted only when it is fed, so matching a small read of one
     /// side against a large one of the other costs the small one.
@@ -1871,15 +1882,15 @@ impl Stream for Brief {
     fn status(&self) -> i32 {
         i32::from(self.differ == Some(true))
     }
-    /// `{"outcome": "equal" | "different", "context": N}`.
+    /// `{"outcome": "equal" | "different", "context": N}`, and what the
+    /// typed options settled, as `Diff` reports them.
     fn metadata(&self, out: &mut Vec<u8>) {
         let outcome = if self.differ == Some(true) {
             "different"
         } else {
             "equal"
         };
-        let metadata = serde_json::json!({"outcome": outcome, "context": self.config.context});
-        out.extend_from_slice(metadata.to_string().as_bytes());
+        out.extend_from_slice(reported(&self.config, self.checked, outcome).as_bytes());
     }
 }
 
@@ -1900,6 +1911,45 @@ mod typed_tests {
             }
             Err(e) => Err((e.message, e.status)),
         }
+    }
+
+    #[test]
+    fn a_brief_stream_reports_what_its_typed_options_settled() {
+        let config = json!({"typed": [["tabsize", "4"]], "brief": true}).to_string();
+        let stream = crate::open("diff", config.as_bytes()).expect("open");
+        let mut out = Vec::new();
+        stream.metadata(&mut out);
+        let read: Value = serde_json::from_slice(&out).expect("json");
+        assert_eq!(
+            (&read["mode"], &read["tab_size"], &read["outcome"]),
+            (&json!("normal"), &json!(4), &json!("equal"))
+        );
+        let config = json!({"brief": true}).to_string();
+        let stream = crate::open("diff", config.as_bytes()).expect("open");
+        let mut out = Vec::new();
+        stream.metadata(&mut out);
+        let read: Value = serde_json::from_slice(&out).expect("json");
+        assert_eq!(read, json!({"outcome": "equal", "context": 3}));
+    }
+
+    #[test]
+    fn a_pattern_is_checked_in_the_locale_the_comparison_reads_it_in() {
+        let typed = json!([
+            ["ignore_matching_lines", "[\u{c3}\u{aa}-\u{c3}\u{a9}]"],
+            ["tabsize", "0"]
+        ]);
+        let opened = |utf8: bool| {
+            let config = json!({"typed": typed, "utf8": utf8}).to_string();
+            crate::open("diff", config.as_bytes())
+                .map(|_| ())
+                .map_err(|e| e.message)
+        };
+        assert!(
+            opened(false)
+                .expect_err("refused")
+                .contains("invalid tabsize")
+        );
+        assert!(opened(true).expect_err("refused").starts_with("diff: ["));
     }
 
     fn refused(typed: Value) -> String {
@@ -2627,6 +2677,23 @@ mod output_tests {
         let blanks = " ".repeat(69_999);
         let zeros = "0".repeat(69_999);
         assert_eq!(out, format!("{blanks}1|1{blanks}|{zeros}1\n"));
+    }
+
+    #[test]
+    fn a_width_or_precision_past_int_writes_nothing() {
+        // Lines from diffutils 3.10 (debian:stable-slim).
+        for format in [
+            "[%2147483648dn]%L",
+            "[%.2147483648dn]%L",
+            "[%-2147483648dn]%L",
+        ] {
+            let options = json!({"mode": "merged", "line_formats": [format, format, format]});
+            assert_eq!(
+                written(options, "a\n", "b\n"),
+                ("[]a\n[]b\n".to_owned(), 1),
+                "{format}"
+            );
+        }
     }
 
     #[test]

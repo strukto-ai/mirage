@@ -4692,7 +4692,8 @@ GNU_DEBUG = [
         0,
     ),
     (
-        "printf 'b 2\\na 10\\n' | sort --sort=random --random-source=/dev/null; echo rc=$?",
+        "printf 'b 2\\na 10\\n' | sort --sort=random --random-source=/dev/null; echo r"
+        "c=$?",
         "rc=2\n",
         "sort: '/dev/null': end of file\n",
         0,
@@ -4712,7 +4713,8 @@ GNU_DEBUG = [
     (
         "seq 3 | sort --batch-size=+4294967296; echo rc=$?",
         "rc=2\n",
-        "sort: --batch-size argument '+4294967296' too large\nsort: maximum --batch-size argument with current rlimit is 1048573\n",
+        "sort: --batch-size argument '+4294967296' too large\n"
+        "sort: maximum --batch-size argument with current rlimit is 1048573\n",
         0,
     ),
     (

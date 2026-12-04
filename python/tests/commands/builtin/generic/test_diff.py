@@ -1784,10 +1784,10 @@ GNU_DIFF = [
         0,
     ),
     (
-        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nY\\nc\\n' > y;"
-        " diff --changed-group-format='%dE-%dL,%dF-%dM %dN:"
-        "' --unchanged-group-format='' x y; echo; echo rc=$?",
-        "1-3,2-4 2:\nrc=0\n",
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nY\\nc\\n' > y; diff --changed-grou"
+        "p-format='%dE-%dL,%dF-%dM %dN:' --unchanged-group-format='' x y; rc=$?; echo;"
+        " echo rc=$rc",
+        "1-3,2-4 2:\nrc=1\n",
         "",
         0,
     ),
@@ -2240,9 +2240,9 @@ GNU_DIFF = [
         0,
     ),
     (
-        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --n"
-        "ew-line-format='%L' --line-format='%L' x y; echo; echo rc=$?",
-        "a\nb\nc\n\nrc=0\n",
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --new-line-format='%L' --l"
+        "ine-format='%L' x y; rc=$?; echo; echo rc=$rc",
+        "a\nb\nc\n\nrc=1\n",
         "",
         0,
     ),
@@ -2380,15 +2380,15 @@ GNU_DIFF = [
         0,
     ),
     (
-        "printf 'a\\nb\\n' > x; printf 'a\\nb\\n' > y; diff --l"
-        "ine-format='[%l]' x y; echo; echo rc=$?",
+        "printf 'a\\nb\\n' > x; printf 'a\\nb\\n' > y; diff --line-format='[%l]' x y; "
+        "rc=$?; echo; echo rc=$rc",
         "[a][b]\nrc=0\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\n' > x; diff --line-format='[%l]' x x"
-        "; echo; echo rc=$?",
+        "printf 'a\\nb\\n' > x; diff --line-format='[%l]' x x; rc=$?; echo; echo rc=$r"
+        "c",
         "[a][b]\nrc=0\n",
         "",
         0,
@@ -2527,9 +2527,9 @@ GNU_DIFF = [
         0,
     ),
     (
-        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t "
-        "--tabsize=3 --line-format='<%l>' x y; echo; echo rc=$?",
-        "<a  b><a  c>\nrc=0\n",
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t --tabsize=3 --line-form"
+        "at='<%l>' x y; rc=$?; echo; echo rc=$rc",
+        "<a  b><a  c>\nrc=1\n",
         "",
         0,
     ),
@@ -2839,18 +2839,17 @@ GNU_DIFF = [
         0,
     ),
     (
-        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
-        "ff --changed-group-format=\"%c'x'%c'\\\\101'%c'ab'%%%"
-        "\" --unchanged-group-format='' x y; echo; echo rc=$?",
-        "xA%c'ab'%%\nrc=0\n",
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; diff --changed-group-fo"
+        "rmat=\"%c'x'%c'\\\\101'%c'ab'%%%\" --unchanged-group-format='' x y; rc=$?; ec"
+        "ho; echo rc=$rc",
+        "xA%c'ab'%%\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb' > x; printf 'a\\nc' > y; diff --chang"
-        "ed-group-format='<%<><%>>' --unchanged-group-forma"
-        "t='=%==' x y; echo; echo rc=$?",
-        "=a\n=<b\n><c\n>\nrc=0\n",
+        "printf 'a\\nb' > x; printf 'a\\nc' > y; diff --changed-group-format='<%<><%>>"
+        "' --unchanged-group-format='=%==' x y; rc=$?; echo; echo rc=$rc",
+        "=a\n=<b\n><c\n>\nrc=1\n",
         "",
         0,
     ),
@@ -2862,37 +2861,37 @@ GNU_DIFF = [
         0,
     ),
     (
-        "printf 'a\\nb' > x; printf 'a\\nb\\n' > y; diff --lin"
-        "e-format='<%L>' x y; echo; echo rc=$?",
-        "<a\n><b><b\n>\nrc=0\n",
+        "printf 'a\\nb' > x; printf 'a\\nb\\n' > y; diff --line-format='<%L>' x y; rc="
+        "$?; echo; echo rc=$rc",
+        "<a\n><b><b\n>\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb' > x; printf 'a\\nb\\n' > y; diff --lin"
-        "e-format='<%l>' x y; echo; echo rc=$?",
-        "<a><b><b>\nrc=0\n",
+        "printf 'a\\nb' > x; printf 'a\\nb\\n' > y; diff --line-format='<%l>' x y; rc="
+        "$?; echo; echo rc=$rc",
+        "<a><b><b>\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\n' > x; printf 'a\\nb' > y; diff --old"
-        "-line-format='O<%L>' --new-line-format='N<%L>' --u"
-        "nchanged-line-format='U<%L>' x y; echo; echo rc=$?",
-        "U<a\n>O<b\n>N<b>\nrc=0\n",
+        "printf 'a\\nb\\n' > x; printf 'a\\nb' > y; diff --old-line-format='O<%L>' --n"
+        "ew-line-format='N<%L>' --unchanged-line-format='U<%L>' x y; rc=$?; echo; echo"
+        " rc=$rc",
+        "U<a\n>O<b\n>N<b>\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb' > x; printf 'a\\nb' > y; diff --line-"
-        "format='<%L>' x y; echo; echo rc=$?",
+        "printf 'a\\nb' > x; printf 'a\\nb' > y; diff --line-format='<%L>' x y; rc=$?;"
+        " echo; echo rc=$rc",
         "<a\n><b>\nrc=0\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb' > x; printf 'a\\nb' > y; diff --uncha"
-        "nged-group-format='G%=' x y; echo; echo rc=$?",
+        "printf 'a\\nb' > x; printf 'a\\nb' > y; diff --unchanged-group-format='G%=' x"
+        " y; rc=$?; echo; echo rc=$rc",
         "Ga\nb\n\nrc=0\n",
         "",
         0,
@@ -3962,66 +3961,59 @@ GNU_DIFF = [
         0,
     ),
     (
-        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
-        "ff --changed-group-format='%(9223372036854775807=n"
-        "?a:b)|%(9223372036854775808=n?a:b)|%(4294967296=n?"
-        "a:b)|%(2147483648=n?a:b)|%(18446744073709551615=n?"
-        "a:b)|%(18446744073709551616=n?a:b)|%(0000000000000"
-        "00000000000001=n?a:b)|%(n=000000000000000000000000"
-        "0000000001?a:b)' --unchanged-group-format='' x y; echo; echo rc=$?",
-        "b|%(9223372036854775808=n?a:b)|b|b|%(1844674407370"
-        "9551615=n?a:b)|%(18446744073709551616=n?a:b)|a|a\n"
-        "rc=0\n",
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; diff --changed-group-fo"
+        "rmat='%(9223372036854775807=n?a:b)|%(9223372036854775808=n?a:b)|%(4294967296="
+        "n?a:b)|%(2147483648=n?a:b)|%(18446744073709551615=n?a:b)|%(184467440737095516"
+        "16=n?a:b)|%(000000000000000000000000001=n?a:b)|%(n=00000000000000000000000000"
+        "00000001?a:b)' --unchanged-group-format='' x y; rc=$?; echo; echo rc=$rc",
+        "b|%(9223372036854775808=n?a:b)|b|b|%(18446744073709551615=n?a:b)|%(1844674407"
+        "3709551616=n?a:b)|a|a\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
-        "ff --changed-group-format='%(1=1?a:b)|%(0=n?a:b)|%"
-        "(n=n?a:b)|%(e=E?a:b)|%(F=f?a:b)|%(l=L?a:b)|%(m=M?a"
-        ":b)|%(1=l?a:b)|%(2=l?a:b)' --unchanged-group-forma"
-        "t='' x y; echo; echo rc=$?",
-        "a|b|a|a|a|a|a|b|a\nrc=0\n",
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; diff --changed-group-fo"
+        "rmat='%(1=1?a:b)|%(0=n?a:b)|%(n=n?a:b)|%(e=E?a:b)|%(F=f?a:b)|%(l=L?a:b)|%(m=M"
+        "?a:b)|%(1=l?a:b)|%(2=l?a:b)' --unchanged-group-format='' x y; rc=$?; echo; ec"
+        "ho rc=$rc",
+        "a|b|a|a|a|a|a|b|a\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
-        "ff --changed-group-format='%(n=1?%(n=1?%(n=1?deep:"
-        "):):)|%(n=2?:%(n=2?:%(n=2?:else)))' --unchanged-gr"
-        "oup-format='' x y; echo; echo rc=$?",
-        "deep|else\nrc=0\n",
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; diff --changed-group-fo"
+        "rmat='%(n=1?%(n=1?%(n=1?deep:):):)|%(n=2?:%(n=2?:%(n=2?:else)))' --unchanged-"
+        "group-format='' x y; rc=$?; echo; echo rc=$rc",
+        "deep|else\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
-        "ff --changed-group-format='%.0dn|%.0dN|%5.0dn|%-3d"
-        "n|' --old-group-format='[%.0dN|%0dN|%.dN|%3.0dN|%x"
-        "N|%.0xN]' --unchanged-group-format='' x y; echo; echo rc=$?",
-        "1|1|    1|1  |\nrc=0\n",
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; diff --changed-group-fo"
+        "rmat='%.0dn|%.0dN|%5.0dn|%-3dn|' --old-group-format='[%.0dN|%0dN|%.dN|%3.0dN|"
+        "%xN|%.0xN]' --unchanged-group-format='' x y; rc=$?; echo; echo rc=$rc",
+        "1|1|    1|1  |\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nc\\n' > y; diff "
-        "--old-group-format='[%.0dN|%0dN|%.dN|%3.0dN|%xN|%."
-        "0xN|%05.2dn|%-05dn|%5.3xn]' --unchanged-group-form"
-        "at='' x y; echo; echo rc=$?",
-        "[|0||   |0||   01|1    |  001]\nrc=0\n",
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nc\\n' > y; diff --old-group-format='[%"
+        ".0dN|%0dN|%.dN|%3.0dN|%xN|%.0xN|%05.2dn|%-05dn|%5.3xn]' --unchanged-group-for"
+        "mat='' x y; rc=$?; echo; echo rc=$rc",
+        "[|0||   |0||   01|1    |  001]\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb' > x; printf 'a\\nb\\n' > y; diff -w --"
-        "line-format='<%L>' x y; echo; echo rc=$?",
+        "printf 'a\\nb' > x; printf 'a\\nb\\n' > y; diff -w --line-format='<%L>' x y; "
+        "rc=$?; echo; echo rc=$rc",
         "<a\n><b>\nrc=0\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\n' > x; printf 'a\\nb' > y; diff -w --"
-        "line-format='<%L>' x y; echo; echo rc=$?",
+        "printf 'a\\nb\\n' > x; printf 'a\\nb' > y; diff -w --line-format='<%L>' x y; "
+        "rc=$?; echo; echo rc=$rc",
         "<a\n><b\n>\nrc=0\n",
         "",
         0,
@@ -4737,87 +4729,86 @@ GNU_DIFF = [
         0,
     ),
     (
-        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --chan"
-        "ged-group-format=ADDED x y; echo; echo rc=$?",
-        "a\nADDED\nrc=0\n",
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED x"
+        " y; rc=$?; echo; echo rc=$rc",
+        "a\nADDED\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\n' > x; printf 'a\\n' > y; diff --chan"
-        "ged-group-format=GONE x y; echo; echo rc=$?",
-        "a\nGONE\nrc=0\n",
+        "printf 'a\\nb\\n' > x; printf 'a\\n' > y; diff --changed-group-format=GONE x "
+        "y; rc=$?; echo; echo rc=$rc",
+        "a\nGONE\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
-        "hanged-group-format=CH x y; echo; echo rc=$?",
-        "a\nCH\nrc=0\n",
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --changed-group-format=CH "
+        "x y; rc=$?; echo; echo rc=$rc",
+        "a\nCH\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --chan"
-        "ged-group-format=ADDED --new-group-format=NEW x y; echo; echo rc=$?",
-        "a\nNEW\nrc=0\n",
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED -"
+        "-new-group-format=NEW x y; rc=$?; echo; echo rc=$rc",
+        "a\nNEW\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --chan"
-        "ged-group-format=ADDED --old-group-format=OLD x y; echo; echo rc=$?",
-        "a\nADDED\nrc=0\n",
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED -"
+        "-old-group-format=OLD x y; rc=$?; echo; echo rc=$rc",
+        "a\nADDED\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --chan"
-        "ged-group-format=ADDED --new-group-format= x y; echo; echo rc=$?",
-        "a\n\nrc=0\n",
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED -"
+        "-new-group-format= x y; rc=$?; echo; echo rc=$rc",
+        "a\n\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --new-"
-        "group-format=NEW --changed-group-format=ADDED x y; echo; echo rc=$?",
-        "a\nNEW\nrc=0\n",
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --new-group-format=NEW --chang"
+        "ed-group-format=ADDED x y; rc=$?; echo; echo rc=$rc",
+        "a\nNEW\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
-        "ld-group-format=OLD --new-group-format=NEW x y; echo; echo rc=$?",
-        "a\nOLDNEW\nrc=0\n",
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --old-group-format=OLD --n"
+        "ew-group-format=NEW x y; rc=$?; echo; echo rc=$rc",
+        "a\nOLDNEW\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
-        "ld-group-format=OLD x y; echo; echo rc=$?",
-        "a\nOLDc\n\nrc=0\n",
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --old-group-format=OLD x y"
+        "; rc=$?; echo; echo rc=$rc",
+        "a\nOLDc\n\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --n"
-        "ew-group-format=NEW x y; echo; echo rc=$?",
-        "a\nb\nNEW\nrc=0\n",
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --new-group-format=NEW x y"
+        "; rc=$?; echo; echo rc=$rc",
+        "a\nb\nNEW\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --unch"
-        "anged-group-format=U --changed-group-format='<%<|%"
-        ">>' x y; echo; echo rc=$?",
-        "U<|b\n>\nrc=0\n",
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --unchanged-group-format=U --c"
+        "hanged-group-format='<%<|%>>' x y; rc=$?; echo; echo rc=$rc",
+        "U<|b\n>\nrc=1\n",
         "",
         0,
     ),
     (
-        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --line"
-        "-format=L --changed-group-format='C[%<|%>]' x y; echo; echo rc=$?",
-        "LC[|L]\nrc=0\n",
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --line-format=L --changed-grou"
+        "p-format='C[%<|%>]' x y; rc=$?; echo; echo rc=$rc",
+        "LC[|L]\nrc=1\n",
         "",
         0,
     ),
@@ -4865,6 +4856,118 @@ GNU_DIFF = [
         0,
     ),
     (
+        "mkdir p; echo a > p/x; diff -N p missing; echo rc=$?",
+        "diff -N p/x missing/x\n1d0\n< a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo a > p/x; diff -N missing p; echo rc=$?",
+        "diff -N missing/x p/x\n0a1\n> a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo a > p/x; diff -N -D FOO p missing; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p; echo a > x; diff -N -D FOO --from-file=p missing x; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir d; diff --line-format= d d; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/s; echo a > p/x; echo b > p/s/y; diff -r -N p missing; echo rc=$?",
+        "diff -r -N p/s/y missing/s/y\n1d0\n< b\n"
+        "diff -r -N p/x missing/x\n1d0\n< a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/s; echo a > p/x; echo b > p/s/y; diff -r -N missing p; echo rc=$?",
+        "diff -r -N missing/s/y p/s/y\n0a1\n> b\n"
+        "diff -r -N missing/x p/x\n0a1\n> a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/s; echo a > p/x; diff -N -q p missing; echo rc=$?",
+        "Common subdirectories: p/s and missing/s\n"
+        "Files p/x and missing/x differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo y > p/a; echo y > a; diff --ignore-file-name-case -x a p a; ech"
+        "o rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo x > p/a; echo y > a; diff -x a p a; echo rc=$?",
+        "1c1\n< x\n---\n> y\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo y > p/A; echo x > p/B; echo y > a; diff --ignore-file-name-case"
+        " -x b p a; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo y > p/A; echo y > p/AA; echo y > a; diff --ignore-file-name-cas"
+        "e a p; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo a > p/x; diff -N p missing -y; echo rc=$?",
+        "diff -N -y p/x missing/x\na\t\t\t\t\t\t\t      <\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo x > p/a; echo y > p/A; echo y > a; diff -x a --ignore-file-name"
+        "-case p a; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo y > p/A; echo y > a; diff --ignore-file-name-case -x a p a; ech"
+        "o rc=$?",
+        "rc=2\n",
+        "diff: p/a: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir p; echo y > p/A; echo y > a; diff --ignore-file-name-case p a; echo rc="
+        "$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; ln -s nope p/a; echo y > p/A; echo y > a; diff --ignore-file-name-ca"
+        "se p a; echo rc=$?",
+        "rc=2\n",
+        "diff: p/a: No such file or directory\n",
+        0,
+    ),
+    (
         "printf 'a\\tb\\tc\\n' > x; printf 'a\\tb\\td\\n' > y; di"
         "ff -t --tabsize=5000 --line-format='%L' x y | wc -c; echo rc=$?",
         "20004\nrc=0\n",
@@ -4887,12 +4990,10 @@ GNU_DIFF = [
         0,
     ),
     (
-        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t "
-        "--tabsize=33 --old-line-format='-%l|' --new-line-f"
-        "ormat='+%l|' x y; echo; echo rc=$?",
-        "-a                                b|+a            "
-        "                    c|\n"
-        "rc=0\n",
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t --tabsize=33 --old-line"
+        "-format='-%l|' --new-line-format='+%l|' x y; rc=$?; echo; echo rc=$rc",
+        "-a                                b|+a                                c|\n"
+        "rc=1\n",
         "",
         0,
     ),

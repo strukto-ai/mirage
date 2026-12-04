@@ -445,12 +445,11 @@ def _reaches_of(listed: _Names, flags: TarFlags) -> list[bool]:
         listed (_Names): what the lists named.
         flags (TarFlags): the parsed flags.
     """
-    return [
-        typed
-        if at >= len(flags.carried) or flags.carried[at] is None
-        else listed.finals[flags.carried[at]]
-        for at, typed in enumerate(flags.recursion)
-    ]
+    reaches = []
+    for at, typed in enumerate(flags.recursion):
+        carried = flags.carried[at] if at < len(flags.carried) else None
+        reaches.append(typed if carried is None else listed.finals[carried])
+    return reaches
 
 
 def _typed_order(

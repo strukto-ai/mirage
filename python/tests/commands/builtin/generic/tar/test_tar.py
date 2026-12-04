@@ -2747,37 +2747,44 @@ GNU_TAR = [
         0,
     ),
     (
-        "mkdir -p d/x e/y; printf -- '--no-recursion\\n' > L; printf 'd\\n' > M; tar -cf a.tar -T L -T M; echo rc=$?; tar -tf a.tar",
+        "mkdir -p d/x e/y; printf -- '--no-recursion\\n' > L; printf 'd\\n' > M; tar -"
+        "cf a.tar -T L -T M; echo rc=$?; tar -tf a.tar",
         "rc=0\nd/\n",
         "",
         0,
     ),
     (
-        "mkdir -p d/x e/y; printf -- '--no-recursion\\n' > L; tar -cf a.tar -T L --recursion e; echo rc=$?; tar -tf a.tar",
+        "mkdir -p d/x e/y; printf -- '--no-recursion\\n' > L; tar -cf a.tar -T L --rec"
+        "ursion e; echo rc=$?; tar -tf a.tar",
         "rc=0\ne/\ne/y/\n",
         "",
         0,
     ),
     (
-        "mkdir -p d/x e/y; tar -cf a.tar d e; printf -- '--no-recursion\\nd\\n' > L; tar -tf a.tar -T L e; echo rc=$?",
+        "mkdir -p d/x e/y; tar -cf a.tar d e; printf -- '--no-recursion\\nd\\n' > L; t"
+        "ar -tf a.tar -T L e; echo rc=$?",
         "d/\ne/\nrc=0\n",
         "",
         0,
     ),
     (
-        "mkdir -p d/x e/y; printf -- '--no-recursion\\0d\\0' > L; tar --null -cf a.tar -T L; echo rc=$?; tar -tf a.tar",
+        "mkdir -p d/x e/y; printf -- '--no-recursion\\0d\\0' > L; tar --null -cf a.tar"
+        " -T L; echo rc=$?; tar -tf a.tar",
         "rc=2\nd/\nd/x/\n",
-        "tar: --no-recursion: Cannot stat: No such file or directory\ntar: Exiting with failure status due to previous errors\n",
+        "tar: --no-recursion: Cannot stat: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n",
         0,
     ),
     (
-        "mkdir -p d/x e/y; printf -- 'd\\n--no-recursion\\n' > L; tar -cf a.tar -T L e; echo rc=$?; tar -tf a.tar",
+        "mkdir -p d/x e/y; printf -- 'd\\n--no-recursion\\n' > L; tar -cf a.tar -T L e"
+        "; echo rc=$?; tar -tf a.tar",
         "rc=0\nd/\nd/x/\ne/\n",
         "",
         0,
     ),
     (
-        "mkdir -p d/x e/y; printf -- '--no-recursion\\nd\\n--recursion\\ne\\n' > L; tar -cf a.tar -T L; echo rc=$?; tar -tf a.tar",
+        "mkdir -p d/x e/y; printf -- '--no-recursion\\nd\\n--recursion\\ne\\n' > L; ta"
+        "r -cf a.tar -T L; echo rc=$?; tar -tf a.tar",
         "rc=0\nd/\ne/\ne/y/\n",
         "",
         0,

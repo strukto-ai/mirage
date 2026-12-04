@@ -565,6 +565,41 @@
         "stdout": "c 1\n  _\n_\n___\nb 2\n  _\n_\n___\na 10\n  __\n_\n____\nb>2\n  _\na>10\n  __\nb 2\n^ no match for key\n___\na 10\n^ no match for key\n____\nzz 1\n  __\n____\nあa 2\n   __\n_____\nrc=2\nrc=2\n",
         "stderr": "sort: text ordering performed using simple byte comparison\nsort: leading blanks are significant in key 2; consider also specifying 'b'\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using simple byte comparison\nsort: key 1 is numeric and spans multiple fields\nsort: numbers use '.' as a decimal point in this locale\nsort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: key 1 is numeric and spans multiple fields\nsort: field separator ‘-’ is treated as a minus sign in numbers\nsort: numbers use ‘.’ as a decimal point in this locale\nsort: option '-b' is ignored\nsort: option '-r' only applies to last-resort comparison\nsort: text ordering performed using ‘C.UTF-8’ sorting rules\nsort: leading blanks are significant in key 1; consider also specifying 'b'\nsort: options '-c --debug' are incompatible\nsort: options '-o --debug' are incompatible\n"
       }
+    },
+    {
+      "id": "sort_takes_the_last_parallel_count_and_bounds_its_batch_size",
+      "seq": 615027,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "seq 3 | sort --parallel=18446744073709551616 --parallel=1; echo rc=$?; seq 3 | sort -m --parallel=18446744073709551616; echo rc=$?; seq 3 | sort --batch-size=+4294967296; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n2\n3\nrc=0\n1\n2\n3\nrc=0\nrc=2\n",
+        "stderr": "sort: --batch-size argument '+4294967296' too large\nsort: maximum --batch-size argument with current rlimit is 1048573\n"
+      }
     }
   ]
 }

@@ -120,8 +120,14 @@ impl Number {
     /// The value as printf writes it: no digit for a zero under a zero
     /// precision, zeros up to the precision, then the width made up with
     /// blanks before, zeros before (`0`, when no precision is given) or
-    /// blanks after (`-`).
+    /// blanks after (`-`). A width or precision past `int` is nothing at
+    /// all: printf refuses it before it writes, and diff goes on with the
+    /// rest of the line.
     pub(super) fn write(&self, value: usize, row: &mut Row) {
+        let widest = i32::MAX as usize;
+        if self.width > widest || self.precision.is_some_and(|precision| precision > widest) {
+            return;
+        }
         let digits = if value == 0 && self.precision == Some(0) {
             String::new()
         } else {
@@ -328,6 +334,52 @@ fn condition(format: &[u8]) -> Option<(Term, Term, &[u8])> {
     Some((left, right, rest.strip_prefix(b"?")?))
 }
 
+/// What follows a conditional past its `?`: past its `)`, or the format's
+/// end, found as `group_items` reads it but with no recursion and nothing
+/// built, so a conditional nested inside keeps its own `:` and `)`.
+fn conditional_end(format: &[u8]) -> &[u8] {
+    let mut ends = vec![b':'];
+    let mut rest = format;
+    while let Some((&byte, after)) = rest.split_first() {
+        rest = after;
+        if ends.last() == Some(&byte) {
+            ends.pop();
+            if byte == b':' {
+                ends.push(b')');
+            }
+            if ends.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if byte != b'%' {
+            continue;
+        }
+        match after.first() {
+            Some(b'%' | b'<' | b'>' | b'=') => rest = &after[1..],
+            Some(b'c') => {
+                if let Some((_, more)) = quoted(after) {
+                    rest = more;
+                }
+            }
+            Some(b'(') => {
+                if let Some((_, _, more)) = condition(after) {
+                    rest = more;
+                    ends.push(b':');
+                }
+            }
+            _ => {
+                if let Some((_, [letter, more @ ..])) = number(after) {
+                    if GROUP_LETTERS.contains(letter) {
+                        rest = more;
+                    }
+                }
+            }
+        }
+    }
+    rest
+}
+
 /// The items up to an unnested `end` or the format's end, what follows,
 /// and whether `end` closed them. A conditional's first part runs to its
 /// `:` and its second to its `)`; either may run to the format's end
@@ -368,8 +420,8 @@ fn group_items(format: &[u8], end: Option<u8>, depth: usize) -> (Vec<GroupItem>,
                 }
                 None => text.push(b'%'),
             },
-            Some(b'(') => match condition(after).filter(|_| depth < DEPTH) {
-                Some((left, right, more)) => {
+            Some(b'(') => match condition(after) {
+                Some((left, right, more)) if depth < DEPTH => {
                     let (then, more, colon) = group_items(more, Some(b':'), depth + 1);
                     let (other, more) = if colon {
                         let (other, more, _) = group_items(more, Some(b')'), depth + 1);
@@ -385,6 +437,14 @@ fn group_items(format: &[u8], end: Option<u8>, depth: usize) -> (Vec<GroupItem>,
                         other,
                     });
                     rest = more;
+                }
+                Some((_, _, more)) => {
+                    // Too deep to read, it is written as typed, whole, so
+                    // its own `:` and `)` end none of its parent's parts.
+                    let end = conditional_end(more);
+                    text.push(b'%');
+                    text.extend_from_slice(&after[..after.len() - end.len()]);
+                    rest = end;
                 }
                 None => text.push(b'%'),
             },
@@ -521,10 +581,11 @@ mod tests {
         assert_eq!(written("1234567d", 1), "<1234566 of  >1");
         assert_eq!(written("-1234567d", 1), "1<1234566 of  >");
         assert_eq!(written(".1234567d", 1), "<1234566 of 0>1");
-        assert_eq!(
-            written("99999999999999999999999999d", 1),
-            format!("<{} of  >1", usize::MAX - 1)
-        );
+        // Past int, printf writes nothing (diffutils 3.10, glibc).
+        assert_eq!(written("2147483647d", 1), "<2147483646 of  >1");
+        for spec in ["99999999999999999999999999d", "2147483648d", ".2147483648d"] {
+            assert_eq!(written(spec, 1), "", "%{spec}");
+        }
     }
 
     #[test]
@@ -681,5 +742,11 @@ mod tests {
     fn a_conditional_nested_too_deep_is_written_as_typed() {
         let deep = "%(1=1?".repeat(DEPTH + 1);
         assert_eq!(grouped(&deep), "%(1=1?");
+        let closed = format!(
+            "{}%(1=1?A%(2=2?a:b)%%:B)T{}",
+            "%(1=1?".repeat(DEPTH),
+            ":E)".repeat(DEPTH)
+        );
+        assert_eq!(grouped(&closed), "%(1=1?A%(2=2?a:b)%%:B)T");
     }
 }

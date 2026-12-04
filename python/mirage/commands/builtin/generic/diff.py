@@ -563,51 +563,63 @@ def _paired(
     def order(name: str) -> tuple[str, str]:
         return (_fold(name) if fold else name, name)
 
-    left = deque(sorted(names_a, key=order))
-    right = deque(sorted(names_b, key=order))
-    while left or right:
-        if not right:
+    # A name brought forward stays behind in its deque too, and is passed
+    # over there once it has been paired, so no move shifts the rest.
+    sides = (
+        deque(sorted(names_a, key=order)),
+        deque(sorted(names_b, key=order)),
+    )
+    unpaired = (set(names_a), set(names_b))
+
+    def head(at: int) -> str | None:
+        names = sides[at]
+        while names and names[0] not in unpaired[at]:
+            names.popleft()
+        return names[0] if names else None
+
+    def take(at: int) -> str:
+        name = sides[at].popleft()
+        unpaired[at].discard(name)
+        return name
+
+    while (one := head(0)) is not None or head(1) is not None:
+        two = head(1)
+        if two is None:
             side = -1
-        elif not left:
+        elif one is None:
             side = 1
         else:
-            one, two = order(left[0])[0], order(right[0])[0]
-            side = (one > two) - (one < two)
-        if side == 0 and left[0] != right[0]:
-            lesser, greater = (
-                (left, right) if left[0] < right[0] else (right, left)
-            )
-            wanted = greater[0]
-            for at in range(1, len(lesser)):
-                if _fold(lesser[at]) != _fold(wanted):
-                    break
-                if lesser[at] == wanted:
-                    del lesser[at]
-                    lesser.appendleft(wanted)
-                    break
+            first, second = order(one)[0], order(two)[0]
+            side = (first > second) - (first < second)
+        if side == 0 and one is not None and two is not None and one != two:
+            lesser, wanted = (0, two) if one < two else (1, one)
+            if wanted in unpaired[lesser]:
+                sides[lesser].appendleft(wanted)
         yield (
-            left.popleft() if side <= 0 else None,
-            right.popleft() if side >= 0 else None,
+            take(0) if side <= 0 else None,
+            take(1) if side >= 0 else None,
         )
 
 
-async def _same_but_case(
-    walk: _Walk, folder: PathSpec, wanted: str
-) -> str | None:
-    """The first name of a directory, in code point order, that differs
-    from ``wanted`` only by the case of its ASCII letters; None when it
-    holds none. The pinned diff takes whichever its directory read comes
-    to first.
+async def _entry_name(walk: _Walk, folder: PathSpec, wanted: str) -> str:
+    """The entry of a directory that --ignore-file-name-case compares a
+    file with: among the names no pattern excludes, the one spelled as
+    ``wanted``, else the first in code point order that differs from it
+    only by the case of its ASCII letters, else ``wanted`` itself. The
+    pinned diff takes whichever its directory read comes to first.
 
     Args:
-        walk (_Walk): the reads.
+        walk (_Walk): the reads and the patterns.
         folder (PathSpec): the directory.
         wanted (str): the name looked for.
     """
-    names = sorted(
-        gnu_basename(entry) for entry in await walk.readdir_fn(folder)
+    names = await _entries(walk, folder, False)
+    if wanted in names:
+        return wanted
+    return next(
+        (name for name in sorted(names) if _fold(name) == _fold(wanted)),
+        wanted,
     )
-    return next((name for name in names if _fold(name) == _fold(wanted)), None)
 
 
 def _link_text(walk: _Walk, path: PathSpec) -> str | None:
@@ -1143,13 +1155,10 @@ async def _compare(
             entry_side = 0 if dirs[0] else 1
             folder = paths[entry_side]
             wanted = gnu_basename(_name(paths[1 - entry_side]))
+            if flags.ignore_name_case:
+                wanted = await _entry_name(walk, folder, wanted)
             entry = _child_spec(folder, wanted)
             row, error = await _operand_row(walk, stat_fn, entry)
-            if row is None and not error and flags.ignore_name_case:
-                twin = await _same_but_case(walk, folder, wanted)
-                if twin is not None:
-                    entry = _child_spec(folder, twin)
-                    row, error = await _operand_row(walk, stat_fn, entry)
             paths = [entry, paths[1]] if entry_side == 0 else [paths[0], entry]
             rows[entry_side] = row
             if error:
@@ -1164,6 +1173,10 @@ async def _compare(
         for side, (path, row) in enumerate(zip(paths, rows)):
             if row is None and (not absent[side] or side == entry_side):
                 return None, IOResult(exit_code=2, stderr=_no_such(path))
+        # -N reads a missing operand beside a directory as an empty one.
+        dirs = [
+            dirs[side] or (absent[side] and dirs[1 - side]) for side in (0, 1)
+        ]
         if texts != (None, None):
             said, differ = _link_pair(
                 walk,
@@ -1188,19 +1201,21 @@ async def _compare(
                     (_kind_name(row_a), _kind_name(row_b)),
                 )
                 return _output([said]), IOResult(exit_code=1)
-        if all(dirs) and flags.options.mode == "merged":
-            raise _Fatal(b"diff: -D option not supported with directories\n")
         if (
             all(dirs)
+            and not any(absent)
             and _same_file(walk, paths[0], paths[1])
             and not _shows_common(flags.options)
         ):
             # One directory under two names holds what it holds: GNU
-            # neither lists nor reads it.
+            # neither lists nor reads it, a merged format's too.
             return None, IOResult()
+        if all(dirs) and flags.options.mode == "merged":
+            raise _Fatal(b"diff: -D option not supported with directories\n")
         if all(dirs):
-            for path in paths if flags.recursive else ():
-                await before_full_walk(dispatch, path, "diff", exit_code=2)
+            for side, path in enumerate(paths):
+                if flags.recursive and not absent[side]:
+                    await before_full_walk(dispatch, path, "diff", exit_code=2)
             output: list[ByteSource] = []
             try:
                 differ = await _diff_dirs(
@@ -1208,6 +1223,7 @@ async def _compare(
                     paths[1],
                     walk,
                     output,
+                    absent,
                     start=flags.starting_file,
                 )
             except BaseException:
@@ -1355,19 +1371,21 @@ def _typed_options(fl: FlagView) -> list[JsonValue]:
     return typed
 
 
-def _settle(typed: list[JsonValue]) -> _Settled | IOResult:
+def _settle(typed: list[JsonValue], utf8: bool) -> _Settled | IOResult:
     """What the options settle, each checked by the diff engine where it
     was typed and before any operand is read.
 
     Args:
         typed (list[JsonValue]): the options in the order typed.
+        utf8 (bool): the session reads text as UTF-8, as the comparison
+            reads a pattern.
 
     Returns:
         _Settled | IOResult: what they settle, or diff's refusal of the
             first that breaks a rule, exit 2.
     """
     try:
-        engine = open_stream("diff", {"typed": typed})
+        engine = open_stream("diff", {"typed": typed, "utf8": utf8})
     except StreamRefusal as refusal:
         return refused(refusal)
     settled = json.loads(engine.metadata())
@@ -1435,7 +1453,7 @@ def parse_flags(
         DiffFlags | IOResult: the flags, or diff's refusal, exit 2.
     """
     fl = FlagView(flags, spec=SPECS["diff"])
-    settled = _settle(_typed_options(fl))
+    settled = _settle(_typed_options(fl), utf8)
     if isinstance(settled, IOResult):
         return settled
     ignore_lines = fl.as_list("ignore_matching_lines")

@@ -199,12 +199,13 @@ function typedOptions(fl: FlagView): [string, string | null][] {
 }
 
 // What the options settle, each checked by the diff engine where it was
-// typed and before any operand is read; or diff's refusal of the first that
-// breaks a rule, exit 2. Mirrors Python's `_settle`.
-function settle(options: [string, string | null][]): Settled | IOResult {
+// typed and before any operand is read, a pattern as the comparison reads
+// it; or diff's refusal of the first that breaks a rule, exit 2. Mirrors
+// Python's `_settle`.
+function settle(options: [string, string | null][], utf8: boolean): Settled | IOResult {
   let engine
   try {
-    engine = openStreamSync('diff', { typed: options })
+    engine = openStreamSync('diff', { typed: options, utf8 })
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
     return refused(err)
@@ -250,7 +251,7 @@ function excludes(fl: FlagView): [[string, boolean][], [PathSpec, boolean][], bo
  */
 export function parseFlags(bag: Record<string, FlagValue>, utf8 = false): DiffFlags | IOResult {
   const fl = new FlagView(bag, specOf('diff'))
-  const settled = settle(typedOptions(fl))
+  const settled = settle(typedOptions(fl), utf8)
   if (settled instanceof IOResult) return settled
   const ignoreLines = fl.asList('ignore_matching_lines')
   const functionLines = fl.asList('show_function_line')
@@ -702,38 +703,53 @@ function* paired(
   const first = (one: string, two: string): number =>
     folded ? compareCodePoints(fold(one), fold(two)) : compareCodePoints(one, two)
   const order = (one: string, two: string): number => first(one, two) || compareCodePoints(one, two)
-  const left = [...namesA].sort(order)
-  const right = [...namesB].sort(order)
-  let a = 0
-  let b = 0
-  while (a < left.length || b < right.length) {
-    const one = left[a]
-    const two = right[b]
+  // A name brought forward stays behind in its list too, and is passed over
+  // there once it has been paired, so no move shifts the rest.
+  const sides = [[...namesA].sort(order), [...namesB].sort(order)] as const
+  const at: [number, number] = [0, 0]
+  const forward: [string | null, string | null] = [null, null]
+  const unpaired = [new Set(namesA), new Set(namesB)] as const
+  const head = (s: 0 | 1): string | undefined => {
+    const brought = forward[s]
+    if (brought !== null) return brought
+    let name = sides[s][at[s]]
+    while (name !== undefined && !unpaired[s].has(name)) {
+      at[s] += 1
+      name = sides[s][at[s]]
+    }
+    return name
+  }
+  const take = (s: 0 | 1): string | null => {
+    const name = head(s) ?? null
+    if (forward[s] !== null) forward[s] = null
+    else at[s] += 1
+    if (name !== null) unpaired[s].delete(name)
+    return name
+  }
+  for (;;) {
+    const one = head(0)
+    const two = head(1)
+    if (one === undefined && two === undefined) return
     const side = two === undefined ? -1 : one === undefined ? 1 : Math.sign(first(one, two))
     if (side === 0 && one !== undefined && two !== undefined && one !== two) {
-      const [lesser, head, wanted]: [string[], number, string] =
-        compareCodePoints(one, two) < 0 ? [left, a, two] : [right, b, one]
-      for (let at = head + 1; at < lesser.length; at++) {
-        const name = lesser[at]
-        if (name === undefined || fold(name) !== fold(wanted)) break
-        if (name === wanted) {
-          lesser.splice(at, 1)
-          lesser.splice(head, 0, wanted)
-          break
-        }
-      }
+      const [lesser, wanted]: [0 | 1, string] =
+        compareCodePoints(one, two) < 0 ? [0, two] : [1, one]
+      if (unpaired[lesser].has(wanted)) forward[lesser] = wanted
     }
-    yield [side <= 0 ? (left[a++] ?? null) : null, side >= 0 ? (right[b++] ?? null) : null]
+    yield [side <= 0 ? take(0) : null, side >= 0 ? take(1) : null]
   }
 }
 
-// The first name of a directory, in code point order, that differs from
-// `wanted` only by the case of its ASCII letters; null when it holds none.
-// The pinned diff takes whichever its directory read comes to first.
-// Mirrors Python's `_same_but_case`.
-async function sameButCase(walk: Walk, folder: PathSpec, wanted: string): Promise<string | null> {
-  const names = (await walk.readdir(folder)).map((e) => gnuBasename(e)).sort(compareCodePoints)
-  return names.find((name) => fold(name) === fold(wanted)) ?? null
+// The entry of a directory that --ignore-file-name-case compares a file
+// with: among the names no pattern excludes, the one spelled as `wanted`,
+// else the first in code point order that differs from it only by the case
+// of its ASCII letters, else `wanted` itself. The pinned diff takes
+// whichever its directory read comes to first. Mirrors Python's
+// `_entry_name`.
+async function entryName(walk: Walk, folder: PathSpec, wanted: string): Promise<string> {
+  const names = await entries(walk, folder, false)
+  if (names.has(wanted)) return wanted
+  return [...names].sort(compareCodePoints).find((name) => fold(name) === fold(wanted)) ?? wanted
 }
 
 // What an entry is, as diff's stat follows it; null, and the entry named in
@@ -1174,16 +1190,10 @@ async function compare(
     if (rows[0] !== null && rows[1] !== null && dirs[0] !== dirs[1]) {
       const side = dirs[0] === true ? 0 : 1
       const folder = operands[side]
-      const wanted = gnuBasename(operands[side === 0 ? 1 : 0].rawPath)
-      let entry = childSpec(folder, wanted)
-      let [row, said] = await operandRow(walk, stat, entry)
-      if (row === null && said === null && flags.ignoreNameCase) {
-        const twin = await sameButCase(walk, folder, wanted)
-        if (twin !== null) {
-          entry = childSpec(folder, twin)
-          ;[row, said] = await operandRow(walk, stat, entry)
-        }
-      }
+      let wanted = gnuBasename(operands[side === 0 ? 1 : 0].rawPath)
+      if (flags.ignoreNameCase) wanted = await entryName(walk, folder, wanted)
+      const entry = childSpec(folder, wanted)
+      const [row, said] = await operandRow(walk, stat, entry)
       operands = side === 0 ? [entry, p1] : [p0, entry]
       if (said !== null) return [null, new IOResult({ exitCode: 2, stderr: said })]
       rows[side] = row
@@ -1201,6 +1211,10 @@ async function compare(
       if (rows[side] === null && (!absent[side] || side === entrySide))
         return [null, new IOResult({ exitCode: 2, stderr: noSuch(operands[side]) })]
     }
+    // -N reads a missing operand beside a directory as an empty one.
+    const directories =
+      (dirs[0] === true || (absent[0] && dirs[1] === true)) &&
+      (dirs[1] === true || (absent[1] && dirs[0] === true))
     if (texts[0] !== null || texts[1] !== null) {
       const [said, changed] = linkPair(walk, a, b, texts, [
         texts[0] === null ? rows[0] : null,
@@ -1216,19 +1230,19 @@ async function compare(
       (rowA.type === FileType.DIRECTORY || rowB.type === FileType.DIRECTORY)
     )
       return [mismatch(walk, a, b, [kindName(rowA), kindName(rowB)]), new IOResult({ exitCode: 1 })]
-    if (dirs[0] === true && dirs[1] === true && flags.mode === 'merged')
-      throw new Fatal(ENC.encode('diff: -D option not supported with directories\n'))
     // One directory under two names holds what it holds: GNU neither lists
-    // nor reads it.
-    if (dirs[0] === true && dirs[1] === true && sameFile(walk, a, b) && !showsCommon(flags))
+    // nor reads it, a merged format's too.
+    if (directories && !absent[0] && !absent[1] && sameFile(walk, a, b) && !showsCommon(flags))
       return [null, new IOResult()]
-    if (dirs[0] === true && dirs[1] === true) {
-      for (const path of flags.recursive ? [a, b] : [])
-        await beforeFullWalk(dispatchOf(ctx), path, 'diff', 2)
+    if (directories && flags.mode === 'merged')
+      throw new Fatal(ENC.encode('diff: -D option not supported with directories\n'))
+    if (directories) {
+      for (const [side, path] of [a, b].entries())
+        if (flags.recursive && !absent[side]) await beforeFullWalk(dispatchOf(ctx), path, 'diff', 2)
       const parts: ByteSource[] = []
       output = parts
       try {
-        differ = await diffDirs(walk, parts, a, b, PRESENT, [[], []], flags.startingFile)
+        differ = await diffDirs(walk, parts, a, b, absent, [[], []], flags.startingFile)
       } catch (err) {
         await closeParts(parts)
         throw err
