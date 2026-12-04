@@ -14,25 +14,20 @@
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Any
 
 from mirage.accessor.gdocs import GDocsAccessor
 from mirage.core.gdocs.constants import MIME
 from mirage.core.gdocs.read import read as _read
-from mirage.core.gdocs.readdir import readdir as _readdir
-from mirage.core.gdocs.rename import rename as _rename
-from mirage.core.gdocs.stat import stat as _stat
-from mirage.core.gdocs.unlink import unlink as _unlink
-from mirage.core.google.client import TokenManager
-from mirage.core.google.events import app_delta_hook
-from mirage.core.google.search import files_containing as _files_containing
-from mirage.events.base import DeltaHook
-from mirage.types import DirListing, FileStat, PathSpec, VFSName
+from mirage.core.gdocs.readdir import readdir
+from mirage.core.gdocs.rename import rename
+from mirage.core.gdocs.stat import stat
+from mirage.core.gdocs.unlink import unlink
+from mirage.types import PathSpec, VFSName
 from mirage.utils.generated.google_vocabulary import DOCS_WORDS
 from mirage.utils.ranges import slice_window
-from mirage.vfs.base import BaseVFS
 from mirage.vfs.gdocs.config import GDocsConfig
 from mirage.vfs.gdocs.doc_entry import make_filename
+from mirage.vfs.google_app import GoogleApp, GoogleAppVFS
 
 VFS_MD = """\
 ```text
@@ -55,30 +50,25 @@ VFS_MD = """\
   new `<title>` with the same folder, date and id to rename it."""
 
 
-class GDocsVFS(BaseVFS):
-    accessor: GDocsAccessor
-    name: str = VFSName.GDOCS
-    caches_reads: bool = True
-    # An API-backed tree that changes rarely; a day-long index spares the
-    # provider a full re-walk every 10 minutes. Mirrors the TypeScript
-    # VFS.
-    index_ttl: float = 86_400
-    # Reads stamp listing metadata; a fresh stat checks Drive by file ID.
-    read_revalidatable: bool = True
-    vfs_md: str = VFS_MD
-    whole_word_search: bool = True
-    search_needs_walk_limit: bool = True
+APP = GoogleApp[GDocsAccessor](
+    mime=MIME,
+    vocabulary=DOCS_WORDS,
+    make_filename=make_filename,
+    readdir=readdir,
+    stat=stat,
+    unlink=unlink,
+    rename=rename,
+)
 
-    # Every file here is a rendering; there are no stored bytes to read.
+
+class GDocsVFS(GoogleAppVFS[GDocsAccessor, GDocsConfig]):
+    name: str = VFSName.GDOCS
+    vfs_md: str = VFS_MD
+    app = APP
     renderers: Mapping[str, str] = MappingProxyType({".gdoc.json": "read_doc"})
 
     def __init__(self, config: GDocsConfig) -> None:
-        super().__init__()
-        self.config = config
-        self.accessor = GDocsAccessor(self.config, TokenManager(config))
-
-    async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path)
+        super().__init__(config, GDocsAccessor)
 
     async def read_doc(
         self,
@@ -95,39 +85,3 @@ class GDocsVFS(BaseVFS):
         """
         data = await _read(self.accessor, path)
         return slice_window(data, offset, size)
-
-    async def files_containing(
-        self,
-        path: PathSpec,
-        text: str,
-        *,
-        whole_word: bool,
-        ignore_case: bool,
-    ) -> list[PathSpec] | None:
-        if not whole_word or self.walk_limit < 0:
-            return None
-        return await _files_containing(
-            self.accessor, _readdir, MIME, DOCS_WORDS, text, [path]
-        )
-
-    async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
-
-    async def unlink(
-        self, path: PathSpec, entry: FileStat | None = None
-    ) -> None:
-        await _unlink(self.accessor, path, entry)
-
-    async def rename(
-        self,
-        src: PathSpec,
-        dst: PathSpec,
-        entry: FileStat | None = None,
-    ) -> None:
-        await _rename(self.accessor, src, dst, entry)
-
-    def delta_hook(self) -> DeltaHook:
-        return app_delta_hook(self.accessor, MIME, make_filename)
-
-    def get_state(self) -> dict[str, Any]:
-        return self.config_state(self.config)

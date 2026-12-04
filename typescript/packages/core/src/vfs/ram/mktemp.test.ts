@@ -12,16 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runTextCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import { materialize, type IOResult } from '../../io/types.ts'
+import type { IOResult } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import type { Context } from '../../commands/config.ts'
 import { mktempGeneric } from '../../commands/builtin/generic/mktemp.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-const RAM_MKTEMP = GENERIC_COMMANDS.filter((c) => c.name === 'mktemp' && c.filetype == null)
 
 const DEC = new TextDecoder()
 
@@ -32,21 +30,8 @@ async function runMktemp(
 ): Promise<{ out: string; vfs: RAMVFS }> {
   const vfs = new RAMVFS()
   for (const dir of dirs) vfs.store.dirs.add(dir)
-  const cmd = RAM_MKTEMP[0]
-  if (cmd === undefined) throw new Error('mktemp not registered')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn((vfs as { accessor?: unknown }).accessor as never, [], texts, {
-      stdin: null,
-      flags,
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return { out: '', vfs }
-  const [out] = result
-  if (out === null) return { out: '', vfs }
-  const buf = out instanceof Uint8Array ? out : await materialize(out as AsyncIterable<Uint8Array>)
-  return { out: DEC.decode(buf), vfs }
+  const { out } = await runTextCommand('mktemp', vfs, { texts, flags })
+  return { out, vfs }
 }
 
 describe('mktemp', () => {

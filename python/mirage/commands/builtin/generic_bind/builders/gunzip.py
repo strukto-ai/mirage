@@ -13,34 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.accessor.base import Accessor
-from mirage.commands.builtin.generic.gunzip import facts, gunzip_generic
+from mirage.commands.builtin.generic.gunzip import facts
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
-from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.config import Context
-from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec
+from mirage.commands.builtin.generic_bind.builders.gzip import bind_gzip
 
-
-async def gunzip(
-    accessor: Accessor,
-    paths: list[PathSpec],
-    texts: list[str],
-    ctx: Context,
-) -> tuple[ByteSource | None, IOResult]:
-    files = command_files(ctx, paths)
-    resolved = await files.resolve_glob(paths) if paths else []
-    return await gunzip_generic(
-        resolved,
-        list(texts),
-        ctx,
-        files.read,
-        files.write,
-        files.unlink,
-        files.stat,
-        files.readdir,
-        files.set_attrs,
-    )
-
-
+gunzip = bind_gzip("gunzip")
 BUILDER = GenericCommand("gunzip", gunzip, write=True, facts=facts)

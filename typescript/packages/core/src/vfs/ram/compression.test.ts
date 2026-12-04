@@ -12,58 +12,38 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runRamCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import type { Command } from '../../commands/config.ts'
-import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { PathSpec } from '../../types.ts'
 import { gzip as gzipUtil, gunzip as gunzipUtil } from '../../utils/compress.ts'
 import { MountMode } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-const RAM_GZIP = GENERIC_COMMANDS.filter((c) => c.name === 'gzip' && c.filetype == null)
-const RAM_GUNZIP = GENERIC_COMMANDS.filter((c) => c.name === 'gunzip' && c.filetype == null)
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
 async function runCmd(
-  reg: readonly Command[],
+  name: string,
   vfs: RAMVFS,
   paths: PathSpec[],
   flags: Record<string, string | boolean | number | string[]>,
   stdin: Uint8Array | null,
 ): Promise<{ out: Uint8Array; writes: Record<string, Uint8Array>; exitCode: number }> {
-  const cmd = reg[0]
-  if (cmd === undefined) throw new Error('not registered')
   const before = new Map(vfs.store.files)
-  const result = await onMount(vfs, (files) =>
-    cmd.fn(vfs.accessor, paths, [], {
-      stdin,
-      flags,
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return { out: new Uint8Array(), writes: {}, exitCode: 0 }
-  const [output, io] = result as [unknown, { exitCode: number }]
-  let outBytes: Uint8Array = new Uint8Array()
-  if (output !== null) {
-    outBytes =
-      output instanceof Uint8Array ? output : await materialize(output as AsyncIterable<Uint8Array>)
-  }
+  const io = await runRamCommand(name, vfs, { paths, flags, stdin })
+  const out = await io.materializeStdout()
   // The files the command left with other bytes than it found.
   const writes = Object.fromEntries(
     [...vfs.store.files].filter(([path, data]) => before.get(path) !== data),
   )
-  return { out: outBytes, writes, exitCode: io.exitCode }
+  return { out, writes, exitCode: io.exitCode }
 }
 
 describe('gzip / gunzip', () => {
   it('gzip from stdin produces gzip output', async () => {
     const vfs = new RAMVFS()
-    const { out } = await runCmd(RAM_GZIP, vfs, [], {}, ENC.encode('hello world'))
+    const { out } = await runCmd('gzip', vfs, [], {}, ENC.encode('hello world'))
     const decompressed = await gunzipUtil(out)
     expect(DEC.decode(decompressed)).toBe('hello world')
   })
@@ -71,21 +51,21 @@ describe('gzip / gunzip', () => {
   it('gunzip from stdin decompresses', async () => {
     const vfs = new RAMVFS()
     const compressed = await gzipUtil(ENC.encode('hello world'))
-    const { out } = await runCmd(RAM_GUNZIP, vfs, [], {}, compressed)
+    const { out } = await runCmd('gunzip', vfs, [], {}, compressed)
     expect(DEC.decode(out)).toBe('hello world')
   })
 
   it('gzip -> gunzip round trip via stdin', async () => {
     const vfs = new RAMVFS()
-    const { out: gz } = await runCmd(RAM_GZIP, vfs, [], {}, ENC.encode('roundtrip test'))
-    const { out: plain } = await runCmd(RAM_GUNZIP, vfs, [], {}, gz)
+    const { out: gz } = await runCmd('gzip', vfs, [], {}, ENC.encode('roundtrip test'))
+    const { out: plain } = await runCmd('gunzip', vfs, [], {}, gz)
     expect(DEC.decode(plain)).toBe('roundtrip test')
   })
 
   it('gzip on a file writes <path>.gz', async () => {
     const vfs = new RAMVFS()
     vfs.store.files.set('/f.txt', ENC.encode('test content'))
-    const { writes } = await runCmd(RAM_GZIP, vfs, [PathSpec.fromStrPath('/f.txt')], {}, null)
+    const { writes } = await runCmd('gzip', vfs, [PathSpec.fromStrPath('/f.txt')], {}, null)
     expect(writes['/f.txt.gz']).toBeDefined()
   })
 
@@ -93,7 +73,7 @@ describe('gzip / gunzip', () => {
     const vfs = new RAMVFS()
     const compressed = await gzipUtil(ENC.encode('original data'))
     vfs.store.files.set('/f.txt.gz', compressed)
-    const { writes } = await runCmd(RAM_GUNZIP, vfs, [PathSpec.fromStrPath('/f.txt.gz')], {}, null)
+    const { writes } = await runCmd('gunzip', vfs, [PathSpec.fromStrPath('/f.txt.gz')], {}, null)
     expect(writes['/f.txt']).toBeDefined()
     expect(DEC.decode(writes['/f.txt'])).toBe('original data')
   })

@@ -12,13 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runRamCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { PathSpec } from '../../types.ts'
-const RAM_SED = GENERIC_COMMANDS.filter((c) => c.name === 'sed' && c.filetype == null)
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -30,21 +27,8 @@ async function runSed(
   flags: Record<string, string | boolean | number | string[]> = {},
   stdin: Uint8Array | null = null,
 ): Promise<string> {
-  const cmd = RAM_SED[0]
-  if (cmd === undefined) throw new Error('sed not registered')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn((vfs as { accessor?: unknown }).accessor as never, paths, texts, {
-      stdin,
-      flags,
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return ''
-  const [out] = result
-  if (out === null) return ''
-  const buf = out instanceof Uint8Array ? out : await materialize(out as AsyncIterable<Uint8Array>)
-  return DEC.decode(buf)
+  const io = await runRamCommand('sed', vfs, { paths, texts, flags, stdin })
+  return io.stdoutStr()
 }
 
 describe('sed -f', () => {

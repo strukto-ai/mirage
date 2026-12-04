@@ -8,6 +8,8 @@
 
 use super::node::Json;
 
+pub(super) type ItemResult<T> = Result<T, (String, Option<&'static str>)>;
+
 /// One item of a batch.
 #[derive(Debug, Default)]
 pub(super) struct Item {
@@ -46,36 +48,58 @@ const FIELDS: [&str; 23] = [
     "xpath",
     "action",
     "xml",
-    "dumpversion",
-];
-
-/// The fields of an item echoed back, in OfficeCLI's order.
-const ECHO: [&str; 22] = [
-    "command",
-    "path",
-    "parent",
-    "type",
-    "from",
-    "index",
-    "after",
-    "before",
-    "to",
-    "path2",
-    "props",
-    "selector",
-    "text",
-    "mode",
-    "compact",
-    "fields",
-    "depth",
-    "part",
-    "xpath",
-    "action",
-    "xml",
     "dumpVersion",
 ];
 
 impl Item {
+    pub(super) fn props(&self) -> &[(String, String)] {
+        self.props.as_deref().unwrap_or_default()
+    }
+
+    pub(super) fn selector(&self) -> ItemResult<&str> {
+        let selector = self
+            .selector
+            .as_deref()
+            .or(self.path.as_deref())
+            .unwrap_or_default();
+        if selector.is_empty() {
+            return Err(("'query' command requires 'selector' field. Example: {\"command\": \"query\", \"selector\": \"row[Score>80]\"}".to_string(), None));
+        }
+        Ok(selector)
+    }
+
+    pub(super) fn set_target(&self) -> ItemResult<&str> {
+        let Some(path) = self.path.as_deref().filter(|p| !p.is_empty()) else {
+            return Err(("'set' command requires 'path' field. Example: {\"command\": \"set\", \"path\": \"/slide[1]\", \"props\": {\"bold\": \"true\"}}".to_string(), None));
+        };
+        if self.props().is_empty() {
+            return Err(("'set' command requires 'props' field with at least one key=value. Got empty/missing props.".to_string(), None));
+        }
+        Ok(path)
+    }
+
+    pub(super) fn remove_target(&self) -> ItemResult<&str> {
+        let Some(path) = self.path.as_deref().filter(|p| !p.is_empty()) else {
+            return Err(("'remove' command requires 'path' field. Example: {\"command\": \"remove\", \"path\": \"/slide[1]/shape[2]\"}".to_string(), None));
+        };
+        Ok(path)
+    }
+
+    pub(super) fn add_target(&self) -> ItemResult<(String, String)> {
+        let Some(parent) = self
+            .field("parent")
+            .or_else(|| self.path.clone())
+            .filter(|p| !p.is_empty())
+        else {
+            return Err(("'add' command requires 'parent' field. Example: {\"command\": \"add\", \"parent\": \"/slide[1]\", \"type\": \"shape\", \"props\": {\"text\": \"Hello\"}}".to_string(), None));
+        };
+        let kind_name = self.field("type").unwrap_or_default();
+        if kind_name.is_empty() && self.field("from").is_none_or(|f| f.is_empty()) {
+            return Err(("'add' command requires 'type' or 'from' field. Example: {\"command\": \"add\", \"parent\": \"/\", \"type\": \"slide\"}".to_string(), None));
+        }
+        Ok((parent, kind_name))
+    }
+
     /// A field the item carries as text: a string, or a number as written.
     pub(super) fn field(&self, name: &str) -> Option<String> {
         self.others
@@ -103,9 +127,10 @@ impl Item {
     /// The item as it is echoed with its failure.
     pub(super) fn echo(&self) -> Json {
         let mut fields = Vec::new();
-        for name in ECHO {
+        for name in FIELDS {
             let value = match name {
                 "command" if !self.command.is_empty() => Some(Json::Str(self.command.clone())),
+                "op" => None,
                 "path" => self.path.clone().map(Json::Str),
                 "props" => self.props.as_ref().map(|p| {
                     Json::Obj(
@@ -165,14 +190,14 @@ pub(super) fn items(text: &str) -> Result<Vec<Item>, String> {
         if let Json::Obj(fields) = element {
             let unknown: Vec<String> = fields
                 .iter()
-                .filter(|(k, _)| !FIELDS.contains(&k.to_ascii_lowercase().as_str()))
+                .filter(|(k, _)| !FIELDS.iter().any(|field| field.eq_ignore_ascii_case(k)))
                 .map(|(k, _)| format!("\"{k}\""))
                 .collect();
             if !unknown.is_empty() {
                 return Err(format!(
                     "batch item[{i}]: unknown field(s) {}. Valid fields: {}",
                     unknown.join(", "),
-                    FIELDS.join(", ")
+                    FIELDS.join(", ").to_ascii_lowercase()
                 ));
             }
         }

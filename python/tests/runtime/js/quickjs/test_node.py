@@ -1,25 +1,12 @@
 import json
-import pathlib
+from importlib.resources import files
 
 from mirage.runtime.js.quickjs.node import NODE_SHIM, node_preamble
 
-REPO = pathlib.Path(__file__).resolve().parents[5]
-QUICKJS = pathlib.Path("runtime") / "js" / "quickjs" / "shim.js"
 
-
-def test_the_two_shim_copies_are_byte_identical():
-    """One guest program, two copies: the two must never drift.
-
-    Each package ships its own copy, so a fix landed in one and forgotten
-    in the other would give the same script two behaviors depending on
-    the host.
-    """
-    py = (REPO / "python" / "mirage" / QUICKJS).read_bytes()
-    ts = (
-        REPO / "typescript" / "packages" / "core" / "src" / QUICKJS
-    ).read_bytes()
-    assert py == ts
-    assert NODE_SHIM.encode() == py
+def test_node_shim_uses_the_packaged_guest():
+    guest = files("mirage.runtime.js.quickjs").joinpath("shim.js")
+    assert NODE_SHIM.encode() == guest.read_bytes()
 
 
 def test_the_preamble_calls_the_shim_with_argv_and_the_script():

@@ -214,7 +214,7 @@ pub(super) enum Output {
 
 pub(super) struct Outcome {
     pub(super) index: usize,
-    pub(super) result: Result<Output, (String, Option<&'static str>)>,
+    pub(super) result: super::batch::ItemResult<Output>,
     pub(super) warnings: Vec<String>,
 }
 
@@ -223,6 +223,23 @@ pub(super) struct Place<'a> {
     pub(super) index: Option<i64>,
     pub(super) after: Option<&'a str>,
     pub(super) before: Option<&'a str>,
+}
+
+impl<'a> Place<'a> {
+    /// A batch item uses the index first, then a nonempty after or before anchor.
+    pub(super) fn for_item(
+        index: Option<i64>,
+        after: Option<&'a str>,
+        before: Option<&'a str>,
+    ) -> Self {
+        let after = after.filter(|s| index.is_none() && !s.is_empty());
+        let before = before.filter(|s| index.is_none() && after.is_none() && !s.is_empty());
+        Self {
+            index,
+            after,
+            before,
+        }
+    }
 }
 
 /// What `add` answers: the new element's path, the props it did not read

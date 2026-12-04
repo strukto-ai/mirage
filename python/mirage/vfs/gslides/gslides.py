@@ -14,23 +14,18 @@
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Any
 
 from mirage.accessor.gslides import GSlidesAccessor
-from mirage.core.google.client import TokenManager
-from mirage.core.google.events import app_delta_hook
-from mirage.core.google.search import files_containing as _files_containing
 from mirage.core.gslides.constants import MIME
 from mirage.core.gslides.read import read as _read
-from mirage.core.gslides.readdir import readdir as _readdir
-from mirage.core.gslides.rename import rename as _rename
-from mirage.core.gslides.stat import stat as _stat
-from mirage.core.gslides.unlink import unlink as _unlink
-from mirage.events.base import DeltaHook
-from mirage.types import DirListing, FileStat, PathSpec, VFSName
+from mirage.core.gslides.readdir import readdir
+from mirage.core.gslides.rename import rename
+from mirage.core.gslides.stat import stat
+from mirage.core.gslides.unlink import unlink
+from mirage.types import PathSpec, VFSName
 from mirage.utils.generated.google_vocabulary import SLIDES_WORDS
 from mirage.utils.ranges import slice_window
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.google_app import GoogleApp, GoogleAppVFS
 from mirage.vfs.gslides.config import GSlidesConfig
 from mirage.vfs.gslides.slide_entry import make_filename
 
@@ -55,32 +50,27 @@ VFS_MD = """\
   new `<title>` with the same folder, date and id to rename it."""
 
 
-class GSlidesVFS(BaseVFS):
-    accessor: GSlidesAccessor
-    name: str = VFSName.GSLIDES
-    caches_reads: bool = True
-    # An API-backed tree that changes rarely; a day-long index spares the
-    # provider a full re-walk every 10 minutes. Mirrors the TypeScript
-    # VFS.
-    index_ttl: float = 86_400
-    # Reads stamp listing metadata; a fresh stat checks Drive by file ID.
-    read_revalidatable: bool = True
-    vfs_md: str = VFS_MD
-    whole_word_search: bool = True
-    search_needs_walk_limit: bool = True
+APP = GoogleApp[GSlidesAccessor](
+    mime=MIME,
+    vocabulary=SLIDES_WORDS,
+    make_filename=make_filename,
+    readdir=readdir,
+    stat=stat,
+    unlink=unlink,
+    rename=rename,
+)
 
-    # Every file here is a rendering; there are no stored bytes to read.
+
+class GSlidesVFS(GoogleAppVFS[GSlidesAccessor, GSlidesConfig]):
+    name: str = VFSName.GSLIDES
+    vfs_md: str = VFS_MD
+    app = APP
     renderers: Mapping[str, str] = MappingProxyType(
         {".gslide.json": "read_deck"}
     )
 
     def __init__(self, config: GSlidesConfig) -> None:
-        super().__init__()
-        self.config = config
-        self.accessor = GSlidesAccessor(self.config, TokenManager(config))
-
-    async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path)
+        super().__init__(config, GSlidesAccessor)
 
     async def read_deck(
         self,
@@ -97,39 +87,3 @@ class GSlidesVFS(BaseVFS):
         """
         data = await _read(self.accessor, path)
         return slice_window(data, offset, size)
-
-    async def files_containing(
-        self,
-        path: PathSpec,
-        text: str,
-        *,
-        whole_word: bool,
-        ignore_case: bool,
-    ) -> list[PathSpec] | None:
-        if not whole_word or self.walk_limit < 0:
-            return None
-        return await _files_containing(
-            self.accessor, _readdir, MIME, SLIDES_WORDS, text, [path]
-        )
-
-    async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
-
-    async def unlink(
-        self, path: PathSpec, entry: FileStat | None = None
-    ) -> None:
-        await _unlink(self.accessor, path, entry)
-
-    async def rename(
-        self,
-        src: PathSpec,
-        dst: PathSpec,
-        entry: FileStat | None = None,
-    ) -> None:
-        await _rename(self.accessor, src, dst, entry)
-
-    def delta_hook(self) -> DeltaHook:
-        return app_delta_hook(self.accessor, MIME, make_filename)
-
-    def get_state(self) -> dict[str, Any]:
-        return self.config_state(self.config)

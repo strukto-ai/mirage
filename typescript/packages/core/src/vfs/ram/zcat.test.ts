@@ -12,43 +12,21 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runTextCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { gzip } from '../../utils/compress.ts'
-const RAM_ZCAT = GENERIC_COMMANDS.filter((c) => c.name === 'zcat' && c.filetype == null)
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
-async function runZcat(
+function runZcat(
   vfs: RAMVFS,
   paths: PathSpec[],
   stdin: Uint8Array | null = null,
 ): Promise<{ out: string; exitCode: number }> {
-  const cmd = RAM_ZCAT[0]
-  if (cmd === undefined) throw new Error('zcat not registered')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn((vfs as { accessor?: unknown }).accessor as never, paths, [], {
-      stdin,
-      flags: {},
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return { out: '', exitCode: -1 }
-  const [out, ioResult] = result
-  const buf =
-    out === null
-      ? new Uint8Array()
-      : out instanceof Uint8Array
-        ? out
-        : await materialize(out as AsyncIterable<Uint8Array>)
-  return { out: DEC.decode(buf), exitCode: ioResult.exitCode }
+  return runTextCommand('zcat', vfs, { paths, stdin })
 }
 
 describe('zcat', () => {

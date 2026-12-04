@@ -81,9 +81,8 @@ const LEVELS = new Map<string, number>([
 ])
 
 function extractLevel(fl: FlagView): number | null {
-  const typed = fl.occurrences(...LEVELS.keys()).filter(([, value]) => value === true)
-  const last = typed.at(-1)
-  return last === undefined ? null : (LEVELS.get(last[0]) ?? null)
+  const last = lastOf(fl, ...LEVELS.keys())
+  return last === null ? null : (LEVELS.get(last) ?? null)
 }
 
 // Of a family where the last one typed wins, that one's key.

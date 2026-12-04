@@ -143,6 +143,8 @@ jobs:
             # still runs every job.
             ts:
               - 'python/mirage/commands/cli/builtin/ast_grep/engine.wasm.gz'
+              - 'python/mirage/commands/cli/git_*.json'
+              - 'python/mirage/runtime/js/quickjs/shim.js'
               - 'integ/**'
               - 'typescript/**'
               - 'rust/**'
@@ -223,6 +225,8 @@ jobs:
               - '!integ/server/monty_remote/**'
             # The Worker uses the Wasm build scripts in both core and cloudflare.
             cloudflare:
+              - 'python/mirage/commands/cli/git_*.json'
+              - 'python/mirage/runtime/js/quickjs/shim.js'
               - 'integ/**'
               - 'typescript/**'
               - 'rust/**'
@@ -268,6 +272,8 @@ jobs:
               - 'python/mirage/vfs/qdrant/**'
               - 'python/mirage/core/vector/**'
               - 'python/mirage/commands/cli/builtin/search/**'
+              - 'python/mirage/commands/cli/git_*.json'
+              - 'python/mirage/runtime/js/quickjs/shim.js'
               - 'typescript/**'
               - 'rust/**'
               - '.github/workflows/test_integ.yml'
@@ -391,6 +397,7 @@ jobs:
             # the shared shards leave those six targets to it.
             shared_full:
               # Implementation changes can affect backend I/O through shared execution.
+              # The source globs include vfs/google_app, shared by Docs, Sheets and Slides.
               # Keep this broad; generic case-only formatting changes stay on RAM/disk.
               - 'python/mirage/**'
               - 'typescript/packages/*/src/**'

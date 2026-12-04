@@ -113,6 +113,12 @@ repos:
         pass_filenames: true
         # One batch at a time: precommit-run.sh splits a large one in two.
         require_serial: true
+      - id: quickjs-shim
+        name: Format and lint the shared QuickJS guest
+        entry: bash -c 'cd typescript && pnpm format:quickjs && pnpm lint:quickjs --fix'
+        language: system
+        pass_filenames: false
+        files: ^python/mirage/runtime/js/quickjs/shim\.js$
       - id: ts-knip
         name: Knip (typescript dead code)
         entry: bash -c 'cd typescript && node_modules/.bin/knip'

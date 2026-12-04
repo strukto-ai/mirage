@@ -12,57 +12,34 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { onMount } from '../../test-utils.ts'
-import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { runTextCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
-import { PathSpec } from '../../types.ts'
-const RAM_EXPAND = GENERIC_COMMANDS.filter((c) => c.name === 'expand' && c.filetype == null)
-const RAM_UNEXPAND = GENERIC_COMMANDS.filter((c) => c.name === 'unexpand' && c.filetype == null)
+import type { PathSpec } from '../../types.ts'
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
-async function runCmd(
-  cmdArr: typeof RAM_EXPAND,
+function runCmd(
+  name: string,
   vfs: RAMVFS,
   paths: PathSpec[],
   flags: Record<string, string | boolean | number | string[]> = {},
   stdin: Uint8Array | null = null,
 ): Promise<{ out: string; exitCode: number }> {
-  const cmd = cmdArr[0]
-  if (cmd === undefined) throw new Error('command not registered')
-  const result = await onMount(vfs, (files) =>
-    cmd.fn((vfs as { accessor?: unknown }).accessor as never, paths, [], {
-      stdin,
-      flags,
-      vfs: files,
-      cwd: PathSpec.fromStrPath('/'),
-    }),
-  )
-  if (result === null) return { out: '', exitCode: -1 }
-  const [out, ioResult] = result
-  const buf =
-    out === null
-      ? new Uint8Array()
-      : out instanceof Uint8Array
-        ? out
-        : await materialize(out as AsyncIterable<Uint8Array>)
-  return { out: DEC.decode(buf), exitCode: ioResult.exitCode }
+  return runTextCommand(name, vfs, { paths, flags, stdin })
 }
 
 describe('expand', () => {
   it('default tab size of 8', async () => {
     const vfs = new RAMVFS()
-    const r = await runCmd(RAM_EXPAND, vfs, [], {}, ENC.encode('a\tb'))
+    const r = await runCmd('expand', vfs, [], {}, ENC.encode('a\tb'))
     expect(r.exitCode).toBe(0)
     expect(r.out).toBe('a       b')
   })
 
   it('-t 4', async () => {
     const vfs = new RAMVFS()
-    const r = await runCmd(RAM_EXPAND, vfs, [], { tabs: '4' }, ENC.encode('a\tb'))
+    const r = await runCmd('expand', vfs, [], { tabs: '4' }, ENC.encode('a\tb'))
     expect(r.exitCode).toBe(0)
     expect(r.out).toBe('a   b')
   })
@@ -71,7 +48,7 @@ describe('expand', () => {
 describe('unexpand', () => {
   it('-a -t 4', async () => {
     const vfs = new RAMVFS()
-    const r = await runCmd(RAM_UNEXPAND, vfs, [], { all: true, tabs: '4' }, ENC.encode('    hello'))
+    const r = await runCmd('unexpand', vfs, [], { all: true, tabs: '4' }, ENC.encode('    hello'))
     expect(r.exitCode).toBe(0)
     expect(r.out).toBe('\thello')
   })

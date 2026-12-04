@@ -422,19 +422,14 @@ pub(crate) fn decode_base64(text: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let (mut bits, mut held) = (0u32, 0u32);
     for byte in text.bytes() {
-        let digit = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => {
-                (bits, held) = (0, 0);
-                continue;
-            }
-            _ => continue,
+        if byte == b'=' {
+            (bits, held) = (0, 0);
+            continue;
+        }
+        let Some(digit) = crate::base64::digit_of(byte) else {
+            continue;
         };
-        bits = (bits << 6) | u32::from(digit);
+        bits = (bits << 6) | digit;
         held += 6;
         if held >= 8 {
             held -= 8;
