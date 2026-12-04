@@ -16,7 +16,7 @@ import { inflateSync } from 'node:zlib'
 
 const LINES = 54
 const STREAM = /<<((?:(?!<<)[^])*?)>>\s*stream\r?\n([^]*?)endstream/g
-const SHOWN = /\(((?:\\[^]|[^\\()])*)\)\s*(?:Tj|')|\[((?:\\[^]|[^\]])*)\]\s*TJ/g
+const SHOWN = /\(((?:\\[^]|[^\\()])*)\)\s*(?:Tj|')|\[((?:\\[^]|[^\]\\])*)\]\s*TJ/g
 
 function ascii85(text: string): Buffer {
   const out: number[] = []
