@@ -25,6 +25,7 @@ from mirage.context.session_context import (
     effective_path_mode,
     session_access,
 )
+from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.types import BadDescriptorError, FileTooLargeError
 from mirage.io.cooperative import read_prefix
 from mirage.policy import PolicyDenied
@@ -157,6 +158,26 @@ async def path_kind(
     return _kind_of(stat), stat
 
 
+async def _store_link(ctx: CondContext, where: str) -> bool:
+    """Whether the store under ``where`` reports a link there itself (a
+    host link on a disk mount), as an lstat answers.
+
+    Args:
+        ctx (CondContext): evaluation context.
+        where (str): the operand's absolute virtual path, links above it
+            walked.
+    """
+    try:
+        row, _ = await ctx.dispatch(
+            "stat", PathSpec.from_str_path(where), nofollow=True
+        )
+    except MISS_ERRORS:
+        return False
+    except PermissionError:
+        return False
+    return isinstance(row, FileStat) and row.type is FileType.SYMLINK
+
+
 def _kind_of(stat: FileStat) -> str:
     """The kind ``path_kind`` names a stat by.
 
@@ -242,7 +263,9 @@ async def apply_unary(ctx: CondContext, op: str, val: str | PathSpec) -> bool:
             except FileNotFoundError:
                 return False
         where = abs_path(walked, ctx.session.cwd)
-        return ctx.links is not None and ctx.links.stat_at(where) is not None
+        if ctx.links is not None and ctx.links.stat_at(where) is not None:
+            return True
+        return not text.endswith("/") and await _store_link(ctx, where)
     if op in FILE_UNARY:
         if not isinstance(val, PathSpec) and not text:
             return False

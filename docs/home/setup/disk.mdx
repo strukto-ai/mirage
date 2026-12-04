@@ -68,6 +68,12 @@ up as they are on disk.
 ```
 
 - The mount mirrors `root`; a path such as `../../etc/passwd` never leaves it.
+- A symlink on the host shows up as a link: `ls -l`, `readlink`, `stat`,
+  `find -type l` and `git` see it with its target. Mirage never follows it,
+  so reading or writing through it answers "No such file or directory", as
+  for a link whose target is gone. A link whose target is absolute or leads
+  out of `root` is not shown at all. `ln -s` makes its link inside Mirage,
+  not on the host.
 - A second disk mount whose `root` resolves to a folder already mounted is
   refused; a folder inside one is fine.
 - Python and Node only. In a browser, use [OPFS](/home/setup/opfs).

@@ -126,6 +126,7 @@ import { configToWorkspaceArgs, loadWorkspaceConfig } from '@struktoai/mirage-no
 import { commit as hubCommit } from '@struktoai/mirage-core/core/hf_hub/commit'
 import { ChromaClient } from 'chromadb'
 import { Binary, DBRef, Decimal128, Double, Long, MongoClient } from 'mongodb'
+import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -533,12 +534,12 @@ async function openDisk(target: Target, options?: OpenOptions): Promise<Open> {
     const root = mkdtempSync(join(tmpdir(), 'mirage-integ-disk-'))
     roots.push(root)
     if (!m.host_fixture) return root
-    const fixture = JSON.parse(
-      readFileSync(join(integRoot(), 'fixtures', m.host_fixture + '.json'), 'utf8'),
-    ) as {
+    const fixtures = join(integRoot(), 'fixtures')
+    const fixture = JSON.parse(readFileSync(join(fixtures, m.host_fixture + '.json'), 'utf8')) as {
       files: Record<string, string>
       directories: string[]
       symlinks: Record<string, string>
+      build?: string
       modes?: Record<string, number>
     }
     for (const [relative, text] of Object.entries(fixture.files)) {
@@ -549,6 +550,8 @@ async function openDisk(target: Target, options?: OpenOptions): Promise<Open> {
     for (const relative of fixture.directories) mkdirSync(join(root, relative), { recursive: true })
     for (const [relative, link] of Object.entries(fixture.symlinks))
       symlinkSync(link, join(root, relative))
+    if (fixture.build !== undefined)
+      execFileSync('bash', [join(fixtures, fixture.build), root], { stdio: 'inherit' })
     const modes = Object.entries(fixture.modes ?? {}).sort(([a], [b]) => a.localeCompare(b))
     for (const [relative, mode] of [...modes].reverse()) chmodSync(join(root, relative), mode)
     for (const [relative] of modes) modePaths.push(join(root, relative))

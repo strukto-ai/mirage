@@ -71,9 +71,9 @@ def scans(monkeypatch):
     seen: list[Path] = []
     original = readdir_module.read_entries
 
-    def counted(directory):
+    def counted(directory, links=False):
         seen.append(Path(directory))
-        return original(directory)
+        return original(directory, links)
 
     monkeypatch.setattr(readdir_module, "read_entries", counted)
     return seen
@@ -270,6 +270,23 @@ async def test_an_in_place_edit_of_a_child_keeps_the_listing_served(
 
 
 @pytest.mark.asyncio
+async def test_a_host_link_pointed_elsewhere_is_read_again(tmp_path, clock):
+    (tmp_path / "a.txt").write_text("a")
+    (tmp_path / "link").symlink_to("a.txt")
+    clock.settle(tmp_path)
+    ws = _ws(tmp_path)
+    try:
+        assert await _ls(ws) == "a.txt\nlink\n"
+        (tmp_path / "link").unlink()
+        (tmp_path / "link").symlink_to("b.txt")
+        clock.settle(tmp_path)
+        result = await ws.shell("readlink /m/link")
+        assert await result.stdout_str() == "b.txt\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_file_made_during_the_scan_is_seen_by_the_next_command(
     tmp_path, clock, scans, monkeypatch
 ):
@@ -278,8 +295,8 @@ async def test_a_file_made_during_the_scan_is_seen_by_the_next_command(
     counted = readdir_module.read_entries
     made: list[Path] = []
 
-    def racing(directory):
-        rows = counted(directory)
+    def racing(directory, links=False):
+        rows = counted(directory, links)
         if not made:
             late = Path(directory) / "late.txt"
             late.write_text("l")

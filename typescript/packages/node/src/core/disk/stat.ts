@@ -14,15 +14,17 @@
 
 import type { BigIntStats } from 'node:fs'
 import type { DiskAccessor } from '../../accessor/disk.ts'
-import { readdir as fsReaddir, stat as fsStat } from 'node:fs/promises'
+import { readdir as fsReaddir, lstat as fsLstat, stat as fsStat } from 'node:fs/promises'
 import path from 'node:path'
-import { FileStat, FileType } from '@struktoai/mirage-core/types'
+import { enoent } from '@struktoai/mirage-core/errors/fs'
+import { encodeText } from '@struktoai/mirage-core/shell/bytes'
+import { FileStat, FileType, LINK_TARGET_KEY } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { contentTypeForPath } from '@struktoai/mirage-core/utils/filetype'
 import { diskError } from './errors.ts'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { tokenOf } from './fingerprint.ts'
-import { resolveInside } from './utils.ts'
+import { resolveInside, shownTarget } from './utils.ts'
 
 // Linux counts a folder's links as itself, its "." and each subfolder's
 // "..", and its blocks as ext4 allocates them. Other hosts count otherwise
@@ -98,14 +100,39 @@ export async function statOf(
   })
 }
 
+/**
+ * What `stat` answers for a host link the mount shows, as the namespace
+ * answers for its own: the target travels in `extra`, the size is its byte
+ * length and the mode is left to the formatter. Mirrors Python's `link_of`.
+ */
+export function linkOf(name: string, st: BigIntStats, target: string): FileStat {
+  return new FileStat({
+    name,
+    size: encodeText(target).length,
+    modified: st.mtime.toISOString(),
+    type: FileType.SYMLINK,
+    atime: st.atime.toISOString(),
+    ctime: st.ctime.toISOString(),
+    extra: { [LINK_TARGET_KEY]: target },
+  })
+}
+
 export async function stat(accessor: DiskAccessor, p: PathSpec): Promise<FileStat> {
-  const full = await resolveInside(accessor.root, p)
+  const full = await resolveInside(accessor.root, p, p.mountPath, undefined, true)
   const nowNs = wallNs()
   let st
   try {
-    st = await fsStat(full, { bigint: true })
+    // Only the root, which may be an alias, is followed.
+    st =
+      full === path.resolve(accessor.root)
+        ? await fsStat(full, { bigint: true })
+        : await fsLstat(full, { bigint: true })
   } catch (err) {
     throw diskError(err, p)
   }
-  return statOf(path.basename(full), st, nowNs, accessor.folderVersions, full)
+  if (!st.isSymbolicLink())
+    return statOf(path.basename(full), st, nowNs, accessor.folderVersions, full)
+  const target = await shownTarget(accessor.root, full)
+  if (target === null) throw enoent(p)
+  return linkOf(path.basename(full), st, target)
 }

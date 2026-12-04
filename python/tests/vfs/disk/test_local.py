@@ -20,7 +20,7 @@ import pytest
 
 from mirage import MountMode, Workspace
 from mirage.io.types import materialize
-from mirage.types import PathSpec
+from mirage.types import LINK_TARGET_KEY, FileType, PathSpec
 from mirage.vfs.disk.disk import DiskVFS
 
 
@@ -175,10 +175,16 @@ async def test_host_link_contract(host_tree):
         assert found.stdout.decode().splitlines() == [
             "/data/" + p for p in fixture["visible_files"]
         ]
-        assert (await ws.shell("du -sb /data")).stdout == b"13\t/data\n"
+        assert (await ws.shell("du -sb /data")).stdout == b"29\t/data\n"
     finally:
         await ws.close()
-    for path in fixture["hidden_paths"]:
+    for path, target in fixture["links"].items():
+        row = await vfs.stat(PathSpec.from_str_path(path))
+        assert (row.type, row.extra) == (
+            FileType.SYMLINK,
+            {LINK_TARGET_KEY: target},
+        )
+    for path in [*fixture["hidden_paths"], *fixture["links"]]:
         spec = PathSpec.from_str_path(path)
         assert not await vfs.exists(spec)
         with pytest.raises(FileNotFoundError):
@@ -278,7 +284,7 @@ async def test_root_alias_keeps_the_same_visible_tree(host_tree):
     mounted = DiskVFS(str(alias))
     ws = Workspace({"/data/": mounted})
     try:
-        assert (await ws.shell("du -sb /data")).stdout == b"13\t/data\n"
+        assert (await ws.shell("du -sb /data")).stdout == b"29\t/data\n"
     finally:
         await ws.close()
     assert sorted(mounted.get_state()["files"]) == fixture["visible_files"]

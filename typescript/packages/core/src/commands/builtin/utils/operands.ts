@@ -18,7 +18,7 @@ import { chunks } from '../../../io/cooperative.ts'
 import type { LinkView, MountView, StatPath } from '../../../view/types.ts'
 import type { FileStat, PathSpec, StatFn } from '../../../types.ts'
 import { FileType } from '../../../types.ts'
-import { eisdir, isDotWalkError, isFsError, isReadFailure } from '../../../errors/fs.ts'
+import { eisdir, enoent, isDotWalkError, isFsError, isReadFailure } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
@@ -56,6 +56,10 @@ export function operandName(virtual: string): string {
  * basename, which leaks the path behind the mount. So the row is renamed
  * here, the way `ls` renames a child-mount row for the same reason.
  *
+ * `follow` is whether the command dereferences the operand: the namespace has
+ * followed its own links already, so a link row left is one its store
+ * reports, which is never followed and answers as one whose target is gone.
+ *
  * Mirrors Python `mirage.commands.builtin.utils.operands.operand_stat`.
  */
 export async function operandStat(
@@ -64,6 +68,7 @@ export async function operandStat(
   statPath?: StatPath | null,
   mounts?: MountView | null,
   links?: LinkView | null,
+  follow = false,
 ): Promise<FileStat> {
   let row: FileStat
   try {
@@ -81,6 +86,7 @@ export async function operandStat(
     if (fallback === null) throw e
     return fallback
   }
+  if (follow && row.type === FileType.SYMLINK) throw enoent(path)
   if (mounts?.isRoot(path.virtual) === true) {
     return row.with({ name: operandName(path.virtual) })
   }

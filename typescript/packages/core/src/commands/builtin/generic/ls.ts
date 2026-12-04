@@ -624,14 +624,18 @@ async function fileEntry(stat: StatFn, path: PathSpec): Promise<FileStat | null>
 }
 
 // An operand's stat, null for a path nothing is at; a stat that fails other
-// than by absence throws. Mirrors Python ls `_operand_stat`.
-async function operandStat(stat: StatFn, path: PathSpec): Promise<FileStat | null> {
+// than by absence throws. Under -L (`deref`) the namespace has followed its own
+// links already, so a link row left is one its store reports, which is never
+// followed and answers as nothing there. Mirrors Python ls `_operand_stat`.
+async function operandStat(stat: StatFn, path: PathSpec, deref = false): Promise<FileStat | null> {
+  let found: FileStat
   try {
-    return await stat(path)
+    found = await stat(path)
   } catch (err) {
     if (!isMissError(err) && !isMissingPath(err)) throw err
     return null
   }
+  return deref && found.type === FileType.SYMLINK ? null : found
 }
 
 // GNU ls prints a file operand as given (`ls sub/x.txt` shows sub/x.txt,
@@ -859,7 +863,7 @@ async function probeOperand(
     let refused: unknown = null
     if (!walkRefused) {
       try {
-        found = await operandStat(ownStat, path)
+        found = await operandStat(ownStat, path, ctx.deref)
       } catch (statErr) {
         if (!isWalkError(statErr)) throw statErr
         refused = statErr

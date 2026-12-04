@@ -1369,7 +1369,7 @@ jobs:
           SAAS: ${{ needs.changes.outputs.shared_full != 'true' && 'sharepoint sharepoint-prefix onedrive box gdrive gdrive-folder' || '' }}
         run: >-
           python3 integ/runners/parity.py --from emit
-          ram disk disk-host-links disk-capacity-permissions redis ram-history ram-nested ram-chain command-service
+          ram disk disk-host-links disk-git-links disk-capacity-permissions redis ram-history ram-nested ram-chain command-service
           $SAAS
 
   # The bootstrap's packages when it built them, so three more jobs do not

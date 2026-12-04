@@ -22,7 +22,11 @@ from types import SimpleNamespace
 import pytest
 
 import mirage.core.disk.utils as disk_utils
-from mirage.core.disk.utils import resolve_inside, resolve_inside_sync
+from mirage.core.disk.utils import (
+    resolve_inside,
+    resolve_inside_sync,
+    shown_target,
+)
 from mirage.types import PathSpec
 
 
@@ -38,6 +42,35 @@ def tree(tmp_path):
     (root / "abs").symlink_to(outside / "secret.txt")
     (root / "dangling").symlink_to("../nope/python3")
     return root
+
+
+@pytest.mark.parametrize(
+    ("link", "target", "shown"),
+    [
+        ("up", "lib/a.txt", "lib/a.txt"),
+        ("lib/back", "../lib64", "../lib64"),
+        ("lib/here", ".", "."),
+        ("self", "self", "self"),
+        ("lib/out", "../../outside/secret.txt", None),
+        ("out", "../outside", None),
+        ("detour", "lib/../../root/lib", None),
+        ("host", "/etc/hosts", None),
+    ],
+)
+def test_shows_a_link_only_when_its_target_stays_in_the_root(
+    tree, link, target, shown
+):
+    (tree / link).symlink_to(target)
+    assert shown_target(tree, tree / link) == shown
+
+
+def test_hides_a_link_it_cannot_read(tree):
+    assert shown_target(tree, tree / "gone") is None
+
+
+def test_hides_a_link_whose_target_is_not_utf8(tree):
+    os.symlink(b"a\xffb", os.fsencode(tree / "raw"))
+    assert shown_target(tree, tree / "raw") is None
 
 
 def test_answers_the_host_path_with_no_link_in_it(tree):

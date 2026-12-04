@@ -22,11 +22,15 @@ import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { diskError } from './errors.ts'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { folderVersion } from './listing_version.ts'
-import { statOf } from './stat.ts'
-import { readEntries, resolveInside } from './utils.ts'
+import { linkOf, statOf } from './stat.ts'
+import { readEntries, resolveInside, shownTarget } from './utils.ts'
 
-/** An entry as `stat` answers it, null for one removed during the scan. */
+/**
+ * An entry as `stat` answers it, null for one removed during the scan or a
+ * link the mount hides.
+ */
 async function rowOf(
+  root: string,
   full: string,
   entry: Dirent,
   nowNs: bigint,
@@ -35,7 +39,9 @@ async function rowOf(
   try {
     const host = nodePath.join(full, entry.name)
     const st = await lstat(host, { bigint: true })
-    return await statOf(entry.name, st, nowNs, versioned, host)
+    if (!st.isSymbolicLink()) return await statOf(entry.name, st, nowNs, versioned, host)
+    const target = await shownTarget(root, host)
+    return target === null ? null : linkOf(entry.name, st, target)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
     console.debug(`${nodePath.join(full, entry.name)} left during the scan: ${String(err)}`)
@@ -57,10 +63,11 @@ export async function readdir(accessor: DiskAccessor, path: PathSpec): Promise<D
     // then leaves the stored version behind the folder's, and the next check
     // re-lists instead of serving rows that missed it.
     const version = accessor.folderVersions ? await folderVersion(full, nowNs) : null
-    // A host symlink is not an entry of the mount (see resolveInside).
-    const entries = await readEntries(full)
+    // A host link is listed unfollowed, or not at all when its target leaves
+    // the root (shownTarget).
+    const entries = await readEntries(full, true)
     const rows = await Promise.all(
-      entries.map((entry) => rowOf(full, entry, nowNs, accessor.folderVersions)),
+      entries.map((entry) => rowOf(accessor.root, full, entry, nowNs, accessor.folderVersions)),
     )
     const listed = rows.filter((row): row is FileStat => row !== null)
     listed.sort((a, b) => compareCodePoints(a.name, b.name))

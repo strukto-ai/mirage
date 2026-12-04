@@ -18,6 +18,8 @@ import {
   openSync,
   rmSync,
   statSync,
+  symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
   writeSync,
@@ -113,9 +115,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   scans = []
   checks = []
-  vi.mocked(utils.readEntries).mockImplementation(async (directory: string) => {
+  vi.mocked(utils.readEntries).mockImplementation(async (directory: string, links?: boolean) => {
     scans.push(directory)
-    return (await vi.importActual<typeof UtilsModule>('./utils.ts')).readEntries(directory)
+    return (await vi.importActual<typeof UtilsModule>('./utils.ts')).readEntries(directory, links)
   })
   const proto = Reconciler.prototype as unknown as {
     listingFingerprint: (mount: unknown, path: string) => Promise<string | null>
@@ -258,14 +260,30 @@ describe('disk folder versions under fresh', () => {
     }
   })
 
+  it('a host link pointed elsewhere is read again', async () => {
+    writeFileSync(join(root, 'a.txt'), 'a')
+    symlinkSync('a.txt', join(root, 'link'))
+    settle(root)
+    const ws = workspace()
+    try {
+      expect(await ls(ws)).toBe('a.txt\nlink\n')
+      unlinkSync(join(root, 'link'))
+      symlinkSync('b.txt', join(root, 'link'))
+      settle(root)
+      expect(DEC.decode((await ws.shell('readlink /m/link')).stdout)).toBe('b.txt\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('a file made during the scan is seen by the next command', async () => {
     writeFileSync(join(root, 'a.txt'), 'a')
     settle(root)
     const actual = (await vi.importActual<typeof UtilsModule>('./utils.ts')).readEntries
     let made = false
-    vi.mocked(utils.readEntries).mockImplementation(async (directory: string) => {
+    vi.mocked(utils.readEntries).mockImplementation(async (directory: string, links?: boolean) => {
       scans.push(directory)
-      const rows = await actual(directory)
+      const rows = await actual(directory, links)
       if (!made) {
         made = true
         writeFileSync(join(directory, 'late.txt'), 'l')

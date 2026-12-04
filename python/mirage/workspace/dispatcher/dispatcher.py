@@ -132,6 +132,7 @@ from mirage.shell.bytes import encode_text
 from mirage.shell.descriptors import FileDescription, opened_stats
 from mirage.types import (
     DEFAULT_READ_TTL,
+    LINK_TARGET_KEY,
     CacheFacts,
     CapacityResult,
     CapacityState,
@@ -605,6 +606,25 @@ async def _collected(data: ByteSource, limit: int, path: PathSpec) -> bytes:
     finally:
         await close_quietly(data)
     return b"".join(chunks)
+
+
+def _unfollowed(call: "_Call", result: Any) -> Any:
+    """``result``, unless it is a following stat's answer of a link the
+    store reports itself: only the namespace follows a link, so such a
+    link answers as one whose target is gone.
+
+    Args:
+        call (_Call): the call answered.
+        result (Any): the store's answer.
+    """
+    if (
+        call.name == "stat"
+        and not call.no_follow
+        and isinstance(result, FileStat)
+        and result.type is FileType.SYMLINK
+    ):
+        raise enoent(call.path.virtual)
+    return result
 
 
 def _seen_held(stage: Stage | None, call: "_Call", result: Any) -> Any:
@@ -1859,13 +1879,15 @@ class Dispatcher:
                 return held, IOResult()
         served = await self._serve_cached(call, mount, boundary, mark)
         if served is not None:
-            return _seen_held(stage, call, served), IOResult()
+            return _seen_held(
+                stage, call, _unfollowed(call, served)
+            ), IOResult()
         result = await self._perform(
             name, kwargs, caller, call, mount, boundary, mark
         )
         if prune and result is None:
             raise walk_declined(str(mount.vfs.name), name, call.path)
-        return _seen_held(stage, call, result), IOResult()
+        return _seen_held(stage, call, _unfollowed(call, result)), IOResult()
 
     async def _perform(
         self,
@@ -5272,6 +5294,8 @@ class Dispatcher:
         else:
             found = self._namespace.readlink(path.virtual)
             if found is None:
+                found = await self._store_link(path, caller)
+            if found is None:
                 raise await self._readlink_miss(path, caller)
             target = found
             result = found
@@ -5315,6 +5339,27 @@ class Dispatcher:
             FileChangeKind.UPDATE,
             times=False,
         )
+
+    async def _store_link(self, path: PathSpec, caller: Caller) -> str | None:
+        """The target of a link the path's store reports itself (a host
+        link on a disk mount), None when the store holds none there. The
+        store's own row is the only place such a link lives.
+
+        Args:
+            path (PathSpec): the path the readlink named.
+            caller (Caller): who asked.
+        """
+        mount = self._namespace.try_mount_for(path.virtual)
+        if mount is None:
+            return None
+        try:
+            row = await self._probe_read("stat", mount, path, caller)
+        except (PolicyError, PolicyDenied, NotADirectoryError):
+            return None
+        if row is None or row.type is not FileType.SYMLINK:
+            return None
+        target = row.extra.get(LINK_TARGET_KEY)
+        return target if isinstance(target, str) else None
 
     async def _readlink_miss(self, path: PathSpec, caller: Caller) -> OSError:
         """The error a readlink of something that is not a link answers.

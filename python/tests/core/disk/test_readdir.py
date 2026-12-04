@@ -17,7 +17,12 @@ import pytest
 from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk.readdir import readdir
 from mirage.core.disk.stat import stat
-from mirage.types import DirListing, PathSpec
+from mirage.types import (
+    LINK_TARGET_KEY,
+    DirListing,
+    FileType,
+    PathSpec,
+)
 from mirage.utils.key_prefix import mount_key
 
 
@@ -181,15 +186,20 @@ async def test_readdir_error_reports_the_virtual_path(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_leaves_a_host_symlink_out(tmp_path):
+async def test_lists_a_host_link_inside_the_root_as_a_link(tmp_path):
     (tmp_path / "lib").mkdir()
     (tmp_path / "lib64").symlink_to("lib")
     (tmp_path / "python").symlink_to("/nowhere/python3")
+    (tmp_path / "up").symlink_to("../outside")
     accessor = DiskAccessor(tmp_path)
     result = await readdir(
         accessor, PathSpec(vfs_path="", virtual="/", directory="/")
     )
-    assert _paths(result, "/") == ["/lib"]
+    assert _paths(result, "/") == ["/lib", "/lib64"]
+    link = result.entries[1]
+    assert link.type is FileType.SYMLINK
+    assert link.extra == {LINK_TARGET_KEY: "lib"}
+    assert (link.size, link.mode, link.fingerprint) == (3, None, None)
 
 
 @pytest.mark.asyncio

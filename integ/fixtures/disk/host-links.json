@@ -17,11 +17,16 @@
   },
   "visible_files": ["lib/a.txt", "plain.txt"],
   "hidden_paths": [
-    "/file-link",
     "/dir-link/a.txt",
     "/escape",
     "/escape-dir/secret.txt",
     "/dangling",
-    "/loop"
-  ]
+    "/only-links/link",
+    "/destination/plain.txt"
+  ],
+  "links": {
+    "/dir-link": "lib",
+    "/file-link": "plain.txt",
+    "/loop": "loop"
+  }
 }

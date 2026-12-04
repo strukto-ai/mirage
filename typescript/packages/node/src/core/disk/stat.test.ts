@@ -13,11 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { statSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiskAccessor } from '../../accessor/disk.ts'
-import { FileStat, FileType, MountMode, ReadPolicy } from '@struktoai/mirage-core/types'
+import {
+  FileStat,
+  FileType,
+  LINK_TARGET_KEY,
+  MountMode,
+  ReadPolicy,
+} from '@struktoai/mirage-core/types'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { Reconciler } from '@struktoai/mirage-core/workspace/reconcile'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
@@ -37,6 +43,24 @@ afterEach(() => {
 })
 
 describe('core/disk/stat', () => {
+  it('answers a host link without following it', async () => {
+    await mkdir(join(root, 'sub'))
+    await writeFile(join(root, 'a.txt'), 'alpha')
+    await symlink('../a.txt', join(root, 'sub', 'up'))
+    expect(await stat(accessor, spec('/sub/up'))).toMatchObject({
+      name: 'up',
+      type: FileType.SYMLINK,
+      extra: { [LINK_TARGET_KEY]: '../a.txt' },
+      size: 8,
+      mode: null,
+    })
+  })
+
+  it.each(['../outside.txt', '/etc/hosts'])('hides a host link to %s', async (target) => {
+    await symlink(target, join(root, 'out'))
+    await expect(stat(accessor, spec('/out'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('returns FileStat with size and modified for a file', async () => {
     await writeFile(join(root, 'a.txt'), 'abc')
     const s = await stat(accessor, spec('/a.txt'))

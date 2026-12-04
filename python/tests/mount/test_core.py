@@ -390,6 +390,15 @@ async def test_readlink_on_non_link_raises_einval(seeded):
 
 
 @pytest.mark.asyncio
+async def test_a_host_link_on_a_disk_mount_reads_back_as_a_link(tmp_path):
+    (tmp_path / "a.txt").write_text("hello")
+    (tmp_path / "link").symlink_to("a.txt")
+    core = MountCore(Workspace({"/": DiskVFS(str(tmp_path))}).vfs)
+    assert stat.S_ISLNK((await core.getattr("/link")).mode)
+    assert await core.readlink("/link") == "a.txt"
+
+
+@pytest.mark.asyncio
 async def test_getattr_of_a_link_reports_the_nodes_own_row():
     # A link has no backend inode, so the node table is the only place
     # its stamps live. Built from the target string alone, getattr

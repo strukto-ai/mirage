@@ -186,6 +186,7 @@ def resolve_inside_sync(
     spec: PathSpec,
     path: str | None = None,
     opened: set[str] | None = None,
+    link: bool = False,
 ) -> Path:
     """Resolve an exact host operand without following links below the root.
 
@@ -207,6 +208,8 @@ def resolve_inside_sync(
         path (str | None): alternate mount-relative key, otherwise spec's.
         opened (set[str] | None): the parents a batch of checks has
             proven readable, shared across its calls (``exact_name``).
+        link (bool): whether the last name may be a link, answered
+            unfollowed (an lstat); a link anywhere above it still refuses.
     """
     base = os.path.abspath(root)
     full = str(inside_path(root, spec, path))
@@ -218,18 +221,42 @@ def resolve_inside_sync(
         at = os.path.join(parent, part)
         try:
             info = os.lstat(at)
-            exact = (
-                False
-                if stat.S_ISLNK(info.st_mode)
-                else exact_name(parent, part, info, opened)
-            )
+            if not stat.S_ISLNK(info.st_mode):
+                exact = exact_name(parent, part, info, opened)
+            else:
+                exact = link and at == full and part in os.listdir(parent)
         except (FileNotFoundError, NotADirectoryError):
             return Path(full)
         except OSError as exc:
             raise disk_error(exc, spec.virtual) from exc
-        if not exact or stat.S_ISLNK(info.st_mode):
+        if not exact:
             raise enoent(spec)
     return Path(full)
+
+
+def shown_target(root: Path, host: Path) -> str | None:
+    """A host link's target when the mount shows the link, None when it
+    hides it: the target must be UTF-8, relative and, read name by name
+    from the link's folder, never climb above the root, so no host path
+    outside the root is ever named. The link is never followed.
+
+    Args:
+        root (Path): mount root on the host.
+        host (Path): the link, below the root.
+    """
+    try:
+        target = os.readlink(os.fsencode(host)).decode()
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.debug("%s: link not read: %s", host, exc)
+        return None
+    if os.path.isabs(target):
+        return None
+    depth = len(Path(os.path.relpath(host.parent, root)).parts)
+    for part in Path(target).parts:
+        depth += -1 if part == ".." else 1
+        if depth < 0:
+            return None
+    return target
 
 
 async def resolve_inside(
@@ -265,17 +292,22 @@ def open_regular(path: Path) -> BinaryIO:
     return f
 
 
-def read_entries(directory: Path) -> list[os.DirEntry[str]]:
+def read_entries(
+    directory: Path, links: bool = False
+) -> list[os.DirEntry[str]]:
     """List visible host entries using metadata that never follows links.
 
-    All disk traversals use this policy. Errors propagate to the caller,
-    which decides whether absence is expected or the traversal is incomplete.
+    Every disk walk leaves links out, so a walk never meets one; only
+    ``readdir`` asks for them, to list each unfollowed (``shown_target``).
+    Errors propagate to the caller, which decides whether absence is
+    expected or the traversal is incomplete.
 
     Args:
         directory (Path): checked host directory.
+        links (bool): whether host links are listed too.
     """
     with os.scandir(directory) as listing:
-        return [entry for entry in listing if not entry.is_symlink()]
+        return [entry for entry in listing if links or not entry.is_symlink()]
 
 
 def walk_entries(start: Path) -> Iterator[tuple[Path, list[str], list[str]]]:
