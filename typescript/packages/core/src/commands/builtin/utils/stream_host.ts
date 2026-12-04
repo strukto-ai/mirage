@@ -24,7 +24,15 @@ import { zoneFromEnv } from '../../../utils/timezone.ts'
 import type { util } from 'zod'
 import { currentCaller } from '../../../context/session_context.ts'
 import { classify } from '../../../errors/classify.ts'
-import { eisdir, eloop, enoent, exdev, isWalkError, strerrorOf } from '../../../errors/fs.ts'
+import {
+  eexist,
+  eisdir,
+  eloop,
+  enoent,
+  exdev,
+  isWalkError,
+  strerrorOf,
+} from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
@@ -274,6 +282,11 @@ export class StreamHost {
       }
       case 'readlink':
         return this.readlink(typeof request.path === 'string' ? request.path : '')
+      case 'symlink':
+        return this.symlink(
+          typeof request.path === 'string' ? request.path : '',
+          typeof request.target === 'string' ? request.target : '',
+        )
       case 'copy':
       case 'rename':
         return this.move(
@@ -647,6 +660,28 @@ export class StreamHost {
       }
       const [found] = await dispatch('stat', path)
       if (found === null || found === undefined) throw enoent(path)
+    } catch (error) {
+      if (!isWalkError(error)) throw error
+      return { reply: failure(error) }
+    }
+    return { reply: {} }
+  }
+
+  /** Make a link holding `target`, refused where anything stands. Mirrors Python's `_symlink`. */
+  private async symlink(name: string, target: string): Promise<Served> {
+    const dispatch = dispatchOf(this.ctx)
+    if (dispatch === undefined) return { reply: { fatal: 'file output requires a workspace' } }
+    const path = PathSpec.fromStrPath(textView(name), undefined, this.ctx.cwd)
+    try {
+      let standing = true
+      try {
+        await dispatch('stat', path, [], { nofollow: true })
+      } catch (error) {
+        if (classify(error) !== 'ENOENT') throw error
+        standing = false
+      }
+      if (standing) throw eexist(path)
+      await dispatch('symlink', path, [], { target: textView(target) })
     } catch (error) {
       if (!isWalkError(error)) throw error
       return { reply: failure(error) }

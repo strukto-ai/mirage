@@ -385,6 +385,17 @@ impl Host {
                 }
                 (failure("ENOENT", "No such file or directory"), Vec::new())
             }
+            "symlink" => {
+                let (path, target) = (text(&request["path"]), text(&request["target"]));
+                if self.files.contains_key(&path)
+                    || self.links.contains_key(&path)
+                    || self.directories.contains(&path)
+                {
+                    return (failure("EEXIST", "File exists"), Vec::new());
+                }
+                self.links.insert(path, target);
+                (json!({}), Vec::new())
+            }
             "copy" | "rename" => {
                 let (from, to) = (text(&request["path"]), text(&request["to"]));
                 if to.starts_with("/missing/") {

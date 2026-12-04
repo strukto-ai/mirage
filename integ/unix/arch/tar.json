@@ -1448,6 +1448,30 @@
         "stdout": "d/\nd/f\ntar: missing: Cannot stat: No such file or directory\ng\ntar: Exiting with failure status due to previous errors\nrc=2\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "arch_tar_extracts_links",
+      "seq": 15700009,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/tl3/s/d /data/tl3/o && cd /data/tl3/s && echo one > a && echo x > d/x && ln -s a rel && ln -s /data/tl3/s/a abs && ln -s ../s/a up && ln -s d dl && tar -cf ../t.tar a d rel abs up dl && cd ../o && echo old > rel && tar -xvf ../t.tar; echo \"rc=$?\"; cat rel abs up dl/x; readlink rel abs up dl; tar -xkf ../t.tar rel; echo \"rc=$?\"; tar --skip-old-files -xvf ../t.tar rel; echo \"rc=$?\"; cd / && rm -r /data/tl3",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nd/\nd/x\nrel\nabs\nup\ndl\nrc=0\none\none\none\nx\na\n/data/tl3/s/a\n../s/a\nd\nrc=2\nrel\nrc=0\n",
+        "stderr": "tar: rel: Cannot create symlink to 'a': File exists\ntar: Exiting with failure status due to previous errors\ntar: rel: skipping existing file\n"
+      },
+      "flags": [
+        "c",
+        "x",
+        "f",
+        "v",
+        "k",
+        "skip-old-files"
+      ]
     }
   ]
 }

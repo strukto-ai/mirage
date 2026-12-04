@@ -37,7 +37,14 @@ from mirage.commands.quote import quote_text
 from mirage.context.session_context import current_caller
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
-from mirage.errors.fs import eisdir, eloop, enoent, exdev, strerror_of
+from mirage.errors.fs import (
+    eexist,
+    eisdir,
+    eloop,
+    enoent,
+    exdev,
+    strerror_of,
+)
 from mirage.errors.posix import posix_phrase
 from mirage.errors.render import fs_error_line
 from mirage.errors.types import FsCondition, OperationNotSupportedError
@@ -338,6 +345,10 @@ class StreamHost:
             )
         if op == "readlink":
             return await self._readlink(str(request["path"]))
+        if op == "symlink":
+            return await self._symlink(
+                str(request["path"]), str(request["target"])
+            )
         if op in ("copy", "rename"):
             return await self._move(
                 op, str(request["path"]), str(request["to"])
@@ -618,6 +629,23 @@ class StreamHost:
             found, _ = await self.dispatch("stat", path)
             if found is None:
                 raise enoent(path)
+        except WALK_ERRORS as exc:
+            return Served(_failure(exc))
+        return Served({})
+
+    async def _symlink(self, name: str, target: str) -> Served:
+        """Make a link holding ``target``, refused where anything stands."""
+        if self.dispatch is None:
+            return Served({"fatal": "file output requires a workspace"})
+        path = PathSpec.from_str_path(text_view(name), cwd=self.cwd.virtual)
+        try:
+            try:
+                await self.dispatch("stat", path, nofollow=True)
+            except FileNotFoundError as exc:
+                logger.debug("nothing stands at %s: %s", path.virtual, exc)
+            else:
+                raise eexist(path)
+            await self.dispatch("symlink", path, target=text_view(target))
         except WALK_ERRORS as exc:
             return Served(_failure(exc))
         return Served({})

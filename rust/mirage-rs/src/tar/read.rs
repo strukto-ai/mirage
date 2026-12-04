@@ -797,6 +797,9 @@ struct Run<'c, 'h> {
     /// Each directory member, its mode and time given once the run ends
     /// (`settle`).
     dirs: Vec<Landed>,
+    /// The links made once every member has landed: those whose target
+    /// leaves the extraction root, so no member is written through one.
+    links: Vec<Pending>,
     /// The files this run gave a mode other than `FRESH_FILE`, which a later
     /// member of the same name wanting `FRESH_FILE` must set back.
     moded: HashSet<Vec<u8>>,
@@ -811,12 +814,145 @@ struct Landed {
     shown: Vec<u8>,
 }
 
+/// A link waiting to be made: where it stands, what it holds, and its name
+/// as tar shows it.
+struct Pending {
+    path: Vec<u8>,
+    target: Vec<u8>,
+    shown: Vec<u8>,
+}
+
 impl Run<'_, '_> {
+    /// Whether a link waiting to be made stands above `path`.
+    fn under_link(&self, path: &[u8]) -> bool {
+        self.links.iter().any(|link| {
+            path.strip_prefix(&link.path[..])
+                .is_some_and(|rest| rest.starts_with(b"/"))
+        })
+    }
+
+    /// Make a symbolic link in place of a file, a link or an empty
+    /// directory, as tar does.
+    async fn symlink(&mut self, link: Pending) {
+        let Pending {
+            path,
+            target,
+            shown,
+        } = link;
+        let ask = || Request::Symlink {
+            path: path.clone(),
+            target: target.clone(),
+        };
+        let (mut reply, _) = self.host.ask(ask()).await;
+        if reply.errno.as_deref() == Some("EEXIST") && self.clear(&path).await {
+            reply = self.host.ask(ask()).await.0;
+        }
+        if crate::request::failed(&reply) {
+            let text = crate::request::failure_text(&reply);
+            self.unlinked(&shown, b"create symlink", &target, &text);
+        }
+    }
+
+    /// Take away what stands at `path`, a directory only when empty.
+    async fn clear(&self, path: &[u8]) -> bool {
+        let path = path.to_vec();
+        let (reply, _) = self.host.ask(Request::Unlink { path: path.clone() }).await;
+        if !crate::request::failed(&reply) {
+            return true;
+        }
+        let (reply, _) = self.host.ask(Request::Rmdir { path }).await;
+        !crate::request::failed(&reply)
+    }
+
+    fn unlinked(&mut self, shown: &[u8], verb: &[u8], target: &[u8], text: &[u8]) {
+        let to = escaped(target);
+        self.say(
+            [
+                b"tar: ",
+                shown,
+                b": Cannot ",
+                verb,
+                b" to '",
+                &to,
+                b"': ",
+                text,
+            ]
+            .concat(),
+        );
+        self.failed = true;
+    }
+
+    /// Extract a link member at `path`. A symbolic link whose target is
+    /// absolute or climbs with `..` is made once every member has landed, and
+    /// a hard link is a copy of the member it names.
+    async fn link(&mut self, member: &Member, base: &[u8], path: Vec<u8>, shown: Vec<u8>) {
+        let config = self.config;
+        let hard = member.kind == Kind::Hard;
+        let scope = if hard { Scope::Regular } else { Scope::Symlink };
+        let target = config.transformed(&member.target, scope);
+        let verb: &[u8] = if hard {
+            b"hard link"
+        } else {
+            b"create symlink"
+        };
+        if self.under_link(&path) {
+            return self.unlinked(&shown, verb, &target, b"Not a directory");
+        }
+        if config.overwrites != Overwrites::Replace && self.taken(&path).await {
+            if config.overwrites == Overwrites::Keep {
+                self.unlinked(&shown, verb, &target, b"File exists");
+            } else if config.verbose {
+                self.say([b"tar: ", &shown[..], b": skipping existing file"].concat());
+            }
+            return;
+        }
+        let parent = path[..path.iter().rposition(|&b| b == b'/').unwrap_or(0)].to_vec();
+        if !parent.is_empty() && parent != base {
+            if let Err((_, text)) = self.host.ensure(&mut self.made, &parent).await {
+                return self.unlinked(&shown, verb, &target, &text);
+            }
+        }
+        if hard {
+            let name = trimmed(&target[prefix(&target).len()..]).to_vec();
+            let kept = name
+                .split(|&b| b == b'/')
+                .skip(config.strip)
+                .collect::<Vec<_>>()
+                .join(&b'/');
+            let from = if config.absolute && target.starts_with(b"/") {
+                target.clone()
+            } else {
+                [base, b"/", &kept].concat()
+            };
+            let (reply, _) = self.host.ask(Request::Copy { from, to: path }).await;
+            if crate::request::failed(&reply) {
+                let text = crate::request::failure_text(&reply);
+                self.unlinked(&shown, verb, &target, &text);
+            }
+            return;
+        }
+        let link = Pending {
+            path,
+            target,
+            shown,
+        };
+        let climbs = link.target.starts_with(b"/")
+            || link.target.split(|&b| b == b'/').any(|part| part == b"..");
+        if climbs && !config.absolute {
+            self.links.push(link);
+        } else {
+            self.symlink(link).await;
+        }
+    }
+
     /// Give each directory member its mode once everything under it has
     /// landed, the last member of a path deciding and children before their
     /// parents, as tar does: a directory made read-only early would refuse
     /// what goes in it, and a parent closed first the change of its child.
     async fn settle(&mut self) {
+        for link in std::mem::take(&mut self.links) {
+            self.symlink(link).await;
+        }
         let mut last = HashMap::new();
         for dir in std::mem::take(&mut self.dirs) {
             last.insert(dir.path.clone(), dir);
@@ -1253,6 +1389,28 @@ impl Run<'_, '_> {
             return self.compare(input, member, place, called).await;
         }
         match member.kind {
+            Kind::Dir | Kind::File | Kind::Other(_)
+                if !config.to_stdout && !parts.is_empty() && self.under_link(&path) =>
+            {
+                let verb: &[u8] = if member.kind == Kind::Dir {
+                    b": Cannot mkdir: "
+                } else {
+                    b": Cannot open: "
+                };
+                if config.verbose {
+                    host.print(&[&escaped(&member.name)[..], b"\n"].concat());
+                }
+                self.say([b"tar: ", &shown[..], verb, b"Not a directory"].concat());
+                self.failed = true;
+                input.skip(member.size).await
+            }
+            Kind::Link | Kind::Hard if !config.to_stdout && !parts.is_empty() => {
+                if config.verbose {
+                    host.print(&[&escaped(&member.name)[..], b"\n"].concat());
+                }
+                self.link(member, &base, path, shown).await;
+                input.skip(member.size).await
+            }
             Kind::Dir if !config.to_stdout && !parts.is_empty() => {
                 match host.ensure(&mut self.made, &path).await {
                     Ok(()) => {
@@ -1360,8 +1518,8 @@ impl Run<'_, '_> {
                 }
                 whole
             }
-            // A link, a device or a fifo is workspace state no backend
-            // holds, and a directory under -O lands nowhere.
+            // A device or a fifo is state no workspace holds, and under -O a
+            // link and a directory land nowhere.
             _ => input.skip(member.size).await,
         }
     }
@@ -1445,6 +1603,7 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
         },
         made: HashSet::new(),
         dirs: Vec::new(),
+        links: Vec::new(),
         moded: HashSet::new(),
     };
     let (mut skipping, mut selected, mut cut) = (false, false, false);
