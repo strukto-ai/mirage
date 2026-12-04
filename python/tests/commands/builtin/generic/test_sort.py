@@ -2084,6 +2084,277 @@ GNU_SORT = [
         "",
         0,
     ),
+    (
+        "printf 'b\\na\\n' | sort --sort=bogus -S; echo rc=$?",
+        "rc=1\n",
+        "sort: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'general-numeric'\n"
+        "  - 'human-numeric'\n"
+        "  - 'month'\n"
+        "  - 'numeric'\n"
+        "  - 'random'\n"
+        "  - 'version'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --sort=numeric -S; echo rc=$?",
+        "rc=2\n",
+        "sort: option requires an argument -- 'S'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --check=bogus -S; echo rc=$?",
+        "rc=1\n",
+        "sort: invalid argument 'bogus' for '--check'\n"
+        "Valid arguments are:\n"
+        "  - 'quiet', 'silent'\n"
+        "  - 'diagnose-first'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --check=quiet -S; echo rc=$?",
+        "rc=2\n",
+        "sort: option requires an argument -- 'S'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --sort=bogus --nope; echo rc=$?",
+        "rc=1\n",
+        "sort: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'general-numeric'\n"
+        "  - 'human-numeric'\n"
+        "  - 'month'\n"
+        "  - 'numeric'\n"
+        "  - 'random'\n"
+        "  - 'version'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --nope --sort=bogus; echo rc=$?",
+        "rc=2\n",
+        "sort: unrecognized option '--nope'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --sort=bogus --sort; echo rc=$?",
+        "rc=1\n",
+        "sort: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'general-numeric'\n"
+        "  - 'human-numeric'\n"
+        "  - 'month'\n"
+        "  - 'numeric'\n"
+        "  - 'random'\n"
+        "  - 'version'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --sort=bogus --s; echo rc=$?",
+        "rc=1\n",
+        "sort: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'general-numeric'\n"
+        "  - 'human-numeric'\n"
+        "  - 'month'\n"
+        "  - 'numeric'\n"
+        "  - 'random'\n"
+        "  - 'version'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --check=bogus --debug=x; echo rc=$?",
+        "rc=1\n",
+        "sort: invalid argument 'bogus' for '--check'\n"
+        "Valid arguments are:\n"
+        "  - 'quiet', 'silent'\n"
+        "  - 'diagnose-first'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --sort=bogus -x; echo rc=$?",
+        "rc=1\n",
+        "sort: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'general-numeric'\n"
+        "  - 'human-numeric'\n"
+        "  - 'month'\n"
+        "  - 'numeric'\n"
+        "  - 'random'\n"
+        "  - 'version'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --sort= -S; echo rc=$?",
+        "rc=1\n",
+        "sort: ambiguous argument '' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'general-numeric'\n"
+        "  - 'human-numeric'\n"
+        "  - 'month'\n"
+        "  - 'numeric'\n"
+        "  - 'random'\n"
+        "  - 'version'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --so=bogus -S; echo rc=$?",
+        "rc=1\n",
+        "sort: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'general-numeric'\n"
+        "  - 'human-numeric'\n"
+        "  - 'month'\n"
+        "  - 'numeric'\n"
+        "  - 'random'\n"
+        "  - 'version'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -cCS; echo rc=$?",
+        "rc=2\n",
+        "sort: options '-cC' are incompatible\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -cCx; echo rc=$?",
+        "rc=2\n",
+        "sort: options '-cC' are incompatible\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -c -C -S; echo rc=$?",
+        "rc=2\n",
+        "sort: options '-cC' are incompatible\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -g -n -S; echo rc=$?",
+        "rc=2\n",
+        "sort: option requires an argument -- 'S'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -gn --nope; echo rc=$?",
+        "rc=2\n",
+        "sort: unrecognized option '--nope'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -t ab --nope; echo rc=$?",
+        "rc=2\n",
+        "sort: multi-character tab 'ab'\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -t a -t b -S; echo rc=$?",
+        "rc=2\n",
+        "sort: incompatible tabs\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -k 0 --nope; echo rc=$?",
+        "rc=2\n",
+        "sort: field number is zero: invalid field specification '0'\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -k1,1 -kx -S; echo rc=$?",
+        "rc=2\n",
+        "sort: invalid number at field start: invalid count at start of 'x'\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -o a -o b --nope; echo rc=$?",
+        "rc=2\n",
+        "sort: multiple output files specified\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --parallel=0 -S; echo rc=$?",
+        "rc=2\n",
+        "sort: number in parallel must be nonzero\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --parallel=18446744073709551616 -S; echo "
+        "rc=$?",
+        "rc=2\n",
+        "sort: option requires an argument -- 'S'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -S 1x -S; echo rc=$?",
+        "rc=2\n",
+        "sort: invalid suffix in -S argument '1x'\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --batch-size=1 -S; echo rc=$?",
+        "rc=2\n",
+        "sort: invalid --batch-size argument '1'\n"
+        "sort: minimum --batch-size argument is '2'\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --compress-program=a --compress-program=b "
+        "-S; echo rc=$?",
+        "rc=2\n",
+        "sort: multiple compress programs specified\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --random-source=a --random-source=b --nope; "
+        "echo rc=$?",
+        "rc=2\n",
+        "sort: multiple random sources specified\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --files0-from=/nonexistent --sort=bogus -S; "
+        "echo rc=$?",
+        "rc=1\n",
+        "sort: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'general-numeric'\n"
+        "  - 'human-numeric'\n"
+        "  - 'month'\n"
+        "  - 'numeric'\n"
+        "  - 'random'\n"
+        "  - 'version'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort --debug -o x -S; echo rc=$?",
+        "rc=2\n",
+        "sort: option requires an argument -- 'S'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'b\\na\\n' | sort -c a b --nope; echo rc=$?",
+        "rc=2\n",
+        "sort: unrecognized option '--nope'\n"
+        "Try 'sort --help' for more information.\n",
+        0,
+    ),
 ]
 
 

@@ -169,6 +169,13 @@ export class ParsedArgs {
   // so the two tags share one list and the renderer tells them apart by
   // the tag.
   readonly optionErrorKinds: string[]
+  // How many tape entries (`flagOccurrences(flags)`) the scan had read when
+  // it made its first refusal, null for a line it did not refuse. GNU's
+  // getopt loop stops at the first word it refuses, after it has taken
+  // every option before it, so a program that checks its own options in
+  // the order typed (sort) reads these first: `sort --sort=bogus -S`
+  // refuses the word, not the missing value.
+  readonly refusedAt: number | null
   readonly needsValueOptions: string[]
   readonly invalidValueOptions: [string, string, WordChoices][]
   readonly ambiguousValueOptions: [string, string, WordChoices][]
@@ -218,6 +225,7 @@ export class ParsedArgs {
           | 'invalidOptions'
           | 'ambiguousOptions'
           | 'optionErrorKinds'
+          | 'refusedAt'
           | 'needsValueOptions'
           | 'invalidValueOptions'
           | 'ambiguousValueOptions'
@@ -248,6 +256,7 @@ export class ParsedArgs {
     this.invalidOptions = init.invalidOptions ?? []
     this.ambiguousOptions = init.ambiguousOptions ?? []
     this.optionErrorKinds = init.optionErrorKinds ?? []
+    this.refusedAt = init.refusedAt ?? null
     this.needsValueOptions = init.needsValueOptions ?? []
     this.invalidValueOptions = init.invalidValueOptions ?? []
     this.ambiguousValueOptions = init.ambiguousValueOptions ?? []
@@ -276,13 +285,25 @@ export class ParsedArgs {
 // the scan's shared `optionErrorKinds` tape: every refusal also drops its
 // tag (`int`, `float`, `value`) there, beside the scan's own tags, so the
 // reporter can tell which list holds the FIRST refusal on the line, the
-// one GNU stops at.
-interface Refusals {
-  kinds: string[]
-  ints: [string, string][]
-  floats: [string, string][]
-  values: [string, string, WordChoices][]
-  ambiguousValues: [string, string, WordChoices][]
+// one GNU stops at. `tape` is the flags' occurrence tape and `at` how many
+// entries it held when the first refusal was made.
+class Refusals {
+  at: number | null = null
+  readonly ints: [string, string][] = []
+  readonly floats: [string, string][] = []
+  readonly values: [string, string, WordChoices][] = []
+  readonly ambiguousValues: [string, string, WordChoices][] = []
+
+  constructor(
+    readonly kinds: string[],
+    readonly tape: readonly [string, ParsedFlagValue][],
+  ) {}
+
+  // Tag one refusal, and at the first keep how far the tape got.
+  refuse(kind: string): void {
+    this.at ??= this.tape.length
+    this.kinds.push(kind)
+  }
 }
 
 // Run one value through its dest's int, float and choices checks. Int-typed
@@ -309,12 +330,12 @@ function checkValue(
 ): string {
   if (cs.intDests.has(dest) && !INT_VALUE.test(value)) {
     refusals.ints.push([dest, value])
-    refusals.kinds.push('int')
+    refusals.refuse('int')
     return value
   }
   if (cs.floatDests.has(dest) && !FLOAT_VALUE.test(value)) {
     refusals.floats.push([dest, value])
-    refusals.kinds.push('float')
+    refusals.refuse('float')
     return value
   }
   const allowed = cs.choicesByDest.get(dest)
@@ -324,18 +345,18 @@ function checkValue(
     if (match.matched) return match.word
     if (match.kind === 'ambiguous') {
       refusals.ambiguousValues.push([dest, value, allowed])
-      refusals.kinds.push('ambiguous_value')
+      refusals.refuse('ambiguous_value')
       return value
     }
     refusals.values.push([dest, value, allowed])
-    refusals.kinds.push('value')
+    refusals.refuse('value')
     return value
   }
   for (const group of valueClasses(allowed)) {
     if (group.includes(value)) return group[0] ?? value
   }
   refusals.values.push([dest, value, allowed])
-  refusals.kinds.push('value')
+  refusals.refuse('value')
   return value
 }
 
@@ -631,13 +652,7 @@ export function parseCommand(
   const invalidOptions: string[] = []
   const ambiguousOptions: [string, readonly string[]][] = []
   const optionErrorKinds: string[] = []
-  const refusals: Refusals = {
-    kinds: optionErrorKinds,
-    ints: [],
-    floats: [],
-    values: [],
-    ambiguousValues: [],
-  }
+  const refusals = new Refusals(optionErrorKinds, flagOccurrences(flags))
   const needsValueOptions: string[] = []
   // Who owns a dashed word the spec does not declare. The caller already
   // answered that with unknownIsOperand.
@@ -829,7 +844,7 @@ export function parseCommand(
         const resolved = expandGitLong(abbreviations, typed)
         if (resolved !== null && 'ambiguous' in resolved) {
           ambiguousOptions.push([tok, resolved.ambiguous])
-          optionErrorKinds.push('ambiguous')
+          refusals.refuse('ambiguous')
           i += 1
           continue
         }
@@ -840,7 +855,7 @@ export function parseCommand(
         const found = expandTableLong(longTable, typed)
         if (found.length > 1) {
           ambiguousOptions.push([tok, found])
-          optionErrorKinds.push('ambiguous')
+          refusals.refuse('ambiguous')
           i += 1
           continue
         }
@@ -857,7 +872,7 @@ export function parseCommand(
           // glibc names the word as typed, `=value` and all (`ls: option
           // '--re=x' is ambiguous`).
           ambiguousOptions.push([tok, candidates])
-          optionErrorKinds.push('ambiguous')
+          refusals.refuse('ambiguous')
           i += 1
           continue
         }
@@ -897,13 +912,13 @@ export function parseCommand(
         if (eqPos === -1) {
           if (!refusedOnTape(spelling)) {
             needsValueOptions.push(spelling)
-            optionErrorKinds.push('needs_value')
+            refusals.refuse('needs_value')
           }
         } else if (!refusedOnTape(tok)) {
           // Multi-value options have no `=` form (jq refuses `--arg=name`
           // as an unknown option).
           invalidOptions.push(tok)
-          optionErrorKinds.push('invalid')
+          refusals.refuse('invalid')
         }
         i += 1
       } else {
@@ -918,7 +933,7 @@ export function parseCommand(
           // Declared value flag at end of line with no argument.
           if (!refusedOnTape(etok)) {
             needsValueOptions.push(etok)
-            optionErrorKinds.push('needs_value')
+            refusals.refuse('needs_value')
           }
         } else if (
           lenientDashOperands &&
@@ -940,11 +955,11 @@ export function parseCommand(
           // this as an unknown option quote the value along with it.
           if (!refusedOnTape(tok)) {
             invalidOptions.push(spelling + tok.slice(eqPos))
-            optionErrorKinds.push('unexpected_value')
+            refusals.refuse('unexpected_value')
           }
         } else if (!refusedOnTape(tok)) {
           invalidOptions.push(tok)
-          optionErrorKinds.push('invalid')
+          refusals.refuse('invalid')
         }
         i += 1
       }
@@ -991,7 +1006,7 @@ export function parseCommand(
           const detached = width - (attachedValue === null ? 0 : 1)
           if (i + detached >= scanArgv.length) {
             needsValueOptions.push(vf.slice(1))
-            optionErrorKinds.push('needs_value')
+            refusals.refuse('needs_value')
             i += 1
           } else {
             i += recordValues(vf, width, attachedValue)
@@ -1071,12 +1086,12 @@ export function parseCommand(
         const arity = cs.nargsByDest.get(cs.destOf(mixed.valueFlag))
         if (arity !== undefined) {
           const remaining = arity - (mixed.attached === null ? 0 : 1)
+          for (const name of mixed.bools) setBoolFlag(flags, cs, name)
           if (i + remaining >= scanArgv.length) {
             needsValueOptions.push(mixed.valueFlag.slice(1))
-            optionErrorKinds.push('needs_value')
+            refusals.refuse('needs_value')
             i += 1
           } else {
-            for (const name of mixed.bools) setBoolFlag(flags, cs, name)
             i += recordValues(
               mixed.valueFlag,
               arity,
@@ -1131,17 +1146,16 @@ export function parseCommand(
         // A declared value flag with no argument left on the line.
         if (!refusedOnTape(tok)) {
           needsValueOptions.push(tok.slice(1))
-          optionErrorKinds.push('needs_value')
+          refusals.refuse('needs_value')
         }
       } else if (mixed !== null && mixed.attached === null) {
-        // A cluster ending in a value flag that ran out of line.
-        if (ownLoop) {
-          // The loop reads the cluster's letters in turn.
-          for (const name of mixed.bools) setBoolFlag(flags, cs, name)
-        }
+        // A cluster ending in a value flag that ran out of line. getopt
+        // reads its letters in turn, so a program checking its own options
+        // sees them first.
+        for (const name of mixed.bools) setBoolFlag(flags, cs, name)
         if (!refusedOnTape(mixed.valueFlag)) {
           needsValueOptions.push(mixed.valueFlag.slice(1))
-          optionErrorKinds.push('needs_value')
+          refusals.refuse('needs_value')
         }
       } else {
         // GNU reports the first offending character, not the token.
@@ -1156,15 +1170,14 @@ export function parseCommand(
           }
           read.push(ch)
         }
-        if (ownLoop) {
-          // The letters before it are read first, so jq's `-hx` is help.
-          for (const ch of before) {
-            if (cs.boolSpellings.has(`-${ch}`)) setBoolFlag(flags, cs, `-${ch}`)
-          }
+        // The letters before it are read first, so jq's `-hx` is help and
+        // sort's `-cCx` refuses `-cC`.
+        for (const ch of before) {
+          if (cs.boolSpellings.has(`-${ch}`)) setBoolFlag(flags, cs, `-${ch}`)
         }
         if (!refusedOnTape(`-${bad}`)) {
           invalidOptions.push(bad)
-          optionErrorKinds.push('invalid')
+          refusals.refuse('invalid')
         }
       }
       i += 1
@@ -1391,6 +1404,7 @@ export function parseCommand(
     invalidOptions,
     ambiguousOptions,
     optionErrorKinds,
+    refusedAt: refusals.at,
     needsValueOptions,
     invalidValueOptions: refusals.values,
     ambiguousValueOptions: refusals.ambiguousValues,

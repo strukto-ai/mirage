@@ -40,8 +40,8 @@ import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { refused, scan } from '../../../rs/scan.ts'
 import { fromByteView } from '../../../shell/bytes.ts'
-import { OPERAND } from '../../spec/constants.ts'
-import { FlagView } from '../../spec/flag_view.ts'
+import { OPERAND, REFUSED } from '../../spec/constants.ts'
+import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
 import { type FlagValue } from '../../spec/types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { usageHint } from '../../spec/usage.ts'
@@ -173,13 +173,16 @@ function earliest(
 // `--check=`'s empty word. The tape holds each `-o` resolved, so its word
 // comes from the path the line typed in the same place; throws when the tape
 // holds other `-o` words than the paths. Under `--debug` the locale variables
-// come first, by name, for the collation mirage-rs names. Mirrors
-// _typed_options in sort.py.
+// come first, by name, for the collation mirage-rs names. `cut`, when given,
+// is how many of sort's options were typed before a word the parser refused:
+// the tape stops there, as GNU's option loop does, and holds no operand.
+// Mirrors _typed_options in sort.py.
 function typedOptions(
   fl: FlagView,
   paths: readonly PathSpec[],
   env: Readonly<Record<string, string>> | undefined,
   unread: boolean,
+  cut: number | null = null,
 ): [string, string][] {
   const tape = fl.occurrences(...GRAMMAR)
   const typed: [string, string][] = []
@@ -203,7 +206,7 @@ function typedOptions(
       named.map((path) => path.rawPath),
     )
   }
-  for (const [name, value] of tape) {
+  for (const [name, value] of tape.slice(0, cut ?? tape.length)) {
     const word = words.get(name)?.shift()
     if (word !== undefined) {
       typed.push([name, word])
@@ -213,11 +216,45 @@ function typedOptions(
       typed.push([name, value])
     }
   }
+  if (cut !== null) {
+    typed.push([REFUSED, ''])
+    return typed
+  }
   // Operands in a --files0-from list not read yet: GNU reads it before it
   // checks the options against each other.
   if (unread) typed.push(['files0_from', ''])
   for (const path of paths) typed.push([OPERAND, path.rawPath])
   return typed
+}
+
+/**
+ * What sort refuses among the options typed before a refused word: its stderr
+ * and exit status, or null when nothing before the word is refused. `read` is
+ * how many tape entries the parser read before its first refusal
+ * (`ParsedArgs.refusedAt`).
+ *
+ * GNU sort checks each option as its getopt loop takes it, and the loop stops
+ * at the first word getopt refuses, so `sort --sort=bogus -S` refuses the
+ * word, exit 1, and `sort -t ab --nope` the tab. Only the options before that
+ * word are read, and none is checked against the others, which GNU does once
+ * the loop is done: `sort -g -n -S` is refused for the missing value. Mirrors
+ * loop_refusal in sort.py.
+ */
+export function loopRefusal(
+  bag: Record<string, FlagValue>,
+  read: number,
+): [Uint8Array, number] | null {
+  const cut = flagOccurrences(bag)
+    .slice(0, read)
+    .filter(([name]) => (GRAMMAR as readonly string[]).includes(name)).length
+  const fl = new FlagView(bag, specOf('sort'))
+  try {
+    scan('sort', typedOptions(fl, [], undefined, false, cut))
+  } catch (error) {
+    if (!(error instanceof StreamRefusal)) throw error
+    return [fromByteView(`${error.message}\n`), error.status]
+  }
+  return null
 }
 
 /**

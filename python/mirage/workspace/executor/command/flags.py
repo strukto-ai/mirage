@@ -13,8 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections import defaultdict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
+from mirage.commands.builtin.generic.sort import loop_refusal
 from mirage.commands.spec import (
     CommandSpec,
     flag_kwarg_name,
@@ -41,6 +42,14 @@ from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.path import dotted_spelling, resolve_path
 from mirage.workspace.executor.command.types import ParsedCommand
+
+# The builtins whose own option loop checks each option as it is typed,
+# each with what that loop refuses before the parser's first refusal. GNU
+# reports whichever comes first on the line, so the loop reads the options
+# typed before the word the parser refused.
+_OPTION_LOOPS: dict[
+    str, Callable[[Mapping[str, FlagValue], int], tuple[bytes, int] | None]
+] = {"sort": loop_refusal}
 
 
 def synthesize_path_spec(
@@ -277,6 +286,7 @@ def parse_flags(
             parsed.builtin,
             parsed.env_dests,
             parsed.old_option_refusal,
+            parsed.refused_at,
         )
 
     # No spec: separate by type
@@ -333,6 +343,11 @@ def option_error(
     # getopt runs, so what they refuse there outranks the scan too.
     if parsed.old_option_refusal is not None:
         return encode_text(parsed.old_option_refusal + "\n"), 1
+    loop = _OPTION_LOOPS.get(cmd_name) if builtin else None
+    if loop is not None and parsed.refused_at is not None:
+        earlier = loop(parsed.flag_kwargs, parsed.refused_at)
+        if earlier is not None:
+            return earlier
     # The first refusal on the line, whichever check made it: GNU stops
     # at the first offending token, so `grep --c --bogus` reports the
     # ambiguity, the reversed line reports --bogus, and `numfmt

@@ -103,6 +103,9 @@ class ParsedCommand(NamedTuple):
     builtin: bool = False
     env_dests: Sequence[str] = ()
     old_option_refusal: str | None = None
+    # The parse's ``refused_at``: how many tape entries precede its first
+    # refusal, for a program whose own option loop reads them first.
+    refused_at: int | None = None
 
 
 class LineReading(NamedTuple):
