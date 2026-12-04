@@ -1148,6 +1148,17 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
+  // A process substitution's pipe is made on the machine only for a line that
+  // may run there, so one refused for its cwd wakes nothing.
+  it('never wakes the machine for a process substitution refused for its cwd', async () => {
+    const sandbox = new SleepingMachine('ssh')
+    const ws = workspace(sandbox)
+    expect((await ws.shell('mkdir -p /notes')).exitCode).toBe(0)
+    expect((await ws.shell('cd /notes && python3 job.py <(echo hi)')).exitCode).toBe(126)
+    expect([sandbox.connects, sandbox.commands]).toEqual([0, []])
+    await ws.close()
+  })
+
   // The working directory is checked again once the machine is reached: a
   // mount the line's cwd was under, gone while the machine started, refuses
   // the line.
