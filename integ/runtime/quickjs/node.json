@@ -401,7 +401,7 @@
           }
         },
         {
-          "command": "(printf 'a\\n'; sleep 0.2; printf 'b\\n') | node -e \"let got = ''; const r = () => { let c; while ((c = process.stdin.read()) !== null) got += c }; process.stdin.on('readable', r); setTimeout(() => { process.stdin.off('readable', r); process.stdin.on('data', (c) => (got += c)).on('end', () => console.log(JSON.stringify(got))) }, 100)\"",
+          "command": "(printf 'a\\n'; until [ -e /data/swapped ]; do sleep 0.05; done; printf 'b\\n') | node -e \"let got = ''; const r = () => { let c; while ((c = process.stdin.read()) !== null) got += c; process.stdin.off('readable', r); process.stdin.on('data', (c) => (got += c)).on('end', () => console.log(JSON.stringify(got))); require('fs').writeFileSync('/data/swapped', '') }; process.stdin.on('readable', r)\"",
           "expect": {
             "exit": 0,
             "stdout": "\"a\\nb\\n\"\n",
