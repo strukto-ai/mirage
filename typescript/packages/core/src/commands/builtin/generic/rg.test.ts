@@ -49,6 +49,29 @@ it('leaves the machine above the search mount asleep', async () => {
   }
 })
 
+it('skips a mount .gitignore when the repository is above the mount', async () => {
+  const files = new FakeFiles({ '/.git/info/exclude': '' })
+  const box = new ScriptedMachine('box', files.answer)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }), '/workspace': new RAMVFS() },
+    { mode: MountMode.WRITE, machines: { box }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    const setup = await ws.shell(
+      "printf '*.log\\n' > /workspace/.gitignore && printf 'foo\\n' > /workspace/debug.log",
+    )
+    expect(setup.exitCode).toBe(0)
+    const before = box.execCalls
+    const result = await ws.shell('rg foo', { cwd: '/workspace' })
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toBe('debug.log:foo\n')
+    expect(DEC.decode(result.stderr)).toBe('')
+    expect(box.execCalls).toBe(before)
+  } finally {
+    await ws.close()
+  }
+})
+
 const FILES: Record<string, string> = {
   '/a.txt': 'hello\nworld\n',
   '/sub/nested.txt': 'nested\ncontent\n',

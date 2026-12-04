@@ -626,6 +626,32 @@ async def test_rg_leaves_the_machine_above_the_search_mount_asleep():
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_rg_skips_mount_gitignore_when_the_repository_is_above():
+    files = FakeFiles({"/.git/info/exclude": b""})
+    box = ScriptedMachine("box", files.answer)
+    ws = Workspace(
+        {"/": MachineVFS(MachineVFSConfig(root="/")), "/workspace": RAMVFS()},
+        mode=MountMode.WRITE,
+        machines={"box": box},
+        env={"PATH": "/usr/bin"},
+    )
+    try:
+        setup = await ws.shell(
+            "printf '*.log\\n' > /workspace/.gitignore && "
+            "printf 'foo\\n' > /workspace/debug.log"
+        )
+        assert setup.exit_code == 0
+        before = box.exec_calls
+        result = await ws.shell("rg foo", cwd="/workspace")
+        assert result.exit_code == 0
+        assert await result.stdout_str() == "debug.log:foo\n"
+        assert await result.stderr_str() == ""
+        assert box.exec_calls == before
+    finally:
+        await ws.close()
+
+
 async def _lines(*lines: str) -> list[tuple[str, str, int]]:
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     out = []
