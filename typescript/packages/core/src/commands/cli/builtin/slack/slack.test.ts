@@ -24,15 +24,20 @@ import { MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { deleteMessage } from './delete_message.ts'
+import { deleteScheduledMessage } from './delete_scheduled_message.ts'
 import { editMessage } from './edit_message.ts'
 import { emojiList } from './emoji_list.ts'
+import { listChannels } from './list_channels.ts'
 import { listMembers } from './list_members.ts'
 import { listPins } from './list_pins.ts'
+import { listScheduledMessages } from './list_scheduled_messages.ts'
 import { memberInfo } from './member_info.ts'
+import { openConversation } from './open_conversation.ts'
 import { pinMessage } from './pin_message.ts'
 import { react } from './react.ts'
 import { reactions } from './reactions.ts'
 import { readMessages } from './read_messages.ts'
+import { scheduleMessage } from './schedule_message.ts'
 import { search } from './search.ts'
 import { sendMessage } from './send_message.ts'
 import { unpinMessage } from './unpin_message.ts'
@@ -334,6 +339,51 @@ describe('slack verbs', () => {
     } finally {
       await ws.close()
     }
+  })
+
+  it('list-channels filters by name, and open-conversation opens a DM', async () => {
+    const accessor = workspace.accessor()
+    const names = async (flags: Record<string, string>): Promise<string[]> =>
+      (
+        (await json(await listChannels(accessor, [], [], leafContext('list-channels', flags)))) as {
+          name: string
+        }[]
+      ).map((c) => c.name)
+    expect(await names({})).toContain('general')
+    expect(await names({ query: 'GENER' })).toEqual(['general'])
+    const opened = (await json(
+      await openConversation(accessor, [], [], leafContext('open-conversation', { users: 'U1' })),
+    )) as { channel: { id: string } }
+    expect(opened.channel.id).toBe('D1')
+  })
+
+  it('schedules, lists and cancels a message', async () => {
+    const accessor = workspace.accessor()
+    const waiting = async (): Promise<string[]> =>
+      (
+        (await json(
+          await listScheduledMessages(
+            accessor,
+            [],
+            [],
+            leafContext('list-scheduled-messages', { channel: 'C1' }),
+          ),
+        )) as { text: string }[]
+      ).map((m) => m.text)
+    const later = String(Math.floor(Date.now() / 1000) + 3600)
+    const flags = { channel: 'C1', text: 'call Ana', post_at: later }
+    const held = (await json(
+      await scheduleMessage(accessor, [], [], leafContext('schedule-message', flags)),
+    )) as { scheduled_message_id: string }
+    expect(await waiting()).toEqual(['call Ana'])
+    const id = held.scheduled_message_id
+    await deleteScheduledMessage(
+      accessor,
+      [],
+      [],
+      leafContext('delete-scheduled-message', { channel: 'C1', id }),
+    )
+    expect(await waiting()).toEqual([])
   })
 
   it('emoji-list renders the emoji mapping', async () => {
