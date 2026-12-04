@@ -555,13 +555,13 @@ flowchart LR
     CA["store capacity,<br/>the RAM mutators<br/>and store"] --> fuse
     RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/server/monty_remote"] --> runtime
     ts --> J2["integ-ts"]
-    battery --> J3["integ-shared-py (3) · integ-shared-ts (2)<br/>integ-shared-parity · integ-selftests<br/>integ-facets with wandb · integ-shell-coverage"]
-    hosting --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy"]
+    battery --> J3["integ-shared-py (3) · integ-shared-ts (2)<br/>integ-shared-parity · integ-shell-coverage"]
+    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, then the facets"]
+    hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy<br/>database: mongodb · postgres · chroma · qdrant on both hosts"]
     cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
     SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts in three jobs · goldens · parity<br/>the shared shards skip these six"]
     battery --> J4["integ-data<br/>integ-tidb-filesystem with the event batteries"]
-    database --> J5["integ-database"]
     observability --> J6["integ-observability"]
     fuse --> J7["integ-fuse · integ-fuse-windows<br/>integ-fskit-macos"]
     runtime --> J8["integ-runtime (7 legs)<br/>integ-sandboxes: e2b · microsandbox · kubernetes"]
@@ -668,7 +668,8 @@ access corpus checks progress over HTTP SSE and the CLI's stdio relay.
 
 Qdrant's shared query shapes (`core/qdrant/types.py` and `types.ts`) are
 covered by the Python backend glob and the broad TypeScript filter, so
-changes to those types also select the database job.
+changes to those types also select the database battery, which runs in
+`integ-hosting`.
 
 LanceDB's shared query shapes (`core/lancedb/types.py` and `types.ts`) stay
 under the whole-host `hosting` and `ts` filters, whose jobs run the embedded

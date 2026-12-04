@@ -880,8 +880,8 @@ jobs:
         run: bash integ/index_store.sh
 
   # Every access (in-app, HTTP, the CLI, MCP, RPC, SSH) gives the in-app
-  # answer for every case, on both hosts, under one deployment per leg:
-  # the CLI's own daemon, a token server and a JWT server. The dev leg adds
+  # answer for every case, on both hosts, under one deployment per step:
+  # the CLI's own daemon, a token server and a JWT server. The dev step adds
   # the CLI's lifecycle and config and the CLI command gate.
   access:
     # These legs built TypeScript themselves when they were the longest and
@@ -889,23 +889,34 @@ jobs:
     # now and waits on the bootstrap, so a build here no longer shortened the
     # workflow: it compiled the wasm modules three more times after every
     # change under rust/.
+    #
+    # One job for the three deployments, which were a job each: every one
+    # spent a minute and a half on the toolchain for three and a half to five
+    # minutes of checks. A deployment is one run of the runner, as it was, in
+    # a home and on ports of its own, and each runs whatever became of the
+    # one before it, so a failure still names its deployment.
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
-    name: Access (${{ matrix.deployment }})
+    name: Access
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        deployment: [dev, token, jwt]
     steps:
       - uses: actions/checkout@v7
 
       - name: CLI battery toolchain
+        id: toolchain
         uses: ./.github/actions/cli-battery-setup
 
-      - name: Run every access on both hosts
-        run: ./python/.venv/bin/python integ/access/run.py --deployment ${{ matrix.deployment }} --host-jobs 2 --suite-jobs 3
+      - name: Run every access on both hosts (dev)
+        run: ./python/.venv/bin/python integ/access/run.py --deployment dev --host-jobs 2 --suite-jobs 3
+
+      - name: Run every access on both hosts (token)
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: ./python/.venv/bin/python integ/access/run.py --deployment token --host-jobs 2 --suite-jobs 3
+
+      - name: Run every access on both hosts (jwt)
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: ./python/.venv/bin/python integ/access/run.py --deployment jwt --host-jobs 2 --suite-jobs 3
 
   gate:
     name: cli-gate

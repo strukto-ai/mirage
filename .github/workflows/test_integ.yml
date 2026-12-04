@@ -587,13 +587,43 @@ jobs:
   # The python-host scenarios (metadata, lancedb, find arg errors, cross
   # mounts, root switching, lifecycle and policy) ride along on the same
   # Redis: they took a minute of a runner that spent another on setup.
+  #
+  # The database battery rides along for the same reason: its job spent two
+  # minutes on setup for half a minute of cases on the two hosts. It runs
+  # last, against the postgres, chroma, qdrant and mongodb fleet both hosts
+  # share, and its settings stay on its own steps, so nothing before it sees
+  # them. Either filter starts the job and every step runs: the two were
+  # set together on nine pull request runs in ten.
   integ-hosting:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && needs.changes.outputs.hosting != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hosting == 'true') }}
-    name: integ-hosting and integ-interrupt
+    if: ${{ !cancelled() && (needs.changes.outputs.hosting != 'tested' || needs.changes.outputs.database != 'tested') && (github.event_name != 'pull_request' || needs.changes.outputs.hosting == 'true' || needs.changes.outputs.database == 'true') }}
+    name: integ-hosting, integ-interrupt and integ-database
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mirage
+          POSTGRES_PASSWORD: mirage
+          POSTGRES_DB: mirage_integ
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-start-period 60s
+          --health-start-interval 1s
+          --health-timeout 5s
+          --health-retries 10
+      chroma:
+        image: chromadb/chroma:1.5.9
+        ports:
+          - 8000:8000
+      qdrant:
+        image: qdrant/qdrant:v1.19.0
+        ports:
+          - 6333:6333
       redis:
         image: redis:7
         ports:
@@ -615,6 +645,39 @@ jobs:
       AWS_SECRET_ACCESS_KEY: minio123
     steps:
       - uses: actions/checkout@v7
+
+      # Initialize MongoDB alongside the services, before dependency installs.
+      # Its replica-set command cannot be expressed by a services block.
+      # Wait for its socket before mongosh creates files under /data/db,
+      # which would race the entrypoint's chown and abort container startup.
+      - name: Start MongoDB replica set
+        run: |
+          trap 'docker inspect mongo; docker logs --tail 100 mongo' ERR
+          # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
+          docker run -d --name mongo -p 27017:27017 mongo:7.0 \
+            mongod --replSet rs0 --bind_ip_all
+          for i in $(seq 1 60); do
+            if docker exec mongo bash -c 'true > /dev/tcp/127.0.0.1/27017' >/dev/null 2>&1; then
+              break
+            fi
+            [ "$(docker inspect --format '{{.State.Running}}' mongo)" = "true" ]
+            sleep 1
+          done
+          docker exec mongo mongosh --quiet \
+            --eval 'if (!db.runCommand({ping:1}).ok) quit(1)'
+          docker exec mongo mongosh --quiet --eval \
+            "if (!rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]}).ok) quit(1)"
+          for i in $(seq 1 60); do
+            if docker exec mongo mongosh --quiet \
+                --eval 'if (!db.hello().isWritablePrimary) quit(1)' >/dev/null 2>&1; then
+              exit 0
+            fi
+            [ "$(docker inspect --format '{{.State.Running}}' mongo)" = "true" ]
+            sleep 1
+          done
+          echo "MongoDB replica set did not become primary" >&2
+          false
+
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -707,6 +770,60 @@ jobs:
         env:
           MIRAGE_QUICKJS_HOME: /tmp/quickjs
         run: ./python/.venv/bin/python integ/lifecycle/run.py integ/policy/cases.json
+
+      - name: Wait for ChromaDB OSS
+        if: ${{ !cancelled() }}
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8000/api/v2/heartbeat && exit 0
+            sleep 1
+          done
+          echo "ChromaDB did not become healthy" >&2
+          exit 1
+
+      - name: Wait for Qdrant
+        if: ${{ !cancelled() }}
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:6333/readyz && exit 0
+            sleep 1
+          done
+          echo "Qdrant did not become healthy" >&2
+          exit 1
+
+      # One fleet for both hosts: the postgres, chroma, qdrant and mongodb
+      # services are the expensive part and were being started twice, once
+      # for the python battery and once for the typescript one. The
+      # typescript step runs even when the python one fails so a
+      # single-language regression still reports both languages.
+      - name: Run database battery (python host)
+        if: ${{ !cancelled() }}
+        env:
+          MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0
+          POSTGRES_DSN: postgres://mirage:mirage@localhost:5432/mirage_integ
+          CHROMA_HOST: localhost
+          CHROMA_PORT: "8000"
+          QDRANT_HOST: localhost
+          QDRANT_PORT: "6333"
+        run: >-
+          ./python/.venv/bin/python integ/runners/python/main.py
+          --target mongodb --target postgres --target chroma --target qdrant
+          --strict
+
+      - name: Run database battery (typescript host)
+        if: ${{ !cancelled() }}
+        working-directory: integ
+        env:
+          MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0
+          POSTGRES_DSN: postgres://mirage:mirage@localhost:5432/mirage_integ
+          CHROMA_HOST: localhost
+          CHROMA_PORT: "8000"
+          QDRANT_HOST: localhost
+          QDRANT_PORT: "6333"
+        run: >-
+          pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts
+          --target mongodb --target postgres --target chroma --target qdrant
+          --strict
 
   integ-cloudflare:
     needs: [changes, typescript-build]
@@ -1134,173 +1251,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Keep self-tests off the battery's critical path and timeout budget. These
-  # checks start their own fakes; they do not need the shared service fleet.
-  integ-selftests:
-    needs: [changes, typescript-build]
-    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && needs.changes.outputs.runtime != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.runtime == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/integ-battery-setup
-        with:
-          build-packages: "false"
-          typescript-build-artifact: integ-typescript-dist
-          start-services: "false"
-
-      # Pre-commit runs this gate on every push and pull request. A manual
-      # Integ dispatch has no companion Pre-commit run, so keep it here then.
-      - name: Check cross-mount command coverage
-        if: github.event_name == 'workflow_dispatch'
-        run: ./python/.venv/bin/python integ/runners/tools/check_crossmount_coverage.py --selftest
-
-      # The two long checks run behind the fake selftests below, which leave
-      # most of the runner's cores idle: the gates spawn one runner after
-      # another, and the Airtable replay pages every table through its fake.
-      # Neither binds a fixed port. Each is collected, output and status, by
-      # the step that bears its name at the end of the job.
-      - name: Start the runner gates and the Airtable replay (background)
-        run: |
-          integ/scripts/background.sh start gates \
-            './python/.venv/bin/python integ/runners/tools/gate_selftest.py --require-ts'
-          integ/scripts/background.sh start airtable-atlas \
-            'cd integ && pnpm run airtable:atlas'
-
-      # The same argument one level down. gate_selftest asserts the runner
-      # fails when it tests nothing; this asserts the kit the fakes are built
-      # on still keeps its promises, none of which the battery can reach: no
-      # corpus case sends a run or tenant header, and the runner awaits one
-      # case at a time within a target, so tenant isolation and the write
-      # queue are what keep two concurrent targets from reading each other
-      # once --target-jobs is above one, and no corpus case can reach them
-      # from the inside.
-      - name: Assert the mock-server kit (run/tenant isolation, seeder, queue)
-        working-directory: integ
-        run: pnpm run selftest
-
-      # Same reason one fake down. Listing and search are HTTP surface with no
-      # client inside mirage: the `hf` CLI has no `models ls` verb and a mount
-      # never calls /api/models, so no corpus case can send the request and the
-      # whole endpoint would otherwise ship untested. The MCP arm is here for a
-      # sharper version of the same reason: nothing in mirage is an MCP client
-      # of the Hub at all, and the arm exists to be compared against, so a
-      # tool document that stopped being the captured one, or a tool that
-      # stopped answering the shape its output schema declares, would only be
-      # noticed by whoever was running the measurement.
-      - name: Assert the hf_hub fake (card metadata, facets, search, MCP arm)
-        working-directory: integ
-        run: pnpm run hf-hub:selftest
-
-      # The buckets fake's read wire. mirage reads a bucket file over
-      # paths-info and resolve and stamps the download's ETag as the token
-      # stat reports, so a fake whose CDN answer lost that ETag, or whose
-      # paths-info normalised a path the Hub matches exactly, would let every
-      # `read: fresh` case pass by refetching each time.
-      - name: Assert the hf fake (bucket paths-info, resolve ETag, 416)
-        working-directory: integ
-        run: pnpm run hf:selftest
-
-      # The box fake's fresh-check wire: a `read: fresh` check on box trusts
-      # the sha1 of GET /2.0/files/{id} only when the same answer places the
-      # file (item_status active, a path_collection from All Files down), so
-      # a fake that lost either field would let every box fresh case pass
-      # through the slower listing walk.
-      - name: Assert the box fake (path_collection, item_status, sha1 of the bytes)
-        working-directory: integ
-        run: pnpm run box:selftest
-
-      # And one fake further. Nothing inside mirage speaks to Cloud Storage at
-      # all, so this fake has no corpus case of any kind: its three consumers
-      # are a CLI, a python seeder and the BigQuery emulator's Go client, and
-      # each of the three uses a DIFFERENT upload protocol (media, resumable,
-      # multipart). Untested here, the two the CLI does not use ship unproven.
-      - name: Assert the gcs fake (three upload protocols, checksums, runs)
-        working-directory: integ
-        run: pnpm run gcs:selftest
-
-      # And the mail fake, which the battery reaches even less than the others:
-      # it speaks IMAP and SMTP rather than HTTP, so nothing in the declarative
-      # corpus can send it a line at all. The two things asserted here are the
-      # ones it exists for -- run separation at ONE address (the password is the
-      # run, so two runs log in as the same account and see different mail) and
-      # the SEARCH operators himalaya's query language compiles to, which a
-      # key-at-a-time matcher answers wrongly by ignoring them.
-      - name: Assert the mail fake (IMAP verbs, SEARCH operators, SMTP, runs)
-        working-directory: integ
-        run: pnpm run mail:selftest
-
-      # The Outlook fake serves IMAP and SMTP over the mailbox its Graph routes
-      # serve, as Exchange Online does; the corpus reaches them only through
-      # himalaya. Asserted: a folder is a mailbox by its display path, what
-      # IMAP stores and appends Graph answers, what SMTP submits lands in Sent
-      # Items, and only an XOAUTH2 token signs in.
-      - name: Assert the outlook fake (IMAP and SMTP over the Graph mailbox)
-        working-directory: integ
-        run: pnpm run outlook:selftest
-
-      # gws is the opposite case: the battery drives its seven surfaces harder
-      # than anything else here, and sees none of what this asserts. Everything
-      # below the surfaces changed when gws moved onto the kit's store -- state
-      # between requests, a /reset scoped to the tenants it names, a fresh run
-      # served by copying a seeded template -- and the corpus, which resets once
-      # and then talks to one run as one tenant, cannot tell any of it apart.
-      - name: Assert the gws fake (store round trip, scoped reset, template copy)
-        working-directory: integ
-        run: pnpm run gws:selftest
-
-      - name: Assert the notion fake (block writes and validation)
-        working-directory: integ
-        run: pnpm run notion:selftest
-
-      # slack-mcp-server's own calls, which the battery never makes because
-      # mirage does not: auth.test, client.userBoot, conversations.replies, a
-      # paged conversations.list, and arguments sent as a form body.
-      - name: Assert the slack fake (auth.test, threads, paged channels)
-        working-directory: integ
-        run: pnpm run slack:selftest
-
-      - name: Replay MCP-Atlas live Slack recordings
-        working-directory: integ
-        run: pnpm run slack:atlas
-
-      - name: Assert the airtable fake (formulas, writes, comments)
-        working-directory: integ
-        run: pnpm run airtable:selftest
-
-      # github's corpus coverage is the `gh` porcelain, which never builds
-      # history: a client that does calls POST /git/trees then /git/commits, and
-      # that is the only path on which a commit can state its own author and
-      # date. A fixture pins those, so a commit that quietly dropped them would
-      # read as a repository where every commit happened at once.
-      - name: Assert the github fake (git plumbing, commit author and date)
-        working-directory: integ
-        run: pnpm run github:selftest
-
-      # The launcher hosts several fakes in ONE process, each still on its own
-      # port. What it can quietly break is exactly what this asserts: two
-      # instances of one fake holding one world instead of two, a non-HTTP arm
-      # never coming up, and a bad config leaving half the fakes listening with
-      # nobody holding a handle to close them.
-      - name: Assert the multi-fake launcher (isolation, arms, refusals)
-        working-directory: integ
-        run: pnpm run launcher:selftest
-
-      # Every "verified by integ" claim rests on the runner failing when it
-      # tests nothing, so assert the gates themselves in this required job.
-      # Setup installs both the Python venv and the prebuilt TypeScript dist
-      # the runner imports. --require-ts turns an absent tsx into a failure
-      # rather than a silent half-run.
-      - name: Assert the integ runner gates (strict exit, services, case ids)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: integ/scripts/background.sh wait gates
-
-      - name: Replay MCP-Atlas live Airtable recordings
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: integ/scripts/background.sh wait airtable-atlas
-
   integ-shared-ts:
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
@@ -1423,147 +1373,6 @@ jobs:
     uses: ./.github/workflows/test_shared_full.yml
     with:
       typescript-build-artifact: ${{ needs.typescript-build.result == 'success' && 'integ-typescript-dist' || '' }}
-
-  # One job per backend family with both hosts inside it. The postgres, chroma,
-  # qdrant and mongodb fleet is the expensive part and was being started twice,
-  # once for the python battery and once for the typescript one. This mirrors
-  # integ-observability and integ-facets, which already drive both hosts against
-  # a single fleet. The typescript step runs even when the python one fails so a
-  # single-language regression still reports both languages.
-  integ-database:
-    needs: [changes, typescript-build]
-    if: ${{ !cancelled() && needs.changes.outputs.database != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.database == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: mirage
-          POSTGRES_PASSWORD: mirage
-          POSTGRES_DB: mirage_integ
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-start-period 60s
-          --health-start-interval 1s
-          --health-timeout 5s
-          --health-retries 10
-      chroma:
-        image: chromadb/chroma:1.5.9
-        ports:
-          - 8000:8000
-      qdrant:
-        image: qdrant/qdrant:v1.19.0
-        ports:
-          - 6333:6333
-    env:
-      MONGODB_URI: mongodb://localhost:27017/?replicaSet=rs0
-      POSTGRES_DSN: postgres://mirage:mirage@localhost:5432/mirage_integ
-      CHROMA_HOST: localhost
-      CHROMA_PORT: "8000"
-      QDRANT_HOST: localhost
-      QDRANT_PORT: "6333"
-    steps:
-      - uses: actions/checkout@v7
-
-      # Initialize MongoDB alongside the services, before dependency installs.
-      # Its replica-set command cannot be expressed by a services block.
-      # Wait for its socket before mongosh creates files under /data/db,
-      # which would race the entrypoint's chown and abort container startup.
-      - name: Start MongoDB replica set
-        run: |
-          trap 'docker inspect mongo; docker logs --tail 100 mongo' ERR
-          # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
-          docker run -d --name mongo -p 27017:27017 mongo:7.0 \
-            mongod --replSet rs0 --bind_ip_all
-          for i in $(seq 1 60); do
-            if docker exec mongo bash -c 'true > /dev/tcp/127.0.0.1/27017' >/dev/null 2>&1; then
-              break
-            fi
-            [ "$(docker inspect --format '{{.State.Running}}' mongo)" = "true" ]
-            sleep 1
-          done
-          docker exec mongo mongosh --quiet \
-            --eval 'if (!db.runCommand({ping:1}).ok) quit(1)'
-          docker exec mongo mongosh --quiet --eval \
-            "if (!rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]}).ok) quit(1)"
-          for i in $(seq 1 60); do
-            if docker exec mongo mongosh --quiet \
-                --eval 'if (!db.hello().isWritablePrimary) quit(1)' >/dev/null 2>&1; then
-              exit 0
-            fi
-            [ "$(docker inspect --format '{{.State.Running}}' mongo)" = "true" ]
-            sleep 1
-          done
-          echo "MongoDB replica set did not become primary" >&2
-          false
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - name: Install uv
-        uses: ./.github/actions/setup-uv
-
-      - name: Install Python dependencies
-        working-directory: python
-        run: uv sync --all-extras
-
-      - name: Set up Node and pnpm
-        uses: ./.github/actions/setup-node-pnpm
-        with:
-          node-version: '24'
-
-      - name: Install dependencies
-        working-directory: typescript
-        # Reuse dist/generated from this run. Build the native addon explicitly:
-        # pnpm rebuild misses fuse-native's implicit binding.gyp install.
-        run: |
-          pnpm install --frozen-lockfile=false --ignore-scripts
-          pnpm --dir packages/node/node_modules/@zkochan/fuse-native run buildgyp
-
-      - name: Download TypeScript build outputs
-        uses: actions/download-artifact@v8
-        with:
-          github-token: ${{ github.token }}
-          name: integ-typescript-dist
-          path: typescript/packages
-
-      - name: Wait for ChromaDB OSS
-        run: |
-          for i in $(seq 1 30); do
-            curl -sf http://localhost:8000/api/v2/heartbeat && exit 0
-            sleep 1
-          done
-          echo "ChromaDB did not become healthy" >&2
-          exit 1
-
-      - name: Wait for Qdrant
-        run: |
-          for i in $(seq 1 30); do
-            curl -sf http://localhost:6333/readyz && exit 0
-            sleep 1
-          done
-          echo "Qdrant did not become healthy" >&2
-          exit 1
-
-      - name: Run database battery (python host)
-        run: >-
-          ./python/.venv/bin/python integ/runners/python/main.py
-          --target mongodb --target postgres --target chroma --target qdrant
-          --strict
-
-      - name: Run database battery (typescript host)
-        if: ${{ !cancelled() }}
-        working-directory: integ
-        run: >-
-          pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts
-          --target mongodb --target postgres --target chroma --target qdrant
-          --strict
 
   integ-data:
     needs: changes
@@ -2916,15 +2725,25 @@ jobs:
 
   # One job per backend family. A failure names the family, and each variant
   # starts only the fake servers that family needs rather than the whole fleet.
+  #
+  # The self-tests run first, in the job they had to themselves: that one
+  # spent a minute and a half on this same setup for two and a half minutes
+  # of checks. They start their own fakes on ports of their own and are
+  # collected, the two background checks included, before the first fake
+  # below starts, so neither half shares a port or a core with the other.
+  # The runtime filter starts the job too, as it started the self-tests.
   integ-facets:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.runtime == 'true') }}
+    name: integ-selftests and integ-facets
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # One job for the six small facets and W&B: each leg of the old matrix
     # spent a minute or more on setup for under a minute of cases.
     env:
       FACETS: project email chat dify mem0 cli
+      LINEAR_CLI_REF: 02571d34be662e5487204841fb80bf23ed79b4f0
+      LINEAR_CLI_RUST: "1.93.0"
     steps:
       - uses: actions/checkout@v7
 
@@ -2977,14 +2796,180 @@ jobs:
         working-directory: integ
         run: pnpm run prisma:clients
 
-      - name: Build pinned Linear CLI reference
+      # Pre-commit runs this gate on every push and pull request. A manual
+      # Integ dispatch has no companion Pre-commit run, so keep it here then.
+      - name: Check cross-mount command coverage
+        if: github.event_name == 'workflow_dispatch'
+        run: ./python/.venv/bin/python integ/runners/tools/check_crossmount_coverage.py --selftest
+
+      # The two long checks run behind the fake selftests below, which leave
+      # most of the runner's cores idle: the gates spawn one runner after
+      # another, and the Airtable replay pages every table through its fake.
+      # Neither binds a fixed port. Each is collected, output and status, by
+      # the step that bears its name at the end of the job.
+      - name: Start the runner gates and the Airtable replay (background)
+        run: |
+          integ/scripts/background.sh start gates \
+            './python/.venv/bin/python integ/runners/tools/gate_selftest.py --require-ts'
+          integ/scripts/background.sh start airtable-atlas \
+            'cd integ && pnpm run airtable:atlas'
+
+      # The same argument one level down. gate_selftest asserts the runner
+      # fails when it tests nothing; this asserts the kit the fakes are built
+      # on still keeps its promises, none of which the battery can reach: no
+      # corpus case sends a run or tenant header, and the runner awaits one
+      # case at a time within a target, so tenant isolation and the write
+      # queue are what keep two concurrent targets from reading each other
+      # once --target-jobs is above one, and no corpus case can reach them
+      # from the inside.
+      - name: Assert the mock-server kit (run/tenant isolation, seeder, queue)
+        working-directory: integ
+        run: pnpm run selftest
+
+      # Same reason one fake down. Listing and search are HTTP surface with no
+      # client inside mirage: the `hf` CLI has no `models ls` verb and a mount
+      # never calls /api/models, so no corpus case can send the request and the
+      # whole endpoint would otherwise ship untested. The MCP arm is here for a
+      # sharper version of the same reason: nothing in mirage is an MCP client
+      # of the Hub at all, and the arm exists to be compared against, so a
+      # tool document that stopped being the captured one, or a tool that
+      # stopped answering the shape its output schema declares, would only be
+      # noticed by whoever was running the measurement.
+      - name: Assert the hf_hub fake (card metadata, facets, search, MCP arm)
+        working-directory: integ
+        run: pnpm run hf-hub:selftest
+
+      # The buckets fake's read wire. mirage reads a bucket file over
+      # paths-info and resolve and stamps the download's ETag as the token
+      # stat reports, so a fake whose CDN answer lost that ETag, or whose
+      # paths-info normalised a path the Hub matches exactly, would let every
+      # `read: fresh` case pass by refetching each time.
+      - name: Assert the hf fake (bucket paths-info, resolve ETag, 416)
+        working-directory: integ
+        run: pnpm run hf:selftest
+
+      # The box fake's fresh-check wire: a `read: fresh` check on box trusts
+      # the sha1 of GET /2.0/files/{id} only when the same answer places the
+      # file (item_status active, a path_collection from All Files down), so
+      # a fake that lost either field would let every box fresh case pass
+      # through the slower listing walk.
+      - name: Assert the box fake (path_collection, item_status, sha1 of the bytes)
+        working-directory: integ
+        run: pnpm run box:selftest
+
+      # And one fake further. Nothing inside mirage speaks to Cloud Storage at
+      # all, so this fake has no corpus case of any kind: its three consumers
+      # are a CLI, a python seeder and the BigQuery emulator's Go client, and
+      # each of the three uses a DIFFERENT upload protocol (media, resumable,
+      # multipart). Untested here, the two the CLI does not use ship unproven.
+      - name: Assert the gcs fake (three upload protocols, checksums, runs)
+        working-directory: integ
+        run: pnpm run gcs:selftest
+
+      # And the mail fake, which the battery reaches even less than the others:
+      # it speaks IMAP and SMTP rather than HTTP, so nothing in the declarative
+      # corpus can send it a line at all. The two things asserted here are the
+      # ones it exists for -- run separation at ONE address (the password is the
+      # run, so two runs log in as the same account and see different mail) and
+      # the SEARCH operators himalaya's query language compiles to, which a
+      # key-at-a-time matcher answers wrongly by ignoring them.
+      - name: Assert the mail fake (IMAP verbs, SEARCH operators, SMTP, runs)
+        working-directory: integ
+        run: pnpm run mail:selftest
+
+      # The Outlook fake serves IMAP and SMTP over the mailbox its Graph routes
+      # serve, as Exchange Online does; the corpus reaches them only through
+      # himalaya. Asserted: a folder is a mailbox by its display path, what
+      # IMAP stores and appends Graph answers, what SMTP submits lands in Sent
+      # Items, and only an XOAUTH2 token signs in.
+      - name: Assert the outlook fake (IMAP and SMTP over the Graph mailbox)
+        working-directory: integ
+        run: pnpm run outlook:selftest
+
+      # gws is the opposite case: the battery drives its seven surfaces harder
+      # than anything else here, and sees none of what this asserts. Everything
+      # below the surfaces changed when gws moved onto the kit's store -- state
+      # between requests, a /reset scoped to the tenants it names, a fresh run
+      # served by copying a seeded template -- and the corpus, which resets once
+      # and then talks to one run as one tenant, cannot tell any of it apart.
+      - name: Assert the gws fake (store round trip, scoped reset, template copy)
+        working-directory: integ
+        run: pnpm run gws:selftest
+
+      - name: Assert the notion fake (block writes and validation)
+        working-directory: integ
+        run: pnpm run notion:selftest
+
+      # slack-mcp-server's own calls, which the battery never makes because
+      # mirage does not: auth.test, client.userBoot, conversations.replies, a
+      # paged conversations.list, and arguments sent as a form body.
+      - name: Assert the slack fake (auth.test, threads, paged channels)
+        working-directory: integ
+        run: pnpm run slack:selftest
+
+      - name: Replay MCP-Atlas live Slack recordings
+        working-directory: integ
+        run: pnpm run slack:atlas
+
+      - name: Assert the airtable fake (formulas, writes, comments)
+        working-directory: integ
+        run: pnpm run airtable:selftest
+
+      # github's corpus coverage is the `gh` porcelain, which never builds
+      # history: a client that does calls POST /git/trees then /git/commits, and
+      # that is the only path on which a commit can state its own author and
+      # date. A fixture pins those, so a commit that quietly dropped them would
+      # read as a repository where every commit happened at once.
+      - name: Assert the github fake (git plumbing, commit author and date)
+        working-directory: integ
+        run: pnpm run github:selftest
+
+      # The launcher hosts several fakes in ONE process, each still on its own
+      # port. What it can quietly break is exactly what this asserts: two
+      # instances of one fake holding one world instead of two, a non-HTTP arm
+      # never coming up, and a bad config leaving half the fakes listening with
+      # nobody holding a handle to close them.
+      - name: Assert the multi-fake launcher (isolation, arms, refusals)
+        working-directory: integ
+        run: pnpm run launcher:selftest
+
+      # Every "verified by integ" claim rests on the runner failing when it
+      # tests nothing, so assert the gates themselves in this required job.
+      # Setup installs both the Python venv and the prebuilt TypeScript dist
+      # the runner imports. --require-ts turns an absent tsx into a failure
+      # rather than a silent half-run.
+      - name: Assert the integ runner gates (strict exit, services, case ids)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: integ/scripts/background.sh wait gates
+
+      - name: Replay MCP-Atlas live Airtable recordings
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: integ/scripts/background.sh wait airtable-atlas
+
+      - name: Check out the pinned Linear CLI reference
         run: |
           git init /tmp/linear-cli-reference
-          git -C /tmp/linear-cli-reference fetch --depth 1 https://github.com/schpet/linear-cli.git 02571d34be662e5487204841fb80bf23ed79b4f0
+          git -C /tmp/linear-cli-reference fetch --depth 1 https://github.com/schpet/linear-cli.git "$LINEAR_CLI_REF"
           git -C /tmp/linear-cli-reference checkout --detach FETCH_HEAD
-          test "$(git -C /tmp/linear-cli-reference rev-parse HEAD)" = 02571d34be662e5487204841fb80bf23ed79b4f0
-          rustup toolchain install 1.93.0 --profile minimal
-          cargo +1.93.0 build --locked --manifest-path /tmp/linear-cli-reference/Cargo.toml --package linear --target-dir /tmp/linear-cli-build
+          test "$(git -C /tmp/linear-cli-reference rev-parse HEAD)" = "$LINEAR_CLI_REF"
+
+      # The binary, not cargo's target directory: it changes only with the
+      # pinned commit and the toolchain that builds it, and building it was a
+      # minute and a half of every run for ten seconds of conformance.
+      - name: Cache the pinned Linear CLI reference build
+        id: linear-cli
+        uses: actions/cache@v6
+        with:
+          path: /tmp/linear-cli-build/debug/linear
+          key: linear-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.LINEAR_CLI_REF }}-rust${{ env.LINEAR_CLI_RUST }}
+
+      - name: Build pinned Linear CLI reference
+        if: steps.linear-cli.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install "$LINEAR_CLI_RUST" --profile minimal
+          cargo "+$LINEAR_CLI_RUST" build --locked --manifest-path /tmp/linear-cli-reference/Cargo.toml --package linear --target-dir /tmp/linear-cli-build
 
       - name: Check Linear relation conformance
         working-directory: integ
@@ -3159,7 +3144,14 @@ jobs:
       # other's did, so one run reports every facet on both hosts. The python
       # host runs behind the typescript one, the two sharing the runner's
       # cores, and its step below collects it.
+      #
+      # This step runs only when every step before it passed, so the two
+      # battery steps and the GitHub check ask for it: after a failed
+      # self-test or a fake that never started they would report refused
+      # connections and a battery that was never launched, beside the one
+      # failure that matters.
       - name: Start every facet battery on the python host (background)
+        id: facets-python
         run: |
           export TRELLO_URL=http://127.0.0.1:5195 LINEAR_URL=http://127.0.0.1:5194 \
             DISCORD_URL=http://127.0.0.1:5190
@@ -3174,7 +3166,7 @@ jobs:
           '
 
       - name: Run every facet battery (typescript host)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.facets-python.outcome == 'success' }}
         working-directory: integ
         run: |
           failed=""
@@ -3186,7 +3178,7 @@ jobs:
           if [ -n "$failed" ]; then echo "failed facets:$failed"; exit 1; fi
 
       - name: Run every facet battery (python host)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.facets-python.outcome == 'success' }}
         timeout-minutes: 10
         run: integ/scripts/background.sh wait facets-python
 
@@ -3209,7 +3201,7 @@ jobs:
       # conclusion rather than an error. The fake names every unrouted request
       # on stderr; this is what makes that a failure rather than a log line.
       - name: Fail on any unrouted GitHub request
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.facets-python.outcome == 'success' }}
         run: |
           if grep -q "no route for" /tmp/github.log; then
             echo "The gh battery reached endpoints the fake does not implement:"
@@ -3262,7 +3254,7 @@ jobs:
     name: integ-gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [changes, typescript-build, integ-hosting, integ-cloudflare, integ-ts, integ-shared-py, integ-shared-ts, integ-selftests, integ-shared-parity, shared-full, integ-database, integ-data, integ-tidb-filesystem, integ-fuse, integ-observability, integ-facets, integ-runtime, integ-shell-coverage, integ-sandboxes]
+    needs: [changes, typescript-build, integ-hosting, integ-cloudflare, integ-ts, integ-shared-py, integ-shared-ts, integ-shared-parity, shared-full, integ-data, integ-tidb-filesystem, integ-fuse, integ-observability, integ-facets, integ-runtime, integ-shell-coverage, integ-sandboxes]
     if: always()
     steps:
       - name: Check required jobs
