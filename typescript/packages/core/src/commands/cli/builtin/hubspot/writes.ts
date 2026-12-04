@@ -138,8 +138,10 @@ function stopped(
     [lost, unanswered],
     ['not sent', unsent],
   ] as const) {
+    // One at a time: a call takes only so many arguments, and stdin may
+    // hold more records than that.
     const error = { status: null, message }
-    rows.push(...ids.map((id) => ({ id, ok: false, error })))
+    for (const id of ids) rows.push({ id, ok: false, error })
   }
   return [shown(fl, rows), new IOResult({ exitCode: 1, stderr: encodeText(`${said}\n`) })]
 }

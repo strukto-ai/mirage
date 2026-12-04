@@ -245,6 +245,19 @@ it('gives every record its row when a later batch gets no answer', async () => {
   await fake.close()
 })
 
+it('reports more unsent records than one call takes arguments', async () => {
+  const [on, fake] = await faulted()
+  await fake.answerNext('POST', BATCH, 201, created(100))
+  await fake.answerNext('POST', BATCH, null)
+  const [rows, io] = await ran('objects create', NOTE.repeat(130_200), on)
+  expect([rows.length, rows.at(-1)?.error]).toEqual([
+    130_200,
+    { status: null, message: 'not sent' },
+  ])
+  expect(failed(io)).toEqual([1, true])
+  await fake.close()
+})
+
 it('throws for a write that gets no answer at all', async () => {
   const [on, fake] = await faulted()
   await fake.answerNext('POST', BATCH, null)
