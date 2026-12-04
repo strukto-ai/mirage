@@ -853,11 +853,16 @@ async function workerAddress(child: ChildProcess, signal: AbortSignal): Promise<
 }
 
 /**
- * The Cloudflare test worker under `wrangler dev` and its live address. It
- * keeps its D1 database and Durable Objects under `state`: two workers side
- * by side would share Wrangler's default directory.
+ * The address of the Cloudflare test worker, started under `wrangler dev`.
+ * The worker keeps its D1 database and Durable Objects under `state`: two
+ * workers side by side would share Wrangler's default directory. Its
+ * inspector takes any free port. Wrangler otherwise looks for a free one
+ * from 9229 up before it builds and binds it after, so two workers started
+ * together chose the same port and the second ended on `Address already in
+ * use`. The child joins `started` before it answers, so a run that ends
+ * while a worker builds still ends that worker.
  */
-async function startCloudflare(state: string): Promise<{ child: ChildProcess; base: string }> {
+async function startCloudflare(state: string, started: ChildProcess[]): Promise<string> {
   const child = spawn(
     join(cloudflare, 'node_modules/.bin/wrangler'),
     [
@@ -869,6 +874,8 @@ async function startCloudflare(state: string): Promise<{ child: ChildProcess; ba
       '0',
       '--ip',
       '127.0.0.1',
+      '--inspector-port',
+      '0',
       '--persist-to',
       state,
     ],
@@ -878,6 +885,7 @@ async function startCloudflare(state: string): Promise<{ child: ChildProcess; ba
       env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
     },
   )
+  started.push(child)
   // Two minutes in all, each probe five seconds of it: a worker that fails
   // to build leaves wrangler dev holding the probe.
   const startup = AbortSignal.timeout(120_000)
@@ -886,7 +894,7 @@ async function startCloudflare(state: string): Promise<{ child: ChildProcess; ba
     while (child.exitCode === null && child.signalCode === null) {
       const signal = AbortSignal.any([startup, AbortSignal.timeout(5_000)])
       try {
-        if ((await fetch(`${base}/v1/health`, { signal })).ok) return { child, base }
+        if ((await fetch(`${base}/v1/health`, { signal })).ok) return base
       } catch {
         // Wrangler bound its port, but the worker may still be building.
       }
@@ -1049,9 +1057,7 @@ async function main(): Promise<void> {
     mcp = await startMcp()
     await Promise.all(
       planned.map(async (selected, lane) => {
-        const { child, base } = await startCloudflare(join(dir, `state-${String(lane)}`))
-        workers.push(child)
-        await runLane(selected, base)
+        await runLane(selected, await startCloudflare(join(dir, `state-${String(lane)}`), workers))
       }),
     )
   } finally {
