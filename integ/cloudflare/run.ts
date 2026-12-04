@@ -459,11 +459,12 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
 // which a Cloudflare workspace reached over the API does not offer here. A
 // `clear_cache` case still runs, against warm caches: skipping it would skip
 // the write it may make, and every later golden counts on that write.
-// Cases whose object outgrows a Worker's 128 MB, where jq refuses it as it
-// refuses one past a workspace's max_memory: they pass only with that refusal.
+// Cases whose object outgrows a Worker's 128 MB, where jq or awk refuses it as
+// it refuses one past a workspace's max_memory: they pass only with that refusal.
 const OVER_ISOLATE_MEMORY = new Set([
   'jq_from_entries_builds_a_large_object',
   'jq_del_of_every_key',
+  'awk_a_large_array_leaves_the_next_stream_whole',
 ])
 // The `clear_cache` cases that check a size before its first read, which a
 // warm cache already knows: they pass only with that size known.
@@ -996,7 +997,9 @@ async function main(): Promise<void> {
             passed++
           } else if (
             OVER_ISOLATE_MEMORY.has(c.id) &&
-            diffs.some((d) => d.includes('jq: memory exhausted'))
+            diffs.some(
+              (d) => d.includes('jq: memory exhausted') || d.includes('awk: out of memory'),
+            )
           ) {
             heavy++
           } else if (ran && COLD_CACHE.has(c.id)) {
