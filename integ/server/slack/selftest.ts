@@ -632,6 +632,16 @@ async function main(): Promise<void> {
     eq('a holder finds no file in a channel they do not see', await scoped('Launch in:#random'), 0)
     eq('a holder finds a file in a channel they see', await scoped('Launch in:#general'), 1)
     eq('a file search leaves out a channel', await scoped('Launch -in:#general'), 0)
+    eq(
+      'search.all fails as its message search does',
+      (await unit(`xoxp-${UNIT}`, 'search.all', { query: 'deploy', sort_dir: 'sideways' })).error,
+      'invalid_arguments',
+    )
+    eq(
+      'files.list takes the bot as the user',
+      (await unit(`xoxp-${UNIT}`, 'files.list', { user: 'UBOT' })).ok,
+      true,
+    )
     const planIn = async (token: string, form: Record<string, string>): Promise<JsonValue> =>
       (((await unit(token, 'files.list', form)).files ?? []) as Json[])
         .filter((f) => f.id === 'F1')

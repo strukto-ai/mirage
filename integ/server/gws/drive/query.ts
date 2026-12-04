@@ -110,6 +110,12 @@ class QueryReader {
       return inner
     }
     const first = this.next()
+    // `sharedWithMe` also stands alone, as Drive's own example writes it.
+    const after = this.tokens[this.position]
+    const compared = after !== undefined && !after.quoted && ['=', '!='].includes(after.value)
+    if (!first.quoted && first.value === 'sharedWithMe' && !compared) {
+      return { kind: 'clause', clause: { field: 'sharedWithMe', op: '=', value: 'true' } }
+    }
     const operator = this.next()
     const last = this.next()
     const field = first.quoted ? last.value : first.value

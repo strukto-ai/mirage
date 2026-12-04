@@ -246,6 +246,7 @@ export async function searchFiles(ctx: Ctx<C>): Promise<Reply> {
 export async function searchAll(ctx: Ctx<C>): Promise<Reply> {
   if (!userToken(ctx)) return fail('not_allowed_token_type')
   const messages = await searchMessages(ctx)
+  if ((messages.body as Record<string, JsonValue>).ok === false) return messages
   const files = await searchFiles(ctx)
   return {
     status: 200,

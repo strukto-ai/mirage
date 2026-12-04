@@ -131,14 +131,20 @@ export function refusalOf(values: Record<string, string>, rules: Rules): Refusal
   }
 }
 
-/** The values as HubSpot keeps them: a day becomes its first moment. */
+// A datetime as HubSpot keeps one: a day is its first moment, and epoch
+// milliseconds are the moment they count.
+function keptMoment(value: string): string {
+  if (DAY.test(value)) return `${value}T00:00:00Z`
+  if (!/^\d+$/.test(value)) return value
+  return new Date(Number(value)).toISOString().replace('.000Z', 'Z')
+}
+
+/** The values as HubSpot keeps them. */
 export function keptValues(values: Record<string, string>, rules: Rules): Record<string, string> {
   return Object.fromEntries(
     Object.entries(values).map(([name, value]) => [
       name,
-      rules.properties.get(name)?.type === 'datetime' && DAY.test(value)
-        ? `${value}T00:00:00Z`
-        : value,
+      rules.properties.get(name)?.type === 'datetime' ? keptMoment(value) : value,
     ]),
   )
 }

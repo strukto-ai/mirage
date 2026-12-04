@@ -121,13 +121,13 @@ export function batchUpdateValues(
 export function batchClearValues(st: GwsState, id: string, ranges: string[]): Reply {
   const sheet = st.sheets.get(id)
   if (sheet === undefined) return NOT_FOUND
-  const clearedRanges: string[] = []
-  for (const rangeStr of ranges) {
-    const range = parseA1(sheet, rangeStr)
-    if (range === null) return unparseable(rangeStr)
-    clearRange(range)
-    clearedRanges.push(rangeLabelFor(range))
-  }
+  // A tab's size counts its filled cells, so every label is read first.
+  const found = ranges.map((rangeStr) => parseA1(sheet, rangeStr))
+  const unread = found.indexOf(null)
+  if (unread >= 0) return unparseable(ranges[unread] ?? '')
+  const cleared = found.flatMap((range) => (range === null ? [] : [range]))
+  const clearedRanges = cleared.map(rangeLabelFor)
+  for (const range of cleared) clearRange(range)
   touchNative(st, id)
   return ok({ spreadsheetId: id, clearedRanges })
 }

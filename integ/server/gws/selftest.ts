@@ -253,6 +253,9 @@ function compatibilityDirect(): void {
     ["name contains '2022'", false],
     ['fullText contains \'"headlines"\'', false],
     ["not fullText contains 'headlines'", false],
+    ['sharedWithMe', false],
+    ["not sharedWithMe and name contains 'GDP2022'", true],
+    ['sharedWithMe = false', true],
   ] as const)
     eq(`direct Drive: ${q}`, matchQuery(st, file, parseDriveQuery(q)), want)
   for (const q of [
@@ -606,6 +609,18 @@ async function compatibilityHttp(at: string): Promise<void> {
     'HTTP Calendar PATCH keeps the properties it does not name and drops a null one',
     await tagged({ private: { a: '3', b: null } }),
     { private: { a: '3' }, shared: { s: '1' } },
+  )
+  eq(
+    'HTTP Calendar PATCH drops a null property of a field the event did not have',
+    obj(
+      (
+        await api(`${events}/${eventId}`, 't1', {
+          method: 'PATCH',
+          body: JSON.stringify({ source: { title: 'T', url: null } }),
+        })
+      ).body,
+    ).source ?? null,
+    { title: 'T' },
   )
   for (const method of ['PUT', 'PATCH']) {
     for (const status of ['tentative', 'cancelled']) {
@@ -1059,6 +1074,13 @@ async function driveLinksHttp(at: string): Promise<void> {
     'drive links: a PDF with a stream that does not inflate is still found by its name',
     [found.status, ...field(obj(found.body).files, 'name')],
     [200, 'invoice.pdf'],
+  )
+  eq(
+    'drive links: a PDF string is read through its escapes',
+    pdfText(
+      Buffer.from('1 0 obj\n<< >>\nstream\nBT (c\\162ane \\(up\\)) Tj ET\nendstream', 'latin1'),
+    ),
+    'crane (up)',
   )
   eq(
     'drive links: an exported PDF draws a character past Latin-1 as ?',

@@ -677,7 +677,9 @@ function run(node: Node, env: Env, c: Compiled): FValue {
           return compareDates(arg(0), arg(1), arg(2), true)
         case 'DATEADD': {
           const unit = toText(arg(2)) as unitOfTime.DurationConstructor
-          return isoOf(dateOf(arg(0)).add(Math.trunc(numeric(arg(1)) ?? Number.NaN), unit))
+          const amount = numeric(arg(1))
+          if (amount === null) return Number.NaN
+          return isoOf(dateOf(arg(0)).add(Math.trunc(amount), unit))
         }
         case 'DATETIME_DIFF': {
           const unit = arg(2) === null ? 'seconds' : (toText(arg(2)) as unitOfTime.Diff)

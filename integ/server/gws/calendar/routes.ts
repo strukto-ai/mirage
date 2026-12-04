@@ -88,8 +88,8 @@ function withEvent(
 function patched(held: JsonValue | undefined, sent: JsonValue): JsonValue {
   const plain = (value: JsonValue | undefined): value is JsonObj =>
     typeof value === 'object' && value !== null && !Array.isArray(value)
-  if (!plain(held) || !plain(sent)) return sent
-  const kept: JsonObj = { ...held }
+  if (!plain(sent)) return sent
+  const kept: JsonObj = plain(held) ? { ...held } : {}
   for (const [key, value] of Object.entries(sent)) {
     if (value === null) delete kept[key]
     else kept[key] = patched(kept[key], value)

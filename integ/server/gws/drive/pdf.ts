@@ -18,6 +18,16 @@ const LINES = 54
 const STREAM = /<<((?:(?!<<)[^])*?)>>\s*stream\r?\n([^]*?)endstream/g
 const SHOWN = /\(((?:\\[^]|[^\\()])*)\)\s*(?:Tj|')|\[((?:\\[^]|[^\]\\])*)\]\s*TJ/g
 
+// A literal string's escapes: a character by its octal code or its letter, and
+// any other character as itself.
+const ESCAPE = /\\([0-7]{1,3}|[^])/g
+const LETTERS: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' }
+
+function unescaped(_: string, code: string): string {
+  if (/^[0-7]/.test(code)) return String.fromCharCode(Number.parseInt(code, 8))
+  return LETTERS[code] ?? code
+}
+
 function ascii85(text: string): Buffer {
   const out: number[] = []
   let group: number[] = []
@@ -62,7 +72,7 @@ export function pdfText(pdf: Buffer): string {
     for (const [, one, many] of data.toString('latin1').matchAll(SHOWN)) {
       const strings =
         one === undefined ? [...(many ?? '').matchAll(/\(((?:\\[^]|[^\\()])*)\)/g)] : []
-      parts.push((one ?? strings.map((s) => s[1]).join('')).replace(/\\([()\\])/g, '$1'))
+      parts.push((one ?? strings.map((s) => s[1]).join('')).replace(ESCAPE, unescaped))
     }
   }
   const text = parts.join(' ')
@@ -81,7 +91,7 @@ export function pdfOf(text: string): Buffer {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
     ...pages.flatMap((page, i) => {
       const drawn = `BT /F1 10 Tf 13 TL 50 760 Td ${page.map((line) => `(${line}) Tj T*`).join(' ')} ET`
       return [

@@ -156,7 +156,8 @@ export async function filesList(ctx: Ctx<C>): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? undefined
   const user = args.get('user')
-  if (user !== null && (await userById(ctx.sql, ctx.tenant, user)) === null) {
+  const known = user === null || user === BOT_USER_ID
+  if (!known && (await userById(ctx.sql, ctx.tenant, user)) === null) {
     return fail('user_not_found')
   }
   const holder = holderOf(ctx)

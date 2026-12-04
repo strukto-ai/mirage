@@ -692,6 +692,17 @@
         "stdout": "102\n{\"object_type\":\"contacts\",\"total\":1}\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "hs_create_date_as_epoch",
+      "seq": 110000463,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type deals --property dealname=Epoch --property closedate=1704067200000 | jq -r .data.properties.closedate",
+      "expect": {
+        "exit": 0,
+        "stdout": "2024-01-01T00:00:00Z\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -119,9 +119,11 @@ function writeRange(ctx: GwsCtx): Reply {
   const range = parseA1(sheet, parts.range)
   if (range === null) return unparseable(parts.range)
   if (parts.clear) {
+    // A tab's size counts its filled cells, so the label is read first.
+    const clearedRange = rangeLabelFor(range)
     clearRange(range)
     touchNative(ctx.db, id)
-    return ok({ spreadsheetId: id, clearedRange: rangeLabelFor(range) })
+    return ok({ spreadsheetId: id, clearedRange })
   }
   if (!parts.append) return unknownRoute('POST', ctx.url.pathname)
   const missing = noInputOption(ctx.query.get('valueInputOption'))
