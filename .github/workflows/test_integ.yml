@@ -3144,7 +3144,14 @@ jobs:
       # other's did, so one run reports every facet on both hosts. The python
       # host runs behind the typescript one, the two sharing the runner's
       # cores, and its step below collects it.
+      #
+      # This step runs only when every step before it passed, so the two
+      # battery steps and the GitHub check ask for it: after a failed
+      # self-test or a fake that never started they would report refused
+      # connections and a battery that was never launched, beside the one
+      # failure that matters.
       - name: Start every facet battery on the python host (background)
+        id: facets-python
         run: |
           export TRELLO_URL=http://127.0.0.1:5195 LINEAR_URL=http://127.0.0.1:5194 \
             DISCORD_URL=http://127.0.0.1:5190
@@ -3159,7 +3166,7 @@ jobs:
           '
 
       - name: Run every facet battery (typescript host)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.facets-python.outcome == 'success' }}
         working-directory: integ
         run: |
           failed=""
@@ -3171,7 +3178,7 @@ jobs:
           if [ -n "$failed" ]; then echo "failed facets:$failed"; exit 1; fi
 
       - name: Run every facet battery (python host)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.facets-python.outcome == 'success' }}
         timeout-minutes: 10
         run: integ/scripts/background.sh wait facets-python
 
@@ -3194,7 +3201,7 @@ jobs:
       # conclusion rather than an error. The fake names every unrouted request
       # on stderr; this is what makes that a failure rather than a log line.
       - name: Fail on any unrouted GitHub request
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.facets-python.outcome == 'success' }}
         run: |
           if grep -q "no route for" /tmp/github.log; then
             echo "The gh battery reached endpoints the fake does not implement:"
