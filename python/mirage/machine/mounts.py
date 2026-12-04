@@ -844,25 +844,30 @@ class MachineMounts:
         )
 
     async def validate(
-        self, binding: WorkspaceBinding | None, errors: OutputFn
+        self, binding: WorkspaceBinding | None, cwd: str, errors: OutputFn
     ) -> RunResult | None:
-        """Record the line for ``sync``, bring the mounts in step, then
-        refuse a line that may not run: one the session's restrictions
-        reach past the dispatcher, as a policy refuses it (126), one the
-        machine cannot serve because another session or another sshfs
-        holds it, or another mount covers it (1), and one over a mount of
-        the machine's own that is gone (126). A line that may run first
-        waits out what the machine's kernel may still hold of a change
-        another made under what it is served. ``local_refusal`` has passed
-        the line already.
+        """Refuse what ``local_refusal`` refuses again, against the mounts
+        as they are once the machine is reached, then record the line for
+        ``sync``, bring the mounts in step, and refuse a line that may not
+        run: one the session's restrictions reach past the dispatcher, as
+        a policy refuses it (126), one the machine cannot serve because
+        another session or another sshfs holds it, or another mount covers
+        it (1), and one over a mount of the machine's own that is gone
+        (126). A line that may run first waits out what the machine's
+        kernel may still hold of a change another made under what it is
+        served.
 
         Args:
             binding (WorkspaceBinding | None): the runtime's workspace.
+            cwd (str): the line's working directory.
             errors (OutputFn): where a refusal says why.
 
         Returns:
             RunResult | None: the refused run, None when the line may run.
         """
+        refusal = await self.local_refusal(binding, cwd, errors)
+        if refusal is not None:
+            return refusal
         if (
             binding is None
             or binding.files is None

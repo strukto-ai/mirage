@@ -404,12 +404,10 @@ class MachineHandle:
         self._faketime_known = False
         self._faketime_lock = asyncio.Lock()
         # Whether a run's program here joins a cgroup of its own
-        # (``CGROUP_LINE``), asked once before the first program runs,
-        # and the instance that answered (``_cgroups_of``); a probe that
-        # failed is not kept, so a later run asks again.
+        # (``CGROUP_LINE``), asked once before the first program runs;
+        # a probe that failed is not kept, so a later run asks again.
         self._cgroups = False
         self._cgroups_known = False
-        self._cgroups_of = ""
         self._cgroups_lock = asyncio.Lock()
         # The runs executing here right now; a scan asks only a machine
         # with one, or with processes an earlier scan found.
@@ -497,11 +495,13 @@ class MachineHandle:
         return self._started_here
 
     async def settled(self) -> None:
-        """Wait out a connect under way, which may be starting the machine:
-        whether Mirage started it (``started_by_mirage``) is known once it
-        ends."""
-        async with self._connect_lock:
-            pass
+        """On a machine that pauses, wait out a connect under way, which
+        may be starting the machine: whether Mirage started it
+        (``started_by_mirage``) and what this workspace reached are known
+        once it ends. A machine that never pauses waits for nothing."""
+        if self.pauses:
+            async with self._connect_lock:
+                pass
 
     async def destroy(self) -> None:
         """Remove the machine Mirage started for this handle, as its
@@ -655,7 +655,9 @@ class MachineHandle:
         run = argv
         missing = (f"{lead}: ", reason, voice)
         if self._mounts is not None:
-            refusal = await self._mounts.validate(binding, errors)
+            refusal = await self._mounts.validate(
+                binding, ctx.cwd.virtual, errors
+            )
             if refusal is not None:
                 return refusal
             run = self._mounts.guarded(argv, missing)
@@ -1114,11 +1116,9 @@ class MachineHandle:
         a stop ends all at once: asked once (``CGROUP_LINE``), which also
         readies the groups' folder and clears the empty ones runs left.
         A probe that fails runs this program in no group and leaves the
-        question for the next run. The answer holds while the same
-        instance answers (``instance``): a machine resumed keeps its
-        groups' folder, and one started anew is asked again."""
+        question for the next run."""
         async with self._cgroups_lock:
-            if self._cgroups_known and self._cgroups_of == self.instance:
+            if self._cgroups_known:
                 return self._cgroups
             try:
                 async with asyncio.timeout(CGROUP_PROBE_SECONDS):
@@ -1130,7 +1130,6 @@ class MachineHandle:
                 return False
             self._cgroups = CGROUP_MARK.encode() in found.stdout
             self._cgroups_known = True
-            self._cgroups_of = self.instance
             if not self._cgroups:
                 logger.debug(
                     "%s: runs join no cgroup, so a stop scans /proc",
@@ -1168,13 +1167,9 @@ class MachineHandle:
         """
         try:
             await self._ensure_connected()
+        except MachineUnreachableError:
+            raise
         except Exception as exc:
-            # A connect that failed may next reach another machine, one
-            # started anew under the same name, so its cgroups are asked
-            # again.
-            self._cgroups_known = False
-            if isinstance(exc, MachineUnreachableError):
-                raise
             raise MachineUnreachableError(str(self.machine), exc) from exc
 
     async def _ensure_connected(self) -> None:
@@ -1446,6 +1441,9 @@ class MachineHandle:
         self._connected = False
         if self._mounts is not None:
             self._mounts.disconnected()
+        # What answers the next connect may be another machine (a sandbox
+        # started anew), so its cgroups are asked again.
+        self._cgroups_known = False
 
     async def close(self) -> None:
         """Unmount what the machine was served; the machine is the user's.
@@ -1453,9 +1451,7 @@ class MachineHandle:
         after this one reaches the machine anew. On a machine that pauses, a
         connect still under way settles first, and what this workspace
         reached, cleanup included, is handed to the pause after."""
-        if self.pauses:
-            async with self._connect_lock:
-                pass
+        await self.settled()
         try:
             if self._mounts is not None:
                 await self._mounts.close()

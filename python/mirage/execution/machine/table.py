@@ -718,9 +718,7 @@ class MachineTable:
             pause (frozenset[str] | None): the machines to pause, by name.
             destroy (bool): remove the machines Mirage started.
         """
-        await asyncio.gather(
-            *(h.settled() for h in held.values() if h.starts_on_connect)
-        )
+        await asyncio.gather(*(handle.settled() for handle in held.values()))
         started = frozenset(
             name for name, handle in held.items() if handle.started_by_mirage
         )

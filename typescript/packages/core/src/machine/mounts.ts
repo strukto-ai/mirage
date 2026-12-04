@@ -752,21 +752,24 @@ export class MachineMounts {
   }
 
   /**
-   * Record the line for `sync`, bring the mounts in step, then refuse a line
-   * that may not run: one the session's restrictions reach past the
-   * dispatcher, as a policy refuses it (126), one the machine cannot serve
-   * because another session or another sshfs holds it, or another mount
-   * covers it (1), and one over a mount of the machine's own that is gone
-   * (126). Null when the line may run, which first waits out what the
-   * machine's kernel may still hold of a change another made under what it
-   * is served. A refusal says why on `errors`. `localRefusal` has passed the
-   * line already.
+   * Refuse what `localRefusal` refuses again, against the mounts as they are
+   * once the machine is reached, then record the line for `sync`, bring the
+   * mounts in step, and refuse a line that may not run: one the session's
+   * restrictions reach past the dispatcher, as a policy refuses it (126), one
+   * the machine cannot serve because another session or another sshfs holds
+   * it, or another mount covers it (1), and one over a mount of the machine's
+   * own that is gone (126). Null when the line may run, which first waits out
+   * what the machine's kernel may still hold of a change another made under
+   * what it is served. A refusal says why on `errors`.
    */
   async validate(
     binding: WorkspaceBinding | null,
+    cwd: string,
     errors: OutputFn,
     signal?: AbortSignal,
   ): Promise<RunResult | null> {
+    const early = await this.localRefusal(binding, cwd, errors)
+    if (early !== null) return early
     const refuse = async (said: string, exitCode: number): Promise<RunResult> => {
       await errors(new TextEncoder().encode(said))
       return { exitCode }

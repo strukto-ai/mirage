@@ -989,6 +989,37 @@ async def test_a_line_refused_for_its_cwd_never_wakes_the_machine():
     await ws.close()
 
 
+class GatedMachine(SleepingMachine):
+    """A sleeping fake whose connect waits at ``gate``."""
+
+    def __init__(self, mount_type, **config):
+        super().__init__(mount_type, **config)
+        self.gate = asyncio.Event()
+        self.connecting = asyncio.Event()
+
+    async def connect(self) -> None:
+        self.connecting.set()
+        await self.gate.wait()
+        await super().connect()
+
+
+# The working directory is checked again once the machine is reached: a
+# mount the line's cwd was under, gone while the machine started, refuses
+# the line as base did after connect.
+@pytest.mark.asyncio
+async def test_a_cwd_unmounted_while_the_machine_starts_refuses_the_line():
+    sandbox = GatedMachine("ssh")
+    ws = workspace(sandbox)
+    line = asyncio.ensure_future(ws.shell('cd "/my notes" && python3 job.py'))
+    await sandbox.connecting.wait()
+    await ws.unmount("/my notes")
+    sandbox.gate.set()
+    result = await line
+    assert result.exit_code == 126
+    assert sandbox.commands == []
+    await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_a_branch_refused_for_its_cwd_leaves_a_running_branch_admitted():
     sandbox = FakeMachine("ssh")

@@ -1148,6 +1148,36 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
+  // The working directory is checked again once the machine is reached: a
+  // mount the line's cwd was under, gone while the machine started, refuses
+  // the line.
+  it('refuses a line whose cwd is unmounted while the machine starts', async () => {
+    let entered: () => void = () => undefined
+    const connecting = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    class GatedMachine extends SleepingMachine {
+      override async connect(): Promise<void> {
+        entered()
+        await gate
+        await super.connect()
+      }
+    }
+    const sandbox = new GatedMachine('ssh')
+    const ws = workspace(sandbox)
+    const line = ws.shell('cd "/my notes" && python3 job.py')
+    await connecting
+    await ws.unmount('/my notes')
+    release()
+    expect((await line).exitCode).toBe(126)
+    expect(sandbox.commands).toEqual([])
+    await ws.close()
+  })
+
   it('leaves a running branch admitted when another is refused for its cwd', async () => {
     const sandbox = new FakeMachine('ssh')
     const ws = workspace(sandbox)

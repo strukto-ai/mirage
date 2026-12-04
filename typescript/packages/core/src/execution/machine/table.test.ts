@@ -992,6 +992,7 @@ describe('MachineTable pause', () => {
   it('pauses a machine still being started as it closes', async () => {
     class Starter extends Napper {
       override readonly startsOnConnect = true
+      protected override readonly pauses = true
       release: () => void = () => undefined
       override connect(): Promise<void> {
         return new Promise((resolve) => {
@@ -1013,6 +1014,31 @@ describe('MachineTable pause', () => {
     await connecting
     await closing
     expect(log).toEqual(['close a', 'pause a'])
+  })
+
+  // A machine that never pauses has nothing to settle, so a close does not
+  // wait for its connect.
+  it('waits for no connect on a machine that never pauses', async () => {
+    class Waker extends Box {
+      override readonly startsOnConnect = true
+      release: () => void = () => undefined
+      override connect(): Promise<void> {
+        return new Promise((resolve) => {
+          this.release = resolve
+        })
+      }
+    }
+    const box = new Waker('a', 0)
+    const table = new MachineTable({ a: box })
+    table.holdHandles()
+    let connected = false
+    const connecting = box.ensureConnected().then(() => {
+      connected = true
+    })
+    await table.close()
+    expect(connected).toBe(false)
+    box.release()
+    await connecting
   })
 
   it('pauses nothing on a plain close', async () => {

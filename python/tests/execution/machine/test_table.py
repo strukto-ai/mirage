@@ -1030,6 +1030,7 @@ class _Starter(_Napper):
     """A napper whose connect starts its machine, held at ``gate``."""
 
     starts_on_connect = True
+    pauses = True
 
     async def connect(self) -> None:
         assert self.gate is not None
@@ -1054,6 +1055,36 @@ async def test_a_close_pauses_a_machine_still_being_started():
     await connecting
     await closing
     assert log == ["close a", "pause a", "paused a"]
+
+
+class _Waker(_Box):
+    """A box whose connect starts or resumes it, held at ``gate``, and
+    which never pauses."""
+
+    starts_on_connect = True
+
+    def __init__(self, name: str, gate: asyncio.Event) -> None:
+        super().__init__(name, 0)
+        self.gate = gate
+
+    async def connect(self) -> None:
+        await self.gate.wait()
+
+
+# A machine that never pauses has nothing to settle, so a close does not
+# wait for its connect.
+@pytest.mark.asyncio
+async def test_a_close_waits_for_no_connect_on_a_machine_that_never_pauses():
+    gate = asyncio.Event()
+    box = _Waker("a", gate)
+    table = MachineTable({"a": box})
+    table.hold_handles()
+    connecting = asyncio.ensure_future(box.ensure_connected())
+    await asyncio.sleep(0)
+    await table.close()
+    assert not connecting.done()
+    gate.set()
+    await connecting
 
 
 @pytest.mark.asyncio

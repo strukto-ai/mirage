@@ -559,7 +559,7 @@ export class MachineTable {
     const held = [...this.byName].filter(([, handle]) => HOLDERS.get(handle) === this)
     // A machine a connect is still starting is waited for, so it counts as
     // one Mirage started and is paused too.
-    await Promise.allSettled(held.filter(([, h]) => h.startsOnConnect).map(([, h]) => h.settled()))
+    await Promise.allSettled(held.map(([, handle]) => handle.settled()))
     const started = held.filter(([, handle]) => handle.startedByMirage).map(([name]) => name)
     let results: PromiseSettledResult<void>[]
     if (destroy) results = await this.closeThenDestroy(held)

@@ -343,11 +343,9 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   // the probe; a failed probe clears it so a later run asks again.
   private faketime: Promise<string | null> | null = null
   // Whether a run's program here joins a cgroup of its own (`CGROUP_LINE`),
-  // asked once before the first program runs, and the instance that answers
-  // (`cgroupsOf`). Concurrent first runs share the probe; a failed probe
-  // clears it so a later run asks again.
+  // asked once before the first program runs. Concurrent first runs share the
+  // probe; a failed probe clears it so a later run asks again.
   private cgroups: Promise<boolean> | null = null
-  private cgroupsOf = ''
   // The runs executing here right now; a scan asks only a machine with
   // one, or with processes an earlier scan found.
   private runs = 0
@@ -411,12 +409,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /**
-   * Wait out a connect under way, which may be starting the machine: whether
-   * Mirage started it (`startedByMirage`) is known once it ends. Mirrors
-   * Python's `MachineHandle.settled`.
+   * On a machine that pauses, wait out a connect under way, which may be
+   * starting the machine: whether Mirage started it (`startedByMirage`) and
+   * what this workspace reached are known once it ends. A machine that never
+   * pauses waits for nothing. Mirrors Python's `MachineHandle.settled`.
    */
   async settled(): Promise<void> {
-    await Promise.allSettled([this.connecting])
+    if (this.pauses) await Promise.allSettled([this.connecting])
   }
 
   /**
@@ -559,7 +558,8 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
       if (!(error instanceof MachineUnreachableError)) throw error
       return this.unreached(argv, error, errors)
     }
-    const refusal = (await this.mounts?.validate(binding, errors, ctx.signal)) ?? null
+    const refusal =
+      (await this.mounts?.validate(binding, ctx.cwd.virtual, errors, ctx.signal)) ?? null
     if (refusal !== null) return refusal
     const missing: [string, string, string] = [`${lead}: `, reason, voice]
     const run = this.mounts?.guarded(argv, missing) ?? argv
@@ -896,6 +896,9 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   protected disconnected(): void {
     this.connecting = null
     this.mounts?.disconnected()
+    // What answers the next connect may be another machine (a sandbox started
+    // anew), so its cgroups are asked again.
+    this.cgroups = null
   }
 
   /**
@@ -1010,12 +1013,10 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * ends all at once: asked once (`CGROUP_LINE`), which also readies the
    * groups' folder and clears the empty ones runs left. A probe that fails
    * runs this program in no group and leaves the question for the next run.
-   * The answer holds while the same instance answers (`instance`): a machine
-   * resumed keeps its groups' folder, and one started anew is asked again.
    * Mirrors Python's `MachineHandle._joins_cgroups`.
    */
   private async joinsCgroups(signal?: AbortSignal): Promise<boolean> {
-    let probe = this.cgroupsOf === this.instance ? this.cgroups : null
+    let probe = this.cgroups
     if (probe === null) {
       // Its own deadline, not the first caller's: every waiting run shares it.
       const deadline = AbortSignal.timeout(CGROUP_PROBE_SECONDS * 1000)
@@ -1027,7 +1028,6 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
         return joins
       })
       this.cgroups = probe
-      this.cgroupsOf = this.instance
     }
     try {
       return await abortable(probe, signal)
@@ -1051,9 +1051,6 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     if (this.stale()) this.disconnected()
     this.connecting ??= this.connect().catch((err: unknown) => {
       this.connecting = null
-      // A connect that failed may next reach another machine, one started
-      // anew under the same name, so its cgroups are asked again.
-      this.cgroups = null
       throw err instanceof MachineUnreachableError
         ? err
         : new MachineUnreachableError(String(this.machine), err)
@@ -1323,7 +1320,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * included, is handed to the pause after.
    */
   async close(): Promise<void> {
-    if (this.pauses) await Promise.allSettled([this.connecting])
+    await this.settled()
     try {
       await this.mounts?.close()
     } finally {
