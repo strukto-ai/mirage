@@ -17,13 +17,19 @@ import { compactJsonText, jsonText } from '../../../../core/render/json.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 
+const LINE_BREAK = /\r\n|\r|\n/g
+
 function cellsOf(row: Row): Record<string, string> {
+  // A line break would end the table's row, so a cell spells it out.
   const { properties, ...rest } = row
   const flat = properties === undefined ? rest : { id: row.id, ...(properties as Row) }
   return Object.fromEntries(
     Object.entries(flat)
       .filter(([, value]) => value !== null && value !== undefined)
-      .map(([key, value]) => [key, typeof value === 'string' ? value : compactJsonText(value)]),
+      .map(([key, value]) => [
+        key,
+        typeof value === 'string' ? value.replace(LINE_BREAK, '\\n') : compactJsonText(value),
+      ]),
   )
 }
 

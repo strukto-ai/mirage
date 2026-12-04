@@ -12,11 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { beforeAll, expect, it } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
+import { KitRun, serve } from '../../../../../tests/fixtures/kit_fake.ts'
 import type { HubSpotAccessor } from '../../../../accessor/hubspot.ts'
 import type { Row } from '../../../../core/hubspot/client.ts'
+import type { IOResult } from '../../../../io/types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { HUBSPOT } from './index.ts'
 import { tableText } from './render.ts'
@@ -25,14 +26,52 @@ import '../../../../clis/hubspot.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
+let origin = ''
 let account: HubSpotAccessor
 
 beforeAll(async () => {
-  account = HUBSPOT.accessor({
-    token: 'pat-integ',
-    baseUrl: await serve('hubspot'),
-  }) as HubSpotAccessor
+  origin = await serve('hubspot')
+  account = HUBSPOT.accessor({ token: 'pat-integ', baseUrl: origin }) as HubSpotAccessor
 })
+
+// The fake's account in a run of its own, and the run that answers its next
+// requests as a test says.
+async function faulted(): Promise<[HubSpotAccessor, KitRun]> {
+  const fake = new KitRun(origin, { Authorization: 'Bearer pat-integ' })
+  await fake.call('POST', '/reset', { json: {} })
+  const on = HUBSPOT.accessor({ token: 'pat-integ', baseUrl: fake.url }) as HubSpotAccessor
+  return [on, fake]
+}
+
+// A leaf's rows and how it ended, for a line that prints and fails at once.
+async function ran(leaf: string, piped: string, on: HubSpotAccessor): Promise<[Row[], IOResult]> {
+  const spec = leaf
+    .split(' ')
+    .reduce((at, word) => at.subcommands.find((s) => s.name === word) ?? at, HUBSPOT.spec)
+  const ctx = context({ flags: { type: 'notes' }, spec, stdin: ENC.encode(piped) })
+  const result = await HUBSPOT.handlers[leaf]?.fn?.(on, [], [], ctx)
+  if (!result) throw new Error('expected a result tuple')
+  const lines = DEC.decode(result[0] as Uint8Array)
+    .trimEnd()
+    .split('\n')
+  return [lines.map((line) => JSON.parse(line) as Row), result[1]]
+}
+
+const BATCH = '/crm/v3/objects/:kind/batch/create'
+const LINK = '/crm/v4/objects/:kind/:id/associations/default/:to/:toId'
+const NOTE = '{"properties":{"hs_note_body":"x"}}\n'
+
+function created(count: number): { status: string; results: Record<string, string>[] } {
+  const results = Array.from({ length: count }, (_, n) => ({
+    id: String(900 + n),
+    objectWriteTraceId: String(n),
+  }))
+  return { status: 'COMPLETE', results }
+}
+
+function failed(io: IOResult): [number, boolean] {
+  return [io.exitCode, (io.stderr as Uint8Array).length > 0]
+}
 
 async function run(
   leaf: string,
@@ -169,6 +208,68 @@ it('lets a failure that is not an answer of HubSpot through', async () => {
   await expect(run('associations create', link, [], undefined, down)).rejects.not.toThrow('HubSpot')
 })
 
+it('keeps a digest no longer than its preview says', async () => {
+  // Refused for its --confirm, the digest itself still stood.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(3_000_000)
+    const note = JSON.parse(
+      await run('objects create', { type: 'notes', property: ['hs_note_body=a'] }),
+    ) as Row
+    const id = note.id as string
+    const change = { type: 'notes', property: ['hs_note_body=b'] }
+    const plan = JSON.parse(await run('objects update', { ...change, dry_run: true }, [id])) as Row
+    const sent = { ...change, digest: plan.digest as string, confirm: 'x' }
+    vi.setSystemTime(3_299_000)
+    expect(await run('objects update', sent, [id])).toContain('confirm_mismatch')
+    vi.setSystemTime(3_300_000)
+    expect(await run('objects update', sent, [id])).toContain('digest_expired')
+    expect(plan.expires_in_seconds).toBe(300)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('shows what was written when a later batch gets no answer', async () => {
+  // The first hundred are written, then the connection drops.
+  const [on, fake] = await faulted()
+  await fake.answerNext('POST', BATCH, 201, created(100))
+  await fake.answerNext('POST', BATCH, null)
+  const [rows, io] = await ran('objects create', NOTE.repeat(101), on)
+  expect(rows.map((row) => row.ok)).toEqual(Array.from({ length: 100 }, () => true))
+  expect(failed(io)).toEqual([1, true])
+  await fake.close()
+})
+
+it('throws for a write that gets no answer at all', async () => {
+  const [on, fake] = await faulted()
+  await fake.answerNext('POST', BATCH, null)
+  await expect(ran('objects create', NOTE, on)).rejects.toThrow()
+  await fake.close()
+})
+
+it('shows the links made when a later one gets no answer', async () => {
+  const [on, fake] = await faulted()
+  const second = '/crm/v4/objects/contacts/102/associations/default/deals/302'
+  await fake.answerNext('PUT', LINK, null, undefined, 1, second)
+  const piped =
+    '{"from":"contacts:101","to":"deals:301"}\n{"from":"contacts:102","to":"deals:302"}\n'
+  const [rows, io] = await ran('associations create', piped, on)
+  expect(rows.map((row) => [row.id, row.ok])).toEqual([['301', true]])
+  expect(failed(io)).toEqual([1, true])
+  await fake.close()
+})
+
+it('gives an error that names no record to each unanswered one', async () => {
+  const [on, fake] = await faulted()
+  const refused = { status: 'error', category: 'RATE_LIMITS', message: 'slow' }
+  await fake.answerNext('POST', BATCH, 207, { ...created(1), errors: [refused], numErrors: 1 })
+  const [rows, io] = await ran('objects create', NOTE.repeat(2), on)
+  expect(rows.map((row) => row.ok)).toEqual([true, false])
+  expect([rows[1]?.error, io.exitCode]).toEqual([{ status: 207, message: 'slow' }, 1])
+  await fake.close()
+})
+
 it('makes a digest for one account', async () => {
   const of = (portal: string): Promise<string> =>
     digestOf(portal, 'objects update --type notes', [{ id: '1' }], 7)
@@ -214,6 +315,8 @@ it.each([
   ['objects update', undefined, {}, 'a record ID or records'],
   ['objects update', '{}', {}, 'needs an id'],
   ['objects update', '{"id":"1"}', {}, '--property or properties'],
+  ['objects update', '{"id":"1","properties":"ab"}', {}, 'JSON object'],
+  ['objects create', '{"properties":[1]}', {}, 'JSON object'],
   ['associations create', undefined, {}, '--from and --to'],
   ['associations create', '{"from":"contacts:101"}', {}, 'needs a to'],
   ['associations create', '{"to":9,"from":3}', {}, 'needs a from'],
@@ -225,6 +328,11 @@ it('refuses an update of one record that changes nothing', async () => {
   await expect(run('objects update', { ...contacts, dry_run: true }, ['101'])).rejects.toThrow(
     '--property or properties',
   )
+})
+
+it('spells a line break out in a table cell', () => {
+  const note = { id: '1', properties: { body: 'one\r\ntwo\nthree' } }
+  expect(tableText([note]).split('\n')[2]).toBe('1   one\\ntwo\\nthree')
 })
 
 it('lays a table out with a column per field', () => {

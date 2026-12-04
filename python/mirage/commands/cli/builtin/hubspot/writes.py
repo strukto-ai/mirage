@@ -40,8 +40,11 @@ from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.clock import system_now
 
-# How long a preview's digest can be confirmed, in seconds.
+# How long a preview's digest can be confirmed, in seconds, and the step
+# its age is counted in: a digest lasts no longer than the first, and less
+# by no more than the second.
 DIGEST_TTL = 300
+DIGEST_STEP = 60
 
 
 def _properties(fl: FlagView) -> dict[str, str]:
@@ -52,6 +55,13 @@ def _properties(fl: FlagView) -> dict[str, str]:
             raise UsageError(f"--property must look like name=value: {text}")
         found[name] = value
     return found
+
+
+def _held(row: dict[str, Any]) -> dict[str, Any]:
+    held = row.get("properties", {})
+    if not isinstance(held, dict):
+        raise UsageError("a stdin line's properties must be a JSON object")
+    return held
 
 
 def _row_of(line: str) -> dict[str, Any]:
@@ -101,7 +111,28 @@ def digest_of(
 
 
 def _current_window() -> int:
-    return int(system_now()) // DIGEST_TTL
+    return int(system_now()) // DIGEST_STEP
+
+
+def _stopped(
+    fl: FlagView, rows: list[Row], failure: Exception
+) -> CommandOutput:
+    """What was written before a failure that is no answer of HubSpot's.
+
+    Records are written one request at a time, so a failure part way
+    leaves the earlier ones written. Their rows are printed anyway, with
+    the failure on stderr and exit 1, so the line shows what reached the
+    account. A failure before any row raises.
+
+    Args:
+        fl (FlagView): the line's flags.
+        rows (list[Row]): the rows of the requests HubSpot answered.
+        failure (Exception): what stopped the rest.
+    """
+    if not rows:
+        raise failure
+    said = encode_text(f"{failure}\n")
+    return shown(fl, rows), IOResult(exit_code=1, stderr=said)
 
 
 async def _preview(
@@ -167,21 +198,27 @@ async def _written(
                 for record in chunk
             ]
             continue
+        except Exception as failure:
+            return _stopped(fl, rows, failure)
         made = {
             row.pop("objectWriteTraceId"): row for row in answer["results"]
         }
-        said = {
-            trace: error["message"]
-            for error in answer["errors"]
-            for trace in error["context"].get("objectWriteTraceId", [])
-        }
+        # An error that names no record is every unanswered record's.
+        said: dict[str, str | None] = {}
+        loose: list[str] = []
+        for refusal in answer["errors"]:
+            traces = refusal.get("context", {}).get("objectWriteTraceId", [])
+            said |= dict.fromkeys(traces, refusal.get("message"))
+            if not traces:
+                loose.append(str(refusal.get("message")))
         for record in chunk:
             trace = record["objectWriteTraceId"]
             if trace in made:
                 row = made[trace]
                 rows.append({"id": row["id"], "ok": True, "data": row})
             else:
-                error = {"status": 207, "message": said.get(trace)}
+                message = said.get(trace, "; ".join(loose) or None)
+                error = {"status": 207, "message": message}
                 rows.append(
                     {"id": record.get("id"), "ok": False, "error": error}
                 )
@@ -201,7 +238,7 @@ async def objects_create(
         inputs: list[Row] = [{"properties": given}]
     else:
         rows = [_row_of(line) for line in await stdin_lines(ctx.stdin)]
-        inputs = [{"properties": row.get("properties", {})} for row in rows]
+        inputs = [{"properties": _held(row)} for row in rows]
     if not inputs:
         raise UsageError("--property or records on stdin are required")
     if fl.as_bool("dry_run"):
@@ -227,10 +264,7 @@ async def objects_update(
         if any("id" not in row for row in rows):
             raise UsageError("every stdin line needs an id")
         inputs = [
-            {
-                "id": str(row["id"]),
-                "properties": {**row.get("properties", {}), **given},
-            }
+            {"id": str(row["id"]), "properties": {**_held(row), **given}}
             for row in rows
         ]
     if not inputs:
@@ -247,7 +281,8 @@ async def objects_update(
         return _refused("digest_required", "Preview this update first.", again)
     portal, window = await _portal(accessor), _current_window()
     live = (
-        digest_of(portal, command, inputs, w) for w in (window, window - 1)
+        digest_of(portal, command, inputs, window - age)
+        for age in range(DIGEST_TTL // DIGEST_STEP)
     )
     if digest not in live:
         return _refused(
@@ -287,6 +322,8 @@ async def associations_create(
         except HubSpotApiError as refused:
             error = {"status": refused.status, "message": str(refused)}
             results.append({"id": right[1], "ok": False, "error": error})
+        except Exception as failure:
+            return _stopped(fl, results, failure)
         else:
             results.append({"id": right[1], "ok": True, "data": data})
     failed = any(not row["ok"] for row in results)

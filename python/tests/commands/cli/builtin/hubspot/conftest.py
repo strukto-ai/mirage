@@ -12,6 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from tests.fixtures.hubspot_account import account
+from tests.fixtures.hubspot_account import account, faulted
 
-__all__ = ["account"]
+__all__ = ["account", "faulted"]

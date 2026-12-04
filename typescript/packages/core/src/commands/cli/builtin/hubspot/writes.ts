@@ -35,8 +35,11 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { operand, recordRef, stdinLines } from './reads.ts'
 import { shown } from './render.ts'
 
-// How long a preview's digest can be confirmed, in seconds.
+// How long a preview's digest can be confirmed, in seconds, and the step its
+// age is counted in: a digest lasts no longer than the first, and less by no
+// more than the second.
 export const DIGEST_TTL = 300
+export const DIGEST_STEP = 60
 
 function properties(fl: FlagView): Record<string, string> {
   const found: Record<string, string> = {}
@@ -46,6 +49,14 @@ function properties(fl: FlagView): Record<string, string> {
     found[text.slice(0, at)] = text.slice(at + 1)
   }
   return found
+}
+
+function held(row: Row): Row {
+  const properties = row.properties ?? {}
+  if (!isRecord(properties)) {
+    throw new UsageError("a stdin line's properties must be a JSON object")
+  }
+  return properties
 }
 
 function rowOf(line: string): Row {
@@ -97,7 +108,20 @@ export async function digestOf(
 }
 
 function currentWindow(): number {
-  return Math.floor(Math.floor(systemNow()) / DIGEST_TTL)
+  return Math.floor(Math.floor(systemNow()) / DIGEST_STEP)
+}
+
+/**
+ * What was written before a failure that is no answer of HubSpot's. Records
+ * are written one request at a time, so a failure part way leaves the earlier
+ * ones written. Their rows are printed anyway, with the failure on stderr and
+ * exit 1, so the line shows what reached the account. A failure before any
+ * row throws.
+ */
+function stopped(fl: FlagView, rows: Row[], failure: unknown): CommandFnResult {
+  if (rows.length === 0) throw failure
+  const said = failure instanceof Error ? failure.message : String(failure)
+  return [shown(fl, rows), new IOResult({ exitCode: 1, stderr: encodeText(`${said}\n`) })]
 }
 
 async function preview(
@@ -154,7 +178,7 @@ async function written(
     try {
       answer = await batchObjects(accessor, kind, verb, chunk)
     } catch (err) {
-      if (!(err instanceof HubSpotApiError)) throw err
+      if (!(err instanceof HubSpotApiError)) return stopped(fl, rows, err)
       const error = { status: err.status, message: err.message }
       rows.push(...chunk.map((record) => ({ id: record.id ?? null, ok: false, error })))
       continue
@@ -162,19 +186,23 @@ async function written(
     const made = new Map(
       answer.results.map(({ objectWriteTraceId, ...row }) => [objectWriteTraceId, row as Row]),
     )
-    const said = new Map(
-      answer.errors.flatMap((error) => {
-        const context = error.context as { objectWriteTraceId?: string[] }
-        const traces = context.objectWriteTraceId ?? []
-        return traces.map((trace) => [trace, error.message as string] as const)
-      }),
-    )
+    // An error that names no record is every unanswered record's.
+    const said = new Map<string, string | null>()
+    const loose: string[] = []
+    for (const error of answer.errors) {
+      const context = (error.context ?? {}) as { objectWriteTraceId?: string[] }
+      const traces = context.objectWriteTraceId ?? []
+      const message = (error.message ?? null) as string | null
+      for (const trace of traces) said.set(trace, message)
+      if (traces.length === 0) loose.push(String(message))
+    }
     for (const record of chunk) {
       const trace = record.objectWriteTraceId as string
       const row = made.get(trace)
       if (row !== undefined) rows.push({ id: row.id ?? null, ok: true, data: row })
       else {
-        const error = { status: 207, message: said.get(trace) ?? null }
+        const message = said.has(trace) ? said.get(trace) : loose.join('; ') || null
+        const error = { status: 207, message: message ?? null }
         rows.push({ id: record.id ?? null, ok: false, error })
       }
     }
@@ -193,7 +221,7 @@ export async function objectsCreate(
   const inputs: Row[] =
     Object.keys(given).length > 0
       ? [{ properties: given }]
-      : (await stdinLines(ctx.stdin)).map((line) => ({ properties: rowOf(line).properties ?? {} }))
+      : (await stdinLines(ctx.stdin)).map((line) => ({ properties: held(rowOf(line)) }))
   if (inputs.length === 0) throw new UsageError('--property or records on stdin are required')
   if (fl.asBool('dry_run')) {
     return preview(accessor, fl, `objects create --type ${fl.asStr('type', '')}`, inputs, null)
@@ -218,7 +246,7 @@ export async function objectsUpdate(
     }
     inputs = rows.map((row) => ({
       id: String(row.id as string | number),
-      properties: { ...(row.properties as Row | undefined), ...given },
+      properties: { ...held(row), ...given },
     }))
   }
   const [first] = inputs
@@ -236,8 +264,9 @@ export async function objectsUpdate(
   if (digest === undefined) return refused('digest_required', 'Preview this update first.', again)
   const account = await portal(accessor)
   const window = currentWindow()
+  const ages = Array.from({ length: DIGEST_TTL / DIGEST_STEP }, (_, age) => age)
   const live = await Promise.all(
-    [window, window - 1].map((w) => digestOf(account, command, inputs, w)),
+    ages.map((age) => digestOf(account, command, inputs, window - age)),
   )
   if (!live.includes(digest)) {
     return refused(
@@ -277,7 +306,7 @@ export async function associationsCreate(
     try {
       rows.push({ id: right[1], ok: true, data: await associate(accessor, left, right) })
     } catch (err) {
-      if (!(err instanceof HubSpotApiError)) throw err
+      if (!(err instanceof HubSpotApiError)) return stopped(fl, rows, err)
       const error = { status: err.status, message: err.message }
       rows.push({ id: right[1], ok: false, error })
     }

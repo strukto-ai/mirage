@@ -27,6 +27,11 @@ def test_a_table_has_a_column_per_field():
     assert table_text(ROWS) == "id  name\n--  ----\n1   Ana\n20"
 
 
+def test_a_cell_spells_a_line_break_out():
+    note = {"id": "1", "properties": {"body": "one\r\ntwo\nthree"}}
+    assert table_text([note]).splitlines()[2] == "1   one\\ntwo\\nthree"
+
+
 def test_rows_print_as_the_format_asks():
     assert shown(view(), [{"id": "1"}]) == b'{"id":"1"}\n'
     assert shown(view(), []) == b""

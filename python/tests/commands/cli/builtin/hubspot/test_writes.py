@@ -14,9 +14,10 @@
 
 import json
 
+import aiohttp
 import pytest
 
-from mirage.commands.cli.builtin.hubspot import HUBSPOT
+from mirage.commands.cli.builtin.hubspot import HUBSPOT, writes
 from mirage.commands.cli.builtin.hubspot.writes import digest_of
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
@@ -94,6 +95,104 @@ async def test_more_than_a_batch_is_previewed_as_bulk_data(account):
     plan = json.loads(page)
     assert plan["mutation_kind"] == "BulkData"
     assert plan["impact"]["records_affected"] == 101
+
+
+@pytest.mark.asyncio
+async def test_a_digest_lasts_no_longer_than_its_preview_says(
+    account, monkeypatch
+):
+    # Refused for its --confirm, the digest itself still stood.
+    clock = {"now": 3000.0}
+    monkeypatch.setattr(writes, "system_now", lambda: clock["now"])
+    note = await made(account, hs_note_body="a")
+    change = {"type": "notes", "property": ["hs_note_body=b"]}
+    page, _ = await run(
+        account, "objects update", note, dry_run=True, **change
+    )
+    plan = json.loads(page)
+    sent = {**change, "digest": plan["digest"], "confirm": "x"}
+    for age, code in ((299, "confirm_mismatch"), (300, "digest_expired")):
+        clock["now"] = 3000.0 + age
+        page, _ = await run(account, "objects update", note, **sent)
+        assert json.loads(page)["error"]["code"] == code
+    assert plan["expires_in_seconds"] == 300
+
+
+BATCH = "/crm/v3/objects/:kind/batch/create"
+LINK = "/crm/v4/objects/:kind/:id/associations/default/:to/:toId"
+NOTES = b'{"properties":{"hs_note_body":"x"}}\n'
+
+
+def _created(count: int) -> dict:
+    rows = [
+        {"id": str(900 + n), "properties": {}, "objectWriteTraceId": str(n)}
+        for n in range(count)
+    ]
+    return {"status": "COMPLETE", "results": rows}
+
+
+async def _ran(account, leaf, stdin):
+    spec = HUBSPOT.spec
+    for word in leaf.split():
+        spec = next(s for s in spec.subcommands if s.name == word)
+    out, io = await HUBSPOT.handlers[leaf].fn(
+        account,
+        [],
+        [],
+        Context(flags={"type": "notes"}, spec=spec, stdin=stdin),
+    )
+    rows = [json.loads(line) for line in (await materialize(out)).splitlines()]
+    return rows, io
+
+
+@pytest.mark.asyncio
+async def test_what_was_written_is_shown_when_a_later_batch_gets_no_answer(
+    faulted,
+):
+    # The first hundred are written, then the connection drops.
+    account, fake = faulted
+    await fake.answer_next("POST", BATCH, 201, _created(100))
+    await fake.answer_next("POST", BATCH, None)
+    rows, io = await _ran(account, "objects create", NOTES * 101)
+    assert [row["ok"] for row in rows] == [True] * 100
+    assert (io.exit_code, bool(io.stderr)) == (1, True)
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_gets_no_answer_at_all_raises(faulted):
+    account, fake = faulted
+    await fake.answer_next("POST", BATCH, None)
+    with pytest.raises(aiohttp.ClientError):
+        await _ran(account, "objects create", NOTES)
+
+
+@pytest.mark.asyncio
+async def test_the_links_made_are_shown_when_a_later_one_gets_no_answer(
+    faulted,
+):
+    # aiohttp sends a PUT again when its connection drops, so both drop.
+    account, fake = faulted
+    second = "/crm/v4/objects/contacts/102/associations/default/deals/302"
+    await fake.answer_next("PUT", LINK, None, times=2, path=second)
+    piped = (
+        b'{"from":"contacts:101","to":"deals:301"}\n'
+        b'{"from":"contacts:102","to":"deals:302"}\n'
+    )
+    rows, io = await _ran(account, "associations create", piped)
+    assert [(row["id"], row["ok"]) for row in rows] == [("301", True)]
+    assert (io.exit_code, bool(io.stderr)) == (1, True)
+
+
+@pytest.mark.asyncio
+async def test_an_error_that_names_no_record_is_each_unanswered_ones(faulted):
+    account, fake = faulted
+    refused = {"status": "error", "category": "RATE_LIMITS", "message": "slow"}
+    answer = {**_created(1), "errors": [refused], "numErrors": 1}
+    await fake.answer_next("POST", BATCH, 207, answer)
+    rows, io = await _ran(account, "objects create", NOTES * 2)
+    assert [row["ok"] for row in rows] == [True, False]
+    assert rows[1]["error"] == {"status": 207, "message": "slow"}
+    assert io.exit_code == 1
 
 
 def test_a_digest_is_for_one_account():
@@ -200,6 +299,8 @@ async def test_links_are_created_one_by_one(account):
         ("objects update", None, {}, "a record ID or records"),
         ("objects update", b"{}", {}, "needs an id"),
         ("objects update", b'{"id":"1"}', {}, "--property or properties"),
+        ("objects update", b'{"id":"1","properties":"ab"}', {}, "JSON object"),
+        ("objects create", b'{"properties":[1]}', {}, "JSON object"),
         ("associations create", None, {}, "--from and --to"),
         ("associations create", b'{"from":"contacts:101"}', {}, "needs a to"),
         ("associations create", b'{"to":9,"from":3}', {}, "needs a from"),

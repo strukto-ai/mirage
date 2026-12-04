@@ -12,18 +12,25 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
+
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.hubspot.client import Row
 from mirage.core.render.json import compact_json_text, json_text
 from mirage.shell.bytes import encode_text
 
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
 
 def _cells_of(row: Row) -> dict[str, str]:
+    # A line break would end the table's row, so a cell spells it out.
     flat = {k: v for k, v in row.items() if k != "properties"}
     if "properties" in row:
         flat = {"id": row.get("id"), **row["properties"]}
     return {
-        key: value if isinstance(value, str) else compact_json_text(value)
+        key: LINE_BREAK.sub(r"\\n", value)
+        if isinstance(value, str)
+        else compact_json_text(value)
         for key, value in flat.items()
         if value is not None
     }
