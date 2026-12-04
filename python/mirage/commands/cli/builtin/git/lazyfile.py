@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-import threading
 from collections import OrderedDict
 
 from mirage.bridge.sync import run_async_from_sync
@@ -37,8 +36,8 @@ class LazyFile:
     side in a pack cost one fetch: the same trick git plays with mmap
     windows, minus the kernel doing it for us. A read longer than a few
     blocks goes straight to the file and keeps nothing, as TypeScript's
-    ``readBlocks`` does. Every read names its own offset, so readers on
-    several threads share the cache and no position.
+    ``readBlocks`` does. Every read names its own offset, so there is no
+    shared position to move.
 
     Blocking by design. The dulwich object store is synchronous, so the
     caller runs it on a worker thread and each fetch is marshalled back
@@ -63,7 +62,6 @@ class LazyFile:
         self._size = size
         self._loop = loop
         self._blocks: OrderedDict[int, bytes] = OrderedDict()
-        self._lock = threading.Lock()
 
     def _fetch(self, offset: int, size: int) -> bytes:
         """Read a range of the file from the mount.
@@ -82,18 +80,15 @@ class LazyFile:
         Args:
             index (int): block number, counted in PACK_BLOCK-sized units.
         """
-        with self._lock:
-            cached = self._blocks.get(index)
-            if cached is not None:
-                self._blocks.move_to_end(index)
-                return cached
+        cached = self._blocks.get(index)
+        if cached is not None:
+            self._blocks.move_to_end(index)
+            return cached
         start = index * PACK_BLOCK
         data = self._fetch(start, min(PACK_BLOCK, self._size - start))
-        with self._lock:
-            self._blocks[index] = data
-            self._blocks.move_to_end(index)
-            while len(self._blocks) > PACK_BLOCKS:
-                self._blocks.popitem(last=False)
+        if len(self._blocks) >= PACK_BLOCKS:
+            self._blocks.popitem(last=False)
+        self._blocks[index] = data
         return data
 
     def read_at(self, offset: int, size: int) -> bytes:
