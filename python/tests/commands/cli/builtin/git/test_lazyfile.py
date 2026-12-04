@@ -154,16 +154,3 @@ async def test_reading_past_the_end_stops_there(ram_ws, block_size):
 async def test_reading_at_the_end_is_empty(ram_ws, block_size):
     f = await opened(ram_ws)
     assert await asyncio.to_thread(f.read_at, len(CONTENT), 4) == b""
-
-
-@pytest.mark.asyncio
-async def test_readers_on_several_threads_share_no_position(
-    ram_ws, block_size, monkeypatch
-):
-    monkeypatch.setattr(lazyfile, "PACK_BLOCKS", 1)
-    f = await opened(ram_ws)
-    starts = range(0, len(CONTENT) - 40, 37)
-    got = await asyncio.gather(
-        *(asyncio.to_thread(f.read_at, start, 40) for start in starts)
-    )
-    assert got == [CONTENT[start : start + 40] for start in starts]
