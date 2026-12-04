@@ -272,6 +272,14 @@ jobs:
       # runner keeps going after a failure and fails the step at the end,
       # so one stale truth file reports every other one in the same run
       # instead of hiding the examples listed below it.
+      #
+      # The first list holds everything it uses in memory or in a temporary
+      # directory of its own, so four of them run at a time, one a core:
+      # one after another, the 27 examples took three to four minutes of a
+      # runner that used a single core. Each one's output is printed whole,
+      # in the order listed. The second list runs one at a time: the Redis
+      # examples share the job's one Redis, and the disk notifications wait
+      # on the clock.
       - name: Examples (output checked against integ/ truth files)
         if: matrix.examples
         run: |
@@ -279,28 +287,40 @@ jobs:
           run() {
             python3 integ/check_example.py "$1" --variant typescript || bad=1
           }
-          run integ/truth/typescript/ram.json
-          run integ/truth/typescript/ram_vfs.json
-          run integ/truth/typescript/disk.json
-          run integ/truth/typescript/disk_vfs.json
+          apart=(
+            integ/truth/typescript/ram.json
+            integ/truth/typescript/ram_vfs.json
+            integ/truth/typescript/disk.json
+            integ/truth/typescript/disk_vfs.json
+            integ/truth/permissions.json
+            integ/truth/policy.json
+            integ/truth/policy_yaml.json
+            integ/truth/ask.json
+            integ/truth/ask_pending.json
+            integ/truth/typescript/custom_command.json
+            integ/truth/custom_vfs.json
+            integ/truth/custom_cli.json
+            integ/truth/session.json
+            integ/truth/typescript/filetype.json
+            integ/truth/ram_python.json
+            integ/truth/typescript/pyodide_basic.json
+            integ/truth/typescript/pyodide_env.json
+            integ/truth/typescript/pyodide_heredoc.json
+            integ/truth/typescript/pyodide_script.json
+            integ/truth/typescript/pyodide_ram.json
+            integ/truth/typescript/pyodide_vfs.json
+          )
+          logs=$(mktemp -d)
+          for i in "${!apart[@]}"; do
+            while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
+            ( python3 integ/check_example.py "${apart[$i]}" --variant typescript > "$logs/$i.log" 2>&1 || touch "$logs/$i.failed" ) &
+          done
+          wait
+          for i in "${!apart[@]}"; do
+            cat "$logs/$i.log"
+            [ ! -e "$logs/$i.failed" ] || bad=1
+          done
           run integ/truth/events_delta.json
-          run integ/truth/permissions.json
-          run integ/truth/policy.json
-          run integ/truth/policy_yaml.json
-          run integ/truth/ask.json
-          run integ/truth/ask_pending.json
-          run integ/truth/typescript/custom_command.json
-          run integ/truth/custom_vfs.json
-          run integ/truth/custom_cli.json
-          run integ/truth/session.json
-          run integ/truth/typescript/filetype.json
-          run integ/truth/ram_python.json
-          run integ/truth/typescript/pyodide_basic.json
-          run integ/truth/typescript/pyodide_env.json
-          run integ/truth/typescript/pyodide_heredoc.json
-          run integ/truth/typescript/pyodide_script.json
-          run integ/truth/typescript/pyodide_ram.json
-          run integ/truth/typescript/pyodide_vfs.json
           run integ/truth/typescript/redis.json
           run integ/truth/typescript/redis_index.json
           run integ/truth/typescript/redis_cache.json
