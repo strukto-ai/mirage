@@ -82,7 +82,7 @@ async def test_a_batch_reports_each_record(account):
         confirm="2",
         **change,
     )
-    written, missing = [json.loads(line) for line in page.splitlines()]
+    written, missing = (json.loads(line) for line in page.splitlines())
     assert (written["ok"], missing["ok"], code) == (True, False, 1)
     assert "Could not get some NOTE objects" in missing["error"]["message"]
 
