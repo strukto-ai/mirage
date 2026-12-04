@@ -50,7 +50,7 @@ VFS_MD = """\
   new `<title>` with the same folder, date and id to rename it."""
 
 
-APP = GoogleApp[GSlidesAccessor](
+APP: GoogleApp[GSlidesAccessor] = GoogleApp(
     mime=MIME,
     vocabulary=SLIDES_WORDS,
     make_filename=make_filename,

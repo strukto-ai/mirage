@@ -14,11 +14,10 @@
 
 import pytest
 
-from mirage.accessor.gdocs import GDocsAccessor
 from mirage.core.gdocs.constants import MIME
-from mirage.core.google.events import app_delta_hook
 from mirage.types import FileChangeKind, PathSpec
 from mirage.utils.key_prefix import mount_key
+from mirage.vfs.gdocs import GDocsConfig, GDocsVFS
 from mirage.vfs.gdocs.doc_entry import make_filename
 
 ROOT = PathSpec(
@@ -60,12 +59,7 @@ async def _shared(google_account, since: str, shared: str) -> None:
 async def test_changes_place_each_doc_where_the_app_lists_it(google_account):
     old = await google_account.create("Plan", MIME)
     sheet = await google_account.create("Budget", SHEET)
-    manager = google_account.token_manager()
-    hook = app_delta_hook(
-        GDocsAccessor(config=manager.config, token_manager=manager),
-        MIME,
-        make_filename,
-    )
+    hook = GDocsVFS(google_account.config(GDocsConfig)).delta_hook()
     baseline = await hook.pull(ROOT, None)
 
     since = await _page_token(google_account)

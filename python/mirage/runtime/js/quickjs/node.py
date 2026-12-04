@@ -17,8 +17,10 @@ from importlib.resources import files
 
 # Node's common APIs over qjs's std and os, as a function that takes the
 # program's argv and script path. The TypeScript build embeds this file too.
-NODE_SHIM = (files("mirage.runtime.js.quickjs") / "shim.js").read_text(
-    encoding="utf-8"
+NODE_SHIM = (
+    (files("mirage.runtime.js.quickjs") / "shim.js")
+    .read_bytes()
+    .decode("utf-8")
 )
 
 

@@ -50,7 +50,7 @@ VFS_MD = """\
   new `<title>` with the same folder, date and id to rename it."""
 
 
-APP = GoogleApp[GDocsAccessor](
+APP: GoogleApp[GDocsAccessor] = GoogleApp(
     mime=MIME,
     vocabulary=DOCS_WORDS,
     make_filename=make_filename,
