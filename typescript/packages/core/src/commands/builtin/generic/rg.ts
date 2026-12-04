@@ -73,11 +73,11 @@ import { type LinkResolver, linkResolver, mountsOf, dispatchOf, mountRoot } from
 import { formatRecords } from '../utils/output.ts'
 import { isStdin, stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
-import { CycleError, gnuBasename } from '../../../utils/path.ts'
+import { gnuBasename } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
-import { type Files, readerOf } from '../../../workspace/files.ts'
+import type { Files } from '../../../workspace/files.ts'
 
 const ENC = new TextEncoder()
 // ripgrep's own words for a line with no pattern, exit 2 (14.1.1).
@@ -394,23 +394,13 @@ export async function ignoreRules(
   return new IgnoreRules(lines)
 }
 
-// How a walk finds mount scopes and reads their ignore files. Mirrors
-// Python's _MountIgnoreReader.
-class MountIgnoreReader implements IgnoreReader {
-  private readonly namespace
+// Read ignore files through the dispatcher and bound parent discovery.
+// Mirrors Python's _DispatchReader.
+class DispatchReader implements IgnoreReader {
+  constructor(private readonly vfs: Files) {}
 
-  constructor(private readonly vfs: Files) {
-    this.namespace = readerOf(vfs)
-  }
-
-  scopeRoot(path: string): string | null {
-    try {
-      return this.namespace.mountOf(this.namespace.follow(path))
-    } catch (err) {
-      if (!(err instanceof CycleError)) throw err
-      console.debug(`rg: ignore scope of ${path}: ${String(err)}`)
-      return null
-    }
+  scopeRoot(path: string): string {
+    return this.vfs.mountOf(path) ?? '/'
   }
 
   async read(path: string): Promise<Uint8Array | null> {
@@ -441,7 +431,7 @@ class MountIgnoreReader implements IgnoreReader {
  * Mirrors Python's ignore_reader.
  */
 export function ignoreReader(vfs: Files | undefined): IgnoreReader | null {
-  return vfs === undefined ? null : new MountIgnoreReader(vfs)
+  return vfs === undefined ? null : new DispatchReader(vfs)
 }
 
 // Whether -g, --iglob, -t or -T filter the files a walk searches.

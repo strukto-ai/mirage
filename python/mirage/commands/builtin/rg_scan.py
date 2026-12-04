@@ -259,15 +259,11 @@ def on_other_mount(root_of: MountRoot, home: str, path: str) -> bool:
 class IgnoreReader(Protocol):
     """How a walk reads ignore files."""
 
-    def scope_root(self, path: str) -> str | None:
-        """The root of the ignore scope containing the path's target.
-
-        A walk reads ancestor rules up to this root and starts a fresh
-        stack when it enters another scope. Ignore files and repository
-        markers count only in the scope of the directory naming them.
+    def scope_root(self, path: str) -> str:
+        """The highest directory to check for parent ignores.
 
         Args:
-            path (str): a virtual path, possibly through a link.
+            path (str): the starting directory's virtual path.
         """
 
     async def read(self, path: str) -> bytes | None:
@@ -292,25 +288,6 @@ def _joined(dir_: str, name: str) -> str:
     return f"/{name}" if dir_ == "/" else f"{dir_}/{name}"
 
 
-def _local_metadata(
-    dir_: str, names: frozenset[str], name: str, reader: IgnoreReader
-) -> bool:
-    """Whether the listing names metadata owned by the walk's scope.
-
-    Args:
-        dir_ (str): the containing directory's virtual path.
-        names (frozenset[str]): the names in that directory.
-        name (str): the metadata path, relative to that directory.
-        reader (IgnoreReader): how the walk finds the containing scope.
-    """
-    if name.partition("/")[0] not in names:
-        return False
-    scope = reader.scope_root(dir_)
-    return (
-        scope is not None and reader.scope_root(_joined(dir_, name)) == scope
-    )
-
-
 async def dir_rules(
     dir_: str,
     names: frozenset[str],
@@ -328,14 +305,14 @@ async def dir_rules(
     """
 
     async def load(on: bool, name: str) -> IgnoreRules | None:
-        if not on or not _local_metadata(dir_, names, name, reader):
+        if not on or name.split("/")[0] not in names:
             return None
         data = await reader.read(_joined(dir_, name))
         if data is None:
             return None
         return IgnoreRules(ignore_lines(data, sources.bom))
 
-    has_git = _local_metadata(dir_, names, _GIT_DIR, reader)
+    has_git = _GIT_DIR in names
     custom = (
         None
         if sources.custom is None
@@ -356,10 +333,11 @@ async def dir_rules(
 async def root_stack(
     root: str, sources: IgnoreSources, reader: IgnoreReader
 ) -> IgnoreStack:
-    """The stack a walk of ``root`` starts from, nearest parents first.
-
-    A repository still counts with parents off, as the ignore crate
-    keeps ``.git`` while dropping its rules. Each ancestor is listed once.
+    """The parent ignore stack for ``root``, up to its mount root. With
+    parents off a repository above still counts, so a ``.gitignore`` below
+    it applies, as the ignore crate keeps its parents' ``.git`` while it
+    drops their rules. Each is listed once, so a file no listing names
+    costs no read.
 
     Args:
         root (str): the walk's root.
@@ -372,7 +350,7 @@ async def root_stack(
         return stack
     above: list[str] = []
     dir_ = root
-    boundary = reader.scope_root(root) or root
+    boundary = reader.scope_root(root)
     while dir_ not in ("/", boundary):
         dir_ = posixpath.dirname(dir_) or "/"
         above.append(dir_)
@@ -381,7 +359,7 @@ async def root_stack(
         if names is None:
             continue
         if not sources.parents:
-            if _local_metadata(dir_, names, _GIT_DIR, reader):
+            if _GIT_DIR in names:
                 stack = stack.within(
                     DirRules(dir_, True, None, None, None, None)
                 )
@@ -487,11 +465,12 @@ async def walk_haystacks(
         None if ignore is None else ignore[1],
         notes,
     )
-    stack = (
-        None
-        if ignore is None
-        else await walker.starting_stack(root, ignore[0])
-    )
+    stack = None if ignore is None else await root_stack(root, *ignore)
+    if stack is not None:
+        for layer in reversed(stack.layers):
+            said = ignore_errors(layer, layer.dir, stack.sources.custom)
+            if said and (warnings is None or f"rg: {said}" not in warnings):
+                walker.warn(f"rg: {said}")
     top = walker.named(shown_root)
     async for found in walker.below(
         root, root, shown_root, 0, ((root, top),), False, stack
@@ -600,55 +579,6 @@ class _Walker:
             and self.resolver.links.stat_at(virtual) is not None
         )
 
-    async def starting_stack(
-        self, root: str, sources: IgnoreSources
-    ) -> IgnoreStack | None:
-        """Read ancestor rules for a walk starting at ``root`` and report errors.
-
-        Args:
-            root (str): the starting directory, with links resolved.
-            sources (IgnoreSources): the enabled ignore files.
-        """
-        if self.reader is None:
-            return None
-        stack = await root_stack(root, sources, self.reader)
-        for layer in reversed(stack.layers):
-            said = ignore_errors(layer, layer.dir, sources.custom)
-            if said and (
-                self.warnings is None or f"rg: {said}" not in self.warnings
-            ):
-                self.warn(f"rg: {said}")
-        return stack
-
-    def other_scope(self, scope: str | None, path: str) -> bool:
-        """Whether ``path`` belongs to a different ignore scope.
-
-        Args:
-            scope (str | None): the current scope root.
-            path (str): the entry's path, with links resolved.
-        """
-        return (
-            self.reader is not None and self.reader.scope_root(path) != scope
-        )
-
-    def entry_stack(
-        self, stack: IgnoreStack | None, scope: str | None, path: str
-    ) -> IgnoreStack | None:
-        """The rules and repository state a visited entry inherits.
-
-        Args:
-            stack (IgnoreStack | None): the rules in the parent directory.
-            scope (str | None): the parent's ignore scope root.
-            path (str): the entry's path, with links resolved.
-        """
-        if (
-            stack is not None
-            and stack.layers
-            and self.other_scope(scope, path)
-        ):
-            return IgnoreStack(stack.sources)
-        return stack
-
     async def below(
         self,
         here: str,
@@ -678,8 +608,9 @@ class _Walker:
                 dispatcher rather than the operand's backend.
             stack (IgnoreStack | None): the ignore files above ``here``.
             logical (str | None): ``base`` as walked, through the links
-                that led to it within the same scope, which the ignore
-                files match. None to match against ``base``.
+                that led to it, which the ignore files match: the ignore
+                crate matches the walked path, not where a link leads.
+                None when ``base`` is.
         """
         walked = base if logical is None else logical
         if self.walk.max_depth is not None and depth >= self.walk.max_depth:
@@ -698,13 +629,6 @@ class _Walker:
         rules = await self.rules(
             respell_one(here, base, walked), entries, stack, chain[0][1]
         )
-        scope = None
-        if (
-            rules is not None
-            and (rules.layers or self.follow)
-            and self.reader is not None
-        ):
-            scope = self.reader.scope_root(here)
         for entry in entries:
             # box/dropbox readdir marks folders with a trailing slash.
             child = entry.rstrip("/") or entry
@@ -713,7 +637,7 @@ class _Walker:
             if self.is_link(child):
                 if self.follow:
                     async for found in self.through(
-                        child, shown, depth, chain, rules, ruled, scope
+                        child, shown, depth, chain, rules, ruled
                     ):
                         yield found
                 continue
@@ -730,11 +654,8 @@ class _Walker:
             name = posixpath.basename(child)
             candidate = walk_candidate(shown, self.cwd)
             is_dir = s.type == FileType.DIRECTORY
-            child_rules = self.entry_stack(rules, scope, child)
             files = (
-                Verdict.NONE
-                if child_rules is None
-                else child_rules.verdict(ruled, is_dir)
+                Verdict.NONE if rules is None else rules.verdict(ruled, is_dir)
             )
             if is_dir:
                 if self.boundary is not None and self.boundary(child):
@@ -747,7 +668,7 @@ class _Walker:
                         depth + 1,
                         ((child, self.named(shown)), *chain),
                         linked,
-                        child_rules,
+                        rules,
                         logical,
                     ):
                         yield found
@@ -764,7 +685,6 @@ class _Walker:
         chain: tuple[tuple[str, str], ...],
         rules: IgnoreStack | None,
         ruled: str,
-        scope: str | None,
     ) -> AsyncIterator[Haystack]:
         """What -L walks in place of one link.
 
@@ -781,7 +701,6 @@ class _Walker:
                 every one above it, nearest first.
             rules (IgnoreStack | None): that directory's ignore files.
             ruled (str): the link's path as walked, which they match.
-            scope (str | None): that directory's ignore scope root.
         """
         resolver = self.resolver
         if resolver is None:
@@ -796,16 +715,7 @@ class _Walker:
         name = posixpath.basename(link)
         candidate = walk_candidate(shown, self.cwd)
         is_dir = s.type == FileType.DIRECTORY
-        enters_scope = (
-            rules is not None
-            and (is_dir or bool(rules.layers))
-            and self.other_scope(scope, target)
-        )
-        files = (
-            Verdict.NONE
-            if enters_scope or rules is None
-            else rules.verdict(ruled, is_dir)
-        )
+        files = Verdict.NONE if rules is None else rules.verdict(ruled, is_dir)
         if is_dir:
             for above, spelled in chain:
                 if above == target:
@@ -814,16 +724,6 @@ class _Walker:
             if self.boundary is not None and self.boundary(target):
                 return
             if self.walk.admits(candidate, name, True, files):
-                if (
-                    self.walk.max_depth is not None
-                    and depth + 1 >= self.walk.max_depth
-                ):
-                    return
-                child_rules = (
-                    await self.starting_stack(target, rules.sources)
-                    if enters_scope and rules is not None
-                    else rules
-                )
                 async for found in self.below(
                     target,
                     target,
@@ -831,8 +731,8 @@ class _Walker:
                     depth + 1,
                     ((target, named), *chain),
                     True,
-                    child_rules,
-                    None if enters_scope else ruled,
+                    rules,
+                    ruled,
                 ):
                     yield found
         elif s.type is FileType.FILE and self.walk.admits_file(

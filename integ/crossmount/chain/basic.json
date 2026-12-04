@@ -18,7 +18,7 @@
       ]
     },
     {
-      "id": "chain_search_requires_git_within_the_mount",
+      "id": "chain_search_ignores_git_above_its_starting_mount",
       "seq": 15600999,
       "targets": [
         "ram-chain"
@@ -29,25 +29,6 @@
         "stdout": "/workspace/search_git/x.txt:foo\n",
         "stderr": ""
       }
-    },
-    {
-      "id": "chain_search_starts_fresh_in_a_nested_mount",
-      "seq": 15600997,
-      "targets": [
-        "ram-chain"
-      ],
-      "command": "mkdir -p /workspace/.git/info /workspace/local /workspace/workspace2/local && touch /workspace/.git/info/exclude && printf 'inherited.txt\\nworkspace2/\\n' > /workspace/.ignore && printf 'repo.txt\\n' > /workspace/workspace2/.gitignore && printf 'explicit.txt\\n' > /search.rules && printf 'hit\\n' > /workspace/local/inherited.txt && for name in inherited repo explicit glob upper; do printf 'hit\\n' > \"/workspace/workspace2/local/$name.txt\"; done && unsorted=$(rg -l hit /workspace) && sorted=$(rg -l --sort path hit /workspace) && test \"$(printf '%s\\n' \"$unsorted\" | sort)\" = \"$sorted\" && printf '%s\\n' \"$sorted\" && rg -l --sort path --ignore-file /search.rules -g '!glob.txt' --iglob '!UPPER.txt' hit /workspace && rm /workspace/.ignore /workspace/workspace2/.gitignore /search.rules && rm -r /workspace/.git /workspace/local /workspace/workspace2/local",
-      "expect": {
-        "exit": 0,
-        "stdout": "/workspace/workspace2/local/explicit.txt\n/workspace/workspace2/local/glob.txt\n/workspace/workspace2/local/inherited.txt\n/workspace/workspace2/local/repo.txt\n/workspace/workspace2/local/upper.txt\n/workspace/workspace2/local/inherited.txt\n/workspace/workspace2/local/repo.txt\n",
-        "stderr": ""
-      },
-      "flags": [
-        "sort",
-        "ignore_file",
-        "glob",
-        "iglob"
-      ]
     },
     {
       "id": "chain_seed",

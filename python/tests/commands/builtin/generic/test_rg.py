@@ -19,7 +19,6 @@ from mirage.types import (
     PathSpec,
     WalkErrno,
 )
-from mirage.vfs.document.document import DocumentVFS
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
@@ -623,98 +622,6 @@ async def test_rg_leaves_the_machine_above_the_search_mount_asleep():
         assert await result.stdout_str() == "x.txt:foo\n"
         assert await result.stderr_str() == ""
         assert box.exec_calls == before
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_rg_treats_a_mounted_file_as_its_own_ignore_scope():
-    ws = Workspace(
-        {
-            "/": RAMVFS(),
-            "/mounted.md": DocumentVFS(
-                "mounted.md", lambda: "scope-content\n", "test"
-            ),
-        },
-        mode=MountMode.WRITE,
-    )
-    try:
-        setup = await ws.shell(
-            "printf 'mounted.md\\nalias.md\\nordinary.md\\n' > /.ignore && "
-            "printf 'scope-content\\n' > /ordinary.md && "
-            "ln -s /mounted.md /alias.md"
-        )
-        assert setup.exit_code == 0
-        result = await ws.shell("rg -L --sort path scope-content /")
-        assert result.exit_code == 0
-        assert await result.stdout_str() == (
-            "/alias.md:scope-content\n/mounted.md:scope-content\n"
-        )
-        assert await result.stderr_str() == ""
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_rg_reads_ignore_metadata_only_from_its_scope():
-    ws = Workspace(
-        {
-            "/": RAMVFS(),
-            "/.git": RAMVFS(),
-            "/.ignore": DocumentVFS(".ignore", lambda: "dot.txt\n", "test"),
-        },
-        mode=MountMode.WRITE,
-    )
-    try:
-        setup = await ws.shell(
-            "mkdir /nested && printf 'repo.txt\\n' > /nested/.gitignore && "
-            "printf 'alias.txt\\n' > /.git/rules && ln -s /.git/rules /.rgignore && "
-            "for name in alias dot repo; do "
-            'printf "scope-content\\n" > "/nested/$name.txt"; done'
-        )
-        assert setup.exit_code == 0
-        for command in (
-            "rg --sort path scope-content /",
-            "rg --sort path --no-ignore-parent scope-content /nested",
-        ):
-            result = await ws.shell(command)
-            assert result.exit_code == 0
-            assert await result.stdout_str() == (
-                "/nested/alias.txt:scope-content\n"
-                "/nested/dot.txt:scope-content\n"
-                "/nested/repo.txt:scope-content\n"
-            )
-            assert await result.stderr_str() == ""
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
-async def test_rg_uses_destination_ignores_through_cross_mount_directory_links():
-    ws = Workspace({"/": RAMVFS(), "/remote": RAMVFS()}, mode=MountMode.WRITE)
-    try:
-        setup = await ws.shell(
-            "mkdir -p /scan /remote/.git /remote/sub && "
-            "printf 'alias/\\n' > /scan/.ignore && "
-            "printf '/sub/outer.txt\\n' > /remote/.ignore && "
-            "printf 'repo.txt\\n' > /remote/sub/.gitignore && "
-            "for name in keep outer repo; do "
-            'printf "scope-content\\n" > "/remote/sub/$name.txt"; done && '
-            "ln -s /remote/sub /scan/alias"
-        )
-        assert setup.exit_code == 0
-        for command in (
-            "rg --sort path scope-content /scan/alias",
-            "rg -L --sort path scope-content /scan",
-            "rm /scan/.ignore && rg -L --sort path scope-content /scan",
-        ):
-            result = await ws.shell(command)
-            assert result.exit_code == 0
-            assert (
-                await result.stdout_str()
-                == "/scan/alias/keep.txt:scope-content\n"
-            )
-            assert await result.stderr_str() == ""
     finally:
         await ws.close()
 

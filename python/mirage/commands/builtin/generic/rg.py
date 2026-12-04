@@ -101,9 +101,8 @@ from mirage.types import (
     PolymorphicReadFn,
 )
 from mirage.utils.compress import GzipDataError, gunzip_stream
-from mirage.utils.path import CycleError
 from mirage.view.types import MountView
-from mirage.workspace.files import Files, reader_of
+from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)
 
@@ -505,8 +504,8 @@ async def ignore_rules(
     return IgnoreRules(lines)
 
 
-class _MountIgnoreReader:
-    """How a walk finds mount scopes and reads their ignore files.
+class _DispatchReader:
+    """Read ignore files through the dispatcher and bound parent discovery.
 
     Args:
         vfs (Files): the session's files.
@@ -514,20 +513,14 @@ class _MountIgnoreReader:
 
     def __init__(self, vfs: Files) -> None:
         self._vfs = vfs
-        self._namespace = reader_of(vfs)
 
-    def scope_root(self, path: str) -> str | None:
-        """The root of the mount serving the path.
+    def scope_root(self, path: str) -> str:
+        """The root of the mount serving the starting directory.
 
         Args:
-            path (str): a virtual path, possibly through a link.
+            path (str): the starting directory's virtual path.
         """
-        try:
-            target = self._namespace.follow(path)
-        except CycleError as exc:
-            logger.debug("ignore scope of %s: %s", path, exc)
-            return None
-        return self._namespace.mount_of(target)
+        return self._vfs.mount_of(path) or "/"
 
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when it is not there.
@@ -564,7 +557,7 @@ def ignore_reader(vfs: Files | None) -> IgnoreReader | None:
     Args:
         vfs (Files | None): the session's files.
     """
-    return None if vfs is None else _MountIgnoreReader(vfs)
+    return None if vfs is None else _DispatchReader(vfs)
 
 
 def filters_files(f: RgFlags) -> bool:

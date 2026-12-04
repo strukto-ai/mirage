@@ -18,7 +18,6 @@ import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { OpenStream } from '../../../rs/stream.ts'
-import { DocumentVFS } from '../../../vfs/document/document.ts'
 import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -45,90 +44,6 @@ it('leaves the machine above the search mount asleep', async () => {
     expect(DEC.decode(result.stdout)).toBe('x.txt:foo\n')
     expect(DEC.decode(result.stderr)).toBe('')
     expect(box.execCalls).toBe(before)
-  } finally {
-    await ws.close()
-  }
-})
-
-it('treats a mounted file as its own ignore scope', async () => {
-  const ws = new Workspace(
-    {
-      '/': new RAMVFS(),
-      '/mounted.md': new DocumentVFS('mounted.md', () => 'scope-content\n', 'test'),
-    },
-    { mode: MountMode.WRITE },
-  )
-  try {
-    const setup = await ws.shell(
-      "printf 'mounted.md\\nalias.md\\nordinary.md\\n' > /.ignore && " +
-        "printf 'scope-content\\n' > /ordinary.md && ln -s /mounted.md /alias.md",
-    )
-    expect(setup.exitCode).toBe(0)
-    const result = await ws.shell('rg -L --sort path scope-content /')
-    expect(result.exitCode).toBe(0)
-    expect(DEC.decode(result.stdout)).toBe('/alias.md:scope-content\n/mounted.md:scope-content\n')
-    expect(DEC.decode(result.stderr)).toBe('')
-  } finally {
-    await ws.close()
-  }
-})
-
-it('reads ignore metadata only from its scope', async () => {
-  const ws = new Workspace(
-    {
-      '/': new RAMVFS(),
-      '/.git': new RAMVFS(),
-      '/.ignore': new DocumentVFS('.ignore', () => 'dot.txt\n', 'test'),
-    },
-    { mode: MountMode.WRITE },
-  )
-  try {
-    const setup = await ws.shell(
-      "mkdir /nested && printf 'repo.txt\\n' > /nested/.gitignore && " +
-        "printf 'alias.txt\\n' > /.git/rules && ln -s /.git/rules /.rgignore && " +
-        'for name in alias dot repo; do printf "scope-content\\n" > "/nested/$name.txt"; done',
-    )
-    expect(setup.exitCode).toBe(0)
-    for (const command of [
-      'rg --sort path scope-content /',
-      'rg --sort path --no-ignore-parent scope-content /nested',
-    ]) {
-      const result = await ws.shell(command)
-      expect(result.exitCode).toBe(0)
-      expect(DEC.decode(result.stdout)).toBe(
-        '/nested/alias.txt:scope-content\n/nested/dot.txt:scope-content\n/nested/repo.txt:scope-content\n',
-      )
-      expect(DEC.decode(result.stderr)).toBe('')
-    }
-  } finally {
-    await ws.close()
-  }
-})
-
-it('uses destination ignores through cross-mount directory links', async () => {
-  const ws = new Workspace(
-    { '/': new RAMVFS(), '/remote': new RAMVFS() },
-    { mode: MountMode.WRITE },
-  )
-  try {
-    const setup = await ws.shell(
-      "mkdir -p /scan /remote/.git /remote/sub && printf 'alias/\\n' > /scan/.ignore && " +
-        "printf '/sub/outer.txt\\n' > /remote/.ignore && " +
-        "printf 'repo.txt\\n' > /remote/sub/.gitignore && " +
-        'for name in keep outer repo; do printf "scope-content\\n" > "/remote/sub/$name.txt"; done && ' +
-        'ln -s /remote/sub /scan/alias',
-    )
-    expect(setup.exitCode).toBe(0)
-    for (const command of [
-      'rg --sort path scope-content /scan/alias',
-      'rg -L --sort path scope-content /scan',
-      'rm /scan/.ignore && rg -L --sort path scope-content /scan',
-    ]) {
-      const result = await ws.shell(command)
-      expect(result.exitCode).toBe(0)
-      expect(DEC.decode(result.stdout)).toBe('/scan/alias/keep.txt:scope-content\n')
-      expect(DEC.decode(result.stderr)).toBe('')
-    }
   } finally {
     await ws.close()
   }

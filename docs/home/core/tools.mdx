@@ -1017,7 +1017,7 @@ promise every option of the original program.
 
 `egrep`, `fgrep` and `rgrep` invoke `grep` with `-E`, `-F` and `-r` respectively. `zcmp` and `zdiff` compare gzip files with `cmp` and `diff`. Compressed-file search is covered under [Data & Network](/home/core/data#archives-and-compression).
 
-For `rg`, each mount has its own ignore rules and repository state. A search reads parent directories only up to its starting mount root, and entering another mount starts with that mount's rules. Ripgrep can inherit ignore rules and find a repository above that boundary on a regular filesystem. A `.git` in one mount cannot enable `.gitignore` in another when a repository is required. Command-line filters apply throughout the search.
+`rg` reads parent ignore files and looks for `.git` only up to the starting mount's root. Ripgrep can search parents all the way to `/`. Rules and repository state found while walking downward apply across mounts, as in ripgrep.
 
 ## Text processing
 

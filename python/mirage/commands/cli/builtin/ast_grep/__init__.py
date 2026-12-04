@@ -523,7 +523,7 @@ class _FilesReader:
         self._max_memory = max_memory
 
     def scope_root(self, path: str) -> str:
-        """Ast-grep uses one workspace-wide ignore scope.
+        """Ast-grep checks parents up to the workspace root.
 
         Args:
             path (str): a virtual path in the workspace.

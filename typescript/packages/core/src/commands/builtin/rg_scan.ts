@@ -153,15 +153,10 @@ function byName(a: string, b: string): number {
   return x < y ? -1 : x > y ? 1 : 0
 }
 
-/** How a walk reads ignore files. */
+/** How a walk reads ignore files: a file's bytes (null when it is not there) and a directory's entry names (null when it cannot be listed). */
 export interface IgnoreReader {
-  /**
-   * The root of the ignore scope containing the path's target. A walk reads
-   * ancestor rules up to this root and starts a fresh stack when it enters
-   * another scope. Ignore files and repository markers count only in the
-   * scope of the directory naming them.
-   */
-  scopeRoot(path: string): string | null
+  /** The highest directory to check for parent ignores. */
+  scopeRoot(path: string): string
   read(path: string): Promise<Uint8Array | null>
   names(dir: string): Promise<ReadonlySet<string> | null>
 }
@@ -170,18 +165,6 @@ const GIT_DIR = '.git'
 
 function joined(dir: string, name: string): string {
   return dir === '/' ? `/${name}` : `${dir}/${name}`
-}
-
-// Whether the listing names metadata owned by the walk's scope.
-function localMetadata(
-  dir: string,
-  names: ReadonlySet<string>,
-  name: string,
-  reader: IgnoreReader,
-): boolean {
-  if (!names.has(name.split('/')[0] ?? name)) return false
-  const scope = reader.scopeRoot(dir)
-  return scope !== null && reader.scopeRoot(joined(dir, name)) === scope
 }
 
 /**
@@ -196,11 +179,11 @@ export async function dirRules(
   reader: IgnoreReader,
 ): Promise<DirRules | null> {
   const load = async (on: boolean, name: string): Promise<IgnoreRules | null> => {
-    if (!on || !localMetadata(dir, names, name, reader)) return null
+    if (!on || !names.has(name.split('/')[0] ?? name)) return null
     const data = await reader.read(joined(dir, name))
     return data === null ? null : new IgnoreRules(ignoreLines(data, sources.bom))
   }
-  const hasGit = localMetadata(dir, names, GIT_DIR, reader)
+  const hasGit = names.has(GIT_DIR)
   const rules: DirRules = {
     dir,
     hasGit,
@@ -214,11 +197,11 @@ export async function dirRules(
 }
 
 /**
- * The stack a walk of `root` starts from, nearest parents first.
- *
- * A repository still counts with parents off, as the ignore crate keeps
- * `.git` while dropping its rules. Each ancestor is listed once.
- * Mirrors Python's root_stack.
+ * The parent ignore stack for `root`, up to its mount root. With
+ * parents off a repository above still counts, so a `.gitignore` below it
+ * applies, as the ignore crate keeps its parents' `.git` while it drops
+ * their rules. Each is listed once, so a file no listing names costs no
+ * read. Mirrors Python's root_stack.
  */
 export async function rootStack(
   root: string,
@@ -229,7 +212,7 @@ export async function rootStack(
   const repos = sources.vcs && sources.requireGit
   if (root === '/' || !(sources.parents || repos)) return stack
   const above: string[] = []
-  const boundary = reader.scopeRoot(root) ?? root
+  const boundary = reader.scopeRoot(root)
   for (let dir = root; dir !== '/' && dir !== boundary;) {
     dir = dir.slice(0, dir.lastIndexOf('/')) || '/'
     above.push(dir)
@@ -238,7 +221,7 @@ export async function rootStack(
     const names = await reader.names(dir)
     if (names === null) continue
     if (!sources.parents) {
-      if (localMetadata(dir, names, GIT_DIR, reader))
+      if (names.has(GIT_DIR))
         stack = stack.within({
           dir,
           hasGit: true,
@@ -341,7 +324,13 @@ export async function* walkHaystacks(
     ignore?.reader ?? null,
     notes,
   )
-  const stack = ignore === null ? null : await walker.startingStack(root, ignore.sources)
+  const stack = ignore === null ? null : await rootStack(root, ignore.sources, ignore.reader)
+  if (stack !== null) {
+    for (const layer of [...stack.layers].reverse()) {
+      const said = ignoreErrors(layer, layer.dir, stack.sources.custom)
+      if (said !== '' && !(warnings ?? []).includes(`rg: ${said}`)) walker.warn(`rg: ${said}`)
+    }
+  }
   yield* walker.below(root, root, shownRoot, 0, [[root, walker.named(shownRoot)]], false, stack)
 }
 
@@ -402,29 +391,6 @@ class Walker {
     return this.resolver !== null && this.resolver.links.statAt(virtual) !== null
   }
 
-  // Read ancestor rules for a walk starting at `root` and report errors.
-  async startingStack(root: string, sources: IgnoreSources): Promise<IgnoreStack | null> {
-    if (this.reader === null) return null
-    const stack = await rootStack(root, sources, this.reader)
-    for (const layer of [...stack.layers].reverse()) {
-      const said = ignoreErrors(layer, layer.dir, sources.custom)
-      if (said !== '' && !(this.warnings ?? []).includes(`rg: ${said}`)) this.warn(`rg: ${said}`)
-    }
-    return stack
-  }
-
-  // Whether `path` belongs to a different ignore scope.
-  otherScope(scope: string | null, path: string): boolean {
-    return this.reader !== null && this.reader.scopeRoot(path) !== scope
-  }
-
-  // The rules and repository state a visited entry inherits.
-  entryStack(stack: IgnoreStack | null, scope: string | null, path: string): IgnoreStack | null {
-    if (stack !== null && stack.layers.length > 0 && this.otherScope(scope, path))
-      return new IgnoreStack(stack.sources)
-    return stack
-  }
-
   /**
    * The files under one directory the walk lists. `here` has every link
    * resolved; `base` is the path its entries are spelled from (the operand,
@@ -434,8 +400,8 @@ class Walker {
    * back into the walk is caught against. `linked` says the walk reached
    * `here` through a link, so it reads through the dispatcher rather than the
    * operand's backend. `logical` is `base` as walked, through the links that
-   * led to it within the same scope, which the ignore files match (null to
-   * match against `base`).
+   * led to it, which the ignore files match: the ignore crate matches the
+   * walked path, not where a link leads (null when `base` is).
    */
   async *below(
     here: string,
@@ -465,17 +431,13 @@ class Walker {
       stack,
       chain[0]?.[1] ?? here,
     )
-    const scope =
-      rules !== null && (rules.layers.length > 0 || this.follow)
-        ? (this.reader?.scopeRoot(here) ?? null)
-        : null
     for (const entry of entries) {
       // box/dropbox readdir marks folders with a trailing slash.
       const child = entryName(entry) || entry
       const shown = respellOne(child, base, shownBase)
       const ruled = respellOne(child, base, walked)
       if (this.isLink(child)) {
-        if (this.follow) yield* this.through(child, shown, depth, chain, rules, ruled, scope)
+        if (this.follow) yield* this.through(child, shown, depth, chain, rules, ruled)
         continue
       }
       let s: FileStat
@@ -489,8 +451,7 @@ class Walker {
       const name = gnuBasename(child)
       const candidate = walkCandidate(shown, this.cwd)
       const isDir = s.type === FileType.DIRECTORY
-      const childRules = this.entryStack(rules, scope, child)
-      const files = childRules?.verdict(ruled, isDir) ?? Verdict.NONE
+      const files = rules?.verdict(ruled, isDir) ?? Verdict.NONE
       if (isDir) {
         if (this.boundary?.(child) === true) continue
         if (this.walk.admits(candidate, name, true, files)) {
@@ -501,7 +462,7 @@ class Walker {
             depth + 1,
             [[child, this.named(shown)], ...chain],
             linked,
-            childRules,
+            rules,
             logical,
           )
         }
@@ -525,7 +486,6 @@ class Walker {
     chain: readonly (readonly [real: string, named: string])[],
     rules: IgnoreStack | null,
     ruled: string,
-    scope: string | null,
   ): AsyncGenerator<Haystack> {
     const resolver = this.resolver
     if (resolver === null) return
@@ -543,9 +503,7 @@ class Walker {
     const name = gnuBasename(link)
     const candidate = walkCandidate(shown, this.cwd)
     const isDir = s.type === FileType.DIRECTORY
-    const entersScope =
-      rules !== null && (isDir || rules.layers.length > 0) && this.otherScope(scope, target)
-    const files = entersScope ? Verdict.NONE : (rules?.verdict(ruled, isDir) ?? Verdict.NONE)
+    const files = rules?.verdict(ruled, isDir) ?? Verdict.NONE
     if (isDir) {
       const above = chain.find(([real]) => real === target)
       if (above !== undefined) {
@@ -554,8 +512,6 @@ class Walker {
       }
       if (this.boundary?.(target) === true) return
       if (this.walk.admits(candidate, name, true, files)) {
-        if (this.walk.maxDepth !== null && depth + 1 >= this.walk.maxDepth) return
-        const childRules = entersScope ? await this.startingStack(target, rules.sources) : rules
         yield* this.below(
           target,
           target,
@@ -563,8 +519,8 @@ class Walker {
           depth + 1,
           [[target, named], ...chain],
           true,
-          childRules,
-          entersScope ? null : ruled,
+          rules,
+          ruled,
         )
       }
     } else if (s.type === FileType.FILE && this.walk.admitsFile(candidate, name, s, files)) {
