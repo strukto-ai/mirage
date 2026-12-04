@@ -14,7 +14,6 @@
 
 import asyncio
 import struct
-import threading
 from array import array
 from bisect import bisect_right
 from collections.abc import AsyncIterator
@@ -467,7 +466,6 @@ class RangePackData(PackData):
         self._trailer = trailer
         self._index = index
         self._ends: array[int] | None = None
-        self._ends_lock = threading.Lock()
 
     def _buffer(self) -> bytes:
         raise NotImplementedError(
@@ -485,12 +483,12 @@ class RangePackData(PackData):
         Args:
             offset (int): where the object starts.
         """
-        with self._ends_lock:
-            if self._ends is None:
-                self._ends = _sorted_offsets(self._index)
-            ends = self._ends
-        at = bisect_right(ends, offset)
-        return ends[at] if at < len(ends) else self._size - len(self._trailer)
+        if self._ends is None:
+            self._ends = _sorted_offsets(self._index)
+        at = bisect_right(self._ends, offset)
+        if at < len(self._ends):
+            return self._ends[at]
+        return self._size - len(self._trailer)
 
     def get_unpacked_object_at(
         self, offset: int, *, include_comp: bool = False
