@@ -49,6 +49,43 @@ it('leaves the machine above the search mount asleep', async () => {
   }
 })
 
+it("keeps a nested mount run's operand ignores", async () => {
+  const files = new FakeFiles({ '/.ignore': '*.txt\n' })
+  const box = new ScriptedMachine('box', files.answer)
+  const ws = new Workspace(
+    {
+      '/': new MachineVFS({ root: '/' }),
+      '/workspace': new RAMVFS(),
+      '/workspace/m': new RAMVFS(),
+    },
+    { mode: MountMode.WRITE, machines: { box }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    const setup = await ws.shell(
+      "printf '*.log\\n' > /workspace/.ignore && printf 'foo\\n' > /workspace/m/debug.log && printf 'foo\\n' > /workspace/m/a.txt",
+    )
+    expect(setup.exitCode).toBe(0)
+    const before = box.execCalls
+    const walked = await ws.shell('rg foo', { cwd: '/workspace' })
+    expect(DEC.decode(walked.stdout)).toBe('m/a.txt:foo\n')
+    expect(walked.exitCode).toBe(0)
+    const typed = await ws.shell('rg foo m', { cwd: '/workspace' })
+    expect(DEC.decode(typed.stdout).split('\n').filter(Boolean).sort()).toEqual([
+      'm/a.txt:foo',
+      'm/debug.log:foo',
+    ])
+    const both = await ws.shell('rg foo m .', { cwd: '/workspace' })
+    expect(DEC.decode(both.stdout).split('\n').filter(Boolean).sort()).toEqual([
+      './m/a.txt:foo',
+      'm/a.txt:foo',
+      'm/debug.log:foo',
+    ])
+    expect(box.execCalls).toBe(before)
+  } finally {
+    await ws.close()
+  }
+})
+
 it('skips a mount .gitignore when the repository is above the mount', async () => {
   const files = new FakeFiles({ '/.git/info/exclude': '' })
   const box = new ScriptedMachine('box', files.answer)

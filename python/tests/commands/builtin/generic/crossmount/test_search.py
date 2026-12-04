@@ -29,7 +29,7 @@ async def _file(
     return FileStat(name=name, type=FileType.FILE), IOResult()
 
 
-async def _reporting_run(cmd, operands, words, bag, stdin=None):
+async def _reporting_run(cmd, operands, words, bag, stdin=None, **_):
     async def out():
         yield f"{operands[0].virtual}:x\n".encode()
         yield f"{operands[0].virtual}:xx\n".encode()

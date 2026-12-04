@@ -397,10 +397,13 @@ export async function ignoreRules(
 // Read ignore files through the dispatcher and bound parent discovery.
 // Mirrors Python's _DispatchReader.
 class DispatchReader implements IgnoreReader {
-  constructor(private readonly vfs: Files) {}
+  constructor(
+    private readonly vfs: Files,
+    private readonly top: string | undefined,
+  ) {}
 
   scopeRoot(path: string): string {
-    return this.vfs.mountOf(path) ?? '/'
+    return this.top ?? this.vfs.mountOf(path) ?? '/'
   }
 
   async read(path: string): Promise<Uint8Array | null> {
@@ -430,8 +433,8 @@ class DispatchReader implements IgnoreReader {
  * How a walk reads the ignore files it meets, null without the session's files.
  * Mirrors Python's ignore_reader.
  */
-export function ignoreReader(vfs: Files | undefined): IgnoreReader | null {
-  return vfs === undefined ? null : new DispatchReader(vfs)
+export function ignoreReader(vfs: Files | undefined, top?: string): IgnoreReader | null {
+  return vfs === undefined ? null : new DispatchReader(vfs, top)
 }
 
 // Whether -g, --iglob, -t or -T filter the files a walk searches.
@@ -576,7 +579,7 @@ export async function rgGeneric(
       boundary,
       linkResolver(ctx),
       stopped,
-      ignoreReader(ctx.vfs),
+      ignoreReader(ctx.vfs, ctx.scopeRoot),
       notes,
     )
     if (f.sort !== null && f.sort !== 'none' && !(f.sort === 'path' && !f.sortReverse)) {

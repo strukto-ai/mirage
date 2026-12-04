@@ -196,6 +196,7 @@ async def run_search(
         operands: list[PathSpec],
         words: list[str],
         bag: dict[str, FlagValue],
+        scope_root: str | None,
     ) -> CrossResult:
         return await run_single(
             cmd,
@@ -203,6 +204,7 @@ async def run_search(
             words,
             bag,
             stdin=input_source if any(is_stdin(p) for p in operands) else None,
+            scope_root=scope_root,
         )
 
     walk = walk_filter(rg, None, ignores) if rg is not None else None
@@ -322,8 +324,9 @@ async def run_search(
             return
         for path in paths:
             if rg is not None or (grep is not None and grep.recursive):
+                top = None if vfs is None else vfs.mount_of(path)
                 async for scope in owned_scopes(path, dispatch, vfs, admit):
-                    yield scope
+                    yield replace(scope, scope_root=top)
             else:
                 yield OwnedScope(path)
 
@@ -401,7 +404,9 @@ async def run_search(
                         )
                     ):
                         local["with_filename"] = True
-                out, run = await execute(name, [scope.path], texts, local)
+                out, run = await execute(
+                    name, [scope.path], texts, local, scope.scope_root
+                )
                 pieces: AsyncGenerator[bytes, None] = operand_output(
                     name, scope.path, out, run
                 )

@@ -1,6 +1,19 @@
 {
   "cases": [
     {
+      "id": "chain_search_keeps_operand_ignores_in_nested_mounts",
+      "seq": 15600997,
+      "targets": [
+        "ram-chain"
+      ],
+      "command": "mkdir /workspace/workspace2/nested_ignore && printf '*.log\\n' > /workspace/.ignore && printf 'needle\\n' > /workspace/workspace2/nested_ignore/a.txt && printf 'needle\\n' > /workspace/workspace2/nested_ignore/b.log && rg needle /workspace; status=$?; rm /workspace/.ignore; rm -r /workspace/workspace2/nested_ignore; (exit $status)",
+      "expect": {
+        "exit": 0,
+        "stdout": "/workspace/workspace2/nested_ignore/a.txt:needle\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "chain_search_reads_parent_ignores_within_each_mount",
       "seq": 15600998,
       "targets": [

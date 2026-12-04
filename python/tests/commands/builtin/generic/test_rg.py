@@ -627,6 +627,47 @@ async def test_rg_leaves_the_machine_above_the_search_mount_asleep():
 
 
 @pytest.mark.asyncio
+async def test_rg_nested_mount_run_keeps_its_operands_ignores():
+    files = FakeFiles({"/.ignore": b"*.txt\n"})
+    box = ScriptedMachine("box", files.answer)
+    ws = Workspace(
+        {
+            "/": MachineVFS(MachineVFSConfig(root="/")),
+            "/workspace": RAMVFS(),
+            "/workspace/m": RAMVFS(),
+        },
+        mode=MountMode.WRITE,
+        machines={"box": box},
+        env={"PATH": "/usr/bin"},
+    )
+    try:
+        setup = await ws.shell(
+            "printf '*.log\\n' > /workspace/.ignore && "
+            "printf 'foo\\n' > /workspace/m/debug.log && "
+            "printf 'foo\\n' > /workspace/m/a.txt"
+        )
+        assert setup.exit_code == 0
+        before = box.exec_calls
+        walked = await ws.shell("rg foo", cwd="/workspace")
+        assert await walked.stdout_str() == "m/a.txt:foo\n"
+        assert walked.exit_code == 0
+        typed = await ws.shell("rg foo m", cwd="/workspace")
+        assert sorted((await typed.stdout_str()).splitlines()) == [
+            "m/a.txt:foo",
+            "m/debug.log:foo",
+        ]
+        both = await ws.shell("rg foo m .", cwd="/workspace")
+        assert sorted((await both.stdout_str()).splitlines()) == [
+            "./m/a.txt:foo",
+            "m/a.txt:foo",
+            "m/debug.log:foo",
+        ]
+        assert box.exec_calls == before
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_rg_skips_mount_gitignore_when_the_repository_is_above():
     files = FakeFiles({"/.git/info/exclude": b""})
     box = ScriptedMachine("box", files.answer)

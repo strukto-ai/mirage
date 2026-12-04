@@ -128,8 +128,17 @@ export async function runSearch(
   // -q stops at the first match, but --stats and --json count every file.
   const stops = quiet && !(rg !== null && (rg.stats === true || rg.json === true))
   const input = resolveSource(stdin)
-  const execute: RunSingle = (cmd, operands, words, bag) =>
-    runSingle(cmd, operands, words, bag, { stdin: operands.some((p) => isStdin(p)) ? input : null })
+  const execute = (
+    cmd: string,
+    operands: PathSpec[],
+    words: string[],
+    bag: Record<string, FlagValue>,
+    scopeRoot: string | undefined,
+  ): Promise<CrossResult> =>
+    runSingle(cmd, operands, words, bag, {
+      stdin: operands.some((p) => isStdin(p)) ? input : null,
+      ...(scopeRoot !== undefined ? { scopeRoot } : {}),
+    })
   const owners = paths.map((p) => mountView(vfs)?.rootOf(p.virtual))
   const walk = rg === null ? null : walkFilter(rg, undefined, ignores ?? undefined)
   const admit = (path: PathSpec, stat: FileStat): boolean => {
@@ -233,8 +242,12 @@ export async function runSearch(
       return
     }
     for (const path of paths) {
-      if (rg !== null || grep?.recursive) yield* ownedScopes(path, dispatch, vfs, admit)
-      else yield { path, walked: false }
+      if (rg !== null || grep?.recursive) {
+        const top = vfs?.mountOf(path) ?? undefined
+        for await (const scope of ownedScopes(path, dispatch, vfs, admit)) {
+          yield top === undefined ? scope : { ...scope, scopeRoot: top }
+        }
+      } else yield { path, walked: false }
     }
   }
   const footed = rg !== null && (rg.stats === true || rg.json === true)
@@ -290,7 +303,7 @@ export async function runSearch(
           )
             local.with_filename = true
         }
-        const [out, run] = await execute(name, [scope.path], [...texts], local)
+        const [out, run] = await execute(name, [scope.path], [...texts], local, scope.scopeRoot)
         let pieces: AsyncIterable<Uint8Array> = operandOutput(name, scope.path, out, run, signal)
         if (footed) {
           const parts: Uint8Array[] = []

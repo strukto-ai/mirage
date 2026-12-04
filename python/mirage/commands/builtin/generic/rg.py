@@ -509,18 +509,21 @@ class _DispatchReader:
 
     Args:
         vfs (Files): the session's files.
+        top (str | None): the root of the mount the search's operand is
+            on, for a run over a mount nested in it.
     """
 
-    def __init__(self, vfs: Files) -> None:
+    def __init__(self, vfs: Files, top: str | None) -> None:
         self._vfs = vfs
+        self._top = top
 
     def scope_root(self, path: str) -> str:
-        """The root of the mount serving the starting directory.
+        """The root of the mount the search started on.
 
         Args:
             path (str): the starting directory's virtual path.
         """
-        return self._vfs.mount_of(path) or "/"
+        return self._top or self._vfs.mount_of(path) or "/"
 
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when it is not there.
@@ -551,13 +554,17 @@ class _DispatchReader:
         )
 
 
-def ignore_reader(vfs: Files | None) -> IgnoreReader | None:
+def ignore_reader(
+    vfs: Files | None, top: str | None = None
+) -> IgnoreReader | None:
     """How a walk reads ignore files, None without the session's files.
 
     Args:
         vfs (Files | None): the session's files.
+        top (str | None): the root of the mount the search's operand is
+            on, for a run over a mount nested in it.
     """
-    return None if vfs is None else _DispatchReader(vfs)
+    return None if vfs is None else _DispatchReader(vfs, top)
 
 
 def filters_files(f: RgFlags) -> bool:
@@ -753,7 +760,7 @@ async def rg_generic(
         boundary,
         link_resolver(ctx),
         stopped,
-        ignore_reader(ctx.vfs),
+        ignore_reader(ctx.vfs, ctx.scope_root),
         notes,
     )
     if f.sort not in (None, "none") and not (
