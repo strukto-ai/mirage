@@ -139,3 +139,26 @@ async def test_a_run_holds_at_most_run_rows():
 
     assert [len(run) for run in runs] == [RUN_ROWS, RUN_ROWS, 1]
     assert [row for run in runs for row in run] == names
+
+
+@pytest.mark.asyncio
+async def test_rows_found_before_a_failure_are_handed_over_first():
+    async def readdir(path: PathSpec) -> list[str]:
+        return ["/a", "/b"]
+
+    async def stat(path: PathSpec) -> FileStat:
+        if path.virtual == "/b":
+            raise RuntimeError("rate limited")
+        return await _file_or_root(path)
+
+    rows: list[str] = []
+    with pytest.raises(RuntimeError, match="rate limited"):
+        async for run in walk_find(
+            PathSpec.from_str_path("/"),
+            readdir=readdir,
+            stat=stat,
+            args=FindArgs(),
+        ):
+            rows.extend(run)
+
+    assert rows == ["/", "/a"]

@@ -120,8 +120,8 @@ async def walk_find(
 
     A run ends before the walk lists a directory, which can take a while
     and which a reader that stops never needs, once it is as long as
-    ``RUN_ROWS``, and where the walk met a failure, so what it collects
-    comes after the rows before it.
+    ``RUN_ROWS``, and where the walk met a failure, so what it collects or
+    raises comes after the rows before it.
 
     A directory's entries are visited in name order, where findutils
     takes them in the order the directory lists them, so the rows come in
@@ -371,62 +371,67 @@ async def walk_find(
                     start,
                 )
             )
-    while frames and not quit:
-        p, depth, above, left, judged, known = frames[-1]
-        child = next(left, None)
-        if child is None:
-            frames.pop()
-            if args.depth_first and judged:
-                kept = await judge(p, "d", depth, known)
-                if failures() != told or len(run) == RUN_ROWS:
-                    yield run
-                    run, told = [], failures()
-                if kept:
-                    run.append(p)
-            continue
-        # Classification is stat's job (an index lookup right after the
-        # readdir that populated it). The one in-band proof is a trailing
-        # slash on a cold listing: no backend renders a file with one.
-        trimmed = child.rstrip("/")
-        found = (
-            None
-            if child.endswith("/")
-            else await _stat_entry(stat, trimmed, unstatted)
-        )
-        kind = "d" if child.endswith("/") else printf_kind(found)
-        inner = above
-        if kind == "d" and real is not None:
-            # Under -L a directory is the one it resolves to, and one
-            # already open above is find's file system loop: never a row,
-            # never entered.
-            here = real(trimmed)
-            ancestor = next((v for v, r in above if r == here), None)
-            if ancestor is not None:
-                if loops is not None:
-                    loops.append((trimmed, ancestor))
+    try:
+        while frames and not quit:
+            p, depth, above, left, judged, known = frames[-1]
+            child = next(left, None)
+            if child is None:
+                frames.pop()
+                if args.depth_first and judged:
+                    kept = await judge(p, "d", depth, known)
+                    if failures() != told or len(run) == RUN_ROWS:
+                        yield run
+                        run, told = [], failures()
+                    if kept:
+                        run.append(p)
                 continue
-            inner = (*above, (trimmed, here))
-        first = not args.depth_first or kind != "d"
-        kept = first and await judge(trimmed, kind, depth + 1, found)
-        if failures() != told or len(run) == RUN_ROWS:
-            yield run
-            run, told = [], failures()
-        if kept:
-            run.append(trimmed)
-        if kind == "d" and not quit:
-            if run:
-                yield run
-                run = []
-            frames.append(
-                (
-                    trimmed,
-                    depth + 1,
-                    inner,
-                    iter(await entries(trimmed, depth + 1)),
-                    True,
-                    found,
-                )
+            # Classification is stat's job (an index lookup right after the
+            # readdir that populated it). The one in-band proof is a trailing
+            # slash on a cold listing: no backend renders a file with one.
+            trimmed = child.rstrip("/")
+            found = (
+                None
+                if child.endswith("/")
+                else await _stat_entry(stat, trimmed, unstatted)
             )
+            kind = "d" if child.endswith("/") else printf_kind(found)
+            inner = above
+            if kind == "d" and real is not None:
+                # Under -L a directory is the one it resolves to, and one
+                # already open above is find's file system loop: never a row,
+                # never entered.
+                here = real(trimmed)
+                ancestor = next((v for v, r in above if r == here), None)
+                if ancestor is not None:
+                    if loops is not None:
+                        loops.append((trimmed, ancestor))
+                    continue
+                inner = (*above, (trimmed, here))
+            first = not args.depth_first or kind != "d"
+            kept = first and await judge(trimmed, kind, depth + 1, found)
+            if failures() != told or len(run) == RUN_ROWS:
+                yield run
+                run, told = [], failures()
+            if kept:
+                run.append(trimmed)
+            if kind == "d" and not quit:
+                if run:
+                    yield run
+                    run = []
+                frames.append(
+                    (
+                        trimmed,
+                        depth + 1,
+                        inner,
+                        iter(await entries(trimmed, depth + 1)),
+                        True,
+                        found,
+                    )
+                )
+    except Exception:
+        if run:
+            yield run
+        raise
     if run:
         yield run
 

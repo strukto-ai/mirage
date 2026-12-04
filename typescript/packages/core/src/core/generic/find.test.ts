@@ -117,6 +117,17 @@ describe('walkFind', () => {
     expect(runs.flat()).toEqual(names)
   })
 
+  it('hands over the rows found before a failure first', async () => {
+    const deps = makeDeps({ '/': ['/a', '/b'] }, { '/': {}, '/a': { size: 1 } })
+    const stat = (spec: PathSpec) =>
+      spec.virtual === '/b' ? Promise.reject(new Error('rate limited')) : deps.stat(spec)
+    const rows: string[] = []
+    await expect(async () => {
+      for await (const run of walkFind(ROOT, { ...deps, stat })) rows.push(...run)
+    }).rejects.toThrow('rate limited')
+    expect(rows).toEqual(['/', '/a'])
+  })
+
   it.each([FileType.DIRECTORY, FileType.SYMLINK])(
     'does not read cached bytes for a %s',
     async (type) => {
