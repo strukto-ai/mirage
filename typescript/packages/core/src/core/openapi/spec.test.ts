@@ -810,34 +810,49 @@ function fanOut(operations: number): Doc {
   return { openapi: '3.0.0', paths, components: { schemas } }
 }
 
+/** Room for a test that walks a spec to `MAX_SPEC_NODES`: about 2 s under CI's coverage, which a slow runner takes past the 5 s default. */
+const BUDGET_TIMEOUT_MS = 30_000
+
 describe('the spec budget', () => {
-  it('builds operations within it', () => {
-    expect(buildSource(fanOut(10)).operations).toHaveLength(10)
-  })
+  it(
+    'builds operations within it',
+    () => {
+      expect(buildSource(fanOut(10)).operations).toHaveLength(10)
+    },
+    BUDGET_TIMEOUT_MS,
+  )
 
-  it('refuses operations past it together', () => {
-    expect(refusal(() => buildSource(fanOut(11)))).toBe(
-      `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes; narrow them with tags or operations`,
-    )
-  })
+  it(
+    'refuses operations past it together',
+    () => {
+      expect(refusal(() => buildSource(fanOut(11)))).toBe(
+        `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes; narrow them with tags or operations`,
+      )
+    },
+    BUDGET_TIMEOUT_MS,
+  )
 
-  it('counts operations skipped for size toward it', () => {
-    const doc = fanOut(10)
-    const schemas = at(doc, 'components', 'schemas')
-    schemas.S0 = { type: 'string' }
-    for (let level = 1; level < 30; level++) {
-      const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
-      schemas[`S${String(level)}`] = { properties: { a: below, b: below } }
-    }
-    for (const item of Object.values(at(doc, 'paths'))) {
-      at(item as Doc, 'post', 'requestBody', 'content', 'application/json').schema = {
-        $ref: '#/components/schemas/S29',
+  it(
+    'counts operations skipped for size toward it',
+    () => {
+      const doc = fanOut(10)
+      const schemas = at(doc, 'components', 'schemas')
+      schemas.S0 = { type: 'string' }
+      for (let level = 1; level < 30; level++) {
+        const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
+        schemas[`S${String(level)}`] = { properties: { a: below, b: below } }
       }
-    }
-    expect(refusal(() => buildSource(doc))).toMatch(
-      `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes`,
-    )
-  })
+      for (const item of Object.values(at(doc, 'paths'))) {
+        at(item as Doc, 'post', 'requestBody', 'content', 'application/json').schema = {
+          $ref: '#/components/schemas/S29',
+        }
+      }
+      expect(refusal(() => buildSource(doc))).toMatch(
+        `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes`,
+      )
+    },
+    BUDGET_TIMEOUT_MS,
+  )
 
   it.each([
     ['many values', 'example', Array.from({ length: MAX_SCHEMA_NODES }, (_, i) => i)],
