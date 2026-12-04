@@ -91,6 +91,11 @@ class TarFlags:
     recursion: tuple[bool, ...] = ()
     lists_recursion: tuple[bool, ...] = ()
     lists_at: tuple[int, ...] = ()
+    # For each operand and each -T list, the list read after the last
+    # --recursion or --no-recursion typed before it, whose own such lines
+    # carry on to it; None where a typed one, or none, decides.
+    carried: tuple[int | None, ...] = ()
+    lists_carried: tuple[int | None, ...] = ()
     unused: tuple[str, ...] = ()
 
     @property
@@ -221,6 +226,9 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TarFlags | IOResult:
     # no name if the line ends there.
     unused: list[str] = []
     recursive = True
+    carried: list[int | None] = []
+    lists_carried: list[int | None] = []
+    last_list: int | None = None
     entered = iter(fl.as_paths("directory"))
     for name, value in fl.occurrences(
         OPERAND,
@@ -232,10 +240,13 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TarFlags | IOResult:
     ):
         if name == OPERAND:
             recursion.append(recursive)
+            carried.append(last_list)
             unused = []
         elif name == "files_from":
             lists_recursion.append(recursive)
             lists_at.append(len(recursion))
+            lists_carried.append(last_list)
+            last_list = len(lists_carried) - 1
             unused = []
         elif name == "exclude":
             unused.append(f"--exclude '{value}'")
@@ -243,6 +254,7 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TarFlags | IOResult:
             unused.append(f"-C '{next(entered).raw_path}'")
         elif value is True:
             recursive = name == "recursion"
+            last_list = None
             unused.append("--recursion" if recursive else "--no-recursion")
     return TarFlags(
         create=fl.as_bool("create"),
@@ -274,6 +286,8 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TarFlags | IOResult:
         recursion=tuple(recursion),
         lists_recursion=tuple(lists_recursion),
         lists_at=tuple(lists_at),
+        carried=tuple(carried),
+        lists_carried=tuple(lists_carried),
         unused=tuple(unused),
         unanchored=unanchored,
     )
@@ -333,6 +347,8 @@ class _Names:
             lies under it.
         at (list[int]): for each name, how many operands the line typed
             before its list.
+        finals (list[bool]): for each list, whether a name reaches what
+            lies under it once the list's own lines have been read.
         notices (list[str]): what reading them said.
         status (int): the status those lines came to.
         failure (str | None): the line a list that cannot be read ends the
@@ -345,6 +361,7 @@ class _Names:
     failure: str | None = None
     recursion: list[bool] = field(default_factory=list)
     at: list[int] = field(default_factory=list)
+    finals: list[bool] = field(default_factory=list)
 
 
 async def _listed_names(
@@ -356,7 +373,9 @@ async def _listed_names(
 ) -> _Names:
     """The names in every ``-T`` list: a line each, blank lines passed
     over, or one per NUL under ``--null``. A line that starts with a dash
-    is an option, of which mirage reads ``-CDIR`` and ``--directory=DIR``.
+    is an option, of which mirage reads ``-CDIR``, ``--directory=DIR``,
+    ``--recursion`` and ``--no-recursion``; the last two hold for the
+    names after them, and past the list until the line types another.
 
     Args:
         flags (TarFlags): the parsed flags.
@@ -369,18 +388,22 @@ async def _listed_names(
     recursion: list[bool] = []
     at: list[int] = []
     notices: list[str] = []
+    finals: list[bool] = []
     status = 0
-    for source, changes, recursive, typed_before in zip(
+    for source, changes, typed, typed_before, carried in zip(
         flags.files_from,
         flags.lists_after,
         flags.lists_recursion,
         flags.lists_at,
+        flags.lists_carried,
         strict=True,
     ):
+        recursive = typed if carried is None else finals[carried]
         try:
             data = await _whole(source, stream, stdin)
         except IsADirectoryError as exc:
             logger.debug("tar: -T %s: %s", source.raw_path, exc)
+            finals.append(recursive)
             continue
         except FS_ERRORS as exc:
             failure = cannot(source.raw_path, "stat", fs_strerror(exc))
@@ -401,12 +424,33 @@ async def _listed_names(
                 )
             elif line.startswith("-C") and len(line) > 2:
                 base = PathSpec.from_str_path(line[2:].lstrip(), cwd=base)
+            elif line in ("--recursion", "--no-recursion"):
+                recursive = line == "--recursion"
             else:
                 notices.append(
                     f"tar: {source.raw_path}:{number}: unrecognized option"
                 )
                 status = constants.CREATE_ERROR_EXIT
-    return _Names(names, notices, status, recursion=recursion, at=at)
+        finals.append(recursive)
+    return _Names(
+        names, notices, status, recursion=recursion, at=at, finals=finals
+    )
+
+
+def _reaches_of(listed: _Names, flags: TarFlags) -> list[bool]:
+    """Whether each operand reaches what lies under it: as the options
+    typed before it say, or as the ``-T`` list read after them left it.
+
+    Args:
+        listed (_Names): what the lists named.
+        flags (TarFlags): the parsed flags.
+    """
+    return [
+        typed
+        if at >= len(flags.carried) or flags.carried[at] is None
+        else listed.finals[flags.carried[at]]
+        for at, typed in enumerate(flags.recursion)
+    ]
 
 
 def _typed_order(
@@ -427,6 +471,7 @@ def _typed_order(
     """
     operands: list[PathSpec] = []
     recursion: list[bool] = []
+    reaches = _reaches_of(listed, flags)
     taken = 0
     for index in range(len(paths) + 1):
         while taken < len(named) and listed.at[taken] <= index:
@@ -435,9 +480,7 @@ def _typed_order(
             taken += 1
         if index < len(paths):
             operands.append(paths[index])
-            recursion.append(
-                index >= len(flags.recursion) or flags.recursion[index]
-            )
+            recursion.append(index >= len(reaches) or reaches[index])
     return operands, recursion
 
 
@@ -461,8 +504,15 @@ def matched(flags: TarFlags, counts: Sequence[int]) -> TarFlags:
         for at, count in enumerate(counts)
         for _ in range(count)
     )
+    carried = tuple(
+        flags.carried[at] if at < len(flags.carried) else None
+        for at, count in enumerate(counts)
+        for _ in range(count)
+    )
     lists_at = tuple(starts[min(at, len(counts))] for at in flags.lists_at)
-    return replace(flags, recursion=recursion, lists_at=lists_at)
+    return replace(
+        flags, recursion=recursion, carried=carried, lists_at=lists_at
+    )
 
 
 def _alone(listed: _Names, flags: TarFlags) -> list[JsonValue]:
@@ -473,7 +523,10 @@ def _alone(listed: _Names, flags: TarFlags) -> list[JsonValue]:
         listed (_Names): what the lists named.
         flags (TarFlags): the parsed flags.
     """
-    return [not reaches for reaches in [*listed.recursion, *flags.recursion]]
+    return [
+        not reaches
+        for reaches in [*listed.recursion, *_reaches_of(listed, flags)]
+    ]
 
 
 def _selector_views(listed: _Names, selectors: list[str]) -> list[JsonValue]:

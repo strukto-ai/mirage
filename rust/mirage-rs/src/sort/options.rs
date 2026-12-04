@@ -48,6 +48,10 @@ const SIZE_LOWER: &[u8] = b"kmgt";
 
 /// The fewest inputs `--batch-size` merges at once.
 const MIN_BATCH_SIZE: u128 = 2;
+/// The most inputs the pinned image lets GNU merge at once: its descriptor
+/// limit, 1048576, less the three standard streams. mirage keeps no
+/// descriptors of its own, so it takes the reference's limit as its own.
+const MAX_BATCH_SIZE: u128 = 1_048_573;
 
 /// Which check `-c`, `-C` or `--check` asks for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,11 +128,18 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     let mut program: Option<&[u8]> = None;
     let mut operands = Vec::new();
     let mut debug = false;
+    let mut merge = false;
+    let mut threads = None;
+    let mut unread = false;
     let mut locale = Locale::default();
     for (name, raw) in options {
         match name.as_str() {
             variable if locale.take(variable, raw) => {}
             "debug" => debug = true,
+            "merge" => merge = true,
+            // The operands are in a --files0-from list not read yet, and
+            // GNU reads it before it checks the options against each other.
+            "files0_from" => unread = true,
             "reverse" => globals.reverse = true,
             "numeric_sort" => globals.numeric = true,
             "general_numeric_sort" => globals.general_numeric = true,
@@ -183,7 +194,7 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
                 _ => globals.version = true,
             },
             "buffer_size" => buffer_size(raw)?,
-            "parallel" => parallel(raw)?,
+            "parallel" => threads = Some(parallel(raw)?),
             "batch_size" => batch_size(raw)?,
             "compress_program" => {
                 if program.is_some_and(|held| held != raw.as_slice()) {
@@ -208,30 +219,14 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     } else {
         keydefs.iter().map(|def| def.key(globals, skip)).collect()
     };
-    if let Some(letters) = keys.iter().find_map(|key| incompatible(&key.mods)) {
-        return Err(usage(format!(
-            "sort: options '-{letters}' are incompatible"
-        )));
-    }
-    if debug {
-        let unmarked = check.map(Check::letter).or(output.map(|_| 'o'));
-        if let Some(letter) = unmarked {
-            return Err(usage(format!(
-                "sort: options '-{letter} --debug' are incompatible"
-            )));
-        }
-    }
-    if let Some(mode) = check {
-        let letter = mode.letter();
-        if let Some(extra) = operands.get(1) {
-            let head = b"sort: extra operand '".as_slice();
-            let tail = format!("' not allowed with -{letter}");
-            return Err(usage([head, extra, tail.as_bytes()].concat()));
-        }
-        if output.is_some() {
-            return Err(usage(format!(
-                "sort: options '-{letter}o' are incompatible"
-            )));
+    if !unread {
+        settled(&keys, debug, check, output, &operands)?;
+        // GNU allocates its threads for the sort itself, never to merge or
+        // check, and only once two records are there to sort; mirage
+        // refuses as the options are read, before any input.
+        let unheld = threads.is_some_and(|count: Option<u64>| count.is_none_or(|n| n == u64::MAX));
+        if unheld && check.is_none() && !merge {
+            return Err(usage("sort: memory exhausted"));
         }
     }
     let random = keys.iter().any(|key| key.mods.random);
@@ -272,6 +267,45 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     );
     values.insert("debug".to_owned(), marks);
     Ok(values)
+}
+
+/// The checks GNU makes once every option is read and its operands are
+/// known: key letters that cannot go together, `--debug` beside an
+/// option it cannot mark, and `-c`'s single input and lack of output.
+fn settled(
+    keys: &[Key],
+    debug: bool,
+    check: Option<Check>,
+    output: Option<&[u8]>,
+    operands: &[&[u8]],
+) -> Result<(), StreamError> {
+    if let Some(letters) = keys.iter().find_map(|key| incompatible(&key.mods)) {
+        return Err(usage(format!(
+            "sort: options '-{letters}' are incompatible"
+        )));
+    }
+    if debug {
+        let unmarked = check.map(Check::letter).or(output.map(|_| 'o'));
+        if let Some(letter) = unmarked {
+            return Err(usage(format!(
+                "sort: options '-{letter} --debug' are incompatible"
+            )));
+        }
+    }
+    if let Some(mode) = check {
+        let letter = mode.letter();
+        if let Some(extra) = operands.get(1) {
+            let head = b"sort: extra operand '".as_slice();
+            let tail = format!("' not allowed with -{letter}");
+            return Err(usage([head, extra, tail.as_bytes()].concat()));
+        }
+        if output.is_some() {
+            return Err(usage(format!(
+                "sort: options '-{letter}o' are incompatible"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// `-t`'s separator: one byte, `\0` for NUL.
@@ -346,7 +380,9 @@ fn leading_count(raw: &[u8]) -> (Option<u64>, bool, &[u8]) {
 /// `-S`'s size: a count of kibibytes, or a count with one suffix, `%` of
 /// memory, `b` for bytes or a size letter; a size letter alone is one of
 /// it. mirage keeps no sort buffer of its own, so the size is checked and
-/// then dropped.
+/// then dropped. A percentage is read for its syntax alone: GNU refuses
+/// one whose share of the machine's memory passes its size type, which
+/// turns on memory mirage does not measure.
 fn buffer_size(raw: &[u8]) -> Result<(), StreamError> {
     let refuse =
         |what: &str, tail: &str| usage(format!("sort: {what}-S argument '{}'{tail}", quoted(raw)));
@@ -387,9 +423,9 @@ fn size_power(letter: u8) -> Option<usize> {
 }
 
 /// `--parallel`'s thread count, which mirage reads and drops: it must be
-/// a count above zero, and one too large to hold fails the way GNU's
-/// allocation for that many threads does.
-fn parallel(raw: &[u8]) -> Result<(), StreamError> {
+/// a count above zero; None for one too large to hold. The last one typed
+/// is the one the sort would take.
+fn parallel(raw: &[u8]) -> Result<Option<u64>, StreamError> {
     let (count, counted, rest) = leading_count(raw);
     if !counted {
         return Err(usage(format!(
@@ -405,8 +441,7 @@ fn parallel(raw: &[u8]) -> Result<(), StreamError> {
     }
     match count {
         Some(0) => Err(usage("sort: number in parallel must be nonzero")),
-        None | Some(u64::MAX) => Err(usage("sort: memory exhausted")),
-        Some(_) => Ok(()),
+        count => Ok(count),
     }
 }
 
@@ -417,6 +452,11 @@ fn batch_size(raw: &[u8]) -> Result<(), StreamError> {
         None => Err(usage(invalid)),
         Some(count) if count < MIN_BATCH_SIZE => Err(usage(format!(
             "{invalid}\nsort: minimum --batch-size argument is '{MIN_BATCH_SIZE}'"
+        ))),
+        Some(count) if count > MAX_BATCH_SIZE => Err(usage(format!(
+            "sort: --batch-size argument '{}' too large\nsort: maximum --batch-size argument \
+             with current rlimit is {MAX_BATCH_SIZE}",
+            quoted(raw)
         ))),
         Some(_) => Ok(()),
     }
@@ -1210,9 +1250,33 @@ mod tests {
                 usage("number in parallel must be nonzero")
             );
         }
+        // Lines from coreutils 9.7 (debian:stable-slim): the last count is
+        // the one the sort takes, and neither a merge nor a check takes any.
         for count in ["18446744073709551615", "18446744073709551616"] {
             assert_eq!(refusal(&[("parallel", count)]), usage("memory exhausted"));
+            read(&[("parallel", count), ("parallel", "1")]).expect("the last count");
+            read(&[("parallel", count), ("merge", "")]).expect("a merge");
+            read(&[("c", ""), ("parallel", count)]).expect("a check");
         }
+    }
+
+    #[test]
+    fn a_files0_from_list_not_read_yet_holds_back_what_its_operands_decide() {
+        for options in [
+            &[("debug", ""), ("output", "out")][..],
+            &[("c", ""), ("output", "out")],
+            &[("key", "1n,1M")],
+            &[("parallel", "18446744073709551616")],
+        ] {
+            let mut unread = options.to_vec();
+            unread.push(("files0_from", ""));
+            read(&unread).unwrap_or_else(|refused| panic!("{options:?}: {refused:?}"));
+            assert!(read(options).is_err(), "{options:?}");
+        }
+        assert_eq!(
+            refusal(&[("key", "0"), ("files0_from", "")]),
+            usage("field number is zero: invalid field specification '0'")
+        );
     }
 
     #[test]
@@ -1231,6 +1295,16 @@ mod tests {
             refusal(&[("batch_size", "1")]),
             usage("invalid --batch-size argument '1'\nsort: minimum --batch-size argument is '2'")
         );
+        read(&[("batch_size", "+1048573")]).expect("the largest");
+        for count in ["1048574", "+4294967296", "99999999999999999999999"] {
+            assert_eq!(
+                refusal(&[("batch_size", count)]),
+                usage(&format!(
+                    "--batch-size argument '{count}' too large\nsort: maximum --batch-size \
+                     argument with current rlimit is 1048573"
+                ))
+            );
+        }
         assert_eq!(
             refusal(&[("compress_program", "gzip"), ("compress_program", "xz")]),
             usage("multiple compress programs specified")
@@ -1256,7 +1330,10 @@ mod tests {
 
     #[test]
     fn an_option_the_grammar_does_not_read_is_the_hosts_mistake() {
-        let refused = scan(&[("merge".to_owned(), Vec::new())]).expect_err("refused");
-        assert_eq!(refused.message, "scan: sort reads no option merge");
+        let refused = scan(&[("temporary_directory".to_owned(), Vec::new())]).expect_err("refused");
+        assert_eq!(
+            refused.message,
+            "scan: sort reads no option temporary_directory"
+        );
     }
 }

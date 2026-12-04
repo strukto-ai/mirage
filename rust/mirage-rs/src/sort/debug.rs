@@ -243,7 +243,14 @@ pub(super) fn report(locale: &Locale, line: &Line) -> Json {
             |on: fn(&Mods) -> bool| on(globals) && !line.keys.iter().any(|key| on(&key.mods));
         let reverse = unused(|mods| mods.reverse);
         let ignored: String = [
-            ('b', line.skip),
+            // -b stands for a skip at each end of a key, and a key that
+            // skips at one end uses only that half of it.
+            (
+                'b',
+                line.skip
+                    && !(line.keys.iter().any(|key| key.start_skip)
+                        && line.keys.iter().any(|key| key.end_skip)),
+            ),
             ('d', unused(|mods| filter(mods) == b'd')),
             ('f', unused(|mods| mods.fold)),
             ('g', unused(|mods| mods.general_numeric)),
@@ -1290,6 +1297,24 @@ mod tests {
                 "option '-r' only applies to last-resort comparison".to_owned(),
             ]
         );
+        // Lines from coreutils 9.7 (debian:stable-slim): -b is used only
+        // once the keys skip blanks at both their starts and their ends.
+        let ignored = "option '-b' is ignored".to_owned();
+        let significant = |key: usize| blanks(key);
+        for (keys, expected) in [
+            (&["1b,1b"][..], vec![BYTES.to_owned()]),
+            (&["1b,1", "2,2b"], vec![BYTES.to_owned(), significant(2)]),
+            (&["1b,1b", "2,2"], vec![BYTES.to_owned()]),
+            (&["1b,1"], vec![BYTES.to_owned(), ignored.clone()]),
+            (
+                &["1,1b"],
+                vec![BYTES.to_owned(), significant(1), ignored.clone()],
+            ),
+        ] {
+            let mut options = vec![("ignore_leading_blanks", "")];
+            options.extend(keys.iter().map(|key| ("key", *key)));
+            assert_eq!(warned(&options), expected, "{keys:?}");
+        }
         assert_eq!(
             warned(&[("LANG", "C"), ("LC_CTYPE", "C.UTF-8"), ("key", "2n")]),
             [

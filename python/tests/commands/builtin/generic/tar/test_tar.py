@@ -2746,6 +2746,42 @@ GNU_TAR = [
         "tar: Exiting with failure status due to previous errors\n",
         0,
     ),
+    (
+        "mkdir -p d/x e/y; printf -- '--no-recursion\\n' > L; printf 'd\\n' > M; tar -cf a.tar -T L -T M; echo rc=$?; tar -tf a.tar",
+        "rc=0\nd/\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/x e/y; printf -- '--no-recursion\\n' > L; tar -cf a.tar -T L --recursion e; echo rc=$?; tar -tf a.tar",
+        "rc=0\ne/\ne/y/\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/x e/y; tar -cf a.tar d e; printf -- '--no-recursion\\nd\\n' > L; tar -tf a.tar -T L e; echo rc=$?",
+        "d/\ne/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/x e/y; printf -- '--no-recursion\\0d\\0' > L; tar --null -cf a.tar -T L; echo rc=$?; tar -tf a.tar",
+        "rc=2\nd/\nd/x/\n",
+        "tar: --no-recursion: Cannot stat: No such file or directory\ntar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir -p d/x e/y; printf -- 'd\\n--no-recursion\\n' > L; tar -cf a.tar -T L e; echo rc=$?; tar -tf a.tar",
+        "rc=0\nd/\nd/x/\ne/\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/x e/y; printf -- '--no-recursion\\nd\\n--recursion\\ne\\n' > L; tar -cf a.tar -T L; echo rc=$?; tar -tf a.tar",
+        "rc=0\nd/\ne/\ne/y/\n",
+        "",
+        0,
+    ),
 ]
 
 
@@ -2986,9 +3022,14 @@ async def test_tar_verbose_refusals_answer_as_gnu_does(
 
 
 def test_matched_follows_only_flags_read_with_their_operands():
-    typed = TarFlags(create=True, recursion=(False, True), lists_at=(1,))
+    typed = TarFlags(
+        create=True, recursion=(False, True), carried=(None, 0), lists_at=(1,)
+    )
     assert matched(typed, [2, 1]) == replace(
-        typed, recursion=(False, False, True), lists_at=(2,)
+        typed,
+        recursion=(False, False, True),
+        carried=(None, None, 0),
+        lists_at=(2,),
     )
     bare = TarFlags(create=True, unused=("--exclude 'x'",))
     assert matched(bare, [1]) == bare

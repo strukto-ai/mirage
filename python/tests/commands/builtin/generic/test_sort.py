@@ -4692,6 +4692,42 @@ GNU_DEBUG = [
         0,
     ),
     (
+        "printf 'b 2\\na 10\\n' | sort --sort=random --random-source=/dev/null; echo rc=$?",
+        "rc=2\n",
+        "sort: '/dev/null': end of file\n",
+        0,
+    ),
+    (
+        "seq 3 | sort --parallel=18446744073709551616 --parallel=1; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 | sort -m --parallel=18446744073709551616; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 3 | sort --batch-size=+4294967296; echo rc=$?",
+        "rc=2\n",
+        "sort: --batch-size argument '+4294967296' too large\nsort: maximum --batch-size argument with current rlimit is 1048573\n",
+        0,
+    ),
+    (
+        "sort --debug --files0-from=nope -o out; echo rc=$?",
+        "rc=2\n",
+        "sort: open failed: nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' | sort --debug -b -k1b,1b; echo rc=$?",
+        "a\n_\n_\nrc=0\n",
+        "sort: text ordering performed using simple byte comparison\n",
+        0,
+    ),
+    (
         "printf 'b 2\\na 10\\n' > f; printf 'f\\0' > list; LC_"
         "ALL=C.UTF-8 sort --debug --files0-from=list; echo rc=$?",
         "a 10\n____\nb 2\n___\nrc=0\n",

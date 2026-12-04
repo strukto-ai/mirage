@@ -78,6 +78,7 @@ GRAMMAR = (
     "batch_size",
     "compress_program",
     "debug",
+    "merge",
 )
 
 # The options naming a file whose word the scan compares as typed.
@@ -199,7 +200,10 @@ class SortFlags:
 
 
 def _typed_options(
-    fl: FlagView, paths: list[PathSpec], env: Mapping[str, str] | None
+    fl: FlagView,
+    paths: list[PathSpec],
+    env: Mapping[str, str] | None,
+    unread: bool = False,
 ) -> list[tuple[str, str]]:
     """sort's options in the order typed, then its operands.
 
@@ -215,6 +219,9 @@ def _typed_options(
         fl (FlagView): sort's flags.
         paths (list[PathSpec]): the operands.
         env (Mapping[str, str] | None): the command's environment.
+        unread (bool): the operands are in a ``--files0-from`` list not
+            read yet, which GNU reads before it checks the options against
+            each other.
 
     Raises:
         ValueError: the tape holds other words than the paths.
@@ -247,6 +254,8 @@ def _typed_options(
             typed.append(("c" if name == "check" else name, ""))
         elif isinstance(value, str):
             typed.append((name, value))
+    if unread:
+        typed.append(("files0_from", ""))
     typed.extend((OPERAND, path.raw_path) for path in paths)
     return typed
 
@@ -305,6 +314,7 @@ def parse_flags(
     flags: Mapping[str, FlagValue],
     paths: list[PathSpec],
     env: Mapping[str, str] | None = None,
+    unread: bool = False,
 ) -> SortFlags | IOResult:
     """Read sort's options and operands in mirage-rs, before any input.
 
@@ -312,6 +322,8 @@ def parse_flags(
         flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
         paths (list[PathSpec]): the operands.
         env (Mapping[str, str] | None): the command's environment.
+        unread (bool): the operands are in a ``--files0-from`` list not
+            read yet.
 
     Returns:
         SortFlags | IOResult: what the options decide, or what GNU sort
@@ -324,7 +336,7 @@ def parse_flags(
     """
     fl = FlagView(flags, spec=SPECS["sort"])
     try:
-        values = scan("sort", _typed_options(fl, paths, env))
+        values = scan("sort", _typed_options(fl, paths, env, unread))
     except StreamRefusal as refusal:
         return refused(refusal)
     config = engine_config(values)
@@ -764,11 +776,11 @@ async def sort_generic(
         env (Mapping[str, str] | None): the command's environment, whose
             locale ``--debug`` names.
     """
-    parsed = parse_flags(flags, paths, env)
-    if isinstance(parsed, IOResult):
-        return b"", parsed
     fl = FlagView(flags, spec=SPECS["sort"])
     listed = fl.as_path("files0_from")
+    parsed = parse_flags(flags, paths, env, unread=listed is not None)
+    if isinstance(parsed, IOResult):
+        return b"", parsed
     if listed is not None:
         named = await _listed(listed, paths, stdin_stream(read, stdin), cwd)
         if isinstance(named, IOResult):

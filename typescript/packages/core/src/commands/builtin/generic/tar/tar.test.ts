@@ -1703,6 +1703,12 @@ it.each([
     'tar: list:1: unrecognized option\ntar: Exiting with failure status due to previous errors\n',
     0,
   ],
+  ["mkdir -p d/x e/y; printf -- '--no-recursion\\n' > L; printf 'd\\n' > M; tar -cf a.tar -T L -T M; echo rc=$?; tar -tf a.tar", "rc=0\nd/\n", "", 0],
+  ["mkdir -p d/x e/y; printf -- '--no-recursion\\n' > L; tar -cf a.tar -T L --recursion e; echo rc=$?; tar -tf a.tar", "rc=0\ne/\ne/y/\n", "", 0],
+  ["mkdir -p d/x e/y; tar -cf a.tar d e; printf -- '--no-recursion\\nd\\n' > L; tar -tf a.tar -T L e; echo rc=$?", "d/\ne/\nrc=0\n", "", 0],
+  ["mkdir -p d/x e/y; printf -- '--no-recursion\\0d\\0' > L; tar --null -cf a.tar -T L; echo rc=$?; tar -tf a.tar", "rc=2\nd/\nd/x/\n", "tar: --no-recursion: Cannot stat: No such file or directory\ntar: Exiting with failure status due to previous errors\n", 0],
+  ["mkdir -p d/x e/y; printf -- 'd\\n--no-recursion\\n' > L; tar -cf a.tar -T L e; echo rc=$?; tar -tf a.tar", "rc=0\nd/\nd/x/\ne/\n", "", 0],
+  ["mkdir -p d/x e/y; printf -- '--no-recursion\\nd\\n--recursion\\ne\\n' > L; tar -cf a.tar -T L; echo rc=$?; tar -tf a.tar", "rc=0\nd/\ne/\ne/y/\n", "", 0],
 ])('answers %s as GNU tar does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -1866,10 +1872,11 @@ it.each([
 it('matched follows only flags read with their operands', () => {
   const read = parseFlags({ create: true })
   if (read instanceof IOResult) throw new Error('tar refused its flags')
-  const typed = { ...read, recursion: [false, true], listsAt: [1] }
+  const typed = { ...read, recursion: [false, true], carried: [null, 0], listsAt: [1] }
   expect(matched(typed, [2, 1])).toEqual({
     ...typed,
     recursion: [false, false, true],
+    carried: [null, null, 0],
     listsAt: [2],
   })
   const bare = { ...read, unused: ["--exclude 'x'"] }

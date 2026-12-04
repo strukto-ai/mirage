@@ -94,6 +94,11 @@ export interface TarFlags {
   recursion: boolean[]
   listsRecursion: boolean[]
   listsAt: number[]
+  // For each operand and each -T list, the list read after the last
+  // --recursion or --no-recursion typed before it, whose own such lines
+  // carry on to it; null where a typed one, or none, decides.
+  carried: (number | null)[]
+  listsCarried: (number | null)[]
   unused: string[]
 }
 
@@ -205,6 +210,9 @@ export function parseFlags(bag: Record<string, FlagValue>): TarFlags | IOResult 
   // name if the line ends there.
   let unused: string[] = []
   let recursive = true
+  const carried: (number | null)[] = []
+  const listsCarried: (number | null)[] = []
+  let lastList: number | null = null
   const entered = fl.asPaths('directory')[Symbol.iterator]()
   for (const [name, value] of fl.occurrences(
     OPERAND,
@@ -216,10 +224,13 @@ export function parseFlags(bag: Record<string, FlagValue>): TarFlags | IOResult 
   )) {
     if (name === OPERAND) {
       recursion.push(recursive)
+      carried.push(lastList)
       unused = []
     } else if (name === 'files_from') {
       listsRecursion.push(recursive)
       listsAt.push(recursion.length)
+      listsCarried.push(lastList)
+      lastList = listsCarried.length - 1
       unused = []
     } else if (name === 'exclude') {
       unused.push(`--exclude '${String(value)}'`)
@@ -228,6 +239,7 @@ export function parseFlags(bag: Record<string, FlagValue>): TarFlags | IOResult 
       unused.push(`-C '${typed.done === true ? '' : typed.value.rawPath}'`)
     } else if (value === true) {
       recursive = name === 'recursion'
+      lastList = null
       unused.push(recursive ? '--recursion' : '--no-recursion')
     }
   }
@@ -262,6 +274,8 @@ export function parseFlags(bag: Record<string, FlagValue>): TarFlags | IOResult 
     recursion,
     listsRecursion,
     listsAt,
+    carried,
+    listsCarried,
     unused,
   }
 }
@@ -276,6 +290,9 @@ interface Names {
   readonly recursion: readonly boolean[]
   // For each name, how many operands the line typed before its list.
   readonly at: readonly number[]
+  // For each list, whether a name reaches what lies under it once the
+  // list's own lines have been read.
+  readonly finals: readonly boolean[]
 }
 
 async function whole(
@@ -316,7 +333,9 @@ async function exclusions(
 
 // The names in every -T list: a line each, blank lines passed over, or one per
 // NUL under --null. A line that starts with a dash is an option, of which
-// mirage reads -CDIR and --directory=DIR. Mirrors Python's `_listed_names`.
+// mirage reads -CDIR, --directory=DIR, --recursion and --no-recursion; the
+// last two hold for the names after them, and past the list until the line
+// types another. Mirrors Python's `_listed_names`.
 async function listedNames(
   flags: TarFlags,
   stream: ReadStreamFn,
@@ -328,22 +347,26 @@ async function listedNames(
   const recursion: boolean[] = []
   const at: number[] = []
   const notices: string[] = []
+  const finals: boolean[] = []
   let status = 0
   for (const [position, source] of flags.filesFrom.entries()) {
+    const carried = flags.listsCarried[position] ?? null
+    let recursive =
+      carried === null ? (flags.listsRecursion[position] ?? true) : (finals[carried] ?? true)
     let data: Uint8Array
     try {
       data = await whole(source, stream, stdin)
     } catch (err) {
       if ((err as { code?: unknown }).code === 'EISDIR') {
         console.debug(`tar: -T ${source.rawPath}: ${String(err)}`)
+        finals.push(recursive)
         continue
       }
       if (!isFsError(err)) throw err
       const failure = cannot(source.rawPath, 'stat', String(fsStrerror(err)))
-      return { names: [], notices: [], status: 0, failure, recursion: [], at: [] }
+      return { names: [], notices: [], status: 0, failure, recursion: [], at: [], finals: [] }
     }
     const changes = flags.listsAfter[position] ?? 0
-    const recursive = flags.listsRecursion[position] ?? true
     const typedBefore = flags.listsAt[position] ?? 0
     let base = changes > 0 ? (directories[changes - 1] ?? cwd) : cwd
     decodeText(data)
@@ -358,13 +381,26 @@ async function listedNames(
           base = PathSpec.fromStrPath(line.slice('--directory='.length), undefined, base)
         } else if (line.startsWith('-C') && line.length > 2) {
           base = PathSpec.fromStrPath(line.slice(2).trimStart(), undefined, base)
+        } else if (line === '--recursion' || line === '--no-recursion') {
+          recursive = line === '--recursion'
         } else {
           notices.push(`tar: ${source.rawPath}:${String(index + 1)}: unrecognized option`)
           status = CREATE_ERROR_EXIT
         }
       })
+    finals.push(recursive)
   }
-  return { names, notices, status, failure: null, recursion, at }
+  return { names, notices, status, failure: null, recursion, at, finals }
+}
+
+// Whether each operand reaches what lies under it: as the options typed
+// before it say, or as the -T list read after them left it. Mirrors
+// Python's `_reaches`.
+function reachesOf(listed: Names, flags: TarFlags): boolean[] {
+  return flags.recursion.map((typed, at) => {
+    const carried = flags.carried[at] ?? null
+    return carried === null ? typed : (listed.finals[carried] ?? typed)
+  })
 }
 
 // The names to archive in the order the line gave them, a -T list's where
@@ -378,6 +414,7 @@ function typedOrder(
 ): [PathSpec[], boolean[]] {
   const operands: PathSpec[] = []
   const recursion: boolean[] = []
+  const reaches = reachesOf(listed, flags)
   let taken = 0
   for (let index = 0; index <= paths.length; index++) {
     for (;;) {
@@ -390,7 +427,7 @@ function typedOrder(
     const path = paths[index]
     if (path !== undefined) {
       operands.push(path)
-      recursion.push(flags.recursion[index] ?? true)
+      recursion.push(reaches[index] ?? true)
     }
   }
   return [operands, recursion]
@@ -410,14 +447,17 @@ export function matched(flags: TarFlags, counts: readonly number[]): TarFlags {
   const recursion = counts.flatMap((count, at) =>
     Array.from({ length: count }, () => flags.recursion[at] ?? true),
   )
+  const carried = counts.flatMap((count, at) =>
+    Array.from({ length: count }, () => flags.carried[at] ?? null),
+  )
   const listsAt = flags.listsAt.map((at) => starts[Math.min(at, counts.length)] ?? 0)
-  return { ...flags, recursion, listsAt }
+  return { ...flags, recursion, carried, listsAt }
 }
 
 // Which selectors name a member alone, each typed after a --no-recursion:
 // the -T names, then the operands. Mirrors Python's `_alone`.
 function alone(listed: Names, flags: TarFlags): util.JSONType[] {
-  return [...listed.recursion, ...flags.recursion].map((reaches) => !reaches)
+  return [...listed.recursion, ...reachesOf(listed, flags)].map((reaches) => !reaches)
 }
 
 // A -T name as an operand, spelled as it was listed.

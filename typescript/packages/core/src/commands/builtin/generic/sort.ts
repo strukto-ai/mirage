@@ -97,6 +97,7 @@ const GRAMMAR = [
   'batch_size',
   'compress_program',
   'debug',
+  'merge',
 ] as const
 
 // The options naming a file whose word the scan compares as typed.
@@ -178,6 +179,7 @@ function typedOptions(
   fl: FlagView,
   paths: readonly PathSpec[],
   env: Readonly<Record<string, string>> | undefined,
+  unread: boolean,
 ): [string, string][] {
   const tape = fl.occurrences(...GRAMMAR)
   const typed: [string, string][] = []
@@ -211,6 +213,9 @@ function typedOptions(
       typed.push([name, value])
     }
   }
+  // Operands in a --files0-from list not read yet: GNU reads it before it
+  // checks the options against each other.
+  if (unread) typed.push(['files0_from', ''])
   for (const path of paths) typed.push([OPERAND, path.rawPath])
   return typed
 }
@@ -269,11 +274,12 @@ export function parseFlags(
   bag: Record<string, FlagValue>,
   paths: readonly PathSpec[],
   env?: Readonly<Record<string, string>>,
+  unread = false,
 ): SortFlags | IOResult {
   const fl = new FlagView(bag, specOf('sort'))
   let values: Record<string, JsonValue>
   try {
-    values = scan('sort', typedOptions(fl, paths, env))
+    values = scan('sort', typedOptions(fl, paths, env, unread))
   } catch (error) {
     if (!(error instanceof StreamRefusal)) throw error
     return refused(error)
@@ -660,10 +666,10 @@ export async function sortGeneric(
   write?: (path: PathSpec, data: ByteSource) => Promise<void>,
 ): Promise<CommandFnResult> {
   stream = stdinStream(stream, ctx.stdin)
-  let parsed = parseFlags(ctx.flags, paths, ctx.env)
-  if (parsed instanceof IOResult) return [new Uint8Array(), parsed]
   const fl = new FlagView(ctx.flags, specOf('sort'))
   const list = fl.asPath('files0_from')
+  let parsed = parseFlags(ctx.flags, paths, ctx.env, list !== undefined)
+  if (parsed instanceof IOResult) return [new Uint8Array(), parsed]
   if (list !== undefined) {
     const named = await listed(list, paths, stream, ctx.cwd)
     if (named instanceof IOResult) return [new Uint8Array(), named]
