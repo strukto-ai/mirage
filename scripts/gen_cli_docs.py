@@ -224,6 +224,16 @@ LICENSES = {
             ),
         ),
     ),
+    "hubspot": Licensing(
+        "Apache-2.0, behavior reference only",
+        (
+            Project(
+                "[agent-cli-skills](https://github.com/hubspot/agent-cli-skills)",
+                "Command names, filters and result shapes; no text is copied",
+                "Apache-2.0",
+            ),
+        ),
+    ),
     "officecli": Licensing(
         "Apache-2.0",
         (
@@ -292,6 +302,7 @@ SUMMARIES = {
         "and delete files"
     ),
     "himalaya": "List and search mail; read, compose, reply, forward and send messages",
+    "hubspot": "Find, create, update and link HubSpot CRM records; list activities",
     "linear": "Query teams, issues, projects and documents; update issues and comments",
     "ntn": "Read and edit Markdown pages, query data sources and call Notion APIs",
     "officecli": (
@@ -328,7 +339,10 @@ GROUPS = (
     ("Files", ("officecli", "pdftotext", "pdfinfo")),
     ("Developer", ("ast-grep", "gh", "git", "hf")),
     ("Chat", ("slack", "discord", "himalaya")),
-    ("Productivity", ("gws", "ntn", "linear", "trello", "airtable")),
+    (
+        "Productivity",
+        ("gws", "ntn", "linear", "trello", "airtable", "hubspot"),
+    ),
     ("Web", ("tvly",)),
 )
 PACKAGES = ROOT / "typescript/packages"

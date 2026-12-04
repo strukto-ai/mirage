@@ -1,0 +1,274 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import hashlib
+import json
+from typing import Any
+
+from mirage.accessor.hubspot import HubSpotAccessor
+from mirage.commands.cli.builtin.hubspot.reads import (
+    operand,
+    record_ref,
+    stdin_lines,
+)
+from mirage.commands.cli.builtin.hubspot.render import shown
+from mirage.commands.config import Context
+from mirage.commands.errors import UsageError
+from mirage.commands.spec.flag_view import FlagView
+from mirage.core.hubspot.client import (
+    Row,
+    associate,
+    batch_objects,
+    hubspot_call,
+)
+from mirage.core.hubspot.constants import MAX_BATCH
+from mirage.core.hubspot.errors import HubSpotApiError
+from mirage.core.render.json import compact_json_text
+from mirage.io.types import CommandOutput, IOResult
+from mirage.shell.bytes import encode_text
+from mirage.types import PathSpec
+from mirage.utils.clock import system_now
+
+# How long a preview's digest can be confirmed, in seconds.
+DIGEST_TTL = 300
+
+
+def _properties(fl: FlagView) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for text in fl.as_list("property"):
+        name, sep, value = text.partition("=")
+        if not (name and sep):
+            raise UsageError(f"--property must look like name=value: {text}")
+        found[name] = value
+    return found
+
+
+def _row_of(line: str) -> dict[str, Any]:
+    try:
+        row = json.loads(line)
+    except ValueError as exc:
+        raise UsageError(f"stdin line is not valid JSON: {line}") from exc
+    if not isinstance(row, dict):
+        raise UsageError(f"stdin line is not a JSON object: {line}")
+    return row
+
+
+def _refused(code: str, message: str, next_step: str) -> CommandOutput:
+    said = {"code": code, "message": message, "next_step": next_step}
+    line = compact_json_text({"ok": False, "error": said})
+    return None, IOResult(exit_code=1, stderr=encode_text(f"{line}\n"))
+
+
+def digest_of(command: str, inputs: list[Row], window: int) -> str:
+    """What a preview hands out for the write it shows.
+
+    It is made from the write itself, so any process can check it and a
+    changed input no longer matches.
+
+    Args:
+        command (str): the command and its object type.
+        inputs (list[Row]): the records it writes.
+        window (int): the five-minute window it was handed out in.
+    """
+    seed = compact_json_text([command, inputs, window])
+    return f"blast-{hashlib.sha256(seed.encode()).hexdigest()[:12]}"
+
+
+def _current_window() -> int:
+    return int(system_now()) // DIGEST_TTL
+
+
+async def _preview(
+    accessor: HubSpotAccessor,
+    fl: FlagView,
+    command: str,
+    inputs: list[Row],
+    confirm: str | None,
+) -> CommandOutput:
+    verb = command.split()[1].capitalize()
+    kind = fl.as_str("type", "")
+    account = await hubspot_call(accessor, "GET", "/account-info/v3/details")
+    count = len(inputs)
+    row: Row = {
+        "ok": True,
+        "dry_run": True,
+        "executed": False,
+        "mutation_kind": "BulkData" if count > MAX_BATCH else "RecordMutation",
+        "command": command,
+        "target": {"kind": f"{kind}_record"},
+        "impact": {
+            "records_affected": count,
+            "note": f"{verb} {count} {kind} record(s)",
+            "reversible": confirm is None,
+        },
+        "portal": str(account["portalId"]),
+    }
+    if confirm is not None:
+        digest = digest_of(command, inputs, _current_window())
+        row["target"] |= {"id": confirm, "name": confirm}
+        row["digest"] = digest
+        row["expires_in_seconds"] = DIGEST_TTL
+        row["apply_command_hint"] = (
+            f"hubspot {command} --digest {digest} --confirm '{confirm}'"
+        )
+    return shown(fl, [row]), IOResult()
+
+
+async def _written(
+    accessor: HubSpotAccessor, fl: FlagView, verb: str, inputs: list[Row]
+) -> CommandOutput:
+    """Write the records, with one result line per record, in order.
+
+    Args:
+        accessor (HubSpotAccessor): the account.
+        fl (FlagView): the line's flags.
+        verb (str): ``create`` or ``update``.
+        inputs (list[Row]): the records.
+    """
+    kind = fl.as_str("type", "")
+    rows: list[Row] = []
+    for start in range(0, len(inputs), MAX_BATCH):
+        chunk = [
+            {**record, "objectWriteTraceId": str(number)}
+            for number, record in enumerate(inputs[start : start + MAX_BATCH])
+        ]
+        try:
+            answer = await batch_objects(accessor, kind, verb, chunk)
+        except HubSpotApiError as refused:
+            error = {"status": refused.status, "message": str(refused)}
+            rows += [
+                {"id": record.get("id"), "ok": False, "error": error}
+                for record in chunk
+            ]
+            continue
+        made = {
+            row.pop("objectWriteTraceId"): row for row in answer["results"]
+        }
+        said = {
+            trace: error["message"]
+            for error in answer["errors"]
+            for trace in error["context"].get("objectWriteTraceId", [])
+        }
+        for record in chunk:
+            trace = record["objectWriteTraceId"]
+            if trace in made:
+                row = made[trace]
+                rows.append({"id": row["id"], "ok": True, "data": row})
+            else:
+                error = {"status": 207, "message": said.get(trace)}
+                rows.append(
+                    {"id": record.get("id"), "ok": False, "error": error}
+                )
+    failed = any(not row["ok"] for row in rows)
+    return shown(fl, rows), IOResult(exit_code=1 if failed else 0)
+
+
+async def objects_create(
+    accessor: HubSpotAccessor,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> CommandOutput:
+    fl = FlagView(ctx.flags, ctx.spec)
+    given = _properties(fl)
+    if given:
+        inputs: list[Row] = [{"properties": given}]
+    else:
+        rows = [_row_of(line) for line in await stdin_lines(ctx.stdin)]
+        inputs = [{"properties": row.get("properties", {})} for row in rows]
+    if not inputs:
+        raise UsageError("--property or records on stdin are required")
+    if fl.as_bool("dry_run"):
+        command = f"objects create --type {fl.as_str('type', '')}"
+        return await _preview(accessor, fl, command, inputs, None)
+    return await _written(accessor, fl, "create", inputs)
+
+
+async def objects_update(
+    accessor: HubSpotAccessor,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> CommandOutput:
+    fl = FlagView(ctx.flags, ctx.spec)
+    given = _properties(fl)
+    if texts:
+        inputs: list[Row] = [
+            {"id": operand(texts, "record ID"), "properties": given}
+        ]
+    else:
+        rows = [_row_of(line) for line in await stdin_lines(ctx.stdin)]
+        if any("id" not in row for row in rows):
+            raise UsageError("every stdin line needs an id")
+        inputs = [
+            {
+                "id": str(row["id"]),
+                "properties": {**row.get("properties", {}), **given},
+            }
+            for row in rows
+        ]
+    if not inputs:
+        raise UsageError("a record ID or records on stdin are required")
+    command = f"objects update --type {fl.as_str('type', '')}"
+    confirm = inputs[0]["id"] if len(inputs) == 1 else str(len(inputs))
+    if fl.as_bool("dry_run"):
+        return await _preview(accessor, fl, command, inputs, confirm)
+    again = f"hubspot {command} --dry-run"
+    digest = fl.as_str("digest")
+    if digest is None:
+        return _refused("digest_required", "Preview this update first.", again)
+    window = _current_window()
+    live = (digest_of(command, inputs, w) for w in (window, window - 1))
+    if digest not in live:
+        return _refused(
+            "digest_expired",
+            "The digest is older than five minutes or is for another update.",
+            again,
+        )
+    if fl.as_str("confirm") != confirm:
+        return _refused(
+            "confirm_mismatch", f"--confirm must be '{confirm}'.", again
+        )
+    return await _written(accessor, fl, "update", inputs)
+
+
+async def associations_create(
+    accessor: HubSpotAccessor,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> CommandOutput:
+    fl = FlagView(ctx.flags, ctx.spec)
+    source, to = fl.as_str("from"), fl.as_str("to")
+    if source is not None and to is not None:
+        links = [(source, to)]
+    else:
+        rows = [_row_of(line) for line in await stdin_lines(ctx.stdin)]
+        links = [(str(r.get("from")), str(r.get("to"))) for r in rows]
+    if not links:
+        raise UsageError("--from and --to, or links on stdin, are required")
+    pairs = [
+        (record_ref("--from", a), record_ref("--to", b)) for a, b in links
+    ]
+    results: list[Row] = []
+    for left, right in pairs:
+        try:
+            data = await associate(accessor, left, right)
+        except HubSpotApiError as refused:
+            error = {"status": refused.status, "message": str(refused)}
+            results.append({"id": right[1], "ok": False, "error": error})
+        else:
+            results.append({"id": right[1], "ok": True, "data": data})
+    failed = any(not row["ok"] for row in results)
+    return shown(fl, results), IOResult(exit_code=1 if failed else 0)

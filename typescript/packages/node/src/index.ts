@@ -22,6 +22,7 @@ export {
   GWS,
   HF,
   HIMALAYA,
+  HUBSPOT,
   LINEAR,
   NTN,
   OFFICE,

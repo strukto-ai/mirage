@@ -99,7 +99,7 @@ export function requestToken(
 // installing user, who is in every conversation the fixture holds.
 export function holderOf(ctx: Ctx<C>): string | undefined {
   const token = requestToken(ctx.headers, ctx.url, ctx.body) ?? ''
-  return /^xox[pc]-[^.]+\.([A-Z0-9]+)$/.exec(token)?.[1]
+  return /^xox[pc]-[^.]+\.([A-Z0-9_]+)$/.exec(token)?.[1]
 }
 
 // Whether `holder` sees the conversation: a public channel, or one they are a

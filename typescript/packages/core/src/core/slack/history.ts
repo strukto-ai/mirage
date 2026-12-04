@@ -131,6 +131,18 @@ export async function fetchThreadMessages(
   return messages.slice(Math.max(messages.length - limit, 0))
 }
 
+/** A whole thread as JSONL, its parent first, clipped to the mount's time scope. */
+export async function getThreadJsonl(
+  accessor: SlackAccessor,
+  channelId: string,
+  threadTs: string,
+): Promise<Uint8Array> {
+  const all = Number.MAX_SAFE_INTEGER
+  const messages = await fetchThreadMessages(accessor, channelId, threadTs, all)
+  const [start, end] = accessor.timeRange.clip(0, Number(END_OF_TIME))
+  return jsonlBytes(messages.filter((m) => start <= Number(m.ts) && Number(m.ts) < end))
+}
+
 export async function fetchRecentMessages(
   accessor: SlackAccessor,
   channelId: string,

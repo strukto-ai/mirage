@@ -48,6 +48,17 @@ def test_passthroughs_nest_by_discovery_resource():
         "delete",
         "export",
     ]
+    assert [
+        v.name for v in leaf("sheets", "spreadsheets", "values").subcommands
+    ] == [
+        "get",
+        "update",
+        "append",
+        "clear",
+        "batchGet",
+        "batchUpdate",
+        "batchClear",
+    ]
     assert [v.name for v in leaf("slides").subcommands] == ["presentations"]
     assert [v.name for v in leaf("slides", "presentations").subcommands] == [
         "get",
@@ -118,12 +129,14 @@ def test_calendar_passthroughs_nest_by_discovery_resource():
         "calendars",
         "events",
         "freebusy",
+        "settings",
     ]
     assert [v.name for v in leaf("calendar", "events").subcommands] == [
         "list",
         "get",
         "insert",
         "patch",
+        "update",
         "delete",
     ]
     assert not GWS.handlers["calendar events list"].write

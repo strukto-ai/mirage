@@ -16,6 +16,7 @@ import type { JsonValue } from '../../kit/typescript/index.ts'
 import type { SheetTab } from '../store/types.ts'
 import { asObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
+import { spanLabel } from './a1.ts'
 import type { A1Range } from './a1.ts'
 import { FormulaEvaluator } from './formula.ts'
 import { enteredValue, formattedValue, inputValue } from './value.ts'
@@ -174,6 +175,14 @@ export interface Grid {
 export function tabGrid(tab: SheetTab): Grid {
   const used = tabExtent(tab)
   return { rows: Math.max(tab.rows, used.rows), cols: Math.max(tab.cols, used.cols) }
+}
+
+// The range asked for, kept to the tab's grid.
+export function rangeLabelFor(range: A1Range): string {
+  const grid = tabGrid(range.tab)
+  const endRow = Math.min(range.endRow ?? grid.rows - 1, grid.rows - 1)
+  const endCol = Math.min(range.endCol ?? grid.cols - 1, grid.cols - 1)
+  return spanLabel(range.tab, range.startRow, range.startCol, endRow, endCol)
 }
 
 export function evaluatedCell(

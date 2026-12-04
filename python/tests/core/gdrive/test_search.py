@@ -90,6 +90,26 @@ async def test_many_folders_are_searched_in_batches(google_account):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("text", "asked"),
+    [
+        ("45", 0),
+        ("$1,250", 0),
+        ("unit 45", 0),
+        ("MT-2026-1029", 1),
+        ("18A", 1),
+    ],
+)
+async def test_a_plain_number_is_never_asked(google_account, text, asked):
+    # grep -w 45 matches $45.00, which Drive finds only as 45.00.
+    await google_account.upload("a.txt", b"$45.00 and $1,250.00, MT-2026-1029")
+    await google_account.run.record_requests()
+    accessor = google_account.drive_accessor()
+    await files_containing(accessor, text, scope(), None)
+    assert len(await _searched(google_account)) == asked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "case",
     ["no hit", "incomplete", "search fails", "timeout", "listing fails"],
 )

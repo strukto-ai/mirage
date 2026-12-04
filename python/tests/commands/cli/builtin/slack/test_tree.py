@@ -35,6 +35,7 @@ VERBS = [
     "list-pins",
     "member-info",
     "list-members",
+    "list-files",
     "emoji-list",
     "search",
 ]

@@ -36,6 +36,7 @@ const ENTRIES = [
   ['gws', 'gws'],
   ['hf', 'hf'],
   ['himalaya', 'himalaya'],
+  ['hubspot', 'hubspot'],
   ['linear', 'linear'],
   ['ntn', 'ntn'],
   ['office', 'office'],

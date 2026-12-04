@@ -59,6 +59,13 @@ export const SCOPES: readonly Scope[] = [
     segments: [...DAY, 'files', new Slot('blob')],
     leaf: true,
   }),
+  new Scope({ kind: 'threads', segments: [...DAY, 'threads'] }),
+  new Scope({
+    kind: 'thread',
+    segments: [...DAY, 'threads', new Slot('thread')],
+    leaf: true,
+    filetype: ContentType.TEXT,
+  }),
 ]
 
 export const detectScope = makeDetectScope(SCOPES)

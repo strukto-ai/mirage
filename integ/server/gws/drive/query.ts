@@ -15,7 +15,10 @@
 import { docPlainText } from '../docs/body.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem } from '../store/types.ts'
+import { holdsPhrase, termsOf } from '../wire/words.ts'
 import { storedParent } from './parents.ts'
+import { pdfText } from './pdf.ts'
+import { colleague } from './resource.ts'
 
 export interface QueryClause {
   field: string
@@ -48,8 +51,15 @@ const QUERY_OPERATORS: Record<string, readonly string[]> = {
   mimeType: ['=', '!=', 'contains'],
   fullText: ['contains'],
   trashed: ['=', '!='],
+  starred: ['=', '!='],
+  sharedWithMe: ['=', '!='],
+  owners: ['in'],
+  writers: ['in'],
+  readers: ['in'],
+  createdTime: ['=', '!=', '>', '>=', '<', '<='],
   modifiedTime: ['=', '!=', '>', '>=', '<', '<='],
 }
+const FLAGS = ['trashed', 'starred', 'sharedWithMe']
 
 interface QueryToken {
   value: string
@@ -115,7 +125,9 @@ class QueryReader {
       throw new Error(`unsupported query clause: ${field} ${op}`)
     }
     if (
-      field === 'trashed' ? value.quoted || !['true', 'false'].includes(value.value) : !value.quoted
+      FLAGS.includes(field)
+        ? value.quoted || !['true', 'false'].includes(value.value)
+        : !value.quoted
     ) {
       throw new Error(`invalid query value for ${field}`)
     }
@@ -152,12 +164,12 @@ export function matchQuery(st: GwsState, item: DriveItem, query: QueryExpression
   }
 }
 
-// Everything the live index searches for `fullText`: the display name, a
+// Everything the live index searches for `fullText`: the name and description, a
 // Doc's text across every tab, a Sheet's cell values, a deck's slide text, and
 // an uploaded file's bytes.
 // Case-insensitive, the way the real search index answers.
 export function fullTextOf(st: GwsState, item: DriveItem): string {
-  const parts: string[] = [item.name]
+  const parts: string[] = [item.name, item.description]
   const doc = st.docs.get(item.id)
   if (doc !== undefined) parts.push(docPlainText(doc))
   const sheet = st.sheets.get(item.id)
@@ -168,16 +180,72 @@ export function fullTextOf(st: GwsState, item: DriveItem): string {
   if (deck !== undefined) {
     for (const slide of deck.slides) parts.push([...slide.texts.values()].join(' '))
   }
-  if (item.content.length > 0) parts.push(item.content.toString('utf8'))
+  if (item.mimeType === 'application/pdf') parts.push(pdfText(item.content))
+  else if (item.content.length > 0) parts.push(item.content.toString('utf8'))
   return parts.join('\n')
 }
 
-export function matchClause(st: GwsState, item: DriveItem, clause: QueryClause): boolean {
+// `name contains` finds each word, in any order and case, whole where punctuation
+// or a capital parts it from the one before, and by its start after a space. Tried
+// on real Drive.
+function nameHolds(name: string, query: string): boolean {
+  const words = (value: string): string[] => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  const whole = words(`${name} ${name.replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')}`)
+  const starts = name
+    .toLowerCase()
+    .split(/\s+/)
+    .map((part) => part.replace(/^[^\p{L}\p{N}]+/u, ''))
+  return words(query).every(
+    (word) => whole.includes(word) || starts.some((part) => part.startsWith(word)),
+  )
+}
+
+function plural(held: string, asked: string): boolean {
+  const [one, many] = held.length < asked.length ? [held, asked] : [asked, held]
+  if (many === one || many === `${one}s`) return true
+  if (one.endsWith('y')) return many === `${one.slice(0, -1)}ies`
+  return /(?:[sxzo]|[cs]h)$/.test(one) && many === `${one}es`
+}
+
+// `fullText contains` finds whole words, singular or plural, and a hyphenated one
+// written as one; a phrase the value quotes only as it is written. Tried on real
+// Drive, which also finds about half the other forms of a word (`sign` by
+// `signed`), by no rule seen.
+function holdsText(text: string, query: string): boolean {
+  const apart = (value: string): string => value.replaceAll('_', ' ')
+  const joined = text.match(/\p{L}+(?:-\p{L}+)+|\d{3}-\d{3}-\d{4}/gu) ?? []
+  const loose = apart(`${text} ${joined.join(' ').replaceAll('-', '')}`)
+  return termsOf(query).every((term) =>
+    term.startsWith('"')
+      ? holdsPhrase(apart(text), apart(term))
+      : holdsPhrase(loose, apart(term), plural),
+  )
+}
+
+// The addresses a file is shared with in one of these roles or above.
+function people(st: GwsState, item: DriveItem, field: string): string[] {
+  const own = colleague(item) === undefined ? [st.account().emailAddress] : []
+  const granted = item.permissions.filter(
+    (p) =>
+      field === 'readers' || p.role === 'owner' || (field === 'writers' && p.role === 'writer'),
+  )
+  return [...own, ...granted.flatMap((p) => p.emailAddress ?? [])]
+}
+
+function compareTimes(op: string, a: string, b: string): boolean {
+  const gap = Date.parse(a) - Date.parse(b)
+  if (op === '=') return gap === 0
+  if (op === '!=') return gap !== 0
+  if (op.startsWith('>')) return gap > 0 || (op === '>=' && gap === 0)
+  return gap < 0 || (op === '<=' && gap === 0)
+}
+
+function matchClause(st: GwsState, item: DriveItem, clause: QueryClause): boolean {
   switch (clause.field) {
     case 'parents':
       return item.parents.includes(storedParent(clause.value))
     case 'name':
-      if (clause.op === 'contains') return item.name.includes(clause.value)
+      if (clause.op === 'contains') return nameHolds(item.name, clause.value)
       if (clause.op === '!=') return item.name !== clause.value
       return item.name === clause.value
     case 'mimeType':
@@ -191,19 +259,23 @@ export function matchClause(st: GwsState, item: DriveItem, clause: QueryClause):
       if (clause.op !== 'contains') {
         throw new Error(`unsupported operator for fullText: ${clause.op}`)
       }
-      return fullTextOf(st, item).toLowerCase().includes(clause.value.toLowerCase())
-    case 'trashed':
-      return clause.op === '!='
-        ? item.trashed !== (clause.value === 'true')
-        : item.trashed === (clause.value === 'true')
-    case 'modifiedTime': {
-      if (clause.op === '!=') return item.modifiedTime !== clause.value
-      if (clause.op === '>=') return item.modifiedTime >= clause.value
-      if (clause.op === '<') return item.modifiedTime < clause.value
-      if (clause.op === '>') return item.modifiedTime > clause.value
-      if (clause.op === '<=') return item.modifiedTime <= clause.value
-      return item.modifiedTime === clause.value
+      return holdsText(fullTextOf(st, item), clause.value)
+    case 'owners':
+    case 'writers':
+    case 'readers': {
+      const who = clause.value === 'me' ? st.account().emailAddress : clause.value
+      return people(st, item, clause.field).includes(who)
     }
+    case 'trashed':
+    case 'starred':
+    case 'sharedWithMe': {
+      const holds =
+        clause.field === 'sharedWithMe' ? colleague(item) !== undefined : item[clause.field]
+      return (clause.op === '=') === (holds === (clause.value === 'true'))
+    }
+    case 'createdTime':
+    case 'modifiedTime':
+      return compareTimes(clause.op, item[clause.field], clause.value)
     default:
       throw new Error(`unsupported query field: ${clause.field}`)
   }

@@ -69,6 +69,17 @@ describe('SlackEventHook', () => {
     expect(events[0]?.path.virtual).toBe('/s/channels/general__C1/2025-08-15/chat.jsonl')
   })
 
+  it("refreshes a reply's parent's day", async () => {
+    const hook = new SlackEventHook(workspace.accessor())
+    const reply = { channel: 'C1', ts: LATE, thread_ts: TS }
+    const events = await hook.toEvents(ROOT, 'message', reply)
+    const day = '/s/channels/general__C1/2025-08-15'
+    expect(events.map((e) => [e.kind, e.path.virtual])).toEqual([
+      [FileChangeKind.UPDATE, `${day}/chat.jsonl`],
+      [FileChangeKind.UNKNOWN, `${day}/threads`],
+    ])
+  })
+
   it('names a DM after the other person', async () => {
     // D1 is ana's DM, so its directory takes her name from users.info.
     const hook = new SlackEventHook(workspace.accessor())

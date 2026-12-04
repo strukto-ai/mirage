@@ -21,7 +21,6 @@ import type { GwsState } from '../store/state.ts'
 import type { GmailDraft, GmailLabel, GmailMessage } from '../store/types.ts'
 import { asObj, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { OWNER } from '../wire/mime.ts'
 import { googleError, isReply, noContent, ok } from '../wire/reply.ts'
 import { listGmailDrafts, listGmailMessages } from './list.ts'
 import { fmtLabel, listHistory, profile, relabel } from './history.ts'
@@ -59,9 +58,9 @@ function insert(ctx: GwsCtx): Reply {
 }
 
 // Gmail sends a message that names no sender as the account's own.
-function fromOwner(msg: GmailMessage): void {
+function fromOwner(st: GwsState, msg: GmailMessage): void {
   if (gmailHeader(msg, 'From') === '') {
-    msg.headers.unshift({ name: 'From', value: String(OWNER.emailAddress) })
+    msg.headers.unshift({ name: 'From', value: st.account().emailAddress })
   }
 }
 
@@ -70,7 +69,7 @@ function send(ctx: GwsCtx): Reply {
   const raw = asStr(body.raw)
   if (raw === undefined) return googleError(400, MISSING_RAW, 'INVALID_ARGUMENT')
   const msg = insertGmailMessage(ctx.db, b64urlDecode(raw), ['SENT'], asStr(body.threadId), false)
-  fromOwner(msg)
+  fromOwner(ctx.db, msg)
   return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
 }
 
@@ -148,7 +147,7 @@ function sendDraft(ctx: GwsCtx): Reply {
     if (isReply(replaced)) return replaced
     msg = replaced
   }
-  fromOwner(msg)
+  fromOwner(ctx.db, msg)
   const draftLabel = ensureLabel(ctx.db, 'DRAFT').id
   relabel(ctx.db, msg, [
     ...msg.labelIds.filter((id) => id !== draftLabel),

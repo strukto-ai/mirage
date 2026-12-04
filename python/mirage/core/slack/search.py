@@ -16,6 +16,7 @@ import asyncio
 import logging
 import re
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import aiohttp
 
@@ -498,8 +499,26 @@ async def _matches(
         page += 1
 
 
+def _places_of(posted: Any, thread: Any) -> list[str] | None:
+    """Where the mount shows a message, below its channel: its day's chat,
+    and the thread it is in or opens. None when its ``ts`` names no day.
+
+    Args:
+        posted (Any): the message's ``ts``.
+        thread (Any): the ``ts`` of the thread it is in, None for a message
+            in none, which may open one.
+    """
+    day, opened = day_of(posted), day_of(thread or posted)
+    if day is None or opened is None:
+        return None
+    return [
+        f"{day}/chat.jsonl",
+        f"{opened}/threads/{thread or posted}.jsonl",
+    ]
+
+
 def _shares_of(value: Any) -> list[tuple[str, str]] | None:
-    """The channel and UTC day of every message that shares a file.
+    """The channel and place of every message that shares a file.
 
     A file's ``timestamp`` is its upload, and a share on a later day puts
     the file in that day's history; ``shares`` names each one. None when
@@ -518,10 +537,12 @@ def _shares_of(value: Any) -> list[tuple[str, str]] | None:
             if not isinstance(rows, list):
                 return None
             for row in rows:
-                day = day_of(row.get("ts") if isinstance(row, dict) else None)
-                if day is None:
+                if not isinstance(row, dict):
                     return None
-                found.append((cid, day))
+                places = _places_of(row.get("ts"), row.get("thread_ts"))
+                if places is None:
+                    return None
+                found.extend((cid, place) for place in places)
     return found
 
 
@@ -548,10 +569,14 @@ async def _hits_of(
                     return None
                 hits.extend(shared)
                 continue
-            day = day_of(item.get("ts"))
-            if day is None:
+            link = parse_qs(urlsplit(item.get("permalink") or "").query)
+            places = _places_of(
+                item.get("ts"), link.get("thread_ts", [None])[0]
+            )
+            if places is None:
                 return None
-            hits.append(((item.get("channel") or {}).get("id", ""), day))
+            cid = (item.get("channel") or {}).get("id", "")
+            hits.extend((cid, place) for place in places)
     return hits
 
 
@@ -587,12 +612,13 @@ async def files_containing(
     text: str,
     under: list[PathSpec],
 ) -> list[PathSpec] | None:
-    """The channel and DM days under ``under`` Slack search names.
+    """The channel and DM days and threads under ``under`` Slack search
+    names.
 
     Slack matches whole words of message text, of file names and titles
     (``search.files``) and of reaction names (``has::name:``), so each hit
-    names the UTC day its message was posted, or each day a file was
-    shared. The root, ``channels``, ``dms`` and a DM are searched across
+    names the UTC day its message was posted and its thread, or each day a
+    file was shared. The root, ``channels``, ``dms`` and a DM are searched across
     the workspace, a channel with ``in:#name`` (``on:`` would read the
     day in the searcher's time zone); hits map to dirnames through the
     channel and DM ids the listing holds. A scope with no day in it adds
@@ -671,8 +697,8 @@ async def _search(
         if hits is None:
             return None
         found.extend(
-            mounted_path(scope, f"/{dirs[cid]}/{posted}/chat.jsonl")
-            for cid, posted in hits
+            mounted_path(scope, f"/{dirs[cid]}/{place}")
+            for cid, place in hits
             if cid in dirs
         )
     return found or None

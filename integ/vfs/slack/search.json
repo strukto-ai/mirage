@@ -74,7 +74,7 @@
       "command": "grep -rlw text /slack/channels/sales__C9 | wc -l",
       "expect": {
         "exit": 0,
-        "stdout": "23\n",
+        "stdout": "29\n",
         "stderr": ""
       }
     },
@@ -114,6 +114,19 @@
       "expect": {
         "exit": 0,
         "stdout": "/slack/dms/U12__D4/2026-01-30/chat.jsonl\n/slack/dms/U12__D4/2026-01-30/chat.jsonl\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "slack_search_names_a_thread",
+      "seq": 540252,
+      "targets": [
+        "slack"
+      ],
+      "command": "grep -rlw approved /slack/channels/sales__C9",
+      "expect": {
+        "exit": 0,
+        "stdout": "/slack/channels/sales__C9/2025-12-15/threads/1765801706.000385.jsonl\n",
         "stderr": ""
       }
     }

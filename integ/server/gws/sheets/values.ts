@@ -18,18 +18,38 @@ import type { GwsState } from '../store/state.ts'
 import { asGrid, asObj, asStr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { NOT_FOUND, googleError, ok } from '../wire/reply.ts'
-import { parseA1, rangeLabel, rangeLabelFor } from './a1.ts'
-import { clearRange, rangeValues, writeValues } from './grid.ts'
+import { parseA1, rangeLabel } from './a1.ts'
+import { clearRange, rangeLabelFor, rangeValues, writeValues } from './grid.ts'
 
 export function unparseable(rangeStr: string): Reply {
   return googleError(400, `Unable to parse range: ${rangeStr}`, 'INVALID_ARGUMENT')
+}
+
+// Google has no default for how written values are read.
+export function noInputOption(option: string | null): Reply | null {
+  if (option !== null) return null
+  const message = "'valueInputOption' is required but not specified"
+  return googleError(400, message, 'INVALID_ARGUMENT')
+}
+
+// What a range holds; an empty one has no `values` at all.
+export function valueRange(range: string, values: JsonValue[][], byColumn: boolean): JsonObj {
+  const majorDimension = byColumn ? 'COLUMNS' : 'ROWS'
+  if (values.length === 0) return { range, majorDimension }
+  return { range, majorDimension, values: byColumn ? transposed(values) : values }
+}
+
+function transposed(rows: JsonValue[][]): JsonValue[][] {
+  const width = Math.max(0, ...rows.map((row) => row.length))
+  return Array.from({ length: width }, (_, col) => rows.map((row) => row[col] ?? ''))
 }
 
 export function batchGetValues(
   st: GwsState,
   id: string,
   ranges: string[],
-  render = 'FORMATTED_VALUE',
+  render: string,
+  byColumn: boolean,
 ): Reply {
   const sheet = st.sheets.get(id)
   if (sheet === undefined) return NOT_FOUND
@@ -37,11 +57,8 @@ export function batchGetValues(
   for (const rangeStr of ranges) {
     const range = parseA1(sheet, rangeStr)
     if (range === null) return unparseable(rangeStr)
-    valueRanges.push({
-      range: rangeLabelFor(range, rangeStr),
-      majorDimension: 'ROWS',
-      values: rangeValues(range, sheet.tabs, render),
-    })
+    const values = rangeValues(range, sheet.tabs, render)
+    valueRanges.push(valueRange(rangeLabelFor(range), values, byColumn))
   }
   return ok({ spreadsheetId: id, valueRanges })
 }
@@ -53,7 +70,7 @@ export function batchUpdateValues(
   st: GwsState,
   id: string,
   data: JsonObj[],
-  option = 'USER_ENTERED',
+  option: string,
 ): Reply {
   const sheet = st.sheets.get(id)
   if (sheet === undefined) return NOT_FOUND
@@ -104,7 +121,7 @@ export function batchClearValues(st: GwsState, id: string, ranges: string[]): Re
     const range = parseA1(sheet, rangeStr)
     if (range === null) return unparseable(rangeStr)
     clearRange(range)
-    clearedRanges.push(rangeLabelFor(range, rangeStr))
+    clearedRanges.push(rangeLabelFor(range))
   }
   touchNative(st, id)
   return ok({ spreadsheetId: id, clearedRanges })

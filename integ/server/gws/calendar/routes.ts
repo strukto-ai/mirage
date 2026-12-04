@@ -19,9 +19,11 @@ import type { C } from '../store/client.ts'
 import type { GwsState } from '../store/state.ts'
 import type { CalendarEntry, CalendarEvent } from '../store/types.ts'
 import { asObj, asObjArr, asStr } from '../wire/json.ts'
-import { NOT_FOUND, googleError, isReply, noContent, ok } from '../wire/reply.ts'
+import type { JsonObj } from '../wire/json.ts'
+import { googleError, isReply, noContent, ok } from '../wire/reply.ts'
 import {
   calendarOr404,
+  detailsOf,
   eventIdTaken,
   eventsOf,
   fmtEvent,
@@ -29,11 +31,13 @@ import {
   listCalendarEvents,
   makeEvent,
   readEventTimes,
+  statusOf,
 } from './event.ts'
 import { eventEndMs, eventStartMs, isIanaZone } from './zone.ts'
 
 type GwsCtx = Ctx<GwsState>
 
+const NOT_FOUND = googleError(404, 'Not Found', 'NOT_FOUND')
 const NEED_WRITER = 'You need to have writer access.'
 // Calendar's access roles, the least first.
 const ROLES = ['freeBusyReader', 'reader', 'writer', 'owner']
@@ -60,6 +64,8 @@ function createEvent(ctx: GwsCtx): Reply {
   }
   const times = readEventTimes(body, cal.timeZone)
   if (isReply(times)) return times
+  const status = statusOf(body, 'confirmed')
+  if (typeof status !== 'string') return status
   const ev = makeEvent(ctx.db, body, times, pinned)
   eventsOf(ctx.db, cal.id).set(ev.id, ev)
   ctx.db.noteCalendarChange(cal.id, ev.id)
@@ -73,7 +79,7 @@ function withEvent(
   if (cal === null) return NOT_FOUND
   const bucket = eventsOf(ctx.db, cal.id)
   const ev = bucket.get(ctx.params.eventId ?? '')
-  if (ev === undefined) return googleError(404, 'Not Found', 'NOT_FOUND')
+  if (ev === undefined) return NOT_FOUND
   return { cal, ev, bucket }
 }
 
@@ -84,15 +90,14 @@ function patchEvent(ctx: GwsCtx, replace = false): Reply {
   const body = asObj(ctx.json())
   const times = readEventTimes(body, found.cal.timeZone, replace ? undefined : found.ev)
   if (isReply(times)) return times
-  const status = body.status === undefined ? (replace ? 'confirmed' : found.ev.status) : body.status
-  if (status !== 'confirmed' && status !== 'tentative' && status !== 'cancelled') {
-    return googleError(400, 'Invalid event status.', 'INVALID_ARGUMENT')
-  }
+  const status = statusOf(body, replace ? 'confirmed' : found.ev.status)
+  if (typeof status !== 'string') return status
   const next: CalendarEvent = {
     ...(replace ? { id: found.ev.id, created: found.ev.created } : found.ev),
     status,
     start: times.start,
     end: times.end,
+    details: { ...(replace ? {} : found.ev.details), ...detailsOf(body) },
     updated: ctx.db.now(),
   }
   const summary = asStr(body.summary)
@@ -146,7 +151,7 @@ function freeBusy(ctx: GwsCtx): Reply {
       continue
     }
     const busy = [...eventsOf(ctx.db, cal.id).values()]
-      .filter((ev) => ev.status !== 'cancelled')
+      .filter((ev) => ev.status !== 'cancelled' && ev.details.transparency !== 'transparent')
       .filter((ev) => eventEndMs(ev, cal.timeZone) > lo && eventStartMs(ev, cal.timeZone) < hi)
       .sort((a, b) => eventStartMs(a, cal.timeZone) - eventStartMs(b, cal.timeZone))
       .map((ev): JsonValue => ({
@@ -158,8 +163,35 @@ function freeBusy(ctx: GwsCtx): Reply {
   return ok({ kind: 'calendar#freeBusy', timeMin, timeMax, calendars })
 }
 
+// What the account's calendar settings page holds; the time zone is its own
+// calendar's.
+function settingsOf(st: GwsState): JsonObj[] {
+  const values = {
+    autoAddHangouts: 'false',
+    dateFieldOrder: 'MDY',
+    defaultEventLength: '60',
+    format24HourTime: 'false',
+    hideInvitations: 'false',
+    hideWeekends: 'false',
+    locale: 'en',
+    remindOnRespondedEventsOnly: 'false',
+    showDeclinedEvents: 'true',
+    timezone: calendarOr404(st, 'primary')?.timeZone ?? 'UTC',
+    useKeyboardShortcuts: 'true',
+    weekStart: '0',
+  }
+  return Object.entries(values).map(([id, value]) => ({ kind: 'calendar#setting', id, value }))
+}
+
 export function calendarRoutes(): KitRoute<C>[] {
   return [
+    route('GET', '/calendar/v3/users/me/settings', (ctx) =>
+      ok({ kind: 'calendar#settings', items: settingsOf(ctx.db) }),
+    ),
+    route('GET', '/calendar/v3/users/me/settings/:setting', (ctx) => {
+      const held = settingsOf(ctx.db).find((setting) => setting.id === ctx.params.setting)
+      return held === undefined ? NOT_FOUND : ok(held)
+    }),
     route('GET', '/calendar/v3/users/me/calendarList', (ctx) => {
       const showHidden = ctx.query.get('showHidden') === 'true'
       // minAccessRole keeps the calendars the account holds at least that

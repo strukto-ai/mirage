@@ -67,14 +67,32 @@ export async function getUserProfile(
   return (data.user as SlackUser | undefined) ?? {}
 }
 
-export async function searchUsers(
+/** The user the installed token acts as. */
+export async function ownUserId(accessor: SlackAccessor): Promise<string> {
+  return (await accessor.transport.call('auth.test', {})).user_id as string
+}
+
+/** List the people in a channel. */
+export async function listChannelMembers(
   accessor: SlackAccessor,
-  query: string,
-  options: { limit?: number } = {},
+  channel: string,
 ): Promise<SlackUser[]> {
-  const all = await listUsers(accessor, options)
+  const ids = new Set<string>()
+  for await (const page of cursorPages<string>(
+    accessor.transport,
+    'conversations.members',
+    { channel, limit: '200' },
+    'members',
+  )) {
+    for (const id of page) ids.add(id)
+  }
+  return (await listUsers(accessor)).filter((u) => ids.has(u.id))
+}
+
+/** The users whose name, real name or email holds the text, in any case. */
+export function matchingUsers(users: SlackUser[], query: string): SlackUser[] {
   const q = query.toLowerCase()
-  return all.filter((u) => {
+  return users.filter((u) => {
     if ((u.name ?? '').toLowerCase().includes(q)) return true
     if ((u.real_name ?? '').toLowerCase().includes(q)) return true
     const email = u.profile?.email ?? ''

@@ -115,6 +115,7 @@ import {
   TiDBFilesystemVFS,
   TRELLO,
   TrelloVFS,
+  HUBSPOT,
   TVLY,
   WasabiVFS,
   Workspace,
@@ -392,6 +393,15 @@ async function installTavily(ws: Workspace): Promise<{ close: () => Promise<void
   return server
 }
 
+/** Install `hubspot` against the HubSpot kit fake, as `tvly` above. */
+async function installHubSpot(ws: Workspace): Promise<{ close: () => Promise<void> }> {
+  const { hubspotFake } = await import('../../../server/hubspot/fake.ts')
+  const { TOKEN } = await import('../../../server/hubspot/config.ts')
+  const server = await startKitFake(hubspotFake)
+  ws.registerCli('hubspot', HUBSPOT, { token: TOKEN, base_url: server.endpoint })
+  return server
+}
+
 // Where a target declares jobs: {type: 'redis'}, its job lists and
 // consoles ride REDIS_URL under this open's own key prefix and every
 // other plane stays in memory. Only the ram opener consults this
@@ -499,9 +509,11 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
   if (target.service === 'mcp') await installMcpClis(ws, target)
   if (target.service === 'openapi') await installOpenapiClis(ws, target)
   const tavily = target.service === 'tavily' ? await installTavily(ws) : null
+  const hubspot = target.service === 'hubspot' ? await installHubSpot(ws) : null
   const cleanup = async (): Promise<void> => {
     await ws.close()
     await tavily?.close()
+    await hubspot?.close()
     // Battery keys must not accumulate in the shared redis db.
     await store?.execution(ws.workspaceId).clear()
     await store?.close()

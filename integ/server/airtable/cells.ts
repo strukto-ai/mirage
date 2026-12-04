@@ -180,7 +180,8 @@ function formulaValue(
   try {
     const compiled = compileIn(table, src)
     v = evaluate(compiled, {
-      recordId: rec.id,
+      record: rec,
+      now: world.now,
       value: (id) => formulaInput(world, table, rec, id, depth + 1),
     })
   } catch (err: unknown) {

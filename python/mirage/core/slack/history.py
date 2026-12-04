@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import sys
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import cast
@@ -181,6 +182,24 @@ async def fetch_thread_messages(
     messages = [m for m in found.values() if first < float(m["ts"]) < last]
     messages.sort(key=lambda m: float(m["ts"]))
     return messages[max(len(messages) - limit, 0) :]
+
+
+async def get_thread_jsonl(
+    accessor: SlackAccessor, channel_id: str, thread_ts: str, scope: TimeRange
+) -> bytes:
+    """A whole thread as JSONL, its parent first.
+
+    Args:
+        accessor (SlackAccessor): Slack accessor.
+        channel_id (str): channel ID.
+        thread_ts (str): parent message ts.
+        scope (TimeRange): the mount's time scope, clipping the replies.
+    """
+    messages = await fetch_thread_messages(
+        accessor, channel_id, thread_ts, limit=sys.maxsize
+    )
+    start, end = scope.clip(0, float(END_OF_TIME))
+    return jsonl_bytes([m for m in messages if start <= float(m["ts"]) < end])
 
 
 async def fetch_recent_messages(

@@ -108,6 +108,7 @@ model DriveFile {
   // originalFilename.
   version          Int     @default(1)
   originalFilename String  @default("")
+  description      String  @default("")
   content          Bytes   @default("")
   driveId          String?
   seq              Int     @default(0)
@@ -489,6 +490,8 @@ model Event {
   endDateTime   String?
   endTimeZone   String?
   attendees     String?
+  // The other fields a caller set (visibility, reminders, ...), as JSON.
+  details       String  @default("{}")
   created       String
   updated       String
   seq           Int     @default(0)

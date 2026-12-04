@@ -30,7 +30,7 @@ export const config = parseConfig({
   // stripped and both spellings land on the same one. A user token may name
   // its holder after a dot (`xoxp-<id>.<user>`, see holderOf), which is not
   // part of the workspace either.
-  tenantTokenPattern: '^xox[a-z]-([^.]+)(?:\\.[A-Z0-9]+)?$',
+  tenantTokenPattern: '^xox[a-z]-([^.]+)(?:\\.[A-Z0-9_]+)?$',
   // Per-kind, NOT the kit's global default: chat.postMessage's ts counter was
   // its own `postSeq` in the fake this replaces, so sharing one counter with
   // the pin ids made the first posted message land on .000002 whenever a pin
@@ -44,9 +44,8 @@ export const config = parseConfig({
 // postSeq did.
 export const POST_TS_BASE = 1775000000
 export const BOT_USER_ID = 'UBOT'
-// Who auth.test says holds the token. The fake does not model token holders
-// (xoxb and xoxp reach one workspace, and every write is made as BOT_USER_ID),
-// so it answers with that one identity for either.
+// Who auth.test says holds a token that names no holder. Every write is made
+// as BOT_USER_ID, whoever holds the token.
 export const BOT_ID = 'BBOT'
 export const BOT_USER_NAME = 'mirage-integ'
 export const TEAM_ID = 'T1'

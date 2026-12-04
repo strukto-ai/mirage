@@ -96,6 +96,59 @@ GWS_METHODS: tuple[GwsMethod, ...] = (
         needs_body=True,
     ),
     GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "get",
+        "GET",
+        "/spreadsheets/{spreadsheetId}/values/{range}",
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "update",
+        "PUT",
+        "/spreadsheets/{spreadsheetId}/values/{range}",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "append",
+        "POST",
+        "/spreadsheets/{spreadsheetId}/values/{range}:append",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "clear",
+        "POST",
+        "/spreadsheets/{spreadsheetId}/values/{range}:clear",
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "batchGet",
+        "GET",
+        "/spreadsheets/{spreadsheetId}/values:batchGet",
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "batchUpdate",
+        "POST",
+        "/spreadsheets/{spreadsheetId}/values:batchUpdate",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "sheets",
+        "spreadsheets values",
+        "batchClear",
+        "POST",
+        "/spreadsheets/{spreadsheetId}/values:batchClear",
+        needs_body=True,
+    ),
+    GwsMethod(
         "slides",
         "presentations",
         "get",
@@ -131,9 +184,7 @@ GWS_METHODS: tuple[GwsMethod, ...] = (
         needs_body=True,
         placement="parents",
     ),
-    GwsMethod(
-        "drive", "files", "update", "PATCH", "/files/{fileId}", needs_body=True
-    ),
+    GwsMethod("drive", "files", "update", "PATCH", "/files/{fileId}"),
     GwsMethod(
         "drive",
         "files",
@@ -380,12 +431,24 @@ GWS_METHODS: tuple[GwsMethod, ...] = (
     GwsMethod(
         "calendar",
         "events",
+        "update",
+        "PUT",
+        "/calendars/{calendarId}/events/{eventId}",
+        needs_body=True,
+    ),
+    GwsMethod(
+        "calendar",
+        "events",
         "delete",
         "DELETE",
         "/calendars/{calendarId}/events/{eventId}",
     ),
     GwsMethod(
         "calendar", "freebusy", "query", "POST", "/freeBusy", needs_body=True
+    ),
+    GwsMethod("calendar", "settings", "list", "GET", "/users/me/settings"),
+    GwsMethod(
+        "calendar", "settings", "get", "GET", "/users/me/settings/{setting}"
     ),
     GwsMethod(
         "forms",

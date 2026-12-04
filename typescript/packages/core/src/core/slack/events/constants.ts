@@ -14,6 +14,7 @@
 
 export const CHAT_FILE = 'chat.jsonl'
 export const FILES_DIR = 'files'
+export const THREADS_DIR = 'threads'
 
 export const CHANNEL_LIST_EVENTS = new Set([
   'channel_created',

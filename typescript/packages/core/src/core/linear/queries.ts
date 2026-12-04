@@ -118,6 +118,21 @@ export const ISSUE_LOOKUP_QUERY = `query IssueLookup($teamKey: String!, $number:
   }
 }`
 
+export const VIEWER_QUERY = `
+query Viewer {
+  viewer {
+    id
+    name
+    displayName
+    email
+    active
+    admin
+    url
+    updatedAt
+  }
+}
+`
+
 export const USER_LOOKUP_QUERY = `query UserLookup($email: String!) {
   users(filter: { email: { eq: $email } }, first: 1) {
     nodes { id email name }

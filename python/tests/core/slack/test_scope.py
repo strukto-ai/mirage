@@ -85,3 +85,10 @@ def test_file_blob():
 def test_unknown_root_is_invalid():
     assert detect_scope("/nope").kind == INVALID
     assert detect_scope("/nope/deeper").kind == INVALID
+
+
+def test_threads():
+    folder = "/channels/general__C001/2024-04-10/threads"
+    assert detect_scope(folder).kind == "threads"
+    match = detect_scope(f"{folder}/1712707260.000001.jsonl")
+    assert match.kind == "thread"

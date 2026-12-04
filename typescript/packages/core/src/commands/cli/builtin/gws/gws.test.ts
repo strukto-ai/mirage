@@ -87,6 +87,15 @@ describe('gws tree', () => {
       'delete',
       'export',
     ])
+    expect(leaf('sheets', 'spreadsheets', 'values').subcommands.map((v) => v.name)).toEqual([
+      'get',
+      'update',
+      'append',
+      'clear',
+      'batchGet',
+      'batchUpdate',
+      'batchClear',
+    ])
     expect(leaf('slides').subcommands.map((v) => v.name)).toEqual(['presentations'])
     expect(leaf('slides', 'presentations').subcommands.map((v) => v.name)).toEqual([
       'get',
@@ -149,12 +158,14 @@ describe('gws tree', () => {
       'calendars',
       'events',
       'freebusy',
+      'settings',
     ])
     expect(leaf('calendar', 'events').subcommands.map((v) => v.name)).toEqual([
       'list',
       'get',
       'insert',
       'patch',
+      'update',
       'delete',
     ])
     expect(GWS.handlers[['calendar', 'events', 'list'].join(' ')]?.write).toBe(false)
@@ -510,6 +521,19 @@ describe('gws api passthrough', () => {
       context({ flags: { params: '{"fileId": "f1"}' } }),
     )
     expect(vi.mocked(client.googleGetStream).mock.calls[0]?.[1]).toMatch(/\/files\/f1\/export$/)
+  })
+
+  it('streams the file of a media download', async () => {
+    vi.mocked(client.googleGetStream).mockReset()
+    await runGwsMethod(
+      method('drive.files.get'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { params: '{"fileId": "f1", "alt": "media"}' } }),
+    )
+    const url = vi.mocked(client.googleGetStream).mock.calls[0]?.[1]
+    expect(url).toMatch(/\/files\/f1\?alt=media$/)
   })
 
   it.each([null, 4])('files export streams and closes after %s bytes', async (count) => {

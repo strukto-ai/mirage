@@ -77,7 +77,7 @@ export function granted(who: Principal, baseId: string): boolean {
 
 export async function baseFor(ctx: Ctx<C>, who: Principal, baseId: string): Promise<World> {
   if (!granted(who, baseId)) return refuse(modelNotFound())
-  const world = await loadWorld(ctx.sql, ctx.tenant, baseId)
+  const world = await loadWorld(ctx.sql, ctx.tenant, baseId, ctx.clock.lastIso())
   return world ?? refuse(modelNotFound())
 }
 

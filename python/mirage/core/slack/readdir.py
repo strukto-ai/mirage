@@ -26,7 +26,10 @@ from mirage.core.slack.formatters import (
     file_blob_name,
     user_filename,
 )
-from mirage.core.slack.history import fetch_messages_for_day
+from mirage.core.slack.history import (
+    fetch_messages_for_day,
+    get_thread_jsonl,
+)
 from mirage.core.slack.paginate import cursor_pages
 from mirage.core.slack.scope import detect_scope
 from mirage.core.slack.types import SlackChannel
@@ -273,23 +276,30 @@ async def _day_listing(
                     },
                 )
             )
-    return DirListing(
-        entries=[
+    entries = [
+        FileStat(
+            name="chat.jsonl",
+            type=FileType.FILE,
+            content=ContentType.TEXT,
+            size=len(jsonl_bytes(messages)),
+            extra={"channel_id": channel_id},
+        ),
+        FileStat(
+            name="files",
+            type=FileType.DIRECTORY,
+            extra={"channel_id": channel_id, "date": date_str},
+        ),
+    ]
+    threads = [m["ts"] for m in messages if m.get("reply_count")]
+    if threads:
+        entries.append(
             FileStat(
-                name="chat.jsonl",
-                type=FileType.FILE,
-                content=ContentType.TEXT,
-                size=len(jsonl_bytes(messages)),
-                extra={"channel_id": channel_id},
-            ),
-            FileStat(
-                name="files",
+                name="threads",
                 type=FileType.DIRECTORY,
-                extra={"channel_id": channel_id, "date": date_str},
-            ),
-        ],
-        seeds={"files": blobs},
-    )
+                extra={"channel_id": channel_id, "threads": threads},
+            )
+        )
+    return DirListing(entries=entries, seeds={"files": blobs})
 
 
 async def _list_day(
@@ -314,6 +324,28 @@ async def _list_files(
     return list(listing.seeds.get("files", []))
 
 
+async def _list_threads(
+    accessor: SlackAccessor, match: ScopeMatch, own: FileStat
+) -> Listed:
+    # Slack reports no size, so each thread is read for its own.
+    channel_id = str(own.extra["channel_id"])
+    rows: list[FileStat] = []
+    for ts in own.extra["threads"]:
+        body = await get_thread_jsonl(
+            accessor, channel_id, ts, accessor.time_range
+        )
+        rows.append(
+            FileStat(
+                name=f"{ts}.jsonl",
+                type=FileType.FILE,
+                content=ContentType.TEXT,
+                size=len(body),
+                extra={"channel_id": channel_id, "thread_ts": ts},
+            )
+        )
+    return rows
+
+
 _listing = make_readdir(
     detect_scope,
     listers={
@@ -325,9 +357,10 @@ _listing = make_readdir(
         "channel": _list_channel_days,
         "day": _list_day,
         "files": _list_files,
+        "threads": _list_threads,
     },
     static_root=VIRTUAL_ROOTS,
-    guards={"day": guard_day, "files": guard_day},
+    guards={"day": guard_day, "files": guard_day, "threads": guard_day},
     pattern_kinds={"channel": has_glob_span},
 )
 

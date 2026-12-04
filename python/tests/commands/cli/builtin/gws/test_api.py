@@ -265,6 +265,23 @@ async def test_an_export_with_no_query_asks_the_bare_path():
 
 
 @pytest.mark.asyncio
+async def test_a_media_download_streams_the_file():
+    with patch(
+        "mirage.commands.cli.builtin.gws.api.google_get_stream",
+        return_value=b"%PDF",
+    ) as get_stream:
+        out, _io = await run_gws_method(
+            METHODS[("drive", "files", "get")],
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"params": '{"fileId": "f1", "alt": "media"}'}),
+        )
+    assert out == b"%PDF"
+    assert get_stream.call_args.args[1].endswith("/files/f1?alt=media")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("count", [None, 4])
 async def test_files_export_streams_and_closes(count):
     method = METHODS[("drive", "files", "export")]

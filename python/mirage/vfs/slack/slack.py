@@ -39,6 +39,8 @@ VFS_MD = """\
         chat.jsonl              # messages for that date
         files/                  # attachments shared that day
           <name>__<F-id>.<ext>  # cat downloads the bytes
+        threads/                # only on a day with threads
+          <ts>.jsonl            # one thread, parent first
   dms/
     <user-name>__<dm-id>/
       <yyyy-mm-dd>/
@@ -55,18 +57,20 @@ VFS_MD = """\
 - `chat.jsonl` holds one message per line (`.text`, `.user`, `.ts`,
   `.files`). `.user` is a user id (`U…`); match it against
   `users/<username>__<user-id>.json`.
+- `chat.jsonl` holds no thread replies; a message with `.reply_count` has its
+  thread in `threads/<ts>.jsonl`, under the parent's day.
 - Without `start_time`/`end_time`, a channel lists the 90 days up to its
   newest message; a date glob finds earlier days.
 - Unless `walk_limit` is -1, `grep -rw` and `rg -w` read only the days
-  Slack search names; `files/` is always read."""
+  and threads Slack search names; `files/` is always read."""
 
 
 class SlackVFS(BaseVFS):
     accessor: SlackAccessor
     name: str = VFSName.SLACK
     caches_reads: bool = True
-    # Every listed file carries an exact size: chat.jsonl and users/*.json
-    # are rendered at readdir from payloads the listing already fetched
+    # Every listed file carries an exact size: chat.jsonl, threads and
+    # users/*.json are rendered at readdir from payloads the listing fetched
     # (users.list is payload-identical to users.info, verified live), and
     # file blobs carry Slack's upload byte count.
     sizes_always_known: bool = True
@@ -75,9 +79,14 @@ class SlackVFS(BaseVFS):
     search_needs_walk_limit: bool = True
 
     reads_ranges: bool = True
-    # Slack search names channel and DM days; users and file blobs are
-    # read as usual.
-    searchable = ("channels/*/*/chat.jsonl", "dms/*/*/chat.jsonl")
+    # Slack search names channel and DM days and threads; users and file
+    # blobs are read as usual.
+    searchable = (
+        "channels/*/*/chat.jsonl",
+        "channels/*/*/threads/*.jsonl",
+        "dms/*/*/chat.jsonl",
+        "dms/*/*/threads/*.jsonl",
+    )
 
     def __init__(self, config: SlackConfig) -> None:
         super().__init__()

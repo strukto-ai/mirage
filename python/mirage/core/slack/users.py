@@ -106,24 +106,50 @@ async def get_user_profile(accessor: SlackAccessor, user_id: str) -> SlackUser:
     return cast(SlackUser, data.get("user", {}))
 
 
-async def search_users(
-    accessor: SlackAccessor, query: str, limit: int = 200
-) -> list[SlackUser]:
-    """Search users by name, real name, or email.
+async def own_user_id(accessor: SlackAccessor) -> str:
+    """The user the installed token acts as.
 
     Args:
         accessor (SlackAccessor): Slack accessor.
-        query (str): search query.
-        limit (int): max per page.
+    """
+    data = await slack_get(accessor, "auth.test")
+    return cast(str, data["user_id"])
+
+
+async def list_channel_members(
+    accessor: SlackAccessor, channel: str
+) -> list[SlackUser]:
+    """List the people in a channel.
+
+    Args:
+        accessor (SlackAccessor): Slack accessor.
+        channel (str): channel ID.
 
     Returns:
-        list[dict]: matching users.
+        list[dict]: user dicts.
     """
-    all_users = await list_users(accessor, limit=limit)
+    ids: set[str] = set()
+    async for page in cursor_pages(
+        accessor,
+        "conversations.members",
+        base_params={"channel": channel, "limit": 200},
+        items_key="members",
+    ):
+        ids.update(cast(list[str], page))
+    return [u for u in await list_users(accessor) if u.get("id") in ids]
+
+
+def matching_users(users: list[SlackUser], query: str) -> list[SlackUser]:
+    """The users whose name, real name or email holds the text.
+
+    Args:
+        users (list[dict]): user dicts.
+        query (str): the text, in any case.
+    """
     q = query.lower()
     return [
         u
-        for u in all_users
+        for u in users
         if q in u.get("name", "").lower()
         or q in u.get("real_name", "").lower()
         or q in u.get("profile", {}).get("email", "").lower()

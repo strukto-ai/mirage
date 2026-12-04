@@ -30,6 +30,9 @@ import { TABLES, buildRows, saveState } from './store/save.ts'
 
 import { parseDriveQuery, matchQuery } from './drive/query.ts'
 import { createDriveItem } from './drive/item.ts'
+import { matchesQ } from './calendar/event.ts'
+import { gmailQuery } from './gmail/query.ts'
+import type { CalendarEvent } from './store/types.ts'
 import { GwsState, SYSTEM_LABELS } from './store/state.ts'
 import { newTab, rangeValues, wholeTab, writeValues } from './sheets/grid.ts'
 import { gridData } from './sheets/spreadsheet.ts'
@@ -174,6 +177,58 @@ const FORMS: JsonValue = [
   },
 ]
 
+// One text as a message, an event and a file, and which of the three real Google
+// finds by each search: m, e and f, or a dot where it finds nothing.
+function searchesAsGoogle(): void {
+  const text =
+    'Rent $1,250.00 then $1,475 and $45.00 for unit 18A, e-sign by 6/30, call 555-123-4567, gates'
+  const st = new GwsState(Date.parse(EPOCH))
+  const file = createDriveItem(st, 'a.txt', 'text/plain', [])
+  file.content = Buffer.from(text)
+  const event = { summary: text } as CalendarEvent
+  const message = {
+    id: 'm1',
+    threadId: 'm1',
+    labelIds: ['INBOX'],
+    internalDate: 0,
+    headers: [],
+    bodyText: text,
+    attachments: [],
+  }
+  const finds: Record<string, string> = {
+    '1,250.00': 'mf',
+    '1250.00': 'mf',
+    '$1,250.00': '.f',
+    '1,250': '..',
+    '1250': '..',
+    '$1,475': '.f',
+    $1475: 'mf',
+    '1475': 'mf',
+    '475': '..',
+    '45.00': 'mf',
+    '45': '..',
+    '18A': 'mef',
+    '8A': '...',
+    gates: 'mef',
+    gate: '..f',
+    '"gate"': '...',
+    gat: '...',
+    ates: '...',
+    'gates unit': 'mef',
+    'e-sign': 'mef',
+    sign: 'mef',
+    esign: '..f',
+    '30': 'mef',
+    '5551234567': '..f',
+  }
+  for (const [q, want] of Object.entries(finds)) {
+    const mail = gmailQuery(st, q)(message) ? 'm' : '.'
+    const cal = matchesQ(event, q) ? 'e' : '.'
+    const drive = matchQuery(st, file, parseDriveQuery(`fullText contains '${q}'`)) ? 'f' : '.'
+    eq(`Google finds by ${q}`, want.length === 2 ? mail + drive : mail + cal + drive, want)
+  }
+}
+
 function compatibilityDirect(): void {
   const st = new GwsState(Date.parse(EPOCH))
   const mime = 'application/vnd.google-apps.spreadsheet'
@@ -189,6 +244,14 @@ function compatibilityDirect(): void {
     ["'root' in parents", true],
     ["not ('missing' in parents) and ('root' in parents or name = 'absent')", true],
     ["name contains 'O\\'Brien' and name contains ' and '", true],
+    ["fullText contains 'headlines'", true],
+    ["fullText contains 'eadline'", false],
+    ["fullText contains 'headl'", false],
+    ["name contains 'rep GDP'", true],
+    ["name contains 'eport'", false],
+    ["name contains '2022'", false],
+    ['fullText contains \'"headlines"\'', false],
+    ["not fullText contains 'headlines'", false],
   ] as const)
     eq(`direct Drive: ${q}`, matchQuery(st, file, parseDriveQuery(q)), want)
   for (const q of [
@@ -445,10 +508,14 @@ async function compatibilityHttp(at: string): Promise<void> {
     obj((await post(presentations, 't1', { title: 'M2' })).body).presentationId ?? null,
   ]
   eq('HTTP Slides mints past a pinned id', minted, ['pres0001', 'pres0003'])
-  const written = await api(`${base}/v4/spreadsheets/${id}/values/Sheet1!A1`, 't1', {
-    method: 'PUT',
-    body: JSON.stringify({ values: [['a long headline for sizing', 'untouched']] }),
-  })
+  const written = await api(
+    `${base}/v4/spreadsheets/${id}/values/Sheet1!A1?valueInputOption=USER_ENTERED`,
+    't1',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ values: [['a long headline for sizing', 'untouched']] }),
+    },
+  )
   eq('HTTP writes cells', written.status, 200)
   const resized = await post(`${base}/v4/spreadsheets/${id}:batchUpdate`, 't1', {
     requests: [
@@ -684,16 +751,20 @@ async function gridRangesHttp(at: string): Promise<void> {
   const games = Array.from({ length: 1313 }, (_, r) =>
     Array.from({ length: 8 }, (_, c) => `r${String(r + 1)}c${String(c + 1)}`),
   )
-  const filled = await api(`${base}/v4/spreadsheets/${id}/values/Sheet1!A1`, 't1', {
-    method: 'PUT',
-    body: JSON.stringify({ values: games }),
-  })
+  const filled = await api(
+    `${base}/v4/spreadsheets/${id}/values/Sheet1!A1?valueInputOption=USER_ENTERED`,
+    't1',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ values: games }),
+    },
+  )
   eq('ranges: fills 1313 rows', filled.status, 200)
   const second = await post(`${base}/v4/spreadsheets/${id}:batchUpdate`, 't1', {
     requests: [{ addSheet: { properties: { title: 'Notes' } } }],
   })
   eq('ranges: adds a second tab', second.status, 200)
-  await api(`${base}/v4/spreadsheets/${id}/values/Notes!A1`, 't1', {
+  await api(`${base}/v4/spreadsheets/${id}/values/Notes!A1?valueInputOption=USER_ENTERED`, 't1', {
     method: 'PUT',
     body: JSON.stringify({ values: [['note']] }),
   })
@@ -1690,6 +1761,7 @@ async function calendarSyncHttp(at: string): Promise<void> {
 
 async function main(): Promise<void> {
   compatibilityDirect()
+  searchesAsGoogle()
   sheetsFormatsDirect()
   formulaLimitsDirect()
   const fake = await launch()
@@ -2197,10 +2269,14 @@ async function main(): Promise<void> {
         obj((await post(`${base}/v4/spreadsheets`, T, { properties: { title: 'diffed' } })).body)
           .spreadsheetId,
       )
-      await api(`${base}/v4/spreadsheets/${sheet}/values/Sheet1!A1`, T, {
-        method: 'PUT',
-        body: JSON.stringify({ values: [['a', 'b']] }),
-      })
+      await api(
+        `${base}/v4/spreadsheets/${sheet}/values/Sheet1!A1?valueInputOption=USER_ENTERED`,
+        T,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ values: [['a', 'b']] }),
+        },
+      )
       await agree('a doc, a sheet and its cells')
     } finally {
       await diffed.close()
@@ -2392,7 +2468,7 @@ async function testAuthentication(): Promise<void> {
     })
     assert.equal(made.status, 200)
     const id = String(obj(made.body).spreadsheetId)
-    const values = `${home.endpoint}/v4/spreadsheets/${id}/values/Sheet1!A1`
+    const values = `${home.endpoint}/v4/spreadsheets/${id}/values/Sheet1!A1?valueInputOption=RAW`
     assert.equal(
       (
         await api(values, 'default', {

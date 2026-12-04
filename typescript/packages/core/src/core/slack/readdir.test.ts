@@ -314,3 +314,35 @@ describe('readdir channel window', () => {
     expect((out as DirListing).window).toBe(true)
   })
 })
+
+describe('threads', () => {
+  it("lists a thread as a file of its parent's day", async () => {
+    // A day lists threads only once one of its messages has a reply.
+    const day = '/mnt/slack/channels/general__C1/2025-11-04'
+    const lunch = '1762214460.000001'
+    const run = async (line: string): Promise<string> => {
+      const ws = mounted()
+      try {
+        return new TextDecoder().decode((await ws.shell(line)).stdout)
+      } finally {
+        await ws.close()
+      }
+    }
+    expect(await run(`ls ${day}`)).toBe('chat.jsonl\nfiles\n')
+    await workspace.post('C1', 'pizza please', { thread_ts: lunch })
+    const sizes = new Map(
+      (await run(`find ${day} -type f -printf '%f %s\\n'`))
+        .trim()
+        .split('\n')
+        .map((line) => line.split(' ') as [string, string]),
+    )
+    expect([...sizes.keys()].sort()).toEqual([`${lunch}.jsonl`, 'chat.jsonl'])
+    const out = await run(`cat ${day}/threads/*`)
+    const texts = out
+      .trim()
+      .split('\n')
+      .map((line) => (JSON.parse(line) as { text: string }).text)
+    expect(texts).toEqual(['lunch at noon', 'pizza please'])
+    expect(new TextEncoder().encode(out).length).toBe(Number(sizes.get(`${lunch}.jsonl`)))
+  })
+})

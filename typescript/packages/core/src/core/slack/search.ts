@@ -471,7 +471,19 @@ async function matches(
 }
 
 /**
- * The channel and UTC day of every message that shares a file.
+ * Where the mount shows a message, below its channel: its day's chat, and the
+ * thread it is in or opens. null when its `ts` names no day.
+ */
+function placesOf(posted: unknown, thread: unknown): string[] | null {
+  const opens = typeof thread === 'string' ? thread : posted
+  const day = dayOf(posted)
+  const opened = dayOf(opens)
+  if (day === null || opened === null) return null
+  return [`${day}/chat.jsonl`, `${opened}/threads/${String(opens)}.jsonl`]
+}
+
+/**
+ * The channel and place of every message that shares a file.
  *
  * A file's `timestamp` is its upload, and a share on a later day puts the
  * file in that day's history; `shares` names each one. null when the file
@@ -485,10 +497,11 @@ function sharesOf(value: unknown): [string, string][] | null {
     for (const [id, rows] of Object.entries(channels as Record<string, unknown>)) {
       if (!Array.isArray(rows)) return null
       for (const row of rows as unknown[]) {
-        const day =
-          typeof row === 'object' && row !== null ? dayOf((row as { ts?: unknown }).ts) : null
-        if (day === null) return null
-        found.push([id, day])
+        if (typeof row !== 'object' || row === null) return null
+        const { ts, thread_ts: thread } = row as { ts?: unknown; thread_ts?: unknown }
+        const places = placesOf(ts, thread)
+        if (places === null) return null
+        for (const place of places) found.push([id, place])
       }
     }
   }
@@ -518,21 +531,23 @@ async function hitsOf(
         for (const item of shared) hits.push(item)
         continue
       }
-      const day = dayOf(item.ts)
-      if (day === null) return null
+      const link = typeof item.permalink === 'string' ? item.permalink : ''
+      const thread = new URLSearchParams(link.split('?')[1] ?? '').get('thread_ts')
+      const places = placesOf(item.ts, thread)
+      if (places === null) return null
       const channel = (item.channel ?? {}) as { id?: string }
-      hits.push([channel.id ?? '', day])
+      for (const place of places) hits.push([channel.id ?? '', place])
     }
   }
   return hits
 }
 
 /**
- * The channel and DM days under `under` Slack search names.
+ * The channel and DM days and threads under `under` Slack search names.
  *
  * Slack matches whole words of message text, of file names and titles
  * (`search.files`) and of reaction names (`has::name:`), so each hit names
- * the UTC day its message was posted, or each day a file was shared. The
+ * the UTC day its message was posted and its thread, or each day a file was shared. The
  * root, `channels`, `dms` and a DM are searched across the workspace, a
  * channel with `in:#name` (`on:` would read the day in the searcher's time
  * zone); hits map to dirnames through the channel and DM ids the listing
@@ -617,9 +632,9 @@ async function search(
     if (searched !== null && [...dirs.keys()].some((id) => !searched.has(id))) return null
     const hits = await hitsOf(accessor, within, queries, reaction)
     if (hits === null) return null
-    for (const [id, posted] of hits) {
+    for (const [id, place] of hits) {
       const dirname = dirs.get(id)
-      if (dirname !== undefined) found.push(mountedPath(scope, `/${dirname}/${posted}/chat.jsonl`))
+      if (dirname !== undefined) found.push(mountedPath(scope, `/${dirname}/${place}`))
     }
   }
   return found.length > 0 ? found : null

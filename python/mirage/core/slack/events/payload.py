@@ -108,7 +108,7 @@ def affected_ts(payload: JsonValue) -> tuple[str, ...]:
 
     Usually just the message's own, but a thread reply is the case that
     breaks that: ``chat.jsonl`` renders ``conversations.history``, which
-    returns parents only, so a reply is in no day file at all. What
+    returns parents only, so a reply is in no day's chat. What
     changed is the *parent's* row, whose ``reply_count`` and
     ``latest_reply`` the same listing carries, in the parent's day. A
     reply to a week-old thread therefore refreshes a week-old

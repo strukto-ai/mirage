@@ -22,6 +22,7 @@ from mirage.core.slack.events.constants import (
     DM_LIST_EVENTS,
     FILES_DIR,
     ITEM_EVENTS,
+    THREADS_DIR,
     USER_LIST_EVENTS,
 )
 from mirage.core.slack.events.payload import (
@@ -29,6 +30,7 @@ from mirage.core.slack.events.payload import (
     channel_id_of,
     day_of,
     item_channel,
+    subject,
 )
 from mirage.core.slack.events.types import ConversationDir
 from mirage.core.slack.formatters import channel_dirname, dm_dirname
@@ -187,6 +189,26 @@ class SlackEventHook:
             event_at(root, f"{day_dir}/{CHAT_FILE}", FileChangeKind.UPDATE),
         )
 
+    async def _thread(
+        self, root: PathSpec, payload: JsonValue
+    ) -> Sequence[FileEvent]:
+        """Map a thread's message onto its parent's day's threads.
+
+        Args:
+            root (PathSpec): Any path on the target mount.
+            payload (JsonValue): The ``message`` event body.
+        """
+        channel_id = text_field(payload, "channel")
+        ts = text_field(subject(payload), "thread_ts")
+        if channel_id is None or ts is None:
+            return ()
+        day_dir = await self._day_dir(channel_id, ts)
+        if day_dir is None:
+            return ()
+        return (
+            event_at(root, f"{day_dir}/{THREADS_DIR}", FileChangeKind.UNKNOWN),
+        )
+
     async def _file_shared(
         self, root: PathSpec, payload: JsonValue
     ) -> Sequence[FileEvent]:
@@ -228,9 +250,10 @@ class SlackEventHook:
             payload (JsonValue): The inner event body.
         """
         if event_type == "message":
-            return await self._transcripts(
+            days = await self._transcripts(
                 root, text_field(payload, "channel"), affected_ts(payload)
             )
+            return (*days, *await self._thread(root, payload))
         if event_type in ITEM_EVENTS:
             channel_id, ts = item_channel(payload)
             return await self._transcript(root, channel_id, ts)

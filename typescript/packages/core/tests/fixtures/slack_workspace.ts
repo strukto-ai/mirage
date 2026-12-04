@@ -122,10 +122,11 @@ export class SlackWorkspace {
     ).length
   }
 
-  /** Post a message as the bot, from another client, and its ts. */
-  async post(channel: string, text: string): Promise<string> {
+  /** Post a message as the bot, from another client, and its ts; `fields` are
+   * the call's other arguments, `thread_ts` to reply. */
+  async post(channel: string, text: string, fields: Row = {}): Promise<string> {
     const done = await this.run.call<{ ok: boolean; ts: string }>('POST', POST, {
-      json: { channel, text },
+      json: { channel, text, ...fields },
     })
     if (!done.ok) throw new Error(`post failed: ${JSON.stringify(done)}`)
     return done.ts

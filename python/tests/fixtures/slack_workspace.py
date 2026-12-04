@@ -139,15 +139,17 @@ class SlackWorkspace:
             )
         )
 
-    async def post(self, channel: str, text: str) -> str:
+    async def post(self, channel: str, text: str, **fields: str) -> str:
         """Post a message as the bot, from another client, and its ts.
 
         Args:
             channel (str): the conversation's id.
             text (str): the message's text.
+            **fields (str): the call's other arguments, ``thread_ts`` to
+                reply.
         """
         done = await self.run.call(
-            "POST", POST, json={"channel": channel, "text": text}
+            "POST", POST, json={"channel": channel, "text": text, **fields}
         )
         assert done["ok"], done
         return done["ts"]

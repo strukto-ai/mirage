@@ -14,11 +14,12 @@
 
 import { createHash } from 'node:crypto'
 import type { JsonValue, Reply } from '../../kit/typescript/index.ts'
+import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission, Revision } from '../store/types.ts'
 import { FieldsError, checkFields, ordered, parseFields, selectFields } from '../wire/fields.ts'
 import type { Schema, Selection } from '../wire/fields.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { DOC_MIME, FOLDER_MIME, FORM_MIME, OWNER, SHEET_MIME, SLIDE_MIME } from '../wire/mime.ts'
+import { DOC_MIME, FOLDER_MIME, FORM_MIME, SHEET_MIME, SLIDE_MIME } from '../wire/mime.ts'
 import { driveError, ok } from '../wire/reply.ts'
 import { reportedParent } from './parents.ts'
 
@@ -427,21 +428,27 @@ export function updatedType(current: string, media: string | undefined): string 
   return media === undefined || media === '' || media === OCTET ? current : media
 }
 
-/** The owner, as a user resource in single-resource order. */
-export function driveUser(): JsonObj {
+/** The account, as a user resource in single-resource order. */
+export function driveUser(st: GwsState): JsonObj {
+  const { displayName, emailAddress } = st.account()
   return {
     kind: 'drive#user',
-    displayName: OWNER.displayName ?? '',
+    displayName,
     photoLink: PHOTO,
     me: true,
     permissionId: PERMISSION_ID,
-    emailAddress: OWNER.emailAddress ?? '',
+    emailAddress,
   }
 }
 
-/** The owner's own permission on an item it owns, single-resource order. */
-function ownerPermission(): JsonObj {
-  const user = driveUser()
+/** The address of the colleague an item belongs to, undefined for the account's own. */
+export function colleague(item: DriveItem): string | undefined {
+  return item.permissions.find((p) => p.role === 'owner')?.emailAddress
+}
+
+/** The account's own permission on an item it owns, single-resource order. */
+function ownerPermission(st: GwsState): JsonObj {
+  const user = driveUser(st)
   return {
     kind: 'drive#permission',
     id: PERMISSION_ID,
@@ -474,14 +481,16 @@ export function permissionResource(p: Permission): JsonObj {
 }
 
 /** Every permission on an item, the owner's first, single-resource order. */
-export function permissionsOf(item: DriveItem): JsonObj[] {
+export function permissionsOf(st: GwsState, item: DriveItem): JsonObj[] {
   const granted = item.permissions.map(permissionResource)
-  return item.driveId === undefined ? [ownerPermission(), ...granted] : granted
+  return item.driveId === undefined && colleague(item) === undefined
+    ? [ownerPermission(st), ...granted]
+    : granted
 }
 
 /** The permission `id` on an item, or undefined. */
-export function permissionOf(item: DriveItem, id: string): JsonObj | undefined {
-  return permissionsOf(item).find((one) => one.id === id)
+export function permissionOf(st: GwsState, item: DriveItem, id: string): JsonObj | undefined {
+  return permissionsOf(st, item).find((one) => one.id === id)
 }
 
 function digest(algorithm: string, data: Buffer): string {
@@ -506,17 +515,19 @@ export function quotaBytes(item: DriveItem): number {
 }
 
 /** Every field of an item `fields=*` returns, in single-resource order. */
-export function fileResource(item: DriveItem): JsonObj {
+export function fileResource(st: GwsState, item: DriveItem): JsonObj {
   const folder = item.mimeType === FOLDER_MIME
   const editor = EDITORS[item.mimeType] !== undefined
   const blob = !folder && !editor
   const shared = item.driveId !== undefined
-  const user = driveUser()
+  const user = driveUser(st)
+  const owner = colleague(item)
   const out: JsonObj = {
     kind: 'drive#file',
     id: item.id,
     name: item.name,
     mimeType: item.mimeType,
+    ...(item.description === '' ? {} : { description: item.description }),
     starred: item.starred,
     trashed: item.trashed,
     explicitlyTrashed: item.trashed,
@@ -537,11 +548,15 @@ export function fileResource(item: DriveItem): JsonObj {
   out.modifiedByMeTime = item.modifiedTime
   out.modifiedByMe = true
   if (shared) out.driveId = item.driveId as string
-  else out.owners = [user]
+  else if (owner === undefined) out.owners = [user]
+  else {
+    const { permissionId: _id, photoLink: _photo, ...rest } = user
+    out.owners = [{ ...rest, displayName: owner, emailAddress: owner, me: false }]
+  }
   out.lastModifyingUser = { ...user }
   // Drive leaves `shared` out for an item in a shared drive.
   if (!shared) out.shared = item.permissions.length > 0
-  if (!shared) out.ownedByMe = true
+  if (!shared) out.ownedByMe = owner === undefined
   out.downloadRestrictions = {
     itemDownloadRestriction: { restrictedForReaders: false, restrictedForWriters: false },
     effectiveDownloadRestrictionWithContext: {
@@ -553,7 +568,7 @@ export function fileResource(item: DriveItem): JsonObj {
   out.viewersCanCopyContent = true
   out.copyRequiresWriterPermission = false
   out.writersCanShare = true
-  const permissions = permissionsOf(item)
+  const permissions = permissionsOf(st, item)
   if (!shared) out.permissions = permissions
   out.permissionIds = permissions.map((one) => one.id as string)
   if (folder) out.folderColorRgb = '#8f8f8f'
@@ -610,8 +625,8 @@ function listUser(user: JsonValue | undefined): JsonValue {
 }
 
 /** An item as a list (files.list, changes.list) renders its members. */
-export function listedFile(item: DriveItem): JsonObj {
-  const full = fileResource(item)
+export function listedFile(st: GwsState, item: DriveItem): JsonObj {
+  const full = fileResource(st, item)
   if (Array.isArray(full.owners)) full.owners = full.owners.map(listUser)
   full.lastModifyingUser = listUser(full.lastModifyingUser)
   if (Array.isArray(full.permissions)) {
@@ -637,7 +652,7 @@ export function listedPermission(p: JsonObj): JsonObj {
 
 /** A revision, single-resource order, with the type and filename its
  * content arrived under. */
-export function revisionResource(r: Revision): JsonObj {
+export function revisionResource(st: GwsState, r: Revision): JsonObj {
   return {
     kind: 'drive#revision',
     id: r.id,
@@ -645,7 +660,7 @@ export function revisionResource(r: Revision): JsonObj {
     modifiedTime: r.modifiedTime,
     keepForever: false,
     published: false,
-    lastModifyingUser: driveUser(),
+    lastModifyingUser: driveUser(st),
     originalFilename: r.originalFilename,
     md5Checksum: r.md5Checksum,
     size: String(r.content.length),
@@ -653,8 +668,8 @@ export function revisionResource(r: Revision): JsonObj {
 }
 
 /** A revision as revisions.list renders its members. */
-export function listedRevision(r: Revision): JsonObj {
-  const full = revisionResource(r)
+export function listedRevision(st: GwsState, r: Revision): JsonObj {
+  const full = revisionResource(st, r)
   full.lastModifyingUser = listUser(full.lastModifyingUser)
   return ordered(full, LIST_REVISION_ORDER)
 }

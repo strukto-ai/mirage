@@ -176,6 +176,39 @@
         "stdout": "1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "gw_scoped_download",
+      "seq": 110000520,
+      "targets": ["cli-gws-scoped"],
+      "command": "printf 'one\\ntwo\\n' > /data/down.txt; F=$(gws drive files list --params \"{\\\"q\\\":\\\"name = 'down.txt'\\\"}\" | jq -r '.files[0].id'); gws drive files get --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"alt\\\":\\\"media\\\"}\"; gws drive files get --params '{\"fileId\":\"nope\",\"alt\":\"media\"}'",
+      "expect": {
+        "exit": 1,
+        "stdout": "one\ntwo\n",
+        "stderr": "gws drive files get: File not found: nope.\n"
+      }
+    },
+    {
+      "id": "gw_scoped_export_to_pdf_and_markdown",
+      "seq": 110000521,
+      "targets": ["cli-gws-scoped"],
+      "command": "D=$(gws docs documents create --json '{\"title\":\"Berth plan\"}' | jq -r .documentId); gws docs write --document $D --text 'The crane moves on Friday' > /dev/null; gws drive files export --params \"{\\\"fileId\\\":\\\"$D\\\",\\\"mimeType\\\":\\\"text/markdown\\\"}\"; echo; gws drive files export --params \"{\\\"fileId\\\":\\\"$D\\\",\\\"mimeType\\\":\\\"application/pdf\\\"}\" > /data/berth.pdf; head -c 5 /data/berth.pdf; echo; gws drive files list --params \"{\\\"q\\\":\\\"fullText contains 'crane' and mimeType = 'application/pdf'\\\"}\" | jq -r '.files[].name'",
+      "expect": {
+        "exit": 0,
+        "stdout": "The crane moves on Friday\n%PDF-\nberth.pdf\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_scoped_grep_finds_an_amount",
+      "seq": 110000522,
+      "targets": ["cli-gws-scoped"],
+      "command": "mkdir /data/rents && printf 'due $45.00\\n' > /data/rents/a.txt && printf 'unit 45\\n' > /data/rents/b.txt && printf 'owed $1,250\\n' > /data/rents/c.txt && grep -rlw 45 /data/rents; grep -rlw 250 /data/rents; gws drive files list --params '{\"q\":\"fullText contains '\"'\"'45'\"'\"'\"}' | jq -r '.files[].name'",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/rents/a.txt\n/data/rents/b.txt\n/data/rents/c.txt\nb.txt\n",
+        "stderr": ""
+      }
     }
   ]
 }

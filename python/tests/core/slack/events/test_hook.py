@@ -67,6 +67,20 @@ async def test_a_deletion_refreshes_the_day_it_happened_on(slack_workspace):
 
 
 @pytest.mark.asyncio
+async def test_a_reply_refreshes_its_parents_day(slack_workspace):
+    events = await _map(
+        _hook(slack_workspace),
+        "message",
+        {"channel": "C1", "ts": LATE, "thread_ts": TS},
+    )
+    day = "/s/channels/general__C1/2025-08-15"
+    assert [(e.kind, e.path.virtual) for e in events] == [
+        (FileChangeKind.UPDATE, f"{day}/chat.jsonl"),
+        (FileChangeKind.UNKNOWN, f"{day}/threads"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_a_dm_is_named_after_the_other_person(slack_workspace):
     # D1 is ana's DM, so its directory takes her name from users.info.
     events = await _map(

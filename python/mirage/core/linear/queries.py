@@ -253,6 +253,21 @@ query IssueLookup($teamKey: String!, $number: Float!) {
 }
 """
 
+VIEWER_QUERY = """
+query Viewer {
+  viewer {
+    id
+    name
+    displayName
+    email
+    active
+    admin
+    url
+    updatedAt
+  }
+}
+"""
+
 USER_LOOKUP_QUERY = """
 query UserLookup($email: String!) {
   users(filter: { email: { eq: $email } }, first: 1) {

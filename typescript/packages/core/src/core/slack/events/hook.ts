@@ -22,9 +22,10 @@ import {
   DM_LIST_EVENTS,
   FILES_DIR,
   ITEM_EVENTS,
+  THREADS_DIR,
   USER_LIST_EVENTS,
 } from './constants.ts'
-import { affectedTs, channelIdOf, dayOf, itemChannel } from './payload.ts'
+import { affectedTs, channelIdOf, dayOf, itemChannel, subject } from './payload.ts'
 import type { ConversationDir } from './types.ts'
 
 /**
@@ -165,13 +166,24 @@ export class SlackEventHook {
     return [eventAt(root, `${dayDir}/${FILES_DIR}`, FileChangeKind.UNKNOWN)]
   }
 
+  private async thread(root: PathSpec, payload: JsonValue): Promise<readonly FileEvent[]> {
+    const channelId = textField(payload, 'channel')
+    const ts = textField(subject(payload), 'thread_ts')
+    if (channelId === null || ts === null) return []
+    const dayDir = await this.dayDir(channelId, ts)
+    if (dayDir === null) return []
+    return [eventAt(root, `${dayDir}/${THREADS_DIR}`, FileChangeKind.UNKNOWN)]
+  }
+
   async toEvents(
     root: PathSpec,
     eventType: string,
     payload: JsonValue,
   ): Promise<readonly FileEvent[]> {
     if (eventType === 'message') {
-      return this.transcripts(root, textField(payload, 'channel'), affectedTs(payload))
+      const channelId = textField(payload, 'channel')
+      const days = await this.transcripts(root, channelId, affectedTs(payload))
+      return [...days, ...(await this.thread(root, payload))]
     }
     if (ITEM_EVENTS.has(eventType)) {
       const [channelId, ts] = itemChannel(payload)

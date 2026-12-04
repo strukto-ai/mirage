@@ -44,29 +44,13 @@ import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { pickString, stringOf } from '../../../../utils/records.ts'
-import { resolveIssue } from './util.ts'
+import { allUsers, findUser, resolveIssue } from './util.ts'
 import { firstText } from '../../operand.ts'
 
 function requireTeam(fl: FlagView): string {
   const team = fl.asStr('team')
   if (team === undefined || team === '') throw new Error('--team is required')
   return team
-}
-
-async function allUsers(accessor: LinearAccessor): Promise<Record<string, unknown>[]> {
-  const teams = await listTeams(accessor.transport)
-  const seen = new Set<string>()
-  const users: Record<string, unknown>[] = []
-  for (const team of teams) {
-    const teamId = stringOf(team, 'id')
-    for (const user of await listTeamMembers(accessor.transport, teamId)) {
-      const uid = user.id
-      if (typeof uid !== 'string' || seen.has(uid)) continue
-      seen.add(uid)
-      users.push(user)
-    }
-  }
-  return users
 }
 
 export async function teamList(
@@ -283,11 +267,8 @@ export async function userGet(
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  const email = firstText(texts, 'user email')
-  for (const user of await allUsers(accessor)) {
-    if (user.email === email) return [jsonBytes(normalizeUser(user)), new IOResult()]
-  }
-  throw enoent(email)
+  const user = await findUser(accessor, firstText(texts, 'user email'))
+  return [jsonBytes(normalizeUser(user)), new IOResult()]
 }
 
 export async function documentList(

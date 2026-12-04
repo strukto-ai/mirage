@@ -1,0 +1,686 @@
+{
+  "cases": [
+    {
+      "id": "hs_help",
+      "seq": 110000400,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: hubspot [-h] {objects,properties,pipelines,associations,owners,activities} ...\n\nRead and change HubSpot CRM records\n\ncommands:\n  objects       CRM records\n  properties    The properties of an object type\n  pipelines     Deal and ticket pipelines\n  associations  Links between records\n  owners        Users who can own records\n  activities    Calls, emails, notes, meetings and tasks\n\noptions:\n  -h, --help  Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_help",
+      "seq": 110000401,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: hubspot objects search --type TYPE [--filter FILTER] [--properties PROPERTIES] [--sort SORT] [--sort-dir {asc,desc}] [--limit LIMIT] [--after AFTER] [--format {jsonl,json,table}] [-h]\n\nFind records by their properties\n\noptions:\n  --type TYPE                  Object type, such as contacts or deals (required)\n  --filter FILTER              Conditions joined by AND, such as amount>1000; repeat for OR (repeatable)\n  --properties PROPERTIES      Properties to read, separated by commas\n  --sort SORT                  Property to sort by\n  --sort-dir {asc,desc}        Sort direction (default desc)\n  --limit LIMIT                Most rows to read, up to 100\n  --after AFTER                Cursor of the page to read\n  --format {jsonl,json,table}  How to print the result (default jsonl)\n  -h, --help                   Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_types",
+      "seq": 110000402,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects types",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"name\":\"contacts\",\"objectTypeId\":\"0-1\"}\n{\"name\":\"companies\",\"objectTypeId\":\"0-2\"}\n{\"name\":\"deals\",\"objectTypeId\":\"0-3\"}\n{\"name\":\"tickets\",\"objectTypeId\":\"0-5\"}\n{\"name\":\"products\",\"objectTypeId\":\"0-7\"}\n{\"name\":\"line_items\",\"objectTypeId\":\"0-8\"}\n{\"name\":\"quotes\",\"objectTypeId\":\"0-14\"}\n{\"name\":\"notes\",\"objectTypeId\":\"0-46\"}\n{\"name\":\"meetings\",\"objectTypeId\":\"0-47\"}\n{\"name\":\"calls\",\"objectTypeId\":\"0-48\"}\n{\"name\":\"emails\",\"objectTypeId\":\"0-49\"}\n{\"name\":\"tasks\",\"objectTypeId\":\"0-27\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_list",
+      "seq": 110000403,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects list --type contacts --limit 2",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"101\",\"properties\":{\"createdate\":\"2026-06-01T15:00:00.000Z\",\"email\":\"rosa@example.com\",\"firstname\":\"Rosa\",\"hs_object_id\":\"101\",\"lastmodifieddate\":\"2026-06-01T15:00:00.000Z\",\"lastname\":\"Valdez\"},\"createdAt\":\"2026-06-01T15:00:00.000Z\",\"updatedAt\":\"2026-06-01T15:00:00.000Z\",\"archived\":false,\"url\":\"https://app.hubspot.com/contacts/123456/record/0-1/101\"}\n{\"id\":\"102\",\"properties\":{\"createdate\":\"2026-06-03T15:00:00.000Z\",\"email\":\"marcus@example.com\",\"firstname\":\"Marcus\",\"hs_object_id\":\"102\",\"lastmodifieddate\":\"2026-06-03T15:00:00.000Z\",\"lastname\":\"O'Neil\"},\"createdAt\":\"2026-06-03T15:00:00.000Z\",\"updatedAt\":\"2026-06-03T15:00:00.000Z\",\"archived\":false,\"url\":\"https://app.hubspot.com/contacts/123456/record/0-1/102\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_list_json",
+      "seq": 110000404,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects list --type contacts --limit 2 --format json | jq -c '[(.data | length), .meta]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[2,{\"next\":\"103\"}]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_list_after",
+      "seq": 110000405,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects list --type contacts --after 103 | jq -r .id",
+      "expect": {
+        "exit": 0,
+        "stdout": "103\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_list_table",
+      "seq": 110000406,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects list --type contacts --properties email,phone --format table",
+      "expect": {
+        "exit": 0,
+        "stdout": "id   createdate                email               hs_object_id  lastmodifieddate          phone\n---  ------------------------  ------------------  ------------  ------------------------  --------------\n101  2026-06-01T15:00:00.000Z  rosa@example.com    101           2026-06-01T15:00:00.000Z  (210) 555-0101\n102  2026-06-03T15:00:00.000Z  marcus@example.com  102           2026-06-03T15:00:00.000Z\n103  2026-06-05T15:00:00.000Z  jun@example.com     103           2026-06-05T15:00:00.000Z\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_list_last_page",
+      "seq": 110000407,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects list --type contacts --format json | jq -c .meta",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"next\":null}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_list_empty",
+      "seq": 110000408,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects list --type meetings",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_token",
+      "seq": 110000409,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'lastname~valdez' | jq -r .properties.firstname",
+      "expect": {
+        "exit": 0,
+        "stdout": "Jun\nRosa\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_and_or",
+      "seq": 110000410,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type deals --filter 'amount>1000 AND dealstage=contractsent' --filter 'dealstage=appointmentscheduled' --properties dealname,amount",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"302\",\"properties\":{\"amount\":\"980\",\"createdate\":\"2026-06-06T15:00:00.000Z\",\"dealname\":\"Marcus O'Neil - studio\",\"hs_lastmodifieddate\":\"2026-06-06T15:00:00.000Z\",\"hs_object_id\":\"302\"},\"createdAt\":\"2026-06-06T15:00:00.000Z\",\"updatedAt\":\"2026-06-06T15:00:00.000Z\",\"archived\":false,\"url\":\"https://app.hubspot.com/contacts/123456/record/0-3/302\"}\n{\"id\":\"301\",\"properties\":{\"amount\":\"1395\",\"createdate\":\"2026-06-04T15:00:00.000Z\",\"dealname\":\"Rosa Valdez - 2BR\",\"hs_lastmodifieddate\":\"2026-06-04T15:00:00.000Z\",\"hs_object_id\":\"301\"},\"createdAt\":\"2026-06-04T15:00:00.000Z\",\"updatedAt\":\"2026-06-04T15:00:00.000Z\",\"archived\":false,\"url\":\"https://app.hubspot.com/contacts/123456/record/0-3/301\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_unset",
+      "seq": 110000411,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter '!hubspot_owner_id' | jq -r .id",
+      "expect": {
+        "exit": 0,
+        "stdout": "103\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_set",
+      "seq": 110000412,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'hubspot_owner_id?' | jq -r .id",
+      "expect": {
+        "exit": 0,
+        "stdout": "102\n101\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_in_sorted",
+      "seq": 110000413,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'lifecyclestage@=lead,customer' --sort firstname --sort-dir asc | jq -r .properties.firstname",
+      "expect": {
+        "exit": 0,
+        "stdout": "Jun\nMarcus\nRosa\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_not_in",
+      "seq": 110000414,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'lifecyclestage@!=lead' | jq -r .id",
+      "expect": {
+        "exit": 0,
+        "stdout": "101\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_page",
+      "seq": 110000415,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --limit 1 --after 1 --format json | jq -c '[.data[0].id, .meta.next]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"102\",\"2\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_bad_filter",
+      "seq": 110000416,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'a b c'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "invalid filter condition: 'a b c'\n"
+      }
+    },
+    {
+      "id": "hs_search_unknown_property",
+      "seq": 110000417,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'nope=1'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hubspot objects search: HubSpot API error: 400 There was a problem with the request.\n"
+      }
+    },
+    {
+      "id": "hs_count",
+      "seq": 110000418,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects count --type contacts --filter 'lifecyclestage=lead'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"object_type\":\"contacts\",\"total\":2}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_get_batch",
+      "seq": 110000419,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects get --type contacts 102 101 --properties email | jq -r .properties.email",
+      "expect": {
+        "exit": 0,
+        "stdout": "marcus@example.com\nrosa@example.com\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_get_missing",
+      "seq": 110000420,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects get --type contacts 999",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "record not found: 999\n"
+      }
+    },
+    {
+      "id": "hs_get_nothing",
+      "seq": 110000421,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects get --type contacts < /dev/null",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "a record ID is required, as an operand or on stdin\n"
+      }
+    },
+    {
+      "id": "hs_get_stdin_ids",
+      "seq": 110000422,
+      "targets": ["cli-hubspot"],
+      "command": "printf '101\\n103\\n' | hubspot objects get --type contacts | jq -r .id",
+      "expect": {
+        "exit": 0,
+        "stdout": "101\n103\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_associations",
+      "seq": 110000423,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot associations list --from contacts:101 --to deals",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"301\",\"labels\":[],\"associationTypes\":[{\"category\":\"HUBSPOT_DEFINED\",\"typeId\":4,\"label\":null,\"fromObjectTypeId\":null,\"toObjectTypeId\":null}]}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_associations_pipe",
+      "seq": 110000424,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot associations list --from contacts:101 --to deals | jq -c '{id}' | hubspot objects get --type deals --properties dealname | jq -r .properties.dealname",
+      "expect": {
+        "exit": 0,
+        "stdout": "Rosa Valdez - 2BR\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_associations_bad_ref",
+      "seq": 110000425,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot associations list --from 101 --to deals",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "--from must look like contacts:123\n"
+      }
+    },
+    {
+      "id": "hs_activities",
+      "seq": 110000426,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot activities list --contact 101",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"601\",\"type\":\"CALL\",\"timestamp\":\"2026-06-09T16:30:00.000Z\",\"lastModified\":\"2026-06-09T15:00:00.000Z\",\"title\":\"Tour follow-up\",\"body\":\"Left a voicemail.\",\"status\":\"COMPLETED\",\"owner_id\":\"71\"}\n{\"id\":\"501\",\"type\":\"NOTE\",\"timestamp\":\"2026-06-08T15:00:00.000Z\",\"lastModified\":\"2026-06-08T15:00:00.000Z\",\"title\":null,\"body\":\"Wants a July move-in.\",\"status\":null,\"owner_id\":\"71\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_activities_kind",
+      "seq": 110000427,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot activities list --type contacts --record 101 --activity-type CALL --limit 1 | jq -r .title",
+      "expect": {
+        "exit": 0,
+        "stdout": "Tour follow-up\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_activities_no_record",
+      "seq": 110000428,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot activities list",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "pass one of --contact, --deal, --company, --ticket, or --type with --record\n"
+      }
+    },
+    {
+      "id": "hs_owners",
+      "seq": 110000429,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot owners list | jq -r 'select(.email==\"dana@example.com\") | .id'",
+      "expect": {
+        "exit": 0,
+        "stdout": "71\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_pipelines",
+      "seq": 110000430,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot pipelines list --type deals | jq -r '.id, (.stages | length)'",
+      "expect": {
+        "exit": 0,
+        "stdout": "default\n4\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_pipeline_get",
+      "seq": 110000431,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot pipelines get --type tickets 0 | jq -r .label",
+      "expect": {
+        "exit": 0,
+        "stdout": "Support\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_pipeline_stages",
+      "seq": 110000432,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot pipelines stages --type deals --pipeline default --format json | jq -r '.data[].label'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Tour booked\nLease sent\nSigned\nLost\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_properties",
+      "seq": 110000433,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot properties list --type companies | jq -r .name",
+      "expect": {
+        "exit": 0,
+        "stdout": "name\ndomain\nindustry\nhubspot_owner_id\ncreatedate\nhs_lastmodifieddate\nhs_object_id\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_property_get",
+      "seq": 110000434,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot properties get --type contacts email | jq -r .fieldType",
+      "expect": {
+        "exit": 0,
+        "stdout": "text\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_property_options",
+      "seq": 110000435,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot properties options-list --type tickets hs_ticket_priority",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"value\":\"LOW\",\"label\":\"Low\",\"displayOrder\":0,\"hidden\":false}\n{\"value\":\"MEDIUM\",\"label\":\"Medium\",\"displayOrder\":1,\"hidden\":false}\n{\"value\":\"HIGH\",\"label\":\"High\",\"displayOrder\":2,\"hidden\":false}\n{\"value\":\"URGENT\",\"label\":\"Urgent\",\"displayOrder\":3,\"hidden\":false}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_preview",
+      "seq": 110000436,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type notes --property hs_note_body=x --dry-run",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"ok\":true,\"dry_run\":true,\"executed\":false,\"mutation_kind\":\"RecordMutation\",\"command\":\"objects create --type notes\",\"target\":{\"kind\":\"notes_record\"},\"impact\":{\"records_affected\":1,\"note\":\"Create 1 notes record(s)\",\"reversible\":true},\"portal\":\"123456\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_and_link",
+      "seq": 110000437,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type notes --property hs_note_body='Keys handed over' --property hs_timestamp=2026-06-10T10:00:00Z | jq -r .id > /scratch/n; hubspot associations create --from notes:$(cat /scratch/n) --to contacts:101 | jq -c '{id,ok}'; hubspot activities list --contact 101 --activity-type NOTE | jq -r .body",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"101\",\"ok\":true}\nKeys handed over\nWants a July move-in.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_stdin",
+      "seq": 110000438,
+      "targets": ["cli-hubspot"],
+      "command": "printf '%s\\n' '{\"properties\":{\"firstname\":\"Ana\"}}' '{\"properties\":{\"firstname\":\"Bo\"}}' | hubspot objects create --type contacts | jq -r .data.properties.firstname",
+      "expect": {
+        "exit": 0,
+        "stdout": "Ana\nBo\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_unknown_property",
+      "seq": 110000439,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type contacts --property nope=1",
+      "expect": {
+        "exit": 1,
+        "stdout": "{\"id\":null,\"ok\":false,\"error\":{\"status\":207,\"message\":\"Property values were not valid: [{\\\"isValid\\\":false,\\\"message\\\":\\\"Property \\\\\\\"nope\\\\\\\" does not exist\\\",\\\"error\\\":\\\"PROPERTY_DOESNT_EXIST\\\",\\\"name\\\":\\\"nope\\\",\\\"localizedErrorMessage\\\":\\\"Property \\\\\\\"nope\\\\\\\" does not exist\\\",\\\"portalId\\\":123456,\\\"details\\\":[]}]\"}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_nothing",
+      "seq": 110000440,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type contacts < /dev/null",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "--property or records on stdin are required\n"
+      }
+    },
+    {
+      "id": "hs_update_needs_preview",
+      "seq": 110000441,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects update --type deals 301 --property dealstage=closedwon",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "{\"ok\":false,\"error\":{\"code\":\"digest_required\",\"message\":\"Preview this update first.\",\"next_step\":\"hubspot objects update --type deals --dry-run\"}}\n"
+      }
+    },
+    {
+      "id": "hs_update_preview",
+      "seq": 110000442,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects update --type deals 301 --property dealstage=closedwon --dry-run | jq -c 'del(.digest, .apply_command_hint)'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"ok\":true,\"dry_run\":true,\"executed\":false,\"mutation_kind\":\"RecordMutation\",\"command\":\"objects update --type deals\",\"target\":{\"kind\":\"deals_record\",\"id\":\"301\",\"name\":\"301\"},\"impact\":{\"records_affected\":1,\"note\":\"Update 1 deals record(s)\",\"reversible\":false},\"portal\":\"123456\",\"expires_in_seconds\":300}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_update_wrong_confirm",
+      "seq": 110000443,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects update --type deals 301 --property dealstage=closedwon --dry-run > /scratch/p.json; hubspot objects update --type deals 301 --property dealstage=closedwon --digest $(jq -r .digest /scratch/p.json) --confirm 302",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "{\"ok\":false,\"error\":{\"code\":\"confirm_mismatch\",\"message\":\"--confirm must be '301'.\",\"next_step\":\"hubspot objects update --type deals --dry-run\"}}\n"
+      }
+    },
+    {
+      "id": "hs_update_other_change",
+      "seq": 110000444,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects update --type deals 301 --property dealstage=closedwon --dry-run > /scratch/p.json; hubspot objects update --type deals 301 --property amount=1 --digest $(jq -r .digest /scratch/p.json) --confirm 301",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "{\"ok\":false,\"error\":{\"code\":\"digest_expired\",\"message\":\"The digest is older than five minutes or is for another update.\",\"next_step\":\"hubspot objects update --type deals --dry-run\"}}\n"
+      }
+    },
+    {
+      "id": "hs_update",
+      "seq": 110000445,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects update --type deals 301 --property dealstage=closedwon --dry-run > /scratch/p.json; hubspot objects update --type deals 301 --property dealstage=closedwon --digest $(jq -r .digest /scratch/p.json) --confirm 301 | jq -c '{id,ok,stage:.data.properties.dealstage}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"301\",\"ok\":true,\"stage\":\"closedwon\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_update_batch",
+      "seq": 110000446,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'lifecyclestage=lead' | jq -c '{id}' > /scratch/in; hubspot objects update --type contacts --property hubspot_owner_id=72 --dry-run < /scratch/in > /scratch/p.json; hubspot objects update --type contacts --property hubspot_owner_id=72 --digest $(jq -r .digest /scratch/p.json) --confirm $(jq -r .target.id /scratch/p.json) < /scratch/in | jq -c '{id,ok}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"900005\",\"ok\":true}\n{\"id\":\"900004\",\"ok\":true}\n{\"id\":\"103\",\"ok\":true}\n{\"id\":\"102\",\"ok\":true}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_link_missing",
+      "seq": 110000447,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot associations create --from contacts:101 --to deals:999 | jq -c '[.ok,.error.status]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[false,400]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_unknown_type",
+      "seq": 110000448,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects list --type nope",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hubspot objects list: HubSpot API error: 400 Unable to infer object type from: nope\n"
+      }
+    },
+    {
+      "id": "hs_no_type",
+      "seq": 110000449,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects list",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "hubspot objects list: option '--type' is required\nTry 'hubspot objects list --help' for more information.\n"
+      }
+    },
+    {
+      "id": "hs_search_not_equal_keeps_empty",
+      "seq": 110000450,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'phone!=1 AND email?' | jq -r .id",
+      "expect": {
+        "exit": 0,
+        "stdout": "103\n102\n101\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_wildcard",
+      "seq": 110000451,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'lastname~val*' | jq -r .id; hubspot objects count --type contacts --filter 'lastname~val'",
+      "expect": {
+        "exit": 0,
+        "stdout": "103\n101\n{\"object_type\":\"contacts\",\"total\":0}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_search_too_many",
+      "seq": 110000452,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects search --type contacts --filter 'email=a' --filter 'email=b' --filter 'email=c' --filter 'email=d' --filter 'email=e' --filter 'email=f'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hubspot objects search: HubSpot API error: 400 too many filterGroups (count: 6, max allowed: 5)\n"
+      }
+    },
+    {
+      "id": "hs_associations_primary",
+      "seq": 110000453,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot associations list --from contacts:101 --to companies; hubspot associations list --from companies:201 --to contacts | jq -c .labels",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"201\",\"labels\":[\"Primary\"],\"associationTypes\":[{\"category\":\"HUBSPOT_DEFINED\",\"typeId\":1,\"label\":\"Primary\",\"fromObjectTypeId\":null,\"toObjectTypeId\":null},{\"category\":\"HUBSPOT_DEFINED\",\"typeId\":279,\"label\":null,\"fromObjectTypeId\":null,\"toObjectTypeId\":null}]}\n[\"Contact with Primary Company\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_associations_missing_record",
+      "seq": 110000454,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot associations list --from contacts:999 --to deals",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_partly_refused",
+      "seq": 110000455,
+      "targets": ["cli-hubspot"],
+      "command": "printf '%s\\n' '{\"properties\":{\"dealname\":\"One\"}}' '{\"properties\":{\"amount\":\"abc\"}}' '{\"properties\":{\"dealname\":\"Three\"}}' | hubspot objects create --type deals | jq -c '[.ok, .data.properties.dealname, .error.message]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[true,\"One\",null]\n[false,null,\"Property values were not valid: [{\\\"isValid\\\":false,\\\"message\\\":\\\"abc was not a valid number.\\\",\\\"error\\\":\\\"INVALID_INTEGER\\\",\\\"name\\\":\\\"amount\\\",\\\"localizedErrorMessage\\\":\\\"abc was not a valid number.\\\",\\\"propertyValue\\\":\\\"abc\\\",\\\"portalId\\\":123456,\\\"details\\\":[]}]\"]\n[true,\"Three\",null]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_taken_email",
+      "seq": 110000456,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type contacts --property email=rosa@example.com",
+      "expect": {
+        "exit": 1,
+        "stdout": "{\"id\":null,\"ok\":false,\"error\":{\"status\":207,\"message\":\"Contact already exists. Existing ID: 101\"}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_create_ticket_without_stage",
+      "seq": 110000457,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot objects create --type tickets --property subject=Keys | jq -r .error.message",
+      "expect": {
+        "exit": 0,
+        "stdout": "Cannot create object with type: TICKET. The following required properties were missing: [hs_pipeline_stage]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_link_unsupported",
+      "seq": 110000458,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot associations create --from notes:501 --to calls:601 | jq -r .error.message",
+      "expect": {
+        "exit": 0,
+        "stdout": "HubSpot API error: 400 Invalid Association Creation Requests\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_pipeline_missing",
+      "seq": 110000459,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot pipelines get --type deals nope",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hubspot pipelines get: HubSpot API error: 404 Not Found\n"
+      }
+    },
+    {
+      "id": "hs_pipelines_unsupported",
+      "seq": 110000460,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot pipelines list --type notes",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hubspot pipelines list: HubSpot API error: 400 Invalid object type. The supported pipeline object types are tickets and deals.\n"
+      }
+    },
+    {
+      "id": "hs_property_missing",
+      "seq": 110000461,
+      "targets": ["cli-hubspot"],
+      "command": "hubspot properties get --type contacts nope",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hubspot properties get: HubSpot API error: 404 No property named 'nope' exists.\n"
+      }
+    }
+  ]
+}

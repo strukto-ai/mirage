@@ -782,6 +782,39 @@
         "stdout": "PLAT-1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ln_cli_assign_by_name_or_me",
+      "seq": 567974,
+      "targets": ["cli-linear"],
+      "command": "k=$(linear issue create --team PLAT --title 'who owns this' | jq -r .issue_key); for w in me sam@strukto.ai \"$(linear user get sam@strukto.ai | jq -r .name)\" nobody; do linear issue update $k --assignee \"$w\" | jq -r .assignee_email; done; [ \"$(linear user get me | jq -r .email)\" = \"$(linear user list | jq -r '.[0].email')\" ] && echo me",
+      "expect": {
+        "exit": 0,
+        "stdout": "alex@strukto.ai\nsam@strukto.ai\nsam@strukto.ai\nme\n",
+        "stderr": "linear issue update: nobody: No such file or directory\n"
+      }
+    },
+    {
+      "id": "ln_cli_state_by_type",
+      "seq": 567975,
+      "targets": ["cli-linear"],
+      "command": "k=$(linear issue create --team PLAT --title 'state by type' | jq -r .issue_key); for s in completed 'in progress' nope; do linear issue update $k --state \"$s\" | jq -r .state_name; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "Done\nIn Progress\n",
+        "stderr": "linear issue update: nope: No such file or directory\n"
+      }
+    },
+    {
+      "id": "ln_cmd_search_any_word",
+      "seq": 567976,
+      "targets": ["cli-linear"],
+      "command": "k=$(linear issue create --team PLAT --title \"Replace Isela's boiler-room gasket\" | jq -r .issue_key); linear comment add $k --body 'ask the plumber' > /dev/null; for q in 'gasket zebra' isela room boil plumbers '\"room gasket\"' 'boil zebra' '\"boiler gasket\"' asket; do linear search \"$q\" | jq -r --arg k \"$k\" '[.[].identifier] | index($k) != null'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "true\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\n",
+        "stderr": ""
+      }
     }
   ]
 }

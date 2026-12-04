@@ -12,10 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { holdsWords } from '../../kit/typescript/index.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailMessage } from '../store/types.ts'
-import { OWNER } from '../wire/mime.ts'
+import { holdsPhrase } from '../wire/words.ts'
 import { gmailHeader, labelByName } from './message.ts'
 
 type Test = (msg: GmailMessage) => boolean
@@ -49,10 +48,19 @@ function labelled(st: GwsState, name: string): Test {
   return (msg) => id !== undefined && msg.labelIds.includes(id)
 }
 
+// Gmail reads `$1,250` as two words, so it finds no such amount, while `1,250` and
+// `$1250` both do. Tried on real Gmail.
+function holds(text: string, value: string): boolean {
+  return holdsPhrase(
+    text,
+    value.replace(/\$\d{1,3}(?:,\d{3})+/g, (amount) => amount.replaceAll(',', ' ')),
+  )
+}
+
 function anyText(value: string): Test {
   return (msg) =>
     [...['From', 'To', 'Cc', 'Subject'].map((name) => gmailHeader(msg, name)), msg.bodyText].some(
-      (text) => holdsWords(text, value),
+      (text) => holds(text, value),
     )
 }
 
@@ -60,8 +68,8 @@ function operator(st: GwsState, name: string, value: string): Test {
   const header = Object.hasOwn(HEADERS, name) ? HEADERS[name] : undefined
   if (header !== undefined) {
     const wanted =
-      value.toLowerCase() === 'me' && name !== 'subject' ? String(OWNER.emailAddress) : value
-    return (msg) => holdsWords(gmailHeader(msg, header), wanted)
+      value.toLowerCase() === 'me' && name !== 'subject' ? st.account().emailAddress : value
+    return (msg) => holds(gmailHeader(msg, header), wanted)
   }
   const lower = value.toLowerCase()
   const at = gmailDateMs(value)
@@ -93,7 +101,10 @@ function operator(st: GwsState, name: string, value: string): Test {
     case 'has':
       return (msg) => lower === 'attachment' && msg.attachments.length > 0
     case 'filename':
-      return (msg) => msg.attachments.some((a) => holdsWords(a.filename, value))
+      return (msg) =>
+        msg.attachments.some((a) =>
+          holds(a.filename.replaceAll('_', ' '), value.replaceAll('_', ' ')),
+        )
     default:
       return anyText(`${name} ${value}`)
   }

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
+import re
 
 import aiohttp
 
@@ -25,6 +26,10 @@ from mirage.utils.key_prefix import mounted_path
 
 logger = logging.getLogger(__name__)
 
+# Drive keeps an amount as one word, so 45 does not find 45.00, nor 250
+# 1,250, where grep -w does.
+_NUMBER = re.compile(r"(?<!\S)\$?[\d.,]*\d[\d.,]*(?!\S)")
+
 
 async def files_containing(
     accessor: GDriveAccessor,
@@ -36,8 +41,8 @@ async def files_containing(
 
     The folder is walked by id and Drive is asked which files in the
     walked folders hold the text. None when a listing or the search
-    fails or times out, nothing is found, Drive skips a corpus, or the
-    scope is not a folder.
+    fails or times out, nothing is found, Drive skips a corpus, the
+    scope is not a folder, or the text holds a plain number.
 
     Drive searches the text it extracted, not the bytes grep reads, so
     the answer can leave out a file that holds the text: a Docs, Sheets
@@ -51,6 +56,8 @@ async def files_containing(
         under (PathSpec): the directory walked.
         entry (FileStat | None): what is at ``under``.
     """
+    if _NUMBER.search(text):
+        return None
     if not under.vfs_path.strip("/"):
         root, drive_id = await root_context(accessor)
     elif entry is None or entry.type is not FileType.DIRECTORY:

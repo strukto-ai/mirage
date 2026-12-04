@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { SlackWorkspace, USER, USERS } from '../../../tests/core/slack/workspace.ts'
-import { getUserProfile, listUsers, searchUsers } from './users.ts'
+import { getUserProfile, listChannelMembers, listUsers, matchingUsers } from './users.ts'
 
 let origin = ''
 let workspace: SlackWorkspace
@@ -72,6 +72,15 @@ describe('listUsers', () => {
   })
 })
 
+describe('listChannelMembers', () => {
+  it('lists the people in a channel', async () => {
+    // random is private to ana, and the bot in it is not a person to list.
+    const accessor = workspace.accessor()
+    expect(ids(await listChannelMembers(accessor, 'C1'))).toEqual(['U1', 'U2'])
+    expect(ids(await listChannelMembers(accessor, 'C2'))).toEqual(['U1'])
+  })
+})
+
 describe('getUserProfile', () => {
   it('calls users.info with the user id', async () => {
     const out = await getUserProfile(workspace.accessor(), 'U1')
@@ -85,22 +94,24 @@ describe('getUserProfile', () => {
   })
 })
 
-describe('searchUsers', () => {
+describe('matchingUsers', () => {
   it('matches case-insensitive on name', async () => {
-    expect(ids(await searchUsers(workspace.accessor(), 'ANA'))).toEqual(['U1'])
+    expect(ids(matchingUsers(await listUsers(workspace.accessor()), 'ANA'))).toEqual(['U1'])
   })
 
   it('matches on real_name', async () => {
-    expect(ids(await searchUsers(workspace.accessor(), 'ito'))).toEqual(['U2'])
+    expect(ids(matchingUsers(await listUsers(workspace.accessor()), 'ito'))).toEqual(['U2'])
   })
 
   it('matches on profile.email', async () => {
-    expect(ids(await searchUsers(workspace.accessor(), 'ben@example.com'))).toEqual(['U2'])
+    expect(ids(matchingUsers(await listUsers(workspace.accessor()), 'ben@example.com'))).toEqual([
+      'U2',
+    ])
   })
 
   it('respects deleted/bot/USLACKBOT filter (transitively via listUsers)', async () => {
     // bot-helper is the bot's name.
-    expect(await searchUsers(workspace.accessor(), 'bot')).toEqual([])
+    expect(matchingUsers(await listUsers(workspace.accessor()), 'bot')).toEqual([])
   })
 })
 

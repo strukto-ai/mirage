@@ -83,7 +83,8 @@ async function seedGwsApps(base: string, entries: GwsAppEntry[]): Promise<void> 
         body: JSON.stringify({ properties: { title: entry.name } }),
       })
       const id = sheet.spreadsheetId as string
-      await gwsJson(`${base}/v4/spreadsheets/${id}/values/Sheet1:append`, {
+      const append = 'values/Sheet1:append?valueInputOption=USER_ENTERED'
+      await gwsJson(`${base}/v4/spreadsheets/${id}/${append}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ values: entry.rows ?? [] }),

@@ -69,6 +69,20 @@ describe('gdrive filesContaining', () => {
     expect(await searched()).toEqual([['root', sub]])
   })
 
+  it.each([
+    ['45', 0],
+    ['$1,250', 0],
+    ['unit 45', 0],
+    ['MT-2026-1029', 1],
+    ['18A', 1],
+  ])('never asks for a plain number: %s', async (text, asked) => {
+    // grep -w 45 matches $45.00, which Drive finds only as 45.00.
+    await account.upload('a.txt', '$45.00 and $1,250.00, MT-2026-1029')
+    await account.run.recordRequests()
+    await filesContaining(account.driveAccessor(), text, scope(), null)
+    expect(await searched()).toHaveLength(asked)
+  })
+
   it('searches a subfolder scope from its folder', async () => {
     const sub = await account.folder('sub')
     await account.upload('a.txt', 'wombat')

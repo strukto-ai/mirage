@@ -24,6 +24,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { start } from '../kit/typescript/index.ts'
 import type { JsonValue } from '../kit/typescript/index.ts'
 import { slackFake } from './fake.ts'
+import { matchesWords, parseQuery } from './query.ts'
 
 type Json = Record<string, JsonValue>
 
@@ -50,7 +51,143 @@ function decoded(cursor: JsonValue | undefined): string {
   return Buffer.from(String(cursor), 'base64').toString('utf8')
 }
 
+// Two messages and what real Slack's search answered on each: the searches that
+// found it, and the ones that did not.
+const SEARCHED: [string, string[], string[]][] = [
+  [
+    "$1,250.00 then $1,475 then $45.00; unit 18C, door #118, beds 7B/9B, ticket MT-2026-1029, ready to e-sign, phones 555-123-4567 and (512) 555-0199, due 6/30/2026 at 10:45, write kaya.lee@acmepm.com or see harborpm.com, file rent_roll, don't wait, Wanda's leasing desk signed two gates and the breezeways, renewal countersigned, running late, quickly paid companies, on-site",
+    [
+      '$1,250.00',
+      '"$1,250.00"',
+      '1,250.00',
+      '$1,250',
+      '"$1,250"',
+      '1,250',
+      '"1,250"',
+      '250',
+      '$1,475',
+      '"$1,475"',
+      '1,475',
+      '1475',
+      '475',
+      '$45.00',
+      '"$45.00"',
+      '45.00',
+      '45',
+      '18C',
+      'C',
+      '#118',
+      '"#118"',
+      '118',
+      '7B',
+      '9B',
+      '7B/9B',
+      'B/9',
+      'MT-2026-1029',
+      '1029',
+      'MT',
+      '2026-1029',
+      'e-sign',
+      '"e-sign"',
+      'sign',
+      'esign',
+      '555-123-4567',
+      '5551234567',
+      '123-4567',
+      '4567',
+      '(512) 555-0199',
+      '555-0199',
+      '6/30/2026',
+      '6/30',
+      '"6/30"',
+      '30',
+      '10:45',
+      '1045',
+      'kaya.lee@acmepm.com',
+      'kaya',
+      'kaya.lee',
+      'acmepm',
+      'acmepm.com',
+      'harborpm',
+      'harborpm.com',
+      'rent_roll',
+      'rent',
+      'roll',
+      "don't",
+      'dont',
+      'Wanda',
+      'Wandas',
+      'lease',
+      'leases',
+      'leasing',
+      'leased',
+      'signs',
+      'signing',
+      'gate',
+      'gated',
+      'breezeway',
+      'renew',
+      'renewals',
+      'countersign',
+      'run',
+      'company',
+      'site',
+      'onsite',
+      'late',
+      'lately',
+      'desks',
+    ],
+    [
+      '1250.00',
+      '1250',
+      '8C',
+      '"8C"',
+      '18',
+      '029',
+      '5125550199',
+      '"leases"',
+      'breeze',
+      'eezew',
+      'quick',
+      'pay',
+      'pays',
+      'compan',
+    ],
+  ],
+  [
+    'unit 43B then R12 then 7D, also covid19 and PO-5521 plus WO5377, floor 2nd, 12 x 14 paint',
+    [
+      '43B',
+      'B',
+      'R12',
+      'R',
+      '12',
+      '7D',
+      'D',
+      'covid',
+      'PO-5521',
+      'PO5521',
+      '5521',
+      'WO5377',
+      'WO',
+      '5377',
+      'WO-5377',
+      'nd',
+      'x',
+    ],
+    ['43', '3B', '43 B', 'C', 'q', '7', '19', '521', '2', '5', '"43"'],
+  ],
+]
+
 async function main(): Promise<void> {
+  const june = parseQuery('during:june')
+  eq('during: takes a month', [june.after!.slice(5), june.before!.slice(5)], ['05-31', '07-01'])
+  const year = parseQuery('during:2026')
+  eq('during: takes a year', [year.after!, year.before!], ['2025-12-31', '2027-01-01'])
+  for (const [text, found, missed] of SEARCHED) {
+    const hits = [...found, ...missed].filter((q) => matchesWords([text], parseQuery(q)))
+    eq('a message is found by what finds it on Slack', hits, found)
+  }
   const fake = await start(slackFake, 0)
   const call = async (
     method: string,
@@ -315,7 +452,7 @@ async function main(): Promise<void> {
         eq('search omits joins/leaves and keeps conversation activity', messages.total, 3)
         eq(
           'search preserves subtype',
-          (messages.matches as Json[])[0]!.subtype,
+          (messages.matches as Json[]).at(-1)!.subtype,
           'channel_convert_to_private',
         )
         eq('search.files has its own total', files.total, 1)
@@ -385,7 +522,7 @@ async function main(): Promise<void> {
     const rendered = (await search('search.messages', 'xoxp', 'form')).messages as Json
     eq(
       'search renders emphasis and named mentions while preserving underscores in words',
-      (rendered.matches as Json[])[2]!.text,
+      (rendered.matches as Json[])[0]!.text,
       'searchable message from <@U1|Ana>; snake_case and _unclosed',
     )
     const history = (await call('conversations.history', { channel: 'C1' })).messages as Json[]

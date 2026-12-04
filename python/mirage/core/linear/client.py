@@ -48,6 +48,7 @@ from mirage.core.linear.queries import (
     TEAM_MEMBERS_QUERY,
     TEAM_PROJECTS_QUERY,
     USER_LOOKUP_QUERY,
+    VIEWER_QUERY,
 )
 from mirage.errors.fs import enoent, is_aborting
 from mirage.vfs.secrets import reveal_secret
@@ -292,6 +293,17 @@ async def resolve_issue_id(
         raise enoent(issue_key)
     found: str = nodes[0]["id"]
     return found
+
+
+async def get_viewer(accessor: LinearAccessor) -> dict[str, Any]:
+    """The user the installed key acts as.
+
+    Args:
+        accessor (LinearAccessor): the install's Linear handle.
+    """
+    data = await graphql_request(accessor, VIEWER_QUERY, {})
+    viewer: dict[str, Any] = data["viewer"]
+    return viewer
 
 
 async def resolve_user_id(

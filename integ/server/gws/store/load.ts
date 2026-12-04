@@ -198,6 +198,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       createdTime: row.createdTime,
       modifiedTime: row.modifiedTime,
       version: row.version,
+      description: row.description,
       originalFilename: row.originalFilename,
       content: bytes(row.content),
       revisions: (revisionsOf.get(row.id) ?? []).map((r): Revision => ({
@@ -334,6 +335,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       start: eventTime(row.startDate, row.startDateTime, row.startTimeZone),
       end: eventTime(row.endDate, row.endDateTime, row.endTimeZone),
       ...(row.attendees === null ? {} : { attendees: json(row.attendees) }),
+      details: obj(row.details),
       created: row.created,
       updated: row.updated,
     }

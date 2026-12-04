@@ -550,6 +550,17 @@
         "stdout": "rc=1\nrc=1\n",
         "stderr": "airtable comment add: Airtable API error (POST /appRoadmapBase001/tblFeatures000001/recFeat0000000003/comments): HTTP 422: INVALID_ROOT_ROW_COMMENT: The specified parent comment does not exist or is itself a reply.\nairtable comment add: Airtable API error (POST /appRoadmapBase001/tblFeatures000001/recFeat0000000003/comments): HTTP 422: INVALID_ROOT_ROW_COMMENT: The specified parent comment does not exist or is itself a reply.\n"
       }
+    },
+    {
+      "id": "at_cli_date_formulas",
+      "seq": 110000540,
+      "targets": ["cli-airtable"],
+      "command": "f() { airtable record list --base appRoadmapBase001 --table tblFeatures000001 --formula \"$1\" | jq -r .fields.Name | sort | head -n 3; echo --; }; f \"IS_AFTER({Due}, '2026-07-01')\"; f \"IS_BEFORE({Due}, DATEADD('2026-06-01', 1, 'month'))\"; f \"DATETIME_DIFF({Due}, '2026-06-30', 'days') = 1\"; f \"AND({Due}, WEEKDAY({Due}) = 3)\"; f \"DATESTR({Kickoff}) = '2026-06-01'\"; f \"REGEX_MATCH({Name}, '^CSV')\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "SSO login\n--\nDark mode\nFull-text search\nOnboarding tour\n--\nCSV export\n--\nCSV export\nDark mode\nSSO login\n--\nCSV export\n--\nCSV export\n--\n",
+        "stderr": ""
+      }
     }
   ]
 }

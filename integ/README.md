@@ -725,8 +725,8 @@ building TypeScript; append `python` or `typescript` to select one host.
 
 `integ-cloudflare` runs the corpus's targets for every built-in CLI on the
 Cloudflare host: git on RAM, gh and github, gws and the Google mounts, hf,
-himalaya and email, slack, discord, ntn, linear, trello, airtable, mcp, tvly,
-and search over dify and mem0. `cloudflare/run.ts` starts their fakes through the
+himalaya and email, slack, discord, ntn, linear, trello, airtable, hubspot, mcp,
+tvly, and search over dify and mem0. `cloudflare/run.ts` starts their fakes through the
 launcher (the mcp fake as a process of its own), starts the Cloudflare test
 worker under `wrangler dev`, builds each target's mounts and CLIs as a config
 the way the node adapters build instances, and sends every line over the

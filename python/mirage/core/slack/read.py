@@ -27,6 +27,7 @@ from mirage.core.slack.client import (
 from mirage.core.slack.history import (
     fetch_messages_for_day,
     get_history_jsonl,
+    get_thread_jsonl,
     stream_messages_for_day,
 )
 from mirage.core.slack.scope import detect_scope
@@ -55,6 +56,25 @@ async def _read_chat(
     with refusals_denied(path):
         return await get_history_jsonl(
             accessor, channel_id, match.slots["day"], accessor.time_range
+        )
+
+
+async def _read_thread(
+    accessor: SlackAccessor,
+    match: ScopeMatch,
+    path: PathSpec,
+    entry: FileStat | None,
+    parent: FileStat | None,
+) -> bytes:
+    await guard_day(accessor, match, path.virtual)
+    if entry is None:
+        raise enoent(path.virtual)
+    with refusals_denied(path):
+        return await get_thread_jsonl(
+            accessor,
+            str(entry.extra["channel_id"]),
+            str(entry.extra["thread_ts"]),
+            accessor.time_range,
         )
 
 
@@ -111,6 +131,7 @@ read = make_read(
     detect_scope,
     readers={
         "messages": _read_chat,
+        "thread": _read_thread,
         "user": _read_user,
         "file_blob": _read_blob,
     },

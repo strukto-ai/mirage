@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 from datetime import date, datetime, timezone
 
 import pytest
@@ -25,6 +26,8 @@ from tests.fixtures.slack_workspace import HISTORY
 
 # general is created on 2025-11-03 and its latest message is on 11-08.
 START = 1762128000
+# "lunch at noon" in general, on 2025-11-04.
+LUNCH = "1762214460.000001"
 
 
 def _channel(
@@ -318,3 +321,20 @@ async def test_files_dir_lists_attachments_and_keeps_their_url(
 async def test_files_dir_empty_on_no_attachments(slack_workspace):
     # 2025-11-04 holds "lunch at noon" and no file.
     assert await _list_files_dir(slack_workspace, "2025-11-04") == []
+
+
+@pytest.mark.asyncio
+async def test_a_thread_is_a_file_of_its_parents_day(slack, slack_workspace):
+    # A day lists threads only once one of its messages has a reply.
+    day = "/slack/channels/general__C1/2025-11-04"
+    assert (await slack(f"ls {day}"))[0].split() == ["chat.jsonl", "files"]
+    await slack_workspace.post("C1", "pizza please", thread_ts=LUNCH)
+    out, *_ = await slack(f"find {day} -type f -printf '%f %s\\n'")
+    sizes = dict(line.split() for line in out.splitlines())
+    assert sorted(sizes) == [f"{LUNCH}.jsonl", "chat.jsonl"]
+    out, *_ = await slack(f"cat {day}/threads/*")
+    assert [json.loads(line)["text"] for line in out.splitlines()] == [
+        "lunch at noon",
+        "pizza please",
+    ]
+    assert len(out.encode()) == int(sizes[f"{LUNCH}.jsonl"])

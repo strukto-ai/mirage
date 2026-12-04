@@ -1,0 +1,96 @@
+---
+title: hubspot CLI in TypeScript
+sidebarTitle: hubspot
+description: "Supported HubSpot commands for finding and changing CRM records."
+icon: /images/hubspot-logo.svg
+---
+
+import Reference from '/snippets/cli/hubspot.mdx'
+import License from '/snippets/cli/license/hubspot.mdx'
+
+Find, create, update and link HubSpot contacts, companies, deals, tickets and activities. The commands follow the CRM part of HubSpot's [Agent CLI](https://developers.hubspot.com/docs/developer-tooling/local-development/agent-cli/guide).
+
+## Setup
+
+Create a service key as [HubSpot setup](/home/setup/cli/hubspot) describes.
+
+```typescript
+import { HUBSPOT, Workspace } from '@struktoai/mirage-node'
+
+const config = { token: 'pat-...' }
+const ws = new Workspace({})
+ws.registerCli('hubspot', HUBSPOT, config)
+```
+
+No service mount is required. For YAML and multiple accounts, see the
+[CLI overview](/typescript/cli/index#register-a-cli).
+
+## SKILL.md
+
+The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `hubspot` installed.
+
+{/* generated: skill-md hubspot start */}
+<div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
+<Tabs>
+  <Tab title="Rendered">
+    **Available commands**
+
+    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+
+    **`hubspot`**
+
+    ```text
+    usage: hubspot [-h] {objects,properties,pipelines,associations,owners,activities} ...
+
+    Read and change HubSpot CRM records
+
+    commands:
+      objects       CRM records
+      properties    The properties of an object type
+      pipelines     Deal and ticket pipelines
+      associations  Links between records
+      owners        Users who can own records
+      activities    Calls, emails, notes, meetings and tasks
+
+    options:
+      -h, --help  Show this help and exit
+    ```
+  </Tab>
+  <Tab title="Raw">
+    ````markdown
+    ---
+    name: workspace-commands
+    description: The CLIs registered in this workspace and how to call them.
+    ---
+
+    # Available commands
+
+    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+
+    ## `hubspot`
+
+    ```text
+    usage: hubspot [-h] {objects,properties,pipelines,associations,owners,activities} ...
+
+    Read and change HubSpot CRM records
+
+    commands:
+      objects       CRM records
+      properties    The properties of an object type
+      pipelines     Deal and ticket pipelines
+      associations  Links between records
+      owners        Users who can own records
+      activities    Calls, emails, notes, meetings and tasks
+
+    options:
+      -h, --help  Show this help and exit
+    ```
+    ````
+  </Tab>
+</Tabs>
+</div>
+{/* generated: skill-md hubspot end */}
+
+<Reference />
+
+<License />

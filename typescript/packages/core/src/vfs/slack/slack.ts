@@ -35,6 +35,8 @@ export const VFS_MD = `\`\`\`text
         chat.jsonl              # messages for that date
         files/                  # attachments shared that day
           <name>__<F-id>.<ext>  # cat downloads the bytes
+        threads/                # only on a day with threads
+          <ts>.jsonl            # one thread, parent first
   dms/
     <user-name>__<dm-id>/
       <yyyy-mm-dd>/
@@ -51,10 +53,12 @@ export const VFS_MD = `\`\`\`text
 - \`chat.jsonl\` holds one message per line (\`.text\`, \`.user\`, \`.ts\`,
   \`.files\`). \`.user\` is a user id (\`U…\`); match it against
   \`users/<username>__<user-id>.json\`.
+- \`chat.jsonl\` holds no thread replies; a message with \`.reply_count\` has its
+  thread in \`threads/<ts>.jsonl\`, under the parent's day.
 - Without \`start_time\`/\`end_time\`, a channel lists the 90 days up to its
   newest message; a date glob finds earlier days.
 - Unless \`walk_limit\` is -1, \`grep -rw\` and \`rg -w\` read only the days
-  Slack search names; \`files/\` is always read.`
+  and threads Slack search names; \`files/\` is always read.`
 
 /**
  * Slack's functions over its accessor, which the node and browser
@@ -75,7 +79,9 @@ export class SlackVFS extends BaseVFS<SlackAccessor> {
   // usual.
   override readonly searchable: readonly string[] = [
     'channels/*/*/chat.jsonl',
+    'channels/*/*/threads/*.jsonl',
     'dms/*/*/chat.jsonl',
+    'dms/*/*/threads/*.jsonl',
   ]
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
