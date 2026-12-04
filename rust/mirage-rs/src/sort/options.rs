@@ -2,10 +2,11 @@
 //! The option loop refuses in the order typed: a bad `-t`, two different
 //! tabs, a bad KEYDEF, two different `-o` words, a refused `--check` or
 //! `--sort` word, a second check mode, a bad `-S`, `--parallel` or
-//! `--batch-size`, and a second compress program. Then each key is checked
-//! for orderings it
-//! cannot mix, `--debug` refuses a check and an output, and last `-c`
-//! refuses a second operand and an output. What the host gets back is the
+//! `--batch-size`, and a second compress program. A tape the host cut at a
+//! word its getopt refused ends there. Otherwise each key is then checked
+//! for orderings it cannot mix, `--debug` refuses a check and an output,
+//! and last `-c` refuses a second operand and an output. What the host
+//! gets back is the
 //! check mode, the configuration it hands every sort engine it opens, and
 //! under `--debug` what to warn of and how to mark the records. The
 //! locale `--debug` names comes from the `LANG` and `LC_` variables the
@@ -16,7 +17,7 @@ use serde_json::{Value as Json, json};
 use super::debug::{Line, Locale, report};
 use super::key::{Compare, Key};
 use super::modifiers::Mods;
-use crate::scan_grammar::{OPERAND, Typed, Values, unknown};
+use crate::scan_grammar::{OPERAND, REFUSED, Typed, Values, unknown};
 use crate::{StreamError, number, quoted};
 
 /// The ordering letters a KEYDEF takes after a position.
@@ -130,7 +131,7 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     let mut debug = false;
     let mut merge = false;
     let mut threads = None;
-    let mut unread = false;
+    let mut unsettled = false;
     let mut locale = Locale::default();
     for (name, raw) in options {
         match name.as_str() {
@@ -139,7 +140,7 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
             "merge" => merge = true,
             // The operands are in a --files0-from list not read yet, and
             // GNU reads it before it checks the options against each other.
-            "files0_from" => unread = true,
+            "files0_from" => unsettled = true,
             "reverse" => globals.reverse = true,
             "numeric_sort" => globals.numeric = true,
             "general_numeric_sort" => globals.general_numeric = true,
@@ -203,6 +204,12 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
                 program = Some(raw);
             }
             OPERAND => operands.push(raw.as_slice()),
+            // getopt refused the next word, where GNU's option loop stops:
+            // no later option is read and none is checked against another.
+            REFUSED => {
+                unsettled = true;
+                break;
+            }
             _ => return Err(unknown("sort", name)),
         }
     }
@@ -219,7 +226,7 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     } else {
         keydefs.iter().map(|def| def.key(globals, skip)).collect()
     };
-    if !unread {
+    if !unsettled {
         settled(&keys, debug, check, output, &operands)?;
         // GNU allocates its threads for the sort itself, never to merge or
         // check, and only once two records are there to sort; mirage
@@ -1277,6 +1284,46 @@ mod tests {
             refusal(&[("key", "0"), ("files0_from", "")]),
             usage("field number is zero: invalid field specification '0'")
         );
+    }
+
+    // Lines from coreutils 9.7 (debian:stable-slim): getopt refuses `-S`
+    // with no value or an unknown `--nope`, and what the loop refused
+    // before it is reported instead, while the checks made once every
+    // option is read never run.
+    #[test]
+    fn a_tape_cut_at_a_refused_word_reads_only_what_came_before() {
+        for options in [
+            &[("debug", ""), ("output", "out")][..],
+            &[("c", ""), ("output", "out"), ("", "a"), ("", "b")],
+            &[("general_numeric_sort", ""), ("numeric_sort", "")],
+            &[("parallel", "18446744073709551616")],
+        ] {
+            let mut cut = options.to_vec();
+            cut.push(("?", ""));
+            read(&cut).unwrap_or_else(|refused| panic!("{options:?}: {refused:?}"));
+            assert!(read(options).is_err(), "{options:?}");
+        }
+        let bogus = refusal(&[("sort", "bogus"), ("?", "")]);
+        assert_eq!(bogus.1, 1);
+        assert!(
+            bogus
+                .0
+                .starts_with("sort: invalid argument 'bogus' for '--sort'\n")
+        );
+        for (options, message) in [
+            (&[("field_separator", "ab")][..], "multi-character tab 'ab'"),
+            (&[("c", ""), ("C", "")], "options '-cC' are incompatible"),
+            (&[("parallel", "0")], "number in parallel must be nonzero"),
+            (
+                &[("buffer_size", "1x")],
+                "invalid suffix in -S argument '1x'",
+            ),
+        ] {
+            let mut cut = options.to_vec();
+            cut.push(("?", ""));
+            assert_eq!(refusal(&cut), usage(message), "{options:?}");
+        }
+        assert!(read(&[("?", ""), ("sort", "bogus")]).is_ok());
     }
 
     #[test]

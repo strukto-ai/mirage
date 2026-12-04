@@ -33,9 +33,19 @@ import {
 } from '../../../commands/spec/usage.ts'
 import type { CommandSpec, FlagValue } from '../../../commands/spec/types.ts'
 import type { ParsedCommand } from './types.ts'
+import { loopRefusal } from '../../../commands/builtin/generic/sort.ts'
 import { PathSpec } from '../../../types.ts'
 import { dottedSpelling, resolvePath } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
+
+// The builtins whose own option loop checks each option as it is typed, each
+// with what that loop refuses before the parser's first refusal. GNU reports
+// whichever comes first on the line, so the loop reads the options typed
+// before the word the parser refused. Mirrors _OPTION_LOOPS in flags.py.
+const OPTION_LOOPS: ReadonlyMap<
+  string,
+  (bag: Record<string, FlagValue>, read: number) => [Uint8Array, number] | null
+> = new Map([['sort', loopRefusal]])
 
 // Single-mount dispatch and cross-mount dispatch both parse through here,
 // so flags, texts, and parser warnings cannot drift between the two paths
@@ -231,6 +241,7 @@ export function parseFlags(
       missingRequiredOptions: parsed.missingRequiredOptions,
       oldOptionNeedsValue: parsed.oldOptionNeedsValue,
       oldOptionRefusal: parsed.oldOptionRefusal,
+      refusedAt: parsed.refusedAt,
       missingRequiredOperands: parsed.missingRequiredOperands,
       typedDests: parsed.typedDests,
       builtin: parsed.builtin,
@@ -260,6 +271,7 @@ export function parseFlags(
     missingRequiredOptions: [],
     oldOptionNeedsValue: null,
     oldOptionRefusal: null,
+    refusedAt: null,
     missingRequiredOperands: [],
     typedDests: [],
     builtin: false,
@@ -287,6 +299,11 @@ export function optionError(cmdName: string, parsed: ParsedCommand): [Uint8Array
   // getopt runs, so what they refuse there outranks the scan too.
   if (parsed.oldOptionRefusal !== null) {
     return [new TextEncoder().encode(`${parsed.oldOptionRefusal}\n`), 1]
+  }
+  const loop = builtin ? OPTION_LOOPS.get(cmdName) : undefined
+  if (loop !== undefined && parsed.refusedAt !== null) {
+    const earlier = loop(parsed.flagKwargs, parsed.refusedAt)
+    if (earlier !== null) return earlier
   }
   // The first refusal on the line, whichever check made it: GNU stops at
   // the first offending token, so `grep --c --bogus` reports the

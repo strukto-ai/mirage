@@ -211,7 +211,8 @@ OWN_OPTION_LOOP = frozenset({"jq"})
 # whole word for a long option (`--indent=3`), the dash and the first
 # letter it does not know for a cluster (`-x`), and the option itself when
 # the line ends before its value (`--arg`). No option of such a program is
-# spelled `-?`, so no dest is `?`.
+# spelled `-?`, so no dest is `?`. sort's scan tape ends with it, valued
+# empty, where the parser refused a word, since sort's own loop stops there.
 REFUSED = "?"
 
 # The name a SPELLED_WORDS word goes by on the tape. No option is spelled

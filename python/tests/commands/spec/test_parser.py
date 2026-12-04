@@ -914,6 +914,29 @@ def test_the_first_refused_value_on_the_line_is_reported_first():
     ]
 
 
+def test_refused_at_counts_what_the_tape_read_before_the_first_refusal():
+    # GNU's getopt loop takes every option before the word it refuses, so
+    # a program checking its own options in order reads that many first.
+    spec = SPECS["sort"]
+    parsed = parse_command(spec, ["--sort=bogus", "-n", "-S"], "/", "sort")
+    assert parsed.refused_at == 2
+    assert parsed.option_error_kinds == ["needs_value"]
+    assert (
+        parse_command(spec, ["-n", "--sort=x"], "/", "sort").refused_at is None
+    )
+    assert parse_command(spec, ["--nope", "-n"], "/", "sort").refused_at == 0
+    # The letters of a cluster before the one refused are read first.
+    for argv in (["-cCx"], ["-cCS"]):
+        parsed = parse_command(spec, argv, "/", "sort")
+        assert parsed.refused_at == 2
+        assert parsed.flags.occurrences == [("-c", True), ("-C", True)]
+    choices = CommandSpec(
+        arguments=(Argument("-n"), Argument("--mode", choices=("a", "b")))
+    )
+    parsed = parse_command(choices, ["-n", "1", "--mode=c", "-n", "2"], "/")
+    assert parsed.refused_at == 1
+
+
 def test_int_check_covers_every_occurrence_of_a_scalar_flag():
     spec = CommandSpec(arguments=(Argument("-n", type="int"),))
     parsed = parse_command(spec, ["-n", "abc", "-n", "3"], "/")
