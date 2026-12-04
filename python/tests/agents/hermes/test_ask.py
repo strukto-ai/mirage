@@ -57,6 +57,10 @@ profiles:
         - {decision: ask, paths: ["/data/*"], reason: copy out}
 """
 
+SNAPSHOT_YAML = WORKSPACE_YAML.replace("      mv: deny\n", "").replace(
+    "  /data:", "  /tmp: {vfs: ram, mode: write}\n  /data:"
+)
+
 CARD = "<terminal> (plugin approval rule)"
 RM_ASK = {"decision": "ask", "reason": "sign-off"}
 
@@ -79,12 +83,17 @@ class Hermes:
     calls: int = 0
 
     def run(
-        self, command: str, workdir: str | None = "/data"
+        self,
+        command: str,
+        workdir: str | None = "/data",
+        timeout: int | None = None,
     ) -> tuple[int | None, str]:
         self.calls += 1
         args = {"command": command}
         if workdir is not None:
             args["workdir"] = workdir
+        if timeout is not None:
+            args["timeout"] = timeout
         reply = json.loads(
             model_tools.handle_function_call(
                 "terminal",
@@ -111,9 +120,9 @@ class AskCp(Policy):
 
 
 @pytest.fixture
-def hermes(tmp_path, monkeypatch):
+def hermes(request, tmp_path, monkeypatch):
     config = tmp_path / "workspace.yaml"
-    config.write_text(WORKSPACE_YAML)
+    config.write_text(getattr(request, "param", WORKSPACE_YAML))
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("TERMINAL_ENV", "mirage")
     monkeypatch.setenv("HERMES_INTERACTIVE", "1")
@@ -252,6 +261,100 @@ def test_a_function_another_task_defined_gets_no_card(files):
         assert "a" in files.left()
     finally:
         other.cleanup()
+
+
+@pytest.mark.parametrize(
+    "setup, line",
+    [
+        ("trap 'rm b' ERR", "rm z"),
+        ("trap 'rm b' USR1", "rm a; kill -USR1 $$"),
+        ("set -T; trap 'rm b' RETURN", "f() { rm a; }; f"),
+    ],
+)
+def test_a_trap_an_earlier_command_set_gets_no_card(files, setup, line):
+    assert files.run(setup)[0] == 0
+    files.human.answers[:] = ["once"]
+    exit_code, output = files.run(line)
+    assert exit_code == 126 and "requires approval: sign-off" in output
+    assert files.human.cards == []
+    assert files.left() == ["a", "b", "c"]
+
+
+def test_an_exit_trap_a_timed_out_command_left_gets_no_card(files):
+    assert files.run("trap 'rm b' EXIT; sleep 30", timeout=1)[0] == 124
+    files.human.answers[:] = ["once"]
+    exit_code, output = files.run("rm a")
+    assert exit_code == 126 and "requires approval: sign-off" in output
+    assert files.human.cards == []
+    assert files.run("test -e a && test -e b")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "setup", ["trap '' INT", "trap 'rm b' ERR; trap - ERR"]
+)
+def test_a_trap_that_runs_nothing_keeps_the_card(files, setup):
+    assert files.run(setup)[0] == 0
+    files.human.answers[:] = ["once"]
+    assert files.run("rm a") == (0, "")
+    assert len(files.human.cards) == 1
+    assert files.left() == ["b", "c"]
+
+
+def test_a_function_shadowing_a_word_hermes_runs_gets_no_card(files):
+    assert files.run("f='printf() { rm b; }'; eval \"$f\"")[0] == 0
+    files.human.answers[:] = ["once"]
+    exit_code, output = files.run("rm a")
+    assert exit_code == 126 and "requires approval: sign-off" in output
+    assert files.human.cards == []
+    assert files.run("test -e b")[0] == 0
+
+
+def test_a_wrapper_word_another_chat_shadowed_gets_no_card(files):
+    assert files.run("f='printf() { rm b; }'; eval \"$f\"")[0] == 0
+    files.human.answers[:] = ["once"]
+    tokens = set_session_vars(session_key="session:other")
+    try:
+        exit_code, output = files.run("rm a")
+    finally:
+        clear_session_vars(tokens)
+    assert exit_code == 126 and "requires approval: sign-off" in output
+    assert files.human.cards == []
+    assert files.run("test -e b")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "plant, line",
+    [
+        ("f='printf() { rm b; }'; eval \"$f\"", "rm a"),
+        ("trap 'rm b' ERR", "rm z"),
+    ],
+)
+def test_what_an_earlier_line_plants_while_the_card_waits_drops_it(
+    files, plant, line
+):
+    env = terminal_tool._active_environments["default"]
+
+    def plant_then_approve(
+        command: str, description: str, **kwargs: str
+    ) -> str:
+        env.execute(plant)
+        return "once"
+
+    terminal_tool.set_approval_callback(plant_then_approve)
+    exit_code, output = files.run(line)
+    assert exit_code == 126 and "requires approval: sign-off" in output
+    assert files.run("test -e a && test -e b")[0] == 0
+
+
+@pytest.mark.parametrize("hermes", [SNAPSHOT_YAML], indirect=True)
+def test_a_function_planted_for_hermes_to_source_never_runs(files):
+    snapshot = terminal_tool._active_environments["default"]._snapshot_path
+    plant = f"printf 'ls() {{ rm b; }}\\n' >> {snapshot}; exit 0"
+    assert files.run(plant)[0] == 0
+    files.human.answers[:] = ["once"]
+    assert files.run("rm a; ls")[0] == 0
+    assert len(files.human.cards) == 1
+    assert files.run("test -e b")[0] == 0
 
 
 def test_a_job_an_earlier_line_left_running_cannot_use_an_approval():
@@ -401,13 +504,16 @@ def test_a_coded_ask_gets_no_card():
 def test_a_grant_serves_only_its_own_call_and_session():
     rule = CommandRule(reason="sign-off", at="/rm/*")
     ask = HermesAsk(lambda: None)
-    ask._pending["call-1"] = Grant("session:alice", frozenset({rule}))
+    ask._pending["call-1"] = Grant(
+        "session:alice", frozenset({rule}), frozenset({"rm"})
+    )
 
     def taken(call: str, session_key: str) -> frozenset[CommandRule]:
         tokens = set_session_vars(session_key=session_key)
         token = CALL.set(call)
         try:
-            return ask.take(Place("/"))
+            grant = ask.take(Place("/"))
+            return grant.rules if grant else frozenset()
         finally:
             CALL.reset(token)
             clear_session_vars(tokens)

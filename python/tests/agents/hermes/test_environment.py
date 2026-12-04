@@ -13,18 +13,22 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import threading
 import time
+from contextvars import copy_context
+from functools import partial
 
 import pytest
 
 pytest.importorskip("tools.environments.base")
 
+from tools.environments.base import shell_state_scope
 from tools.file_operations import ShellFileOperations
 from tools.process_registry import ProcessRegistry
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.agents.hermes import MirageEnvironment
-from mirage.agents.hermes.ask import HermesAsk
+from mirage.agents.hermes.ask import CALL, HermesAsk
 
 NO_ASK = HermesAsk(lambda: None)
 
@@ -58,6 +62,121 @@ def test_exports_and_cwd_carry_between_commands(env):
     result = env.execute("echo $A; pwd")
     assert result["returncode"] == 0
     assert result["output"].split() == ["1", "/data"]
+
+
+def test_a_job_poll_leaves_the_agent_its_session(ws):
+    ask = HermesAsk(lambda: None)
+    env = MirageEnvironment(
+        ws, cwd="/", timeout=30, task_id="t", secrets={}, ask=ask
+    )
+    try:
+        assert env.execute("export A=1")["returncode"] == 0
+        token = CALL.set("call-that-started-the-job")
+        try:
+            poll = threading.Thread(
+                target=copy_context().run,
+                args=(
+                    env.execute,
+                    "touch /tmp/polling; until [ -e /tmp/go ]; do :; done",
+                ),
+                daemon=True,
+            )
+        finally:
+            CALL.reset(token)
+        poll.start()
+        deadline = time.monotonic() + 10
+        while env.execute("test -e /tmp/polling")["returncode"]:
+            assert time.monotonic() < deadline
+        result = ask.tool_execution(
+            partial(env.execute, "echo $A"), tool_call_id="call-now"
+        )
+        assert result["output"].strip() == "1"
+        assert env.execute("touch /tmp/go")["returncode"] == 0
+        poll.join()
+        assert env.execute("echo $A")["output"].strip() == "1"
+    finally:
+        env.execute("touch /tmp/go")
+        env.cleanup()
+
+
+def test_a_delegated_task_keeps_its_own_exports(env):
+    parent = "export A=parent B=shared; f() { echo fn; }; alias g='echo al'"
+    assert env.execute(parent)["returncode"] == 0
+    with shell_state_scope(("child",)):
+        assert env.execute("export A=child")["returncode"] == 0
+    assert env.execute("echo $A-$B")["output"].strip() == "parent-shared"
+    with shell_state_scope(("child",)):
+        result = env.execute("echo $A-$B-$(f); g")
+        assert result["output"].split() == ["child-shared-fn", "al"]
+
+
+def test_an_alias_carries_to_the_next_command(env):
+    assert env.execute("alias greet='echo hi'")["returncode"] == 0
+    assert env.execute("greet")["output"].strip() == "hi"
+
+
+def beside_a_busy_command(env: MirageEnvironment, *commands: str) -> list[str]:
+    busy = env._run_bash("echo ready; until [ -e /tmp/free ]; do :; done")
+    assert busy.stdout.readline().strip() == "ready"
+    try:
+        return [env.execute(command)["output"].strip() for command in commands]
+    finally:
+        env.execute("touch /tmp/free")
+        busy.wait(10)
+        env.execute("rm /tmp/free")
+
+
+def test_a_command_beside_a_running_one_sees_the_task_exports(env):
+    for line, value in (("export A=1", "1"), ("A=2", "2"), ("unset A", "")):
+        assert env.execute(line)["returncode"] == 0
+        assert beside_a_busy_command(env, "echo $A") == [value]
+
+
+def test_a_change_beside_a_running_command_outlives_it(env):
+    assert env.execute("export A=1")["returncode"] == 0
+    assert beside_a_busy_command(env, "export A=2", "echo $A") == ["", "2"]
+    assert env.execute("echo $A")["output"].strip() == "2"
+
+
+def test_the_task_state_never_waits_on_the_session_lock(env):
+    scope, session_id = env._snapshot_path, env._sessions[0]
+    loop = env._ws._sync_bridge.loop
+    with env._lock:
+        bring = env._bring(scope, session_id)
+        before = asyncio.run_coroutine_threadsafe(bring, loop).result(10)
+        keep = threading.Thread(
+            target=env._keep, args=(scope, session_id, before), daemon=True
+        )
+        keep.start()
+        keep.join(10)
+        assert not keep.is_alive()
+
+
+def test_a_timed_out_command_keeps_what_it_defined(env):
+    assert env.execute("export A=1")["returncode"] == 0
+    timed_out = env.execute("f() { echo kept; }; sleep 30", timeout=1)
+    assert timed_out["returncode"] == 124
+    assert env.execute("f")["output"].strip() == "kept"
+
+
+def test_a_removed_function_leaves_no_copy_behind(ws, env):
+    assert env.execute("g() { :; }")["returncode"] == 0
+    assert beside_a_busy_command(env, "true") == [""]
+    assert env.execute("unset -f g")["returncode"] == 0
+    assert not [s for s in ws.list_sessions() if "g" in s.functions]
+
+
+def test_a_delegated_task_side_by_side_starts_from_its_parent(env):
+    assert env.execute("export B=shared")["returncode"] == 0
+    with shell_state_scope(("child",)):
+        assert beside_a_busy_command(env, "echo $B") == ["shared"]
+
+
+def test_a_function_beside_a_running_one_keeps_its_aliases(env):
+    define = "alias ll='echo old'\nf() { ll; }\nalias ll='echo new'"
+    assert env.execute(define)["returncode"] == 0
+    assert env.execute("f")["output"].strip() == "old"
+    assert beside_a_busy_command(env, "f") == ["old"]
 
 
 def test_exit_code_is_returncode(env):
