@@ -62,6 +62,9 @@ it('forwards the original files under a note', async () => {
       headers: [{ name: 'Subject', value: 'Photos' }],
       parts: [
         { mimeType: 'text/plain', body: { data: 'SGk=' } },
+        {
+          parts: [{ mimeType: 'text/plain', filename: 'note.txt', body: { data: 'eW8=' } }],
+        },
         { mimeType: 'image/png', filename: 'walk.png', body: { attachmentId: 'a1', size: 2 } },
       ],
     },
@@ -77,4 +80,5 @@ it('forwards the original files under a note', async () => {
   expect(mime).toContain('Subject: Fwd: Photos')
   expect(mime).toContain('FYI\r\n\r\n---------- Forwarded message')
   expect(mime).toContain('filename="walk.png"\r\n\r\naGk=')
+  expect(mime).toContain('filename="note.txt"\r\n\r\neW8=')
 })

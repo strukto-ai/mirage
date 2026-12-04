@@ -34,7 +34,7 @@ const HEADERS: Record<string, string> = {
 }
 const PLACES: Record<string, string> = { drafts: 'DRAFT', draft: 'DRAFT' }
 const ELSEWHERE = ['INBOX', 'SENT', 'DRAFT', 'TRASH', 'SPAM']
-const TOKEN_RE = /\s*(-?)(?:([a-z_\d]+):)?(?:([({])|"([^"]*)"?|([^\s(){}"]+)|([)}]))/iuy
+const TOKEN_RE = /\s*(-?)(?:([a-z_\d]+):)?(?:([({])|"([^"]*)"?|([^\s(){}"]+)|([)}]))/giuy
 
 export function gmailDateMs(text: string): number {
   if (/^\d+$/.test(text)) return parseInt(text, 10) * 1000
@@ -57,7 +57,7 @@ function anyText(value: string): Test {
 }
 
 function operator(st: GwsState, name: string, value: string): Test {
-  const header = HEADERS[name]
+  const header = Object.hasOwn(HEADERS, name) ? HEADERS[name] : undefined
   if (header !== undefined) {
     const wanted =
       value.toLowerCase() === 'me' && name !== 'subject' ? String(OWNER.emailAddress) : value
@@ -103,11 +103,16 @@ function operator(st: GwsState, name: string, value: string): Test {
 // match, `OR` joins the two beside it, and every term in braces is an
 // alternative. A group an operator opens, `subject:(a b)`, reads its words
 // with that operator.
-function group(st: GwsState, q: string, re: RegExp, close: string, scope?: string): Test {
+function group(
+  st: GwsState,
+  tokens: Iterator<RegExpExecArray>,
+  close: string,
+  scope?: string,
+): Test {
   const all: Test[][] = []
   let joined = false
-  for (let m = re.exec(q); m !== null; m = re.exec(q)) {
-    const [, minus, named, open, phrase, word, end] = m
+  for (let next = tokens.next(); next.done !== true; next = tokens.next()) {
+    const [, minus, named, open, phrase, word, end] = next.value
     if (end !== undefined) {
       if (end === close) break
       continue
@@ -119,7 +124,7 @@ function group(st: GwsState, q: string, re: RegExp, close: string, scope?: strin
     const name = named?.toLowerCase() ?? scope
     const value = phrase ?? word ?? ''
     let test: Test
-    if (open !== undefined) test = group(st, q, re, open === '(' ? ')' : '}', name)
+    if (open !== undefined) test = group(st, tokens, open === '(' ? ')' : '}', name)
     else if (name !== undefined) test = operator(st, name, value)
     else test = anyText(value)
     const held: Test = minus === '-' ? (msg) => !test(msg) : test
@@ -131,10 +136,10 @@ function group(st: GwsState, q: string, re: RegExp, close: string, scope?: strin
 }
 
 export function gmailQuery(st: GwsState, q: string): Test {
-  return group(st, q, new RegExp(TOKEN_RE), '')
+  return group(st, q.matchAll(TOKEN_RE), '')
 }
 
 // Whether a query asks for trash and spam, which a search leaves out.
 export function asksForTrash(q: string): boolean {
-  return /(?<!-)\b(?:in|label):"?(?:anywhere|trash|spam)\b/iu.test(q)
+  return /(?<!-)\b(?:in|label):["({]?(?:anywhere|trash|spam)\b/iu.test(q)
 }

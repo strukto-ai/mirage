@@ -58,14 +58,14 @@ const SORTS: Record<string, (p: Person) => string> = {
   LAST_NAME_ASCENDING: (p) => asStr(asObjArr(p.fields.names)[0]?.familyName) ?? '',
 }
 
-// One page of people, and the token the next page is asked with: the index it
+// One page of a list, and the token the next page is asked with: the index it
 // starts at.
-function page(ctx: GwsCtx, people: Person[], size: number, most: number): [Person[], JsonObj] {
+function page<T>(ctx: GwsCtx, all: T[], size: number, most: number): [T[], JsonObj] {
   const asked = Number(ctx.query.get('pageSize') ?? 0)
   const count = Math.min(asked > 0 ? asked : size, most)
   const start = Number(ctx.query.get('pageToken') ?? 0)
   const end = start + count
-  return [people.slice(start, end), end < people.length ? { nextPageToken: String(end) } : {}]
+  return [all.slice(start, end), end < all.length ? { nextPageToken: String(end) } : {}]
 }
 
 function connections(ctx: GwsCtx): Reply {
@@ -73,7 +73,7 @@ function connections(ctx: GwsCtx): Reply {
   if (!isMask(mask)) return mask
   if (ctx.params.id !== 'me') return invalid('Only "people/me" resource is supported.')
   const order = ctx.query.get('sortOrder') ?? 'LAST_MODIFIED_ASCENDING'
-  const key = SORTS[order]
+  const key = Object.hasOwn(SORTS, order) ? SORTS[order] : undefined
   if (key === undefined) {
     return invalid(
       `Invalid value at 'sort_order' (type.googleapis.com/google.people.v1.ListConnectionsRequest.SortOrder), "${order}"`,
@@ -153,12 +153,17 @@ function batchGet(ctx: GwsCtx): Reply {
   })
 }
 
-// The fields a write answers with: those its mask names, or every one.
-function written(ctx: GwsCtx, person: Person): Reply {
-  const all = new Set([...Object.keys(person.fields), 'metadata'])
-  if (!ctx.query.has('personFields')) return ok(fmtPerson(person, all))
-  const mask = readMask(ctx.query, 'personFields')
-  return isMask(mask) ? ok(fmtPerson(person, mask)) : mask
+// What a write answers with, the fields its mask names or every one. A mask
+// Google refuses leaves the contact as it was.
+function written(
+  asked: URLSearchParams,
+  name: 'personFields' | 'readMask',
+  write: () => Person,
+): Reply {
+  const mask = asked.has(name) ? readMask(asked, name) : null
+  if (mask !== null && !isMask(mask)) return mask
+  const person = write()
+  return ok(fmtPerson(person, mask ?? new Set([...Object.keys(person.fields), 'metadata'])))
 }
 
 function tooMany(fields: JsonObj): Reply | null {
@@ -170,7 +175,8 @@ function tooMany(fields: JsonObj): Reply | null {
 
 function createContact(ctx: GwsCtx): Reply {
   const fields = writable(asObj(ctx.json()))
-  return tooMany(fields) ?? written(ctx, addPerson(ctx.db, 'CONTACT', fields))
+  const add = (): Person => addPerson(ctx.db, 'CONTACT', fields)
+  return tooMany(fields) ?? written(ctx.query, 'personFields', add)
 }
 
 function updateContact(ctx: GwsCtx, person: Person): Reply {
@@ -193,13 +199,21 @@ function updateContact(ctx: GwsCtx, person: Person): Reply {
   const fields = writable(body)
   const refused = tooMany(fields)
   if (refused !== null) return refused
-  for (const field of mask) {
-    if (fields[field] === undefined) Reflect.deleteProperty(person.fields, field)
-    else person.fields[field] = fields[field]
-  }
-  setGroups(person, groupsOf(person))
-  person.updated = ctx.db.now()
-  return written(ctx, person)
+  return written(ctx.query, 'personFields', () => {
+    for (const field of mask) {
+      if (fields[field] === undefined) Reflect.deleteProperty(person.fields, field)
+      else person.fields[field] = fields[field]
+    }
+    setGroups(person, groupsOf(person))
+    person.updated = ctx.db.now()
+    return person
+  })
+}
+
+function membersOf(st: GwsState, id: string): Person[] {
+  return peopleOf(st, 'CONTACT').filter(
+    (p) => id === 'all' || groupsOf(p).includes(`contactGroups/${id}`),
+  )
 }
 
 function groupRow(st: GwsState, id: string): JsonObj | null {
@@ -208,9 +222,7 @@ function groupRow(st: GwsState, id: string): JsonObj | null {
   const name = system?.[0] ?? group?.name
   if (name === undefined) return null
   const resourceName = `contactGroups/${id}`
-  const members = peopleOf(st, 'CONTACT').filter(
-    (p) => id === 'all' || groupsOf(p).includes(resourceName),
-  )
+  const members = membersOf(st, id)
   return {
     resourceName,
     ...(group === undefined ? {} : { etag: etagOf(id, group.updated) }),
@@ -224,15 +236,15 @@ function groupRow(st: GwsState, id: string): JsonObj | null {
 function listGroups(ctx: GwsCtx): Reply {
   const ids = [...ctx.db.contactGroups.keys(), ...SYSTEM_GROUPS.map(([id]) => id)]
   const rows = ids.flatMap((id) => groupRow(ctx.db, id) ?? [])
-  return ok({ contactGroups: rows, totalItems: rows.length })
+  const [some, next] = page(ctx, rows, 30, 1000)
+  return ok({ contactGroups: some, ...next, totalItems: rows.length })
 }
 
 function getGroup(ctx: GwsCtx): Reply {
   const row = groupRow(ctx.db, ctx.params.id ?? '')
   if (row === null) return NO_ENTITY
   const most = Number(ctx.query.get('maxMembers') ?? 0)
-  const members = peopleOf(ctx.db, 'CONTACT')
-    .filter((p) => groupsOf(p).includes(asStr(row.resourceName) ?? ''))
+  const members = membersOf(ctx.db, ctx.params.id ?? '')
     .slice(0, most)
     .map((p) => p.id)
   return ok(members.length === 0 ? row : { ...row, memberResourceNames: members })
@@ -265,11 +277,13 @@ function deleteGroup(ctx: GwsCtx, id: string): Reply {
   for (const person of peopleOf(ctx.db, 'CONTACT')) {
     if (!groupsOf(person).includes(resourceName)) continue
     if (deleting) ctx.db.people.delete(person.id)
-    else
+    else {
       setGroups(
         person,
         groupsOf(person).filter((g) => g !== resourceName),
       )
+      person.updated = ctx.db.now()
+    }
   }
   ctx.db.contactGroups.delete(id)
   return ok({})
@@ -298,14 +312,20 @@ function modifyMembers(ctx: GwsCtx): Reply {
 }
 
 function copyOther(ctx: GwsCtx, person: Person): Reply {
-  const mask = asStr(asObj(ctx.json()).copyMask)
+  const body = asObj(ctx.json())
+  const mask = asStr(body.copyMask)
   if (mask === undefined)
     return invalid('copyMask is required. Please specify one or more valid paths.')
   const kept = mask.split(',').map((field) => field.trim())
   const fields = Object.fromEntries(
     Object.entries(person.fields).filter(([field]) => kept.includes(field)),
   )
-  return written(ctx, addPerson(ctx.db, 'CONTACT', fields))
+  const read = asStr(body.readMask)
+  return written(
+    new URLSearchParams(read === undefined ? {} : { readMask: read }),
+    'readMask',
+    () => addPerson(ctx.db, 'CONTACT', fields),
+  )
 }
 
 // A verb ends the path's last segment (`people:searchContacts`), which the

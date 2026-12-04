@@ -348,7 +348,7 @@ export async function createComment(
 ): Promise<JsonObject> {
   return asRow(
     await request(accessor, 'POST', `${recordPath(baseId, tableId, recordId)}/comments`, baseId, {
-      json: parent ? { text, parentCommentId: parent } : { text },
+      json: parent === undefined ? { text } : { text, parentCommentId: parent },
       retry: WRITE_RETRY,
     }),
   )

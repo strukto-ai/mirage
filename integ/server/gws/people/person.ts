@@ -250,9 +250,10 @@ export function groupsOf(person: Person): string[] {
   )
 }
 
-// Every grouped contact is in myContacts, whatever else it is in.
+// A contact is always in a group: in myContacts when no other is left.
 export function setGroups(person: Person, groups: readonly string[]): void {
-  person.fields.memberships = [...new Set([MY_CONTACTS, ...groups])].map(membership)
+  const kept = groups.length === 0 ? [MY_CONTACTS] : groups
+  person.fields.memberships = [...new Set(kept)].map(membership)
 }
 
 export function addPerson(
@@ -262,7 +263,7 @@ export function addPerson(
   id = `${source === 'OTHER_CONTACT' ? 'otherContacts' : 'people'}/c${st.nextId('contact').slice('contact'.length)}`,
 ): Person {
   const person: Person = { id, source, fields, updated: st.now() }
-  if (source === 'CONTACT') setGroups(person, groupsOf(person))
+  if (source === 'CONTACT') setGroups(person, [MY_CONTACTS, ...groupsOf(person)])
   st.people.set(id, person)
   return person
 }

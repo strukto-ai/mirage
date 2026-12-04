@@ -91,7 +91,7 @@ export async function getMessageRaw(
   return (await googleGet(tokenManager, url)) as GmailMessageRaw
 }
 
-function base64UrlDecodeToBytes(input: string): Uint8Array {
+export function base64UrlDecodeToBytes(input: string): Uint8Array {
   const padded = input + '=='.slice((input.length + 2) % 4)
   return decodeBase64(padded.replace(/-/g, '+').replace(/_/g, '/'))
 }
@@ -173,8 +173,8 @@ export function extractHeader(headers: GmailPayload['headers'], name: string): s
 
 export function parseAddress(raw: string) {
   if (raw.includes('<') && raw.includes('>')) {
-    const lt = raw.indexOf('<')
-    const gt = raw.indexOf('>')
+    const lt = raw.lastIndexOf('<')
+    const gt = raw.lastIndexOf('>')
     const name = raw.slice(0, lt).trim().replace(/^"|"$/g, '')
     const email = raw.slice(lt + 1, gt).trim()
     return { name, email }

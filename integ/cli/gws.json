@@ -1788,10 +1788,10 @@
       "id": "gw_gmail_search_words",
       "seq": 110000283,
       "targets": ["cli-gws"],
-      "command": "for q in 'invoice OR alert before:2026/01/10' '{from:billing from:lila} before:2026/01/10' '\"budget attached\" before:2026/01/10' '\"attached budget\" before:2026/01/10' 'subject:(review budget) before:2026/01/10' 'budg before:2026/01/10' 'has:attachment filename:csv before:2026/01/10'; do gws gmail users messages list --params \"$(jq -nc --arg q \"$q\" '{userId:\"me\",q:$q}')\" | jq -r '[.messages[]?.id] | join(\" \")'; done",
+      "command": "for q in 'invoice OR alert before:2026/01/10' '{from:billing from:lila} before:2026/01/10' '\"budget attached\" before:2026/01/10' '\"attached budget\" before:2026/01/10' 'subject:(review budget) before:2026/01/10' 'budg before:2026/01/10' 'has:attachment filename:csv before:2026/01/10' '(invoice before:2026/01/10' 'constructor:invoice'; do gws gmail users messages list --params \"$(jq -nc --arg q \"$q\" '{userId:\"me\",q:$q}')\" | jq -r '[.messages[]?.id] | join(\" \")'; done",
       "expect": {
         "exit": 0,
-        "stdout": "msg0005 msg0003\nmsg0005 msg0001\nmsg0001\n\nmsg0001\n\nmsg0001\n",
+        "stdout": "msg0005 msg0003\nmsg0005 msg0001\nmsg0001\n\nmsg0001\n\nmsg0001\nmsg0005\n\n",
         "stderr": ""
       }
     },
@@ -1913,7 +1913,18 @@
       "expect": {
         "exit": 1,
         "stdout": "",
-        "stderr": "gws gmail reply-all: the reply has no one to go to\n"
+        "stderr": "gws gmail reply-all: No To recipient remains after exclusions and --to additions\n"
+      }
+    },
+    {
+      "id": "gw_people_refused_write_adds_no_contact",
+      "seq": 110000303,
+      "targets": ["cli-gws"],
+      "command": "gws people people createContact --params '{\"personFields\":\"bogus\"}' --json '{\"names\":[{\"givenName\":\"Nadia\"}]}'; gws people people searchContacts --params '{\"query\":\"Nadia\",\"readMask\":\"names\"}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{}",
+        "stderr": "gws people people createContact: Invalid personFields mask path: \"bogus\". Valid paths are documented at https://developers.google.com/people/api/rest/v1/people/get.\n"
       }
     }
   ]

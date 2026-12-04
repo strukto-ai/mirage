@@ -198,8 +198,8 @@ def _extract_header(headers: list[dict[str, str]], name: str) -> str:
 
 def _parse_address(raw: str) -> dict[str, str]:
     if "<" in raw and ">" in raw:
-        name = raw[: raw.index("<")].strip().strip('"')
-        email = raw[raw.index("<") + 1 : raw.index(">")].strip()
+        name = raw[: raw.rindex("<")].strip().strip('"')
+        email = raw[raw.rindex("<") + 1 : raw.rindex(">")].strip()
         return {"name": name, "email": email}
     return {"name": "", "email": raw.strip()}
 

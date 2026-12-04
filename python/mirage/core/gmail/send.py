@@ -22,11 +22,13 @@ from email.policy import SMTP
 from typing import Any
 
 from mirage.core.gmail.messages import (
+    GmailPayload,
+    _base64_url_decode_to_bytes,
     _extract_header,
     _parse_address,
     get_attachment,
-    get_message_processed,
     get_message_raw,
+    process_message,
 )
 from mirage.core.google.client import (
     TokenManager,
@@ -180,7 +182,9 @@ def _reply_recipients(
                 new.append(mailbox)
         kept[name] = ", ".join(new)
     if not kept["To"]:
-        raise ValueError("the reply has no one to go to")
+        raise ValueError(
+            "No To recipient remains after exclusions and --to additions"
+        )
     return kept
 
 
@@ -261,6 +265,23 @@ async def reply_all_message(
     return await _reply(token_manager, message_id, body, extras, own)
 
 
+def _inline_files(payload: GmailPayload) -> list[Attachment]:
+    """The files whose bytes came with the message, so have no ID.
+
+    Args:
+        payload (GmailPayload): the message, or one part of it.
+    """
+    found: list[Attachment] = []
+    for part in payload.get("parts", []):
+        name, body = part.get("filename"), part.get("body", {})
+        if not name:
+            found += _inline_files(part)
+        elif body.get("data") and not body.get("attachmentId"):
+            data = _base64_url_decode_to_bytes(body["data"])
+            found.append(Attachment(name, part.get("mimeType", ""), data))
+    return found
+
+
 async def forward_message(
     token_manager: TokenManager,
     message_id: str,
@@ -280,7 +301,8 @@ async def forward_message(
     Returns:
         dict: API response with sent message metadata.
     """
-    processed = await get_message_processed(token_manager, message_id)
+    raw = await get_message_raw(token_manager, message_id)
+    processed = process_message(raw)
     subject = processed.get("subject", "")
     if not subject.lower().startswith("fwd:"):
         subject = f"Fwd: {subject}"
@@ -305,6 +327,7 @@ async def forward_message(
         )
         for found in processed["attachments"]
     ]
+    carried += _inline_files(raw.get("payload", {}))
     return await send_message(
         token_manager,
         to,

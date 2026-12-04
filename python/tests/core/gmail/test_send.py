@@ -188,25 +188,30 @@ async def test_extras_add_recipients_and_files(token_manager):
 
 @pytest.mark.asyncio
 async def test_forward_carries_the_original_files_under_a_note(token_manager):
-    processed = {
-        "subject": "Photos",
-        "from": {"email": "alice@example.com"},
-        "date": "today",
-        "body_text": "Here they are",
-        "attachments": [
-            {
-                "id": "a1",
-                "filename": "walk.png",
-                "mime_type": "image/png",
-                "size": 3,
-            }
-        ],
+    image = {"attachmentId": "a1", "size": 3}
+    original = {
+        "payload": {
+            "headers": [{"name": "Subject", "value": "Photos"}],
+            "parts": [
+                {"mimeType": "text/plain", "body": {"data": "SGk="}},
+                {
+                    "parts": [
+                        {
+                            "filename": "note.txt",
+                            "mimeType": "text/plain",
+                            "body": {"data": "aGk="},
+                        }
+                    ]
+                },
+                {"filename": "walk.png", "body": image},
+            ],
+        }
     }
     with (
         patch(
-            "mirage.core.gmail.send.get_message_processed",
+            "mirage.core.gmail.send.get_message_raw",
             new_callable=AsyncMock,
-            return_value=processed,
+            return_value=original,
         ),
         patch(
             "mirage.core.gmail.send.get_attachment",
@@ -222,6 +227,7 @@ async def test_forward_carries_the_original_files_under_a_note(token_manager):
     assert message["Subject"] == "Fwd: Photos"
     lines = message.get_body().get_content().splitlines()
     assert lines[:3] == ["FYI", "", "---------- Forwarded message ----------"]
-    assert [part.get_filename() for part in message.iter_attachments()] == [
-        "walk.png"
-    ]
+    assert [
+        (part.get_filename(), part.get_payload(decode=True))
+        for part in message.iter_attachments()
+    ] == [("walk.png", b"png"), ("note.txt", b"hi")]

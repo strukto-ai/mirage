@@ -457,10 +457,10 @@
       "id": "sl_scheduled_message_arrives",
       "seq": 110000291,
       "targets": ["cli-slack"],
-      "command": "g=$(slack open-conversation --users U3,U4 | jq -r .channel.id); slack schedule-message --channel \"$g\" --text 'on time' --post-at $(( $(date +%s) + 2 )) >/dev/null; slack read-messages --channel \"$g\" | jq length; slack list-scheduled-messages --channel \"$g\" | jq length; sleep 3; slack read-messages --channel \"$g\" | jq -r '.[].text'; slack list-scheduled-messages --channel \"$g\" | jq length",
+      "command": "g=$(slack open-conversation --users U3,U4 | jq -r .channel.id); slack schedule-message --channel \"$g\" --text later --post-at $(( $(date +%s) + 3600 )) >/dev/null; slack read-messages --channel \"$g\" | jq length; slack schedule-message --channel \"$g\" --text 'on time' --post-at $(( $(date +%s) + 3 )) >/dev/null; n=0; until slack read-messages --channel \"$g\" | grep -q 'on time' || [ $n = 100 ]; do n=$((n+1)); sleep 0.1; done; slack read-messages --channel \"$g\" | jq -r '.[].text'; slack list-scheduled-messages --channel \"$g\" | jq -r '.[].text'",
       "expect": {
         "exit": 0,
-        "stdout": "0\n1\non time\n0\n",
+        "stdout": "0\non time\nlater\n",
         "stderr": ""
       }
     },
@@ -468,7 +468,7 @@
       "id": "sl_scheduled_reply_and_a_long_list",
       "seq": 110000296,
       "targets": ["cli-slack"],
-      "command": "g=$(slack open-conversation --users U5,U6 | jq -r .channel.id); p=$(slack send-message --channel \"$g\" --text plan | jq -r .ts); slack schedule-message --channel \"$g\" --thread-ts \"$p\" --text 'in the thread' --post-at $(( $(date +%s) + 2 )) >/dev/null; sleep 3; slack read-messages --channel \"$g\" | jq -r '.[].text'; slack read-messages --channel \"$g\" --thread-ts \"$p\" | jq -r '.[].text'; n=0; while [ $n -lt 101 ]; do n=$((n+1)); slack schedule-message --channel \"$g\" --text later --post-at $(( $(date +%s) + 3600 + n )) >/dev/null; done; slack list-scheduled-messages --channel \"$g\" | jq length",
+      "command": "g=$(slack open-conversation --users U5,U6 | jq -r .channel.id); p=$(slack send-message --channel \"$g\" --text plan | jq -r .ts); slack schedule-message --channel \"$g\" --thread-ts \"$p\" --text 'in the thread' --post-at $(( $(date +%s) + 3 )) >/dev/null; n=0; until [ \"$(slack list-scheduled-messages --channel \"$g\" | jq length)\" = 0 ] || [ $n = 100 ]; do n=$((n+1)); sleep 0.1; done; slack read-messages --channel \"$g\" | jq -r '.[].text'; slack read-messages --channel \"$g\" --thread-ts \"$p\" | jq -r '.[].text'; n=0; while [ $n -lt 101 ]; do n=$((n+1)); slack schedule-message --channel \"$g\" --text later --post-at $(( $(date +%s) + 3600 + n )) >/dev/null; done; slack list-scheduled-messages --channel \"$g\" | jq length",
       "expect": {
         "exit": 0,
         "stdout": "plan\nplan\nin the thread\n101\n",

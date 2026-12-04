@@ -15,11 +15,13 @@
 import { encodeBase64 } from '../../utils/base64.ts'
 import { type TokenManager, gmailBase, googleGet, googlePost } from '../google/client.ts'
 import {
+  base64UrlDecodeToBytes,
   extractHeader,
   getAttachment,
-  getMessageProcessed,
   getMessageRaw,
+  type GmailPayload,
   parseAddress,
+  processMessage,
 } from './messages.ts'
 import { mimeTypeFor } from '../../utils/filetype.ts'
 import { rstripChars } from '../../utils/text.ts'
@@ -175,7 +177,9 @@ function replyRecipients(
     cc: kept(others(joined(cc, extras.cc))),
     bcc: kept(mailboxes(extras.bcc)),
   }
-  if (out.to === '') throw new Error('the reply has no one to go to')
+  if (out.to === '') {
+    throw new Error('No To recipient remains after exclusions and --to additions')
+  }
   return out
 }
 
@@ -228,6 +232,16 @@ export async function replyAllMessage(
   return reply(tokenManager, messageId, body, extras, profile.emailAddress.toLowerCase())
 }
 
+/** The files whose bytes came with the message, so have no ID. */
+function inlineFiles(payload: GmailPayload | undefined): Attachment[] {
+  return (payload?.parts ?? []).flatMap((part) => {
+    const { filename = '', mimeType = '', body } = part
+    if (filename === '') return inlineFiles(part)
+    if ((body?.data ?? '') === '' || (body?.attachmentId ?? '') !== '') return []
+    return [{ filename, mimeType, data: base64UrlDecodeToBytes(body?.data ?? '') }]
+  })
+}
+
 export async function forwardMessage(
   tokenManager: TokenManager,
   messageId: string,
@@ -235,7 +249,8 @@ export async function forwardMessage(
   body = '',
   extras: Extras = NO_EXTRAS,
 ): Promise<unknown> {
-  const processed = await getMessageProcessed(tokenManager, messageId)
+  const raw = await getMessageRaw(tokenManager, messageId)
+  const processed = processMessage(raw)
   let subject = processed.subject
   if (!subject.toLowerCase().startsWith('fwd:')) subject = `Fwd: ${subject}`
   const note = body === '' ? '' : `${body}\n\n`
@@ -250,6 +265,7 @@ export async function forwardMessage(
     const data = await getAttachment(tokenManager, messageId, found.id, found.size)
     carried.push({ filename: found.filename, mimeType: found.mime_type, data })
   }
+  carried.push(...inlineFiles(raw.payload))
   return sendMessage(tokenManager, to, subject, fwdBody, {
     ...extras,
     attachments: [...carried, ...extras.attachments],

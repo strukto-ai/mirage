@@ -52,6 +52,11 @@ def test_extract_header():
     assert _extract_header(headers, "Missing") == ""
 
 
+def test_parse_address_with_brackets_in_the_name():
+    result = _parse_address('"Sales <EU>" <alice@example.com>')
+    assert result == {"name": "Sales <EU>", "email": "alice@example.com"}
+
+
 def test_parse_address_with_name():
     result = _parse_address('"Alice Smith" <alice@example.com>')
     assert result["name"] == "Alice Smith"

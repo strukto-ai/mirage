@@ -270,11 +270,11 @@ async def list_records(
     if fields:
         params["fields[]"] = list(fields)
     for index, key in enumerate(sort):
-        descending = key.endswith(":desc")
-        params[f"sort[{index}][field]"] = key.removesuffix(
-            ":desc"
-        ).removesuffix(":asc")
-        params[f"sort[{index}][direction]"] = "desc" if descending else "asc"
+        field, _, direction = key.rpartition(":")
+        if direction not in ("asc", "desc"):
+            field, direction = key, "asc"
+        params[f"sort[{index}][field]"] = field
+        params[f"sort[{index}][direction]"] = direction
     records = await cursor_items(
         partial(
             _page,
@@ -512,7 +512,7 @@ async def create_comment(
         parent (str | None): the comment this one replies to.
     """
     body: dict[str, JsonValue] = {"text": text}
-    if parent:
+    if parent is not None:
         body["parentCommentId"] = parent
     data = await _request(
         accessor,

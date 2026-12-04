@@ -494,6 +494,7 @@ async function main(): Promise<void> {
       ((await unit(`xoxp-${UNIT}.U2`, 'search.files', { query })).files as Json).total!
     eq('a holder finds no file in a channel they do not see', await scoped('Launch in:#random'), 0)
     eq('a holder finds a file in a channel they see', await scoped('Launch in:#general'), 1)
+    eq('a file search leaves out a channel', await scoped('Launch -in:#general'), 0)
     const db = fake.runtime.pool.sql(UNIT)
     const people = async (form: Record<string, string>): Promise<Json> =>
       await unit(`xoxb-${UNIT}`, 'users.list', form)
