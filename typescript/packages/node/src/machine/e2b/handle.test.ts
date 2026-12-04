@@ -238,6 +238,11 @@ class FakePty {
   // A PTY whose connection went: it answers neither a kill nor its wait.
   deaf = false
   readonly pid = 7
+  // The sandbox paused: the PTY's connection ended and nothing reaches it.
+  asleep = false
+  // The pid a connection joined after a pause, and whether it has gone since.
+  joined: number | null = null
+  gone = false
 
   create(opts: {
     cols: number
@@ -246,20 +251,43 @@ class FakePty {
     timeoutMs?: number
   }) {
     this.created = [opts.rows, opts.cols, opts.timeoutMs]
-    this.onData = opts.onData
+    return Promise.resolve(this.follow(opts.onData))
+  }
+
+  private follow(onData: (data: Uint8Array) => void) {
+    this.onData = onData
     const waiting = new Promise<never>((_, reject) => {
       this.end = () => {
-        reject(new FakeExitError(-1, '', ''))
+        reject(
+          this.asleep ? new FakeSandboxNotRunningError('paused') : new FakeExitError(-1, '', ''),
+        )
       }
     })
-    return Promise.resolve({ pid: this.pid, wait: () => waiting })
+    return { pid: this.pid, wait: () => waiting, disconnect: () => Promise.resolve() }
+  }
+
+  pause(): void {
+    this.asleep = true
+    this.end()
+  }
+
+  connect(pid: number, opts: { onData: (data: Uint8Array) => void }) {
+    if (this.gone) return Promise.reject(new Error('process not found'))
+    this.joined = pid
+    return Promise.resolve(this.follow(opts.onData))
+  }
+
+  /** The program writes. */
+  say(data: string): void {
+    this.onData(new TextEncoder().encode(data))
   }
 
   sendInput(pid: number, data: Uint8Array): Promise<void> {
     expect(pid).toBe(this.pid)
+    if (this.asleep) return Promise.reject(new FakeSandboxNotRunningError('paused'))
     if (this.refuse) return Promise.reject(new Error('the machine went away'))
     this.sent.push(data)
-    if (this.sent.length === 1) {
+    if (this.sent.length === 1 && this.joined === null) {
       this.onData(
         new Uint8Array([...new TextEncoder().encode('$ stty raw\r\n'), ...PTY_MARK.slice(0, 3)]),
       )
@@ -886,6 +914,54 @@ describe('E2BMachine started by Mirage', () => {
     await machine.ensureConnected()
     await machine.ensureConnected()
     expect(FakeMachine.connected.map(([id]) => id)).toEqual(['sb-new-1'])
+  })
+  it('keeps a pipe through a pause and sends what it was written meanwhile', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    const machine = startable(new MapMemory())
+    await machine.ensureConnected()
+    const pty = FakeMachine.last.pty
+    const pipe = await machine.openPipe('exec mirage-fuse')
+    await busyWith(machine, () => Promise.resolve())
+    await settled()
+    now.mockReturnValue(1_000 + IDLE_TIMEOUT_SECONDS * 1000)
+    pty.pause()
+    pipe.writer.write(new TextEncoder().encode('changed a.txt'))
+    await settled()
+    expect(pty.sent).toHaveLength(1)
+    await machine.ensureConnected()
+    await settled()
+    const woken = FakeMachine.last.pty
+    expect(woken).not.toBe(pty)
+    expect([woken.joined, woken.sent.map((data) => DEC.decode(data))]).toEqual([
+      7,
+      ['changed a.txt'],
+    ])
+    woken.say('reply')
+    const reader = pipe.reader.getReader()
+    const first = await reader.read()
+    const second = await reader.read()
+    expect([first, second].map(({ value }) => DEC.decode(value))).toEqual(['\u0000sftp', 'reply'])
+  })
+  it('ends a pipe whose program is gone after a pause', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    const machine = startable(new MapMemory())
+    await machine.ensureConnected()
+    const pty = FakeMachine.last.pty
+    const pipe = await machine.openPipe('exec mirage-fuse')
+    await busyWith(machine, () => Promise.resolve())
+    await settled()
+    now.mockReturnValue(1_000 + IDLE_TIMEOUT_SECONDS * 1000)
+    pty.pause()
+    const connect = FakeMachine.connect.bind(FakeMachine)
+    vi.spyOn(FakeMachine, 'connect').mockImplementation(async (id, params) => {
+      const sandbox = await connect(id, params)
+      sandbox.pty.gone = true
+      return sandbox
+    })
+    await machine.ensureConnected()
+    const reader = pipe.reader.getReader()
+    expect(DEC.decode((await reader.read()).value)).toBe('\u0000sftp')
+    expect((await reader.read()).done).toBe(true)
   })
   it('keeps the connection for work within the idle timeout', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)

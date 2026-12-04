@@ -101,20 +101,18 @@ class PtyWriter:
     than PIPE_UNSENT_BYTES are queued or on their way.
 
     Args:
-        pty (Any): the sandbox's ``pty`` API.
-        pid (int): the PTY's process.
+        send (Callable[[bytes], Awaitable[None]]): sends the PTY's program
+            bytes.
         fail (Callable[[Exception], Awaitable[None]]): ends the pipe with
             the send's error.
     """
 
     def __init__(
         self,
-        pty: Any,
-        pid: int,
+        send: Callable[[bytes], Awaitable[None]],
         fail: Callable[[Exception], Awaitable[None]],
     ) -> None:
-        self._pty = pty
-        self._pid = pid
+        self._stdin = send
         self._fail = fail
         self._queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._unsent = 0
@@ -146,7 +144,7 @@ class PtyWriter:
                         chunks.append(more)
                 batch = b"".join(chunks)
                 try:
-                    await self._pty.send_stdin(self._pid, batch)
+                    await self._stdin(batch)
                 except Exception as exc:
                     await self._fail(exc)
                     return
@@ -216,6 +214,12 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         # When Mirage's last work here ended, monotonic; None while it has
         # work or had none.
         self._idle_at: float | None = None
+        # Whether the sandbox paused itself since its last work and is being
+        # reached again: the pipes it held are joined again once it answers.
+        self._resuming = False
+        # What joins each open pipe again after a pause: its program, frozen
+        # with the sandbox's memory, still runs.
+        self._pipes: set[Callable[[], Awaitable[None]]] = set()
         # Pushes the busy timeout out again while Mirage's work here lasts.
         self._refresher: asyncio.Task[None] | None = None
         # The timeout, in seconds, still to send E2B, and the sending under
@@ -269,6 +273,7 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                     await self._memory.remember(self.name, self._sandbox_id)
                 self._unsaved = False
                 self._reached = True
+                await self._rejoin()
                 return
             except Exception as exc:
                 if (hint := self._gone(exc)) is None:
@@ -278,6 +283,7 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                 if self._memory is not None:
                     await self._memory.forget(self.name)
                 self._sandbox_id = None
+                self._pipes_lost()
         start = await self._begin_start()
         if start is None:
             await self.connect()
@@ -544,6 +550,39 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         self._asleep = False
         self._idle_at = None
         return True
+
+    def _slept(self) -> None:
+        """The sandbox paused itself: its memory, with each pipe's program,
+        is kept, so the pipes are joined again once it answers rather than
+        served anew."""
+        self._connected = False
+        self._resuming = True
+
+    def _sleeps(self, exc: BaseException) -> bool:
+        """Whether the sandbox is paused, or may be, for no work of
+        Mirage's.
+
+        Args:
+            exc (BaseException): what an SDK call raised.
+        """
+        return isinstance(exc, self._sdk.SandboxNotRunningException) and (
+            self._idle_at is not None or self._asleep or self._resuming
+        )
+
+    async def _rejoin(self) -> None:
+        """Join each pipe a pause left once the sandbox runs again; a pipe
+        whose program is gone has the next line serve the mounts again."""
+        if not self._resuming:
+            return
+        joined = await asyncio.gather(
+            *(join() for join in tuple(self._pipes)), return_exceptions=True
+        )
+        self._resuming = False
+        failures = [exc for exc in joined if isinstance(exc, Exception)]
+        for exc in failures:
+            logger.debug("%s: pipe not joined again: %s", self.machine, exc)
+        if failures:
+            self._pipes_lost()
 
     def _lapsed(self) -> bool:
         """Whether the idle timeout has passed since Mirage's last work
@@ -857,15 +896,19 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                 if rest:
                     reader.feed_data(rest)
 
-        pty = self._sandbox.pty
         try:
-            handle = await pty.create(
+            handle = await self._sandbox.pty.create(
                 self._sdk.PtySize(rows=24, cols=80), on_data=on_data, timeout=0
             )
         except Exception as exc:
             if (lost := self._lost(exc)) is None:
                 raise
             raise lost from exc
+        # Which connection to the program is the current one, and whether its
+        # writes may go: they wait while the sandbox sleeps.
+        turn = 0
+        awake = asyncio.Event()
+        awake.set()
 
         async def fail(exc: Exception) -> None:
             reader.set_exception(exc)
@@ -878,36 +921,84 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                     exc_info=True,
                 )
 
-        writer = PtyWriter(pty, handle.pid, fail)
+        async def send(data: bytes) -> None:
+            while not closed:
+                await awake.wait()
+                if closed:
+                    return
+                try:
+                    await self._sandbox.pty.send_stdin(handle.pid, data)
+                    return
+                except Exception as exc:
+                    if not self._sleeps(exc):
+                        raise
+                    awake.clear()
+
+        writer = PtyWriter(send, fail)
 
         def close() -> None:
             nonlocal closed
             if closed:
                 return
             closed = True
+            self._pipes.discard(join)
+            awake.set()
             reader.feed_eof()
             writer.close()
 
-        async def wait() -> None:
+        async def follow(current: Any, mine: int) -> None:
             try:
-                await handle.wait()
+                await current.wait()
+            except asyncio.CancelledError:
+                if mine == turn:
+                    raise
+                return
             except Exception as exc:
+                if mine != turn:
+                    return
+                if not closed and self._sleeps(exc):
+                    awake.clear()
+                    return
                 logger.debug("e2b: the PTY for %r ended: %s", command, exc)
-            finally:
+            if mine == turn:
                 close()
 
-        waiter = asyncio.create_task(wait())
+        waiter = asyncio.create_task(follow(handle, turn))
+
+        async def join() -> None:
+            # The program ran on through the pause, or it did not and this
+            # fails.
+            nonlocal handle, turn, waiter
+            if closed:
+                return
+            turn += 1
+            try:
+                await handle.disconnect()
+                handle = await self._sandbox.pty.connect(
+                    handle.pid, on_data=on_data, timeout=0
+                )
+            except BaseException:
+                close()
+                raise
+            waiter = asyncio.create_task(follow(handle, turn))
+            awake.set()
+
+        self._pipes.add(join)
 
         async def stop() -> None:
             # The reader closes first, so the server ends even when a PTY
-            # whose connection went answers neither the kill nor its wait.
+            # whose connection went answers neither the kill nor its wait. A
+            # PTY of a sandbox that sleeps goes with its next mount.
+            sleeping = not awake.is_set()
             close()
-            if not waiter.done():
-                await pty.kill(handle.pid)
+            if not waiter.done() and not sleeping:
+                await self._sandbox.pty.kill(handle.pid)
             await waiter
 
         try:
-            await pty.send_stdin(handle.pid, f"{PTY_RAW}{command}\n".encode())
+            await self._sandbox.pty.send_stdin(
+                handle.pid, f"{PTY_RAW}{command}\n".encode()
+            )
         except BaseException as exc:
             try:
                 await stop()

@@ -198,6 +198,9 @@ class FakePtyHandle:
         self.ended = asyncio.Event()
         self.error = None
 
+    async def disconnect(self):
+        return None
+
     async def wait(self):
         await self.ended.wait()
         if self.error is not None:
@@ -222,18 +225,38 @@ class FakePty:
         self.deaf = False
         self.room = asyncio.Event()
         self.room.set()
+        # The sandbox paused: the PTY's connection ended and nothing reaches
+        # it. ``joined`` is the pid a connection joined after the pause, and
+        # ``gone`` makes the program it looks for missing.
+        self.asleep = False
+        self.joined = None
+        self.gone = False
 
     async def create(self, size, *, on_data, timeout):
         self.created = (size.rows, size.cols, timeout)
         self.on_data = on_data
         return self.handle
 
+    def pause(self):
+        self.asleep = True
+        self.handle.error = SandboxNotRunningException("paused")
+        self.handle.ended.set()
+
+    async def connect(self, pid, *, on_data, timeout):
+        if self.gone:
+            raise NotFoundException("process not found")
+        self.joined = pid
+        self.on_data = on_data
+        return self.handle
+
     async def send_stdin(self, pid, data):
         assert pid == self.handle.pid
+        if self.asleep:
+            raise SandboxNotRunningException("paused")
         if self.refuse:
             raise RuntimeError("the machine went away")
         self.sent.append(data)
-        if len(self.sent) == 1:
+        if len(self.sent) == 1 and self.joined is None:
             self.on_data(b"$ stty raw -echo\r\n" + PTY_MARK[:3])
             self.on_data(PTY_MARK[3:] + b"\x00sftp")
         await self.room.wait()
@@ -879,6 +902,54 @@ async def test_a_connect_after_the_idle_timeout_resumes_with_no_work(
     await machine.ensure_connected()
     await machine.ensure_connected()
     assert [sid for sid, _ in FakeMachine.connected] == ["sb-new-1"]
+
+
+async def _idle_pipe(monkeypatch):
+    """A started sandbox that paused with a pipe open."""
+    clock = [1000.0]
+    monkeypatch.setattr(e2b_handle, "monotonic", lambda: clock[0])
+    machine = _startable(MapMemory())
+    await machine.ensure_connected()
+    pty = FakeMachine.last.pty
+    pipe = await machine.open_pipe("exec mirage-fuse")
+    async with machine._at_work():
+        pass
+    await _settled()
+    clock[0] += IDLE_TIMEOUT_SECONDS
+    pty.pause()
+    return machine, pty, pipe
+
+
+@pytest.mark.asyncio
+async def test_a_pipe_outlives_a_pause_and_sends_what_it_was_written(
+    monkeypatch,
+):
+    machine, pty, pipe = await _idle_pipe(monkeypatch)
+    pipe.writer.write(b"changed a.txt")
+    await _settled()
+    assert len(pty.sent) == 1
+    await machine.ensure_connected()
+    await _settled()
+    woken = FakeMachine.last.pty
+    assert woken is not pty
+    assert (woken.joined, woken.sent) == (7, [b"changed a.txt"])
+    woken.on_data(b"reply")
+    assert await pipe.reader.readexactly(10) == b"\x00sftpreply"
+
+
+@pytest.mark.asyncio
+async def test_a_pipe_whose_program_is_gone_after_a_pause_ends(monkeypatch):
+    machine, _, pipe = await _idle_pipe(monkeypatch)
+    connect = FakeMachine.connect
+
+    async def reached(*args, **kwargs):
+        sandbox = await connect(*args, **kwargs)
+        sandbox.pty.gone = True
+        return sandbox
+
+    monkeypatch.setattr(FakeMachine, "connect", reached)
+    await machine.ensure_connected()
+    assert await pipe.reader.read() == b"\x00sftp"
 
 
 @pytest.mark.asyncio
