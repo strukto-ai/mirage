@@ -161,7 +161,7 @@ async def test_cancel_during_awk_operation_releases_resources(
         + case["unit"].encode() * case.get("bytes", INTERRUPT["bytes"])
         + b"\nnext\n"
     )
-    ws = Workspace({"/data": ram}, mode="exec")
+    ws = Workspace({"/data": ram}, mode="exec", max_memory=None)
     stopped = asyncio.Event()
     original_drain = OpenStream.drain
     original_cancel = OpenStream.cancel
