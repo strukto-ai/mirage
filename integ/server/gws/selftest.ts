@@ -978,7 +978,7 @@ async function driveLinksHttp(at: string): Promise<void> {
           headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
           body:
             `--${boundary}\r\nContent-Type: application/json\r\n\r\n` +
-            `${JSON.stringify({ name })}\r\n` +
+            `${JSON.stringify({ name, description: 'signed copy' })}\r\n` +
             `--${boundary}\r\nContent-Type: ${media}\r\n\r\nPK\r\n--${boundary}--\r\n`,
         })
       ).body,
@@ -1002,6 +1002,8 @@ async function driveLinksHttp(at: string): Promise<void> {
     bare.mimeType ?? null,
     'application/octet-stream',
   )
+  const said = await uploaded('signed.txt', 'text/plain', 'fields=description')
+  eq('drive links: an upload keeps its description', said.description ?? null, 'signed copy')
   const plain = await uploaded('notes.csv', 'text/csv')
   eq(
     'drive links: a plain file opens in the preview',

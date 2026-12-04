@@ -70,18 +70,26 @@ def _refused(code: str, message: str, next_step: str) -> CommandOutput:
     return None, IOResult(exit_code=1, stderr=encode_text(f"{line}\n"))
 
 
-def digest_of(command: str, inputs: list[Row], window: int) -> str:
+async def _portal(accessor: HubSpotAccessor) -> str:
+    account = await hubspot_call(accessor, "GET", "/account-info/v3/details")
+    return str(account["portalId"])
+
+
+def digest_of(
+    portal: str, command: str, inputs: list[Row], window: int
+) -> str:
     """What a preview hands out for the write it shows.
 
     It is made from the write itself, so any process can check it and a
-    changed input no longer matches.
+    changed input or another account no longer matches.
 
     Args:
+        portal (str): the account's id.
         command (str): the command and its object type.
         inputs (list[Row]): the records it writes.
         window (int): the five-minute window it was handed out in.
     """
-    seed = compact_json_text([command, inputs, window])
+    seed = compact_json_text([portal, command, inputs, window])
     return f"blast-{hashlib.sha256(seed.encode()).hexdigest()[:12]}"
 
 
@@ -98,7 +106,7 @@ async def _preview(
 ) -> CommandOutput:
     verb = command.split()[1].capitalize()
     kind = fl.as_str("type", "")
-    account = await hubspot_call(accessor, "GET", "/account-info/v3/details")
+    portal = await _portal(accessor)
     count = len(inputs)
     row: Row = {
         "ok": True,
@@ -112,10 +120,10 @@ async def _preview(
             "note": f"{verb} {count} {kind} record(s)",
             "reversible": confirm is None,
         },
-        "portal": str(account["portalId"]),
+        "portal": portal,
     }
     if confirm is not None:
-        digest = digest_of(command, inputs, _current_window())
+        digest = digest_of(portal, command, inputs, _current_window())
         row["target"] |= {"id": confirm, "name": confirm}
         row["digest"] = digest
         row["expires_in_seconds"] = DIGEST_TTL
@@ -228,8 +236,10 @@ async def objects_update(
     digest = fl.as_str("digest")
     if digest is None:
         return _refused("digest_required", "Preview this update first.", again)
-    window = _current_window()
-    live = (digest_of(command, inputs, w) for w in (window, window - 1))
+    portal, window = await _portal(accessor), _current_window()
+    live = (
+        digest_of(portal, command, inputs, w) for w in (window, window - 1)
+    )
     if digest not in live:
         return _refused(
             "digest_expired",

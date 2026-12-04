@@ -191,6 +191,7 @@ function uploadCreate(ctx: GwsCtx): Reply {
       parents,
       bytes,
     )
+    item.description = asStr(meta.description) ?? ''
     return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
   }
   const type = uploadType(undefined, header(ctx.headers, 'content-type'), 'Untitled')

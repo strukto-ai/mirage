@@ -17,6 +17,7 @@ import json
 import pytest
 
 from mirage.commands.cli.builtin.hubspot import HUBSPOT
+from mirage.commands.cli.builtin.hubspot.writes import digest_of
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.io.types import materialize
@@ -63,6 +64,12 @@ async def test_an_update_needs_its_preview(account):
     sent["digest"] = "blast-0"
     page, _ = await run(account, "objects update", note, confirm=note, **sent)
     assert json.loads(page)["error"]["code"] == "digest_expired"
+
+
+def test_a_digest_is_for_one_account():
+    change = ("objects update --type notes", [{"id": "1"}], 7)
+    assert digest_of("1", *change) == digest_of("1", *change)
+    assert digest_of("1", *change) != digest_of("2", *change)
 
 
 @pytest.mark.asyncio

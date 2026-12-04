@@ -65,16 +65,28 @@ function refused(code: string, message: string, nextStep: string): CommandFnResu
   return [null, new IOResult({ exitCode: 1, stderr: encodeText(`${line}\n`) })]
 }
 
+async function portal(accessor: HubSpotAccessor): Promise<string> {
+  const account = await hubspotCall(accessor, 'GET', '/account-info/v3/details')
+  return String(account.portalId as string | number)
+}
+
 /**
  * What a preview hands out for the write it shows. It is made from the write
- * itself, so any process can check it and a changed input no longer matches.
+ * itself, so any process can check it and a changed input or another account
+ * no longer matches.
  *
+ * @param portal the account's id.
  * @param command the command and its object type.
  * @param inputs the records it writes.
  * @param window the five-minute window it was handed out in.
  */
-export async function digestOf(command: string, inputs: Row[], window: number): Promise<string> {
-  const seed = compactJsonText([command, inputs, window])
+export async function digestOf(
+  portal: string,
+  command: string,
+  inputs: Row[],
+  window: number,
+): Promise<string> {
+  const seed = compactJsonText([portal, command, inputs, window])
   return `blast-${(await sha256Hex(encodeText(seed))).slice(0, 12)}`
 }
 
@@ -91,7 +103,7 @@ async function preview(
 ): Promise<CommandFnResult> {
   const verb = command.split(' ')[1] ?? ''
   const kind = fl.asStr('type', '')
-  const account = await hubspotCall(accessor, 'GET', '/account-info/v3/details')
+  const account = await portal(accessor)
   const count = inputs.length
   const target: Row = { kind: `${kind}_record` }
   const row: Row = {
@@ -106,10 +118,10 @@ async function preview(
       note: `${verb.charAt(0).toUpperCase()}${verb.slice(1)} ${String(count)} ${kind} record(s)`,
       reversible: confirm === null,
     },
-    portal: String(account.portalId as string | number),
+    portal: account,
   }
   if (confirm !== null) {
-    const digest = await digestOf(command, inputs, currentWindow())
+    const digest = await digestOf(account, command, inputs, currentWindow())
     target.id = confirm
     target.name = confirm
     row.digest = digest
@@ -213,8 +225,11 @@ export async function objectsUpdate(
   const again = `hubspot ${command} --dry-run`
   const digest = fl.asStr('digest')
   if (digest === undefined) return refused('digest_required', 'Preview this update first.', again)
+  const account = await portal(accessor)
   const window = currentWindow()
-  const live = await Promise.all([window, window - 1].map((w) => digestOf(command, inputs, w)))
+  const live = await Promise.all(
+    [window, window - 1].map((w) => digestOf(account, command, inputs, w)),
+  )
   if (!live.includes(digest)) {
     return refused(
       'digest_expired',

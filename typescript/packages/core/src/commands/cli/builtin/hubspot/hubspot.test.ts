@@ -20,6 +20,7 @@ import type { Row } from '../../../../core/hubspot/client.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { HUBSPOT } from './index.ts'
 import { tableText } from './render.ts'
+import { digestOf } from './writes.ts'
 import '../../../../clis/hubspot.ts'
 
 const DEC = new TextDecoder()
@@ -112,6 +113,13 @@ it('updates a record only after its preview', async () => {
   ) as Row
   const all = { ...change, digest: both.digest as string, confirm: '2' }
   expect(await run('objects update', all, [], piped)).toContain('Could not get some NOTE objects')
+})
+
+it('makes a digest for one account', async () => {
+  const of = (portal: string): Promise<string> =>
+    digestOf(portal, 'objects update --type notes', [{ id: '1' }], 7)
+  expect(await of('1')).toBe(await of('1'))
+  expect(await of('1')).not.toBe(await of('2'))
 })
 
 it('creates and links records, reporting each one', async () => {
