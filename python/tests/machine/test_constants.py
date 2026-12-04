@@ -12,11 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import io
 import os
 import pathlib
+import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import time
 import tomllib
 import uuid
@@ -32,6 +35,7 @@ from mirage.machine.constants import (
     ENCODE_OUTPUT,
     MIRAGE_FUSE_FIND,
     MIRAGE_FUSE_LINE,
+    MIRAGE_FUSE_PACKAGE,
     MIRAGE_FUSE_VERSION,
     MOUNT_GUARD,
     NOT_RUNNING_STATUS,
@@ -780,7 +784,22 @@ _FAKE_INSTALLERS = {
         f"printf '%s' '{_FUSE}' > \"$p/bin/mirage-fuse\"\n"
         '/bin/chmod +x "$p/bin/mirage-fuse"\n'
     ),
+    "curl": '#!/bin/sh\necho "curl $*" >> "$LOG"\n/bin/cat "$PACKAGE"\n',
+    "wget": '#!/bin/sh\necho "wget $*" >> "$LOG"\n/bin/cat "$PACKAGE"\n',
 }
+
+
+def _mirage_fuse_package(tmp_path):
+    package = tmp_path / "package.tgz"
+    with tarfile.open(package, "w:gz") as tar:
+        for name, text in (("package.json", "{}"), ("bin/mirage-fuse", _FUSE)):
+            info = tarfile.TarInfo(f"package/{name}")
+            info.mode, info.size = 0o755, len(text)
+            tar.addfile(info, io.BytesIO(text.encode()))
+    (tmp_path / "bin").mkdir()
+    for name in ("mkdir", "tar", "gzip"):
+        (tmp_path / "bin" / name).symlink_to(shutil.which(name))
+    return str(package)
 
 
 def _mirage_fuse_line(tmp_path, tools, **env):
@@ -873,7 +892,17 @@ def test_mirage_fuse_line_takes_the_path_one_past_a_stale_home_one(tmp_path):
     assert found.stdout == str(fuse)
 
 
-def test_mirage_fuse_line_fails_without_uv_or_npm(tmp_path):
+@pytest.mark.parametrize(
+    ("tool", "flags"), [("curl", "-fsSL"), ("wget", "-qO-")]
+)
+def test_mirage_fuse_line_unpacks_the_npm_package(tmp_path, tool, flags):
+    package = _mirage_fuse_package(tmp_path)
+    code, calls = _mirage_fuse_line(tmp_path, [tool], PACKAGE=package)
+    assert (code, calls) == (0, [f"{tool} {flags} {MIRAGE_FUSE_PACKAGE}"])
+    assert [p.name for p in (tmp_path / "home/.mirage").iterdir()] == ["bin"]
+
+
+def test_mirage_fuse_line_fails_with_nothing_to_install_with(tmp_path):
     assert _mirage_fuse_line(tmp_path, []) == (1, [])
 
 

@@ -204,24 +204,36 @@ MIRAGE_FUSE_VERSION = re.sub(
     __version__,
 )
 
+# The npm package at this host's version: a launcher and a static binary
+# for each system, under ``package/bin``.
+MIRAGE_FUSE_PACKAGE = (
+    "https://registry.npmjs.org/@struktoai/mirage-fuse/-/"
+    f"mirage-fuse-{MIRAGE_FUSE_VERSION}.tgz"
+)
+
 # Exits 0 once the machine's mirage-fuse speaks this host's fsproto: one
 # it lacks is installed into Mirage's folder in its home at this host's
-# version, with uv or else npm, whichever the machine has, either one
-# replacing a stale one there.
+# version, with uv or else npm, whichever the machine has, or else by
+# unpacking the npm package with curl or wget, each replacing a stale one
+# there.
 MIRAGE_FUSE_LINE = (
     f'{MIRAGE_FUSE_FIND}[ -n "$f" ] && exit 0; '
     'd="${HOME:-/root}/.mirage"; { { command -v uv && '
     'UV_TOOL_BIN_DIR="$d/bin" uv tool install --force '
     f"mirage-fuse=={MIRAGE_FUSE_VERSION}; }} || {{ command -v npm && "
     'npm install -g --force --prefix "$d" '
-    f"@struktoai/mirage-fuse@{MIRAGE_FUSE_VERSION}; }}; }} >/dev/null 2>&1; "
+    f"@struktoai/mirage-fuse@{MIRAGE_FUSE_VERSION}; }} || "
+    f'{{ u="{MIRAGE_FUSE_PACKAGE}"; mkdir -p "$d" && '
+    '{ curl -fsSL "$u" || wget -qO- "$u"; } | '
+    'tar -xzf - -C "$d" --strip-components=1 package/bin; }; } '
+    ">/dev/null 2>&1; "
     f'{MIRAGE_FUSE_FIND}[ -n "$f" ]'
 )
 MIRAGE_FUSE_HINT = (
     "mount_type mirage needs a Linux machine, or a Mac with macFUSE, with "
     f"mirage-fuse speaking fsproto {FSPROTO_VERSION}, and it could not be "
     "installed: that takes "
-    "uv or npm there; put it in the image (uv tool install "
+    "uv, npm, curl or wget there; put it in the image (uv tool install "
     f"mirage-fuse=={MIRAGE_FUSE_VERSION} or npm install -g "
     f"@struktoai/mirage-fuse@{MIRAGE_FUSE_VERSION}), or use mount_type ssh"
 )
@@ -537,8 +549,8 @@ DOCTOR_WAIT_SECONDS = 10.0
 # install them do, the system's own folders after it: the system, root or
 # sudo without a password, the FUSE
 # device and fusermount, sshfs, a mirage-fuse speaking this host's
-# fsproto, the uv, npm and package manager Mirage installs with, macFUSE
-# on a Mac, and whether the cgroup v2 tree is mounted writable.
+# fsproto, the uv, npm, curl, wget and package manager Mirage installs
+# with, macFUSE on a Mac, and whether the cgroup v2 tree is mounted writable.
 DOCTOR_LINE = (
     f'PATH="${{PATH:+$PATH:}}{TOOLS_PATH}"; '
     f'r() {{ printf \'{DOCTOR_MARK} %s %s\\n\' "$1" "$2"; }}; '
@@ -551,6 +563,8 @@ DOCTOR_LINE = (
     f'{MIRAGE_FUSE_FIND}r mirage-fuse "${{f:-no}}"; '
     'r uv "$(command -v uv || echo no)"; '
     'r npm "$(command -v npm || echo no)"; '
+    'r curl "$(command -v curl || echo no)"; '
+    'r wget "$(command -v wget || echo no)"; '
     'r packages "$(for p in apt-get apk dnf yum; do '
     'command -v $p >/dev/null && { echo $p; break; }; done)"; '
     "if [ -d /Library/Filesystems/macfuse.fs ]; then r macfuse yes; "

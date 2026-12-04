@@ -58,9 +58,9 @@ function present(value: string | undefined): value is string {
  * cgroup of their own.
  *
  * A tool Mirage installs at the first mount (sshfs, and the fusermount it
- * brings, through a package manager with root or sudo; mirage-fuse with uv or
- * npm) is missing with no fix; one it cannot install names how to put it in
- * the image. The host serves through sshfs under `ssh` and through
+ * brings, through a package manager with root or sudo; mirage-fuse with uv,
+ * npm, curl or wget) is missing with no fix; one it cannot install names how
+ * to put it in the image. The host serves through sshfs under `ssh` and through
  * mirage-fuse under `mirage` and `both`; a Mac refuses `ssh` outright, so it
  * is told to take `mirage`, and what that needs is checked instead. Mirrors
  * Python's `doctor_findings`.
@@ -119,7 +119,7 @@ export function doctorFindings(
   }
   if (serves.includes('mirage-fuse')) {
     const fuse = rows.get('mirage-fuse')
-    const installer = ['uv', 'npm'].find((tool) => present(rows.get(tool))) ?? null
+    const installer = ['uv', 'npm', 'curl', 'wget'].find((tool) => present(rows.get(tool))) ?? null
     if (present(fuse)) finding('mirage-fuse', 'ok', `fsproto ${String(FSPROTO_VERSION)}: ${fuse}`)
     else if (installer !== null)
       finding('mirage-fuse', 'missing', `installed with ${installer} at the first mount`)
@@ -127,7 +127,7 @@ export function doctorFindings(
       finding(
         'mirage-fuse',
         'missing',
-        `none speaking fsproto ${String(FSPROTO_VERSION)}, and no uv or npm to install one`,
+        `none speaking fsproto ${String(FSPROTO_VERSION)}, and no uv, npm, curl or wget to install one`,
         MIRAGE_FUSE_FIX,
       )
   }

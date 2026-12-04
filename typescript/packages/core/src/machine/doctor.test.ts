@@ -31,6 +31,8 @@ function said(rows: Record<string, string> = {}): string {
     'mirage-fuse': 'no',
     uv: 'no',
     npm: 'no',
+    curl: 'no',
+    wget: 'no',
     packages: 'apt-get',
     macfuse: 'no',
     cgroup: 'ro',
@@ -84,15 +86,17 @@ describe('doctorFindings', () => {
     },
   )
 
-  // mirage-fuse comes with uv or npm at the first mount; with neither, the
-  // fix names this release's, so the two hosts speak one fsproto.
-  it("installs mirage-fuse with uv or npm, else names this release's", () => {
-    const withNpm = doctorFindings(BOX, said({ npm: '/usr/bin/npm' }), 'mirage')
-    expect([withNpm[0]?.state, withNpm[0]?.detail, withNpm[0]?.fix]).toEqual([
+  // mirage-fuse comes with uv, npm, curl or wget at the first mount; with
+  // none, the fix names this release's, so the two hosts speak one fsproto.
+  it.each(['uv', 'npm', 'curl', 'wget'])('installs mirage-fuse with %s', (tool) => {
+    const found = doctorFindings(BOX, said({ [tool]: `/usr/bin/${tool}` }), 'mirage')
+    expect([found[0]?.state, found[0]?.detail, found[0]?.fix]).toEqual([
       'missing',
-      'installed with npm at the first mount',
+      `installed with ${tool} at the first mount`,
       null,
     ])
+  })
+  it("names this release's mirage-fuse for a machine that cannot install it", () => {
     const bare = doctorFindings(BOX, said(), 'mirage')
     expect([bare[0]?.check, bare[0]?.fix]).toEqual([
       'mirage-fuse',

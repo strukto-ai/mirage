@@ -33,6 +33,8 @@ def said(**rows: str) -> str:
         "mirage-fuse": "no",
         "uv": "no",
         "npm": "no",
+        "curl": "no",
+        "wget": "no",
         "packages": "apt-get",
         "macfuse": "no",
         "cgroup": "ro",
@@ -89,15 +91,19 @@ def test_sshfs_mirage_cannot_install_names_the_image_s_fix(rows):
     ]
 
 
-# mirage-fuse comes with uv or npm at the first mount; with neither, the fix
-# names this release's, so the two hosts speak one fsproto.
-def test_mirage_fuse_is_installed_with_uv_or_npm_else_named_at_this_release():
-    with_npm = doctor_findings(BOX, said(npm="/usr/bin/npm"), "mirage")
-    assert (with_npm[0].state, with_npm[0].detail, with_npm[0].fix) == (
+# mirage-fuse comes with uv, npm, curl or wget at the first mount; with none,
+# the fix names this release's, so the two hosts speak one fsproto.
+@pytest.mark.parametrize("tool", ["uv", "npm", "curl", "wget"])
+def test_mirage_fuse_is_installed_with(tool):
+    found = doctor_findings(BOX, said(**{tool: f"/usr/bin/{tool}"}), "mirage")
+    assert (found[0].state, found[0].detail, found[0].fix) == (
         FindingState.MISSING,
-        "installed with npm at the first mount",
+        f"installed with {tool} at the first mount",
         None,
     )
+
+
+def test_mirage_fuse_is_named_at_this_release_where_it_cannot_install():
     bare = doctor_findings(BOX, said(), "mirage")
     assert (bare[0].check, bare[0].fix) == (
         "mirage-fuse",
