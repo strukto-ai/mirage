@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
-import { on } from 'node:events'
+import { on, once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -859,8 +859,8 @@ async function workerAddress(child: ChildProcess, signal: AbortSignal): Promise<
  * inspector takes any free port. Wrangler otherwise looks for a free one
  * from 9229 up before it builds and binds it after, so two workers started
  * together chose the same port and the second ended on `Address already in
- * use`. The child joins `started` before it answers, so a run that ends
- * while a worker builds still ends that worker.
+ * use`. The child joins `started` as it starts, so the run ends every worker
+ * it started, whether or not that worker ever answered.
  */
 async function startCloudflare(state: string, started: ChildProcess[]): Promise<string> {
   const child = spawn(
@@ -911,6 +911,17 @@ async function startCloudflare(state: string, started: ChildProcess[]): Promise<
     }
     throw error
   }
+}
+
+/**
+ * Ends a worker and returns once it has ended. Wrangler ends workerd before
+ * it exits, in milliseconds; one that has not in ten seconds is killed.
+ */
+async function stop(child: ChildProcess): Promise<void> {
+  if (!child.kill()) return
+  const limit = setTimeout(() => child.kill('SIGKILL'), 10_000)
+  await once(child, 'exit')
+  clearTimeout(limit)
 }
 
 async function main(): Promise<void> {
@@ -1052,20 +1063,29 @@ async function main(): Promise<void> {
       console.log(`ok ${target.id}`)
     }
   }
+  let lanesEnded: PromiseSettledResult<void>[] = []
   try {
     fakes = await startFakes(dir)
     mcp = await startMcp()
-    await Promise.all(
+    // Each lane runs to its end, as it did in a job of its own: one that
+    // fails takes nothing from the other's results, and none is still
+    // running when the workers go.
+    lanesEnded = await Promise.allSettled(
       planned.map(async (selected, lane) => {
         await runLane(selected, await startCloudflare(join(dir, `state-${String(lane)}`), workers))
       }),
     )
   } finally {
-    for (const worker of workers) worker.kill()
+    // A worker writes its state under `dir` until it ends, so the directory
+    // goes after it has.
+    await Promise.all(workers.map(stop))
     mcp?.kill()
     fakes?.kill()
     rmSync(dir, { recursive: true, force: true })
   }
+  const errors = lanesEnded.flatMap((lane) => (lane.status === 'rejected' ? [lane.reason] : []))
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) throw new AggregateError(errors, 'the Cloudflare lanes failed')
   console.log(
     `\ncloudflare: ${String(passed)} passed, ${String(failed)} failed, ${String(skipped)} skipped, ` +
       `${String(warm)} cold-cache checks unmet on a warm cache, ` +
