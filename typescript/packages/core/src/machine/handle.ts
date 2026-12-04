@@ -409,6 +409,16 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /**
+   * On a machine that pauses, wait out a connect under way, which may be
+   * starting the machine: whether Mirage started it (`startedByMirage`) and
+   * what this workspace reached are known once it ends. A machine that never
+   * pauses waits for nothing. Mirrors Python's `MachineHandle.settled`.
+   */
+  async settled(): Promise<void> {
+    if (this.pauses) await Promise.allSettled([this.connecting])
+  }
+
+  /**
    * Remove the machine Mirage started for this handle, as its workspace is
    * deleted, and forget it; one the user brought stays, with the mounts the
    * workspace left there released (`releaseMounts`). A provider that starts
@@ -489,9 +499,10 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /**
-   * Connect once, validate the line, run it, then land what sshfs
-   * acknowledged, failing the run with a landing that failed. The machine
-   * has work from before it connects until the landing ends (`busyWith`).
+   * Refuse what needs nothing from the machine (`localRefusal`), then connect
+   * once, validate the line, run it, and land what sshfs acknowledged,
+   * failing the run with a landing that failed. The machine has work from
+   * before it connects until the landing ends (`busyWith`).
    *
    * @param argv the program and its arguments.
    * @param ctx the run's stdin, environment, cwd and signal.
@@ -507,7 +518,29 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     output: OutputFn,
     errors: OutputFn,
   ): Promise<RunResult> {
-    return this.busyWith(() => this.runHere(argv, ctx, binding, output, errors))
+    return this.localRefusal(ctx, binding, errors).then(
+      (refusal) => refusal ?? this.busyWith(() => this.runHere(argv, ctx, binding, output, errors)),
+    )
+  }
+
+  /**
+   * Refuse a run by the rules that need nothing from the machine
+   * (`MachineMounts.localRefusal`), before anything reaches it; null when it may
+   * go on. Mirrors Python's `MachineHandle.local_refusal`.
+   *
+   * @param ctx the run's cwd.
+   * @param binding the workspace the run serves.
+   * @param errors where a refusal says why.
+   */
+  localRefusal(
+    ctx: Context,
+    binding: WorkspaceBinding | null,
+    errors: OutputFn,
+  ): Promise<RunResult | null> {
+    // Served here rather than in the constructor, which runs before a
+    // subclass names itself.
+    if (this.mounts === null) this.serveMounts(this.config.mountType ?? null)
+    return this.mounts?.localRefusal(binding, ctx.cwd.virtual, errors) ?? Promise.resolve(null)
   }
 
   /** `run`'s body, inside its work. */
@@ -518,9 +551,6 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     output: OutputFn,
     errors: OutputFn,
   ): Promise<RunResult> {
-    // Served here rather than in the constructor, which runs before a
-    // subclass names itself.
-    if (this.mounts === null) this.serveMounts(this.config.mountType ?? null)
     const [lead, reason, voice] = missingProgram(argv[0] ?? '')
     try {
       await this.ensureConnected(ctx.signal)
@@ -1290,7 +1320,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * included, is handed to the pause after.
    */
   async close(): Promise<void> {
-    if (this.pauses) await Promise.allSettled([this.connecting])
+    await this.settled()
     try {
       await this.mounts?.close()
     } finally {

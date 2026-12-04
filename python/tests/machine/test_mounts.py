@@ -960,6 +960,79 @@ async def test_ssh_refuses_a_line_from_a_cwd_it_cannot_see(cwd, ran):
     await ws.close()
 
 
+class SleepingMachine(FakeMachine):
+    """A fake whose connect would start or resume it, counting connects."""
+
+    starts_on_connect = True
+
+    def __init__(self, mount_type, **config):
+        super().__init__(mount_type, **config)
+        self.connects = 0
+
+    async def connect(self) -> None:
+        self.connects += 1
+
+
+# A line its cwd refuses is refused before the machine is reached, so a
+# sleeping machine stays asleep.
+@pytest.mark.asyncio
+async def test_a_line_refused_for_its_cwd_never_wakes_the_machine():
+    sandbox = SleepingMachine("ssh")
+    ws = workspace(sandbox)
+    assert (await ws.shell("mkdir -p /notes")).exit_code == 0
+    result = await ws.shell("cd /notes && python3 job.py")
+    assert result.exit_code == 126
+    assert (sandbox.connects, sandbox.commands) == (0, [])
+    assert sandbox._mounts._lines == []
+    assert (await ws.shell("cd /data && python3 job.py")).exit_code == 0
+    assert sandbox.connects == 1
+    await ws.close()
+
+
+# A process substitution's pipe is made on the machine only after the cwd
+# check, so a line refused for its cwd wakes nothing.
+@pytest.mark.asyncio
+async def test_a_process_substitution_refused_for_its_cwd_never_wakes():
+    sandbox = SleepingMachine("ssh")
+    ws = workspace(sandbox)
+    assert (await ws.shell("mkdir -p /notes")).exit_code == 0
+    result = await ws.shell("cd /notes && python3 job.py <(echo hi)")
+    assert result.exit_code == 126
+    assert (sandbox.connects, sandbox.commands) == (0, [])
+    await ws.close()
+
+
+class GatedMachine(SleepingMachine):
+    """A sleeping fake whose connect waits at ``gate``."""
+
+    def __init__(self, mount_type, **config):
+        super().__init__(mount_type, **config)
+        self.gate = asyncio.Event()
+        self.connecting = asyncio.Event()
+
+    async def connect(self) -> None:
+        self.connecting.set()
+        await self.gate.wait()
+        await super().connect()
+
+
+# The working directory is checked again once the machine is reached: a
+# mount the line's cwd was under, gone while the machine started, refuses
+# the line as base did after connect.
+@pytest.mark.asyncio
+async def test_a_cwd_unmounted_while_the_machine_starts_refuses_the_line():
+    sandbox = GatedMachine("ssh")
+    ws = workspace(sandbox)
+    line = asyncio.ensure_future(ws.shell('cd "/my notes" && python3 job.py'))
+    await sandbox.connecting.wait()
+    await ws.unmount("/my notes")
+    sandbox.gate.set()
+    result = await line
+    assert result.exit_code == 126
+    assert sandbox.commands == []
+    await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_a_branch_refused_for_its_cwd_leaves_a_running_branch_admitted():
     sandbox = FakeMachine("ssh")

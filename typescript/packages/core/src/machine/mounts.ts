@@ -693,15 +693,74 @@ export class MachineMounts {
   }
 
   /**
-   * Record the line for `sync`, bring the mounts in step, then refuse a line
-   * that may not run: one from a cwd other than `/` that ssh serves no mount
-   * for (126), one the session's restrictions reach past the dispatcher, as a
-   * policy refuses it (126), one the machine cannot serve because another
-   * session or another sshfs holds it, or another mount covers it (1), and
-   * one over a mount of the machine's own that is gone (126). Null when the
-   * line may run, which first waits out what the machine's kernel may still
-   * hold of a change another made under what it is served. A refusal says
-   * why on `errors`.
+   * Refuse a line by the rules that need nothing from the machine, so a
+   * refused line never reaches it: one from a cwd other than `/` that ssh
+   * serves no mount for (126), and one under rules that name paths or a
+   * mount, which this transport cannot enforce (126). Null when the line may
+   * go on to `validate`. A refusal says why on `errors`. A refused line is
+   * recorded for `sync` here, and one that goes on by `validate`, so each
+   * line's `sync` finds its own. Mirrors Python's
+   * `MachineMounts.local_refusal`.
+   */
+  async localRefusal(
+    binding: WorkspaceBinding | null,
+    cwd: string,
+    errors: OutputFn,
+  ): Promise<RunResult | null> {
+    const files = binding?.files ?? null
+    const getSession = binding?.getSession ?? null
+    const mountPrefixes = binding?.mountPrefixes ?? null
+    if (binding === null || files === null || getSession === null || mountPrefixes === null) {
+      throw new Error(`${this.provider}: mountType needs the machine in a workspace`)
+    }
+    const seen = rstripSlash(cwd)
+    const local = binding.machinePrefixes(this.machine)
+    if (
+      this.servesAll &&
+      seen !== '' &&
+      ![...servedPrefixes(mountPrefixes(), local), ...local]
+        .map((p) => rstripSlash(p))
+        .some((p) => seen === p || seen.startsWith(`${p}/`))
+    ) {
+      this.holdLine()
+      await errors(
+        new TextEncoder().encode(
+          `${this.provider}: the machine cannot see the working directory ${seen}; cd into a mount first\n`,
+        ),
+      )
+      return { exitCode: CANNOT_EXECUTE_STATUS }
+    }
+    const rules = getCurrentSession()?.commands
+    if (
+      rules != null &&
+      ruleTable(rules).some((rule) => (rule.paths?.length ?? 0) > 0 || rule.mount)
+    ) {
+      this.holdLine()
+      return refusedRun(
+        this.provider,
+        'this file transport cannot enforce program-specific path rules',
+        errors,
+      )
+    }
+    return null
+  }
+
+  /** Record the running line for `sync`, which lets it go. */
+  private holdLine(): void {
+    const { stop, writeHeld } = currentCaller()
+    this.lines.push({ stop, writeHeld, lent: new Set() })
+  }
+
+  /**
+   * Refuse what `localRefusal` refuses again, against the mounts as they are
+   * once the machine is reached, then record the line for `sync`, bring the
+   * mounts in step, and refuse a line that may not run: one the session's
+   * restrictions reach past the dispatcher, as a policy refuses it (126), one
+   * the machine cannot serve because another session or another sshfs holds
+   * it, or another mount covers it (1), and one over a mount of the machine's
+   * own that is gone (126). Null when the line may run, which first waits out
+   * what the machine's kernel may still hold of a change another made under
+   * what it is served. A refusal says why on `errors`.
    */
   async validate(
     binding: WorkspaceBinding | null,
@@ -709,6 +768,8 @@ export class MachineMounts {
     errors: OutputFn,
     signal?: AbortSignal,
   ): Promise<RunResult | null> {
+    const early = await this.localRefusal(binding, cwd, errors)
+    if (early !== null) return early
     const refuse = async (said: string, exitCode: number): Promise<RunResult> => {
       await errors(new TextEncoder().encode(said))
       return { exitCode }
@@ -719,38 +780,15 @@ export class MachineMounts {
     if (binding === null || files === null || getSession === null || mountPrefixes === null) {
       throw new Error(`${this.provider}: mountType needs the machine in a workspace`)
     }
-    const { stop, writeHeld } = currentCaller()
-    this.lines.push({ stop, writeHeld, lent: new Set() })
-    const begun = binding.changes?.now() ?? 0
-    const seen = rstripSlash(cwd)
-    const local = binding.machinePrefixes(this.machine)
-    if (
-      this.servesAll &&
-      seen !== '' &&
-      ![...servedPrefixes(mountPrefixes(), local), ...local]
-        .map((p) => rstripSlash(p))
-        .some((p) => seen === p || seen.startsWith(`${p}/`))
-    )
-      return refuse(
-        `${this.provider}: the machine cannot see the working directory ${seen}; cd into a mount first\n`,
-        CANNOT_EXECUTE_STATUS,
-      )
     const current = getCurrentSession()
-    const rules = current?.commands
-    if (
-      rules != null &&
-      ruleTable(rules).some((rule) => (rule.paths?.length ?? 0) > 0 || rule.mount)
-    )
-      return refusedRun(
-        this.provider,
-        'this file transport cannot enforce program-specific path rules',
-        errors,
-      )
     if (current === null) {
       throw new Error(
         `${this.provider}: mountType serves a session's view, and this line runs as none`,
       )
     }
+    this.holdLine()
+    const begun = binding.changes?.now() ?? 0
+    const local = binding.machinePrefixes(this.machine)
     const refusal = await this.locked(async () => {
       const id = binding.processes?.workspaceId ?? ''
       if (this.served.size === 0) this.name = id === '' ? this.random : sourceName(id, this.machine)

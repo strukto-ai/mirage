@@ -987,6 +987,60 @@ describe('MachineTable pause', () => {
     expect(log).toEqual(['close a', 'close b', 'pause b'])
   })
 
+  // A close that comes while a connect is still starting the machine waits
+  // for it, so the machine Mirage started is paused rather than left running.
+  it('pauses a machine still being started as it closes', async () => {
+    class Starter extends Napper {
+      override readonly startsOnConnect = true
+      protected override readonly pauses = true
+      release: () => void = () => undefined
+      override connect(): Promise<void> {
+        return new Promise((resolve) => {
+          this.release = () => {
+            this.startedHere = true
+            resolve()
+          }
+        })
+      }
+    }
+    const log: string[] = []
+    const box = new Starter('a', log)
+    const table = new MachineTable({ a: box })
+    table.holdHandles()
+    const connecting = box.ensureConnected()
+    const closing = table.close()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    box.release()
+    await connecting
+    await closing
+    expect(log).toEqual(['close a', 'pause a'])
+  })
+
+  // A machine that never pauses has nothing to settle, so a close does not
+  // wait for its connect.
+  it('waits for no connect on a machine that never pauses', async () => {
+    class Waker extends Box {
+      override readonly startsOnConnect = true
+      release: () => void = () => undefined
+      override connect(): Promise<void> {
+        return new Promise((resolve) => {
+          this.release = resolve
+        })
+      }
+    }
+    const box = new Waker('a', 0)
+    const table = new MachineTable({ a: box })
+    table.holdHandles()
+    let connected = false
+    const connecting = box.ensureConnected().then(() => {
+      connected = true
+    })
+    await table.close()
+    expect(connected).toBe(false)
+    box.release()
+    await connecting
+  })
+
   it('pauses nothing on a plain close', async () => {
     const log: string[] = []
     const table = new MachineTable({ a: new Napper('a', log) })

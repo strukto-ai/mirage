@@ -494,6 +494,15 @@ class MachineHandle:
         recalls one."""
         return self._started_here
 
+    async def settled(self) -> None:
+        """On a machine that pauses, wait out a connect under way, which
+        may be starting the machine: whether Mirage started it
+        (``started_by_mirage``) and what this workspace reached are known
+        once it ends. A machine that never pauses waits for nothing."""
+        if self.pauses:
+            async with self._connect_lock:
+                pass
+
     async def destroy(self) -> None:
         """Remove the machine Mirage started for this handle, as its
         workspace is deleted, and forget it; one the user brought stays,
@@ -581,7 +590,8 @@ class MachineHandle:
         output: OutputFn,
         errors: OutputFn,
     ) -> RunResult:
-        """Connect once, validate the line, run it, then land what sshfs
+        """Refuse what needs nothing from the machine (``local_refusal``),
+        then connect once, validate the line, run it, and land what sshfs
         acknowledged, failing the run with a landing that failed. The
         machine has work from before it connects until the landing ends
         (``_at_work``).
@@ -594,8 +604,30 @@ class MachineHandle:
             output (OutputFn): receives stdout as it arrives.
             errors (OutputFn): receives stderr as it arrives.
         """
+        refusal = await self.local_refusal(ctx, binding, errors)
+        if refusal is not None:
+            return refusal
         async with self._at_work():
             return await self._run_here(argv, ctx, binding, output, errors)
+
+    async def local_refusal(
+        self, ctx: Context, binding: WorkspaceBinding | None, errors: OutputFn
+    ) -> RunResult | None:
+        """Refuse a run by the rules that need nothing from the machine
+        (``MachineMounts.local_refusal``), before anything reaches it; None when
+        it may go on.
+
+        Args:
+            ctx (Context): the run's cwd.
+            binding (WorkspaceBinding | None): the workspace the run
+                serves.
+            errors (OutputFn): where a refusal says why.
+        """
+        if self._mounts is None:
+            return None
+        return await self._mounts.local_refusal(
+            binding, ctx.cwd.virtual, errors
+        )
 
     async def _run_here(
         self,
@@ -1419,9 +1451,7 @@ class MachineHandle:
         after this one reaches the machine anew. On a machine that pauses, a
         connect still under way settles first, and what this workspace
         reached, cleanup included, is handed to the pause after."""
-        if self.pauses:
-            async with self._connect_lock:
-                pass
+        await self.settled()
         try:
             if self._mounts is not None:
                 await self._mounts.close()
