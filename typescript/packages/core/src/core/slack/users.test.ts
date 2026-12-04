@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import type { JsonValue } from '../../types.ts'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { SlackWorkspace, USER, USERS } from '../../../tests/core/slack/workspace.ts'
 import { getUserProfile, listChannelMembers, listUsers, matchingUsers } from './users.ts'
@@ -78,6 +79,15 @@ describe('listChannelMembers', () => {
     const accessor = workspace.accessor()
     expect(ids(await listChannelMembers(accessor, 'C1'))).toEqual(['U1', 'U2'])
     expect(ids(await listChannelMembers(accessor, 'C2'))).toEqual(['U1'])
+  })
+
+  it('lists a member from another workspace', async () => {
+    // users.list leaves out a shared channel's member who belongs to another
+    // workspace; here it leaves out ben, whom users.info names.
+    const own = await workspace.run.call<Record<string, JsonValue>>('GET', `${USERS}?limit=1`)
+    const page = { ...own, response_metadata: { next_cursor: '' } }
+    await workspace.run.answerNext('GET', USERS, 200, page)
+    expect(ids(await listChannelMembers(workspace.accessor(), 'C1'))).toEqual(['U1', 'U2'])
   })
 })
 

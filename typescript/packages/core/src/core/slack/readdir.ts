@@ -23,7 +23,7 @@ import { jsonlBytes } from '../render/json.ts'
 import { listChannels, listDms } from './channels.ts'
 import { refusalsDenied } from './client.ts'
 import { channelDirname, dmDirname, fileBlobName, userFilename } from './formatters.ts'
-import { fetchMessagesForDay, getThreadJsonl } from './history.ts'
+import { fetchMessagesForDay } from './history.ts'
 import { cursorPages } from './paginate.ts'
 import { detectScope } from './scope.ts'
 import { listUsers, userJsonBytes } from './users.ts'
@@ -300,27 +300,21 @@ export async function listFiles(
   return [...(listing.seeds.get('files') ?? [])]
 }
 
-async function listThreads(
-  accessor: SlackAccessor,
-  _match: ScopeMatch,
-  own: FileStat,
-): Promise<Listed> {
-  // Slack reports no size, so each thread is read for its own.
+function listThreads(_accessor: SlackAccessor, _match: ScopeMatch, own: FileStat): Promise<Listed> {
+  // Slack reports no size and a thread costs a request to read, so a
+  // thread is sized by its first read, not by its listing.
   const channelId = String(own.extra.channel_id)
-  const rows: FileStat[] = []
-  for (const ts of own.extra.threads as string[]) {
-    const body = await getThreadJsonl(accessor, channelId, ts)
-    rows.push(
-      new FileStat({
-        name: `${ts}.jsonl`,
-        type: FileType.FILE,
-        content: ContentType.TEXT,
-        size: body.byteLength,
-        extra: { channel_id: channelId, thread_ts: ts },
-      }),
-    )
-  }
-  return rows
+  return Promise.resolve(
+    (own.extra.threads as string[]).map(
+      (ts) =>
+        new FileStat({
+          name: `${ts}.jsonl`,
+          type: FileType.FILE,
+          content: ContentType.TEXT,
+          extra: { channel_id: channelId, thread_ts: ts },
+        }),
+    ),
+  )
 }
 
 const listing = makeReaddir<SlackAccessor>(detectScope, {

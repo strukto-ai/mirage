@@ -8,6 +8,9 @@ from tests.fixtures.slack_workspace import SlackWorkspace
 
 TS = "1755300600.000100"
 LATE = "1755320400.000100"
+# "coffee is ready" and "lunch at noon" in general, the fixture's own.
+COFFEE = "1762131600.000001"
+LUNCH = "1762214460.000001"
 INFO = "/api/conversations.info"
 
 
@@ -76,8 +79,39 @@ async def test_a_reply_refreshes_its_parents_day(slack_workspace):
     day = "/s/channels/general__C1/2025-08-15"
     assert [(e.kind, e.path.virtual) for e in events] == [
         (FileChangeKind.UPDATE, f"{day}/chat.jsonl"),
-        (FileChangeKind.UNKNOWN, f"{day}/threads"),
+        (FileChangeKind.UPDATE, f"{day}/threads/{TS}.jsonl"),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", ["reaction_added", "pin_removed"])
+async def test_a_reaction_in_a_thread_updates_the_threads_file(
+    slack_workspace, event
+):
+    # A reply sits in its parent's day's thread file, whatever day it was
+    # sent on, and the event names the reply alone.
+    reply = await slack_workspace.post("C1", "pizza", thread_ts=LUNCH)
+    hook = _hook(slack_workspace)
+    threads = "/s/channels/general__C1/2025-11-04/threads"
+    for ts in (LUNCH, reply):
+        events = await _map(hook, event, {"item": {"channel": "C1", "ts": ts}})
+        assert [(e.kind, e.path.virtual) for e in events][1:] == [
+            (FileChangeKind.UPDATE, f"{threads}/{LUNCH}.jsonl")
+        ]
+
+
+@pytest.mark.asyncio
+async def test_a_reaction_outside_a_thread_updates_no_thread(slack_workspace):
+    # One that never had a reply, and one Slack no longer holds.
+    for ts in (COFFEE, TS):
+        events = await _map(
+            _hook(slack_workspace),
+            "reaction_added",
+            {"item": {"channel": "C1", "ts": ts}},
+        )
+        assert [e.path.virtual.rsplit("/", 1)[1] for e in events] == [
+            "chat.jsonl"
+        ]
 
 
 @pytest.mark.asyncio

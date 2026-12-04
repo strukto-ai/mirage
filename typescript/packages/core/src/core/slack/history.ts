@@ -138,8 +138,9 @@ export async function getThreadJsonl(
   threadTs: string,
 ): Promise<Uint8Array> {
   const all = Number.MAX_SAFE_INTEGER
-  const messages = await fetchThreadMessages(accessor, channelId, threadTs, all)
   const [start, end] = accessor.timeRange.clip(0, Number(END_OF_TIME))
+  const before = end < Number(END_OF_TIME) ? end.toFixed(6) : undefined
+  const messages = await fetchThreadMessages(accessor, channelId, threadTs, all, undefined, before)
   return jsonlBytes(messages.filter((m) => start <= Number(m.ts) && Number(m.ts) < end))
 }
 

@@ -195,10 +195,14 @@ async def get_thread_jsonl(
         thread_ts (str): parent message ts.
         scope (TimeRange): the mount's time scope, clipping the replies.
     """
-    messages = await fetch_thread_messages(
-        accessor, channel_id, thread_ts, limit=sys.maxsize
-    )
     start, end = scope.clip(0, float(END_OF_TIME))
+    messages = await fetch_thread_messages(
+        accessor,
+        channel_id,
+        thread_ts,
+        limit=sys.maxsize,
+        before=f"{end:.6f}" if end < float(END_OF_TIME) else None,
+    )
     return jsonl_bytes([m for m in messages if start <= float(m["ts"]) < end])
 
 

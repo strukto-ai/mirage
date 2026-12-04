@@ -51,6 +51,17 @@ async def test_list_channel_members(slack_workspace):
 
 
 @pytest.mark.asyncio
+async def test_a_member_from_another_workspace_is_listed(slack_workspace):
+    # users.list leaves out a shared channel's member who belongs to
+    # another workspace; here it leaves out ben, whom users.info names.
+    own = await slack_workspace.run.call("GET", USERS, params={"limit": "1"})
+    own["response_metadata"] = {"next_cursor": ""}
+    await slack_workspace.run.answer_next("GET", USERS, 200, own)
+    users = await list_channel_members(slack_workspace.accessor(), "C1")
+    assert [u["name"] for u in users] == ["ana", "ben"]
+
+
+@pytest.mark.asyncio
 async def test_get_user_profile(slack_workspace):
     result = await get_user_profile(slack_workspace.accessor(), "U1")
     assert (result["id"], result["name"]) == ("U1", "ana")

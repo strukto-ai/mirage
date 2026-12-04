@@ -22,6 +22,9 @@ import { SlackEventHook } from './hook.ts'
 // agree; 2025-08-16T05:00:00Z is 10pm PDT on the 15th, where they do not.
 const TS = '1755300600.000100'
 const LATE = '1755320400.000100'
+// "coffee is ready" and "lunch at noon" in general, the fixture's own.
+const COFFEE = '1762131600.000001'
+const LUNCH = '1762214460.000001'
 
 const ROOT = new PathSpec({ virtual: '/s', directory: '/s', vfsPath: '' })
 
@@ -76,8 +79,34 @@ describe('SlackEventHook', () => {
     const day = '/s/channels/general__C1/2025-08-15'
     expect(events.map((e) => [e.kind, e.path.virtual])).toEqual([
       [FileChangeKind.UPDATE, `${day}/chat.jsonl`],
-      [FileChangeKind.UNKNOWN, `${day}/threads`],
+      [FileChangeKind.UPDATE, `${day}/threads/${TS}.jsonl`],
     ])
+  })
+
+  it.each(['reaction_added', 'pin_removed'])(
+    "updates a thread's file for a %s in it",
+    async (event) => {
+      // A reply sits in its parent's day's thread file, whatever day it was
+      // sent on, and the event names the reply alone.
+      const reply = await workspace.post('C1', 'pizza', { thread_ts: LUNCH })
+      const hook = new SlackEventHook(workspace.accessor())
+      const threads = '/s/channels/general__C1/2025-11-04/threads'
+      for (const ts of [LUNCH, reply]) {
+        const events = await hook.toEvents(ROOT, event, { item: { channel: 'C1', ts } })
+        expect(events.slice(1).map((e) => [e.kind, e.path.virtual])).toEqual([
+          [FileChangeKind.UPDATE, `${threads}/${LUNCH}.jsonl`],
+        ])
+      }
+    },
+  )
+
+  it('updates no thread for a reaction outside one', async () => {
+    // One that never had a reply, and one Slack no longer holds.
+    for (const ts of [COFFEE, TS]) {
+      const hook = new SlackEventHook(workspace.accessor())
+      const events = await hook.toEvents(ROOT, 'reaction_added', { item: { channel: 'C1', ts } })
+      expect(events.map((e) => e.path.virtual.split('/').at(-1))).toEqual(['chat.jsonl'])
+    }
   })
 
   it('names a DM after the other person', async () => {

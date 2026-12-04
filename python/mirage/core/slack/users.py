@@ -136,7 +136,19 @@ async def list_channel_members(
         items_key="members",
     ):
         ids.update(cast(list[str], page))
-    return [u for u in await list_users(accessor) if u.get("id") in ids]
+    found: list[SlackUser] = []
+    async for page in cursor_pages(
+        accessor,
+        "users.list",
+        base_params={"limit": 200},
+        items_key="members",
+    ):
+        found += [m for m in page if m.get("id") in ids]
+    # users.list leaves out a member from another workspace, whom a
+    # shared channel still counts.
+    for outside in sorted(ids - {str(m.get("id")) for m in found}):
+        found.append(await get_user_profile(accessor, outside))
+    return [m for m in found if _is_real_user(m)]
 
 
 def matching_users(users: list[SlackUser], query: str) -> list[SlackUser]:

@@ -14,8 +14,13 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
-import { HISTORY, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
-import { fetchRecentMessages, fetchThreadMessages, getHistoryJsonl } from './history.ts'
+import { HISTORY, REPLIES, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
+import {
+  fetchRecentMessages,
+  fetchThreadMessages,
+  getHistoryJsonl,
+  getThreadJsonl,
+} from './history.ts'
 import { replyToThread } from './post.ts'
 
 let origin = ''
@@ -127,6 +132,16 @@ it('reads a thread from its parent to its newest replies', async () => {
   const thread = await fetchThreadMessages(accessor, 'C1', DEPLOY)
   expect(thread.map((m) => m.text)).toEqual(['the deploy is done at acme', 'one', 'two'])
   expect(await fetchThreadMessages(accessor, 'C1', DEPLOY, 1)).toMatchObject([{ text: 'two' }])
+})
+
+it("asks for nothing of a thread past the mount's end", async () => {
+  // A reply sent now is past a mount that ends with 2025.
+  await replyToThread(workspace.accessor(), 'C1', DEPLOY, 'late')
+  const scoped = workspace.accessor({ endTime: '2026-01-01T00:00:00Z' })
+  expect(texts(await getThreadJsonl(scoped, 'C1', DEPLOY))).toEqual(['the deploy is done at acme'])
+  expect(await workspace.run.params('GET', REPLIES)).toMatchObject([
+    { latest: '1767225600.000000' },
+  ])
 })
 
 it('reads a thread past one page whole', async () => {

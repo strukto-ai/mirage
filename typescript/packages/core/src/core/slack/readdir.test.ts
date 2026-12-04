@@ -19,7 +19,7 @@ import { mountKey } from '../../utils/key_prefix.ts'
 import { SlackVFS } from '../../vfs/slack/slack.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
-import { HISTORY, LISTING, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
+import { HISTORY, LISTING, REPLIES, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
 import { dateRange, latestMessageTs, readdir } from './readdir.ts'
 
@@ -330,19 +330,29 @@ describe('threads', () => {
     }
     expect(await run(`ls ${day}`)).toBe('chat.jsonl\nfiles\n')
     await workspace.post('C1', 'pizza please', { thread_ts: lunch })
-    const sizes = new Map(
-      (await run(`find ${day} -type f -printf '%f %s\\n'`))
-        .trim()
-        .split('\n')
-        .map((line) => line.split(' ') as [string, string]),
-    )
-    expect([...sizes.keys()].sort()).toEqual([`${lunch}.jsonl`, 'chat.jsonl'])
+    const found = (await run(`find ${day} -type f -printf '%f\\n'`)).trim().split('\n')
+    expect(found.sort()).toEqual([`${lunch}.jsonl`, 'chat.jsonl'])
     const out = await run(`cat ${day}/threads/*`)
     const texts = out
       .trim()
       .split('\n')
       .map((line) => (JSON.parse(line) as { text: string }).text)
     expect(texts).toEqual(['lunch at noon', 'pizza please'])
-    expect(new TextEncoder().encode(out).length).toBe(Number(sizes.get(`${lunch}.jsonl`)))
+  })
+
+  it('lists threads without reading any of them', async () => {
+    const day = '/mnt/slack/channels/general__C1/2025-11-04'
+    const lunch = '1762214460.000001'
+    await workspace.post('C1', 'pizza please', { thread_ts: lunch })
+    const ws = mounted()
+    try {
+      const listed = new TextDecoder().decode((await ws.shell(`ls ${day}/threads`)).stdout)
+      expect(listed).toBe(`${lunch}.jsonl\n`)
+      expect(await workspace.count(REPLIES)).toBe(0)
+      await ws.shell(`cat ${day}/threads/${lunch}.jsonl`)
+      expect(await workspace.count(REPLIES)).toBe(1)
+    } finally {
+      await ws.close()
+    }
   })
 })

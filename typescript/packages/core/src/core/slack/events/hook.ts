@@ -15,6 +15,7 @@
 import type { SlackAccessor } from '../../../accessor/slack.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../../types.ts'
 import { eventAt, textField } from '../../../events/index.ts'
+import { SlackApiError } from '../client.ts'
 import { channelDirname, dmDirname } from '../formatters.ts'
 import {
   CHANNEL_LIST_EVENTS,
@@ -51,6 +52,11 @@ import type { ConversationDir } from './types.ts'
  * 50 a minute; a stateless mapper would spend a call per message. A rename
  * drops the entry rather than patching it, since the whole subtree moved and
  * the answer is a re-inventory anyway.
+ *
+ * A thread is a file in its parent's day, so a message in one also changes
+ * that file. A reply names its parent; a reaction or a pin names only its own
+ * message, so the thread it sits in is asked of `conversations.replies`, one
+ * call for each such event.
  *
  * Three kinds of event map to something coarser than a file, and honestly so. A
  * listing change (a channel created, renamed or archived; a user's profile
@@ -166,13 +172,35 @@ export class SlackEventHook {
     return [eventAt(root, `${dayDir}/${FILES_DIR}`, FileChangeKind.UNKNOWN)]
   }
 
-  private async thread(root: PathSpec, payload: JsonValue): Promise<readonly FileEvent[]> {
-    const channelId = textField(payload, 'channel')
-    const ts = textField(subject(payload), 'thread_ts')
-    if (channelId === null || ts === null) return []
-    const dayDir = await this.dayDir(channelId, ts)
+  /** One UPDATE on a thread's file, in its parent's day. */
+  private async thread(
+    root: PathSpec,
+    channelId: string | null,
+    parent: string | null,
+  ): Promise<readonly FileEvent[]> {
+    if (channelId === null || parent === null) return []
+    const dayDir = await this.dayDir(channelId, parent)
     if (dayDir === null) return []
-    return [eventAt(root, `${dayDir}/${THREADS_DIR}`, FileChangeKind.UNKNOWN)]
+    const path = `${dayDir}/${THREADS_DIR}/${parent}.jsonl`
+    return [eventAt(root, path, FileChangeKind.UPDATE)]
+  }
+
+  /** The parent's ts of the thread a message is in, null outside one. */
+  private async threadOf(channelId: string | null, ts: string | null): Promise<string | null> {
+    if (channelId === null || ts === null) return null
+    try {
+      const data = await this.accessor.transport.call('conversations.replies', {
+        channel: channelId,
+        ts,
+        limit: '1',
+      })
+      const [first] = (data.messages ?? []) as JsonValue[]
+      return first === undefined ? null : textField(first, 'thread_ts')
+    } catch (err) {
+      if (!(err instanceof SlackApiError) || err.slackError !== 'thread_not_found') throw err
+      console.debug(`slack message ${ts} is gone: ${String(err)}`)
+      return null
+    }
   }
 
   async toEvents(
@@ -183,11 +211,14 @@ export class SlackEventHook {
     if (eventType === 'message') {
       const channelId = textField(payload, 'channel')
       const days = await this.transcripts(root, channelId, affectedTs(payload))
-      return [...days, ...(await this.thread(root, payload))]
+      const parent = textField(subject(payload), 'thread_ts')
+      return [...days, ...(await this.thread(root, channelId, parent))]
     }
     if (ITEM_EVENTS.has(eventType)) {
       const [channelId, ts] = itemChannel(payload)
-      return this.transcript(root, channelId, ts)
+      const day = await this.transcript(root, channelId, ts)
+      const parent = await this.threadOf(channelId, ts)
+      return [...day, ...(await this.thread(root, channelId, parent))]
     }
     if (eventType === 'file_shared') return this.fileShared(root, payload)
     if (CHANNEL_LIST_EVENTS.has(eventType)) {

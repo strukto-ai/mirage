@@ -12,10 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import Sequence
 
 from mirage.accessor.slack import SlackAccessor
-from mirage.core.slack.client import slack_get
+from mirage.core.slack.client import SlackApiError, slack_get
 from mirage.core.slack.events.constants import (
     CHANNEL_LIST_EVENTS,
     CHAT_FILE,
@@ -36,6 +37,8 @@ from mirage.core.slack.events.types import ConversationDir
 from mirage.core.slack.formatters import channel_dirname, dm_dirname
 from mirage.events.payload import event_at, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
+
+logger = logging.getLogger(__name__)
 
 
 class SlackEventHook:
@@ -64,6 +67,11 @@ class SlackEventHook:
     stateless mapper would spend a call per message. A rename drops the
     entry rather than patching it, since the whole subtree moved and
     the answer is a re-inventory anyway.
+
+    A thread is a file in its parent's day, so a message in one also
+    changes that file. A reply names its parent; a reaction or a pin
+    names only its own message, so the thread it sits in is asked of
+    ``conversations.replies``, one call for each such event.
 
     Three kinds of event map to something coarser than a file, and
     honestly so. A listing change (a channel created, renamed or
@@ -190,24 +198,47 @@ class SlackEventHook:
         )
 
     async def _thread(
-        self, root: PathSpec, payload: JsonValue
+        self, root: PathSpec, channel_id: str | None, parent: str | None
     ) -> Sequence[FileEvent]:
-        """Map a thread's message onto its parent's day's threads.
+        """One UPDATE on a thread's file, in its parent's day.
 
         Args:
             root (PathSpec): Any path on the target mount.
-            payload (JsonValue): The ``message`` event body.
+            channel_id (str | None): The conversation, if the event named one.
+            parent (str | None): The parent's ts, None outside a thread.
         """
-        channel_id = text_field(payload, "channel")
-        ts = text_field(subject(payload), "thread_ts")
-        if channel_id is None or ts is None:
+        if channel_id is None or parent is None:
             return ()
-        day_dir = await self._day_dir(channel_id, ts)
+        day_dir = await self._day_dir(channel_id, parent)
         if day_dir is None:
             return ()
-        return (
-            event_at(root, f"{day_dir}/{THREADS_DIR}", FileChangeKind.UNKNOWN),
-        )
+        path = f"{day_dir}/{THREADS_DIR}/{parent}.jsonl"
+        return (event_at(root, path, FileChangeKind.UPDATE),)
+
+    async def _thread_of(
+        self, channel_id: str | None, ts: str | None
+    ) -> str | None:
+        """The parent's ts of the thread a message is in, None outside one.
+
+        Args:
+            channel_id (str | None): The conversation, if the event named one.
+            ts (str | None): The message's ts, if the event named one.
+        """
+        if channel_id is None or ts is None:
+            return None
+        try:
+            data = await slack_get(
+                self._accessor,
+                "conversations.replies",
+                {"channel": channel_id, "ts": ts, "limit": 1},
+            )
+        except SlackApiError as exc:
+            if exc.slack_error != "thread_not_found":
+                raise
+            logger.debug("slack message %s is gone: %s", ts, exc)
+            return None
+        found = data.get("messages") or [{}]
+        return text_field(found[0], "thread_ts")
 
     async def _file_shared(
         self, root: PathSpec, payload: JsonValue
@@ -250,13 +281,17 @@ class SlackEventHook:
             payload (JsonValue): The inner event body.
         """
         if event_type == "message":
+            channel_id = text_field(payload, "channel")
             days = await self._transcripts(
-                root, text_field(payload, "channel"), affected_ts(payload)
+                root, channel_id, affected_ts(payload)
             )
-            return (*days, *await self._thread(root, payload))
+            parent = text_field(subject(payload), "thread_ts")
+            return (*days, *await self._thread(root, channel_id, parent))
         if event_type in ITEM_EVENTS:
             channel_id, ts = item_channel(payload)
-            return await self._transcript(root, channel_id, ts)
+            day = await self._transcript(root, channel_id, ts)
+            parent = await self._thread_of(channel_id, ts)
+            return (*day, *await self._thread(root, channel_id, parent))
         if event_type == "file_shared":
             return await self._file_shared(root, payload)
         if event_type in CHANNEL_LIST_EVENTS:

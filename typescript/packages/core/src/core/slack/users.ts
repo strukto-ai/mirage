@@ -17,6 +17,7 @@ import { heldPages } from '../hierarchy/readdir.ts'
 import { cursorPages } from './paginate.ts'
 import { compactJsonBytes } from '../render/json.ts'
 import type { SlackUser } from './types.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 
 export type { SlackUser } from './types.ts'
 
@@ -86,7 +87,22 @@ export async function listChannelMembers(
   )) {
     for (const id of page) ids.add(id)
   }
-  return (await listUsers(accessor)).filter((u) => ids.has(u.id))
+  const found: SlackUser[] = []
+  for await (const page of cursorPages<SlackUser>(
+    accessor.transport,
+    'users.list',
+    { limit: '200' },
+    'members',
+  )) {
+    found.push(...page.filter((m) => ids.has(m.id)))
+  }
+  // users.list leaves out a member from another workspace, whom a shared
+  // channel still counts.
+  const listed = new Set(found.map((m) => m.id))
+  for (const outside of [...ids].filter((id) => !listed.has(id)).sort(compareCodePoints)) {
+    found.push((await getUserProfile(accessor, outside)) as SlackUser)
+  }
+  return found.filter(isRealUser)
 }
 
 /** The users whose name, real name or email holds the text, in any case. */

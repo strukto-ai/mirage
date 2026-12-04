@@ -25,6 +25,7 @@ export const USER_TOKEN = `xoxp-${TEAM}`
 export const SEARCHER = `xoxp-${TEAM}.U2`
 const FIXTURE = 'unit'
 export const HISTORY = '/api/conversations.history'
+export const REPLIES = '/api/conversations.replies'
 export const LISTING = '/api/conversations.list'
 export const INFO = '/api/conversations.info'
 export const EMOJI = '/api/emoji.list'
