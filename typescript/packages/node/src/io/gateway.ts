@@ -44,9 +44,17 @@ interface Ticket {
   readonly run: <T>(fn: () => Promise<T>) => Promise<T>
 }
 
-/** Abort a socket so its peer reads a reset, never a clean end. */
-function reset(socket: net.Socket): void {
-  if (!socket.destroyed) socket.resetAndDestroy()
+/**
+ * Abort a socket so its peer reads a reset, never a clean end. One whose
+ * write side has ended (its program hung up, or the relay passed on the
+ * other side's end) is destroyed: its end is already on the way, and Node
+ * refuses to reset a socket that is shutting down and then never closes
+ * it. Mirrors Python's `_reset`.
+ */
+export function reset(socket: net.Socket): void {
+  if (socket.destroyed) return
+  if (socket.writableEnded) socket.destroy()
+  else socket.resetAndDestroy()
 }
 
 /**
