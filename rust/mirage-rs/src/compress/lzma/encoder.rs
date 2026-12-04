@@ -4,7 +4,7 @@
 // https://github.com/tukaani-project/xz/tree/v5.8.1
 // Licensed under 0BSD. See licenses/third_party/xz.txt.
 
-use super::constants::{CHUNK_MAX, MATCH_LEN_MAX, MEMUSAGE_BASE};
+use super::constants::{CHUNK_MAX, MATCH_LEN_MAX};
 use super::range::{self, PROBABILITY_START, RangeEncoder};
 use super::window::{Match, MatchFinder, Sizes, Tables, Window};
 
@@ -83,22 +83,23 @@ pub(super) fn dist_state(len: u32) -> usize {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Mode {
+pub(in crate::compress) enum Mode {
     Fast,
     Normal,
 }
 
-/// An LZMA encoder's settings, as a preset sets them.
-#[derive(Clone, Copy, Debug)]
+/// An LZMA encoder's settings, as a preset or xz's `--lzma1` and
+/// `--lzma2` set them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::compress) struct Options {
     pub(in crate::compress) dict_size: u32,
-    pub(super) lc: u32,
-    pub(super) lp: u32,
-    pub(super) pb: u32,
-    pub(super) mode: Mode,
-    pub(super) nice_len: u32,
-    pub(super) finder: MatchFinder,
-    pub(super) depth: u32,
+    pub(in crate::compress) lc: u32,
+    pub(in crate::compress) lp: u32,
+    pub(in crate::compress) pb: u32,
+    pub(in crate::compress) mode: Mode,
+    pub(in crate::compress) nice_len: u32,
+    pub(in crate::compress) finder: MatchFinder,
+    pub(in crate::compress) depth: u32,
 }
 
 impl Options {
@@ -192,17 +193,11 @@ impl Options {
     }
 
     /// The memory liblzma counts an encoder of these options as using,
-    /// LZMA2's or LZMA1's, the chain's base included.
-    pub(in crate::compress) fn encoder_memory(&self, lzma2: bool) -> u64 {
+    /// LZMA2's or LZMA1's, without the chain's base.
+    pub(in crate::compress) fn encoder_usage(&self, lzma2: bool) -> u64 {
         let window = Tables::of(&self.sizes(OPTS as u32)).bytes();
         let lzma2_state = if lzma2 { LZMA2_ENCODER_STATE } else { 0 };
-        MEMUSAGE_BASE + LZMA1_ENCODER_STATE + lzma2_state + window
-    }
-
-    /// The memory liblzma counts a decoder of what these options write as
-    /// using, LZMA2's or LZMA1's, the chain's base included.
-    pub(in crate::compress) fn decoder_memory(&self, lzma2: bool) -> u64 {
-        MEMUSAGE_BASE + decoder_usage(self.dict_size, lzma2)
+        LZMA1_ENCODER_STATE + lzma2_state + window
     }
 
     pub(super) fn sizes(&self, before: u32) -> Sizes {

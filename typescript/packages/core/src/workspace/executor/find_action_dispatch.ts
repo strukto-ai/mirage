@@ -33,6 +33,7 @@ import {
 } from '../../context/session_context.ts'
 import { depthFirstOrder, modifiedTs } from '../../core/generic/find.ts'
 import { printfKind, treeHas, treeHasTime } from '../../core/generic/find_eval.ts'
+import { ELSE_PLACE, QUIT_PLACE } from '../../core/generic/types.ts'
 import { ebusy, enoent, enotempty, isEbadf, isFsError, strerrorOf } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
@@ -354,6 +355,16 @@ async function runExec(
   )
   io.stdout = stdout
   return io
+}
+
+/** Where a row's chain takes up once the `-delete` at `place` has failed:
+ * past the ELSE_PLACE that names it, or the chain's end when the row
+ * reaches nothing more. */
+function pastFailure(chain: readonly [number, FindAction | null][], place: number): number {
+  for (let at = 0; at + 1 < chain.length; at += 1) {
+    if (chain[at]?.[0] === ELSE_PLACE && chain[at + 1]?.[0] === place) return at + 2
+  }
+  return chain.length
 }
 
 /** Remove a matched entry through the dispatcher, which owns admission,
@@ -718,8 +729,11 @@ function refuse(io: IOResult, line: Uint8Array): void {
  * that cannot be found, which GNU reports per match and carries on from
  * with exit 0. An action other than `-print` suppresses
  * the implicit print. `-delete` runs at its position, so a later `-exec`
- * sees the row gone, and a row it cannot delete ends the chain with GNU's
- * line and find's exit 1. It also turns on `-depth`, which orders every
+ * sees the row gone, and a row it cannot delete gets GNU's line and find's
+ * exit 1: the `-delete` is false, so the row goes on to what its evaluation
+ * reached past that failure (after the ELSE_PLACE that names the `-delete`),
+ * the next `-o` term's actions, or ends there; a second `-delete` of a row
+ * the first removed fails so. It also turns on `-depth`, which orders every
  * directory after its contents, the only order a tree can be removed in;
  * `-depth` alone reorders the implicit print the same way, and both
  * order one start point's walk at a time: GNU walks each start point to
@@ -834,11 +848,11 @@ export async function applyFindActions(
             depthFirstOrder(a.path.rawPath || a.path.virtual, b.path.rawPath || b.path.virtual),
         )
       : records
-  ).map((record): [PathSpec, string] => {
+  ).map((record): [PathSpec, string, readonly number[] | undefined] => {
     // %P and %d measure from the start point's spelling; with no operand,
     // the working directory find walked, which prints as `.`.
     const start = starts[record.run]
-    return [record.path, start === undefined ? '.' : start.rawPath || start.virtual]
+    return [record.path, start === undefined ? '.' : start.rawPath || start.virtual, record.actions]
   })
   // An expression with no action of its own prints, which is the one
   // implicit action -depth reorders.
@@ -906,9 +920,26 @@ export async function applyFindActions(
   }
   async function* walk(): AsyncGenerator<Uint8Array> {
     walked = true
-    for (const [match, base] of matches) {
+    for (const [match, base, places] of matches) {
       signal?.throwIfAborted()
       const path = match.rawPath || match.virtual
+      // A row runs the actions its evaluation reached; one that names none
+      // (the implicit print, a row from outside a walk) runs them all. A
+      // place below zero is no action: QUIT_PLACE and ELSE_PLACE mark where
+      // the row quits or ends.
+      const chain: [number, FindAction | null][] =
+        places === undefined
+          ? [...actions.entries()]
+          : places.flatMap((place): [number, FindAction | null][] => {
+              if (place < 0) return [[place, null]]
+              const action = actions[place]
+              return action === undefined ? [] : [[place, action]]
+            })
+      let at = 0
+      // A -quit after a command run for the row or a -delete is reached only
+      // once each has succeeded, which ends the rows here.
+      let quits = false
+      let whole = true
       // The stat -ls and -printf render is the one find already holds,
       // taken before any action of the chain can remove the row; a row it
       // never statted is looked up by the first action that reads it, and
@@ -917,7 +948,17 @@ export async function applyFindActions(
         stats && (statted || startVirtuals.has(match.virtual))
           ? await rowStat(match, vfs, statPath, [], expr.utf8)
           : null
-      for (const [position, action] of actions.entries()) {
+      for (let step = chain[at]; step !== undefined; step = chain[at]) {
+        const [position, action] = step
+        at += 1
+        if (action === null) {
+          if (position === QUIT_PLACE) {
+            quits = true
+            continue
+          }
+          // What follows is for a -delete that failed.
+          break
+        }
         const formatter = formatters.get(position)
         if (action.kind === 'exec') {
           const [where, arg] = action.inDir === true ? execDir(path) : [null, path]
@@ -931,11 +972,17 @@ export async function applyFindActions(
             batches.set(position, groups)
             continue
           }
-          if (executeFn === undefined) break
+          if (executeFn === undefined) {
+            whole = false
+            break
+          }
           if (action.ask === true) {
             put(Channel.STDERR, okPrompt(action, path))
             yield* flushed()
-            if (!(await okAnswer(once, kept))) break
+            if (!(await okAnswer(once, kept))) {
+              whole = false
+              break
+            }
           }
           const run = await runExec(
             executeFn,
@@ -954,7 +1001,10 @@ export async function applyFindActions(
             options.processes ?? null,
           )
           yield* ran(run)
-          if (run.exitCode !== 0) break
+          if (run.exitCode !== 0) {
+            whole = false
+            break
+          }
         } else if (readsStat(action)) {
           if (known === null) {
             known = await rowStat(match, vfs, statPath, errors, expr.utf8)
@@ -964,6 +1014,7 @@ export async function applyFindActions(
             // A row -ls or -printf cannot stat is false, so the chain ends
             // for it, as GNU's does.
             failed = true
+            whole = false
             break
           }
           put(
@@ -982,7 +1033,9 @@ export async function applyFindActions(
           heard()
           if (!deleted) {
             failed = true
-            break
+            // A -delete that fails is false, and the row goes on to what
+            // its evaluation reached past that.
+            at = pastFailure(chain, position)
           }
         } else {
           put(
@@ -992,6 +1045,7 @@ export async function applyFindActions(
         }
       }
       if (size >= CHUNK_SIZE) yield* flushed()
+      if (quits && whole) break
     }
     for (const [position, action] of actions.entries()) {
       if (action.kind !== 'exec' || executeFn === undefined) continue

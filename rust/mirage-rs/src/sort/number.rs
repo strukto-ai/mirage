@@ -23,13 +23,6 @@ enum NumberPhase {
     Done,
 }
 
-#[derive(Default)]
-struct HumanScan {
-    at: Option<usize>,
-    nonzero: bool,
-    order: Option<i32>,
-}
-
 /// Offsets into a borrowed key, retained while the caller yields.
 #[derive(Default)]
 pub(super) struct NumberScan {
@@ -38,7 +31,8 @@ pub(super) struct NumberScan {
     negative: bool,
     integer: (usize, usize),
     fraction: (usize, usize),
-    human: HumanScan,
+    /// `-h`'s unit order, once the number before it is read.
+    human: Option<i32>,
 }
 
 impl NumberScan {
@@ -117,39 +111,20 @@ impl NumberScan {
         if !self.step(field, bytes) {
             return false;
         }
-        if self.human.order.is_some() {
-            return true;
+        if self.human.is_none() {
+            let nonzero = self.integer.0 != self.integer.1 || self.fraction.0 != self.fraction.1;
+            let order = if nonzero {
+                human_unit(field.get(self.at))
+            } else {
+                0
+            };
+            self.human = Some(if self.negative { -order } else { order });
         }
-        let at = *self.human.at.get_or_insert_with(|| {
-            self.human.nonzero =
-                self.integer.0 != self.integer.1 || self.fraction.0 != self.fraction.1;
-            self.at
-        });
-        let end = field.len().min(at.saturating_add(*bytes));
-        let part = &field[at..end];
-        let stop = part
-            .iter()
-            .position(|&byte| !byte.is_ascii_digit() && byte != b'.');
-        let count = stop.unwrap_or(part.len());
-        self.human.nonzero |= part[..count]
-            .iter()
-            .any(|&byte| (b'1'..=b'9').contains(&byte));
-        *bytes -= count;
-        self.human.at = Some(at + count);
-        if stop.is_none() && end < field.len() {
-            return false;
-        }
-        let order = if self.human.nonzero {
-            human_unit(field.get(at + count))
-        } else {
-            0
-        };
-        self.human.order = Some(if self.negative { -order } else { order });
         true
     }
 
     pub(super) fn human_order(&self) -> i32 {
-        self.human.order.unwrap()
+        self.human.unwrap()
     }
 }
 
@@ -266,31 +241,38 @@ pub(super) fn number_spans(field: &[u8]) -> (bool, (usize, usize), (usize, usize
     (minus && !empty, integer, fraction)
 }
 
-/// `-h`'s key: the unit's order (negated for a
-/// negative number, 0 without a nonzero digit) and then the number. The
-/// unit is the byte after the run of digits and points.
-pub(crate) fn human_order(field: &[u8]) -> (i32, Number<'_>) {
-    let mut at = skip_blanks(field);
-    let minus = field.get(at) == Some(&b'-');
-    if minus {
-        at += 1;
+/// How many bytes `-n`'s number takes at the front of `text`, which
+/// `--debug` marks: a minus, digits, a point and digits, with a digit
+/// among them.
+pub(super) fn number_length(text: &[u8]) -> usize {
+    let sign = usize::from(text.first() == Some(&b'-'));
+    let whole = digit_run(text, sign);
+    let mut end = whole;
+    if text.get(whole) == Some(&b'.') {
+        end = digit_run(text, whole + 1);
     }
-    let mut end = at;
-    while end < field.len() && (field[end].is_ascii_digit() || field[end] == b'.') {
-        end += 1;
-    }
-    let nonzero = field[at..end]
-        .iter()
-        .any(|&byte| (b'1'..=b'9').contains(&byte));
-    let order = if nonzero {
-        human_unit(field.get(end))
-    } else {
+    if (whole - sign) + end.saturating_sub(whole + 1) == 0 {
         0
-    };
-    (if minus { -order } else { order }, leading_number(field))
+    } else {
+        end
+    }
 }
 
-fn human_unit(byte: Option<&u8>) -> i32 {
+/// `-h`'s key: the unit's order (negated for a
+/// negative number, 0 without a nonzero digit) and then the number. The
+/// unit is the byte after the number, so `1.5.5K` is 1.5 with no unit.
+pub(crate) fn human_order(field: &[u8]) -> (i32, Number<'_>) {
+    let start = skip_blanks(field);
+    let number = leading_number(field);
+    let order = if number.integer.is_empty() && number.fraction.is_empty() {
+        0
+    } else {
+        human_unit(field.get(start + number_length(&field[start..])))
+    };
+    (if number.negative { -order } else { order }, number)
+}
+
+pub(super) fn human_unit(byte: Option<&u8>) -> i32 {
     match byte {
         Some(b'K' | b'k') => 1,
         Some(b'M') => 2,

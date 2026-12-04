@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from mirage.commands.builtin.generic.tar.tar import (
         TarFlags,
         facts,
+        matched,
         parse_flags,
         tar_generic,
     )
@@ -32,6 +33,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.commands.builtin.generic.tar.tar": (
         "TarFlags",
         "facts",
+        "matched",
         "parse_flags",
         "tar_generic",
     ),
@@ -47,6 +49,7 @@ __all__ = [
     "TarFlags",
     "excluded",
     "facts",
+    "matched",
     "member_name",
     "parse_flags",
     "plan_create",

@@ -395,3 +395,457 @@ async def test_head_reads_shared_stdin_as_gnu_head_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+GNU_HEAD = [
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2 f; echo rc=$?",
+        "1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2 f f; echo rc=$?",
+        "==> f <==\n1\n2\n\n==> f <==\n1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2 -q f f; echo rc=$?",
+        "1\n2\n1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -q -2 f f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- 2\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -n 1 -2 f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- 2\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2 -n 1 f; echo rc=$?",
+        "1\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2c f; echo; echo rc=$?",
+        "1\n\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2b f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2l f; echo rc=$?",
+        "1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2k f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2x f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- x\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2q f f; echo rc=$?",
+        "1\n2\n1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2v f; echo rc=$?",
+        "==> f <==\n1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -1 -2 f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- 2\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2cq f f; echo; echo rc=$?",
+        "1\n1\n\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2z f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head +2 f; echo rc=$?",
+        "==> f <==\n1\n2\n3\nrc=1\n",
+        "head: cannot open '+2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -q2 f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- 2\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -- -2 f; echo rc=$?",
+        "==> f <==\n1\n2\n3\nrc=1\n",
+        "head: cannot open '-2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -2m f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > f; head -99999999999999999999 f; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2bc f | wc -c; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2cb f | wc -c; echo rc=$?",
+        "1024\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2kc f | wc -c; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2k f | wc -c; echo rc=$?",
+        "2048\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2b f | wc -c; echo rc=$?",
+        "1024\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -1m f | wc -c; echo rc=$?",
+        "8893\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2qc f | wc -c; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2lc f | wc -c; echo rc=$?",
+        "2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2cl f | wc -c; echo rc=$?",
+        "4\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2bk f | wc -c; echo rc=$?",
+        "2048\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2kb f | wc -c; echo rc=$?",
+        "1024\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2zz f | wc -c; echo rc=$?",
+        "8893\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2vq f; echo rc=$?",
+        "1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2qv f; echo rc=$?",
+        "==> f <==\n1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2 -- f; echo rc=$?",
+        "1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2 f --; echo rc=$?",
+        "1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2n f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- n\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2c3 f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- 3\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2 -c 3 f; echo; echo rc=$?",
+        "1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -c 3 -2 f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- 2\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2 f -q f | wc -l; echo rc=$?",
+        "4\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2 f -3; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- 3\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -0 f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -02 f; echo rc=$?",
+        "1\n2\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2K f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- K\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2M f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- M\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2g f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- g\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2B f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- B\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2L f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- L\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2Q f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- Q\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2- f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- -\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2.5 f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- .\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -x2 f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid option -- 'x'\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2 --bogus f; echo rc=$?",
+        "rc=1\n",
+        "head: unrecognized option '--bogus'\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head --bogus -2 f; echo rc=$?",
+        "rc=1\n",
+        "head: unrecognized option '--bogus'\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -2x --bogus f; echo rc=$?",
+        "rc=1\n",
+        "head: invalid trailing option -- x\n"
+        "Try 'head --help' for more information.\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -18446744073709551616 f | wc -l; echo rc=$?",
+        "2000\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -18446744073709551616c f | wc -l; echo rc=$?",
+        "2000\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -9999999999999999999b f | wc -l; echo rc=$?",
+        "2000\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -99999999999999999999b f | wc -l; echo rc=$?",
+        "2000\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -n -2 f | wc -l; echo rc=$?",
+        "1998\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head - 2 f; echo rc=$?",
+        "==> standard input <==\n"
+        "\n"
+        "==> f <==\n"
+        "1\n"
+        "2\n"
+        "3\n"
+        "4\n"
+        "5\n"
+        "6\n"
+        "7\n"
+        "8\n"
+        "9\n"
+        "10\n"
+        "rc=1\n",
+        "head: cannot open '2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "seq 1 2000 > f; head -- -2; echo rc=$?",
+        "rc=1\n",
+        "head: cannot open '-2' for reading: No such file or directory\n",
+        0,
+    ),
+    (
+        "seq 1 2000 | head -3; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 2000 | head -3 -; echo rc=$?",
+        "1\n2\n3\nrc=0\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_HEAD)
+async def test_head_answers_as_gnu_coreutils_does(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

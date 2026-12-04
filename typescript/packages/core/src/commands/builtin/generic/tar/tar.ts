@@ -29,6 +29,7 @@ import { rstripSlash } from '../../../../utils/slash.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { specOf } from '../../../spec/builtins.ts'
+import { OPERAND } from '../../../spec/constants.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { dispatchOf, linksOf, mountRoot, mountView } from '../../utils/links.ts'
@@ -38,6 +39,7 @@ import { extractDest } from '../archive/extract.ts'
 import type { DirProbe, WalkFn } from '../archive/walk.ts'
 import {
   CREATE_ERROR_EXIT,
+  POSITIONAL_UNUSED,
   FATAL_TRAILER,
   SUFFIX_CODECS,
   SUFFIX_UNAVAILABLE,
@@ -75,6 +77,10 @@ export interface TarFlags {
   append: boolean
   update: boolean
   delete: boolean
+  /** -d compares each member with what stands in its place. */
+  diff: boolean
+  /** -A adds other archives' blocks to this one. */
+  catenate: boolean
   autoCompress: boolean
   absolute: boolean
   preserve: boolean
@@ -85,6 +91,15 @@ export interface TarFlags {
   null: boolean
   wildcards: boolean | null
   unanchored: boolean
+  recursion: boolean[]
+  listsRecursion: boolean[]
+  listsAt: number[]
+  // For each operand and each -T list, the list read after the last
+  // --recursion or --no-recursion typed before it, whose own such lines
+  // carry on to it; null where a typed one, or none, decides.
+  carried: (number | null)[]
+  listsCarried: (number | null)[]
+  unused: string[]
 }
 
 // A -X list, and how its patterns match.
@@ -94,7 +109,16 @@ interface ExcludeFile {
   readonly wildcards: boolean
 }
 
-const MODES = ['create', 'extract', 'list', 'append', 'update', 'delete'] as const
+const MODES = [
+  'create',
+  'extract',
+  'list',
+  'append',
+  'update',
+  'delete',
+  'diff',
+  'catenate',
+] as const
 const CODECS = ['gzip', 'bzip2', 'xz'] as const
 const TYPED = [
   ...MODES,
@@ -179,6 +203,46 @@ export function parseFlags(bag: Record<string, FlagValue>): TarFlags | IOResult 
     if (name === 'directory') changes += 1
     else listsAfter.push(changes)
   }
+  const recursion: boolean[] = []
+  const listsRecursion: boolean[] = []
+  const listsAt: number[] = []
+  // The positional options typed since the last name, which hold for no
+  // name if the line ends there.
+  let unused: string[] = []
+  let recursive = true
+  const carried: (number | null)[] = []
+  const listsCarried: (number | null)[] = []
+  let lastList: number | null = null
+  const entered = fl.asPaths('directory')[Symbol.iterator]()
+  for (const [name, value] of fl.occurrences(
+    OPERAND,
+    'recursion',
+    'no_recursion',
+    'files_from',
+    'exclude',
+    'directory',
+  )) {
+    if (name === OPERAND) {
+      recursion.push(recursive)
+      carried.push(lastList)
+      unused = []
+    } else if (name === 'files_from') {
+      listsRecursion.push(recursive)
+      listsAt.push(recursion.length)
+      listsCarried.push(lastList)
+      lastList = listsCarried.length - 1
+      unused = []
+    } else if (name === 'exclude') {
+      unused.push(`--exclude '${String(value)}'`)
+    } else if (name === 'directory') {
+      const typed = entered.next()
+      unused.push(`-C '${typed.done === true ? '' : typed.value.rawPath}'`)
+    } else if (value === true) {
+      recursive = name === 'recursion'
+      lastList = null
+      unused.push(recursive ? '--recursion' : '--no-recursion')
+    }
+  }
   return {
     create: fl.asBool('create'),
     list: fl.asBool('list'),
@@ -195,6 +259,8 @@ export function parseFlags(bag: Record<string, FlagValue>): TarFlags | IOResult 
     append: fl.asBool('append'),
     update: fl.asBool('update'),
     delete: fl.asBool('delete'),
+    diff: fl.asBool('diff'),
+    catenate: fl.asBool('catenate'),
     autoCompress: fl.asBool('auto_compress'),
     absolute: fl.asBool('absolute_names'),
     preserve: fl.asBool('preserve_permissions'),
@@ -205,6 +271,12 @@ export function parseFlags(bag: Record<string, FlagValue>): TarFlags | IOResult 
     null: fl.asBool('null'),
     wildcards: wildcardsTyped,
     unanchored,
+    recursion,
+    listsRecursion,
+    listsAt,
+    carried,
+    listsCarried,
+    unused,
   }
 }
 
@@ -214,6 +286,13 @@ interface Names {
   readonly notices: readonly string[]
   readonly status: number
   readonly failure: string | null
+  // For each name, whether it reaches what lies under it.
+  readonly recursion: readonly boolean[]
+  // For each name, how many operands the line typed before its list.
+  readonly at: readonly number[]
+  // For each list, whether a name reaches what lies under it once the
+  // list's own lines have been read.
+  readonly finals: readonly boolean[]
 }
 
 async function whole(
@@ -254,7 +333,9 @@ async function exclusions(
 
 // The names in every -T list: a line each, blank lines passed over, or one per
 // NUL under --null. A line that starts with a dash is an option, of which
-// mirage reads -CDIR and --directory=DIR. Mirrors Python's `_listed_names`.
+// mirage reads -CDIR, --directory=DIR, --recursion and --no-recursion; the
+// last two hold for the names after them, and past the list until the line
+// types another. Mirrors Python's `_listed_names`.
 async function listedNames(
   flags: TarFlags,
   stream: ReadStreamFn,
@@ -263,39 +344,120 @@ async function listedNames(
   cwd: PathSpec,
 ): Promise<Names> {
   const names: [string, PathSpec][] = []
+  const recursion: boolean[] = []
+  const at: number[] = []
   const notices: string[] = []
+  const finals: boolean[] = []
   let status = 0
   for (const [position, source] of flags.filesFrom.entries()) {
+    const carried = flags.listsCarried[position] ?? null
+    let recursive =
+      carried === null ? (flags.listsRecursion[position] ?? true) : (finals[carried] ?? true)
     let data: Uint8Array
     try {
       data = await whole(source, stream, stdin)
     } catch (err) {
       if ((err as { code?: unknown }).code === 'EISDIR') {
         console.debug(`tar: -T ${source.rawPath}: ${String(err)}`)
+        finals.push(recursive)
         continue
       }
       if (!isFsError(err)) throw err
       const failure = cannot(source.rawPath, 'stat', String(fsStrerror(err)))
-      return { names: [], notices: [], status: 0, failure }
+      return { names: [], notices: [], status: 0, failure, recursion: [], at: [], finals: [] }
     }
     const changes = flags.listsAfter[position] ?? 0
+    const typedBefore = flags.listsAt[position] ?? 0
     let base = changes > 0 ? (directories[changes - 1] ?? cwd) : cwd
     decodeText(data)
       .split(flags.null ? '\0' : '\n')
       .forEach((line, index) => {
         if (line === '') return
-        if (flags.null || !line.startsWith('-')) names.push([line, base])
-        else if (line.startsWith('--directory=')) {
+        if (flags.null || !line.startsWith('-')) {
+          names.push([line, base])
+          recursion.push(recursive)
+          at.push(typedBefore)
+        } else if (line.startsWith('--directory=')) {
           base = PathSpec.fromStrPath(line.slice('--directory='.length), undefined, base)
         } else if (line.startsWith('-C') && line.length > 2) {
           base = PathSpec.fromStrPath(line.slice(2).trimStart(), undefined, base)
+        } else if (line === '--recursion' || line === '--no-recursion') {
+          recursive = line === '--recursion'
         } else {
           notices.push(`tar: ${source.rawPath}:${String(index + 1)}: unrecognized option`)
           status = CREATE_ERROR_EXIT
         }
       })
+    finals.push(recursive)
   }
-  return { names, notices, status, failure: null }
+  return { names, notices, status, failure: null, recursion, at, finals }
+}
+
+// Whether each operand reaches what lies under it: as the options typed
+// before it say, or as the -T list read after them left it. Mirrors
+// Python's `_reaches`.
+function reachesOf(listed: Names, flags: TarFlags): boolean[] {
+  return flags.recursion.map((typed, at) => {
+    const carried = flags.carried[at] ?? null
+    return carried === null ? typed : (listed.finals[carried] ?? typed)
+  })
+}
+
+// The names to archive in the order the line gave them, a -T list's where
+// the list was typed, and whether each reaches what lies under it. Mirrors
+// Python's `_typed_order`.
+function typedOrder(
+  listed: Names,
+  named: readonly PathSpec[],
+  paths: readonly PathSpec[],
+  flags: TarFlags,
+): [PathSpec[], boolean[]] {
+  const operands: PathSpec[] = []
+  const recursion: boolean[] = []
+  const reaches = reachesOf(listed, flags)
+  let taken = 0
+  for (let index = 0; index <= paths.length; index++) {
+    for (;;) {
+      const next = named[taken]
+      if (next === undefined || (listed.at[taken] ?? 0) > index) break
+      operands.push(next)
+      recursion.push(listed.recursion[taken] ?? true)
+      taken += 1
+    }
+    const path = paths[index]
+    if (path !== undefined) {
+      operands.push(path)
+      recursion.push(reaches[index] ?? true)
+    }
+  }
+  return [operands, recursion]
+}
+
+/**
+ * The flags once each typed operand has become the paths it matched, a
+ * glob's several: every match keeps the --no-recursion its word was typed
+ * under, and a -T list its place among them. Flags that hold another count
+ * of operands than the paths came from (the names -t, -x and --delete take,
+ * which are no paths) stay as they are. Mirrors Python's `matched`.
+ */
+export function matched(flags: TarFlags, counts: readonly number[]): TarFlags {
+  if (counts.length !== flags.recursion.length) return flags
+  const starts = [0]
+  for (const count of counts) starts.push((starts.at(-1) ?? 0) + count)
+  const recursion = counts.flatMap((count, at) =>
+    Array.from({ length: count }, () => flags.recursion[at] ?? true),
+  )
+  const carried = counts.flatMap((count, at) =>
+    Array.from({ length: count }, () => flags.carried[at] ?? null),
+  )
+  const listsAt = flags.listsAt.map((at) => starts[Math.min(at, counts.length)] ?? 0)
+  return { ...flags, recursion, carried, listsAt }
+}
+
+// Which selectors name a member alone, each typed after a --no-recursion:
+// the -T names, then the operands. Mirrors Python's `_alone`.
+function alone(listed: Names, flags: TarFlags): util.JSONType[] {
+  return [...listed.recursion, ...reachesOf(listed, flags)].map((reaches) => !reaches)
 }
 
 // A -T name as an operand, spelled as it was listed.
@@ -432,6 +594,8 @@ export async function tarGeneric(
     typed: typedConfig(flags.typed),
     absolute: flags.absolute,
     numeric: flags.numeric,
+    notices: listed.notices.map((line) => byteView(line)),
+    status: listed.status,
   }
   const rules = await exclusions(flags, deps.stream, stdin)
   if (typeof rules === 'string' && !sources) {
@@ -470,7 +634,7 @@ export async function tarGeneric(
         }),
       ]
     }
-    const operands = [...named, ...paths]
+    const [operands, reaches] = typedOrder(listed, named, paths, flags)
     const dispatch = dispatchOf(ctx)
     const made =
       flags.create &&
@@ -479,7 +643,7 @@ export async function tarGeneric(
       archive.walkError === null
         ? () => makeArchive(dispatch, archive)
         : undefined
-    const plan = await planCreate(operands, {
+    let plan = await planCreate(operands, {
       archive,
       exclude: typeof rules === 'string' ? [] : rules,
       dereference: flags.dereference,
@@ -497,7 +661,26 @@ export async function tarGeneric(
       leadingStatus: listed.status,
       compressed: codec !== null,
       ...(made !== undefined ? { makeArchive: made } : {}),
+      recursion: reaches,
     })
+    if (
+      flags.create &&
+      flags.unused.length > 0 &&
+      plan.write &&
+      flags.recursion.length === paths.length
+    ) {
+      // tar still writes the archive, then fails for the options that came
+      // too late to hold for any name.
+      const idle = [
+        POSITIONAL_UNUSED,
+        ...flags.unused.map((option) => `tar: ${option} has no effect`),
+      ]
+      plan = {
+        ...plan,
+        notices: [...plan.notices, ...idle.map((line) => ({ line, before: plan.members.length }))],
+        exitCode: CREATE_ERROR_EXIT,
+      }
+    }
     if (!plan.write) {
       const stderr = formatOptionalRecords(plan.notices.map((notice) => notice.line))
       return [
@@ -544,11 +727,25 @@ export async function tarGeneric(
       unavailable,
     })
     host = new StreamHost(reads, deps.stream, ctx, false)
+  } else if (flags.catenate) {
+    const named = listed.names.map(([name, base]) => listedOperand(name, base, prefix))
+    const [archives] = typedOrder(listed, named, paths, flags)
+    // An empty name adds nothing, and tar says nothing of it.
+    const added = archives.filter((path) => path.rawPath !== '')
+    Object.assign(config, {
+      mode: 'catenate',
+      output: byteView(archive.virtual),
+      archives: added.map((path) => byteView(path.rawPath)),
+      places: added.map((path) => byteView(path.virtual)),
+      probe: archive.walkError === null,
+    })
+    host = new StreamHost([archive, ...added], deps.stream, ctx, false)
   } else if (flags.delete) {
     Object.assign(config, {
       mode: 'delete',
       output: byteView(archive.virtual),
       selectors: selectorViews(listed, texts),
+      exact: alone(listed, flags),
       wildcards: flags.wildcards,
       unanchored: flags.unanchored,
       probe: archive.walkError === null,
@@ -557,7 +754,7 @@ export async function tarGeneric(
   } else {
     const refusal = await checkDirectories(directories, deps.isDir, deps.stat)
     Object.assign(config, {
-      mode: flags.list ? 'list' : 'extract',
+      mode: flags.list ? 'list' : flags.diff ? 'diff' : 'extract',
       exclusions: (typeof rules === 'string' ? [] : rules).map((rule) => ({
         pattern: byteView(rule.pattern),
         anchored: rule.anchored,
@@ -565,11 +762,13 @@ export async function tarGeneric(
       })),
       probe: archive.walkError === null,
       selectors: selectorViews(listed, texts),
+      exact: alone(listed, flags),
       wildcards: flags.wildcards,
       unanchored: flags.unanchored,
       preserve: flags.preserve,
       umask: ctx.vfs === undefined ? null : sessionUmask(ctx.session?.access()),
       touch: flags.touch,
+      dereference: flags.dereference,
       to_stdout: flags.toStdout,
       base: byteView(rstripSlash(extractDest(directories.at(-1) ?? null, ctx.cwd.virtual))),
       refusal: refusal.map((line) => byteView(line)),
@@ -590,6 +789,10 @@ export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): 
   return new LineFacts({
     follows: Follow.NONE,
     readsSubtree: sources,
-    writes: sources || fl.asBool('delete') || (fl.asBool('extract') && !fl.asBool('to_stdout')),
+    writes:
+      sources ||
+      fl.asBool('delete') ||
+      fl.asBool('catenate') ||
+      (fl.asBool('extract') && !fl.asBool('to_stdout')),
   })
 }

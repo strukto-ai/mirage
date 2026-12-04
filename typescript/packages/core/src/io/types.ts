@@ -182,12 +182,15 @@ export class PipeStream implements AsyncIterable<Uint8Array> {
   }
 }
 
-export async function materialize(source: ByteSource | null | undefined): Promise<Uint8Array> {
+export async function materialize(
+  source: ByteSource | null | undefined,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
   if (source === null || source === undefined) return new Uint8Array()
   if (source instanceof Uint8Array) return source
   const parts: Uint8Array[] = []
   let size = 0
-  for await (const chunk of chunks(source)) {
+  for await (const chunk of chunks(source, signal)) {
     size += chunk.byteLength
     checkMemory(size)
     parts.push(chunk)
@@ -258,6 +261,10 @@ export interface PathRecord {
   readonly values?: readonly number[]
   /** du's time for the entry under --time, as its walk read it. */
   readonly modified?: string
+  /** The places, in find's list of actions, of the ones the row reached, in
+   * the order it reached them; absent for a row of an expression that prints
+   * by itself. */
+  readonly actions?: readonly number[]
 }
 
 /** The live pipe a `PipeStream` reads, for a descriptor reading on after it. Mirrors Python's PipeEnd. */

@@ -132,7 +132,8 @@ pub(super) fn read(typed: &[(String, String)]) -> Result<Read, StreamError> {
     let mut out = Read::default();
     for (name, text) in typed {
         match name.as_str() {
-            "create" | "extract" | "list" | "append" | "update" | "delete" => match mode {
+            "create" | "extract" | "list" | "append" | "update" | "delete" | "diff"
+            | "catenate" => match mode {
                 Some(set) if set != name => {
                     return Err(refused(
                         b"You may not specify more than one '-Acdtrux', '--delete' or  '--test-label' option",
@@ -193,10 +194,13 @@ pub(super) fn read(typed: &[(String, String)]) -> Result<Read, StreamError> {
             b"You must specify one of the '-Acdtrux', '--delete' or '--test-label' options",
         ));
     };
+    if compressed && mode == "catenate" {
+        return Err(refused(b"Cannot concatenate compressed archives"));
+    }
     if compressed && matches!(mode, "append" | "update" | "delete") {
         return Err(refused(b"Cannot update compressed archives"));
     }
-    if matches!(mode, "append" | "update") && (archive_is_dash || archives == 0) {
+    if matches!(mode, "append" | "update" | "catenate") && (archive_is_dash || archives == 0) {
         return Err(refused(b"Options '-Aru' are incompatible with '-f -'"));
     }
     if let Some(top) = top {
@@ -281,6 +285,40 @@ mod tests {
             read(&[("create", ""), ("create", ""), ("file", "a")]),
             Ok(0)
         );
+    }
+
+    #[test]
+    fn compare_and_catenate_are_operations_of_their_own() {
+        for other in ["create", "extract", "list", "append", "update", "delete"] {
+            for mode in ["diff", "catenate"] {
+                assert_eq!(
+                    read(&[(mode, ""), (other, ""), ("file", "a")]),
+                    refusal(CONFLICT),
+                    "{mode} {other}"
+                );
+            }
+        }
+        assert_eq!(
+            read(&[("diff", ""), ("catenate", ""), ("file", "a")]),
+            refusal(CONFLICT)
+        );
+        assert_eq!(read(&[("diff", ""), ("diff", ""), ("file", "a")]), Ok(0));
+        assert_eq!(read(&[("diff", "")]), Ok(0));
+        assert_eq!(read(&[("diff", ""), ("gzip", ""), ("file", "-")]), Ok(0));
+        assert_eq!(read(&[("catenate", ""), ("file", "a")]), Ok(0));
+        assert_eq!(
+            read(&[("catenate", ""), ("gzip", ""), ("file", "a")]),
+            refusal("tar: Cannot concatenate compressed archives")
+        );
+        for typed in [
+            vec![("catenate", "")],
+            vec![("catenate", ""), ("file", "-")],
+        ] {
+            assert_eq!(
+                read(&typed),
+                refusal("tar: Options '-Aru' are incompatible with '-f -'")
+            );
+        }
     }
 
     #[test]

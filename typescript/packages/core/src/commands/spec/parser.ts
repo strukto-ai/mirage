@@ -41,6 +41,7 @@ import {
   NEGATIVE_NUMBER_OPERANDS,
   NO_LONG_OPTIONS,
   NUMERIC_SHORT,
+  OBSOLETE_COUNTS,
   OPERAND,
   OWN_OPTION_LOOP,
   PARSE_KEPT_CHARS,
@@ -51,11 +52,12 @@ import {
   SPELLED_WORDS,
   STDIN_SCRIPT_COMMANDS,
   STDOUT_DASH_OPTIONS,
+  TAPED_OPERANDS,
   WHOLE_WORD_LONG_OPTIONS,
   WORD_CHOICE_OPTIONS,
 } from './constants.ts'
 import { flagOccurrences } from './flag_view.ts'
-import { expandOldStyle } from './oldstyle.ts'
+import { expandObsoleteCount, expandOldStyle } from './oldstyle.ts'
 import {
   type Argument,
   type Attached,
@@ -186,6 +188,10 @@ export class ParsedArgs {
   // argument needs before argp ever validates a letter, so `tar Qf` and
   // `tar fQ` both name f, not Q.
   readonly oldOptionNeedsValue: string | null
+  // What head or tail says of an obsolete count it cannot take (`head
+  // -2x`, a count tail cannot hold), exit 1. It outranks every scan
+  // refusal: the program reads its first word before getopt runs.
+  readonly oldOptionRefusal: string | null
   readonly builtin: boolean
   // What a line of this parse does (`lineFacts`), kept beside the parse so
   // every reader of one command shares one reading and lives and dies with
@@ -222,6 +228,7 @@ export class ParsedArgs {
           | 'typedDests'
           | 'envDests'
           | 'oldOptionNeedsValue'
+          | 'oldOptionRefusal'
           | 'builtin'
         >
       >,
@@ -251,6 +258,7 @@ export class ParsedArgs {
     this.typedDests = init.typedDests ?? []
     this.envDests = init.envDests ?? []
     this.oldOptionNeedsValue = init.oldOptionNeedsValue ?? null
+    this.oldOptionRefusal = init.oldOptionRefusal ?? null
     this.builtin = init.builtin ?? false
     Object.defineProperty(this, 'facts', { value: new Map<string, LineFacts>() })
   }
@@ -581,7 +589,12 @@ export function parseCommand(
   // line, so classification, routing and dispatch all scan the same
   // dashed words; scanOrigins maps each of them back to the caller's
   // argv slot (every synthesized token to the cluster's own slot).
-  const old = spec.oldOptionStyle ? expandOldStyle(cs, argv) : null
+  const builtin = isBuiltinGrammar(cmdName, spec)
+  const old = spec.oldOptionStyle
+    ? expandOldStyle(cs, argv)
+    : builtin && OBSOLETE_COUNTS.has(cmdName)
+      ? expandObsoleteCount(cmdName, argv)
+      : null
   const scanArgv = old !== null ? old.argv : argv
   const scanOrigins = old !== null ? old.origins : argv.map((_, idx) => idx)
 
@@ -626,7 +639,6 @@ export function parseCommand(
     ambiguousValues: [],
   }
   const needsValueOptions: string[] = []
-  const builtin = isBuiltinGrammar(cmdName, spec)
   // Who owns a dashed word the spec does not declare. The caller already
   // answered that with unknownIsOperand.
   let noLongOptionParser: boolean
@@ -635,6 +647,7 @@ export function parseCommand(
   let digitOptions: boolean
   let equalsValues: boolean
   let inOrderOperands: boolean
+  let tapedOperands: boolean
   let spelledWords: ReadonlySet<string>
   let letterOptions: boolean
   let negativeNumbers: boolean
@@ -656,6 +669,7 @@ export function parseCommand(
     digitOptions = false
     equalsValues = false
     inOrderOperands = false
+    tapedOperands = false
     spelledWords = new Set()
     letterOptions = false
     negativeNumbers = false
@@ -687,6 +701,7 @@ export function parseCommand(
     digitOptions = builtin && DIGIT_OPTIONS.has(cmdName)
     equalsValues = builtin && EQUALS_SHORT_VALUES.has(cmdName)
     inOrderOperands = builtin && IN_ORDER_OPERANDS.has(cmdName)
+    tapedOperands = builtin && TAPED_OPERANDS.has(cmdName)
     spelledWords = (builtin ? SPELLED_WORDS[cmdName] : undefined) ?? new Set()
     letterOptions = builtin && LETTER_OPTIONS.has(cmdName)
     negativeNumbers = builtin && NEGATIVE_NUMBER_OPERANDS.has(cmdName)
@@ -715,7 +730,9 @@ export function parseCommand(
     rawArgs.push(word)
     rawIndices.push(scanOrigins[i] ?? -1)
     rawBases.push(base)
-    if (inOrderOperands || ownLoop) flagOccurrences(flags).push([OPERAND, word])
+    if (inOrderOperands || ownLoop || tapedOperands) {
+      flagOccurrences(flags).push([OPERAND, word])
+    }
   }
 
   const recordValues = (
@@ -1384,6 +1401,7 @@ export function parseCommand(
     typedDests,
     envDests,
     oldOptionNeedsValue: old !== null ? old.needsValue : null,
+    oldOptionRefusal: old !== null ? old.refusal : null,
     builtin,
     wordKinds,
     wordBases,

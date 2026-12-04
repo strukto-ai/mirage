@@ -1,9 +1,10 @@
 import logging
 import posixpath
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import timezone, tzinfo
 from functools import partial
+from itertools import accumulate
 
 from mirage.commands.builtin.generic.archive.extract import extract_dest
 from mirage.commands.builtin.generic.archive.walk import DirProbe, WalkFn
@@ -14,6 +15,7 @@ from mirage.commands.builtin.generic.tar.create import (
     check_directories,
     plan_create,
 )
+from mirage.commands.builtin.generic.tar.types import Notice
 from mirage.commands.builtin.utils.links import (
     dispatch_of,
     links_of,
@@ -27,6 +29,7 @@ from mirage.commands.builtin.utils.stream_host import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
+from mirage.commands.spec.constants import OPERAND
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.context import session_umask
@@ -71,6 +74,10 @@ class TarFlags:
     append: bool = False
     update: bool = False
     delete: bool = False
+    # -d compares each member with what stands in its place.
+    diff: bool = False
+    # -A adds other archives' blocks to this one.
+    catenate: bool = False
     auto_compress: bool = False
     absolute: bool = False
     preserve: bool = False
@@ -81,6 +88,15 @@ class TarFlags:
     null: bool = False
     wildcards: bool | None = None
     unanchored: bool = False
+    recursion: tuple[bool, ...] = ()
+    lists_recursion: tuple[bool, ...] = ()
+    lists_at: tuple[int, ...] = ()
+    # For each operand and each -T list, the list read after the last
+    # --recursion or --no-recursion typed before it, whose own such lines
+    # carry on to it; None where a typed one, or none, decides.
+    carried: tuple[int | None, ...] = ()
+    lists_carried: tuple[int | None, ...] = ()
+    unused: tuple[str, ...] = ()
 
     @property
     def sources(self) -> bool:
@@ -103,7 +119,16 @@ class _ExcludeFile:
     wildcards: bool
 
 
-_MODES = ("create", "extract", "list", "append", "update", "delete")
+_MODES = (
+    "create",
+    "extract",
+    "list",
+    "append",
+    "update",
+    "delete",
+    "diff",
+    "catenate",
+)
 _CODECS = ("gzip", "bzip2", "xz")
 _TYPED = (
     *_MODES,
@@ -194,6 +219,43 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TarFlags | IOResult:
             changes += 1
         else:
             lists_after.append(changes)
+    recursion: list[bool] = []
+    lists_recursion: list[bool] = []
+    lists_at: list[int] = []
+    # The positional options typed since the last name, which hold for
+    # no name if the line ends there.
+    unused: list[str] = []
+    recursive = True
+    carried: list[int | None] = []
+    lists_carried: list[int | None] = []
+    last_list: int | None = None
+    entered = iter(fl.as_paths("directory"))
+    for name, value in fl.occurrences(
+        OPERAND,
+        "recursion",
+        "no_recursion",
+        "files_from",
+        "exclude",
+        "directory",
+    ):
+        if name == OPERAND:
+            recursion.append(recursive)
+            carried.append(last_list)
+            unused = []
+        elif name == "files_from":
+            lists_recursion.append(recursive)
+            lists_at.append(len(recursion))
+            lists_carried.append(last_list)
+            last_list = len(lists_carried) - 1
+            unused = []
+        elif name == "exclude":
+            unused.append(f"--exclude '{value}'")
+        elif name == "directory":
+            unused.append(f"-C '{next(entered).raw_path}'")
+        elif value is True:
+            recursive = name == "recursion"
+            last_list = None
+            unused.append("--recursion" if recursive else "--no-recursion")
     return TarFlags(
         create=fl.as_bool("create"),
         list_only=fl.as_bool("list"),
@@ -210,6 +272,8 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TarFlags | IOResult:
         append=fl.as_bool("append"),
         update=fl.as_bool("update"),
         delete=fl.as_bool("delete"),
+        diff=fl.as_bool("diff"),
+        catenate=fl.as_bool("catenate"),
         auto_compress=fl.as_bool("auto_compress"),
         absolute=fl.as_bool("absolute_names"),
         preserve=fl.as_bool("preserve_permissions"),
@@ -219,6 +283,12 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TarFlags | IOResult:
         files_from=tuple(fl.as_paths("files_from")),
         null=fl.as_bool("null"),
         wildcards=wildcards_typed,
+        recursion=tuple(recursion),
+        lists_recursion=tuple(lists_recursion),
+        lists_at=tuple(lists_at),
+        carried=tuple(carried),
+        lists_carried=tuple(lists_carried),
+        unused=tuple(unused),
         unanchored=unanchored,
     )
 
@@ -273,6 +343,12 @@ class _Names:
     Args:
         names (list[tuple[str, PathSpec]]): each name and the directory
             it is read in.
+        recursion (list[bool]): for each name, whether it reaches what
+            lies under it.
+        at (list[int]): for each name, how many operands the line typed
+            before its list.
+        finals (list[bool]): for each list, whether a name reaches what
+            lies under it once the list's own lines have been read.
         notices (list[str]): what reading them said.
         status (int): the status those lines came to.
         failure (str | None): the line a list that cannot be read ends the
@@ -283,6 +359,9 @@ class _Names:
     notices: list[str]
     status: int
     failure: str | None = None
+    recursion: list[bool] = field(default_factory=list)
+    at: list[int] = field(default_factory=list)
+    finals: list[bool] = field(default_factory=list)
 
 
 async def _listed_names(
@@ -294,7 +373,9 @@ async def _listed_names(
 ) -> _Names:
     """The names in every ``-T`` list: a line each, blank lines passed
     over, or one per NUL under ``--null``. A line that starts with a dash
-    is an option, of which mirage reads ``-CDIR`` and ``--directory=DIR``.
+    is an option, of which mirage reads ``-CDIR``, ``--directory=DIR``,
+    ``--recursion`` and ``--no-recursion``; the last two hold for the
+    names after them, and past the list until the line types another.
 
     Args:
         flags (TarFlags): the parsed flags.
@@ -304,15 +385,25 @@ async def _listed_names(
         cwd (PathSpec): the working directory.
     """
     names: list[tuple[str, PathSpec]] = []
+    recursion: list[bool] = []
+    at: list[int] = []
     notices: list[str] = []
+    finals: list[bool] = []
     status = 0
-    for source, changes in zip(
-        flags.files_from, flags.lists_after, strict=True
+    for source, changes, typed, typed_before, carried in zip(
+        flags.files_from,
+        flags.lists_after,
+        flags.lists_recursion,
+        flags.lists_at,
+        flags.lists_carried,
+        strict=True,
     ):
+        recursive = typed if carried is None else finals[carried]
         try:
             data = await _whole(source, stream, stdin)
         except IsADirectoryError as exc:
             logger.debug("tar: -T %s: %s", source.raw_path, exc)
+            finals.append(recursive)
             continue
         except FS_ERRORS as exc:
             failure = cannot(source.raw_path, "stat", fs_strerror(exc))
@@ -325,18 +416,116 @@ async def _listed_names(
             line = decode_text(raw)
             if flags.null or not line.startswith("-"):
                 names.append((line, base))
+                recursion.append(recursive)
+                at.append(typed_before)
             elif line.startswith("--directory="):
                 base = PathSpec.from_str_path(
                     line[len("--directory=") :], cwd=base
                 )
             elif line.startswith("-C") and len(line) > 2:
                 base = PathSpec.from_str_path(line[2:].lstrip(), cwd=base)
+            elif line in ("--recursion", "--no-recursion"):
+                recursive = line == "--recursion"
             else:
                 notices.append(
                     f"tar: {source.raw_path}:{number}: unrecognized option"
                 )
                 status = constants.CREATE_ERROR_EXIT
-    return _Names(names, notices, status)
+        finals.append(recursive)
+    return _Names(
+        names, notices, status, recursion=recursion, at=at, finals=finals
+    )
+
+
+def _reaches_of(listed: _Names, flags: TarFlags) -> list[bool]:
+    """Whether each operand reaches what lies under it: as the options
+    typed before it say, or as the ``-T`` list read after them left it.
+
+    Args:
+        listed (_Names): what the lists named.
+        flags (TarFlags): the parsed flags.
+    """
+    reaches = []
+    for at, typed in enumerate(flags.recursion):
+        carried = flags.carried[at] if at < len(flags.carried) else None
+        reaches.append(typed if carried is None else listed.finals[carried])
+    return reaches
+
+
+def _typed_order(
+    listed: _Names,
+    named: list[PathSpec],
+    paths: list[PathSpec],
+    flags: TarFlags,
+) -> tuple[list[PathSpec], list[bool]]:
+    """The names to archive in the order the line gave them, a ``-T``
+    list's where the list was typed, and whether each reaches what lies
+    under it.
+
+    Args:
+        listed (_Names): what the lists named.
+        named (list[PathSpec]): each listed name as an operand.
+        paths (list[PathSpec]): the operands.
+        flags (TarFlags): the parsed flags.
+    """
+    operands: list[PathSpec] = []
+    recursion: list[bool] = []
+    reaches = _reaches_of(listed, flags)
+    taken = 0
+    for index in range(len(paths) + 1):
+        while taken < len(named) and listed.at[taken] <= index:
+            operands.append(named[taken])
+            recursion.append(listed.recursion[taken])
+            taken += 1
+        if index < len(paths):
+            operands.append(paths[index])
+            recursion.append(index >= len(reaches) or reaches[index])
+    return operands, recursion
+
+
+def matched(flags: TarFlags, counts: Sequence[int]) -> TarFlags:
+    """The flags once each typed operand has become the paths it matched,
+    a glob's several: every match keeps the ``--no-recursion`` its word
+    was typed under, and a ``-T`` list its place among them. Flags that
+    hold another count of operands than the paths came from (the names
+    ``-t``, ``-x`` and ``--delete`` take, which are no paths) stay as
+    they are.
+
+    Args:
+        flags (TarFlags): the parsed flags, a recursion flag an operand.
+        counts (Sequence[int]): how many paths each typed operand became.
+    """
+    if len(counts) != len(flags.recursion):
+        return flags
+    starts = [0, *accumulate(counts)]
+    recursion = tuple(
+        flags.recursion[at]
+        for at, count in enumerate(counts)
+        for _ in range(count)
+    )
+    carried = tuple(
+        flags.carried[at] if at < len(flags.carried) else None
+        for at, count in enumerate(counts)
+        for _ in range(count)
+    )
+    lists_at = tuple(starts[min(at, len(counts))] for at in flags.lists_at)
+    return replace(
+        flags, recursion=recursion, carried=carried, lists_at=lists_at
+    )
+
+
+def _alone(listed: _Names, flags: TarFlags) -> list[JsonValue]:
+    """Which selectors name a member alone, each typed after a
+    ``--no-recursion``: the ``-T`` names, then the operands.
+
+    Args:
+        listed (_Names): what the lists named.
+        flags (TarFlags): the parsed flags.
+    """
+    return [
+        not reaches
+        for reaches in [*listed.recursion, *_reaches_of(listed, flags)]
+    ]
 
 
 def _selector_views(listed: _Names, selectors: list[str]) -> list[JsonValue]:
@@ -444,10 +633,11 @@ async def tar(
 ) -> tuple[ByteSource | None, IOResult]:
     """Plan what the host decides and run mirage-rs's tar over it: ``-c``,
     ``-r`` and ``-u`` walk their operands and check every ``-C`` here,
-    then the engine encodes; ``-t``, ``-x`` and ``--delete`` check every
-    ``-C`` here, and the engine reads the archive and writes what it
-    extracts where the last ``-C`` or the working directory says, on
-    whichever mount owns it.
+    then the engine encodes; ``-A`` hands the engine the archives it
+    adds; ``-t``, ``-x``, ``-d`` and ``--delete`` check every ``-C``
+    here, and the engine reads the archive and writes what it extracts,
+    or reads what it compares, where the last ``-C`` or the working
+    directory says, on whichever mount owns it.
 
     Args:
         paths (list[PathSpec]): ``-c``'s operands, glob-resolved and
@@ -501,6 +691,8 @@ async def tar(
         "typed": _typed_config(flags.typed),
         "absolute": flags.absolute,
         "numeric": flags.numeric,
+        "notices": [byte_view(line) for line in listed.notices],
+        "status": listed.status,
     }
     rules = await _exclusions(flags, stream, stdin)
     if isinstance(rules, str) and not flags.sources:
@@ -536,7 +728,7 @@ async def tar(
                         ]
                     ),
                 )
-        operands = [*named, *paths]
+        operands, reaches = _typed_order(listed, named, paths, flags)
         made = (
             partial(_make_archive, dispatch, archive)
             if flags.create
@@ -563,7 +755,29 @@ async def tar(
             leading_status=listed.status,
             compressed=codec is not None,
             make_archive=made,
+            recursion=reaches,
         )
+        if (
+            flags.create
+            and flags.unused
+            and plan.write
+            and len(flags.recursion) == len(paths)
+        ):
+            # tar still writes the archive, then fails for the options
+            # that came too late to hold for any name. Only a line read
+            # with its operands in place can say which those are.
+            idle = [
+                constants.POSITIONAL_UNUSED,
+                *(f"tar: {option} has no effect" for option in flags.unused),
+            ]
+            plan = replace(
+                plan,
+                notices=(
+                    *plan.notices,
+                    *(Notice(line, len(plan.members)) for line in idle),
+                ),
+                exit_code=constants.CREATE_ERROR_EXIT,
+            )
         if not plan.write:
             return None, IOResult(
                 exit_code=plan.exit_code,
@@ -621,11 +835,27 @@ async def tar(
             "unavailable": unavailable,
         }
         host = StreamHost(reads, stream, None, dispatch, cwd, dash=False)
+    elif flags.catenate:
+        named = [_listed_operand(name, base) for name, base in listed.names]
+        archives, _ = _typed_order(listed, named, paths, flags)
+        # An empty name adds nothing, and tar says nothing of it.
+        added = [path for path in archives if path.raw_path]
+        config |= {
+            "mode": "catenate",
+            "output": byte_view(archive.virtual),
+            "archives": [byte_view(path.raw_path) for path in added],
+            "places": [byte_view(path.virtual) for path in added],
+            "probe": archive.walk_error is None,
+        }
+        host = StreamHost(
+            [archive, *added], stream, stdin, dispatch, cwd, dash=False
+        )
     elif flags.delete:
         config |= {
             "mode": "delete",
             "output": byte_view(archive.virtual),
             "selectors": _selector_views(listed, selectors),
+            "exact": _alone(listed, flags),
             "wildcards": flags.wildcards,
             "unanchored": flags.unanchored,
             "probe": archive.walk_error is None,
@@ -643,15 +873,21 @@ async def tar(
             for rule in (rules if isinstance(rules, list) else ())
         ]
         config |= {
-            "mode": "list" if flags.list_only else "extract",
+            "mode": "list"
+            if flags.list_only
+            else "diff"
+            if flags.diff
+            else "extract",
             "probe": archive.walk_error is None,
             "exclusions": exclusions,
             "selectors": _selector_views(listed, selectors),
+            "exact": _alone(listed, flags),
             "wildcards": flags.wildcards,
             "unanchored": flags.unanchored,
             "preserve": flags.preserve,
             "umask": umask if set_attrs is not None else None,
             "touch": flags.touch,
+            "dereference": flags.deref,
             "to_stdout": flags.to_stdout,
             "base": byte_view(extract_dest(dest, cwd).rstrip("/")),
             "refusal": [byte_view(line) for line in refusal],
@@ -718,8 +954,8 @@ async def tar_generic(
 def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
     """A tar line hands a link operand to its planner as given, which
     reads ``-h`` itself, reads below what it archives under ``-c``, ``-r``
-    and ``-u``, and writes to create, change or extract, not to list or
-    extract to stdout.
+    and ``-u``, and writes to create, change or extract, not to list,
+    compare or extract to stdout.
 
     Args:
         fl (FlagView): spec-validated view over the raw flag kwargs.
@@ -733,5 +969,6 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
         reads_subtree=sources,
         writes=sources
         or fl.as_bool("delete")
+        or fl.as_bool("catenate")
         or (fl.as_bool("extract") and not fl.as_bool("to_stdout")),
     )

@@ -170,6 +170,7 @@ GNU_LONG_OPTIONS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("--update",),
         ("--verbose",),
         ("--keep-directory-symlink",),
+        ("--context",),
         ("--help",),
         ("--version",),
     ),

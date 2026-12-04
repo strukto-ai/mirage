@@ -304,63 +304,47 @@ impl Compare {
     }
 
     /// Where in `record` the bytes `extract` answers are.
-    fn key_range(&self, record: &[u8], key: &Key) -> (usize, usize) {
+    pub(super) fn key_range(&self, record: &[u8], key: &Key) -> (usize, usize) {
         let n = record.len();
-        let Some((lead, content)) = self.field_start(record, key.start_field) else {
+        let Some(base) = self.field_base(record, key.start_field, key.start_skip) else {
             return (n, n);
         };
-        let base = if key.start_skip { content } else { lead };
         let start = base.saturating_add(key.start_char.saturating_sub(1)).min(n);
         let end = match (key.end_field, key.end_char) {
             (None, _) => n,
             (Some(field), None | Some(0)) => self.field(record, field).map_or(n, |(_, _, end)| end),
-            (Some(field), Some(chars)) => {
-                self.field_start(record, field)
-                    .map_or(n, |(lead, content)| {
-                        (if key.end_skip { content } else { lead })
-                            .saturating_add(chars)
-                            .min(n)
-                    })
-            }
+            (Some(field), Some(chars)) => self
+                .field_base(record, field, key.end_skip)
+                .map_or(n, |base| base.saturating_add(chars).min(n)),
         };
         (start, end.max(start))
     }
 
-    /// Where field `number` (from 1) starts, as (lead, content), reading no
-    /// further than its leading blanks, so a key never scans a long field it
-    /// does not end in.
-    fn field_start(&self, record: &[u8], number: usize) -> Option<(usize, usize)> {
-        let previous = number.checked_sub(1)?;
-        if previous == 0 {
-            return self.first_field_start(record);
-        }
-        let (_, _, end) = self.field(record, previous)?;
-        match self.field_sep {
-            Some(_) => (end < record.len()).then_some((end + 1, end + 1)),
-            None if end < record.len() => {
-                let content = end
-                    + record[end..]
-                        .iter()
-                        .position(|&byte| !is_blank(byte))
-                        .unwrap_or(record.len() - end);
-                Some((end, content))
+    /// Where a position counted in field `number` (from 1) starts: at the
+    /// field's first byte, or under `skip` past the blanks from there,
+    /// which run on through a separator that is a blank. It reads no
+    /// further than those blanks, so a key never scans a long field it does
+    /// not end in.
+    fn field_base(&self, record: &[u8], number: usize, skip: bool) -> Option<usize> {
+        let lead = match number.checked_sub(1)? {
+            0 if self.field_sep.is_none() && record.is_empty() => return None,
+            0 => 0,
+            previous => {
+                let (_, _, end) = self.field(record, previous)?;
+                if end >= record.len() {
+                    return None;
+                }
+                end + usize::from(self.field_sep.is_some())
             }
-            None => None,
-        }
-    }
-
-    fn first_field_start(&self, record: &[u8]) -> Option<(usize, usize)> {
-        match self.field_sep {
-            Some(_) => Some((0, 0)),
-            None if record.is_empty() => None,
-            None => Some((
-                0,
-                record
-                    .iter()
-                    .position(|&byte| !is_blank(byte))
-                    .unwrap_or(record.len()),
-            )),
-        }
+        };
+        Some(if skip {
+            lead + record[lead..]
+                .iter()
+                .position(|&byte| !is_blank(byte))
+                .unwrap_or(record.len() - lead)
+        } else {
+            lead
+        })
     }
 
     /// Field `number` (from 1) as (lead, content, end): with `-t` every
@@ -472,7 +456,7 @@ fn compare_keys(a: &[u8], b: &[u8], mods: &Mods) -> Ordering {
 
 /// `-M`: the first three bytes after the blanks, folded,
 /// against the month names; anything else is month 0.
-fn month(field: &[u8]) -> usize {
+pub(super) fn month(field: &[u8]) -> usize {
     let start = field
         .iter()
         .position(|&byte| !is_blank(byte))
@@ -579,9 +563,43 @@ impl FieldScan {
 struct KeyScan {
     start: Option<usize>,
     field: FieldScan,
+    /// How far the blanks after a separator have been skipped.
+    skipped: Option<usize>,
 }
 
 impl KeyScan {
+    /// Where a position counted from a field's `lead` starts: there, or
+    /// under `skip` past its blanks, which `content` is where blanks
+    /// separate the fields and which are skipped from `lead` under `-t`.
+    fn base(
+        &mut self,
+        record: &[u8],
+        separated: bool,
+        skip: bool,
+        (lead, content): (usize, usize),
+        bytes: &mut usize,
+    ) -> Option<usize> {
+        if !skip {
+            return Some(lead);
+        }
+        if !separated {
+            return Some(content);
+        }
+        let at = self.skipped.unwrap_or(lead);
+        let end = record.len().min(at.saturating_add(*bytes));
+        let stop = record[at..end]
+            .iter()
+            .position(|&byte| !is_blank(byte))
+            .map_or(end, |gap| at + gap);
+        *bytes -= stop - at;
+        if stop == end && end < record.len() {
+            self.skipped = Some(stop);
+            return None;
+        }
+        self.skipped = None;
+        Some(stop)
+    }
+
     fn step(
         &mut self,
         record: &[u8],
@@ -597,7 +615,13 @@ impl KeyScan {
             let (lead, content, _) =
                 self.field
                     .seek(record, separator, key.start_field, true, bytes)?;
-            let base = if key.start_skip { content } else { lead };
+            let base = self.base(
+                record,
+                separator.is_some(),
+                key.start_skip,
+                (lead, content),
+                bytes,
+            )?;
             self.start = Some(base.saturating_add(key.start_char.saturating_sub(1)).min(n));
             self.field = FieldScan::default();
         }
@@ -610,9 +634,15 @@ impl KeyScan {
             if chars == 0 {
                 end
             } else {
-                (if key.end_skip { content } else { lead })
-                    .saturating_add(chars)
-                    .min(n)
+                self.base(
+                    record,
+                    separator.is_some(),
+                    key.end_skip,
+                    (lead, content),
+                    bytes,
+                )?
+                .saturating_add(chars)
+                .min(n)
             }
         } else {
             n

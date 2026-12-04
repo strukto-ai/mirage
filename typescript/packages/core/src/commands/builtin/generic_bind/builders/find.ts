@@ -61,6 +61,8 @@ export function findWalk(
   const stopped: string[] = []
   // The entry a -quit was reached on, which ends the line.
   const quit: string[] = []
+  // The actions each row reached, taken as the generic records the row.
+  const reached = new Map<string, readonly number[]>()
   return findGeneric(
     resolved,
     texts,
@@ -90,6 +92,7 @@ export function findWalk(
           follow: follow ? links : null,
           links,
           stopped: quit,
+          reached,
           loops,
           listing: (read, p) => budget.listing(read, p),
           root: start,
@@ -108,5 +111,10 @@ export function findWalk(
     () => loops.splice(0),
     () => stopped.splice(0),
     () => quit.length > 0,
+    (key) => {
+      const places = reached.get(key)
+      reached.delete(key)
+      return places
+    },
   )
 }

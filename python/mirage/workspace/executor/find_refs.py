@@ -12,12 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Callable
+
 from mirage.shell.bytes import encode_text
 from mirage.types import FileStat, PathSpec
 from mirage.utils.dates import iso_timestamp
 from mirage.utils.path import CycleError
 from mirage.utils.quote import quote_arg
 from mirage.view.types import StatPath
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.expand.classify.path import classify_bare_path
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
@@ -94,6 +97,82 @@ async def reference_stat(
     return merge_overlay_stat(namespace.meta_for(target), stat)
 
 
+def entry_paths(
+    links: NamespaceReader, follow: bool
+) -> Callable[[str], tuple[str, ...]]:
+    """The paths an entry is, as ``-samefile`` compares it with where
+    its reference leads: the entry with every link above its name
+    followed, and under a walk that follows links (``-L``, ``-follow``)
+    where the name leads too. The first stays in, since a link that
+    leads nowhere is itself, as GNU's stat falls back to it.
+
+    Args:
+        links (NamespaceReader): the session's links.
+        follow (bool): whether the walk follows the links it meets.
+    """
+
+    def paths(virtual: str) -> tuple[str, ...]:
+        own = links.follow_parent(virtual)
+        return (links.follow(virtual), own) if follow else (own,)
+
+    return paths
+
+
+async def resolve_same_files(
+    refs: list[str],
+    registry: MountRegistry,
+    cwd: str,
+    stat_path: StatPath,
+    namespace: Namespace | None = None,
+    follow: bool = False,
+    utf8: bool = False,
+) -> tuple[list[str], tuple[int, bytes] | None]:
+    """Where each ``-samefile FILE`` reference leads.
+
+    No backend numbers its files, so one file is one path: the reference
+    with every link above its name followed, and the name too under
+    ``-H`` or ``-L`` unless it leads nowhere, as GNU's stat falls back
+    to the link. A reference that does not exist is GNU's error, exit 1,
+    and no walk runs; so is a symlink loop under a policy that follows.
+
+    Args:
+        refs (list[str]): the reference operands, in expression order.
+        registry (MountRegistry): mount registry, for classification.
+        cwd (str): the session's working directory.
+        stat_path (StatPath): the dispatcher's stat probe.
+        namespace (Namespace | None): the name plane, whose node table
+            holds the links.
+        follow (bool): whether the leading ``-H``/``-L`` follows a
+            reference that is a symlink.
+        utf8 (bool): the line runs under a UTF-8 locale.
+
+    Returns:
+        The paths and None, or an empty list and, for the first reference
+        that does not exist, its place among them and the error line.
+    """
+    links = namespace.session_links() if namespace is not None else None
+    paths: list[str] = []
+    for place, ref in enumerate(refs):
+        if not ref:
+            return [], (place, missing_reference_line(ref, utf8))
+        scope = classify_bare_path(ref, registry, cwd)
+        virtual = scope.virtual if isinstance(scope, PathSpec) else ref
+        try:
+            stat = await reference_stat(virtual, stat_path, namespace, follow)
+            if stat is None:
+                return [], (place, missing_reference_line(ref, utf8))
+            if links is None:
+                paths.append(virtual)
+                continue
+            led = links.follow(virtual) if follow else None
+            if led is None or await stat_path(led) is None:
+                led = links.follow_parent(virtual)
+            paths.append(led)
+        except CycleError:
+            return [], (place, loop_reference_line(ref, utf8))
+    return paths, None
+
+
 async def resolve_newer_refs(
     refs: list[str],
     registry: MountRegistry,
@@ -133,6 +212,8 @@ async def resolve_newer_refs(
     """
     times: list[float] = []
     for ref in refs:
+        if not ref:
+            return [], missing_reference_line(ref, utf8)
         scope = classify_bare_path(ref, registry, cwd)
         virtual = scope.virtual if isinstance(scope, PathSpec) else ref
         try:

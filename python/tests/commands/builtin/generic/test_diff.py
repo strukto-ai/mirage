@@ -491,6 +491,30 @@ def test_parse_flags_refuses_what_diffutils_refuses(
             "diff: nope: No such file or directory\n",
             2,
         ),
+        (
+            "printf 'a\\nb\\n' | diff --from-file=- -y - x",
+            "a\t\t\t\t\t\t\t\ta\nb\t\t\t\t\t\t\t\tb\n",
+            "diff: -: Bad file descriptor\n",
+            2,
+        ),
+        (
+            "printf 'a\\nb\\n' | diff --from-file=- -y --suppress-common-lines - x",
+            "",
+            "",
+            0,
+        ),
+        (
+            "printf 'a\\nb\\n' | diff --to-file=- -y - y",
+            "a\t\t\t\t\t\t\t\ta\nb\t\t\t\t\t\t\t\tb\n",
+            "diff: -: Bad file descriptor\n",
+            2,
+        ),
+        (
+            "printf 'a\\nb\\n' | diff --from-file=- --unchanged-line-format=%L - x",
+            "a\nb\n",
+            "diff: -: Bad file descriptor\n",
+            2,
+        ),
     ],
 )
 async def test_from_file_and_to_file_compare_one_file_with_each_operand(
@@ -613,7 +637,7 @@ async def test_exclusions_and_comparisons_share_one_stdin_cursor():
         stat_fn=_file_stat,
         flags=DiffFlags(
             from_file=_operand("-", "/d/-"),
-            exclude_from=(_operand("-", "/d/-"),),
+            exclude_from=((_operand("-", "/d/-"), False),),
         ),
         stdin=b"a\n",
     )
@@ -1560,6 +1584,3419 @@ GNU_DIFF = [
         "",
         0,
     ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --i"
+        "fdef=FOO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nb\\nc\\n' > y; diff "
+        "-D FOO x y; echo rc=$?",
+        "a\nb\n#ifdef FOO\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nc\\n' > y; diff "
+        "-D FOO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#endif /* ! FOO */\nc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\n' > y; diff -D FOO x y; echo rc=$?",
+        "a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > x; printf 'a\\nc' > y; diff -D FOO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -DF"
+        "OO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "x y; echo rc=$?",
+        "rc=2\n",
+        "diff: missing operand after 'y'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -u x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -D BAR x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -D option value '#ifndef BAR\n"
+        "%<#endif /* ! BAR */\n"
+        "'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "'A B' x y; echo rc=$?",
+        "a\n#ifndef A B\nb\n#else /* A B */\nc\n#endif /* A B */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%L' x y; echo rc=$?",
+        "a\nb\nc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='[%l]%%\\n' x y; echo rc=$?",
+        "[a]%\\n[b]%\\n[c]%\\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-line-format='-%L' --new-line-format='+%L' --unc"
+        "hanged-line-format=' %L' x y; echo rc=$?",
+        " a\n-b\n+c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-line-format='%dn:%L' --new-line-format='%dn>%L' x y; echo rc=$?",
+        "a\n2:b\n2>c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --u"
+        "nchanged-line-format='' --old-line-format='%3dn %L"
+        "' --new-line-format='%-3dn|%L' x y; echo rc=$?",
+        "  2 b\n2  |c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%xn %on %Xn %L' x y; echo rc=$?",
+        "1 1 1 a\n2 2 2 b\n2 2 2 c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%c'\"'\"'x'\"'\"'%L' x y; echo rc=$?",
+        "xa\nxb\nxc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%c'\"'\"'\\101'\"'\"'%l\\n' x y; echo rc=$?",
+        "Aa\\nAb\\nAc\\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%q' x y; echo rc=$?",
+        "%q%q%qrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%' x y; echo rc=$?",
+        "%%%rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > x; printf 'a\\nc' > y; diff --line-"
+        "format='<%l>\\n' x y; echo rc=$?",
+        "<a>\\n<b>\\n<c>\\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > x; printf 'a\\nc' > y; diff --line-"
+        "format='<%L>' x y; echo rc=$?",
+        "<a\n><b><c>rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-group-format='<%<' --new-group-format='>%>' --u"
+        "nchanged-group-format='' x y; echo rc=$?",
+        "<b\n>c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "hanged-group-format='CHG %< TO %>' --unchanged-gro"
+        "up-format='=%=' x y; echo rc=$?",
+        "=a\nCHG b\n TO c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nc\\nd\\n' > y; di"
+        "ff --old-group-format='OLD %<' --new-group-format="
+        "'NEW %>' --unchanged-group-format='SAME %=' --chan"
+        "ged-group-format='CH %<%>' x y; echo rc=$?",
+        "SAME a\nOLD b\nSAME c\nNEW d\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format='%de-%dl,%df-%dm %dn %dN"
+        ":%<%>' --unchanged-group-format='' x y; echo rc=$?",
+        "1-2,2-3 1 1:b\nX\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nY\\nc\\n' > y; diff --changed-grou"
+        "p-format='%dE-%dL,%dF-%dM %dN:' --unchanged-group-format='' x y; rc=$?; echo;"
+        " echo rc=$rc",
+        "1-3,2-4 2:\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format='%(f=l?one:many) %(N=M?e"
+        "q:ne)\\n' --unchanged-group-format='' x y; echo rc=$?",
+        "one ne\\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format='%(f=2?two:not)\\n' --unc"
+        "hanged-group-format='' x y; echo rc=$?",
+        "two\\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-group-format='%q' x y; echo rc=$?",
+        "a\n%qc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "hanged-group-format='%<' -u x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%L' -c x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO --line-format='%L' x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%L' --old-line-format='-%L' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --old-line-format option value '-%L'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "hanged-group-format='%<%>' --line-format='(%l)\\n' x y; echo rc=$?",
+        "(a)\\n(b)\\n(c)\\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --u"
+        "nchanged-group-format='U:%=' x y; echo rc=$?",
+        "U:a\nb\nc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --n"
+        "ew-line-format='N:%L' x y; echo rc=$?",
+        "a\nb\nN:c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-line-format='O:%L' x y; echo rc=$?",
+        "a\nO:b\nc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --u"
+        "nchanged-line-format='U:%L' x y; echo rc=$?",
+        "U:a\nb\nc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -d "
+        "x y; echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --m"
+        "inimal x y; echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -du"
+        " x y | tail -n +3; echo rc=$?",
+        "@@ -1,2 +1,2 @@\n a\n-b\n+c\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=4 -t x y; echo rc=$?",
+        "1c1\n< a   b\n---\n> a   c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=4 x y; echo rc=$?",
+        "1c1\n< a\tb\n---\n> a\tc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=0 -t x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize '0'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=x -t x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize -t x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize '-t'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=3 -y -W 30 x y; echo rc=$?",
+        "a\tb\t\t\t  |\ta\tc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=2 -T x y; echo rc=$?",
+        "1c1\n<\ta\tb\n---\n>\ta\tc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a   b\\n' > y; diff --"
+        "tabsize=4 -E x y; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a       b\\n' > y; dif"
+        "f --tabsize=4 -E x y; echo rc=$?",
+        "1c1\n< a\tb\n---\n> a       b\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=4 -tu x y | tail -n +3; echo rc=$?",
+        "@@ -1 +1 @@\n-a   b\n+a   c\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/a; diff --igno"
+        "re-file-name-case p q; echo rc=$?",
+        "diff --ignore-file-name-case p/A q/a\n1c1\n< 1\n---\n> 2\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/a; diff p q; echo rc=$?",
+        "Only in p: A\nOnly in q: a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 1 > q/a; diff --igno"
+        "re-file-name-case p q; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/a; diff --igno"
+        "re-file-name-case --no-ignore-file-name-case p q; echo rc=$?",
+        "Only in p: A\nOnly in q: a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/a; echo 3 > q/"
+        "A; diff --ignore-file-name-case p q; echo rc=$?",
+        "diff --ignore-file-name-case p/A q/A\n"
+        "1c1\n"
+        "< 1\n"
+        "---\n"
+        "> 3\n"
+        "Only in q: a\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 1 > p/b; echo 2 > q/"
+        "a; echo 2 > q/B; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/A and q/a differ\nFiles p/b and q/B differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/a; diff --igno"
+        "re-file-name-case -r -u p q | grep -v '^[-+][-+][-+]'; echo rc=$?",
+        "diff --ignore-file-name-case -r -u p/A q/a\n"
+        "@@ -1 +1 @@\n"
+        "-1\n"
+        "+2\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/A; echo 2 > a; diff --ignore-f"
+        "ile-name-case p a; echo rc=$?",
+        "1c1\n< 1\n---\n> 2\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > p/b; echo 2 > q/"
+        "b; diff -S b p q; echo rc=$?",
+        "diff -S b p/b q/b\n1c1\n< 1\n---\n> 2\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > p/b; echo 2 > q/"
+        "a; echo 2 > q/b; diff -S b p q; echo rc=$?",
+        "diff -S b p/b q/b\n1c1\n< 1\n---\n> 2\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > p/b; echo 2 > q/"
+        "a; echo 2 > q/b; diff --starting-file=b p q; echo rc=$?",
+        "diff '--starting-file=b' p/b q/b\n1c1\n< 1\n---\n> 2\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > p/c; echo 2 > q/"
+        "a; echo 2 > q/c; diff -S b p q; echo rc=$?",
+        "diff -S b p/c q/c\n1c1\n< 1\n---\n> 2\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 2 > q/a; diff -S z p q; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 2 > q/a; diff -S p q; echo rc=$?",
+        "rc=2\n",
+        "diff: missing operand after 'q'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir -p p/d q/d; echo 1 > p/a; echo 2 > q/a; echo"
+        " 1 > p/d/a; echo 2 > q/d/a; echo 1 > p/d/z; echo 2"
+        " > q/d/z; diff -r -S c p q; echo rc=$?",
+        "diff -r -S c p/d/a q/d/a\n"
+        "1c1\n"
+        "< 1\n"
+        "---\n"
+        "> 2\n"
+        "diff -r -S c p/d/z q/d/z\n"
+        "1c1\n"
+        "< 1\n"
+        "---\n"
+        "> 2\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/B; echo 2 > q/B; echo 1 > p/"
+        "a; echo 2 > q/a; diff -S b --ignore-file-name-case p q; echo rc=$?",
+        "diff -S b --ignore-file-name-case p/B q/B\n"
+        "1c1\n"
+        "< 1\n"
+        "---\n"
+        "> 2\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'b\\n' > y; diff -S b x y; echo rc=$?",
+        "1c1\n< a\n---\n> b\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --i"
+        "fdef=FOO --ifdef=BAR x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -D option value '#ifndef BAR\n"
+        "%<#endif /* ! BAR */\n"
+        "'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -D FOO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO --old-group-format='X' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --old-group-format option value 'X'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-group-format='X' -D FOO x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -D option value '#ifndef FOO\n"
+        "%<#endif /* ! FOO */\n"
+        "'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO --new-group-format='X' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --new-group-format option value 'X'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO --changed-group-format='X' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --changed-group-format option value 'X'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO --unchanged-group-format='X' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --unchanged-group-format option value 'X'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO --unchanged-group-format='%=' x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --n"
+        "ew-group-format='X' -D FOO x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -D option value '#ifdef FOO\n"
+        "%>#endif /* FOO */\n"
+        "'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-line-format='X' --old-line-format='X' x y; echo rc=$?",
+        "a\nXc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-line-format='X' --old-line-format='Y' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --old-line-format option value 'Y'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --n"
+        "ew-line-format='X' --new-line-format='Y' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --new-line-format option value 'Y'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --u"
+        "nchanged-line-format='X' --unchanged-line-format='Y' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --unchanged-line-format option value 'Y'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='A' --line-format='B' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --line-format option value 'B'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-line-format='-%L' --line-format='%L' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --line-format option value '%L'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --new-line-format='%L' --l"
+        "ine-format='%L' x y; rc=$?; echo; echo rc=$rc",
+        "a\nb\nc\n\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --u"
+        "nchanged-line-format='U' --line-format='%L' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --line-format option value '%L'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-group-format='A' --old-group-format='B' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --old-group-format option value 'B'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --n"
+        "ew-group-format='A' --new-group-format='B' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --new-group-format option value 'B'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "hanged-group-format='A' --changed-group-format='B' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --changed-group-format option value 'B'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --u"
+        "nchanged-group-format='A' --unchanged-group-format"
+        "='B' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --unchanged-group-format option value 'B'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-line-format='X' --old-line-format='Y' -u x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --old-line-format option value 'Y'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "x --old-line-format='X' --old-line-format='Y' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-line-format='X' --old-line-format='Y' -W x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --old-line-format option value 'Y'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -q x y; echo rc=$?",
+        "Files x and y differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -y x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -e x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -n "
+        "--line-format=%L x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --n"
+        "ormal --line-format=%L x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -p x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -F a x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -U x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nb\\n' > y; diff -D "
+        "FOO -s x y; echo rc=$?",
+        "a\nb\nFiles x and y are identical\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nb\\n' > y; diff --line-format='[%l]' x y; "
+        "rc=$?; echo; echo rc=$rc",
+        "[a][b]\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff --line-format='[%l]' x x; rc=$?; echo; echo rc=$r"
+        "c",
+        "[a][b]\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '' > x; printf '' > y; diff -D FOO x y; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '' > x; printf 'a\\n' > y; diff -D FOO x y; echo rc=$?",
+        "#ifdef FOO\na\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf '' > y; diff -D FOO x y; echo rc=$?",
+        "#ifndef FOO\na\n#endif /* ! FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > q/a; echo 1 > p/"
+        "b; echo 2 > q/b; echo 3 > p/c; diff -D FOO p q; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > q/a; echo 1 > p/"
+        "b; echo 2 > q/b; diff -r --line-format='%L' p q; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > q/a; diff -s -D "
+        "FOO p q; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 2 > q/b; diff -N -D "
+        "FOO p q; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "printf 'a\\n\\nb\\n' > x; printf 'a\\nb\\n' > y; diff -"
+        "B -D FOO x y; echo rc=$?",
+        "a\n\nb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n\\nb\\n' > x; printf 'a\\nb\\n' > y; diff -"
+        "B --old-group-format='OLD %<' --unchanged-group-fo"
+        "rmat='SAME %=' x y; echo rc=$?",
+        "SAME a\n\nb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nzz\\nb\\n' > x; printf 'a\\nb\\nc\\n' > y; d"
+        "iff -I zz --old-group-format='OLD %<' --new-group-"
+        "format='NEW %>' --unchanged-group-format='SAME %=' x y; echo rc=$?",
+        "SAME a\nzz\nb\nNEW c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nzz\\nb\\n' > x; printf 'a\\nb\\n' > y; diff"
+        " -I zz --line-format='%dn %L' x y; echo rc=$?",
+        "1 a\n2 zz\n3 b\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nzz\\nb\\n' > x; printf 'a\\nzy\\nb\\n' > y; "
+        "diff -I 'z.' --changed-group-format='CH %<%>' --un"
+        "changed-group-format='SAME %=' x y; echo rc=$?",
+        "SAME a\nzz\nb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'A\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -i "
+        "--line-format='%L' x y; echo rc=$?",
+        "A\nb\nc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'A\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -i "
+        "--unchanged-group-format='%<|%>|%=' --changed-grou"
+        "p-format='' x y; echo rc=$?",
+        "A\n|a\n|A\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'A\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -i "
+        "--old-line-format='O%L' --new-line-format='N%L' --"
+        "unchanged-line-format='U%L' --unchanged-group-form"
+        "at='%<|%>|%=' --changed-group-format='%=|%<|%>' x y; echo rc=$?",
+        "OA\n|Na\n|UA\nUb\n|Ob\n|Nc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nb\\nc\\n' > y; diff "
+        "--old-line-format='O%L' --new-line-format='N%L' --"
+        "unchanged-line-format='U%L' --new-group-format='[%"
+        "<|%>|%=]' x y; echo rc=$?",
+        "Ua\nUb\n[|Nc\n|]rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nb\\n' > y; diff "
+        "--old-line-format='O%L' --new-line-format='N%L' --"
+        "unchanged-line-format='U%L' --old-group-format='[%"
+        "<|%>|%=]' x y; echo rc=$?",
+        "Ua\nUb\n[Oc\n||Uc\n]rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t "
+        "--line-format='%L' x y; echo rc=$?",
+        "a       b\na       c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t --tabsize=3 --line-form"
+        "at='<%l>' x y; rc=$?; echo; echo rc=$rc",
+        "<a  b><a  c>\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -T "
+        "--line-format='%L' x y; echo rc=$?",
+        "a\tb\na\tc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t "
+        "-D FOO x y; echo rc=$?",
+        "#ifndef FOO\n"
+        "a       b\n"
+        "#else /* FOO */\n"
+        "a       c\n"
+        "#endif /* FOO */\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\r\\nb\\r\\n' > x; printf 'a\\nc\\n' > y; diff"
+        " --strip-trailing-cr --line-format='<%l>' x y | od"
+        " -c | head -5; echo rc=$?",
+        "0000000   <   a   >   <   b   >   <   c   >\n0000011\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\na\\n' > x; printf 'a\\ny\\n' > y; diff --l"
+        "ine-format='%dn %L' x y; echo rc=$?",
+        "1 x\n2 a\n2 y\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\na\\n' > x; printf 'a\\ny\\n' > y; diff --u"
+        "nchanged-line-format='%dn %L' --old-line-format='%"
+        "dn< %L' --new-line-format='%dn> %L' x y; echo rc=$?",
+        "1< x\n2 a\n2> y\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%5.3dn|%-5dn|%05dn|%.0dn|%L' x y; echo rc=$?",
+        "  001|1    |00001|1|a\n"
+        "  002|2    |00002|2|b\n"
+        "  002|2    |00002|2|c\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format=\"%'dn|%-'5dn|%0-5dn|%-05dn|%L\" x y; echo rc=$?",
+        "1|1    |1    |1    |a\n"
+        "2|2    |2    |2    |b\n"
+        "2|2    |2    |2    |c\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%+dn|% dn|%#xn|%5n|%dq|%L' x y; echo rc=$?",
+        "%+dn|% dn|%#xn|%5n|%dq|a\n"
+        "%+dn|% dn|%#xn|%5n|%dq|b\n"
+        "%+dn|% dn|%#xn|%5n|%dq|c\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%5.dn|%.dn|%.5xn|%10.5Xn|%5on|%L' x y; echo rc=$?",
+        "    1|1|00001|     00001|    1|a\n"
+        "    2|2|00002|     00002|    2|b\n"
+        "    2|2|00002|     00002|    2|c\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%d|%dN|%in|%un|%5|%L' x y; echo rc=$?",
+        "%d|%dN|%in|%un|%5|a\n"
+        "%d|%dN|%in|%un|%5|b\n"
+        "%d|%dN|%in|%un|%5|c\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%--5dn|%00dn|%1234567dn' x y | wc -c; echo rc=$?",
+        "3703725\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 300 > x; seq 1 300 > y; echo z >> y; diff --"
+        "unchanged-line-format='' --new-line-format='%xn %X"
+        "n %on %dn%L' x y; echo rc=$?",
+        "12d 12D 455 301z\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format=\"%c'ab'|%c''|%c'\\\\'|%c'''|%c'\\\\8'|%L\" x"
+        " y; echo rc=$?",
+        "%c'ab'|%c''|%c'\\'|%c'''|%c'\\8'|a\n"
+        "%c'ab'|%c''|%c'\\'|%c'''|%c'\\8'|b\n"
+        "%c'ab'|%c''|%c'\\'|%c'''|%c'\\8'|c\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format=\"%c'\\\\1234'|%c'\\\\400'|%c'\\\\0'|%c'\\\\12'|"
+        "%c'\\\\7'|%L\" x y | od -c | head; echo rc=$?",
+        "0000000   %   c   '   \\   1   2   3   4   '   |  \\"
+        "0   |  \\0   |  \\n   |\n"
+        "0000020  \\a   |   a  \\n   %   c   '   \\   1   2   "
+        "3   4   '   |  \\0   |\n"
+        "0000040  \\0   |  \\n   |  \\a   |   b  \\n   %   c   "
+        "'   \\   1   2   3   4\n"
+        "0000060   '   |  \\0   |  \\0   |  \\n   |  \\a   |   c  \\n\n"
+        "0000074\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format=\"%c'\\\\377'|%c'x|%c|%cx|%L\" x y | od -c "
+        "| head; echo rc=$?",
+        "0000000 377   |   %   c   '   x   |   %   c   |   "
+        "%   c   x   |   a  \\n\n"
+        "0000020 377   |   %   c   '   x   |   %   c   |   "
+        "%   c   x   |   b  \\n\n"
+        "0000040 377   |   %   c   '   x   |   %   c   |   "
+        "%   c   x   |   c  \\n\n"
+        "0000060\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format=\"%c':'%c'?'%c')'%L\" x y; echo rc=$?",
+        ":?)a\n:?)b\n:?)c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%<%>%=%L' x y; echo rc=$?",
+        "%<%>%=a\n%<%>%=b\n%<%>%=c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format='%(n=1?y:n)%L' x y; echo rc=$?",
+        "%(n=1?y:n)a\n%(n=1?y:n)b\n%(n=1?y:n)c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "hanged-group-format='%l|%L|%dn|%%|%<' --unchanged-"
+        "group-format='' x y; echo rc=$?",
+        "%l|%L|1|%|b\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nc\\n' > y; diff "
+        "--old-group-format=$'%de %df %dl %dm %dn | %dE %dF"
+        " %dL %dM %dN\\n' --unchanged-group-format='' x y; echo rc=$?",
+        "1 2 2 3 1 | 1 2 1 2 0\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nc\\n' > x; printf 'a\\nb\\nc\\n' > y; diff "
+        "--new-group-format=$'%de %df %dl %dm %dn | %dE %dF"
+        " %dL %dM %dN\\n' --unchanged-group-format='' x y; echo rc=$?",
+        "1 2 1 2 0 | 1 2 2 3 1\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\nd\\n' > x; printf 'a\\nX\\nY\\nZ\\nd\\n"
+        "' > y; diff --changed-group-format=$'%de %df %dl %"
+        "dm %dn | %dE %dF %dL %dM %dN\\n' --unchanged-group-"
+        "format=$'= %de %df %dl %dm %dn | %dE %dF %dL %dM %"
+        "dN\\n' x y; echo rc=$?",
+        "= 0 1 1 2 1 | 0 1 1 2 1\n"
+        "1 2 3 4 2 | 1 2 4 5 3\n"
+        "= 3 4 4 5 1 | 4 5 5 6 1\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'b\\n' > x; printf 'c\\n' > y; diff --changed"
+        "-group-format=$'%de %df %dl %dm %dn | %dE %dF %dL "
+        "%dM %dN\\n' x y; echo rc=$?",
+        "0 1 1 2 1 | 0 1 1 2 1\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf '' > x; printf 'c\\n' > y; diff --new-group-"
+        "format=$'%de %df %dl %dm %dn | %dE %dF %dL %dM %dN"
+        "\\n' x y; echo rc=$?",
+        "0 1 0 1 0 | 0 1 1 2 1\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'c\\n' > x; printf '' > y; diff --old-group-"
+        "format=$'%de %df %dl %dm %dn | %dE %dF %dL %dM %dN"
+        "\\n' x y; echo rc=$?",
+        "0 1 1 2 1 | 0 1 0 1 0\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format=$'%(e=1?first:)%(n=1?one"
+        ":many)%(1=1?y:n)%(1=2?y:n)%(N=n?same:diff)\\n' --un"
+        "changed-group-format='' x y; echo rc=$?",
+        "firstoneynsame\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format=$'%(e=1?%(n=1?in:out):no"
+        ")|%(e=2?a:%(n=1?nested:b))\\n' --unchanged-group-fo"
+        "rmat='' x y; echo rc=$?",
+        "in|nested\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format=$'%(e=1?%<:%>)|%(e=2?%<:"
+        "%>)|%(n=1?%dn%%%c\\'!\\':)\\n' --unchanged-group-form"
+        "at='' x y; echo rc=$?",
+        "b\n|X\n|1%!\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format=$'%(a=b?x:y)|%(n=1?T|%(n"
+        "=1?T:E|%(n=1)|%(n?a:b)|%(=1?a:b)\\n' --unchanged-gr"
+        "oup-format='' x y; echo rc=$?",
+        "%(a=b?x:y)|T|T|%(n?a|%(=1?a:b)\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format=$'%(n=01?a:b)|%(n=1 ?a:b"
+        ")|%( n=1?a:b)|%(n =1?a:b)|%(n=+1?a:b)|%(1234567890"
+        "1234567890123=n?a:b)\\n' --unchanged-group-format='' x y; echo rc=$?",
+        "a|%(n=1 ?a:b)|%( n=1?a:b)|%(n =1?a:b)|%(n=+1?a:b)|"
+        "%(12345678901234567890123=n?a:b)\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format=$'%(n=1?a:b:c)|%(n=1?a)|"
+        "%(n=2?a?b:c)|%(n=1?(x):[y])|%(n=2?(x):(y))\\n' --un"
+        "changed-group-format='' x y; echo rc=$?",
+        "a|a)|c|(x)|(y)\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format=$'%(n=1?a%(n=2?p:q):z)|%"
+        "(n=2?a:%(n=1?p:q)z)|%(n=2?%q:%z)\\n' --unchanged-gr"
+        "oup-format='' x y; echo rc=$?",
+        "aq|pz|%z\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; di"
+        "ff --changed-group-format=$'%5dn|%-5dN|%05de|%.3df"
+        "|%xl|%om|%XM|%q|%d|%dq|%5\\n' --unchanged-group-for"
+        "mat='' x y; echo rc=$?",
+        "    1|1    |00001|002|2|3|3|%q|%d|%dq|%5\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; diff --changed-group-fo"
+        "rmat=\"%c'x'%c'\\\\101'%c'ab'%%%\" --unchanged-group-format='' x y; rc=$?; ec"
+        "ho; echo rc=$rc",
+        "xA%c'ab'%%\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > x; printf 'a\\nc' > y; diff --changed-group-format='<%<><%>>"
+        "' --unchanged-group-format='=%==' x y; rc=$?; echo; echo rc=$rc",
+        "=a\n=<b\n><c\n>\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > x; printf 'a\\nb\\n' > y; diff -D FO"
+        "O x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nb\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > x; printf 'a\\nb\\n' > y; diff --line-format='<%L>' x y; rc="
+        "$?; echo; echo rc=$rc",
+        "<a\n><b><b\n>\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > x; printf 'a\\nb\\n' > y; diff --line-format='<%l>' x y; rc="
+        "$?; echo; echo rc=$rc",
+        "<a><b><b>\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nb' > y; diff --old-line-format='O<%L>' --n"
+        "ew-line-format='N<%L>' --unchanged-line-format='U<%L>' x y; rc=$?; echo; echo"
+        " rc=$rc",
+        "U<a\n>O<b\n>N<b>\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > x; printf 'a\\nb' > y; diff --line-format='<%L>' x y; rc=$?;"
+        " echo; echo rc=$rc",
+        "<a\n><b>\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > x; printf 'a\\nb' > y; diff --unchanged-group-format='G%=' x"
+        " y; rc=$?; echo; echo rc=$rc",
+        "Ga\nb\n\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\0b\\n' > x; printf 'a\\0c\\n' > y; diff -D "
+        "FOO x y; echo rc=$?",
+        "Binary files x and y differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\0b\\n' > x; printf 'a\\0c\\n' > y; diff -a "
+        "-D FOO x y | od -c | head; echo rc=$?",
+        "0000000   #   i   f   n   d   e   f       F   O   "
+        "O  \\n   a  \\0   b  \\n\n"
+        "0000020   #   e   l   s   e       /   *       F   "
+        "O   O       *   /  \\n\n"
+        "0000040   a  \\0   c  \\n   #   e   n   d   i   f   "
+        "    /   *       F   O\n"
+        "0000060   O       *   /  \\n\n"
+        "0000065\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO --label L1 --label L2 x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "'' x y; echo rc=$?",
+        "a\n#ifndef \nb\n#else /*  */\nc\n#endif /*  */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "'%<' x y; echo rc=$?",
+        "a\n#ifndef b\n\nb\n#else /* b\n */\nc\n#endif /* b\n */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "'a%%b' x y; echo rc=$?",
+        "a\n#ifndef a%b\nb\n#else /* a%b */\nc\n#endif /* a%b */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "'N%dn' x y; echo rc=$?",
+        "a\n#ifndef N1\nb\n#else /* N1 */\nc\n#endif /* N1 */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --i"
+        "fdef x y; echo rc=$?",
+        "rc=2\n",
+        "diff: missing operand after 'y'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format x y; echo rc=$?",
+        "rc=2\n",
+        "diff: missing operand after 'y'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format= x y; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld-group-format= --new-group-format= x y; echo rc=$?",
+        "a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-form='%L' --old-group='<%<' --new-line='N%L' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --new-line-format option value 'N%L'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --o"
+        "ld='<%<' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: option '--old=<%<' is ambiguous; possibiliti"
+        "es: '--old-group-format' '--old-line-format'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --u"
+        "nchanged='<%<' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: option '--unchanged=<%<' is ambiguous; possi"
+        "bilities: '--unchanged-group-format' '--unchanged-line-format'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --m"
+        "inimal --speed-large-files -d x y; echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --f"
+        "rom-file=x -D FOO y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=1 -t x y; echo rc=$?",
+        "1c1\n< a b\n---\n> a c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=+4 -t x y; echo rc=$?",
+        "1c1\n< a   b\n---\n> a   c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=' 4' -t x y; echo rc=$?",
+        "1c1\n< a   b\n---\n> a   c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=4x -t x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize '4x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=-4 -t x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize '-4'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize= -t x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize ''\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=04 -t x y; echo rc=$?",
+        "1c1\n< a   b\n---\n> a   c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=4 --tabsize=8 -t x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting tabsize options\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=4 --tabsize=4 -t x y; echo rc=$?",
+        "1c1\n< a   b\n---\n> a   c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=4 --tabsize=x -t x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=99999999999999999999 x y; echo rc=$?",
+        "1c1\n< a\tb\n---\n> a\tc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=9223372036854775807 x y; echo rc=$?",
+        "1c1\n< a\tb\n---\n> a\tc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=20 -t x y; echo rc=$?",
+        "1c1\n< a                   b\n---\n> a                   c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "abs=4 -t x y; echo rc=$?",
+        "1c1\n< a   b\n---\n> a   c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -W "
+        "x --tabsize=x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=x -W x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=x -U x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -U "
+        "x --tabsize=x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=x -u -c x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=3 -t -y -W 30 x y; echo rc=$?",
+        "a  b          |  a  c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=3 -y -W 31 x y; echo rc=$?",
+        "a\tb\t\t\t\t|\ta\tc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=5 -y -W 40 x y; echo rc=$?",
+        "a\tb\t\t   |\ta\tc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tb\\n' > y; diff --t"
+        "absize=5 -y -W 40 --left-column x y; echo rc=$?",
+        "a\tb\t\t   (\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\tcdefghijkl\\n' > x; printf 'a\\tb\\tcde"
+        "fghijkl\\nz\\n' > y; diff --tabsize=4 -y -W 24 x y; echo rc=$?",
+        "a\tb\tc\ta\tb\tc\n\t\t  >\tz\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\tcdefghijkl\\n' > x; printf 'a\\tb\\tcde"
+        "fghijkl\\nz\\n' > y; diff --tabsize=4 -t -y -W 24 x y; echo rc=$?",
+        "a   b   cd    a   b   cd\n           >  z\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=4 -tc x y | tail -n +3; echo rc=$?",
+        "***************\n*** 1 ****\n! a   b\n--- 1 ----\n! a   c\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'ab\\tc\\rd\\tx\\n' > x; printf 'q\\n' > y; diff"
+        " --tabsize=4 -t x y | od -c | head; echo rc=$?",
+        "0000000   1   c   1  \\n   <       a   b           "
+        "c  \\r   <       d    \n"
+        "0000020           x  \\n   -   -   -  \\n   >       q  \\n\n"
+        "0000034\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a  b\\n' > y; diff --t"
+        "absize=3 -E x y; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'ab\\tc\\n' > x; printf 'ab  c\\n' > y; diff -"
+        "-tabsize=4 -E x y; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=4 -t -e x y; echo rc=$?",
+        "1c\na   c\n.\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff --t"
+        "absize=4 -t -n x y; echo rc=$?",
+        "d1 1\na1 1\na   c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > p/A; echo 2 > q/"
+        "A; echo 2 > q/a; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/A and q/A differ\nFiles p/a and q/a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > p/B; echo 2 > q/"
+        "A; echo 2 > q/b; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/a and q/A differ\nFiles p/B and q/b differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 2 > q/A; echo 2 > q/"
+        "a; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/a and q/a differ\nOnly in q: A\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 1 > p/a; echo 2 > q/"
+        "a; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/a and q/a differ\nOnly in p: A\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 1 > p/a; echo 2 > q/"
+        "A; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/A and q/A differ\nOnly in p: a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > p/A; echo 1 > p/"
+        "b; echo 2 > q/B; echo 2 > q/a; diff --ignore-file-"
+        "name-case -q p q; echo rc=$?",
+        "Files p/a and q/a differ\n"
+        "Only in p: A\n"
+        "Files p/b and q/B differ\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/Ab; echo 1 > p/aB; echo 2 > "
+        "q/AB; echo 2 > q/ab; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/Ab and q/AB differ\nFiles p/aB and q/ab differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/Ab; echo 1 > p/aB; echo 2 > "
+        "q/AB; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/Ab and q/AB differ\nOnly in p: aB\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/AB; echo 2 > q/Ab; echo 2 > "
+        "q/aB; echo 2 > q/ab; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/AB and q/Ab differ\nOnly in q: aB\nOnly in q: ab\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/Ab; echo 1 > p/aB; echo 1 > "
+        "p/ab; echo 2 > q/AB; echo 2 > q/aB; diff --ignore-"
+        "file-name-case -q p q; echo rc=$?",
+        "Files p/Ab and q/AB differ\n"
+        "Files p/aB and q/aB differ\n"
+        "Only in p: ab\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/Ab; echo 1 > p/aB; echo 1 > "
+        "p/ab; echo 2 > q/AB; echo 2 > q/ab; echo 2 > q/aB;"
+        " diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/Ab and q/AB differ\n"
+        "Files p/aB and q/aB differ\n"
+        "Files p/ab and q/ab differ\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; for n in a B _x Z; do echo 1 > p/$n; ec"
+        "ho 2 > q/$n; done; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/_x and q/_x differ\n"
+        "Files p/a and q/a differ\n"
+        "Files p/B and q/B differ\n"
+        "Files p/Z and q/Z differ\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; for n in a B _x Z; do echo 1 > p/$n; ec"
+        "ho 2 > q/$n; done; diff -q p q; echo rc=$?",
+        "Files p/B and q/B differ\n"
+        "Files p/Z and q/Z differ\n"
+        "Files p/_x and q/_x differ\n"
+        "Files p/a and q/a differ\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; for n in a B _x Z '[' '`'; do echo 1 > "
+        "p/$n; done; for n in A b _X z; do echo 2 > q/$n; d"
+        "one; diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Only in p: [\n"
+        "Files p/_x and q/_X differ\n"
+        "Only in p: `\n"
+        "Files p/a and q/A differ\n"
+        "Files p/B and q/b differ\n"
+        "Files p/Z and q/z differ\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/é; echo 2 > q/É; diff --igno"
+        "re-file-name-case -q p q; echo rc=$?",
+        "Only in q: É\nOnly in p: é\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/a; diff --no-i"
+        "gnore-file-name-case --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/A and q/a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/a; diff --igno"
+        "re-file-name-c -q p q; echo rc=$?",
+        "Files p/A and q/a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/a; diff --igno"
+        "re-file -q p q; echo rc=$?",
+        "Files p/A and q/a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/A; diff --igno"
+        "re-file-name-case -x a p q; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/A; diff -x a -"
+        "-ignore-file-name-case p q; echo rc=$?",
+        "diff -x a --ignore-file-name-case p/A q/A\n"
+        "1c1\n"
+        "< 1\n"
+        "---\n"
+        "> 2\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/A; diff --igno"
+        "re-file-name-case -x 'a*' -q p q; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/A; printf 'a\\n"
+        "' > pats; diff --ignore-file-name-case -X pats -q p q; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/A; echo 2 > a; diff --ignore-f"
+        "ile-name-case -q p a; echo rc=$?",
+        "Files p/A and a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/A; echo 2 > a; diff --ignore-f"
+        "ile-name-case -q a p; echo rc=$?",
+        "Files a and p/A differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/A; echo 3 > p/a; echo 2 > a; d"
+        "iff --ignore-file-name-case -q p a; echo rc=$?",
+        "Files p/a and a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/A; echo 3 > p/a; echo 2 > A; d"
+        "iff --ignore-file-name-case -q p A; echo rc=$?",
+        "Files p/A and A differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/A; echo 3 > p/a; echo 2 > Aa; "
+        "diff --ignore-file-name-case -q p Aa; echo rc=$?",
+        "rc=2\n",
+        "diff: p/Aa: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/A; echo 2 > a; diff -q p a; echo rc=$?",
+        "rc=2\n",
+        "diff: p/a: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir -p p/D q/d; echo 1 > p/D/f; echo 2 > q/d/F; "
+        "diff --ignore-file-name-case -rq p q; echo rc=$?",
+        "Files p/D/f and q/d/F differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/D q/d; echo 1 > p/D/f; echo 2 > q/d/F; "
+        "diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Common subdirectories: p/D and q/d\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/D q; echo 1 > p/D/f; echo 2 > q/d; diff"
+        " --ignore-file-name-case -q p q; echo rc=$?",
+        "File p/D is a directory while file q/d is a regular file\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/a; diff --igno"
+        "re-file-name-case -N -q p q; echo rc=$?",
+        "Files p/A and q/a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/A; echo 2 > q/b; diff --igno"
+        "re-file-name-case -N -q p q; echo rc=$?",
+        "Files p/A and q/A differ\nFiles p/b and q/b differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/B; echo 2 > q/B; echo 1 > p/"
+        "a; echo 2 > q/a; diff -S b -q p q; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/B; echo 2 > q/B; echo 1 > p/"
+        "a; echo 2 > q/a; diff -S B -q p q; echo rc=$?",
+        "Files p/B and q/B differ\nFiles p/a and q/a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/B; echo 2 > q/B; echo 1 > p/"
+        "a; echo 2 > q/a; diff -S A --ignore-file-name-case"
+        " -q p q; echo rc=$?",
+        "Files p/a and q/a differ\nFiles p/B and q/B differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/B; echo 2 > q/B; echo 1 > p/"
+        "a; echo 2 > q/a; diff -S a -S c -q p q; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -S option value 'c'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/B; echo 2 > q/B; echo 1 > p/"
+        "a; echo 2 > q/a; diff -S c -S a -q p q; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -S option value 'a'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/B; echo 2 > q/B; echo 1 > p/"
+        "a; echo 2 > q/a; diff -S '' -q p q; echo rc=$?",
+        "Files p/B and q/B differ\nFiles p/a and q/a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > p/c; echo 2 > q/"
+        "b; echo 2 > q/d; diff -S b p q; echo rc=$?",
+        "Only in q: b\nOnly in p: c\nOnly in q: d\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 1 > p/c; echo 2 > q/"
+        "b; echo 2 > q/d; diff -S c -N -q p q; echo rc=$?",
+        "Files p/c and q/c differ\nFiles p/d and q/d differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/ab; echo 2 > q/ab; echo 1 > "
+        "p/abc; echo 2 > q/abc; diff -S abc -q p q; echo rc=$?",
+        "Files p/abc and q/abc differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/ab; echo 2 > q/ab; echo 1 > "
+        "p/abc; echo 2 > q/abc; diff --starting-file abb -q p q; echo rc=$?",
+        "Files p/abc and q/abc differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/ab; echo 2 > q/ab; diff --st"
+        "arting -q p q; echo rc=$?",
+        "diff --starting -q p/ab q/ab\n1c1\n< 1\n---\n> 2\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/a; echo 2 > a; diff -S z -q p a; echo rc=$?",
+        "Files p/a and a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/d q/d; echo 1 > p/d/a; echo 2 > q/d/a; "
+        "diff -S e -r p q; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/d q/d; echo 1 > p/d/a; echo 2 > q/d/a; "
+        "diff -S d p q; echo rc=$?",
+        "Common subdirectories: p/d and q/d\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-c --tabsize=x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-c -W x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "x -u -c x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-c -U x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-y -U x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "--horizon-lines=x -W x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid horizon length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "x --horizon-lines=x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "olor=bad -W x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid color 'bad'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "x --color=bad x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -L "
+        "a -L b -L c -W x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: too many file label options\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "x -L a -L b -L c x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -I "
+        "'\\(' -W x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: \\(: Unmatched ( or \\(\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "x -I '\\(' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -F "
+        "'\\(' -W x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: \\(: Unmatched ( or \\(\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "x -F '\\(' x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir p q; diff -S a -S c -W x p q; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -S option value 'c'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir p q; diff -W x -S a -S c p q; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir p q; diff --starting-file=a --starting-file=c p q; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -S option value 'c'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir p q; diff -S a --starting-file=c p q; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -S option value 'c'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 2 > q/a; diff -S a -"
+        "S a -q p q; echo rc=$?",
+        "Files p/a and q/a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --f"
+        "rom-file=x --from-file=y -W x x; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --from-file option value 'y'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "x --from-file=x --from-file=y x; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --f"
+        "rom-file=x --to-file=y -W x x; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "hanged-group-format=X --unchanged-group-format=Y -"
+        "D FOO x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -D option value '%='\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --u"
+        "nchanged-group-format=Y -D FOO x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -D option value '%='\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "hanged-group-format=X -D FOO x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -D option value '#ifndef FOO\n"
+        "%<#else /* FOO */\n"
+        "%>#endif /* FOO */\n"
+        "'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --u"
+        "nchanged-line-format=U --new-line-format=N --line-"
+        "format=L x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting --line-format option value 'L'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "--normal x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-u -U 2 --unified=1 x y | tail -n +3; echo rc=$?",
+        "@@ -1,2 +1,2 @@\n a\n-b\n+c\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -u -W x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -W x -u x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-W x -D FOO x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --t"
+        "absize=4 --tabsize=8 -W x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting tabsize options\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "x --tabsize=4 --tabsize=8 x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "10 -W 20 --tabsize=x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting width options\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --t"
+        "absize=x -W 10 -W 20 x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid tabsize 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "10 -W 20 -u -c x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting width options\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-c -W 10 -W 20 x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-c x; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-c x y z; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --t"
+        "absize=4 --tabsize=8 x; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting tabsize options\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -W "
+        "10 -W 20 x; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting width options\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -D BAR x; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -D option value '#ifndef BAR\n"
+        "%<#endif /* ! BAR */\n"
+        "'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-c nonexist y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; diff --changed-group-fo"
+        "rmat='%(9223372036854775807=n?a:b)|%(9223372036854775808=n?a:b)|%(4294967296="
+        "n?a:b)|%(2147483648=n?a:b)|%(18446744073709551615=n?a:b)|%(184467440737095516"
+        "16=n?a:b)|%(000000000000000000000000001=n?a:b)|%(n=00000000000000000000000000"
+        "00000001?a:b)' --unchanged-group-format='' x y; rc=$?; echo; echo rc=$rc",
+        "b|%(9223372036854775808=n?a:b)|b|b|%(18446744073709551615=n?a:b)|%(1844674407"
+        "3709551616=n?a:b)|a|a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; diff --changed-group-fo"
+        "rmat='%(1=1?a:b)|%(0=n?a:b)|%(n=n?a:b)|%(e=E?a:b)|%(F=f?a:b)|%(l=L?a:b)|%(m=M"
+        "?a:b)|%(1=l?a:b)|%(2=l?a:b)' --unchanged-group-format='' x y; rc=$?; echo; ec"
+        "ho rc=$rc",
+        "a|b|a|a|a|a|a|b|a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; diff --changed-group-fo"
+        "rmat='%(n=1?%(n=1?%(n=1?deep:):):)|%(n=2?:%(n=2?:%(n=2?:else)))' --unchanged-"
+        "group-format='' x y; rc=$?; echo; echo rc=$rc",
+        "deep|else\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nX\\nc\\n' > y; diff --changed-group-fo"
+        "rmat='%.0dn|%.0dN|%5.0dn|%-3dn|' --old-group-format='[%.0dN|%0dN|%.dN|%3.0dN|"
+        "%xN|%.0xN]' --unchanged-group-format='' x y; rc=$?; echo; echo rc=$rc",
+        "1|1|    1|1  |\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > x; printf 'a\\nc\\n' > y; diff --old-group-format='[%"
+        ".0dN|%0dN|%.dN|%3.0dN|%xN|%.0xN|%05.2dn|%-05dn|%5.3xn]' --unchanged-group-for"
+        "mat='' x y; rc=$?; echo; echo rc=$rc",
+        "[|0||   |0||   01|1    |  001]\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb' > x; printf 'a\\nb\\n' > y; diff -w --line-format='<%L>' x y; "
+        "rc=$?; echo; echo rc=$rc",
+        "<a\n><b>\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nb' > y; diff -w --line-format='<%L>' x y; "
+        "rc=$?; echo; echo rc=$rc",
+        "<a\n><b\n>\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n b\\n' > x; printf 'a\\nb \\n' > y; diff -"
+        "w --old-line-format='O%L' --new-line-format='N%L' "
+        "--unchanged-line-format='U%L' x y; echo rc=$?",
+        "Ua\nU b\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -y "
+        "--line-format=%L x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine-format=%L --suppress-common-lines --left-column x y; echo rc=$?",
+        "a\nb\nc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO --color=always x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\nd\\ne\\nf\\ng\\n' > x; printf 'a\\nb\\n"
+        "c\\nX\\ne\\nf\\ng\\n' > y; diff -U 1 -D FOO x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -U "
+        "1 --line-format=%L x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -C "
+        "1 --old-group-format=%L x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "ontext --line-format=%L x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir p q; for n in AB Ab aB; do echo 1 > p/$n; do"
+        "ne; for n in Ab ab; do echo 2 > q/$n; done; diff -"
+        "-ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/Ab and q/Ab differ\n"
+        "Files p/AB and q/ab differ\n"
+        "Only in p: aB\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; for n in Ab aB ab; do echo 1 > p/$n; do"
+        "ne; for n in AB ab; do echo 2 > q/$n; done; diff -"
+        "-ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/Ab and q/AB differ\n"
+        "Files p/ab and q/ab differ\n"
+        "Only in p: aB\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; for n in ab aB; do echo 1 > p/$n; done;"
+        " for n in AB Ab aB; do echo 2 > q/$n; done; diff -"
+        "-ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/aB and q/aB differ\n"
+        "Files p/ab and q/AB differ\n"
+        "Only in q: Ab\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/É; echo 2 > q/é; LC_ALL=C.UT"
+        "F-8 diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Only in p: É\nOnly in q: é\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/Éa; echo 2 > q/ÉA; LC_ALL=C."
+        "UTF-8 diff --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/Éa and q/ÉA differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; for n in a B _x Z '[' é É; do echo 1 > "
+        "p/$n; echo 2 > q/$n; done; LC_ALL=C.UTF-8 diff --i"
+        "gnore-file-name-case -q p q; echo rc=$?",
+        "Files p/[ and q/[ differ\n"
+        "Files p/_x and q/_x differ\n"
+        "Files p/a and q/a differ\n"
+        "Files p/B and q/B differ\n"
+        "Files p/Z and q/Z differ\n"
+        "Files p/É and q/É differ\n"
+        "Files p/é and q/é differ\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/a; echo 2 > a; diff -D FOO p a; echo rc=$?",
+        "#ifndef FOO\n1\n#else /* FOO */\n2\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/a; echo 2 > a; diff --line-for"
+        "mat=%L a p; echo rc=$?",
+        "2\n1\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; diff -D FOO p q; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p q; diff -D FOO -q p q; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p; diff -D FOO p nonexist; echo rc=$?",
+        "rc=2\n",
+        "diff: nonexist: No such file or directory\n",
+        0,
+    ),
+    (
+        "diff -D FOO nonexist1 nonexist2; echo rc=$?",
+        "rc=2\n",
+        "diff: nonexist1: No such file or directory\n"
+        "diff: nonexist2: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/a; diff -D FOO p p; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > x; diff --from-file=x -D FOO p q; echo rc=$?",
+        "rc=2\n",
+        "diff: p/x: No such file or directory\n"
+        "diff: q/x: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/x; echo 2 > q/x; echo 1 > x;"
+        " diff --from-file=p -D FOO q x; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p q; for n in A B; do echo 1 > p/$n; echo 2 "
+        "> q/$n; done; diff --ignore-file-name-case -x a --"
+        "no-ignore-file-name-case -x b -q p q; echo rc=$?",
+        "Files p/B and q/B differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; for n in A B; do echo 1 > p/$n; echo 2 "
+        "> q/$n; done; diff -x a --ignore-file-name-case -x"
+        " b --no-ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/A and q/A differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; for n in A B; do echo 1 > p/$n; echo 2 "
+        "> q/$n; done; printf 'a\\nb\\n' > pats; diff -X pats"
+        " --ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/A and q/A differ\nFiles p/B and q/B differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; for n in A B; do echo 1 > p/$n; echo 2 "
+        "> q/$n; done; printf 'a\\n' > pats; printf 'b\\n' > "
+        "pats2; diff -X pats --ignore-file-name-case -X pat"
+        "s2 -q p q; echo rc=$?",
+        "Files p/A and q/A differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/B; echo 2 > q/B; echo 1 > p/"
+        "a; echo 2 > q/a; diff --ignore-file-name-case -S A"
+        " --no-ignore-file-name-case -q p q; echo rc=$?",
+        "Files p/B and q/B differ\nFiles p/a and q/a differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/B q/B; echo 1 > p/B/x; echo 2 > q/B/x; "
+        "echo 1 > p/a; echo 2 > q/a; diff -r -S b -q p q; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/b; echo 2 > q/b; diff -S b -"
+        "x b p q; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/a; echo 2 > q/c; diff -S b -"
+        "N -q p q; echo rc=$?",
+        "Files p/c and q/c differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/b; echo 2 > q/b; diff -Sb -q p q; echo rc=$?",
+        "Files p/b and q/b differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/b; echo 2 > q/b; diff -qSb p q; echo rc=$?",
+        "Files p/b and q/b differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/b; echo 2 > q/b; diff -S b -"
+        "S b -S c -q p q; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting -S option value 'c'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -dD"
+        " FOO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -DF"
+        "OO -DFOO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --i"
+        "fdef FOO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --i"
+        "fd=FOO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --l"
+        "ine=%L x y; echo rc=$?",
+        "a\nb\nc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --c"
+        "hanged=%L x y; echo rc=$?",
+        "a\n%Lrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --n"
+        "ew=%L x y; echo rc=$?",
+        "rc=2\n",
+        "diff: option '--new=%L' is ambiguous; possibilitie"
+        "s: '--new-file' '--new-group-format' '--new-line-format'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --t"
+        "ab=4 -t x y; echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --m"
+        "in x y; echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --n"
+        "o-ignore x y; echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --i"
+        "gnore-f x y; echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --i"
+        "gnore x y; echo rc=$?",
+        "rc=2\n",
+        "diff: option '--ignore' is ambiguous; possibilitie"
+        "s: '--ignore-all-space' '--ignore-blank-lines' '--"
+        "ignore-case' '--ignore-file-name-case' '--ignore-m"
+        "atching-lines' '--ignore-space-change' '--ignore-t"
+        "ab-expansion' '--ignore-trailing-space'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --t"
+        "absize 4 -t x y; echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --m"
+        "inimal=1 x y; echo rc=$?",
+        "rc=2\n",
+        "diff: option '--minimal' doesn't allow an argument\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --i"
+        "gnore-file-name-case=1 x y; echo rc=$?",
+        "rc=2\n",
+        "diff: option '--ignore-file-name-case' doesn't allow an argument\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -c "
+        "-U x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -y "
+        "-C x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO -C x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -c "
+        "--unified=x x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -u "
+        "-c -L a -L b -L c x y; echo rc=$?",
+        "rc=2\n",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -L "
+        "a -L b -L c -u -c x y; echo rc=$?",
+        "rc=2\n",
+        "diff: too many file label options\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -p "
+        "-y x y; echo rc=$?",
+        "a\t\t\t\t\t\t\t\ta\nb\t\t\t\t\t\t\t      |\tc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -p "
+        "-D FOO x y; echo rc=$?",
+        "a\n#ifndef FOO\nb\n#else /* FOO */\nc\n#endif /* FOO */\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -p "
+        "x y | tail -n +3; echo rc=$?",
+        "***************\n"
+        "*** 1,2 ****\n"
+        "  a\n"
+        "! b\n"
+        "--- 1,2 ----\n"
+        "  a\n"
+        "! c\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -F "
+        "a x y; echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -p "
+        "--normal x y; echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --h"
+        "orizon-lines=x -u -c x y; echo rc=$?",
+        "rc=2\n",
+        "diff: invalid horizon length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff -D "
+        "FOO --from-file=x --to-file=y x; echo rc=$?",
+        "rc=2\n",
+        "diff: --from-file and --to-file both specified\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a       b\\n' > y; dif"
+        "f --tabsize=100000 -E x y; echo rc=$?",
+        "1c1\n< a\tb\n---\n> a       b\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -D FOO x x; echo rc=$?",
+        "a\nb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -D FOO x ./x; echo rc=$?",
+        "a\nb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -s -D FOO x x; echo rc=$?",
+        "a\nb\nFiles x and x are identical\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -y x x; echo rc=$?",
+        "a\t\t\t\t\t\t\t\ta\nb\t\t\t\t\t\t\t\tb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -y -s x x; echo rc=$?",
+        "a\t\t\t\t\t\t\t\ta\n"
+        "b\t\t\t\t\t\t\t\tb\n"
+        "Files x and x are identical\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; ln x h; diff --line-format='%"
+        "dn:%L' x h; echo rc=$?",
+        "1:a\n2:b\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; ln -s x l; diff --line-format"
+        "='%dn:%L' x l; echo rc=$?",
+        "1:a\n2:b\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -q -D FOO x x; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\0b\\n' > x; diff -D FOO x x; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff --unchanged-group-format"
+        "='' x x; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -D FOO - - < x; echo rc=$?",
+        "a\nb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -D FOO nonexist nonexist; echo rc=$?",
+        "rc=2\n",
+        "diff: nonexist: No such file or directory\n"
+        "diff: nonexist: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -N -D FOO nonexist nonexist; echo rc=$?",
+        "rc=2\n",
+        "diff: nonexist: No such file or directory\n"
+        "diff: nonexist: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/x; echo 2 > q/x; echo 2 > x;"
+        " diff --from-file=p -D FOO x q; echo rc=$?",
+        "#ifndef FOO\n1\n#else /* FOO */\n2\n#endif /* FOO */\nrc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/x; echo 2 > q/x; echo 2 > x;"
+        " diff --from-file=p -D FOO q x; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/x; echo 2 > q/x; echo 2 > x;"
+        " diff --to-file=p -D FOO x q x; echo rc=$?",
+        "#ifndef FOO\n2\n#else /* FOO */\n1\n#endif /* FOO */\nrc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p q; echo 1 > p/x; echo 2 > q/x; echo 2 > x;"
+        " diff --from-file=p -D FOO nonexist q x; echo rc=$?",
+        "rc=2\n",
+        "diff: nonexist: No such file or directory\n"
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p; echo 1 > p/x; diff --from-file=p -D FOO p; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir d; echo 1 > d/f; diff -y -W 20 d d; echo rc=$?",
+        "diff -y -W 20 d/f d/f\n1\t1\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo 1 > d/f; diff -y -W 20 -s d d; echo rc=$?",
+        "diff -y -W 20 -s d/f d/f\n"
+        "1\t1\n"
+        "Files d/f and d/f are identical\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; echo 1 > d/f; diff -y -W 20 -r d ./d; echo rc=$?",
+        "diff -y -W 20 -r d/f ./d/f\n1\t1\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -y -W 20 - - < x; echo rc=$?",
+        "a\ta\nb\tb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -y -W 20 --suppress-comm"
+        "on-lines x x; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -y -W 20 --left-column x x; echo rc=$?",
+        "a     (\nb     (\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -y -W 20 -s - - < x; echo rc=$?",
+        "a\ta\nb\tb\nFiles - and - are identical\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -s -D FOO - - < x; echo rc=$?",
+        "a\nb\nFiles - and - are identical\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -D FOO - x < x; echo rc=$?",
+        "a\nb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -D FOO /dev/stdin - < x; echo rc=$?",
+        "a\nb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff --from-file=x -D FOO x; echo rc=$?",
+        "a\nb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -y -W 20 --from-file=x x x; echo rc=$?",
+        "a\ta\nb\tb\na\ta\nb\tb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -y -W 20 x ./x; echo rc=$?",
+        "a\ta\nb\tb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -q -y x x; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff --line-format=%L -q - - < x; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; diff -y -W 20 x - < x; echo rc=$?",
+        "a\ta\nb\tb\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED x"
+        " y; rc=$?; echo; echo rc=$rc",
+        "a\nADDED\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\n' > y; diff --changed-group-format=GONE x "
+        "y; rc=$?; echo; echo rc=$rc",
+        "a\nGONE\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --changed-group-format=CH "
+        "x y; rc=$?; echo; echo rc=$rc",
+        "a\nCH\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED -"
+        "-new-group-format=NEW x y; rc=$?; echo; echo rc=$rc",
+        "a\nNEW\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED -"
+        "-old-group-format=OLD x y; rc=$?; echo; echo rc=$rc",
+        "a\nADDED\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --changed-group-format=ADDED -"
+        "-new-group-format= x y; rc=$?; echo; echo rc=$rc",
+        "a\n\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --new-group-format=NEW --chang"
+        "ed-group-format=ADDED x y; rc=$?; echo; echo rc=$rc",
+        "a\nNEW\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --old-group-format=OLD --n"
+        "ew-group-format=NEW x y; rc=$?; echo; echo rc=$rc",
+        "a\nOLDNEW\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --old-group-format=OLD x y"
+        "; rc=$?; echo; echo rc=$rc",
+        "a\nOLDc\n\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > x; printf 'a\\nc\\n' > y; diff --new-group-format=NEW x y"
+        "; rc=$?; echo; echo rc=$rc",
+        "a\nb\nNEW\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --unchanged-group-format=U --c"
+        "hanged-group-format='<%<|%>>' x y; rc=$?; echo; echo rc=$rc",
+        "U<|b\n>\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > x; printf 'a\\nb\\n' > y; diff --line-format=L --changed-grou"
+        "p-format='C[%<|%>]' x y; rc=$?; echo; echo rc=$rc",
+        "LC[|L]\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "yes r | head -65536 > x; echo A >> x; (echo A; yes"
+        " r | head -65536) > y; diff -d x y; echo rc=$?",
+        "0a1\n> A\n65537d65537\n< A\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "yes r | head -65536 > x; echo A >> x; (echo A; yes"
+        " r | head -65536) > y; diff --minimal -u x y | hea"
+        "d -4 | tail -2; echo rc=$?",
+        "@@ -1,3 +1,4 @@\n+A\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "yes r | head -70000 > x; echo A >> x; (echo A; yes"
+        " r | head -70000) > y; diff -d x y | wc -l; echo rc=$?",
+        "4\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t "
+        "--tabsize=65536 x y | wc -c; echo rc=$?",
+        "131088\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a%65535sb\\n' '' > y; "
+        "diff --tabsize=70000 -E x y > /dev/null; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a%69999sb\\n' '' > y; "
+        "diff --tabsize=70000 -E x y > /dev/null; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo a > p/x; diff -N p missing; echo rc=$?",
+        "diff -N p/x missing/x\n1d0\n< a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo a > p/x; diff -N missing p; echo rc=$?",
+        "diff -N missing/x p/x\n0a1\n> a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo a > p/x; diff -N -D FOO p missing; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir p; echo a > x; diff -N -D FOO --from-file=p missing x; echo rc=$?",
+        "rc=2\n",
+        "diff: -D option not supported with directories\n",
+        0,
+    ),
+    (
+        "mkdir d; diff --line-format= d d; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/s; echo a > p/x; echo b > p/s/y; diff -r -N p missing; echo rc=$?",
+        "diff -r -N p/s/y missing/s/y\n1d0\n< b\n"
+        "diff -r -N p/x missing/x\n1d0\n< a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/s; echo a > p/x; echo b > p/s/y; diff -r -N missing p; echo rc=$?",
+        "diff -r -N missing/s/y p/s/y\n0a1\n> b\n"
+        "diff -r -N missing/x p/x\n0a1\n> a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p p/s; echo a > p/x; diff -N -q p missing; echo rc=$?",
+        "Common subdirectories: p/s and missing/s\n"
+        "Files p/x and missing/x differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo y > p/a; echo y > a; diff --ignore-file-name-case -x a p a; ech"
+        "o rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo x > p/a; echo y > a; diff -x a p a; echo rc=$?",
+        "1c1\n< x\n---\n> y\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo y > p/A; echo x > p/B; echo y > a; diff --ignore-file-name-case"
+        " -x b p a; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo y > p/A; echo y > p/AA; echo y > a; diff --ignore-file-name-cas"
+        "e a p; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo a > p/x; diff -N p missing -y; echo rc=$?",
+        "diff -N -y p/x missing/x\na\t\t\t\t\t\t\t      <\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo x > p/a; echo y > p/A; echo y > a; diff -x a --ignore-file-name"
+        "-case p a; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; echo y > p/A; echo y > a; diff --ignore-file-name-case -x a p a; ech"
+        "o rc=$?",
+        "rc=2\n",
+        "diff: p/a: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir p; echo y > p/A; echo y > a; diff --ignore-file-name-case p a; echo rc="
+        "$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir p; ln -s nope p/a; echo y > p/A; echo y > a; diff --ignore-file-name-ca"
+        "se p a; echo rc=$?",
+        "rc=2\n",
+        "diff: p/a: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\tc\\n' > x; printf 'a\\tb\\td\\n' > y; di"
+        "ff -t --tabsize=5000 --line-format='%L' x y | wc -c; echo rc=$?",
+        "20004\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf '\\t\\t\\tb\\n' > x; printf '\\t\\t\\tc\\n' > y; di"
+        "ff -t --tabsize=40 x y; echo rc=$?",
+        "1c1\n"
+        "<                                                 "
+        "                                                  "
+        "                      b\n"
+        "---\n"
+        ">                                                 "
+        "                                                  "
+        "                      c\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > x; printf 'a\\tc\\n' > y; diff -t --tabsize=33 --old-line"
+        "-format='-%l|' --new-line-format='+%l|' x y; rc=$?; echo; echo rc=$rc",
+        "-a                                b|+a                                c|\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
 ]
 
 
@@ -1648,6 +5085,96 @@ GNU_DIFF_SAME_FILE = [
         "",
         0,
     ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -y --suppress-common-lines f f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -q -y --suppress-common-lines f f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -s -y --suppress-common-lines f f; echo rc=$?",
+        "Files f and f are identical\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff --line-format= f f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff --unchanged-group-format= f f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff --unchanged-line-format= f f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -q --unchanged-group-format= f f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -q --unchanged-line-format= f f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -s --unchanged-line-format= f f; echo rc=$?",
+        "Files f and f are identical\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf 'a\\n' > d/f; diff -y --suppress-common-lines d d; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
 ]
 
 
@@ -1689,6 +5216,107 @@ GNU_DIFF_REFUSALS = [
             ("read", "/d/f", "EACCES"),
         ],
         "mkdir d e; printf a > d/f; printf a > e/f; diff -r d e; echo rc=$?",
+        "rc=2\n",
+        "diff: d/f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -y f f; echo rc=$?",
+        "rc=2\n",
+        "diff: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -q -y f f; echo rc=$?",
+        "rc=2\n",
+        "diff: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -y --left-column f f; echo rc=$?",
+        "rc=2\n",
+        "diff: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -D FOO f f; echo rc=$?",
+        "rc=2\n",
+        "diff: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -q -D FOO f f; echo rc=$?",
+        "rc=2\n",
+        "diff: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -s -D FOO f f; echo rc=$?",
+        "rc=2\n",
+        "diff: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff --unchanged-group-format=X f f; echo rc=$?",
+        "rc=2\n",
+        "diff: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff --old-line-format= --new-line-format= f f; echo rc=$?",
+        "rc=2\n",
+        "diff: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff --unchanged-group-format='%<' "
+        "--unchanged-line-format= f f; echo rc=$?",
+        "rc=2\n",
+        "diff: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff --unchanged-line-format= "
+        "--unchanged-group-format='X%=' f f; echo rc=$?",
+        "rc=2\n",
+        "diff: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf 'a\\n' > d/f; diff -q -y d d; echo rc=$?",
         "rc=2\n",
         "diff: d/f: Permission denied\n",
         0,

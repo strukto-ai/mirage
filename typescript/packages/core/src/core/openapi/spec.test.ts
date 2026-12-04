@@ -810,7 +810,10 @@ function fanOut(operations: number): Doc {
   return { openapi: '3.0.0', paths, components: { schemas } }
 }
 
-describe('the spec budget', () => {
+// Each of the first three walks a spec to MAX_SPEC_NODES, a million nodes:
+// half a second on a laptop, but past vitest's 5 s default on a CI runner
+// under coverage with every core shard's worker busy.
+describe('the spec budget', { timeout: 30_000 }, () => {
   it('builds operations within it', () => {
     expect(buildSource(fanOut(10)).operations).toHaveLength(10)
   })

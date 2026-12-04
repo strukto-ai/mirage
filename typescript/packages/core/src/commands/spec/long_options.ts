@@ -152,6 +152,7 @@ export const GNU_LONG_OPTIONS: Readonly<Record<string, readonly (readonly string
     ['--update'],
     ['--verbose'],
     ['--keep-directory-symlink'],
+    ['--context'],
     ['--help'],
     ['--version'],
   ],

@@ -159,6 +159,22 @@
         "stdout": "    1       1         40 B          0 B    ---  CRC64   /data/xztiny.xz\nname\t/data/xztiny.xz\nfile\t1\t1\t40\t0\t---\tCRC64\t0\nstream\t1\t1\t0\t0\t40\t0\t---\tCRC64\t0\ntotals\t0\t0\t0\t0\t---\tNone\t0\t0\t0\tyes\t50000002\nrc=1\n",
         "stderr": "xz: /data/xztiny.xz: Compressed data is corrupt\n"
       }
+    },
+    {
+      "id": "xz_settles_filter_chains_and_block_lists",
+      "seq": 615008,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "seq 1 20000 > /data/mo_xz; xz -c --x86 --delta=dist=2 --lzma2=dict=64KiB /data/mo_xz | sha256sum; xz -c --filters='delta lzma2:preset=1' /data/mo_xz | sha256sum; xz -c -T1 --filters1='lzma2:preset=0' --block-list=30000,1:30000 /data/mo_xz | sha256sum; xz -c -F raw --lzma1=dict=64KiB /data/mo_xz | xz -dc -F raw --lzma1=dict=64KiB | cmp - /data/mo_xz; echo rc=$?; xz -c --lzma2=dict=1 /data/mo_xz; echo rc=$?; xz -c --filters='lzma2 delta' /data/mo_xz; echo rc=$?; xz -c --block-list=1:1000 /data/mo_xz; echo rc=$?; xz -c -F lzma --block-list=30000 --lzma2 /data/mo_xz; echo rc=$?; xz -c --arm=start=3 --lzma2 /data/mo_xz | wc -c; rm /data/mo_xz",
+      "expect": {
+        "exit": 0,
+        "stdout": "b7d1730eb2684be679d7e4acfe56e58d4069a917c2b247d736ec1e2e99c23032  -\nea2cb1fe1c4ec8bdbafdb2a99aa703c57280f452600dc80b3bbaf7e87bbba0fc  -\n76d5774c3bb8fd0f2ceba2367a1e1a368dee2156f8319eabf21d9fa66641b12f  -\nrc=0\nrc=1\nrc=1\nrc=1\nrc=1\n12\n",
+        "stderr": "xz: Value of the option 'dict' must be in the range [4096, 1610612736]\nxz: Error in --filters=FILTERS option:\nxz: lzma2 delta\nxz:            ^\nxz: Invalid filter chain ('lzma2' missing at the end?)\nxz: filter chain 1 used by --block-list but not specified with --filters1=\nxz: --block-list is ignored unless compressing to the .xz format\nxz: The .lzma format supports only the LZMA1 filter\nxz: /data/mo_xz: Unsupported options\n"
+      }
     }
   ]
 }

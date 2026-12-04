@@ -14,12 +14,12 @@
 
 import { chunks } from '../../../io/cooperative.ts'
 import { ByteSpool, IO_BUFFER_SIZE, MEMORY_LIMIT } from '../../../io/spool.ts'
-import { drain, OutputStream, rechunk } from '../../../io/stream.ts'
+import { closeQuietly, drain, OutputStream, rechunk } from '../../../io/stream.ts'
 import { listedNames } from '../utils/files0.ts'
 import { RandomSource, RandomSourceError } from '../utils/random_source.ts'
 import { isStdin, stdinStream, stdinUnopened } from '../utils/stream.ts'
 import { recordSeparator } from '../utils/lines.ts'
-import { IOResult, type ByteSource } from '../../../io/types.ts'
+import { IOResult, type ByteSource, type CommandOutput } from '../../../io/types.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import {
@@ -39,6 +39,7 @@ import { type IdSource, SystemIdSource } from '../../../utils/ids.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { refused, scan } from '../../../rs/scan.ts'
+import { fromByteView } from '../../../shell/bytes.ts'
 import { OPERAND } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { type FlagValue } from '../../spec/types.ts'
@@ -46,6 +47,14 @@ import { specOf } from '../../spec/builtins.ts'
 import { usageHint } from '../../spec/usage.ts'
 
 const ENC = new TextEncoder()
+
+/** What `--debug` adds to a sort. Mirrors SortDebug in sort.py. */
+export interface SortDebug {
+  /** The lines it warns with before any input is read. */
+  warnings: Uint8Array
+  /** The engine that marks, beneath each record written, what every key reads of it. */
+  config: Record<string, JsonValue>
+}
 
 export interface SortFlags {
   /** The engine's configuration, as mirage-rs read it. */
@@ -56,6 +65,7 @@ export interface SortFlags {
   output: PathSpec | null
   zeroTerminated: boolean
   random: boolean
+  debug: SortDebug | null
 }
 
 // The options sort's grammar in mirage-rs reads.
@@ -81,10 +91,22 @@ const GRAMMAR = [
   'check',
   'random_sort',
   'random_source',
+  'sort',
+  'buffer_size',
+  'parallel',
+  'batch_size',
+  'compress_program',
+  'debug',
+  'merge',
 ] as const
 
 // The options naming a file whose word the scan compares as typed.
 const WORDS = ['output', 'random_source'] as const
+
+// The variable that names the locale of every category, and the prefix of
+// those that name one category's; `--debug` says which collation they set.
+const LOCALE_DEFAULT = 'LANG'
+const LOCALE_PREFIX = 'LC_'
 
 // The steps GNU sort names when a file fails it. GNU checks that every input
 // is readable before it reads any (`cannot read`), opens the output and the
@@ -150,9 +172,24 @@ function earliest(
 // though they are one file, and a bare `--check` is `-c`, apart from
 // `--check=`'s empty word. The tape holds each `-o` resolved, so its word
 // comes from the path the line typed in the same place; throws when the tape
-// holds other `-o` words than the paths. Mirrors _typed_options in sort.py.
-function typedOptions(fl: FlagView, paths: readonly PathSpec[]): [string, string][] {
+// holds other `-o` words than the paths. Under `--debug` the locale variables
+// come first, by name, for the collation mirage-rs names. Mirrors
+// _typed_options in sort.py.
+function typedOptions(
+  fl: FlagView,
+  paths: readonly PathSpec[],
+  env: Readonly<Record<string, string>> | undefined,
+  unread: boolean,
+): [string, string][] {
   const tape = fl.occurrences(...GRAMMAR)
+  const typed: [string, string][] = []
+  if (fl.asBool('debug')) {
+    for (const [name, value] of Object.entries(env ?? {})) {
+      if (value !== '' && (name === LOCALE_DEFAULT || name.startsWith(LOCALE_PREFIX))) {
+        typed.push([name, value])
+      }
+    }
+  }
   const words = new Map<string, string[]>()
   for (const option of WORDS) {
     const named = fl.asPaths(option)
@@ -166,7 +203,6 @@ function typedOptions(fl: FlagView, paths: readonly PathSpec[]): [string, string
       named.map((path) => path.rawPath),
     )
   }
-  const typed: [string, string][] = []
   for (const [name, value] of tape) {
     const word = words.get(name)?.shift()
     if (word !== undefined) {
@@ -177,6 +213,9 @@ function typedOptions(fl: FlagView, paths: readonly PathSpec[]): [string, string
       typed.push([name, value])
     }
   }
+  // Operands in a --files0-from list not read yet: GNU reads it before it
+  // checks the options against each other.
+  if (unread) typed.push(['files0_from', ''])
   for (const path of paths) typed.push([OPERAND, path.rawPath])
   return typed
 }
@@ -199,29 +238,48 @@ export function engineConfig(values: Record<string, JsonValue>): Record<string, 
 }
 
 /**
+ * What a sort scan read of `--debug`, null for a line without it; throws when
+ * the scan read no warnings. Mirrors _debug in sort.py.
+ */
+function debug(
+  values: Record<string, JsonValue>,
+  config: Record<string, JsonValue>,
+): SortDebug | null {
+  const marks = values.debug ?? null
+  if (marks === null) return null
+  const warnings =
+    typeof marks === 'object' && !Array.isArray(marks) ? (marks.warnings ?? null) : null
+  if (
+    typeof marks !== 'object' ||
+    Array.isArray(marks) ||
+    !Array.isArray(warnings) ||
+    !warnings.every((line): line is string => typeof line === 'string')
+  ) {
+    throw new Error(`sort's scan read no warnings: ${JSON.stringify(values)}`)
+  }
+  return {
+    warnings: concat(warnings.map((line) => fromByteView(`${line}\n`))),
+    config: { ...config, mode: 'debug', keyed: marks.keyed ?? null, utf8: marks.utf8 ?? null },
+  }
+}
+
+/**
  * Read sort's options and operands in mirage-rs, before any input: what the
  * options decide, or what GNU sort refuses first, exit 1 for a refused
- * `--check` word and 2 for the rest. Throws when the scan read no
- * configuration or check mode. Mirrors parse_flags in sort.py.
+ * `--check` or `--sort` word and 2 for the rest. Throws when the scan read no
+ * configuration, check mode or `--debug` warnings. Mirrors parse_flags in
+ * sort.py.
  */
 export function parseFlags(
   bag: Record<string, FlagValue>,
   paths: readonly PathSpec[],
+  env?: Readonly<Record<string, string>>,
+  unread = false,
 ): SortFlags | IOResult {
   const fl = new FlagView(bag, specOf('sort'))
-  for (const batch of fl.asList('batch_size')) {
-    if (!/^[0-9]+$/.test(batch)) return refusal(`sort: invalid --batch-size argument '${batch}'`)
-    if (Number(batch) < MIN_BATCH_SIZE)
-      return refusal(
-        `sort: invalid --batch-size argument '${batch}'\n` +
-          `sort: minimum --batch-size argument is '${String(MIN_BATCH_SIZE)}'`,
-      )
-  }
-  if (new Set(fl.asList('compress_program')).size > 1)
-    return refusal('sort: multiple compress programs specified')
   let values: Record<string, JsonValue>
   try {
-    values = scan('sort', typedOptions(fl, paths))
+    values = scan('sort', typedOptions(fl, paths, env, unread))
   } catch (error) {
     if (!(error instanceof StreamRefusal)) throw error
     return refused(error)
@@ -240,6 +298,7 @@ export function parseFlags(
     output: outputs[outputs.length - 1] ?? null,
     zeroTerminated: config.zero_terminated === true,
     random: values.random === true,
+    debug: debug(values, config),
   }
 }
 
@@ -368,7 +427,6 @@ function label(path: PathSpec | null): string {
 // retains one complete head per input and, with -u, the previous record.
 // Spooling bounds completed output, not these record buffers.
 export const SORT_RUN_BYTES = 8 * 1024 * 1024
-const MIN_BATCH_SIZE = 2
 const MERGE_FAN_IN = 16
 
 // Own the sorted runs even before the first pull. Mirrors _merged_output.
@@ -598,7 +656,9 @@ async function externalRecords(
 // when an input fails only at its stat or its read (a directory), GNU
 // reports an unopenable output first and leaves a new one behind empty, and
 // this reports the input and writes nothing. An output is named by the
-// word typed, as GNU echoes it. Mirrors sort in sort.py.
+// word typed, as GNU echoes it. `--debug` warns once the operands are read,
+// ahead of whatever an input then fails with, and marks each record written.
+// Mirrors sort in sort.py.
 export async function sortGeneric(
   paths: PathSpec[],
   ctx: Context,
@@ -606,17 +666,62 @@ export async function sortGeneric(
   write?: (path: PathSpec, data: ByteSource) => Promise<void>,
 ): Promise<CommandFnResult> {
   stream = stdinStream(stream, ctx.stdin)
-  let parsed = parseFlags(ctx.flags, paths)
-  if (parsed instanceof IOResult) return [new Uint8Array(), parsed]
   const fl = new FlagView(ctx.flags, specOf('sort'))
   const list = fl.asPath('files0_from')
+  let parsed = parseFlags(ctx.flags, paths, ctx.env, list !== undefined)
+  if (parsed instanceof IOResult) return [new Uint8Array(), parsed]
   if (list !== undefined) {
     const named = await listed(list, paths, stream, ctx.cwd)
     if (named instanceof IOResult) return [new Uint8Array(), named]
     paths = named
-    parsed = parseFlags(ctx.flags, paths)
+    parsed = parseFlags(ctx.flags, paths, ctx.env)
     if (parsed instanceof IOResult) return [new Uint8Array(), parsed]
   }
+  const [ordered, io] = await sorted(paths, parsed, fl, ctx, stream, write)
+  const debug = parsed.debug
+  if (debug === null) return [ordered, io]
+  if (io.stderr !== null) return [ordered, await new IOResult({ stderr: debug.warnings }).merge(io)]
+  return [marked(ordered ?? new Uint8Array(), debug, io, ctx.signal), io]
+}
+
+/**
+ * The sorted records as `--debug` writes them, each with a line beneath it
+ * for every key. Its warnings are said as the first record is asked for, so
+ * they come ahead of the records for a reader of both. Closing it unread says
+ * them and releases the records. Mirrors _marked in sort.py.
+ */
+function marked(
+  ordered: ByteSource,
+  debug: SortDebug,
+  io: IOResult,
+  signal?: AbortSignal,
+): OutputStream {
+  let started = false
+  async function* output(): AsyncGenerator<Uint8Array> {
+    started = true
+    io.addStderr(debug.warnings)
+    yield* runStream('sort', debug.config, ordered, signal)
+  }
+  return new OutputStream(output(), async () => {
+    if (!started) {
+      io.addStderr(debug.warnings)
+      await closeQuietly(ordered)
+    }
+  })
+}
+
+/**
+ * The sort itself, once the options and the operands are read: the records
+ * in order, checked, or written to `-o`'s file. Mirrors _sorted in sort.py.
+ */
+async function sorted(
+  paths: PathSpec[],
+  parsed: SortFlags,
+  fl: FlagView,
+  ctx: Context,
+  stream: (path: PathSpec) => AsyncIterable<Uint8Array>,
+  write?: (path: PathSpec, data: ByteSource) => Promise<void>,
+): Promise<CommandOutput> {
   if (parsed.random) {
     const config = await salted(
       parsed.config,

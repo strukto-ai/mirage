@@ -50,7 +50,7 @@ const PROBS: usize = LITERAL + (0x300 << 4);
 
 /// The literal context, literal position and position bits of an LZMA
 /// stream.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::compress) struct Props {
     pub(in crate::compress) lc: u32,
     pub(in crate::compress) lp: u32,

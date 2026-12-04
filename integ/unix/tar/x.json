@@ -108,6 +108,41 @@
         "stdout": "c.log\ne.log\n10240\ne.log\nd/a.txt\nc.log\ne.log\nd/a.txt\nrc=2\nc.log\ne.log\nrc=2\nrc=2\nrc=2\nrc=2\nrc=2\nrc=0\nc.log\ne.log\na.txt\nc.log\nd/\nd/sub/\nd/sub/b.txt\ne.log\n10240\nc.log\ne.log\nrc=2\nrc=2\nrc=0\nrc=0\nrc=0\n10240\ne.log\nrc=0\nc.log\nc.log\n0\n",
         "stderr": "tar: x: Invalid number of elements\nTry 'tar --help' or 'tar --usage' for more information.\ntar: nope: Cannot stat: No such file or directory\ntar: Exiting with failure status due to previous errors\ntar: Cannot update compressed archives\ntar: Error is not recoverable: exiting now\ntar: Cannot update compressed archives\nTry 'tar --help' or 'tar --usage' for more information.\ntar: Cannot update compressed archives\ntar: Error is not recoverable: exiting now\ntar: Options '-Aru' are incompatible with '-f -'\nTry 'tar --help' or 'tar --usage' for more information.\ntar: Options '-Aru' are incompatible with '-f -'\nTry 'tar --help' or 'tar --usage' for more information.\ntar: nope: Not found in archive\ntar: Exiting with failure status due to previous errors\ntar: nope: Not found in archive\ntar: Exiting with failure status due to previous errors\n"
       }
+    },
+    {
+      "id": "tar_no_recursion_names_an_operand_alone",
+      "seq": 615005,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/mo_tar/d/e; echo x > /data/mo_tar/d/e/g; tar -cf /data/mo_tar/t.tar -C /data/mo_tar --no-recursion d --recursion d/e; tar -tf /data/mo_tar/t.tar; tar -cf /data/mo_tar/u.tar -C /data/mo_tar d; tar -tf /data/mo_tar/u.tar --no-recursion d d/e/g; echo rc=$?; tar -tf /data/mo_tar/u.tar --no-recursion e; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "d/\nd/e/\nd/e/g\nd/\nd/e/g\nrc=0\nrc=2\n",
+        "stderr": "tar: e: Not found in archive\ntar: Exiting with failure status due to previous errors\n"
+      }
     }
   ]
 }

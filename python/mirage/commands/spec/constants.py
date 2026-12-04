@@ -147,6 +147,13 @@ OPERAND = ""
 # point, so `find -L x` follows and `find x -L` does not (findutils 4.10).
 IN_ORDER_OPERANDS = frozenset({"find", "jq", "join", "uniq", "unzip"})
 
+# The programs with an option that holds for the operands typed after it
+# and no others, so the tape keeps each operand where it was typed, as it
+# does for an IN_ORDER_OPERANDS program, while the line is still read
+# whole: tar's --no-recursion and --recursion (GNU tar 1.35: `tar -cf a.tar
+# --no-recursion d --recursion e` stores d alone and all of e).
+TAPED_OPERANDS = frozenset({"tar"})
+
 # The option words an IN_ORDER_OPERANDS program's own loop reads by their
 # spelling, so the tape keeps each one where it was typed, as (SPELLED,
 # word) just before the occurrence it spells. GNU join reads a `-j1` or
@@ -310,6 +317,17 @@ STANDARD_LAST_WINS = frozenset({"rg"})
 # keep only the whole-word `-NUM` that numeric_shorthand reads. grep
 # 3.11 reads them the same way into its -C (`grep -1n` and `-n1`).
 DIGIT_OPTIONS = frozenset({"grep", "split"})
+
+# The programs whose first word may be an obsolete count, which
+# expand_obsolete_count rewrites before the scan (`head -2`, `tail -2`,
+# `tail +2`), and what each answers for a digit option anywhere else:
+# the line, and whether the usage hint follows it. Measured on coreutils
+# 9.7: `tail -2 -q f` and `tail -q2 f` are `option used in invalid
+# context -- 2`, `head -q -2 f` is `invalid trailing option -- 2`.
+OBSOLETE_COUNTS = {
+    "tail": ("option used in invalid context -- {}", False),
+    "head": ("invalid trailing option -- {}", True),
+}
 
 # The long spellings that are one option under two names, keyed by
 # (program, synonym) to the spelling it duplicates: glibc's several

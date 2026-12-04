@@ -68,6 +68,7 @@ from mirage.utils.compress import (
 # words it apart from OPEN.
 OPEN = "open"
 OPEN_TESTED = "open_tested"
+UNNAMED = "unnamed"
 DIRECTORY = "directory"
 LINK = "link"
 HAS_SUFFIX = "has_suffix"
@@ -95,6 +96,9 @@ class Refused:
         lines (str): what the program prints.
         code (int): the exit status it asks for.
         fatal (bool): whether the run ends here.
+        leaves_output (bool): whether the output written before the run
+            ends stays where it was begun, beside its input, as xz
+            leaves what it had written when it exits mid-file.
         output (bytes): what it wrote to standard output first.
         stands (bool): whether the output decoded stands, as after xz's
             warning: written, and the input removed, as on success.
@@ -115,6 +119,7 @@ class Refused:
     lines: str
     code: int
     fatal: bool = False
+    leaves_output: bool = False
     output: bytes = b""
     stands: bool = False
     returns_early: bool = False
@@ -173,6 +178,8 @@ class Tool:
         words (Mapping[str, tuple[str, int]]): each refusal's line and
             exit status, with ``{p}`` for the program, ``{name}`` for the
             input, ``{out}`` for its output, ``{suffix}`` and ``{why}``.
+            A program with words for ``UNNAMED`` passes over an operand
+            that is the empty word with them.
         suffixes (Sequence[tuple[str, str]]): each ending decompression
             takes off and what it leaves in its place, ahead of ``-S``'s.
         first_error_sticks (bool): an error stays the exit status whatever
@@ -728,6 +735,9 @@ async def compress_files(
 
     async def inputs() -> AsyncGenerator[bytes, None]:
         for p in operands:
+            if p.raw_path == "" and UNNAMED in tool.words:
+                say(UNNAMED)
+                continue
             on_stdin = p.raw_path == "-"
             name = STDIN_NAME if on_stdin else p.raw_path
             in_place = not (flags.to_stdout or flags.test or on_stdin)
@@ -887,6 +897,7 @@ async def compress_files(
                         "in-place compression requires write and unlink"
                     )
                 returned_early = False
+                abandoned = False
                 async with ByteSpool() as spool:
                     try:
                         await spool.fill(coded)
@@ -905,9 +916,10 @@ async def compress_files(
                             ),
                         )
                         refuse(refused)
-                        if refused.fatal:
+                        abandoned = refused.fatal
+                        if abandoned and not refused.leaves_output:
                             return
-                        if not refused.stands:
+                        if not (refused.stands or abandoned):
                             continue
                         returned_early = refused.returns_early
                     try:
@@ -924,7 +936,11 @@ async def compress_files(
                             out=wanted,
                             why=fs_strerror(exc) or str(exc),
                         )
+                        if abandoned:
+                            return
                         continue
+                if abandoned:
+                    return
                 await keep_attributes(files.set_attrs, out, info)
                 if not returned_early:
                     open_traced(name, heard)

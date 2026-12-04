@@ -8,13 +8,19 @@ PairOutcome = Literal["equal", "different"]
 InputFactory = Callable[[], Awaitable[ByteSource]]
 
 
-DiffMode = Literal["normal", "unified", "ed", "context", "rcs", "sides"]
+DiffMode = Literal[
+    "normal", "unified", "ed", "context", "rcs", "sides", "merged"
+]
 
 
 @dataclass(frozen=True, slots=True)
 class DiffOptions:
     """One pair's comparison and output, as the diff engine reads them;
-    each pattern and width is spelled one character per byte."""
+    each pattern, width and format is spelled one character per byte. A
+    merged output writes its old, new and unchanged lines by
+    ``line_formats`` and its old, new, unchanged and changed groups by
+    ``group_formats``. ``minimal`` (``-d``) searches every line of a
+    large pair against every other."""
 
     mode: DiffMode = "normal"
     context: int = 3
@@ -35,11 +41,15 @@ class DiffOptions:
     left_column: bool = False
     text: bool = False
     brief: bool = False
+    minimal: bool = False
     utf8: bool = False
     old_label: str = "a"
     new_label: str = "b"
     old_header: str = ""
     new_header: str = ""
+    tab_size: int = 8
+    line_formats: tuple[str, str, str] = ("%l\n", "%l\n", "%l\n")
+    group_formats: tuple[str, str, str, str] = ("%<", "%>", "%=", "%<%>")
 
 
 @dataclass(frozen=True, slots=True)

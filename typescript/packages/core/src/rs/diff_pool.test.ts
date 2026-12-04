@@ -27,11 +27,15 @@ const options: DiffOptions = {
   left_column: false,
   text: false,
   brief: false,
+  minimal: false,
   utf8: false,
   old_label: 'a',
   new_label: 'b',
   old_header: '',
   new_header: '',
+  tab_size: 8,
+  line_formats: ['%l\n', '%l\n', '%l\n'],
+  group_formats: ['%<', '%>', '%=', '%<%>'],
 }
 const empty: InputFactory = () => new Uint8Array()
 function held(output: readonly ByteSource[]): Uint8Array[] {
@@ -398,4 +402,9 @@ it('retries a first termination failure during owner close and retains its clean
   ])
   await expect(owner.close()).rejects.toThrow('cleanup failed')
   expect(termination).toHaveBeenCalledTimes(2)
+})
+
+it('passes a zero tab size to the engine, which raises it to one', () => {
+  const request = DiffRequest.parse({ kind: 'open', options: { ...options, tab_size: 0 } })
+  expect(request.kind === 'open' && request.options.tab_size).toBe(0)
 })

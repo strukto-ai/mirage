@@ -1389,6 +1389,29 @@ def test_tape_records_each_operand_among_the_options():
     ]
 
 
+def test_tape_records_tars_operands_among_its_positional_options():
+    parsed = parse_command(
+        SPECS["tar"],
+        ["-cf", "a.tar", "--no-recursion", "d", "--recursion", "e"],
+        "/",
+        "tar",
+    )
+    assert [
+        entry
+        for entry in parsed.flags.occurrences
+        if entry[0] in ("", "--no-recursion", "--recursion")
+    ] == [
+        ("--no-recursion", True),
+        ("", "d"),
+        ("--recursion", True),
+        ("", "e"),
+    ]
+    listed = parse_command(
+        SPECS["tar"], ["-f", "a.tar", "d", "-t"], "/", "tar"
+    )
+    assert listed.texts() == ["d"]
+
+
 def test_tape_records_a_dash_number_where_it_was_typed():
     parsed = parse_command(
         SPECS["grep"], ["-C0", "-2", "-n1", "x", "f"], "/", "grep"

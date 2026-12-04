@@ -424,6 +424,23 @@ async def _run_exec(
     return io
 
 
+def _past_failure(
+    chain: list[tuple[int, FindAction | None]], place: int
+) -> int:
+    """Where a row's chain takes up once the ``-delete`` at ``place`` has
+    failed: past the ``ELSE_PLACE`` that names it, or the chain's end
+    when the row reaches nothing more.
+
+    Args:
+        chain (list[tuple[int, FindAction | None]]): the row's steps.
+        place (int): the place of the ``-delete`` that failed.
+    """
+    for at in range(len(chain) - 1):
+        if chain[at][0] == find_types.ELSE_PLACE and chain[at + 1][0] == place:
+            return at + 2
+    return len(chain)
+
+
 async def _delete_row(
     ps: PathSpec,
     vfs: Files | None,
@@ -901,10 +918,11 @@ async def _apply_find_actions(
     """Apply find's actions (-exec / -delete / -print0 / -ls / -printf)
     to its rows.
 
-    Per-VFS find handlers only emit matched paths. This dispatcher
-    layer re-reads the actions off the expression and applies them per
-    match, in the order they were written, the way GNU's implicit ``-a``
-    chain runs: each per-match ``-exec`` runs in turn and the first that
+    Per-VFS find handlers only emit matched paths, each with the
+    places of the actions its evaluation reached. This dispatcher layer
+    reads the actions off the expression and applies to each match the
+    ones it reached, in the order it reached them, the way GNU's
+    evaluation runs: each per-match ``-exec`` runs in turn and the first that
     fails ends the chain for that match, so a later ``-print`` (or
     ``-ls``, ``-print0``, ``-printf``, ``-delete``) sees only the
     matches every earlier ``-exec`` accepted (``-exec grep -q x {} ";"
@@ -922,10 +940,14 @@ async def _apply_find_actions(
     0.
     An action other than ``-print`` suppresses the implicit print.
     ``-delete`` runs at its position, so a later ``-exec`` sees the row
-    gone, and a row it cannot delete ends the chain with GNU's line and
-    find's exit 1. ``-ls`` renders the stat find already holds, as GNU's
-    does: GNU stats a start point when it opens the walk and any other
-    row only when a test needs it (``-size``, ``-mtime``, ``-newer``,
+    gone, and a row it cannot delete gets GNU's line and find's exit 1:
+    the ``-delete`` is false, so the row goes on to what its evaluation
+    reached past that failure (after the ``ELSE_PLACE`` that names the
+    ``-delete``), the next ``-o`` term's actions, or ends there; a
+    second ``-delete`` of a row the first removed fails so. ``-ls``
+    renders the stat find already holds,
+    as GNU's does: GNU stats a start point when it opens the walk and any
+    other row only when a test needs it (``-size``, ``-mtime``, ``-newer``,
     ``-empty``; ``-name`` and ``-type`` read the directory entry), so
     ``find d/f -delete -ls`` and ``find d -size -1k -delete -ls`` list
     the row they removed and exit 0, while ``find d -type f -delete
@@ -1023,6 +1045,7 @@ async def _apply_find_actions(
             starts[record.run]
             if starts and record.run < len(starts)
             else cwd_start,
+            record.actions,
         )
         for record in (
             sorted(
@@ -1122,8 +1145,26 @@ async def _apply_find_actions(
     async def walk() -> AsyncGenerator[bytes, None]:
         nonlocal failed, walked
         walked = True
-        for match, start in matches:
+        for match, start, places in matches:
             path = match.raw_path or match.virtual
+            # A row runs the actions its evaluation reached; one that
+            # names none (the implicit print, a row from outside a walk)
+            # runs them all. A place below zero is no action: QUIT_PLACE
+            # and ELSE_PLACE mark where the row quits or ends.
+            chain: list[tuple[int, FindAction | None]] = (
+                list(enumerate(actions))
+                if places is None
+                else [
+                    (place, actions[place] if place >= 0 else None)
+                    for place in places
+                    if place < len(actions)
+                ]
+            )
+            at = 0
+            # A -quit after a command run for the row or a -delete is
+            # reached only once each has succeeded, which ends the rows
+            # here.
+            quits = whole = False
             # The stat -ls and -printf render is the one find already holds,
             # taken before any action of the chain can remove the row; a row
             # it never statted is looked up by the first action that reads
@@ -1133,7 +1174,16 @@ async def _apply_find_actions(
                 if stats and (statted or match.virtual in start_virtuals)
                 else None
             )
-            for position, action in enumerate(actions):
+            while at < len(chain):
+                position, action = chain[at]
+                at += 1
+                if action is None:
+                    if position == find_types.QUIT_PLACE:
+                        quits = True
+                        continue
+                    # What follows is for a -delete that failed.
+                    whole = True
+                    break
                 if isinstance(action, ExecAction):
                     where, arg = (
                         exec_dir(path) if action.in_dir else (None, path)
@@ -1220,17 +1270,23 @@ async def _apply_find_actions(
                     heard()
                     if not deleted:
                         failed = True
-                        break
+                        # A -delete that fails is false, and the row goes
+                        # on to what its evaluation reached past that.
+                        at = _past_failure(chain, position)
                 else:
                     put(
                         route(action.file),
                         encode_text(path)
                         + (b"\x00" if action.kind == "print0" else b"\n"),
                     )
+            else:
+                whole = True
             if size >= CHUNK_SIZE:
                 async with aclosing(flushed()) as rows:
                     async for chunk in rows:
                         yield chunk
+            if quits and whole:
+                break
         for position, action in enumerate(actions):
             if not isinstance(action, ExecAction):
                 continue

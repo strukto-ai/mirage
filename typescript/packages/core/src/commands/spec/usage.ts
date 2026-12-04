@@ -24,6 +24,7 @@ import {
   GZIP_WRAPPERS,
   IN_ORDER_OPERANDS,
   NOT_GETOPT_LONG,
+  OBSOLETE_COUNTS,
   OLD_OPTION_EXIT,
   OPERAND_EXIT,
   PYTHON_NAMES,
@@ -202,6 +203,12 @@ export function unknownOptionError(
   if (builtin && cmdName === 'curl') {
     const dashed = token.startsWith('-') ? token : `-${token}`
     return curlOptionError(`curl: option ${dashed}: is unknown\n`)
+  }
+  const obsolete = builtin ? OBSOLETE_COUNTS.get(cmdName) : undefined
+  if (obsolete !== undefined && /^[0-9]+$/.test(token)) {
+    const [wording, hinted] = obsolete
+    const hint = hinted ? `${usageHint(cmdName, builtin)}\n` : ''
+    return [encodeText(`${cmdName}: ${wording}${token}\n${hint}`), 1]
   }
   if (builtin && cmdName === (CommandName.FIND as string)) {
     const dashed = token.startsWith('-') ? token : `-${token}`

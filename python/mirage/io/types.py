@@ -304,6 +304,10 @@ class PathRecord:
             column order.
         modified (str | None): du's time for the entry under ``--time``,
             as its walk read it.
+        actions (tuple[int, ...] | None): the places, in find's list of
+            actions, of the ones the row reached, in the order it
+            reached them; None for a row of an expression that prints by
+            itself.
     """
 
     path: PathSpec
@@ -311,6 +315,7 @@ class PathRecord:
     size: int | None = None
     values: tuple[int, ...] = ()
     modified: str | None = None
+    actions: tuple[int, ...] | None = None
 
 
 class PathRow(Protocol):

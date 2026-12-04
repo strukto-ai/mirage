@@ -19,6 +19,7 @@ from mirage.commands.builtin.generic.crossmount.utils import (
 )
 from mirage.commands.builtin.generic.tar import (
     facts,
+    matched,
     parse_flags,
     tar_generic,
 )
@@ -46,7 +47,14 @@ async def tar(
     if isinstance(parsed, IOResult):
         return None, parsed
     files = command_files(ctx, paths)
-    resolved = await files.resolve_glob(paths)
+    # A word at a time, so a glob's matches stay with the word typed.
+    resolved: list[PathSpec] = []
+    counts: list[int] = []
+    for path in paths:
+        found = await files.resolve_glob([path])
+        resolved.extend(found)
+        counts.append(len(found))
+    parsed = matched(parsed, counts)
     dispatch = dispatch_of(ctx)
     walk = walk_of(files, dispatch, "tar")
 

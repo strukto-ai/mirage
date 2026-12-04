@@ -231,12 +231,12 @@ async def run_find(
         dispatch,
     )
     done = [(step, io) for step, io, keep in zip(plan, ios, kept) if keep]
-    runs: list[list[PathSpec]] = [[] for _ in paths]
+    runs: list[list[PathRecord]] = [[] for _ in paths]
     merged = IOResult()
     for (index, start, alone, _), io in done:
         owner = mounts.root_of(start.virtual)
         runs[index].extend(
-            record.path
+            record
             for record in io.records or []
             if (
                 record.path.virtual == start.virtual
@@ -247,10 +247,10 @@ async def run_find(
         )
         merged = await merged.merge(io)
     for rows in runs:
-        rows.sort(key=lambda row: row.virtual)
+        rows.sort(key=lambda row: row.path.virtual)
     merged.exit_code = max((io.exit_code for _, io in done), default=0)
     merged.records = [
-        PathRecord(row, index)
+        PathRecord(row.path, index, actions=row.actions)
         for index, rows in enumerate(runs)
         for row in rows
     ]

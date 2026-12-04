@@ -7,29 +7,39 @@ mod check;
 mod constants;
 mod filter;
 mod list;
+mod options;
 mod stream;
+mod strings;
 mod vli;
 
 pub(super) use self::check::Check;
 use self::check::CheckState;
 use self::constants::{FOOTER_MAGIC, LZIP_MAGIC, MAGIC};
-use self::filter::{Filter, Spec};
+use self::filter::{Filter, Named, Spec, Stages};
 pub(super) use self::list::{Lister, Mode};
+use self::options::{Cuts, encoder_memory, specs};
+pub(super) use self::options::{Layout, Settled, listing, read, settle};
 pub(super) use self::stream::Flags;
 use self::stream::{AloneDecoder, Coder, LzipDecoder, StreamDecoder, Strm};
 use self::vli::{vli, vli_size};
-use super::lzma::{
-    self, AloneEncoder, CHUNK_MAX, LzDecoder, Lzma2Encoder, MEMUSAGE_BASE, Options, Ret,
-};
+use super::lzma::{self, AloneEncoder, CHUNK_MAX, Lzma2Encoder, MEMUSAGE_BASE, Ret};
 use super::{Failure, Pack, Step, Unpack};
 use crate::StreamError;
 
 const LZMA_HEADER: usize = 13;
 const IO_BUFFER_SIZE: usize = 8192;
-const LZMA2_FILTER: u8 = 0x21;
+/// The filter flags of a block stored as it is: LZMA2 under the smallest
+/// dictionary.
+const STORED_FLAGS: [u8; 3] = [0x21, 1, 0];
 const LZMA2_HEADER_UNCOMPRESSED: u64 = 3;
+/// The most one allocation holds on the engine's 32-bit build, which an
+/// encoder's tables must stay under on either host: xz says of one that
+/// does not what it says when it cannot allocate.
+const ADDRESSABLE: u64 = 1 << 31;
+/// The room a threaded block's buffer keeps under that for the input one
+/// call codes into it.
+const BUFFER_SPARE: u64 = 1 << 20;
 const HEADERS_BOUND: u64 = (1 + 1 + 2 * 9 + 3 + 4 + 64 + 3) & !3;
-const BLOCK_SIZE_MIN: u64 = 1 << 20;
 /// The bytes xz 5.8.1's threaded encoder counts for itself, beyond its
 /// threads, as `lzma_stream_encoder_mt_memusage` reports them on the
 /// pinned image.
@@ -37,6 +47,8 @@ const MT_ENCODER_STATE: u64 = 576;
 /// What it counts for each thread beyond the thread's coder, input block
 /// and two output buffers.
 const MT_WORKER_STATE: u64 = 680;
+/// What a line said of a file begins with, its name still to fill in.
+const NAMED: &str = "xz: ({}): ";
 pub(super) const FORMAT: &str = "xz: ({}): File format not recognized";
 pub(super) const CORRUPT: &str = "xz: ({}): Compressed data is corrupt";
 pub(super) const TRUNCATED: &str = "xz: ({}): Unexpected end of input";
@@ -49,24 +61,54 @@ fn padding(size: u64) -> usize {
     ((4 - (size & 3)) & 3) as usize
 }
 
-/// The size of a block header carrying the sizes given and one LZMA2
-/// filter: two bytes, the sizes, three bytes of filter flags and the
-/// CRC32, rounded up to four.
-fn header_size(compressed: Option<u64>, uncompressed: Option<u64>) -> u64 {
-    let size = 1 + 1 + 4 + compressed.map_or(0, vli_size) + uncompressed.map_or(0, vli_size) + 3;
-    (size + 3) & !3
+/// A chain's filter flags as a block header holds them, one filter
+/// after another, and how many filters they are.
+struct Flagged {
+    flags: Vec<u8>,
+    filters: u8,
+}
+
+impl Flagged {
+    /// A chain's flags, None for a chain no .xz block holds.
+    fn of(chain: &[Named]) -> Option<Self> {
+        let props = chain.last()?.coder()?.lzma2_props();
+        let mut flags = Vec::new();
+        for filter in chain {
+            flags.extend_from_slice(&filter.spec().flags(props)?);
+        }
+        Some(Self {
+            flags,
+            filters: chain.len() as u8,
+        })
+    }
+
+    fn stored() -> Self {
+        Self {
+            flags: STORED_FLAGS.to_vec(),
+            filters: 1,
+        }
+    }
+
+    /// The size of a block header carrying the sizes given and these
+    /// filters: two bytes, the sizes, the filter flags and the CRC32,
+    /// rounded up to four.
+    fn header_size(&self, compressed: Option<u64>, uncompressed: Option<u64>) -> u64 {
+        let sizes = compressed.map_or(0, vli_size) + uncompressed.map_or(0, vli_size);
+        let size = 1 + 1 + 4 + sizes + self.flags.len() as u64;
+        (size + 3) & !3
+    }
 }
 
 fn block_header(
     size: u64,
     compressed: Option<u64>,
     uncompressed: Option<u64>,
-    props: u8,
+    flagged: &Flagged,
     out: &mut Vec<u8>,
 ) {
     let start = out.len();
     out.push(((size - 4) / 4) as u8);
-    out.push(0);
+    out.push(flagged.filters - 1);
     if let Some(compressed) = compressed {
         vli(compressed, out);
         out[start + 1] |= 0x40;
@@ -75,7 +117,7 @@ fn block_header(
         vli(uncompressed, out);
         out[start + 1] |= 0x80;
     }
-    out.extend_from_slice(&[LZMA2_FILTER, 1, props]);
+    out.extend_from_slice(&flagged.flags);
     out.resize(start + size as usize - 4, 0);
     let crc = lzma::crc32(0, &out[start..]);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -91,8 +133,32 @@ fn block_bound(size: u64) -> u64 {
     HEADERS_BOUND + ((lzma2_bound(size) + 3) & !3)
 }
 
+/// The stages a chain's encoder starts with, as liblzma's makes them:
+/// Options for a start offset its converter refuses, and Mem for tables
+/// past what the engine addresses.
+fn admitted(chain: &[Named]) -> Result<Stages, Ret> {
+    let stages = Stages::new(&specs(chain))?;
+    if encoder_memory(chain) >= ADDRESSABLE {
+        return Err(Ret::Mem);
+    }
+    Ok(stages)
+}
+
+/// Why an encoder stopped short of its data's end: xz refused the file,
+/// xz gave the run up over the chain a number names, or the engine
+/// failed.
+#[derive(Debug)]
+enum Stop {
+    Refused(Ret),
+    Fatal(usize, Ret),
+    Broken(StreamError),
+}
+
 struct Block {
-    lzma2: Lzma2Encoder,
+    stages: Stages,
+    lzma2: Option<Lzma2Encoder>,
+    flagged: Flagged,
+    specs: Vec<Spec>,
     check: CheckState,
     uncompressed: u64,
     compressed: u64,
@@ -102,25 +168,36 @@ struct Block {
 /// An .xz stream as xz writes it. Threaded (its default) the input is cut
 /// into blocks of `block_size` bytes, each coded afresh and written once
 /// coded, its header carrying its sizes; unthreaded (-T1) the input is one
-/// block whose header carries none.
+/// block whose header carries none. `--block-list` and, unthreaded,
+/// `--block-size` end a block early, and each block's data goes afresh
+/// through the filters of the chain the list names for it. A threaded
+/// block is written once the block after it has started or the input
+/// has ended: xz's threads leave what is written before a block that
+/// cannot start to timing, and here the block before it never is. The
+/// coder of a block that has ended is kept for the next one.
 struct XzStreamEncoder {
-    options: Options,
+    settled: Settled,
     check: Check,
     block_size: Option<u64>,
+    cuts: Cuts,
     started: bool,
     block: Option<Block>,
+    coded: Option<Block>,
+    spare: Option<Lzma2Encoder>,
     records: Vec<(u64, u64)>,
 }
 
 impl XzStreamEncoder {
-    fn new(options: Options, check: Check, threaded: bool) -> Self {
-        let block_size = threaded.then(|| (3 * options.dict_size as u64).max(BLOCK_SIZE_MIN));
+    fn new(settled: &Settled, check: Check, threaded: bool) -> Self {
         Self {
-            options,
+            settled: settled.clone(),
             check,
-            block_size,
+            block_size: threaded.then(|| settled.block()),
+            cuts: settled.cuts(threaded),
             started: false,
             block: None,
+            coded: None,
+            spare: None,
             records: Vec::new(),
         }
     }
@@ -129,12 +206,36 @@ impl XzStreamEncoder {
         [0, self.check.id()]
     }
 
-    fn encode(
-        &mut self,
-        input: &[u8],
-        finish: bool,
-        out: &mut Vec<u8>,
-    ) -> Result<bool, StreamError> {
+    /// The block the input now goes into, coded with the chain the cuts
+    /// name for it.
+    fn open(&mut self, out: &mut Vec<u8>) -> Result<Block, Stop> {
+        let chain = self.settled.chain_of(self.cuts.chain());
+        let stages = admitted(chain).map_err(Stop::Refused)?;
+        let unfit = || Stop::Broken(StreamError::new("an .xz block's filters end in LZMA2"));
+        let options = chain.last().and_then(Named::coder).ok_or_else(unfit)?;
+        let flagged = Flagged::of(chain).ok_or_else(unfit)?;
+        if self.block_size.is_none() {
+            let size = flagged.header_size(None, None);
+            block_header(size, None, None, &flagged, out);
+        }
+        let chain = specs(chain);
+        let lzma2 = match self.spare.take() {
+            Some(spare) => spare.again(&options),
+            None => Lzma2Encoder::new(&options),
+        };
+        Ok(Block {
+            stages,
+            lzma2: Some(lzma2),
+            flagged,
+            specs: chain,
+            check: self.check.start(),
+            uncompressed: 0,
+            compressed: 0,
+            data: Vec::new(),
+        })
+    }
+
+    fn encode(&mut self, input: &[u8], finish: bool, out: &mut Vec<u8>) -> Result<bool, Stop> {
         if !self.started {
             self.started = true;
             out.extend_from_slice(MAGIC);
@@ -147,46 +248,72 @@ impl XzStreamEncoder {
                 return Ok(false);
             }
             if self.block.is_none() {
-                if rest.is_empty() {
+                let next = if rest.is_empty() {
+                    None
+                } else {
+                    Some(self.open(out)?)
+                };
+                if let Some(coded) = self.coded.take() {
+                    self.close(coded, out).map_err(Stop::Broken)?;
+                }
+                if next.is_none() {
                     self.end(out);
                     return Ok(true);
                 }
-                if self.block_size.is_none() {
-                    let size = header_size(None, None);
-                    block_header(size, None, None, self.options.lzma2_props(), out);
-                }
-                self.block = Some(Block {
-                    lzma2: Lzma2Encoder::new(&self.options),
-                    check: self.check.start(),
-                    uncompressed: 0,
-                    compressed: 0,
-                    data: Vec::new(),
-                });
+                self.block = next;
             }
             let Some(block) = self.block.as_mut() else {
                 continue;
             };
-            let room = self
-                .block_size
-                .map_or(usize::MAX, |size| (size - block.uncompressed) as usize);
-            let (now, later) = rest.split_at(room.min(rest.len()));
+            let mut room = self.cuts.remaining();
+            if let Some(size) = self.block_size {
+                room = room.min(size - block.uncompressed);
+            }
+            let count = (rest.len() as u64).min(room);
+            let (now, later) = rest.split_at(count as usize);
             rest = later;
             block.check.update(now);
-            block.uncompressed += now.len() as u64;
+            block.uncompressed += count;
+            self.cuts.take(count);
+            let cut = self.cuts.remaining() == 0;
             let full = self.block_size == Some(block.uncompressed);
-            let last = full || (finish && rest.is_empty());
+            let last = cut || full || (finish && rest.is_empty());
+            let filtered;
+            let now = if block.stages.is_empty() {
+                now
+            } else {
+                let mut data = now.to_vec();
+                block.stages.run(&mut data, last);
+                filtered = data;
+                &filtered
+            };
+            let Some(lzma2) = block.lzma2.as_mut() else {
+                return Err(Stop::Broken(StreamError::new("a block codes once")));
+            };
             let done = if self.block_size.is_some() {
-                block.lzma2.encode(now, last, &mut block.data)
+                if block.data.len() as u64 + BUFFER_SPARE > ADDRESSABLE {
+                    return Err(Stop::Refused(Ret::Mem));
+                }
+                lzma2.encode(now, last, &mut block.data)
             } else {
                 let before = out.len();
-                let done = block.lzma2.encode(now, last, out);
+                let done = lzma2.encode(now, last, out);
                 block.compressed += (out.len() - before) as u64;
                 done
             };
             if done {
+                self.spare = block.lzma2.take();
+            }
+            if done && self.block_size.is_some() {
+                self.coded = self.block.take();
+            } else if done {
                 if let Some(block) = self.block.take() {
-                    self.close(block, out)?;
+                    self.close(block, out).map_err(Stop::Broken)?;
                 }
+            }
+            if cut && self.cuts.next() && self.block_size.is_none() {
+                let number = self.cuts.chain();
+                admitted(self.settled.chain_of(number)).map_err(|ret| Stop::Fatal(number, ret))?;
             }
         }
     }
@@ -196,12 +323,12 @@ impl XzStreamEncoder {
         let Some(block_size) = self.block_size else {
             out.resize(out.len() + padding(block.compressed), 0);
             out.extend_from_slice(&block.check.finish());
-            let unpadded = header_size(None, None) + block.compressed + check_size;
+            let unpadded = block.flagged.header_size(None, None) + block.compressed + check_size;
             self.records.push((unpadded, block.uncompressed));
             return Ok(());
         };
         let bound = block_bound(block_size);
-        let size = header_size(Some(bound), Some(block_size));
+        let size = block.flagged.header_size(Some(bound), Some(block_size));
         let compressed = block.data.len() as u64;
         if size + compressed + padding(compressed) as u64 + check_size > bound {
             return self.store(block, out);
@@ -210,7 +337,7 @@ impl XzStreamEncoder {
             size,
             Some(compressed),
             Some(block.uncompressed),
-            self.options.lzma2_props(),
+            &block.flagged,
             out,
         );
         out.extend_from_slice(&block.data);
@@ -222,16 +349,20 @@ impl XzStreamEncoder {
     }
 
     /// A block too big for xz's threaded output buffer, which xz writes
-    /// again as stored chunks under the smallest dictionary.
+    /// again as stored chunks under the smallest dictionary and no other
+    /// filter.
     fn store(&mut self, block: Block, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        let input = unpack_lzma2(
-            &block.data,
-            self.options.dict_size,
-            block.uncompressed as usize,
-        )?;
+        let input = unpack_block(&block.data, &block.specs, block.uncompressed as usize)?;
+        let stored = Flagged::stored();
         let compressed = lzma2_bound(input.len() as u64);
-        let size = header_size(Some(compressed), Some(input.len() as u64));
-        block_header(size, Some(compressed), Some(input.len() as u64), 0, out);
+        let size = stored.header_size(Some(compressed), Some(input.len() as u64));
+        block_header(
+            size,
+            Some(compressed),
+            Some(input.len() as u64),
+            &stored,
+            out,
+        );
         for (index, chunk) in input.chunks(CHUNK_MAX as usize).enumerate() {
             out.push(if index == 0 { 1 } else { 2 });
             out.extend_from_slice(&((chunk.len() - 1) as u16).to_be_bytes());
@@ -273,115 +404,241 @@ pub(super) enum Container {
     Raw,
 }
 
+/// A chain's data with nothing around it: what its filters make of the
+/// input, coded as LZMA2 or as the LZMA of a .lzma file.
+struct RawEncoder {
+    stages: Stages,
+    coder: RawCoder,
+}
+
+enum RawCoder {
+    Lzma1(Box<AloneEncoder>),
+    Lzma2(Box<Lzma2Encoder>),
+}
+
+impl RawEncoder {
+    fn encode(&mut self, input: &[u8], finish: bool, out: &mut Vec<u8>) -> bool {
+        let filtered;
+        let input = if self.stages.is_empty() {
+            input
+        } else {
+            let mut data = input.to_vec();
+            self.stages.run(&mut data, finish);
+            filtered = data;
+            &filtered
+        };
+        match &mut self.coder {
+            RawCoder::Lzma1(coder) => coder.encode(input, finish, out),
+            RawCoder::Lzma2(coder) => coder.encode(input, finish, out),
+        }
+    }
+}
+
 enum Writer {
     Xz(Box<XzStreamEncoder>),
     Lzma(Box<AloneEncoder>),
-    Raw(Box<Lzma2Encoder>),
+    Raw(Box<RawEncoder>),
 }
 
-/// xz at a preset (6, xz's default, for -1), -e its `extreme`, in the
-/// container given; the bytes are liblzma 5.8's.
+/// xz's line for a file its encoder will not code, which ends that file
+/// and leaves the run to go on.
+fn refused(ret: Ret) -> Failure {
+    Failure {
+        reasons: vec![message(ret).to_owned()],
+        fatal: false,
+        exit_code: 1,
+        keeps_output: false,
+        first_header: false,
+        progress: vec![None],
+    }
+}
+
+/// xz's line for a block whose chain its one-thread encoder cannot
+/// change to, which ends the run.
+fn changing(number: usize, ret: Ret) -> Failure {
+    let why = message(ret).trim_start_matches(NAMED);
+    Failure {
+        reasons: vec![format!(
+            "xz: Error changing to filter chain {number}: {why}"
+        )],
+        fatal: true,
+        exit_code: 1,
+        keeps_output: false,
+        first_header: false,
+        progress: vec![None],
+    }
+}
+
+/// xz with the chains its options settled, in the container given; the
+/// bytes are liblzma 5.8's, written 8 KiB at a time as xz writes them. A
+/// chain liblzma's encoder refuses to start ends the file with xz's line
+/// for it: before any byte, but past the stream header where the encoder
+/// is the threaded one, which starts a block's coder only when there is
+/// data for it. A chain one thread cannot change to ends the run where
+/// xz exits, the output it had not yet written lost.
 pub(super) struct Encoder {
-    writer: Writer,
+    writer: Option<Writer>,
     pending: Vec<u8>,
     at: usize,
+    written: u64,
     ended: bool,
+    failure: Option<Failure>,
 }
 
 impl Encoder {
-    pub(super) fn new(level: i32, extreme: bool, container: Container) -> Self {
-        let preset = if level < 0 { 6 } else { level as u32 };
-        let options = Options::preset(preset, extreme);
-        let writer = match container {
-            Container::Xz { check, threaded } => {
-                Writer::Xz(Box::new(XzStreamEncoder::new(options, check, threaded)))
-            }
-            Container::Lzma => Writer::Lzma(Box::new(AloneEncoder::new(&options))),
-            Container::Raw => Writer::Raw(Box::new(Lzma2Encoder::new(&options))),
-        };
-        Self {
-            writer,
+    pub(super) fn new(settled: &Settled, container: Container) -> Result<Self, StreamError> {
+        let threaded = matches!(container, Container::Xz { threaded: true, .. });
+        let mut encoder = Self {
+            writer: None,
             pending: Vec::new(),
             at: 0,
+            written: 0,
             ended: false,
+            failure: None,
+        };
+        let chain = settled.first();
+        if !threaded {
+            if let Err(ret) = admitted(chain) {
+                encoder.ended = true;
+                encoder.failure = Some(refused(ret));
+                return Ok(encoder);
+            }
         }
+        let unfit = || StreamError::new("a chain's last filter is its LZMA coder");
+        let coder = || chain.last().and_then(Named::coder).ok_or_else(unfit);
+        encoder.writer = Some(match container {
+            Container::Xz { check, threaded } => {
+                Writer::Xz(Box::new(XzStreamEncoder::new(settled, check, threaded)))
+            }
+            Container::Lzma => Writer::Lzma(Box::new(AloneEncoder::new(&coder()?))),
+            Container::Raw => Writer::Raw(Box::new(RawEncoder {
+                stages: Stages::new(&specs(chain)).map_err(|_| unfit())?,
+                coder: match chain.last() {
+                    Some(Named::Lzma1(_)) => {
+                        RawCoder::Lzma1(Box::new(AloneEncoder::raw(&coder()?)))
+                    }
+                    _ => RawCoder::Lzma2(Box::new(Lzma2Encoder::new(&coder()?))),
+                },
+            })),
+        });
+        Ok(encoder)
+    }
+
+    /// The bytes held that end a whole 8 KiB of the output so far.
+    fn whole(&self) -> usize {
+        let unit = IO_BUFFER_SIZE as u64;
+        let total = self.written + (self.pending.len() - self.at) as u64;
+        (total / unit * unit).saturating_sub(self.written) as usize
     }
 }
 
 impl Pack for Encoder {
     fn pack(&mut self, input: &[u8], output: &mut [u8], eof: bool) -> Result<Step, StreamError> {
         let mut step = Step::default();
-        if !self.ended {
-            self.ended = match &mut self.writer {
-                Writer::Xz(writer) => writer.encode(input, eof, &mut self.pending)?,
-                Writer::Lzma(writer) => writer.encode(input, eof, &mut self.pending),
-                Writer::Raw(writer) => writer.encode(input, eof, &mut self.pending),
+        if let (false, Some(writer)) = (self.ended, self.writer.as_mut()) {
+            let coded = match writer {
+                Writer::Xz(writer) => writer.encode(input, eof, &mut self.pending),
+                Writer::Lzma(writer) => Ok(writer.encode(input, eof, &mut self.pending)),
+                Writer::Raw(writer) => Ok(writer.encode(input, eof, &mut self.pending)),
             };
-            step.consumed = input.len();
+            match coded {
+                Ok(ended) => self.ended = ended,
+                Err(Stop::Refused(ret)) => self.failure = Some(refused(ret)),
+                Err(Stop::Fatal(number, ret)) => {
+                    self.failure = Some(changing(number, ret));
+                    self.pending.truncate(self.at + self.whole());
+                }
+                Err(Stop::Broken(error)) => return Err(error),
+            }
+            self.ended |= self.failure.is_some();
         }
-        step.produced = output.len().min(self.pending.len() - self.at);
+        step.consumed = input.len();
+        let held = self.pending.len() - self.at;
+        let ready = if self.ended { held } else { self.whole() };
+        step.produced = output.len().min(ready);
         output[..step.produced].copy_from_slice(&self.pending[self.at..self.at + step.produced]);
         self.at += step.produced;
+        self.written += step.produced as u64;
         if self.at == self.pending.len() {
             self.pending.clear();
             self.at = 0;
         }
         step.ended = self.ended && self.pending.is_empty();
+        if step.ended {
+            step.failure = self.failure.take();
+        }
         Ok(step)
     }
 }
 
-/// The lines `xz -vv` starts a compression with, before any input: the
-/// filter chain, the threads a threaded .xz encoder may use, the memory
-/// the encoder needs and the memory a decoder of its output will, each
-/// rounded up to a MiB as xz shows it, with no limit set.
+/// The lines `xz -vv` starts a run with, before any input: the default
+/// filter chain when a block is coded with it, the threads a threaded
+/// .xz encoder may use, the most memory an encoder of a chain in use
+/// needs and the most a decoder of its output will, each rounded up to a
+/// MiB as xz shows it, with no limit set. A run that decodes names the
+/// chain and the memory its decoder needs.
 pub(super) fn describe(
-    level: i32,
-    extreme: bool,
+    settled: &Settled,
     container: Container,
     threads: u32,
+    decode: bool,
 ) -> Vec<String> {
-    let preset = if level < 0 { 6 } else { level as u32 };
-    let options = Options::preset(preset, extreme);
-    let lzma2 = container != Container::Lzma;
-    let mut lines = vec![format!("Filter chain: {}", options.chain(lzma2))];
+    let mut lines = Vec::new();
+    if settled.default_used() {
+        lines.push(format!("Filter chain: {}", settled.text()));
+    }
+    let decoder = settled.decoder_memory().div_ceil(1 << 20);
+    let needed =
+        |memory: u64| format!("{memory} MiB of memory is required. The limiter is disabled.");
+    if decode {
+        lines.push(needed(decoder));
+        return lines;
+    }
     let encoder = match container {
         Container::Xz { threaded: true, .. } => {
             lines.push(format!("Using up to {threads} threads."));
-            threaded_memory(&options, threads)
+            threaded_memory(settled, threads)
         }
-        _ => options.encoder_memory(lzma2),
+        _ => settled.encoder_memory(),
     };
-    lines.push(format!(
-        "{} MiB of memory is required. The limiter is disabled.",
-        encoder.div_ceil(1 << 20)
-    ));
-    lines.push(format!(
-        "Decompression will need {} MiB of memory.",
-        options.decoder_memory(lzma2).div_ceil(1 << 20)
-    ));
+    lines.push(needed(encoder.div_ceil(1 << 20)));
+    lines.push(format!("Decompression will need {decoder} MiB of memory."));
     lines
 }
 
 /// The memory liblzma counts xz's threaded encoder as using with
 /// `threads` threads: each thread's coder, its input block and the two
 /// output buffers the queue keeps for it, and the encoder's own state.
-fn threaded_memory(options: &Options, threads: u32) -> u64 {
-    let block = (3 * u64::from(options.dict_size)).max(BLOCK_SIZE_MIN);
-    let worker = MT_WORKER_STATE + block + options.encoder_memory(true) + 2 * block_bound(block);
-    MEMUSAGE_BASE + MT_ENCODER_STATE + u64::from(threads) * worker
+fn threaded_memory(settled: &Settled, threads: u32) -> u64 {
+    let block = settled.block();
+    let worker = [
+        MT_WORKER_STATE,
+        block,
+        settled.encoder_memory(),
+        block_bound(block).saturating_mul(2),
+    ]
+    .into_iter()
+    .fold(0, u64::saturating_add);
+    (MEMUSAGE_BASE + MT_ENCODER_STATE).saturating_add(worker.saturating_mul(u64::from(threads)))
 }
 
 /// The inputs a decoder takes: xz's -F, where auto is an .xz, .lz or
-/// .lzma input by its first bytes and raw is LZMA2 with no container at
-/// the dictionary size of a preset.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// .lzma input by its first bytes and raw is a filter chain's data with
+/// no container.
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Accept {
     Auto,
     Xz,
     Lzma,
     Lzip,
-    Raw(u32),
+    Raw(Vec<Spec>),
+}
+
+impl Accept {
+    /// A raw stream of what `settled`'s chain writes.
+    pub(super) fn raw(settled: &Settled) -> Self {
+        Self::Raw(specs(&settled.chain))
+    }
 }
 
 /// Whether `head`, an input's first 13 bytes or all of a shorter one,
@@ -556,7 +813,7 @@ impl Decoder {
         let (reasons, progress) = self.lines();
         self.failure = Some(Failure {
             reasons,
-            fatal: true,
+            fatal: false,
             exit_code: 1,
             keeps_output: false,
             first_header: !started,
@@ -568,8 +825,8 @@ impl Decoder {
     /// with no room for output that reads the headers.
     fn start(&mut self) {
         let head = &self.in_buf[..];
-        let coder = match self.accept {
-            Accept::Raw(dict) => match Filter::chain(&[Spec::Lzma2(dict)]) {
+        let coder = match &self.accept {
+            Accept::Raw(chain) => match Filter::chain(chain) {
                 Ok(filter) => Coder::Raw(filter),
                 Err(ret) => return self.fail(ret, false),
             },
@@ -737,21 +994,26 @@ impl Unpack for Decoder {
     }
 }
 
-/// An LZMA2 stream of `size` bytes decoded whole, for an encoder that
-/// takes its own block back.
-fn unpack_lzma2(data: &[u8], dict_size: u32, size: usize) -> Result<Vec<u8>, StreamError> {
-    let mut decoder = LzDecoder::lzma2(dict_size);
+/// A block's data of `size` bytes decoded whole through its chain, for
+/// an encoder that takes its own block back.
+fn unpack_block(data: &[u8], chain: &[Spec], size: usize) -> Result<Vec<u8>, StreamError> {
+    let undone = |ret: Ret| StreamError::new(format!("a block did not decode: {ret:?}"));
+    let mut decoder = Filter::chain(chain).map_err(undone)?;
     let mut out = vec![0; size + 1];
     let (mut in_pos, mut out_pos) = (0, 0);
-    let ret = decoder.code(data, &mut in_pos, &mut out, &mut out_pos);
-    if ret != Ret::StreamEnd || out_pos != size {
-        return Err(StreamError::new(format!(
-            "lzma2 block did not decode: {ret:?}"
-        )));
+    loop {
+        let before = (in_pos, out_pos);
+        match decoder.code(data, &mut in_pos, &mut out, &mut out_pos) {
+            Ret::StreamEnd if out_pos == size => break,
+            Ret::Ok if (in_pos, out_pos) != before => {}
+            ret => return Err(undone(ret)),
+        }
     }
     out.truncate(size);
     Ok(out)
 }
 
+#[cfg(test)]
+mod chain_tests;
 #[cfg(test)]
 mod tests;

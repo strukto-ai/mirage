@@ -46,6 +46,20 @@ _GZIP_ARGUMENTS = (
     PATHS_OPERAND,
 )
 
+_XZ_FILTERS = (
+    "lzma1",
+    "lzma2",
+    "x86",
+    "powerpc",
+    "ia64",
+    "arm",
+    "armthumb",
+    "arm64",
+    "sparc",
+    "riscv",
+    "delta",
+)
+
 _XZ_ARGUMENTS = (
     Argument("-z", "--compress", action="store_true"),
     Argument("-d", "--decompress", "--uncompress", action="store_true"),
@@ -68,6 +82,15 @@ _XZ_ARGUMENTS = (
     Argument("--single-stream", action="store_true"),
     Argument("--ignore-check", action="store_true"),
     Argument("--robot", action="store_true"),
+    Argument("--block-size"),
+    Argument("--block-list"),
+    Argument("--filters"),
+    *(Argument(f"--filters{n}") for n in range(1, 10)),
+    Argument("--filters-help", action="store_true"),
+    *(
+        Argument(f"--{name}", nargs="?", attached_only=True)
+        for name in _XZ_FILTERS
+    ),
     Argument("-h", action="store_true"),
     Argument("-H", "--long-help", action="store_true"),
     Argument("-V", action="store_true"),
@@ -114,6 +137,8 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-r", "--append", action="store_true"),
             Argument("-u", "--update", action="store_true"),
             Argument("--delete", action="store_true"),
+            Argument("-d", "--diff", action="store_true"),
+            Argument("-A", "--catenate", action="store_true"),
             Argument("-z", "--gzip", action="store_true"),
             Argument("-j", "--bzip2", action="store_true"),
             Argument("-J", "--xz", action="store_true"),
@@ -155,17 +180,21 @@ SPECS: dict[str, CommandSpec] = {
             Argument("--one-top-level", nargs="?", attached_only=True),
             Argument("--exclude", action="append"),
             Argument("--one-file-system", action="store_true"),
-            # Only -c reads the rest operands from the filesystem. Under -t
-            # and -x each one is a member selector matched against names
-            # inside the archive (the same mode split MountRootPolicy keys
-            # on), so those lines keep them textual, exactly as unzip's
-            # member patterns are.
+            # Each holds for the operands typed after it: one that follows
+            # --no-recursion names itself and nothing under it.
+            Argument("--recursion", action="store_true"),
+            Argument("--no-recursion", action="store_true"),
+            # Only -c, and -A for the archives it adds, reads the rest
+            # operands from the filesystem. Under -t, -x and -d each one is
+            # a member selector matched against names inside the archive
+            # (the same mode split MountRootPolicy keys on), so those lines
+            # keep them textual, exactly as unzip's member patterns are.
             Argument(
                 "paths",
                 type="path",
                 nargs="*",
                 metavar="",
-                text_when=("-x", "-t", "--delete"),
+                text_when=("-x", "-t", "--delete", "-d"),
             ),
         ),
     ),

@@ -112,6 +112,21 @@ fn lead(byte: u8) -> Option<Lead> {
     })
 }
 
+/// Whether a locale name, `language[_territory][.codeset][@modifier]`,
+/// names UTF-8 as glibc compares a codeset: case and punctuation dropped.
+pub(crate) fn names_utf8(locale: &[u8]) -> bool {
+    let name = locale.split(|&b| b == b'@').next().unwrap_or_default();
+    let codeset = name
+        .iter()
+        .position(|&b| b == b'.')
+        .map_or(&[][..], |dot| &name[dot + 1..]);
+    codeset
+        .iter()
+        .filter(|b| b.is_ascii_alphanumeric())
+        .map(u8::to_ascii_lowercase)
+        .eq(*b"utf8")
+}
+
 /// What opens a run of bytes, read as `Decoder` reads a character.
 pub(crate) enum Char {
     /// A character, its length in bytes and its code point.

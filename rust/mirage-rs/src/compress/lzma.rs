@@ -15,7 +15,8 @@ pub(super) use constants::{CHUNK_MAX, MEMUSAGE_BASE};
 pub(super) use crc::{crc32, crc64};
 pub(super) use decoder::{LzDecoder, Props, Ret, UNKNOWN};
 use encoder::{Encoded, LzmaEncoder, OPTS};
-pub(super) use encoder::{Options, decoder_usage, size_text};
+pub(super) use encoder::{Mode, Options, decoder_usage, size_text};
+pub(super) use window::MatchFinder;
 use window::Window;
 
 const UNCOMPRESSED_MAX: u32 = 1 << 21;
@@ -131,6 +132,20 @@ impl Code for Lzma2 {
 /// block.
 pub(super) struct Lzma2Encoder(Lz<Lzma2>);
 
+impl Lzma2 {
+    fn new(options: &Options) -> Self {
+        Self {
+            lzma: LzmaEncoder::new(options, false),
+            options: *options,
+            need_properties: true,
+            need_state_reset: false,
+            need_dictionary_reset: true,
+            uncompressed_size: 0,
+            in_chunk: false,
+        }
+    }
+}
+
 impl Lzma2Encoder {
     pub(super) fn new(options: &Options) -> Self {
         let before = if OPTS as u32 + options.dict_size < CHUNK_MAX {
@@ -140,16 +155,20 @@ impl Lzma2Encoder {
         };
         Self(Lz {
             window: Window::new(&options.sizes(before)),
-            coder: Lzma2 {
-                lzma: LzmaEncoder::new(options, false),
-                options: *options,
-                need_properties: true,
-                need_state_reset: false,
-                need_dictionary_reset: true,
-                uncompressed_size: 0,
-                in_chunk: false,
-            },
+            coder: Lzma2::new(options),
         })
+    }
+
+    /// An encoder for another stream under `options`, which takes over
+    /// this one's window when the options are the same, sparing a block
+    /// that follows another the window's tables.
+    pub(super) fn again(mut self, options: &Options) -> Self {
+        if self.0.coder.options != *options {
+            return Self::new(options);
+        }
+        self.0.window.restart();
+        self.0.coder = Lzma2::new(options);
+        self
     }
 
     /// Codes `input` onto `out`; true once `finish` has ended the stream.
@@ -171,13 +190,22 @@ impl Code for Alone {
 }
 
 /// A .lzma file: the 13-byte header (properties, dictionary size, and
-/// an unknown uncompressed size) and LZMA ending in its end marker.
+/// an unknown uncompressed size) and LZMA ending in its end marker; raw,
+/// the same without the header.
 pub(super) struct AloneEncoder {
     lz: Lz<Alone>,
     header: Option<[u8; 13]>,
 }
 
 impl AloneEncoder {
+    /// The LZMA of a .lzma file with no header before it.
+    pub(super) fn raw(options: &Options) -> Self {
+        Self {
+            header: None,
+            ..Self::new(options)
+        }
+    }
+
     pub(super) fn new(options: &Options) -> Self {
         let mut header = [0xFF; 13];
         header[0] = options.lclppb();

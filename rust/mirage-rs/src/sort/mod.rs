@@ -1,4 +1,5 @@
 mod cost;
+mod debug;
 mod key;
 mod modifiers;
 pub(crate) mod number;
@@ -47,6 +48,14 @@ enum Config {
         zero_terminated: bool,
         #[serde(default)]
         quiet: bool,
+    },
+    /// Write each record with what every key reads marked beneath it
+    /// (`--debug`); without `keyed` only the whole record is marked.
+    Debug {
+        compare: Compare,
+        zero_terminated: bool,
+        keyed: bool,
+        utf8: bool,
     },
 }
 
@@ -108,6 +117,19 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             comparison: Comparison::default(),
             paused: false,
             copying: false,
+        }),
+        Config::Debug {
+            compare,
+            zero_terminated,
+            keyed,
+            utf8,
+        } => Box::new(debug::Marker {
+            compare,
+            separator: separator(zero_terminated),
+            keyed,
+            utf8,
+            records: crate::records::Records::default(),
+            writing: None,
         }),
     })
 }

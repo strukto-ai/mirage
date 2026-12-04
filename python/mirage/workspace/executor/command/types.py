@@ -102,6 +102,7 @@ class ParsedCommand(NamedTuple):
     typed_dests: Sequence[str] = ()
     builtin: bool = False
     env_dests: Sequence[str] = ()
+    old_option_refusal: str | None = None
 
 
 class LineReading(NamedTuple):

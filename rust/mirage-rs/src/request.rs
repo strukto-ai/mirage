@@ -552,6 +552,8 @@ pub(crate) struct Reply {
     pub(crate) kind: Option<String>,
     /// The permission bits a stat found, where the host keeps them.
     pub(crate) mode: Option<u32>,
+    /// The length of the file a stat found, where the host knows it.
+    pub(crate) length: Option<u64>,
     /// The modification time a stat found, where the host keeps one.
     pub(crate) mtime: Option<i64>,
     /// That time as the session's wall clock reads it, counted in seconds

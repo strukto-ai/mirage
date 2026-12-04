@@ -28,6 +28,7 @@ from mirage.commands.builtin.generic.compressor import (
     OUTPUT_EXISTS,
     STDIN_NAME,
     UNKNOWN_SUFFIX,
+    UNNAMED,
     CompressorFiles,
     CompressorFlags,
     FailedInput,
@@ -50,6 +51,7 @@ from mirage.io.spool import ByteSpool
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.stream import close_stream, open_stream
+from mirage.shell.bytes import byte_view, from_byte_view
 from mirage.types import JsonValue, PathSpec, PolymorphicReadFn
 from mirage.utils.compress import GzipDataError, describe_encoder
 
@@ -61,6 +63,37 @@ PRESETS = {
     "best": 9,
 }
 DEFAULT_PRESET = 6
+# The options a filter chain is settled from beside the presets, each read
+# where it was typed.
+CHAINED = (
+    "lzma1",
+    "lzma2",
+    "x86",
+    "powerpc",
+    "ia64",
+    "arm",
+    "armthumb",
+    "arm64",
+    "sparc",
+    "riscv",
+    "delta",
+    "filters",
+    *(f"filters{n}" for n in range(1, 10)),
+    "filters_help",
+    "block_size",
+    "block_list",
+)
+FILTERS_HELP = (
+    "Filter chains are set using the --filters=FILTERS or "
+    "--filters1=FILTERS ...\n"
+    "--filters9=FILTERS options. Each filter in the chain can be "
+    "separated by\n"
+    "spaces or '--'. Alternatively a preset <0-9>[e] can be specified "
+    "instead of\n"
+    "a filter chain.\n"
+    "\n"
+    "The supported filters and their options are:\n"
+)
 CHECKS = frozenset({"none", "crc32", "crc64", "sha256"})
 DEFAULT_CHECK = "crc64"
 # -F's names and the format each one is.
@@ -139,10 +172,12 @@ LIST_REFUSED = "--list works only on .xz files (--format=xz or --format=auto)"
 LZMAINFO_HINT = "Try 'lzmainfo' with .lzma files."
 LIST_STDIN_REFUSED = "--list does not support reading from standard input"
 LIST_DIRECTORY = "Is a directory, skipping"
+EMPTY_NAME = "Empty filename, skipping"
 PRINTABLE_FIRST = 0x20
 PRINTABLE_LAST = 0x7E
 WORDS: Mapping[str, tuple[str, int]] = {
     BAD_FORMAT: ("{p}: {name}: " + UNRECOGNIZED, 1),
+    UNNAMED: ("{p}: " + EMPTY_NAME, 1),
     OPEN: ("{p}: {name}: {why}", 1),
     DIRECTORY: ("{p}: {name}: Is a directory, skipping", 2),
     LINK: ("{p}: {name}: Is a symbolic link, skipping", 2),
@@ -167,7 +202,9 @@ class XzSettings:
         format (str): the format read and written, ``auto`` reading any
             of xz, lzip and lzma and writing xz.
         check (str): the integrity check an .xz stream ends blocks with.
-        extreme (bool): -e.
+        typed (Sequence[JsonValue]): the presets and the options a filter
+            chain is settled from, ``[name, value]`` each in the order
+            typed.
         threaded (bool): whether the stream is cut into blocks as xz's
             threaded encoder cuts it; only -T1 writes one block.
         threads (int): the threads the threaded encoder may use, the
@@ -179,11 +216,13 @@ class XzSettings:
         no_warn (bool): -Q, a warning leaving the exit status alone.
         listing (bool): -l, the mode typed last.
         robot (bool): --robot, the listing in tab-separated lines.
+        robot_help (bool): --robot typed before --filters-help, which
+            then lists the filters alone.
     """
 
     format: str
     check: str
-    extreme: bool
+    typed: Sequence[JsonValue]
     threaded: bool
     threads: int
     verbosity: int
@@ -192,6 +231,93 @@ class XzSettings:
     no_warn: bool = False
     listing: bool = False
     robot: bool = False
+    robot_help: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Chains:
+    """What xz's options settle of its filter chains.
+
+    Args:
+        refusal (Sequence[str]): xz's lines for a value it refuses where
+            the value was typed.
+        help (str | None): what ``--filters-help`` lists, None unless it
+            was reached.
+        custom (bool): whether the default chain was typed, not a
+            preset's.
+        warnings (Sequence[str]): what xz warns of before it starts.
+        unfit (Sequence[str]): xz's lines for chains it will not code
+            with, once every option is read.
+    """
+
+    refusal: Sequence[str] = ()
+    help: str | None = None
+    custom: bool = False
+    warnings: Sequence[str] = ()
+    unfit: Sequence[str] = ()
+
+
+# What presets alone settle: no chain typed, nothing refused or warned of.
+NO_CHAINS = Chains()
+
+
+def typed_options(fl: FlagView) -> list[JsonValue]:
+    """xz's presets and the options a filter chain is settled from, in
+    the order typed: ``[name, value]`` each, a preset as its digit and any
+    other value one character per byte.
+
+    Args:
+        fl (FlagView): the line's flags.
+    """
+    typed: list[JsonValue] = []
+    for name, text in fl.texts(*PRESETS, "extreme", *CHAINED):
+        if name in PRESETS:
+            typed.append(["preset", str(PRESETS[name])])
+        else:
+            typed.append([name, byte_view(text)])
+    return typed
+
+
+async def settle(
+    typed: Sequence[JsonValue], form: str, threaded: bool, used: bool
+) -> Chains:
+    """What the engine makes of the options typed: xz's refusal of one,
+    or the chains they settle. A line that types presets alone settles
+    nothing more than a preset's chain.
+
+    Args:
+        typed (Sequence[JsonValue]): the options in the order typed.
+        form (str): the format read and written.
+        threaded (bool): whether the encoder is xz's threaded one.
+        used (bool): whether the chains will code data, as they do when
+            compressing and when reading a raw stream.
+    """
+    if all(
+        isinstance(entry, list) and entry[0] in ("preset", "extreme")
+        for entry in typed
+    ):
+        return NO_CHAINS
+    engine = open_stream(
+        "compress",
+        {
+            "operation": "settle",
+            "format": form,
+            "typed": list(typed),
+            "threaded": threaded,
+            "used": used,
+        },
+    )
+    try:
+        told = json.loads(engine.metadata())
+    finally:
+        await close_stream(engine)
+    return Chains(
+        refusal=told.get("refusal", ()),
+        help=told.get("help"),
+        custom=told.get("custom", False),
+        warnings=told.get("warnings", ()),
+        unfit=told.get("unfit") or (),
+    )
 
 
 def _verbosity_of(fl: FlagView) -> int:
@@ -292,10 +418,11 @@ def parse_flags(
         level=DEFAULT_PRESET if preset is None else PRESETS[preset],
         suffix=suffix,
     )
+    order = [name for name, _ in fl.texts("robot", "filters_help")]
     return flags, XzSettings(
         format=form,
         check=fl.as_str("check") or DEFAULT_CHECK,
-        extreme=fl.as_bool("extreme"),
+        typed=typed_options(fl),
         threaded=forced or count != 1,
         threads=count or CPUS,
         verbosity=verbosity,
@@ -304,6 +431,7 @@ def parse_flags(
         no_warn=fl.as_bool("no_warn"),
         listing=mode == "list",
         robot=fl.as_bool("robot"),
+        robot_help=order[:1] == ["robot"],
     )
 
 
@@ -416,13 +544,15 @@ def decoded_note(
 
 
 def decode_failed(exc: GzipDataError, failed: FailedInput) -> Refused:
-    """xz's lines for an input that will not decode, or that decoded
+    """xz's lines for an input that will not code, or that decoded
     with a warning: the name typed in place of the stream's stand-in, and
-    on to the next input. Under -v a line the decoder said once it had
-    taken and made something is framed by the progress then, a file of
-    known length saying how much of it that is, and an error is followed
-    by that progress again. After warnings alone the output stands, its
-    summary to follow as on success; ``-q`` hides the warnings.
+    on to the next input, unless xz gives the run up there, what it had
+    written of the output left behind. Under -v a line the decoder said
+    once it had taken and made something is framed by the progress then,
+    a file of known length saying how much of it that is, and an error
+    is followed by that progress again. After warnings alone the output
+    stands, its summary to follow as on success; ``-q`` hides the
+    warnings.
 
     Args:
         exc (GzipDataError): what the decoder said.
@@ -456,7 +586,13 @@ def decode_failed(exc: GzipDataError, failed: FailedInput) -> Refused:
     final = exc.progress[last] if exc.progress else None
     if flags.verbose and not warned and final is not None:
         lines.append(framed(final))
-    return Refused("\n".join(lines), exc.exit_code, stands=warned)
+    return Refused(
+        "\n".join(lines),
+        exc.exit_code,
+        fatal=exc.fatal,
+        leaves_output=exc.fatal,
+        stands=warned,
+    )
 
 
 def read_failed(failed: FailedInput) -> Refused:
@@ -475,6 +611,7 @@ def _tool_for(
     command: str,
     flags: CompressorFlags,
     settings: XzSettings,
+    chains: Chains,
     described: Sequence[str] = (),
 ) -> Tool:
     form = settings.format
@@ -484,8 +621,8 @@ def _tool_for(
         "ignore_check": settings.ignore_check,
     }
     if form == "raw":
-        decode_options["level"] = flags.level
-    warnings = settings.verbosity >= VERBOSITY_DEFAULT and form == "raw"
+        decode_options["typed"] = list(settings.typed)
+    warned = _warnings(settings, chains)
     return Tool(
         program=command,
         codec=form,
@@ -498,7 +635,7 @@ def _tool_for(
         summary=summary,
         decoded_note=decoded_note,
         encode_options={
-            "extreme": settings.extreme,
+            "typed": list(settings.typed),
             "check": settings.check,
             "threaded": settings.threaded,
         },
@@ -506,14 +643,26 @@ def _tool_for(
         compress_suffixes=COMPRESS_SUFFIXES.get(form, ()),
         recognizes=partial(recognizes, form=form),
         header=LZMA_HEADER,
-        preamble=(
-            *(f"{command}: {line}" for line in RAW_PRESET if warnings),
-            *(f"{command}: {line}" for line in described),
-        ),
+        preamble=tuple(f"{command}: {line}" for line in (*warned, *described)),
         no_warn=settings.no_warn,
         counts_taken=True,
         mask=masked,
     )
+
+
+def _warnings(settings: XzSettings, chains: Chains) -> list[str]:
+    """What xz warns of before it starts, unless ``-q`` hides warnings:
+    what the engine says of the options, and under ``-F raw`` that a
+    preset's chain is no stable one.
+
+    Args:
+        settings (XzSettings): xz's options.
+        chains (Chains): what they settle.
+    """
+    if settings.verbosity < VERBOSITY_DEFAULT:
+        return []
+    raw = settings.format == "raw" and not chains.custom
+    return [*chains.warnings, *(RAW_PRESET if raw else ())]
 
 
 async def list_files(
@@ -522,6 +671,7 @@ async def list_files(
     stdin: ByteSource | None,
     command: str,
     settings: XzSettings,
+    warned: Sequence[str] = (),
 ) -> tuple[ByteSource | None, IOResult]:
     """``xz -l``: each operand's streams and blocks as its index tells
     them, read through the spans the engine asks for, and the totals after
@@ -535,14 +685,18 @@ async def list_files(
         stdin (ByteSource | None): the line's standard input, unread.
         command (str): the name xz was run under.
         settings (XzSettings): its options.
+        warned (Sequence[str]): what xz warned of before it started.
     """
+    lines: list[str] = [f"{command}: {line}" for line in warned]
     if settings.format not in LIST_FORMATS:
         refused = [LIST_REFUSED] + (
             [LZMAINFO_HINT] if settings.format == "lzma" else []
         )
         shown = settings.verbosity >= VERBOSITY_ERRORS
         said = [f"{command}: {line}" for line in refused] if shown else []
-        return None, IOResult(exit_code=1, stderr=format_records(said))
+        return None, IOResult(
+            exit_code=1, stderr=format_records([*lines, *said])
+        )
     engine = open_stream(
         "compress",
         {
@@ -554,7 +708,8 @@ async def list_files(
     operands = paths or [STDIN_OPERAND]
     source = normalized_read(read)
     io = IOResult()
-    lines: list[str] = []
+    if lines:
+        io.stderr = format_records(lines)
 
     def report(line: str, code: int) -> None:
         status = 0 if settings.no_warn and code == WARNING_EXIT else code
@@ -570,6 +725,9 @@ async def list_files(
         headed = False
         try:
             for number, p in enumerate(operands, 1):
+                if p.raw_path == "":
+                    report(EMPTY_NAME, 1)
+                    continue
                 on_stdin = p.raw_path == "-"
                 name = masked(STDIN_NAME if on_stdin else p.raw_path)
                 if (
@@ -638,41 +796,64 @@ async def xz_generic(
     if isinstance(parsed, str):
         return None, IOResult(exit_code=1, stderr=f"{parsed}\n".encode())
     flags, settings = parsed
+    decoding = flags.decompress or flags.test
+    raw = settings.format == "raw"
+    coding = not settings.listing and (raw or not decoding)
+    chains = await settle(
+        settings.typed, settings.format, settings.threaded, coding
+    )
+    shown = settings.verbosity >= VERBOSITY_ERRORS
+
+    def refused(
+        lines: Sequence[str], warned: Sequence[str] = ()
+    ) -> tuple[ByteSource | None, IOResult]:
+        said = [*warned, *(lines if shown else ())]
+        text = "".join(f"{command}: {line}\n" for line in said)
+        return None, IOResult(exit_code=1, stderr=from_byte_view(text))
+
+    if chains.refusal:
+        return refused(chains.refusal)
+    if chains.help is not None:
+        lead = "" if settings.robot_help else FILTERS_HELP
+        return (lead + chains.help).encode(), IOResult()
+    noted = (
+        list(chains.warnings)
+        if settings.verbosity >= VERBOSITY_DEFAULT
+        else []
+    )
     if settings.listing:
         return await list_files(
-            paths, files.read, ctx.stdin, command, settings
+            paths, files.read, ctx.stdin, command, settings, noted
         )
-    refusal = None
-    if settings.format == "lzip" and not (flags.decompress or flags.test):
-        refusal = LZIP_REFUSED
-    elif (
-        settings.format == "raw"
+    if settings.format == "lzip" and not decoding:
+        return refused([LZIP_REFUSED])
+    if (
+        raw
         and flags.suffix is None
         and not (flags.to_stdout or flags.test)
         and any(p.raw_path != "-" for p in paths)
     ):
-        refusal = RAW_NEEDS_SUFFIX
-    if refusal is not None:
-        shown = settings.verbosity >= VERBOSITY_ERRORS
-        line = f"{command}: {refusal}\n" if shown else ""
-        return None, IOResult(exit_code=1, stderr=line.encode())
+        return refused([RAW_NEEDS_SUFFIX], noted)
+    if chains.unfit:
+        return refused(chains.unfit, noted)
     described = (
         await describe_encoder(
             settings.format,
             flags.level,
             settings.threads,
-            {"extreme": settings.extreme, "threaded": settings.threaded},
+            {
+                "typed": list(settings.typed),
+                "threaded": settings.threaded,
+                "decode": decoding,
+            },
         )
-        if settings.verbosity >= VERBOSITY_MAX
-        and not (flags.decompress or flags.test)
+        if settings.verbosity >= VERBOSITY_MAX and coding
         else []
     )
-    tool = _tool_for(command, flags, settings, described)
+    tool = _tool_for(command, flags, settings, chains, described)
     if settings.robot:
-        refused = (
-            [ROBOT_REFUSED] if settings.verbosity >= VERBOSITY_ERRORS else []
-        )
-        lines = [*tool.preamble, *(f"{command}: {line}" for line in refused)]
+        robot = [ROBOT_REFUSED] if shown else []
+        lines = [*tool.preamble, *(f"{command}: {line}" for line in robot)]
         return None, IOResult(exit_code=1, stderr=format_records(lines))
     return await compress_files(paths, tool, flags, files, ctx.stdin, resolver)
 

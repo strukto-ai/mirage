@@ -16,33 +16,45 @@ const PADDING: usize = 8;
 const EMPTY: u32 = 0;
 
 /// How the window finds earlier copies of what follows: hash chains over
-/// three or four bytes, or binary trees over four.
+/// three or four bytes, or binary trees over two, three or four.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::compress) enum MatchFinder {
     Hc3,
     Hc4,
+    Bt2,
+    Bt3,
     Bt4,
 }
 
 impl MatchFinder {
+    /// The finder xz's `mf=` option names.
+    pub(in crate::compress) fn named(name: &[u8]) -> Option<Self> {
+        [Self::Hc3, Self::Hc4, Self::Bt2, Self::Bt3, Self::Bt4]
+            .into_iter()
+            .find(|finder| finder.name().as_bytes() == name)
+    }
+
     /// The name xz's `mf=` option gives it.
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Hc3 => "hc3",
             Self::Hc4 => "hc4",
+            Self::Bt2 => "bt2",
+            Self::Bt3 => "bt3",
             Self::Bt4 => "bt4",
         }
     }
 
     pub(super) fn hash_bytes(self) -> u32 {
         match self {
-            Self::Hc3 => 3,
+            Self::Bt2 => 2,
+            Self::Hc3 | Self::Bt3 => 3,
             Self::Hc4 | Self::Bt4 => 4,
         }
     }
 
     fn is_tree(self) -> bool {
-        self == Self::Bt4
+        matches!(self, Self::Bt2 | Self::Bt3 | Self::Bt4)
     }
 }
 
@@ -85,21 +97,27 @@ impl Tables {
         reserve += (sizes.before + MATCH_LEN_MAX + sizes.after) / 2 + (1 << 19);
         let cyclic_size = sizes.dict + 1;
         let hash_bytes = sizes.finder.hash_bytes();
-        let mut hs = sizes.dict - 1;
-        hs |= hs >> 1;
-        hs |= hs >> 2;
-        hs |= hs >> 4;
-        hs |= hs >> 8;
-        hs >>= 1;
-        hs |= 0xFFFF;
-        if hs > 1 << 24 {
-            if hash_bytes == 3 {
-                hs = (1 << 24) - 1;
-            } else {
-                hs >>= 1;
+        let mut hs = 0xFFFF;
+        if hash_bytes > 2 {
+            hs = sizes.dict - 1;
+            hs |= hs >> 1;
+            hs |= hs >> 2;
+            hs |= hs >> 4;
+            hs |= hs >> 8;
+            hs >>= 1;
+            hs |= 0xFFFF;
+            if hs > 1 << 24 {
+                if hash_bytes == 3 {
+                    hs = (1 << 24) - 1;
+                } else {
+                    hs >>= 1;
+                }
             }
         }
-        let mut hash_count = hs as usize + 1 + HASH_2_SIZE;
+        let mut hash_count = hs as usize + 1;
+        if hash_bytes > 2 {
+            hash_count += HASH_2_SIZE;
+        }
         if hash_bytes > 3 {
             hash_count += HASH_3_SIZE;
         }
@@ -189,6 +207,32 @@ impl Window {
             finishing: false,
             finder: sizes.finder,
         }
+    }
+
+    /// Empties the window for another stream of the same sizes, its
+    /// tables as they are: the positions the next bytes get start a
+    /// whole dictionary past any the tables hold, which the finders pass
+    /// over as they pass over an empty entry. liblzma clears the hash
+    /// table here, which costs it the table for every block however
+    /// small.
+    pub(super) fn restart(&mut self) {
+        let next = u64::from(self.position()) + u64::from(self.cyclic_size);
+        if next + u64::from(self.cyclic_size) < u64::from(u32::MAX) {
+            self.offset = next as u32;
+        } else {
+            self.hash.fill(EMPTY);
+            self.son.fill(EMPTY);
+            self.offset = self.cyclic_size;
+        }
+        self.buffer.clear();
+        self.buffer.resize(PADDING, 0);
+        self.read_pos = 0;
+        self.read_ahead = 0;
+        self.read_limit = 0;
+        self.write_pos = 0;
+        self.pending = 0;
+        self.cyclic_pos = 0;
+        self.finishing = false;
     }
 
     pub(super) fn avail(&self) -> u32 {
@@ -297,7 +341,8 @@ impl Window {
         let temp = CRC32[b[0] as usize] ^ b[1] as u32;
         let three = temp ^ ((b[2] as u32) << 8);
         match self.finder {
-            MatchFinder::Hc3 => (
+            MatchFinder::Bt2 => (0, 0, usize::from(u16::from_le_bytes([b[0], b[1]]))),
+            MatchFinder::Hc3 | MatchFinder::Bt3 => (
                 (temp & HASH_2_MASK) as usize,
                 0,
                 (three & self.hash_mask) as usize,
@@ -324,9 +369,9 @@ impl Window {
     /// extended past `nice_len` when it reaches it, and the count.
     pub(super) fn find(&mut self, matches: &mut [Match]) -> (u32, u32) {
         let count = match self.finder {
-            MatchFinder::Hc3 => self.hc3_find(matches),
-            MatchFinder::Hc4 => self.hash4_find(matches),
-            MatchFinder::Bt4 => self.hash4_find(matches),
+            MatchFinder::Bt2 => self.hash2_find(matches),
+            MatchFinder::Hc3 | MatchFinder::Bt3 => self.hash3_find(matches),
+            MatchFinder::Hc4 | MatchFinder::Bt4 => self.hash4_find(matches),
         } as u32;
         let mut len_best = 0;
         if count > 0 {
@@ -367,8 +412,8 @@ impl Window {
                     self.son[at] = cur_match;
                     self.move_pos();
                 }
-                MatchFinder::Bt4 => {
-                    let Some(len_limit) = self.len_limit(4) else {
+                MatchFinder::Bt2 | MatchFinder::Bt3 | MatchFinder::Bt4 => {
+                    let Some(len_limit) = self.len_limit(self.finder.hash_bytes()) else {
                         continue;
                     };
                     let cur = self.read_pos as usize;
@@ -384,7 +429,12 @@ impl Window {
     fn enter(&mut self, cur: usize, pos: u32) -> u32 {
         let (h2, h3, hv) = self.hashes(cur);
         match self.finder {
-            MatchFinder::Hc3 => {
+            MatchFinder::Bt2 => {
+                let cur_match = self.hash[hv];
+                self.hash[hv] = pos;
+                cur_match
+            }
+            MatchFinder::Hc3 | MatchFinder::Bt3 => {
                 let cur_match = self.hash[FIX_3_HASH_SIZE + hv];
                 self.hash[h2] = pos;
                 self.hash[FIX_3_HASH_SIZE + hv] = pos;
@@ -400,7 +450,19 @@ impl Window {
         }
     }
 
-    fn hc3_find(&mut self, matches: &mut [Match]) -> usize {
+    fn hash2_find(&mut self, matches: &mut [Match]) -> usize {
+        let Some(len_limit) = self.len_limit(2) else {
+            return 0;
+        };
+        let cur = self.read_pos as usize;
+        let pos = self.position();
+        let cur_match = self.enter(cur, pos);
+        let count = self.tree_find(len_limit, pos, cur, cur_match, matches, 0, 1);
+        self.move_pos();
+        count
+    }
+
+    fn hash3_find(&mut self, matches: &mut [Match]) -> usize {
         let Some(len_limit) = self.len_limit(3) else {
             return 0;
         };
@@ -427,13 +489,21 @@ impl Window {
             };
             count = 1;
             if len_best == len_limit {
-                let at = self.cyclic_pos as usize;
-                self.son[at] = cur_match;
+                if self.finder.is_tree() {
+                    self.tree_skip(len_limit, pos, cur, cur_match);
+                } else {
+                    let at = self.cyclic_pos as usize;
+                    self.son[at] = cur_match;
+                }
                 self.move_pos();
                 return 1;
             }
         }
-        let count = self.chain_find(len_limit, pos, cur, cur_match, matches, count, len_best);
+        let count = if self.finder.is_tree() {
+            self.tree_find(len_limit, pos, cur, cur_match, matches, count, len_best)
+        } else {
+            self.chain_find(len_limit, pos, cur, cur_match, matches, count, len_best)
+        };
         self.move_pos();
         count
     }

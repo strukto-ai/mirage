@@ -76,6 +76,9 @@ export interface WalkFindDeps {
   // Receives the entry a -quit was reached on; the walk evaluates nothing
   // after it.
   stopped?: string[]
+  // Receives, for each entry an action reached, the places of the actions
+  // it reached, in order.
+  reached?: Map<string, readonly number[]>
   // The start point's stat when the caller has it, which is how a directory
   // only a mount below it makes still reports itself; absent stats it.
   root?: FileStat | null
@@ -237,7 +240,9 @@ export async function* walkFind(
       target,
     }
     const judged = needMtime && mtime === null ? failing : tree
-    const [kept, prunes] = verdict(entry, judged, options.minDepth, acts)
+    const reached: number[] = []
+    const [kept, prunes] = verdict(entry, judged, options.minDepth, acts, reached)
+    if (reached.length > 0) found.reached?.set(p, reached)
     if (prunes) pruned = p
     if (quits && quitFired(judged)) {
       quit = true

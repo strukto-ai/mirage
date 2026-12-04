@@ -389,6 +389,7 @@ async def test_a_stat_has_a_time_and_modes_and_rmdir_reach_the_mount() -> None:
                 type=FileType.FILE,
                 modified="2001-09-09T01:46:40+00:00",
                 mode=0o750,
+                size=None if path.virtual == "/unsized" else 7,
             )
             return row, IOResult()
         return None, IOResult()
@@ -405,9 +406,12 @@ async def test_a_stat_has_a_time_and_modes_and_rmdir_reach_the_mount() -> None:
     assert stat.reply == {
         "kind": "file",
         "mode": 0o750,
+        "length": 7,
         "mtime": 1_000_000_000,
         "wall": 1_000_000_000,
     }
+    unsized = await host.serve({"op": "stat", "path": "/unsized"}, b"")
+    assert "length" not in unsized.reply
     set_mode: dict[str, JsonValue] = {"op": "chmod", "path": "/f", "mode": 416}
     assert (await host.serve(set_mode, b"")).reply == {}
     assert changed == [("/f", {"mode": 416})]

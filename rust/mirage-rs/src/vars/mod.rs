@@ -727,19 +727,7 @@ impl Store {
         ["LC_ALL", "LC_CTYPE", "LANG"]
             .iter()
             .find_map(|name| self.scalar(name).filter(|value| !value.is_empty()))
-            .is_some_and(|locale| {
-                let name = locale.split(|&b| b == b'@').next().unwrap_or_default();
-                let codeset = name
-                    .iter()
-                    .position(|&b| b == b'.')
-                    .map_or(&[][..], |dot| &name[dot + 1..]);
-                let folded: Vec<u8> = codeset
-                    .iter()
-                    .filter(|b| b.is_ascii_alphanumeric())
-                    .map(u8::to_ascii_lowercase)
-                    .collect();
-                folded == b"utf8"
-            })
+            .is_some_and(crate::utf8::names_utf8)
     }
 
     /// A scalar's value, None when unset, hidden or an array: `$X`.

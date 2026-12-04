@@ -104,7 +104,11 @@ function parse(name: string, spec: CommandSpec, words: string[]): ParsedArgs {
 }
 
 function hasOptionError(parsed: ParsedArgs): boolean {
-  return parsed.optionErrorKinds.length > 0 || parsed.oldOptionNeedsValue !== null
+  return (
+    parsed.optionErrorKinds.length > 0 ||
+    parsed.oldOptionNeedsValue !== null ||
+    parsed.oldOptionRefusal !== null
+  )
 }
 
 function answer(name: string, spec: CommandSpec, option: string): Uint8Array {

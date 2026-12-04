@@ -17,7 +17,7 @@ import { ByteSpool } from '../../../io/spool.ts'
 import { OutputStream, closeQuietly } from '../../../io/stream.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import { closeStream, openStream } from '../../../rs/stream.ts'
-import { encodeText } from '../../../shell/bytes.ts'
+import { byteView, encodeText, fromByteView } from '../../../shell/bytes.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
 import { startsWith } from '../../../utils/bytes.ts'
 import { type GzipDataError, describeEncoder } from '../../../utils/compress.ts'
@@ -39,6 +39,7 @@ import {
   OUTPUT_EXISTS,
   STDIN_NAME,
   UNKNOWN_SUFFIX,
+  UNNAMED,
   type CompressorFiles,
   type CompressorFlags,
   type FailedInput,
@@ -62,6 +63,33 @@ const PRESETS: Readonly<Record<string, number>> = {
   best: 9,
 }
 const DEFAULT_PRESET = 6
+// The options a filter chain is settled from beside the presets, each read
+// where it was typed.
+const CHAINED = [
+  'lzma1',
+  'lzma2',
+  'x86',
+  'powerpc',
+  'ia64',
+  'arm',
+  'armthumb',
+  'arm64',
+  'sparc',
+  'riscv',
+  'delta',
+  'filters',
+  ...Array.from({ length: 9 }, (_, i) => `filters${String(i + 1)}`),
+  'filters_help',
+  'block_size',
+  'block_list',
+] as const
+const FILTERS_HELP =
+  'Filter chains are set using the --filters=FILTERS or --filters1=FILTERS ...\n' +
+  '--filters9=FILTERS options. Each filter in the chain can be separated by\n' +
+  "spaces or '--'. Alternatively a preset <0-9>[e] can be specified instead of\n" +
+  'a filter chain.\n' +
+  '\n' +
+  'The supported filters and their options are:\n'
 const CHECKS: ReadonlySet<string> = new Set(['none', 'crc32', 'crc64', 'sha256'])
 const DEFAULT_CHECK = 'crc64'
 // -F's names and the format each one is.
@@ -136,10 +164,12 @@ const LIST_REFUSED = '--list works only on .xz files (--format=xz or --format=au
 const LZMAINFO_HINT = "Try 'lzmainfo' with .lzma files."
 const LIST_STDIN_REFUSED = '--list does not support reading from standard input'
 const LIST_DIRECTORY = 'Is a directory, skipping'
+const EMPTY_NAME = 'Empty filename, skipping'
 const PRINTABLE_FIRST = 0x20
 const PRINTABLE_LAST = 0x7e
 const WORDS: Readonly<Record<string, readonly [string, number]>> = {
   [BAD_FORMAT]: [`{p}: {name}: ${UNRECOGNIZED}`, 1],
+  [UNNAMED]: [`{p}: ${EMPTY_NAME}`, 1],
   [OPEN]: ['{p}: {name}: {why}', 1],
   [DIRECTORY]: ['{p}: {name}: Is a directory, skipping', 2],
   [LINK]: ['{p}: {name}: Is a symbolic link, skipping', 2],
@@ -151,18 +181,21 @@ const WORDS: Readonly<Record<string, readonly [string, number]>> = {
 
 /** What xz's options say beyond the shared ones: the format read and
  * written (`auto` reading any of xz, lzip and lzma and writing xz), the
- * check an .xz stream ends blocks with, -e, whether the stream is cut into
- * blocks as xz's threaded encoder cuts it (only -T1 writes one block), the
- * threads that encoder may use (the session's processors for -T0), the
- * verbosity, 0 silent to 4 with 2 xz's default, --single-stream (whatever
- * follows the first stream left unread), --ignore-check (integrity checks
- * unverified), -Q (a warning leaving the exit status alone), -l (the mode
- * typed last) and --robot (the listing in tab-separated lines). Mirrors
- * Python's XzSettings. */
+ * check an .xz stream ends blocks with, the presets and the options a
+ * filter chain is settled from (`[name, value]` each in the order typed),
+ * whether the stream is cut into blocks as xz's threaded encoder cuts it
+ * (only -T1 writes one block), the threads that encoder may use (the
+ * session's processors for -T0), the verbosity, 0 silent to 4 with 2 xz's
+ * default, --single-stream (whatever follows the first stream left
+ * unread), --ignore-check (integrity checks unverified), -Q (a warning
+ * leaving the exit status alone), -l (the mode typed last), --robot (the
+ * listing in tab-separated lines) and whether --robot was typed before
+ * --filters-help, which then lists the filters alone. Mirrors Python's
+ * XzSettings. */
 interface XzSettings {
   readonly format: string
   readonly check: string
-  readonly extreme: boolean
+  readonly typed: readonly JsonValue[]
   readonly threaded: boolean
   readonly threads: number
   readonly verbosity: number
@@ -171,6 +204,77 @@ interface XzSettings {
   readonly noWarn: boolean
   readonly listing: boolean
   readonly robot: boolean
+  readonly robotHelp: boolean
+}
+
+/** What xz's options settle of its filter chains: xz's lines for a value
+ * it refuses where the value was typed, what `--filters-help` lists (null
+ * unless it was reached), whether the default chain was typed and not a
+ * preset's, what xz warns of before it starts, and its lines for chains
+ * it will not code with, once every option is read. Mirrors Python's
+ * Chains. */
+interface Chains {
+  readonly refusal: readonly string[]
+  readonly help: string | null
+  readonly custom: boolean
+  readonly warnings: readonly string[]
+  readonly unfit: readonly string[]
+}
+
+const NO_CHAINS: Chains = { refusal: [], help: null, custom: false, warnings: [], unfit: [] }
+
+/** xz's presets and the options a filter chain is settled from, in the
+ * order typed: `[name, value]` each, a preset as its digit and any other
+ * value one character per byte. Mirrors Python's typed_options. */
+function typedOptions(fl: FlagView): JsonValue[] {
+  const typed: JsonValue[] = []
+  for (const [name, text] of fl.texts(...Object.keys(PRESETS), 'extreme', ...CHAINED)) {
+    const preset = PRESETS[name]
+    typed.push(preset === undefined ? [name, byteView(text)] : ['preset', String(preset)])
+  }
+  return typed
+}
+
+/** What the engine makes of the options typed: xz's refusal of one, or the
+ * chains they settle (`used` says they will code data, as they do when
+ * compressing and when reading a raw stream). A line that types presets
+ * alone settles nothing more than a preset's chain. Mirrors Python's
+ * settle. */
+async function settle(
+  typed: readonly JsonValue[],
+  form: string,
+  threaded: boolean,
+  used: boolean,
+): Promise<Chains> {
+  const presets = typed.every(
+    (entry) => Array.isArray(entry) && (entry[0] === 'preset' || entry[0] === 'extreme'),
+  )
+  if (presets) return NO_CHAINS
+  const engine = await openStream('compress', {
+    operation: 'settle',
+    format: form,
+    typed: [...typed],
+    threaded,
+    used,
+  })
+  try {
+    const told = JSON.parse(new TextDecoder().decode(engine.metadata())) as Partial<{
+      refusal: string[]
+      help: string
+      custom: boolean
+      warnings: string[]
+      unfit: string[] | null
+    }>
+    return {
+      refusal: told.refusal ?? [],
+      help: told.help ?? null,
+      custom: told.custom ?? false,
+      warnings: told.warnings ?? [],
+      unfit: told.unfit ?? [],
+    }
+  } finally {
+    await closeStream(engine)
+  }
 }
 
 /** xz's verbosity: each -q a step down and each -v a step up from the
@@ -250,12 +354,13 @@ function parseFlags(
     level: preset === null ? DEFAULT_PRESET : (PRESETS[preset] ?? DEFAULT_PRESET),
     suffix,
   }
+  const order = fl.texts('robot', 'filters_help').map(([name]) => name)
   return [
     flags,
     {
       format: form,
       check: fl.asStr('check') ?? DEFAULT_CHECK,
-      extreme: fl.asBool('extreme'),
+      typed: typedOptions(fl),
       threaded: forced || count !== 1,
       threads: count === 0 ? CPUS : count,
       verbosity,
@@ -264,6 +369,7 @@ function parseFlags(
       noWarn: fl.asBool('no_warn'),
       listing: mode === 'list',
       robot: fl.asBool('robot'),
+      robotHelp: order[0] === 'robot',
     },
   ]
 }
@@ -333,13 +439,15 @@ function decodedNote(name: string, readIn: number, written: number): string {
   return `${name}: ${sizesText(readIn, written)}`
 }
 
-/** xz's lines for an input that will not decode, or that decoded with a
+/** xz's lines for an input that will not code, or that decoded with a
  * warning: the name typed in place of the stream's stand-in, and on to the
- * next input. Under -v a line the decoder said once it had taken and made
- * something is framed by the progress then, a file of known length saying
- * how much of it that is, and an error is followed by that progress again.
- * After warnings alone the output stands, its summary to follow as on
- * success; `-q` hides the warnings. Mirrors Python's decode_failed. */
+ * next input, unless xz gives the run up there, what it had written of the
+ * output left behind. Under -v a line the decoder said once it had taken
+ * and made something is framed by the progress then, a file of known
+ * length saying how much of it that is, and an error is followed by that
+ * progress again. After warnings alone the output stands, its summary to
+ * follow as on success; `-q` hides the warnings. Mirrors Python's
+ * decode_failed. */
 function decodeFailed(error: GzipDataError, failed: FailedInput): Refused {
   const flags = failed.flags
   const warned = error.exitCode === WARNING_EXIT
@@ -360,7 +468,13 @@ function decodeFailed(error: GzipDataError, failed: FailedInput): Refused {
   })
   const final = error.progress[last] ?? null
   if (flags.verbose > 0 && !warned && final !== null) lines.push(framed(final))
-  return { lines: lines.join('\n'), code: error.exitCode, stands: warned }
+  return {
+    lines: lines.join('\n'),
+    code: error.exitCode,
+    fatal: error.fatal,
+    leavesOutput: error.fatal,
+    stands: warned,
+  }
 }
 
 /** xz's line for standard input that opened and then failed to read, in
@@ -373,10 +487,20 @@ function readFailed(failed: FailedInput): Refused {
   }
 }
 
+/** What xz warns of before it starts, unless `-q` hides warnings: what
+ * the engine says of the options, and under `-F raw` that a preset's chain
+ * is no stable one. Mirrors Python's _warnings. */
+function warnings(settings: XzSettings, chains: Chains): string[] {
+  if (settings.verbosity < VERBOSITY_DEFAULT) return []
+  const raw = settings.format === 'raw' && !chains.custom
+  return [...chains.warnings, ...(raw ? RAW_PRESET : [])]
+}
+
 function toolFor(
   command: string,
   flags: CompressorFlags,
   settings: XzSettings,
+  chains: Chains,
   described: readonly string[] = [],
 ): Tool {
   const form = settings.format
@@ -385,8 +509,8 @@ function toolFor(
     single_stream: settings.singleStream,
     ignore_check: settings.ignoreCheck,
   }
-  if (form === 'raw') decodeOptions.level = flags.level
-  const warnings = settings.verbosity >= VERBOSITY_DEFAULT && form === 'raw'
+  if (form === 'raw') decodeOptions.typed = [...settings.typed]
+  const warned = warnings(settings, chains)
   return {
     program: command,
     codec: form,
@@ -399,7 +523,7 @@ function toolFor(
     summary,
     decodedNote,
     encodeOptions: {
-      extreme: settings.extreme,
+      typed: [...settings.typed],
       check: settings.check,
       threaded: settings.threaded,
     },
@@ -407,7 +531,7 @@ function toolFor(
     compressSuffixes: COMPRESS_SUFFIXES[form] ?? [],
     recognizes: (head) => recognizes(head, form),
     header: LZMA_HEADER,
-    preamble: [...(warnings ? RAW_PRESET : []), ...described].map((line) => `${command}: ${line}`),
+    preamble: [...warned, ...described].map((line) => `${command}: ${line}`),
     noWarn: settings.noWarn,
     countsTaken: true,
     mask: masked,
@@ -418,19 +542,22 @@ function toolFor(
  * through the spans the engine asks for, and the totals after the last.
  * Under `-v` each operand gets a heading numbered among them all, failing
  * ones included; standard input is refused, a directory skipped with a
- * warning. Mirrors Python's list_files. */
+ * warning. `warned` is what xz warned of before it started. Mirrors
+ * Python's list_files. */
 export async function listFiles(
   paths: PathSpec[],
   read: (path: PathSpec) => AsyncIterable<Uint8Array>,
   stdin: ByteSource | null,
   command: string,
   settings: XzSettings,
+  warned: readonly string[] = [],
 ): Promise<CommandFnResult> {
+  const lines: string[] = warned.map((line) => `${command}: ${line}`)
   if (!LIST_FORMATS.has(settings.format)) {
     const refused = [LIST_REFUSED, ...(settings.format === 'lzma' ? [LZMAINFO_HINT] : [])]
-    const lines =
+    const said =
       settings.verbosity >= VERBOSITY_ERRORS ? refused.map((line) => `${command}: ${line}`) : []
-    return [null, new IOResult({ exitCode: 1, stderr: formatRecords(lines) })]
+    return [null, new IOResult({ exitCode: 1, stderr: formatRecords([...lines, ...said]) })]
   }
   const engine = await openStream('compress', {
     operation: 'list',
@@ -439,7 +566,7 @@ export async function listFiles(
   })
   const operands = paths.length > 0 ? paths : [STDIN_OPERAND]
   const io = new IOResult()
-  const lines: string[] = []
+  if (lines.length > 0) io.stderr = formatRecords(lines)
   const report = (line: string, code: number): void => {
     const status = settings.noWarn && code === WARNING_EXIT ? 0 : code
     io.exitCode = io.exitCode === 1 || status === 1 ? 1 : Math.max(io.exitCode, status)
@@ -453,6 +580,10 @@ export async function listFiles(
     let headed = false
     try {
       for (const [index, p] of operands.entries()) {
+        if (p.rawPath === '') {
+          report(EMPTY_NAME, 1)
+          continue
+        }
         const onStdin = p.rawPath === '-'
         const name = masked(onStdin ? STDIN_NAME : p.rawPath)
         if (
@@ -518,31 +649,44 @@ export async function xzGeneric(
     return [null, new IOResult({ exitCode: 1, stderr: new TextEncoder().encode(`${parsed}\n`) })]
   }
   const [flags, settings] = parsed
-  if (settings.listing) return listFiles(paths, files.read, ctx.stdin, command, settings)
-  let refusal: string | null = null
-  if (settings.format === 'lzip' && !(flags.decompress || flags.test)) refusal = LZIP_REFUSED
-  else if (
-    settings.format === 'raw' &&
+  const decoding = flags.decompress || flags.test
+  const raw = settings.format === 'raw'
+  const coding = !settings.listing && (raw || !decoding)
+  const chains = await settle(settings.typed, settings.format, settings.threaded, coding)
+  const shown = settings.verbosity >= VERBOSITY_ERRORS
+  const refused = (lines: readonly string[], warned: readonly string[] = []): CommandFnResult => {
+    const said = [...warned, ...(shown ? lines : [])]
+    const text = said.map((line) => `${command}: ${line}\n`).join('')
+    return [null, new IOResult({ exitCode: 1, stderr: fromByteView(text) })]
+  }
+  if (chains.refusal.length > 0) return refused(chains.refusal)
+  if (chains.help !== null) {
+    const lead = settings.robotHelp ? '' : FILTERS_HELP
+    return [encodeText(lead + chains.help), new IOResult()]
+  }
+  const noted = settings.verbosity >= VERBOSITY_DEFAULT ? [...chains.warnings] : []
+  if (settings.listing) return listFiles(paths, files.read, ctx.stdin, command, settings, noted)
+  if (settings.format === 'lzip' && !decoding) return refused([LZIP_REFUSED])
+  if (
+    raw &&
     flags.suffix === null &&
     !(flags.toStdout || flags.test) &&
     paths.some((p) => p.rawPath !== '-')
   )
-    refusal = RAW_NEEDS_SUFFIX
-  if (refusal !== null) {
-    const line = settings.verbosity >= VERBOSITY_ERRORS ? `${command}: ${refusal}\n` : ''
-    return [null, new IOResult({ exitCode: 1, stderr: new TextEncoder().encode(line) })]
-  }
+    return refused([RAW_NEEDS_SUFFIX], noted)
+  if (chains.unfit.length > 0) return refused(chains.unfit, noted)
   const described =
-    settings.verbosity >= VERBOSITY_MAX && !(flags.decompress || flags.test)
+    settings.verbosity >= VERBOSITY_MAX && coding
       ? await describeEncoder(settings.format, flags.level, settings.threads, {
-          extreme: settings.extreme,
+          typed: [...settings.typed],
           threaded: settings.threaded,
+          decode: decoding,
         })
       : []
-  const tool = toolFor(command, flags, settings, described)
+  const tool = toolFor(command, flags, settings, chains, described)
   if (settings.robot) {
-    const refused = settings.verbosity >= VERBOSITY_ERRORS ? [`${command}: ${ROBOT_REFUSED}`] : []
-    const lines = [...(tool.preamble ?? []), ...refused]
+    const robot = shown ? [`${command}: ${ROBOT_REFUSED}`] : []
+    const lines = [...(tool.preamble ?? []), ...robot]
     return [null, new IOResult({ exitCode: 1, stderr: formatRecords(lines) })]
   }
   return compressFiles(paths, tool, flags, files, ctx.stdin, resolver)

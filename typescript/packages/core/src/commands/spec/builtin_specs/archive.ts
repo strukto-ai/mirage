@@ -44,6 +44,20 @@ const GZIP_ARGUMENTS = [
   PATHS_OPERAND,
 ]
 
+const XZ_FILTERS = [
+  'lzma1',
+  'lzma2',
+  'x86',
+  'powerpc',
+  'ia64',
+  'arm',
+  'armthumb',
+  'arm64',
+  'sparc',
+  'riscv',
+  'delta',
+] as const
+
 const XZ_ARGUMENTS = [
   new Argument(['-z', '--compress'], { action: 'store_true' }),
   new Argument(['-d', '--decompress', '--uncompress'], { action: 'store_true' }),
@@ -73,6 +87,12 @@ const XZ_ARGUMENTS = [
   new Argument('--single-stream', { action: 'store_true' }),
   new Argument('--ignore-check', { action: 'store_true' }),
   new Argument('--robot', { action: 'store_true' }),
+  new Argument('--block-size'),
+  new Argument('--block-list'),
+  new Argument('--filters'),
+  ...Array.from({ length: 9 }, (_, i) => new Argument(`--filters${String(i + 1)}`)),
+  new Argument('--filters-help', { action: 'store_true' }),
+  ...XZ_FILTERS.map((name) => new Argument(`--${name}`, { nargs: '?', attachedOnly: true })),
   new Argument('-h', { action: 'store_true' }),
   new Argument(['-H', '--long-help'], { action: 'store_true' }),
   new Argument('-V', { action: 'store_true' }),
@@ -118,6 +138,8 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument(['-r', '--append'], { action: 'store_true' }),
       new Argument(['-u', '--update'], { action: 'store_true' }),
       new Argument('--delete', { action: 'store_true' }),
+      new Argument(['-d', '--diff'], { action: 'store_true' }),
+      new Argument(['-A', '--catenate'], { action: 'store_true' }),
       new Argument(['-z', '--gzip'], { action: 'store_true' }),
       new Argument(['-j', '--bzip2'], { action: 'store_true' }),
       new Argument(['-J', '--xz'], { action: 'store_true' }),
@@ -152,11 +174,15 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument('--one-top-level', { nargs: '?', attachedOnly: true }),
       new Argument('--exclude', { action: 'append' }),
       new Argument('--one-file-system', { action: 'store_true' }),
+      // Each holds for the operands typed after it: one that follows
+      // --no-recursion names itself and nothing under it.
+      new Argument('--recursion', { action: 'store_true' }),
+      new Argument('--no-recursion', { action: 'store_true' }),
       new Argument('paths', {
         metavar: '',
         type: 'path',
         nargs: '*',
-        textWhen: ['-x', '-t', '--delete'],
+        textWhen: ['-x', '-t', '--delete', '-d'],
       }),
     ],
     oldOptionStyle: true,

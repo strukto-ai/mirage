@@ -1,7 +1,7 @@
-//! `-r`, `-u` and `--delete`: the archive read a member at a time and
-//! written again as it is read, what `--delete` selects left out and what
-//! `-r` and `-u` add put where its end marker stood. The file changes only
-//! once the whole of it is written.
+//! `-r`, `-u`, `-A` and `--delete`: the archive read a member at a time
+//! and written again as it is read, what `--delete` selects left out and
+//! what `-r`, `-u` and `-A` add put where its end marker stood. The file
+//! changes only once the whole of it is written.
 
 use std::collections::HashMap;
 
@@ -18,6 +18,12 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
         return config.status;
     }
     let delete = config.mode == Mode::Delete;
+    // Neither mode plans a member, so the notices are the lists' alone.
+    let listless = delete || config.mode == Mode::Catenate;
+    if listless {
+        host.warn(&lines(&config.notices));
+    }
+    let said = listless && config.status != 0;
     let to_stdout = config.archive == b"-";
     let mut raw = Raw::archive(host, config).await;
     let mut absent = false;
@@ -152,7 +158,7 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
     }
     if delete {
         let misses = selection.misses();
-        let failed_run = corrupt || !misses.is_empty();
+        let failed_run = corrupt || said || !misses.is_empty();
         for miss in &misses {
             notices.push([b"tar: ", &miss[..], b": Not found in archive"].concat());
         }
@@ -186,6 +192,9 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
     if corrupt || !tail.is_empty() {
         out.reset_record();
     }
+    if config.mode == Mode::Catenate {
+        return catenate(host, config, out, notices, corrupt, said).await;
+    }
     let latest = (config.mode == Mode::Update).then_some(&latest);
     let mut written = create::members(&mut out, config, latest).await;
     written
@@ -196,4 +205,62 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
     }
     out.finish().await;
     create::report(host, config, &out, written, false).await
+}
+
+/// `-A`: each operand archive's whole blocks, its own end marker with them,
+/// after what the archive held, as GNU tar adds them; a short last block is
+/// dropped. An operand that cannot be opened is said and the rest go on, to
+/// tar's exit 2; a directory, or a read that fails partway through an
+/// operand, ends the run with the archive as it was.
+async fn catenate(
+    host: &Host,
+    config: &Config,
+    mut out: Output<'_>,
+    mut notices: Vec<Vec<u8>>,
+    corrupt: bool,
+    said: bool,
+) -> i32 {
+    let mut failed_run = corrupt || said;
+    for (at, name) in config.archives.iter().enumerate() {
+        let mut raw = Raw::operand(host, name, at + 2);
+        raw.gather(1).await;
+        if let Some(reply) = raw.error.take() {
+            let place = config.places.get(at).unwrap_or(name);
+            if reply.names(&["EISDIR"])
+                || (reply.names(&["ENOENT"]) && host.stat(place).await.as_deref() == Some("dir"))
+            {
+                notices.push([b"tar: ", &name[..], b": Cannot read: Is a directory"].concat());
+                notices.push(FATAL.into());
+                host.warn(&lines(&notices));
+                return FAILED;
+            }
+            let text = crate::request::failure_text(&reply);
+            notices.push([b"tar: ", &name[..], b": Cannot open: ", &text].concat());
+            failed_run = true;
+            continue;
+        }
+        let mut input = Input::plain(raw);
+        while let Some(block) = input.block().await {
+            out.put(&block).await;
+        }
+        let unread = input.raw.error.take();
+        input.raw.close().await;
+        if let Some(reply) = unread {
+            let text = crate::request::failure_text(&reply);
+            notices.push([b"tar: ", &name[..], b": Cannot read: ", &text].concat());
+            notices.push(FATAL.into());
+            host.warn(&lines(&notices));
+            return FAILED;
+        }
+    }
+    out.finish().await;
+    if failed_run {
+        notices.push(TRAILER.into());
+    }
+    host.warn(&lines(&notices));
+    if let Some(reply) = &out.failure {
+        host.warn(&open_failure(config, reply, false));
+        return FAILED;
+    }
+    if failed_run { FAILED } else { 0 }
 }

@@ -61,7 +61,13 @@ from mirage.context import DEFAULT_UMASK, session_umask
 from mirage.context.session_context import copying, reset_caller
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import enoent, fs_strerror, is_aborting, strerror_of
+from mirage.errors.fs import (
+    enoent,
+    error_virtual_path,
+    fs_strerror,
+    is_aborting,
+    strerror_of,
+)
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import (
     DotWalkLoop,
@@ -102,6 +108,12 @@ from mirage.view.types import LinkView
 _logger = logging.getLogger(__name__)
 
 UPDATE_MODES = ("all", "none", "none-fail", "older")
+# What --sparse and --reflink take, in the order cp lists each.
+SPARSE_MODES = ("never", "auto", "always")
+REFLINK_MODES = ("auto", "always", "never")
+_CONTEXT_IGNORED = (
+    "cp: warning: ignoring --context; it requires an SELinux-enabled kernel"
+)
 # What --preserve and --no-preserve name, in the order cp lists them.
 PRESERVE_ATTRS = (
     "mode",
@@ -147,6 +159,12 @@ class CpFlags:
         attributes_only (bool): ``--attributes-only``; no bytes move.
         force (bool): ``-f``; under ``-s``, a file at the destination
             is replaced by the link.
+        sparse (str): ``--sparse``'s word. No mount keeps holes, so it
+            only changes what ``--debug`` reports.
+        reflink (str): ``--reflink``'s word. No mount clones a file, so
+            ``always`` refuses every file it would copy.
+        warnings (tuple[str, ...]): what the options earned before any
+            file was looked at, in the order typed.
     """
 
     recursive: bool = False
@@ -167,6 +185,9 @@ class CpFlags:
     remove_destination: bool = False
     attributes_only: bool = False
     force: bool = False
+    sparse: str = "auto"
+    reflink: str = "auto"
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -576,6 +597,51 @@ def update_mode(cmd_name: str, fl: FlagView) -> str | None:
     )
 
 
+def _typed_modes(fl: FlagView) -> tuple[str | None, str, str, list[str]]:
+    """``--update``, ``--sparse`` and ``--reflink`` read in the order
+    typed, with the warning each ``--context=CTX`` earns on the way: the
+    update mode, the sparse and reflink words, and the warnings.
+
+    cp refuses a word as it reads it, so the first one typed is the one
+    reported, after the warnings typed before it. A bare ``--reflink``
+    is ``always``; ``-Z`` and a bare ``--context`` ask for the default
+    context, which changes nothing without SELinux.
+
+    Args:
+        fl (FlagView): Flag view constructed with the cp spec.
+    """
+    update: str | None = None
+    words = {"sparse": "auto", "reflink": "auto"}
+    choices = {"sparse": SPARSE_MODES, "reflink": REFLINK_MODES}
+    warnings: list[str] = []
+    for name, value in fl.occurrences(
+        "update", "sparse", "reflink", "context"
+    ):
+        if value is None or value is False:
+            continue
+        if name == "context":
+            if isinstance(value, str):
+                warnings.append(_CONTEXT_IGNORED)
+        elif value is True:
+            if name == "update":
+                update = "older"
+            else:
+                words[name] = "always"
+        else:
+            allowed = UPDATE_MODES if name == "update" else choices[name]
+            match = match_word(str(value), allowed)
+            if not isinstance(match, WordMatch):
+                refusal = word_refusal_error(
+                    "cp", f"--{name}", str(value), allowed, 1, match.kind
+                )
+                raise UsageError("\n".join([*warnings, str(refusal)]), 1)
+            if name == "update":
+                update = match.word
+            else:
+                words[name] = match.word
+    return update, words["sparse"], words["reflink"], warnings
+
+
 def backup_raw(fl: FlagView) -> str | bool | None:
     """The raw ``-b``/``--backup`` value, absent shapes reading as None.
 
@@ -707,15 +773,57 @@ def parse_flags(fl: FlagView) -> CpFlags:
     Args:
         fl (FlagView): Flag view constructed with the cp spec.
     """
+    update, sparse, reflink, warnings = _typed_modes(fl)
+    try:
+        return _checked_flags(fl, update, sparse, reflink, tuple(warnings))
+    except UsageError as refused:
+        raise _after(warnings, refused) from refused
+
+
+def _after(warnings: Sequence[str], refused: UsageError) -> UsageError:
+    """A refusal with the warnings the options earned ahead of it.
+
+    Args:
+        warnings (Sequence[str]): what the options earned as read.
+        refused (UsageError): what cp refuses the line for.
+    """
+    if not warnings:
+        return refused
+    return UsageError("\n".join([*warnings, str(refused)]), refused.exit_code)
+
+
+def _checked_flags(
+    fl: FlagView,
+    update: str | None,
+    sparse: str,
+    reflink: str,
+    warnings: tuple[str, ...],
+) -> CpFlags:
+    """The flags once every word is read: what cp refuses of the options
+    together, in its order, then the struct.
+
+    Args:
+        fl (FlagView): Flag view constructed with the cp spec.
+        update (str | None): the update mode.
+        sparse (str): ``--sparse``'s word.
+        reflink (str): ``--reflink``'s word.
+        warnings (tuple[str, ...]): what the options earned as read.
+    """
     if fl.as_bool("link") and fl.as_bool("symbolic_link"):
         raise UsageError(
             "cp: cannot make both hard and symbolic links\n"
             f"{usage_hint('cp')}",
             1,
         )
-    update = update_mode("cp", fl)
     suffix = suffix_flag(fl)
-    control = backup_control("cp", backup_raw(fl), suffix)
+    # A backup type cp cannot read is refused after the options that
+    # cannot go together, so its refusal waits for those.
+    bad_backup: UsageError | None = None
+    control: str | None = None
+    try:
+        control = backup_control("cp", backup_raw(fl), suffix)
+    except UsageError as refused:
+        bad_backup = refused
     # -i and -n set one answer, so the later of the two wins.
     asking = fl.typed_order("interactive", "no_clobber")
     no_clobber = bool(asking) and asking[-1] == "no_clobber"
@@ -729,6 +837,14 @@ def parse_flags(fl: FlagView) -> CpFlags:
             f"--update=none-fail\n{usage_hint('cp')}",
             1,
         )
+    if reflink == "always" and sparse != "auto":
+        raise UsageError(
+            "cp: --reflink can be used only with --sparse=auto\n"
+            f"{usage_hint('cp')}",
+            1,
+        )
+    if bad_backup is not None:
+        raise bad_backup
     target_dir, no_target = target_flags("cp", fl)
     recursive = fl.as_bool("recursive") or fl.as_bool("archive")
     typed = fl.typed_order(*_DEREF_OPTIONS)
@@ -766,6 +882,9 @@ def parse_flags(fl: FlagView) -> CpFlags:
         remove_destination=fl.as_bool("remove_destination"),
         attributes_only=fl.as_bool("attributes_only"),
         force=fl.as_bool("force"),
+        sparse=sparse,
+        reflink=reflink,
+        warnings=warnings,
     )
 
 
@@ -1010,6 +1129,7 @@ async def copy_tree_links(
     blocked: Sequence[str] = (),
     refuse_link: Callable[[PathSpec, PathSpec], Awaitable[bool]] | None = None,
     keeper: Keeper | None = None,
+    clone: Callable[[PathSpec, PathSpec], Awaitable[None]] | None = None,
 ) -> None:
     """Recreate the links below a copied directory, which its copy could
     not see.
@@ -1038,6 +1158,8 @@ async def copy_tree_links(
             or of what it leads to, that would leave its mount.
         keeper (Keeper | None): sets what each copy of a followed link
             carries from what it leads to.
+        clone (Callable | None): refuses a followed file
+            ``--reflink=always`` wants cloned (``refuse_clone``).
     """
     base = src.virtual.rstrip("/") or "/"
     dst_base = target.virtual.rstrip("/")
@@ -1106,9 +1228,22 @@ async def copy_tree_links(
                 aside=aside,
                 refuse_link=refuse_link,
                 keeper=keeper,
+                clone=clone,
             )
             continue
         inside = resolved.rstrip("/") or "/"
+        followed = replace(PathSpec.from_str_path(inside), raw_path=shown)
+        # A directory that leads to its own destination is one file,
+        # unless the copy deals with each name below it instead: -n and
+        # --update=none[-fail] skip them, and -l finds each its own link
+        # (coreutils 9.7).
+        if inside == landing.rstrip("/") and not (
+            policy.no_clobber
+            or policy.update in ("none", "none-fail")
+            or refuse_link is not None
+        ):
+            errors.append(same_file_error("cp", followed, placed))
+            continue
         # A link into a directory it stands below, or into one being
         # copied above this tree, leads back into the copy.
         if virtual.startswith(inside.rstrip("/") + "/") or any(
@@ -1117,7 +1252,22 @@ async def copy_tree_links(
         ):
             errors.append(f"cp: cannot copy cyclic symbolic link '{shown}'")
             continue
-        followed = replace(PathSpec.from_str_path(inside), raw_path=shown)
+        # A link standing at the directory's name is no directory to copy
+        # into: a backup moves it aside, and nothing else gets past it.
+        if (
+            link_name(copies, placed) is not None
+            and await _clear_for_directory(
+                policy,
+                copies,
+                copies.relay_stat,
+                followed,
+                placed,
+                errors,
+                lines,
+            )
+            is None
+        ):
+            continue
         entries = await walk(
             copies.relay.readdir,
             copies.relay_stat,
@@ -1142,6 +1292,7 @@ async def copy_tree_links(
             aside=aside,
             refuse_link=refuse_link,
             keeper=keeper,
+            clone=clone,
         )
         await copy_tree_links(
             copies,
@@ -1155,6 +1306,7 @@ async def copy_tree_links(
             roots,
             refuse_link,
             keeper,
+            clone,
         )
 
 
@@ -1866,7 +2018,10 @@ async def _debug_line(
     """What ``--debug`` says of one file it copied, pinned on the reference
     image's files: nothing for a copy that moved no bytes, ``unsupported``
     for bytes read and written here, as across filesystems, and ``yes`` or,
-    for an empty file, ``unknown`` for a copy the backend made.
+    for an empty file, ``unknown`` for a copy the backend made. A
+    ``--sparse`` or ``--reflink`` word other than ``auto`` says how the
+    copy was to be made instead, and ``--reflink=always`` that nothing is
+    known of a clone that was refused.
 
     Args:
         flags (CpFlags): the options.
@@ -1876,6 +2031,19 @@ async def _debug_line(
     """
     if not flags.debug or flags.attributes_only or flags.link is not None:
         return []
+    if flags.reflink == "always":
+        return [
+            "copy offload: unknown, reflink: unsupported, "
+            "sparse detection: unknown"
+        ]
+    if flags.sparse == "always":
+        cloned = "no" if flags.reflink == "never" else "unsupported"
+        return [
+            f"copy offload: avoided, reflink: {cloned}, "
+            "sparse detection: zeros"
+        ]
+    if flags.sparse == "never" or flags.reflink == "never":
+        return ["copy offload: avoided, reflink: no, sparse detection: no"]
     offload = "unsupported"
     if not isinstance(copier, PrimitiveCopy):
         offload = "yes"
@@ -2054,6 +2222,146 @@ def copy_failed(
     return (
         f"{cmd_name}: cannot create regular file "
         f"'{dst.raw_path}': {fs_strerror(exc)}"
+    )
+
+
+def clone_failed(src: PathSpec, dst: PathSpec, why: FsCondition) -> str:
+    """cp's line for a file ``--reflink=always`` could not clone.
+
+    Args:
+        src (PathSpec): the file being copied.
+        dst (PathSpec): where it was going.
+        why (FsCondition): what refused the clone.
+    """
+    return (
+        f"cp: failed to clone '{dst.raw_path}' from '{src.raw_path}': "
+        f"{posix_phrase(why)}"
+    )
+
+
+async def source_opens(
+    copies: TransferLinks, src: PathSpec, errors: list[str]
+) -> bool:
+    """Whether a file opens for reading, as cp opens its source before
+    it touches the destination; one that does not is that file's
+    failure, in cp's words.
+
+    Args:
+        copies (TransferLinks): the dispatcher's read.
+        src (PathSpec): the file.
+        errors (list[str]): collects the error line.
+    """
+    if is_stdin(src, dash=False):
+        return True
+    try:
+        data = await prime_stream(copies.relay.read(src))
+    except FS_ERRORS as exc:
+        errors.append(
+            f"cp: cannot open '{src.raw_path}' for reading: {fs_strerror(exc)}"
+        )
+        return False
+    await close_quietly(data)
+    return True
+
+
+async def refuse_clone(
+    device_of: Callable[[str], str] | None,
+    policy: TransferPolicy,
+    stat: StatFn,
+    readdir: ReaddirFn | None,
+    dispatch: DispatchFn | None,
+    unlink: Callable[[PathSpec], Awaitable[None]] | None,
+    remove_refused: Callable[[PathSpec], Awaitable[None]] | None,
+    copies: TransferLinks | None,
+    errors: list[str],
+    lines: list[str] | None,
+    src: PathSpec,
+    target: PathSpec,
+) -> None:
+    """Refuse a file ``--reflink=always`` wants cloned, leaving what cp
+    leaves once the clone fails (coreutils 9.7).
+
+    A backup cp made is put back, so what stood at the destination
+    stays, and ``-v`` names both moves. Under ``--remove-destination``
+    it is removed, a link standing there itself, and nothing takes its
+    place. cp then opens the source, and one that does not open is the
+    failure it names, with the destination as those steps left it.
+    Otherwise a file standing there is left empty, as cp's open
+    leaves it; one the mount will not open is that file's failure, which
+    ``-f`` removes instead. No mount clones a file, and one on another
+    mount, a followed link's included, is EXDEV.
+
+    Args:
+        device_of (Callable[[str], str] | None): the mount a path lives
+            on; None where one mount holds every path.
+        policy (TransferPolicy): the overwrite policy carrying the backup
+            control.
+        stat (StatFn): stats the destination.
+        readdir (ReaddirFn | None): lists a directory for the backup's
+            version scan.
+        dispatch (DispatchFn | None): empties the file standing there;
+            None outside a workspace, where it stays as it is.
+        unlink (Callable[[PathSpec], Awaitable[None]] | None): removes
+            the destination under ``--remove-destination``.
+        remove_refused (Callable[[PathSpec], Awaitable[None]] | None):
+            under ``-f``, removes a file the mount will not open.
+        copies (TransferLinks | None): the namespace's links.
+        errors (list[str]): collects the error lines.
+        lines (list[str] | None): verbose output; None keeps it silent.
+        src (PathSpec): the file being copied.
+        target (PathSpec): where it was going.
+    """
+    stands = await path_exists(stat, target) or (
+        copies is not None and copies.links.stat_at(target.virtual) is not None
+    )
+    backup = None
+    if policy.backup is not None and stands:
+        try:
+            backup = await backup_target(
+                copies.relay.readdir if copies is not None else readdir,
+                target,
+                policy.backup,
+                policy.suffix,
+            )
+        except FS_ERRORS as exc:
+            errors.append(
+                f"cp: cannot backup '{target.raw_path}': {fs_strerror(exc)}"
+            )
+            return
+    if backup is not None:
+        if lines is not None:
+            lines.append(transfer_line(src, target, backup))
+            lines.append(
+                f"'{backup.raw_path}' -> '{target.raw_path}' (unbackup)"
+            )
+    else:
+        if unlink is not None and not await removed_first(
+            unlink, stat, target, errors, lines
+        ):
+            return
+        if lines is not None:
+            lines.append(transfer_line(src, target, None))
+    if copies is not None and not await source_opens(copies, src, errors):
+        return
+    if backup is None and unlink is None and dispatch is not None and stands:
+        try:
+            await dispatch("write", target, data=b"")
+        except FS_ERRORS as exc:
+            said = [copy_failed("cp", src, target, exc)]
+            if not await _removed_for_retry(
+                remove_refused, target, exc, "cp", errors, said
+            ):
+                return
+    owns = copies.owns if copies is not None else None
+    crosses = (
+        device_of(src.virtual) != device_of(target.virtual)
+        if device_of is not None
+        else owns is not None and owns(src.virtual) != owns(target.virtual)
+    )
+    errors.append(
+        clone_failed(
+            src, target, FsCondition.EXDEV if crosses else FsCondition.ENOTSUP
+        )
     )
 
 
@@ -2335,6 +2643,22 @@ async def unlinked(dispatch: DispatchFn, path: PathSpec) -> None:
         path (PathSpec): the path.
     """
     await dispatch("unlink", path)
+
+
+async def forced(
+    dispatch: DispatchFn, lines: list[str] | None, path: PathSpec
+) -> None:
+    """Remove, under ``-f``, a file the copy may not open, which ``-v``
+    names as cp does.
+
+    Args:
+        dispatch (DispatchFn): the dispatcher.
+        lines (list[str] | None): verbose output; None keeps it silent.
+        path (PathSpec): the file.
+    """
+    await dispatch("unlink", path)
+    if lines is not None:
+        lines.append(f"removed '{path.raw_path}'")
 
 
 async def renamed(dispatch: DispatchFn, src: PathSpec, dst: PathSpec) -> None:
@@ -2635,10 +2959,7 @@ async def _transfer_once(
                 f"{cmd_name}: error reading '{src.raw_path}': "
                 f"{fs_strerror(exc)}"
                 if read_failed
-                else (
-                    f"{cmd_name}: cannot create regular file "
-                    f"'{dst.raw_path}': {fs_strerror(exc)}"
-                )
+                else copy_failed(cmd_name, src, dst, exc)
             )
             return False, None if read_failed else exc
         finally:
@@ -2853,6 +3174,7 @@ async def copy_entries(
     copied_lines: Sequence[str] = (),
     refuse_link: Callable[[PathSpec, PathSpec], Awaitable[bool]] | None = None,
     remove_refused: Callable[[PathSpec], Awaitable[None]] | None = None,
+    clone: Callable[[PathSpec, PathSpec], Awaitable[None]] | None = None,
 ) -> bool:
     """Copy a walked source tree entry by entry with GNU per-entry errors.
 
@@ -2900,6 +3222,9 @@ async def copy_entries(
         remove_refused (Callable[[PathSpec], Awaitable[None]] | None):
             under ``-f``, what removes a file at an entry's destination
             the copy may not open (``transfer_file``).
+        clone (Callable[[PathSpec, PathSpec], Awaitable[None]] | None):
+            under ``--reflink=always``, what refuses each file in place
+            of copying it (``refuse_clone``).
 
     Returns:
         bool: Whether every entry landed.
@@ -2976,6 +3301,21 @@ async def copy_entries(
             if len(errors) > error_count:
                 copied_all = False
             continue
+        if cmd_name == "cp" and entry.virtual == entry_dst.virtual:
+            # A followed link that leads to its own destination is one
+            # file: -n and --update=none[-fail] deal with the name first,
+            # a file is its own hard link already, and nothing else may
+            # touch it (coreutils 9.7).
+            error_count = len(errors)
+            if policy is not None and (
+                policy.no_clobber or policy.update in ("none", "none-fail")
+            ):
+                await overwrite_gate(policy, stat, entry, entry_dst, errors)
+            elif refuse_link is None:
+                errors.append(same_file_error("cp", entry, entry_dst))
+            if len(errors) > error_count:
+                copied_all = False
+            continue
         frees = remove_first is not None or (
             policy is not None and backup_displaces(policy.backup)
         )
@@ -3025,6 +3365,10 @@ async def copy_entries(
             copied_all = False
             continue
         if refuse_link is not None and await refuse_link(entry, entry_dst):
+            copied_all = False
+            continue
+        if clone is not None:
+            await clone(entry, entry_dst)
             copied_all = False
             continue
         backup = root_backup if entry is src else None
@@ -3148,9 +3492,12 @@ async def cp_generic(
         when any source failed.
     """
     key_of = backend_key if backend_key is not None else backend_key_default
-    sources, dst = split_operands(
-        "cp", paths, flags.target_dir, flags.no_target_dir
-    )
+    try:
+        sources, dst = split_operands(
+            "cp", paths, flags.target_dir, flags.no_target_dir
+        )
+    except UsageError as refused:
+        raise _after(flags.warnings, refused) from refused
     if (
         isinstance(strategy, PrimitiveCopy)
         and flags.dereference is not CopyDeref.NEVER
@@ -3168,7 +3515,9 @@ async def cp_generic(
     if flags.target_dir is not None:
         err = await target_dir_error("cp", to_dest, dst)
         if err is not None:
-            return None, IOResult(stderr=f"{err}\n".encode(), exit_code=1)
+            return None, IOResult(
+                stderr=stderr_of([*flags.warnings, err]), exit_code=1
+            )
         dst_is_dir = True
         dst_exists = True
         dst_err = None
@@ -3180,10 +3529,13 @@ async def cp_generic(
         dst_exists, dst_is_dir, dst_err = await dest_kind(to_dest, dst)
     if flags.parents and not dst_is_dir:
         return None, IOResult(
-            stderr=(
-                "cp: with --parents, the destination must be a directory\n"
-                f"{usage_hint('cp')}\n"
-            ).encode(),
+            stderr=stderr_of(
+                [
+                    *flags.warnings,
+                    "cp: with --parents, the destination must be a directory",
+                    usage_hint("cp"),
+                ]
+            ),
             exit_code=1,
         )
     if readdir is None and isinstance(strategy, PrimitiveCopy):
@@ -3199,6 +3551,11 @@ async def cp_generic(
         )
         if dispatch is not None
         else None
+    )
+    cloning = (
+        flags.reflink == "always"
+        and not flags.attributes_only
+        and flags.link is None
     )
     if flags.attributes_only and dispatch is not None:
         strategy = attributes_only(strategy, stat, dispatch)
@@ -3224,12 +3581,7 @@ async def cp_generic(
         if flags.remove_destination and dispatch is not None
         else None
     )
-    remove_refused = (
-        partial(unlinked, dispatch)
-        if flags.force and dispatch is not None
-        else None
-    )
-    errors: list[str] = []
+    errors: list[str] = list(flags.warnings)
     accepted: list[str] = []
     policy = TransferPolicy(
         cmd_name="cp",
@@ -3251,8 +3603,14 @@ async def cp_generic(
         or backup_displaces(flags.backup)
         or (keeper is not None and keeper.per_entry)
         or unlink is not None
+        or cloning
     )
     lines: list[str] = []
+    remove_refused = (
+        partial(forced, dispatch, lines if flags.verbose else None)
+        if flags.force and dispatch is not None
+        else None
+    )
     refuse_link = (
         partial(
             hard_link_refused,
@@ -3267,7 +3625,24 @@ async def cp_generic(
         if flags.link == "hard"
         else None
     )
-    warned = 0
+    clone = (
+        partial(
+            refuse_clone,
+            device_of,
+            policy,
+            stat,
+            readdir,
+            dispatch,
+            unlink,
+            remove_refused,
+            copies,
+            errors,
+            lines if flags.verbose else None,
+        )
+        if cloning
+        else None
+    )
+    warned = len(flags.warnings)
     # Where each source's first copy went, by source and by link name.
     first_copy: dict[str, PathSpec] = {}
     first_link: dict[str, PathSpec] = {}
@@ -3277,13 +3652,22 @@ async def cp_generic(
         or update_gates(flags.update)
         or flags.backup == "numbered"
     )
-    pairs = (
-        parented_targets(sources, dst)
-        if flags.parents
-        else copy_targets(
-            sources, dst, dst_is_dir, dst_exists, dst_err, dotdot="."
+    try:
+        pairs = (
+            parented_targets(sources, dst)
+            if flags.parents
+            else copy_targets(
+                sources, dst, dst_is_dir, dst_exists, dst_err, dotdot="."
+            )
         )
-    )
+    except FS_ERRORS as refused:
+        if not flags.warnings:
+            raise
+        # What the options earned comes before the target's refusal.
+        said = f"cp: {error_virtual_path(refused)}: {fs_strerror(refused)}"
+        return None, IOResult(
+            stderr=stderr_of([*flags.warnings, said]), exit_code=1
+        )
     for src, target in pairs:
         # /dev/stdin is Linux's link to the descriptor, which no store
         # holds, so the policy copies it as it does a namespace link.
@@ -3387,25 +3771,61 @@ async def cp_generic(
                 await overwrite_gate(policy, stat, src, target, errors)
             elif (
                 flags.force
+                and flags.backup is not None
                 and backup_displaces(flags.backup)
                 and flags.link is None
                 and src_kind == FileType.FILE
                 and src.raw_path == target.raw_path
+                and target is dst
             ):
                 # The manual's special case: with --force and --backup, a
                 # regular file named as its own destination is backed up,
-                # a copy, since the file stays where it is.
-                backup, ok = await make_backup(
-                    replace(policy, rename=None),
-                    strategy,
-                    stat,
-                    readdir,
-                    src,
-                    errors,
-                    copies,
-                )
-                if ok and backup is not None and flags.verbose:
-                    lines.append(transfer_line(src, backup, None))
+                # a copy, since the file stays where it is. Only the name
+                # typed twice is: one reached through a directory is the
+                # same file. --reflink=always wants that copy cloned too.
+                if clone is None:
+                    backup, ok = await make_backup(
+                        replace(policy, rename=None),
+                        strategy,
+                        stat,
+                        readdir,
+                        src,
+                        errors,
+                        copies,
+                    )
+                    if ok and backup is not None and flags.verbose:
+                        lines.append(transfer_line(src, backup, None))
+                    continue
+                try:
+                    backup_at = await backup_target(
+                        copies.relay.readdir
+                        if copies is not None
+                        else readdir,
+                        src,
+                        flags.backup,
+                        flags.suffix,
+                    )
+                except FS_ERRORS as exc:
+                    errors.append(
+                        f"cp: cannot backup '{src.raw_path}': "
+                        f"{fs_strerror(exc)}"
+                    )
+                    continue
+                if backup_at is not None:
+                    await refuse_clone(
+                        device_of,
+                        replace(policy, backup=None),
+                        stat,
+                        readdir,
+                        dispatch,
+                        None,
+                        remove_refused,
+                        copies,
+                        errors,
+                        lines if flags.verbose else None,
+                        src,
+                        backup_at,
+                    )
             elif flags.link != "hard" or src_is_dir:
                 errors.append(same_file_error("cp", src, target))
             continue
@@ -3607,6 +4027,7 @@ async def cp_generic(
                     copied_lines=await _debug_line(flags, strategy, stat, src),
                     refuse_link=refuse_link,
                     remove_refused=remove_refused,
+                    clone=clone,
                 )
                 if copies is not None:
                     await copy_tree_links(
@@ -3620,6 +4041,7 @@ async def cp_generic(
                         blocked=left_out,
                         refuse_link=refuse_link,
                         keeper=keeper,
+                        clone=clone,
                     )
                 continue
             # A whole-tree copy cannot honor a merge's per-entry rules (a
@@ -3735,6 +4157,9 @@ async def cp_generic(
                     entry, entry_dst
                 ):
                     continue
+                if clone is not None:
+                    await clone(entry, entry_dst)
+                    continue
                 backup, ok = await make_backup(
                     policy,
                     link_mover(copies, entry_dst) or aside or strategy,
@@ -3782,6 +4207,7 @@ async def cp_generic(
                     ],
                     refuse_link=refuse_link,
                     keeper=keeper,
+                    clone=clone,
                 )
             continue
         if guards_created and key_of(target) in created:
@@ -3820,6 +4246,10 @@ async def cp_generic(
                 if copies.owns is not None and not copies.owns(target.virtual):
                     copier = copies.content or copies.relay
         if refuse_link is not None and await refuse_link(src, target):
+            continue
+        if clone is not None:
+            await clone(src, target)
+            lines += await _debug_line(flags, copier, stat, src)
             continue
         backup, ok = await make_backup(
             policy, mover, stat, readdir, target, errors, copies, src

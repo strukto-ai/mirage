@@ -596,10 +596,12 @@ export class StreamHost {
     }
     if (op !== 'stat' || found === null || found === undefined) return { reply: {} }
     const row = found as FileStat
+    const kind = row.type === FileType.DIRECTORY ? 'dir' : 'file'
     return {
       reply: {
-        kind: row.type === FileType.DIRECTORY ? 'dir' : 'file',
+        kind,
         mode: posixMode(row) & 0o7777,
+        ...(kind === 'file' && row.size !== null ? { length: row.size } : {}),
         ...this.stamp(row.modified),
       },
     }

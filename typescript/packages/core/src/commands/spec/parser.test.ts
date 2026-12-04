@@ -1485,6 +1485,27 @@ describe('flag-driven operand kinds', () => {
     ])
   })
 
+  it("records tar's operands on the tape among its positional options", () => {
+    const p = parseCommand(
+      specOf('tar'),
+      ['-cf', 'a.tar', '--no-recursion', 'd', '--recursion', 'e'],
+      '/',
+      'tar',
+    )
+    expect(
+      flagOccurrences(p.flags).filter(([name]) =>
+        ['', '--no-recursion', '--recursion'].includes(name),
+      ),
+    ).toEqual([
+      ['--no-recursion', true],
+      ['', 'd'],
+      ['--recursion', true],
+      ['', 'e'],
+    ])
+    const listed = parseCommand(specOf('tar'), ['-f', 'a.tar', 'd', '-t'], '/', 'tar')
+    expect(listed.texts()).toEqual(['d'])
+  })
+
   // jq 1.8.2's isoptish(): a dash word is an option only when a letter or a
   // second dash follows the dash, so `-1` is a program, a file or a value.
   it('reads the jq dash words without a letter as operands', () => {

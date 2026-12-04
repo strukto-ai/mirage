@@ -612,6 +612,21 @@ fn an_exclusion_takes_a_name_any_of_its_directories_or_any_tail() {
 }
 
 #[test]
+fn a_selector_typed_after_no_recursion_names_a_member_alone() {
+    let mut host = two();
+    let mut tar = member("d/a", (0, b""));
+    tar.extend(archive("d/b", (0, b"")));
+    let under = json!({"selectors": ["d"]});
+    assert_eq!(read(&mut host, &tar, under).1, "d/a\nd/b\n");
+    let alone = json!({"selectors": ["d", "d/b"], "exact": [true, true]});
+    let (status, out, err) = read(&mut host, &tar, alone);
+    assert_eq!((status, out.as_str()), (2, "d/b\n"));
+    assert!(err.starts_with("tar: d: Not found in archive\n"), "{err}");
+    let mixed = json!({"selectors": ["d", "d/b"], "exact": [false, true]});
+    assert_eq!(read(&mut host, &tar, mixed).1, "d/a\nd/b\n");
+}
+
+#[test]
 fn an_abandoned_update_leaves_the_archive_alone() {
     let mut host = two();
     packed(&mut host, json!([file("a.txt", 2, None)]));
@@ -713,4 +728,602 @@ fn a_child_directory_takes_its_mode_before_its_parent() {
         (host.modes.get("/out/p"), host.modes.get("/out/p/c")),
         (Some(&0o600), Some(&0o700))
     );
+}
+
+/// `a.tar` holding `a.txt` and `b.txt`, each with a time and a mode, and
+/// the same two standing where `-d` looks for them.
+fn standing() -> Host {
+    let mut host = two();
+    let mut members = Vec::new();
+    for (operand, name) in [(2, "a.txt"), (3, "b.txt")] {
+        let mut entry = file(name, operand, None);
+        entry["mtime"] = json!(100);
+        entry["mode"] = json!(0o644);
+        members.push(entry);
+    }
+    packed(&mut host, json!(members));
+    for (name, text) in [("/out/a.txt", "one\n"), ("/out/b.txt", "two\n")] {
+        host.files.insert(name.into(), text.into());
+        host.mtimes.insert(name.into(), 100);
+        host.modes.insert(name.into(), 0o644);
+    }
+    host
+}
+
+fn compared(host: &mut Host, options: Json) -> (i32, String, String) {
+    let tar = host.files["a.tar"].clone();
+    let mut config = json!({"mode": "diff"});
+    for (key, value) in options.as_object().expect("options") {
+        config[key] = value.clone();
+    }
+    read(host, &tar, config)
+}
+
+#[test]
+fn a_member_that_matches_its_file_says_nothing() {
+    let quiet = (0, String::new(), String::new());
+    let mut host = standing();
+    assert_eq!(compared(&mut host, json!({})), quiet);
+    host.sized = true;
+    assert_eq!(compared(&mut host, json!({})), quiet);
+    let (status, out, err) = compared(&mut host, json!({"verbose": true}));
+    assert_eq!(
+        (status, out.as_str(), err.as_str()),
+        (0, "a.txt\nb.txt\n", "")
+    );
+}
+
+#[test]
+fn each_way_a_file_differs_from_its_member_is_a_line() {
+    for sized in [false, true] {
+        for (text, mode, mtime, expected) in [
+            ("ONE\n", 0o644, 100, "a.txt: Contents differ\n"),
+            ("longer\n", 0o644, 100, "a.txt: Size differs\n"),
+            ("x", 0o644, 100, "a.txt: Size differs\n"),
+            ("", 0o644, 100, "a.txt: Size differs\n"),
+            ("one\n", 0o600, 100, "a.txt: Mode differs\n"),
+            ("one\n", 0o644, 101, "a.txt: Mod time differs\n"),
+            (
+                "ONE\n",
+                0o600,
+                100,
+                "a.txt: Mode differs\na.txt: Contents differ\n",
+            ),
+            (
+                "longer\n",
+                0o600,
+                101,
+                "a.txt: Mode differs\na.txt: Mod time differs\na.txt: Size differs\n",
+            ),
+        ] {
+            let mut host = standing();
+            host.sized = sized;
+            host.files.insert("/out/a.txt".into(), text.into());
+            host.modes.insert("/out/a.txt".into(), mode);
+            host.mtimes.insert("/out/a.txt".into(), mtime);
+            let said = compared(&mut host, json!({}));
+            assert_eq!(
+                said,
+                (1, expected.to_owned(), String::new()),
+                "{text:?} {mode:o} {mtime} sized {sized}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_long_file_is_read_beside_its_member_a_chunk_at_a_time() {
+    let body = "alpha beta gamma\n".repeat(5000);
+    let mut host = Host::with(&[("a.txt", &body)], "");
+    packed(&mut host, json!([file("a.txt", 2, None)]));
+    host.chunk = Some(1000);
+    host.files.insert("/out/a.txt".into(), body.clone().into());
+    assert_eq!(compared(&mut host, json!({})).0, 0);
+    let mut other = body.into_bytes();
+    let last = other.len() - 1;
+    other[last] = b'!';
+    host.files.insert("/out/a.txt".into(), other);
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (1, "a.txt: Contents differ\n".to_owned(), String::new())
+    );
+}
+
+#[test]
+fn what_is_not_there_is_a_warning_and_another_type_a_difference() {
+    let mut host = standing();
+    host.files.remove("/out/a.txt");
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (
+            1,
+            String::new(),
+            "tar: a.txt: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+    host.directories.push("/out/a.txt".into());
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (1, "a.txt: File type differs\n".to_owned(), String::new())
+    );
+    let mut linked = standing();
+    linked.links.insert("/out/b.txt".into(), "a.txt".into());
+    assert_eq!(
+        compared(&mut linked, json!({})),
+        (1, "b.txt: File type differs\n".to_owned(), String::new())
+    );
+    let mut selected = standing();
+    selected.files.insert("/out/b.txt".into(), "TWO\n".into());
+    assert_eq!(
+        compared(&mut selected, json!({"selectors": ["a.txt"]})).0,
+        0
+    );
+    let (status, out, err) = compared(&mut selected, json!({"to_stdout": true}));
+    assert_eq!(
+        (status, out.as_str(), err.as_str()),
+        (1, "", "b.txt: Contents differ\n")
+    );
+}
+
+// Lines from tar 1.35 (debian:stable-slim).
+#[test]
+fn compare_calls_a_member_what_the_archive_calls_it() {
+    let mut host = two();
+    let mut entry = file("a.txt", 2, None);
+    entry["name"] = json!("./a.txt");
+    entry["mtime"] = json!(100);
+    entry["mode"] = json!(0o644);
+    let root = json!({"name": "./", "kind": "dir", "mode": 0o755, "mtime": 100});
+    packed(&mut host, json!([root, entry]));
+    host.directories.push("/out".into());
+    host.modes.insert("/out".into(), 0o755);
+    host.files.insert("/out/a.txt".into(), "one\n".into());
+    host.mtimes.insert("/out/a.txt".into(), 100);
+    host.modes.insert("/out/a.txt".into(), 0o644);
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (0, String::new(), String::new())
+    );
+    host.modes.insert("/out".into(), 0o700);
+    host.files.insert("/out/a.txt".into(), "ONE\n".into());
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (
+            1,
+            ".: Mode differs\n./a.txt: Contents differ\n".to_owned(),
+            String::new()
+        )
+    );
+    host.files.remove("/out/a.txt");
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (
+            1,
+            ".: Mode differs\n".to_owned(),
+            "tar: ./a.txt: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+    host.files.insert("/out/a.txt".into(), "ONE\n".into());
+    assert_eq!(
+        compared(
+            &mut host,
+            json!({"typed": [["diff", ""], ["strip_components", "1"]]})
+        ),
+        (
+            1,
+            "a.txt: Contents differ\n".to_owned(),
+            "tar: : Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_directory_is_held_to_its_type_and_mode_and_a_link_to_what_it_holds() {
+    let mut host = Host::default();
+    let members = json!([
+        {"name": "d/", "kind": "dir", "mode": 0o755, "mtime": 100},
+        {"name": "l", "kind": "link", "target": "a.txt"},
+    ]);
+    packed(&mut host, members);
+    host.directories.push("/out/d".into());
+    host.modes.insert("/out/d".into(), 0o755);
+    host.mtimes.insert("/out/d".into(), 999);
+    host.links.insert("/out/l".into(), "a.txt".into());
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (0, String::new(), String::new())
+    );
+    host.modes.insert("/out/d".into(), 0o700);
+    host.links.insert("/out/l".into(), "b.txt".into());
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (
+            1,
+            "d: Mode differs\nl: Symlink differs\n".to_owned(),
+            String::new()
+        )
+    );
+    host.links.clear();
+    host.directories.clear();
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (
+            1,
+            String::new(),
+            "tar: d: Warning: Cannot stat: No such file or directory\n\
+             tar: l: Warning: Cannot readlink: No such file or directory\n"
+                .to_owned()
+        )
+    );
+    host.files.insert("/out/l".into(), "x".into());
+    host.files.insert("/out/d".into(), "x".into());
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (
+            2,
+            "d: File type differs\n".to_owned(),
+            "tar: l: Cannot readlink: Invalid argument\n\
+             tar: Exiting with failure status due to previous errors\n"
+                .to_owned()
+        )
+    );
+}
+
+/// `a.tar` holding the file `f` and `h`, a hard link member whose target
+/// is `target`, with `f` standing where `-d` looks for it.
+fn hard_linked(target: &str) -> Host {
+    let mut tar = header::encode(b"f", Kind::File, 2, b"", &header::Stamp::default());
+    tar.extend_from_slice(b"x\n");
+    tar.resize(2 * BLOCK, 0);
+    let mut hard = header::encode(
+        b"h",
+        Kind::File,
+        0,
+        target.as_bytes(),
+        &header::Stamp::default(),
+    );
+    hard[156] = b'1';
+    hard[148..156].copy_from_slice(b"        ");
+    let sum: u32 = hard.iter().map(|&b| u32::from(b)).sum();
+    hard[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    tar.extend(hard);
+    tar.extend(vec![0; 2 * BLOCK]);
+    let mut host = Host::default();
+    host.files.insert("a.tar".into(), tar);
+    host.files.insert("/out/f".into(), "x\n".into());
+    host
+}
+
+// Lines from tar 1.35 (debian:stable-slim).
+#[test]
+fn a_hard_link_is_held_to_both_its_names_leading_to_one_file() {
+    let said = |host: &mut Host, options: Json| {
+        let (status, out, err) = compared(host, options);
+        (status, out, err.replace("tar: ", "| "))
+    };
+    let mut host = hard_linked("f");
+    assert_eq!(
+        said(&mut host, json!({"verbose": true})),
+        (
+            1,
+            "f\nh\n".to_owned(),
+            "| h: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+    host.files.insert("/out/h".into(), "x\n".into());
+    assert_eq!(
+        said(&mut host, json!({})),
+        (1, "h: Not linked to f\n".to_owned(), String::new())
+    );
+    assert_eq!(
+        said(&mut host, json!({"to_stdout": true})),
+        (1, String::new(), "h: Not linked to f\n".to_owned())
+    );
+    host.files.remove("/out/h");
+    host.links.insert("/out/h".into(), "f".into());
+    assert_eq!(
+        said(&mut host, json!({})),
+        (1, "h: Not linked to f\n".to_owned(), String::new())
+    );
+    assert_eq!(said(&mut host, json!({"dereference": true})).0, 0);
+    host.links.insert("/out/h".into(), "nope".into());
+    assert_eq!(
+        said(&mut host, json!({})),
+        (1, "h: Not linked to f\n".to_owned(), String::new())
+    );
+    assert_eq!(
+        said(&mut host, json!({"dereference": true})),
+        (
+            1,
+            String::new(),
+            "| h: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+    host.links.insert("/out/h".into(), "f".into());
+    host.files.remove("/out/f");
+    host.files.insert("/out/d/f".into(), "x\n".into());
+    host.links.insert("/out/f".into(), "d/f".into());
+    host.links.insert("/out/h".into(), "/out/d/f".into());
+    assert_eq!(said(&mut host, json!({"dereference": true})).0, 0);
+    host.links.clear();
+    host.files.insert("/out/h".into(), "x\n".into());
+    assert_eq!(
+        said(&mut host, json!({"selectors": ["h"]})),
+        (
+            1,
+            String::new(),
+            "| f: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_stat_that_fails_but_for_a_missing_name_is_an_error() {
+    let stamp = header::Stamp::default();
+    let mut tar = header::encode(b"denied/f", Kind::File, 2, b"", &stamp);
+    tar.extend_from_slice(b"x\n");
+    tar.resize(2 * BLOCK, 0);
+    tar.extend(header::encode(b"denied/l", Kind::Link, 0, b"x", &stamp));
+    let mut hard = header::encode(b"denied/h", Kind::File, 0, b"denied/f", &stamp);
+    hard[156] = b'1';
+    hard[148..156].copy_from_slice(b"        ");
+    let sum: u32 = hard.iter().map(|&b| u32::from(b)).sum();
+    hard[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    tar.extend(hard);
+    tar.extend(vec![0; 2 * BLOCK]);
+    let mut host = Host::default();
+    host.files.insert("a.tar".into(), tar);
+    assert_eq!(
+        compared(&mut host, json!({})),
+        (
+            2,
+            String::new(),
+            "tar: denied/f: Cannot stat: Permission denied\n\
+             tar: denied/l: Cannot readlink: Permission denied\n\
+             tar: denied/h: Cannot stat: Permission denied\n\
+             tar: Exiting with failure status due to previous errors\n"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_hard_links_target_lands_where_a_name_would() {
+    let mut host = hard_linked("/f");
+    host.links.insert("/out/h".into(), "f".into());
+    assert_eq!(
+        compared(&mut host, json!({"dereference": true})),
+        (
+            0,
+            String::new(),
+            "tar: Removing leading `/' from hard link targets\n".to_owned()
+        )
+    );
+    assert_eq!(
+        compared(&mut host, json!({"dereference": true, "absolute": true})),
+        (
+            1,
+            String::new(),
+            "tar: /f: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+    let mut host = hard_linked("f");
+    host.files.insert("/out/q/f".into(), "x\n".into());
+    host.files.insert("/out/q/h".into(), "x\n".into());
+    host.links.insert("/out/h".into(), "q/f".into());
+    for (expression, expected) in [
+        ("s,^,q/,", "q/h: Not linked to q/f\n"),
+        ("s,^,q/,R", "h: Not linked to q/f\n"),
+    ] {
+        let typed = json!([["diff", ""], ["transform", expression]]);
+        assert_eq!(
+            compared(&mut host, json!({"typed": typed})),
+            (1, expected.to_owned(), String::new()),
+            "{expression}"
+        );
+    }
+    let typed = json!([["diff", ""], ["transform", "s,^,q/,H"]]);
+    host.links.insert("/out/q/h".into(), "../f".into());
+    host.files.remove("/out/q/h");
+    assert_eq!(
+        compared(&mut host, json!({"typed": typed, "dereference": true})).0,
+        0
+    );
+}
+
+#[test]
+fn under_dereference_a_link_in_a_members_place_stands_for_what_it_leads_to() {
+    let mut host = standing();
+    host.files.remove("/out/b.txt");
+    host.links.insert("/out/b.txt".into(), "a.txt".into());
+    host.files.insert("/out/a.txt".into(), "two\n".into());
+    assert_eq!(
+        compared(&mut host, json!({"selectors": ["b.txt"]})),
+        (1, "b.txt: File type differs\n".to_owned(), String::new())
+    );
+    assert_eq!(
+        compared(
+            &mut host,
+            json!({"selectors": ["b.txt"], "dereference": true})
+        ),
+        (0, String::new(), String::new())
+    );
+    host.modes.insert("/out/a.txt".into(), 0o600);
+    assert_eq!(
+        compared(
+            &mut host,
+            json!({"selectors": ["b.txt"], "dereference": true})
+        ),
+        (1, "b.txt: Mode differs\n".to_owned(), String::new())
+    );
+    host.links.insert("/out/b.txt".into(), "nope".into());
+    assert_eq!(
+        compared(&mut host, json!({"selectors": ["b.txt"]})),
+        (1, "b.txt: File type differs\n".to_owned(), String::new())
+    );
+    assert_eq!(
+        compared(
+            &mut host,
+            json!({"selectors": ["b.txt"], "dereference": true})
+        ),
+        (
+            1,
+            String::new(),
+            "tar: b.txt: Warning: Cannot stat: No such file or directory\n".to_owned()
+        )
+    );
+}
+
+/// `a.tar` holding `a.txt` and `b.tar` holding `b.txt`.
+fn pair() -> Host {
+    let mut host = two();
+    packed(&mut host, json!([file("a.txt", 2, None)]));
+    let other = json!({"archive": "b.tar", "output": "b.tar", "members": [file("b.txt", 2, None)]});
+    assert_eq!(run(&mut host, other).0, 0);
+    host
+}
+
+fn joined(host: &mut Host, archives: &[&str]) -> (i32, String, String) {
+    let config = json!({
+        "mode": "catenate",
+        "archive": "a.tar",
+        "output": "a.tar",
+        "archives": archives,
+        "places": archives,
+    });
+    run(host, config)
+}
+
+#[test]
+fn catenate_adds_each_archives_blocks_where_the_end_marker_stood() {
+    let mut host = pair();
+    assert_eq!(
+        joined(&mut host, &["b.tar"]),
+        (0, String::new(), String::new())
+    );
+    assert_eq!(names_in(&mut host), "a.txt\nb.txt\n");
+    assert_eq!(host.files["a.tar"].len(), 2 * RECORD);
+    let mut twice = pair();
+    assert_eq!(joined(&mut twice, &["a.tar"]).0, 0);
+    assert_eq!(names_in(&mut twice), "a.txt\na.txt\n");
+    assert_eq!(twice.files["a.tar"].len(), 2 * RECORD);
+    let mut none = pair();
+    let before = none.files["a.tar"].clone();
+    assert_eq!(joined(&mut none, &[]).0, 0);
+    assert_eq!(none.files["a.tar"], before);
+    let mut fresh = pair();
+    fresh.files.remove("a.tar");
+    assert_eq!(joined(&mut fresh, &["b.tar"]).0, 0);
+    assert_eq!(names_in(&mut fresh), "b.txt\n");
+    assert_eq!(fresh.files["a.tar"].len(), 2 * RECORD);
+}
+
+#[test]
+fn an_operand_that_fails_partway_leaves_the_archive_alone() {
+    let mut host = pair();
+    let before = host.files["a.tar"].clone();
+    let fault = Fault {
+        after: BLOCK,
+        errno: "EIO",
+        text: "Input/output error",
+    };
+    host.faults.insert("b.tar".into(), fault);
+    let (status, _, err) = joined(&mut host, &["b.tar"]);
+    assert_eq!(
+        (status, err.as_str()),
+        (
+            2,
+            "tar: b.tar: Cannot read: Input/output error\n\
+             tar: Error is not recoverable: exiting now\n"
+        )
+    );
+    assert_eq!(host.files["a.tar"], before);
+}
+
+#[test]
+fn what_the_lists_said_goes_first_and_fails_a_run_that_plans_no_member() {
+    const SAID: &str = "tar: list:1: unrecognized option";
+    const END: &str = "tar: Exiting with failure status due to previous errors";
+    let heard = json!({"notices": [SAID], "status": 2});
+    let both = format!("{SAID}\n{END}\n");
+    let mut host = pair();
+    let mut config = json!({
+        "mode": "catenate",
+        "archive": "a.tar",
+        "output": "a.tar",
+        "archives": ["b.tar"],
+        "places": ["b.tar"],
+    });
+    config["notices"] = heard["notices"].clone();
+    config["status"] = heard["status"].clone();
+    assert_eq!(run(&mut host, config), (2, String::new(), both.clone()));
+    let tar = host.files["a.tar"].clone();
+    assert_eq!(
+        read(&mut host, &tar, heard.clone()),
+        (2, "a.txt\nb.txt\n".into(), both.clone())
+    );
+    let mut config = json!({
+        "mode": "delete",
+        "archive": "a.tar",
+        "output": "a.tar",
+        "selectors": ["a.txt"],
+    });
+    config["notices"] = heard["notices"].clone();
+    config["status"] = heard["status"].clone();
+    assert_eq!(run(&mut host, config), (2, String::new(), both));
+    assert_eq!(names_in(&mut host), "b.txt\n");
+    let missing = json!({"mode": "list", "archive": "none.tar", "notices": [SAID], "status": 2});
+    let (status, _, err) = run(&mut host, missing);
+    assert_eq!(status, 2);
+    assert!(
+        err.starts_with(&format!("{SAID}\ntar: none.tar: Cannot open")),
+        "{err}"
+    );
+}
+
+#[test]
+fn an_archive_added_whole_keeps_its_end_marker() {
+    let mut host = pair();
+    let third = json!({"archive": "c.tar", "output": "c.tar", "members": [file("a.txt", 2, None)]});
+    assert_eq!(run(&mut host, third).0, 0);
+    assert_eq!(joined(&mut host, &["b.tar", "c.tar"]).0, 0);
+    assert_eq!(names_in(&mut host), "a.txt\nb.txt\n");
+    assert_eq!(host.files["a.tar"].len(), 3 * RECORD);
+}
+
+#[test]
+fn a_short_last_block_is_not_added_and_a_missing_archive_is_said() {
+    let mut host = pair();
+    host.files.insert("short".into(), vec![b'x'; 600]);
+    host.files.insert("tiny".into(), b"x\n".to_vec());
+    assert_eq!(joined(&mut host, &["tiny"]).0, 0);
+    assert_eq!(names_in(&mut host), "a.txt\n");
+    assert_eq!(joined(&mut host, &["short"]).0, 0);
+    let tar = &host.files["a.tar"];
+    assert_eq!(tar.len(), RECORD);
+    assert_eq!(tar[2 * BLOCK..3 * BLOCK], [b'x'; BLOCK]);
+    assert!(tar[3 * BLOCK..].iter().all(|&byte| byte == 0));
+    let mut missing = pair();
+    let (status, _, err) = joined(&mut missing, &["missing.tar", "b.tar"]);
+    assert_eq!(
+        (status, err.as_str()),
+        (
+            2,
+            "tar: missing.tar: Cannot open: No such file or directory\n\
+             tar: Exiting with failure status due to previous errors\n"
+        )
+    );
+    assert_eq!(names_in(&mut missing), "a.txt\nb.txt\n");
+    let mut folder = pair();
+    folder.directories.push("d".into());
+    let before = folder.files["a.tar"].clone();
+    let (status, _, err) = joined(&mut folder, &["d", "b.tar"]);
+    assert_eq!(
+        (status, err.as_str()),
+        (
+            2,
+            "tar: d: Cannot read: Is a directory\ntar: Error is not recoverable: exiting now\n"
+        )
+    );
+    assert_eq!(folder.files["a.tar"], before);
 }

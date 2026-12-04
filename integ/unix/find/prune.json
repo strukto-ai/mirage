@@ -825,7 +825,7 @@
       ]
     },
     {
-      "id": "find_mixed_actions_under_or_refused",
+      "id": "find_mixed_actions_under_or_run",
       "seq": 790,
       "targets": [
         "ram",
@@ -852,11 +852,11 @@
         "hf",
         "hf-prefix"
       ],
-      "command": "find /data/prune -name file.txt -print -o -name cache.txt -print0",
+      "command": "mkdir -p /data/mo_find_or/sub; echo x > /data/mo_find_or/file.txt; echo y > /data/mo_find_or/sub/cache.txt; find /data/mo_find_or -name file.txt -print -o -name cache.txt -print0 | tr '\\0' '\\n' | sort; echo rc=$?; rm -r /data/mo_find_or",
       "expect": {
-        "exit": 1,
-        "stdout": "",
-        "stderr": "find: -print and -print0 cannot be combined under -o, ! or parentheses\n"
+        "exit": 0,
+        "stdout": "/data/mo_find_or/file.txt\n/data/mo_find_or/sub/cache.txt\nrc=0\n",
+        "stderr": ""
       },
       "flags": [
         "name",

@@ -151,6 +151,14 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-s", "--symbolic-link", action="store_true"),
             Argument("--remove-destination", action="store_true"),
             Argument("--attributes-only", action="store_true"),
+            Argument("--sparse"),
+            Argument("--reflink", nargs="?", attached_only=True),
+            # coreutils 9.7 takes this and still refuses a directory over
+            # a link to one, so it changes nothing here either.
+            Argument("--keep-directory-symlink", action="store_true"),
+            # -Z takes no context of its own; --context may name one.
+            Argument("-Z", action="store_true"),
+            Argument("--context", nargs="?", attached_only=True),
             PATHS_OPERAND,
         )
     ),

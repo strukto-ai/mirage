@@ -23,6 +23,7 @@ from mirage.commands.spec.constants import (
     GZIP_WRAPPERS,
     IN_ORDER_OPERANDS,
     NOT_GETOPT_LONG,
+    OBSOLETE_COUNTS,
     OLD_OPTION_EXIT,
     OPERAND_EXIT,
     PYTHON_NAMES,
@@ -241,6 +242,16 @@ def unknown_option_error(
     if builtin and cmd_name == "curl":
         dashed = token if token.startswith("-") else f"-{token}"
         return curl_option_error(f"curl: option {dashed}: is unknown\n")
+    if (
+        builtin
+        and cmd_name in OBSOLETE_COUNTS
+        and token.isascii()
+        and token.isdigit()
+    ):
+        wording, hinted = OBSOLETE_COUNTS[cmd_name]
+        line = f"{cmd_name}: {wording.format(token)}\n"
+        hint = usage_hint(cmd_name, builtin) + "\n" if hinted else ""
+        return encode_text(line + hint), 1
     if builtin and cmd_name == CommandName.FIND:
         dashed = token if token.startswith("-") else f"-{token}"
         line = f"find: unknown predicate `{dashed}'\n"

@@ -135,7 +135,9 @@ def _parse(name: str, spec: CommandSpec, words: list[str]) -> ParsedArgs:
 
 def _has_option_error(parsed: ParsedArgs) -> bool:
     return bool(
-        parsed.option_error_kinds or parsed.old_option_needs_value is not None
+        parsed.option_error_kinds
+        or parsed.old_option_needs_value is not None
+        or parsed.old_option_refusal is not None
     )
 
 

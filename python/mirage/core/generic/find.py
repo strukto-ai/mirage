@@ -114,6 +114,7 @@ async def walk_find(
     | None = None,
     links: LinkView | None = None,
     stopped: list[str] | None = None,
+    reached: dict[str, tuple[int, ...]] | None = None,
 ) -> AsyncGenerator[list[str], None]:
     """Walk readdir/stat under one start point, yielding the entries the
     expression keeps as the walk reaches them, a run at a time.
@@ -171,6 +172,9 @@ async def walk_find(
             walk follows them, which ``-xtype`` reads past.
         stopped (list[str] | None): receives the entry a ``-quit`` was
             reached on; the walk evaluates nothing after it.
+        reached (dict[str, tuple[int, ...]] | None): receives, for each
+            entry an action reached, the places of the actions it
+            reached, in order.
     """
     stat = partial(followed_stat, stat, follow)
     root_path = (
@@ -257,7 +261,12 @@ async def walk_find(
             target=target,
         )
         judged = failing if need_mtime and mtime is None else tree
-        kept, prunes = find_eval.verdict(entry, judged, args.mindepth, acts)
+        found: list[int] = []
+        kept, prunes = find_eval.verdict(
+            entry, judged, args.mindepth, acts, found
+        )
+        if reached is not None and found:
+            reached[p] = tuple(found)
         if prunes:
             pruned = p
         if quits and find_eval.quit_fired(judged):

@@ -771,6 +771,40 @@ async def test_a_set_umask_copies_a_tree_entry_by_entry(umask, whole):
     assert "/c" in dirs
 
 
+@pytest.mark.asyncio
+async def test_a_tree_wanted_cloned_is_copied_entry_by_entry():
+    # No store clones a file, so a tree --reflink=always copies is never
+    # the store's one-call copy: its directories are made and each file
+    # is refused.
+    files = {"/t/f.txt": b"F"}
+    dirs = {"/t", "/t/empt"}
+    stat, copy, find, mkdir = _typed_backend(files, dirs)
+    used = {"dir_copy": False}
+
+    async def dir_copy(src, dst) -> None:
+        used["dir_copy"] = True
+        dirs.add(_key(dst))
+
+    async def dispatch(op, path, **kwargs):
+        return None, IOResult()
+
+    _, io = await cp_generic(
+        [_spec(p) for p in ["/t", "/c"]],
+        strategy=NativeCopy(
+            copy=copy, find=find, dir_copy=dir_copy, mkdir=mkdir
+        ),
+        stat=stat,
+        flags=CpFlags(recursive=True, reflink="always"),
+        dispatch=dispatch,
+    )
+    assert (used["dir_copy"], io.exit_code) == (False, 1)
+    assert io.stderr == (
+        b"cp: failed to clone '/c/f.txt' from '/t/f.txt': "
+        b"Operation not supported\n"
+    )
+    assert "/c" in dirs and "/c/f.txt" not in files
+
+
 @pytest.mark.parametrize("refuse", [walk_declined, enotsup])
 @pytest.mark.asyncio
 async def test_a_declined_dir_copy_copies_entry_by_entry(refuse):
