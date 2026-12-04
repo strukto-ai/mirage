@@ -228,6 +228,10 @@ export class RemoteRuntime
       binding === null || mountPrefixes === null
         ? []
         : servedPrefixes(mountPrefixes(), binding.machinePrefixes(handle.name))
+    if (ctx.vfs != null && texts.some((text) => reads.has(text))) {
+      const refusal = await handle.localRefusal(ctx, binding, errors)
+      if (refusal !== null) return refusal
+    }
     try {
       for (const [at, text] of texts.entries()) {
         if (ctx.vfs == null || !reads.has(text)) continue

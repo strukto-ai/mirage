@@ -216,11 +216,22 @@ async def test_a_failed_cgroup_probe_is_asked_again_by_the_next_run():
     assert (first[0], second[0]) == ("", run_cgroup(second[1], second[2]))
 
 
-# Whatever answers a connect after a disconnect may be another machine,
-# a sandbox started anew, so its cgroups are asked again.
+class RenamedMachine(GroupedMachine):
+    """A grouped machine whose instance is ``answering``, as a provider
+    that starts its machine anew names another one."""
+
+    answering = "first"
+
+    @property
+    def instance(self) -> str:
+        return self.answering
+
+
+# The same instance resumed keeps its groups' folder, so a reconnect asks
+# nothing; one started anew is asked again.
 @pytest.mark.asyncio
 async def test_a_machine_connected_anew_is_asked_its_cgroups_again():
-    box = GroupedMachine(
+    box = RenamedMachine(
         [
             RunAnswer(0, f"{CGROUP_MARK}\n".encode(), b""),
             RunAnswer(0, b"", b""),
@@ -229,8 +240,42 @@ async def test_a_machine_connected_anew_is_asked_its_cgroups_again():
     assert (await _line(box, _YES)).exit_code == 0
     box._disconnected()
     assert (await _line(box, _YES)).exit_code == 0
+    assert box.probes == 1
+    box._disconnected()
+    box.answering = "second"
+    assert (await _line(box, _YES)).exit_code == 0
     assert box.probes == 2
-    assert [group == "" for group, _, _ in box.groups] == [False, True]
+    assert [group == "" for group, _, _ in box.groups] == [False, False, True]
+
+
+class RefusedOnceMachine(GroupedMachine):
+    """A grouped machine whose next connect fails once."""
+
+    refuse = False
+
+    async def connect(self) -> None:
+        if self.refuse:
+            self.refuse = False
+            raise RuntimeError("gone")
+        await super().connect()
+
+
+# A connect that failed may next reach a machine started anew under the
+# same name, so its cgroups are asked again.
+@pytest.mark.asyncio
+async def test_a_failed_connect_asks_cgroups_again():
+    box = RefusedOnceMachine(
+        [
+            RunAnswer(0, f"{CGROUP_MARK}\n".encode(), b""),
+            RunAnswer(0, f"{CGROUP_MARK}\n".encode(), b""),
+        ]
+    )
+    assert (await _line(box, _YES)).exit_code == 0
+    box._disconnected()
+    box.refuse = True
+    assert (await _line(box, _YES)).exit_code == 126
+    assert (await _line(box, _YES)).exit_code == 0
+    assert box.probes == 2
 
 
 class DoctoredMachine(RecordingMachine):

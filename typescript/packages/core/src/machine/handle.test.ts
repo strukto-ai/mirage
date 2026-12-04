@@ -890,16 +890,52 @@ describe('MachineHandle', () => {
     expect([first?.[0], second?.[0]]).toEqual(['', runCgroup(second?.[1] ?? '', second?.[2] ?? '')])
   })
 
-  // Whatever answers a connect after a disconnect may be another machine, a
-  // sandbox started anew, so its cgroups are asked again.
+  // The same instance resumed keeps its groups' folder, so a reconnect asks
+  // nothing; one started anew is asked again.
   it('asks a machine connected anew its cgroups again', async () => {
-    const box = new GroupedMachine([answer(ENC.encode(`${CGROUP_MARK}\n`)), answer(EMPTY)])
+    class RenamedMachine extends GroupedMachine {
+      answering = 'first'
+      override get instance(): string {
+        return this.answering
+      }
+    }
+    const box = new RenamedMachine([answer(ENC.encode(`${CGROUP_MARK}\n`)), answer(EMPTY)])
     const ctx = { stdin: null, flags: { c: 'yes' }, env: {}, cwd: PathSpec.fromStrPath('/') }
     expect((await lineOn(box, ctx)).exitCode).toBe(0)
     box.drop()
     expect((await lineOn(box, ctx)).exitCode).toBe(0)
+    expect(box.probes).toBe(1)
+    box.drop()
+    box.answering = 'second'
+    expect((await lineOn(box, ctx)).exitCode).toBe(0)
     expect(box.probes).toBe(2)
-    expect(box.groups.map(([group]) => group === '')).toEqual([false, true])
+    expect(box.groups.map(([group]) => group === '')).toEqual([false, false, true])
+  })
+
+  // A connect that failed may next reach a machine started anew under the
+  // same name, so its cgroups are asked again.
+  it('asks cgroups again after a failed connect', async () => {
+    class RefusedOnce extends GroupedMachine {
+      refuse = false
+      override connect(): Promise<void> {
+        if (this.refuse) {
+          this.refuse = false
+          return Promise.reject(new Error('gone'))
+        }
+        return super.connect()
+      }
+    }
+    const box = new RefusedOnce([
+      answer(ENC.encode(`${CGROUP_MARK}\n`)),
+      answer(ENC.encode(`${CGROUP_MARK}\n`)),
+    ])
+    const ctx = { stdin: null, flags: { c: 'yes' }, env: {}, cwd: PathSpec.fromStrPath('/') }
+    expect((await lineOn(box, ctx)).exitCode).toBe(0)
+    box.drop()
+    box.refuse = true
+    expect((await lineOn(box, ctx)).exitCode).toBe(126)
+    expect((await lineOn(box, ctx)).exitCode).toBe(0)
+    expect(box.probes).toBe(2)
   })
 
   // A run cancelled while its machine is asked of cgroups ran nothing, so it

@@ -768,18 +768,15 @@ class MachineMounts:
         """Whether the host serves every prefix, none the machine's own."""
         return self._mount_type in ("ssh", "mirage")
 
-    async def validate(
+    async def local_refusal(
         self, binding: WorkspaceBinding | None, cwd: str, errors: OutputFn
     ) -> RunResult | None:
-        """Record the line for ``sync``, bring the mounts in step, then
-        refuse a line that may not run: one from a cwd other than ``/``
-        that ssh serves no mount for (126), one the session's
-        restrictions reach past the dispatcher, as a policy refuses it
-        (126), one the machine cannot serve because another session or
-        another sshfs holds it, or another mount covers it (1), and one
-        over a mount of the machine's own that is gone (126). A line that
-        may run first waits out what the machine's kernel may still hold
-        of a change another made under what it is served.
+        """Refuse a line by the rules that need nothing from the machine,
+        so a refused line never reaches it: one from a cwd other than
+        ``/`` that ssh serves no mount for (126), and one under rules that
+        name paths or a mount, which this transport cannot enforce (126).
+        A refused line is recorded for ``sync`` here, and one that goes on
+        by ``validate``, so each line's ``sync`` finds its own.
 
         Args:
             binding (WorkspaceBinding | None): the runtime's workspace.
@@ -787,7 +784,8 @@ class MachineMounts:
             errors (OutputFn): where a refusal says why.
 
         Returns:
-            RunResult | None: the refused run, None when the line may run.
+            RunResult | None: the refused run, None when the line may go
+            on to ``validate``.
         """
         if (
             binding is None
@@ -798,10 +796,6 @@ class MachineMounts:
             raise RuntimeError(
                 f"{self._provider}: mount_type needs the machine in a workspace"
             )
-        line = current_caller()
-        held = Caller(stop=line.stop, write_held=line.write_held)
-        self._lines.append((held, set()))
-        begun = binding.changes.now() if binding.changes is not None else 0.0
         seen = cwd.rstrip("/")
         local = binding.machine_prefixes(self._machine)
         if (
@@ -815,6 +809,7 @@ class MachineMounts:
                 ]
             )
         ):
+            self._hold_line()
             await errors(
                 (
                     f"{self._provider}: the machine cannot see the working "
@@ -832,12 +827,60 @@ class MachineMounts:
         if rules is not None and any(
             rule.paths or rule.mount for rule in rule_table(rules)
         ):
+            self._hold_line()
             return await refused_run(
                 self._provider,
                 "this file transport cannot enforce program-specific path "
                 "rules",
                 errors,
             )
+        return None
+
+    def _hold_line(self) -> None:
+        """Record the running line for ``sync``, which lets it go."""
+        line = current_caller()
+        self._lines.append(
+            (Caller(stop=line.stop, write_held=line.write_held), set())
+        )
+
+    async def validate(
+        self, binding: WorkspaceBinding | None, errors: OutputFn
+    ) -> RunResult | None:
+        """Record the line for ``sync``, bring the mounts in step, then
+        refuse a line that may not run: one the session's restrictions
+        reach past the dispatcher, as a policy refuses it (126), one the
+        machine cannot serve because another session or another sshfs
+        holds it, or another mount covers it (1), and one over a mount of
+        the machine's own that is gone (126). A line that may run first
+        waits out what the machine's kernel may still hold of a change
+        another made under what it is served. ``local_refusal`` has passed
+        the line already.
+
+        Args:
+            binding (WorkspaceBinding | None): the runtime's workspace.
+            errors (OutputFn): where a refusal says why.
+
+        Returns:
+            RunResult | None: the refused run, None when the line may run.
+        """
+        if (
+            binding is None
+            or binding.files is None
+            or binding.get_session is None
+            or binding.mount_prefixes is None
+        ):
+            raise RuntimeError(
+                f"{self._provider}: mount_type needs the machine in a workspace"
+            )
+        current = get_current_session()
+        if current is None:
+            raise RuntimeError(
+                f"{self._provider}: mount_type serves a session's view, "
+                "and this line runs as none"
+            )
+        self._hold_line()
+        begun = binding.changes.now() if binding.changes is not None else 0.0
+        local = binding.machine_prefixes(self._machine)
         async with self._lock:
             ws_id = binding.processes.workspace_id if binding.processes else ""
             if not self._served:

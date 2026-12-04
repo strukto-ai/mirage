@@ -508,6 +508,17 @@ function sharing(sandbox: FakeMachine, mountType: MountType, name = 'box'): Fake
   return other
 }
 
+/** A fake whose connect would start or resume it, counting connects. */
+class SleepingMachine extends FakeMachine {
+  override readonly startsOnConnect = true
+  connects = 0
+
+  override connect(): Promise<void> {
+    this.connects += 1
+    return Promise.resolve()
+  }
+}
+
 function workspace(
   sandbox: FakeMachine,
   hide: string[] = [],
@@ -1121,6 +1132,19 @@ describe('MachineMounts', () => {
       const mounts = (sandbox as unknown as { mounts: { lines: unknown[] } }).mounts
       expect(mounts.lines).toHaveLength(0)
     }
+    await ws.close()
+  })
+
+  // A line its cwd refuses is refused before the machine is reached, so a
+  // sleeping machine stays asleep.
+  it('never wakes the machine for a line refused for its cwd', async () => {
+    const sandbox = new SleepingMachine('ssh')
+    const ws = workspace(sandbox)
+    expect((await ws.shell('mkdir -p /notes')).exitCode).toBe(0)
+    expect((await ws.shell('cd /notes && python3 job.py')).exitCode).toBe(126)
+    expect([sandbox.connects, sandbox.commands]).toEqual([0, []])
+    expect((await ws.shell('cd /data && python3 job.py')).exitCode).toBe(0)
+    expect(sandbox.connects).toBe(1)
     await ws.close()
   })
 
