@@ -102,6 +102,8 @@ export type RunSingle = (
     resolveHint?: PathSpec | null
     // find's expression, parsed once for the line.
     find?: FindExpr
+    // The root of the mount a cross-mount search's operand is on.
+    scopeRoot?: string
   },
 ) => Promise<CrossResult>
 
@@ -117,6 +119,7 @@ export interface OwnedScope {
   stat?: FileStat
   diagnostic?: string
   error?: Error
+  scopeRoot?: string
 }
 
 /**

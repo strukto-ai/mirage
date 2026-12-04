@@ -215,6 +215,7 @@ async def run_on_mount(
     execute_fn: ExecuteFn | None = None,
     follow: FollowOperands | None = None,
     find: FindExpr | None = None,
+    scope_root: str | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run one already-parsed command on the mount that owns its paths.
 
@@ -249,6 +250,9 @@ async def run_on_mount(
             which the command's globs give their matches.
         find (FindExpr | None): find's expression, parsed once for the
             line, which its handler reads in place of ``texts``.
+        scope_root (str | None): the root of the mount a cross-mount
+            search's operand is on, which a run over a mount nested in
+            it looks for parent ignore files up to.
     """
     session = context.session
     if mount is None:
@@ -325,6 +329,7 @@ async def run_on_mount(
                 ),
                 argv=argv,
                 find=find,
+                scope_root=scope_root,
             ),
         )
     except UsageError as exc:

@@ -259,6 +259,13 @@ def on_other_mount(root_of: MountRoot, home: str, path: str) -> bool:
 class IgnoreReader(Protocol):
     """How a walk reads ignore files."""
 
+    def scope_root(self, path: str) -> str:
+        """The highest directory to check for parent ignores.
+
+        Args:
+            path (str): the starting directory's virtual path.
+        """
+
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when it is not there.
 
@@ -326,8 +333,7 @@ async def dir_rules(
 async def root_stack(
     root: str, sources: IgnoreSources, reader: IgnoreReader
 ) -> IgnoreStack:
-    """The stack a walk of ``root`` starts from: the ignore files of every
-    directory above it, nearest first, when the sources read parents. With
+    """The parent ignore stack for ``root``, up to its mount root. With
     parents off a repository above still counts, so a ``.gitignore`` below
     it applies, as the ignore crate keeps its parents' ``.git`` while it
     drops their rules. Each is listed once, so a file no listing names
@@ -344,7 +350,8 @@ async def root_stack(
         return stack
     above: list[str] = []
     dir_ = root
-    while dir_ != "/":
+    boundary = reader.scope_root(root)
+    while dir_ not in ("/", boundary):
         dir_ = posixpath.dirname(dir_) or "/"
         above.append(dir_)
     for dir_ in reversed(above):

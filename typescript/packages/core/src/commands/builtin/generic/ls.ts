@@ -655,9 +655,8 @@ function asOperand(s: FileStat, path: PathSpec): FileStat {
 // directory suffixes it with '/' under -F, renders it `drwxr-xr-x` under
 // -l, and offers it to -R as something to descend. GNU lists a file that
 // happens to be a mountpoint as an ordinary file row (pinned on coreutils
-// 9.7 over a `mount --bind` of one file onto another). Directory is the
-// fallback for a caller with no dispatcher, which is the only thing that
-// absence can mean.
+// 9.7 over a `mount --bind` of one file onto another). A names-only listing
+// or a caller with no dispatcher uses a synthetic directory row.
 async function mountRow(
   directory: PathSpec,
   name: string,
@@ -670,29 +669,24 @@ async function mountRow(
   return new FileStat({ name, type: FileType.DIRECTORY })
 }
 
-// The row for an entry the listing named but its stat could not describe.
-// GNU keeps it, since readdir is what named it, and `?` stands for every
-// fact only the stat knows; its type is a directory's when the listing
-// slash-marked it, and unknown otherwise.
-function statFailedRow(entry: string): FileStat {
-  const trimmed = rstripSlash(entry)
+// Build a row using the name and optional slash from a listing.
+// If stat failed, GNU keeps the name and uses `?` for metadata.
+function entryRow(
+  name: string,
+  { directory = false, statFailed = false }: { directory?: boolean; statFailed?: boolean },
+): FileStat {
   return new FileStat({
-    name: trimmed.slice(trimmed.lastIndexOf('/') + 1),
-    type: entry.endsWith('/') ? FileType.DIRECTORY : FileType.FILE,
-    extra: { [STAT_FAILED_KEY]: true },
+    name,
+    type: directory ? FileType.DIRECTORY : FileType.FILE,
+    extra: statFailed ? { [STAT_FAILED_KEY]: true } : {},
   })
 }
 
-// Stat every name in a directory, plus the mounts below it. An entry whose
-// stat fails keeps its row and never fails the whole directory, whatever the
-// error: a dropped connection on a mount whose stat is a request costs that
-// entry alone, as any failed stat does in a GNU listing. It is reported,
-// and the exit is 1, only when the listing prints something the stat
-// supplies (`statNeeded`). One entry at a time, as GNU ls and find stat
-// them: on a mount that keeps no listing index each stat is a
-// backend request, and firing a whole directory's worth together is a burst
-// the backend may refuse. `spell` gives an entry's path as the operand
-// spelled it, for a diagnostic. Mirrors Python ls `_stat_entries`.
+// Build a row for each visible name, including child mounts. Stat entries one
+// at a time, as GNU does. A failed entry stat never fails the whole directory.
+// The entry keeps its row and yields a minor warning.
+// `spell` gives an entry's path as the operand spelled it, for a diagnostic.
+// Mirrors Python ls `_stat_entries`.
 async function statEntries(
   readdir: ReaddirFn<[path: PathSpec, nofollow?: boolean, limit?: number]>,
   stat: StatFn,
@@ -700,13 +694,15 @@ async function statEntries(
   ctx: WalkOpts,
   warnings: LsWarning[],
   spell: (virtual: string) => string,
-): Promise<{ stats: FileStat[]; structureOnly: boolean }> {
+): Promise<{ stats: FileStat[]; structureOnly: boolean; empty: boolean }> {
   const { all, links, childMounts } = ctx
   let entries: string[]
   let structureOnly = false
+  let empty = false
   try {
     const limit = ctx.budget?.listingLimit(dir.virtual) ?? null
     entries = await (limit === null ? readdir(dir) : readdir(dir, false, limit))
+    empty = entries.length === 0
     const budget = ctx.budget
     if (budget !== undefined) entries = entries.filter(() => budget.spend(dir.virtual))
   } catch (err) {
@@ -732,52 +728,46 @@ async function statEntries(
   const prefix = mountPrefixOf(dir.virtual, dir.vfsPath)
   const stats: FileStat[] = []
   for (const entry of entries) {
-    if (ctx.ignore.length > 0) {
-      const trimmed = rstripSlash(entry)
-      if (ignored(ctx.ignore, trimmed.slice(trimmed.lastIndexOf('/') + 1))) continue
+    const trimmed = rstripSlash(entry)
+    const name = trimmed.slice(trimmed.lastIndexOf('/') + 1)
+    if ((!all && name.startsWith('.')) || ignored(ctx.ignore, name)) continue
+    const directory = entry.endsWith('/')
+    if (!ctx.statNeeded) {
+      stats.push(entryRow(name, { directory }))
+      continue
     }
     let s: FileStat
     try {
       s = await entryStat(childSpec(entry, prefix))
     } catch (err) {
       if (!isEntryError(err)) throw err
-      const row = statFailedRow(entry)
-      stats.push(row)
-      if (!all && row.name.startsWith('.')) continue
-      if (!ctx.statNeeded) continue
+      stats.push(entryRow(name, { directory, statFailed: true }))
       // An entry below an operand is never a command-line arg.
       warnings.push({
-        message: `ls: cannot access '${spell(rstripSlash(entry))}': ${strerrorOf(err)}`,
+        message: `ls: cannot access '${spell(trimmed)}': ${strerrorOf(err)}`,
         serious: false,
       })
       continue
     }
-    stats.push(s)
-    if (
-      ctx.deref &&
-      ctx.statNeeded &&
-      s.type === FileType.SYMLINK &&
-      (all || !s.name.startsWith('.'))
-    ) {
+    if (!all && s.name.startsWith('.')) continue
+    if (ctx.deref && s.type === FileType.SYMLINK) {
       // -L reports what each link leads to; one leading nowhere is listed
       // by name and reported, a minor problem (exit 1), where the listing
       // stats an entry at all.
       warnings.push({
-        message: `ls: cannot access '${spell(rstripSlash(entry))}': ${posixPhrase('ENOENT')}`,
+        message: `ls: cannot access '${spell(trimmed)}': ${posixPhrase('ENOENT')}`,
         serious: false,
       })
     }
+    stats.push(s)
   }
   const seen = new Set(stats.map((s) => s.name))
   for (const name of childMounts?.(dir.virtual) ?? []) {
-    if (seen.has(name) || ignored(ctx.ignore, name)) continue
+    if (seen.has(name) || (!all && name.startsWith('.')) || ignored(ctx.ignore, name)) continue
     seen.add(name)
-    stats.push(await mountRow(dir, name, ctx.statPath))
+    stats.push(await mountRow(dir, name, ctx.statNeeded ? ctx.statPath : null))
   }
-  return {
-    stats: all ? stats : stats.filter((s) => !s.name.startsWith('.')),
-    structureOnly,
-  }
+  return { stats, structureOnly, empty }
 }
 
 // The row for an operand that is itself a symlink, else null, named with the
@@ -851,10 +841,12 @@ async function probeOperand(
   }
   let stats: FileStat[]
   let structureOnly = false
+  let empty = false
   try {
     const listed = await statEntries(readdir, stat, path, ctx, warnings, spelled)
     stats = listed.stats
     structureOnly = listed.structureOnly
+    empty = listed.empty
   } catch (err) {
     if (!isWalkError(err)) throw err
     // The operand did not resolve, so neither the path it simplifies to
@@ -895,7 +887,7 @@ async function probeOperand(
     // listing would have printed (GNU 9.7).
     return { path, row: null, groups: [], notes: [[0, refusal]] }
   }
-  if (stats.length === 0 && !structureOnly) {
+  if (empty && !structureOnly) {
     let row: FileStat | null = null
     try {
       row = await fileEntry(ownStat, path)
@@ -1315,12 +1307,11 @@ export function parseFlags(
   })
 }
 
-// Whether GNU's ls would stat a listed entry to print this listing, which
-// is when a failed stat reaches stderr: the long format, a time or size
-// sort, -i, -s, -Z and --hyperlink read the stat, and -R, -F and
-// --group-directories-first read the type, which a mirage listing never
-// carries, as a readdir without d_type does not. A plain listing prints the
-// names readdir gave and nothing else.
+// Stat entries only when the listing needs metadata. A plain listing prints the
+// names from readdir. This also decides whether a failed entry stat reaches
+// stderr. The long format, time and size sorts, -i, -s, -Z and
+// --hyperlink read metadata. -R, indicators such as -F, and
+// --group-directories-first need the actual entry type.
 function statNeeded(flags: LsFlags): boolean {
   return (
     flags.layout === 'verbose' ||
@@ -1364,7 +1355,7 @@ function finish(
   return [atOffsets(out, [[0, stderr]], io), io]
 }
 
-// `statPath` stats a mount root or dot entry across mounts; the cross-mount relay passes none.
+// `statPath` stats a mount root or a dot entry on the listed mount; the cross-mount relay passes none.
 export async function lsGeneric(
   paths: PathSpec[],
   ctx: Context,
@@ -1564,6 +1555,9 @@ export async function lsGeneric(
     finished.add(operand)
   }
 
+  /** Add dot rows, keeping `..` synthetic across mount boundaries.
+   * GNU stats a parent across mounts. Here the synthetic row avoids
+   * contacting another backend to list this directory. */
   async function withDots(
     dirSpec: PathSpec,
     entries: FileStat[],
@@ -1575,16 +1569,19 @@ export async function lsGeneric(
       if (ignored(flags.ignore, name)) continue
       const target = posixNormpath(`${dirSpec.virtual}/${name}`)
       let row = new FileStat({ name, type: FileType.DIRECTORY })
-      // Only the namespace can stat a parent outside this mount.
-      // Without `statPath`, keep the synthetic directory row.
-      if (statNeeded(flags) && (statPath !== null || underPath(target, prefix))) {
+      if (
+        walkOpts.statNeeded &&
+        (walkOpts.mounts !== null
+          ? walkOpts.mounts.rootOf(dirSpec.virtual) === walkOpts.mounts.rootOf(target)
+          : statPath !== null || underPath(target, prefix))
+      ) {
         try {
           const stated =
             statPath !== null ? await statPath(target) : await stat(childSpec(target, prefix))
           if (stated !== null) row = stated.with({ name })
         } catch (err) {
           if (!isWalkError(err)) throw err
-          row = statFailedRow(name)
+          row = entryRow(name, { statFailed: true })
           found.push({ message: `ls: cannot access '${name}': ${errText(err)}`, serious: false })
         }
       }

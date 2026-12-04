@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
+import { ScriptedMachine } from '../../../../tests/fixtures/machine.ts'
+import { FakeFiles, run } from '../../../../tests/fixtures/machine_files.ts'
 import { setMountGate } from '../../../context/session_context.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
@@ -24,6 +26,7 @@ import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { concat } from '../../../utils/bytes.ts'
+import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Files } from '../../../workspace/files.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -47,6 +50,47 @@ import {
 } from './ls.ts'
 
 const DEC = new TextDecoder()
+
+it.each(['ls /', 'ls / /workspace', 'ls -l /'])('lists a machine mount with %s', async (line) => {
+  const machine = new ScriptedMachine('box', new FakeFiles().answer)
+  const ws = new Workspace(
+    {
+      '/': new RAMVFS(),
+      '/workspace': new RAMVFS(),
+      '/tmp': new MachineVFS({ root: '/tmp' }),
+      '/.dotmount': new MachineVFS({ root: '/dev' }),
+    },
+    { machines: { box: machine }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    const [code, out, err] = await run(ws, line)
+    expect([code, err]).toEqual([0, ''])
+    expect(out).toMatch(/(?:^|\s)tmp\n/)
+    expect(out).not.toContain('.dotmount')
+    if (line === 'ls -l /') {
+      expect(machine.execCalls).toBeGreaterThan(0)
+      expect(machine.lines.join('\n')).not.toContain('/dev')
+    } else {
+      expect(machine.execCalls, machine.lines.join('\n')).toBe(0)
+    }
+  } finally {
+    await ws.close()
+  }
+})
+
+it('reads a hidden-only directory once', async () => {
+  const machine = new ScriptedMachine('box', new FakeFiles({ '/hidden/.x': '' }).answer)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }) },
+    { machines: { box: machine }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    expect(await run(ws, 'ls /hidden')).toEqual([0, '', ''])
+    expect(machine.execCalls, machine.lines.join('\n')).toBe(1)
+  } finally {
+    await ws.close()
+  }
+})
 
 const MODIFIED: Record<string, string> = {
   'apple.txt': '2026-01-03T00:00:00Z',
@@ -105,7 +149,12 @@ describe('lsGeneric', () => {
       inFlight -= 1
       return new FileStat({ name: key(p).split('/').pop() ?? '', type: FileType.FILE })
     }
-    const result = await lsGeneric([spec('/')], ctx({}), () => Promise.resolve(names), slowStat)
+    const result = await lsGeneric(
+      [spec('/')],
+      ctx({ classify: true }),
+      () => Promise.resolve(names),
+      slowStat,
+    )
     expect(DEC.decode(await materialize(result?.[0] ?? null)).split('\n')).toHaveLength(41)
     expect(peak).toBe(1)
   })
@@ -410,8 +459,6 @@ describe('honest per-entry errors', () => {
   // name, and only a listing that stats the entry (-l, -F, -t, -i ...)
   // reports it, whatever the errno, and exits 1.
   it.each([
-    [stamped('/apple.txt', 'ENOENT'), {}, 'apple.txt', ''],
-    [new Error('socket hang up'), {}, 'apple.txt', ''],
     [
       stamped('/apple.txt', 'ENOENT'),
       { args_l: true },
@@ -461,10 +508,12 @@ describe('honest per-entry errors', () => {
   })
 
   it('still ends the command on a timeout or an abort', async () => {
-    await expect(run({}, new CommandTimeoutError('stat', 5))).rejects.toThrow('timed out')
-    await expect(run({}, new DOMException('execute aborted', 'AbortError'))).rejects.toThrow(
-      'execute aborted',
+    await expect(run({ args_l: true }, new CommandTimeoutError('stat', 5))).rejects.toThrow(
+      'timed out',
     )
+    await expect(
+      run({ args_l: true }, new DOMException('execute aborted', 'AbortError')),
+    ).rejects.toThrow('execute aborted')
   })
 
   it("still propagates the operand's own unstamped failure", async () => {
@@ -1553,6 +1602,27 @@ it.each([
       stderr,
       status,
     ])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('keeps a cross-mount parent listing on its mount', async () => {
+  const machine = new ScriptedMachine('box', new FakeFiles().answer)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }), '/workspace': new RAMVFS() },
+    { mode: MountMode.WRITE, machines: { box: machine }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    const result = await ws.shell('ls -la', { cwd: '/workspace' })
+    expect([result.exitCode, result.stderrText]).toEqual([0, ''])
+    expect(machine.execCalls, machine.lines.join('\n')).toBe(0)
+    expect(result.stdoutText.split('\n')).toContain('drwxr-xr-x 1 root root 4096 - ..')
+
+    expect(await run(ws, 'mkdir /workspace/sub')).toEqual([0, '', ''])
+    const [code, out, err] = await run(ws, 'ls -la --time-style=+STAMP /workspace/sub')
+    expect([code, err]).toEqual([0, ''])
+    expect(out.split('\n')).toContain('drwxr-xr-x 3 root root 4096 STAMP ..')
   } finally {
     await ws.close()
   }

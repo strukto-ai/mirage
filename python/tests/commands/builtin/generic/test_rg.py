@@ -19,10 +19,14 @@ from mirage.types import (
     PathSpec,
     WalkErrno,
 )
+from mirage.vfs.machine.config import MachineVFSConfig
+from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from tests.fixtures.answers import memory_tree as _make_backend
 from tests.fixtures.fault_ram import FaultRAM
+from tests.fixtures.machine import ScriptedMachine
+from tests.fixtures.machine_files import FakeFiles
 
 
 def _spec(path: str) -> PathSpec:
@@ -597,6 +601,96 @@ async def test_rg_walks_under_the_ignore_files_of_each_directory():
         "a/b/x.py a/env/e.py a/g.py a/i.py a/k.log a/r.py ",
         "b/x.py g.py ",
     ]
+
+
+@pytest.mark.asyncio
+async def test_rg_leaves_the_machine_above_the_search_mount_asleep():
+    files = FakeFiles({"/.gitignore": b"x.txt\n", "/.git/info/exclude": b""})
+    box = ScriptedMachine("box", files.answer)
+    ws = Workspace(
+        {"/": MachineVFS(MachineVFSConfig(root="/")), "/workspace": RAMVFS()},
+        mode=MountMode.WRITE,
+        machines={"box": box},
+        env={"PATH": "/usr/bin"},
+    )
+    try:
+        setup = await ws.shell("printf 'foo\\n' > /workspace/x.txt")
+        assert setup.exit_code == 0
+        before = box.exec_calls
+        result = await ws.shell("rg foo", cwd="/workspace")
+        assert result.exit_code == 0
+        assert await result.stdout_str() == "x.txt:foo\n"
+        assert await result.stderr_str() == ""
+        assert box.exec_calls == before
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_rg_nested_mount_run_keeps_its_operands_ignores():
+    files = FakeFiles({"/.ignore": b"*.txt\n"})
+    box = ScriptedMachine("box", files.answer)
+    ws = Workspace(
+        {
+            "/": MachineVFS(MachineVFSConfig(root="/")),
+            "/workspace": RAMVFS(),
+            "/workspace/m": RAMVFS(),
+        },
+        mode=MountMode.WRITE,
+        machines={"box": box},
+        env={"PATH": "/usr/bin"},
+    )
+    try:
+        setup = await ws.shell(
+            "printf '*.log\\n' > /workspace/.ignore && "
+            "printf 'foo\\n' > /workspace/m/debug.log && "
+            "printf 'foo\\n' > /workspace/m/a.txt"
+        )
+        assert setup.exit_code == 0
+        before = box.exec_calls
+        walked = await ws.shell("rg foo", cwd="/workspace")
+        assert await walked.stdout_str() == "m/a.txt:foo\n"
+        assert walked.exit_code == 0
+        typed = await ws.shell("rg foo m", cwd="/workspace")
+        assert sorted((await typed.stdout_str()).splitlines()) == [
+            "m/a.txt:foo",
+            "m/debug.log:foo",
+        ]
+        both = await ws.shell("rg foo m .", cwd="/workspace")
+        assert sorted((await both.stdout_str()).splitlines()) == [
+            "./m/a.txt:foo",
+            "m/a.txt:foo",
+            "m/debug.log:foo",
+        ]
+        assert box.exec_calls == before
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_rg_skips_mount_gitignore_when_the_repository_is_above():
+    files = FakeFiles({"/.git/info/exclude": b""})
+    box = ScriptedMachine("box", files.answer)
+    ws = Workspace(
+        {"/": MachineVFS(MachineVFSConfig(root="/")), "/workspace": RAMVFS()},
+        mode=MountMode.WRITE,
+        machines={"box": box},
+        env={"PATH": "/usr/bin"},
+    )
+    try:
+        setup = await ws.shell(
+            "printf '*.log\\n' > /workspace/.gitignore && "
+            "printf 'foo\\n' > /workspace/debug.log"
+        )
+        assert setup.exit_code == 0
+        before = box.exec_calls
+        result = await ws.shell("rg foo", cwd="/workspace")
+        assert result.exit_code == 0
+        assert await result.stdout_str() == "debug.log:foo\n"
+        assert await result.stderr_str() == ""
+        assert box.exec_calls == before
+    finally:
+        await ws.close()
 
 
 async def _lines(*lines: str) -> list[tuple[str, str, int]]:

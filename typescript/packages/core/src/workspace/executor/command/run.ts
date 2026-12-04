@@ -213,6 +213,9 @@ export async function runOnMount(
     // find's expression, parsed once for the line, which its handler reads in
     // place of `texts`.
     find?: FindExpr
+    // The root of the mount a cross-mount search's operand is on, which a run
+    // over a mount nested in it looks for parent ignore files up to.
+    scopeRoot?: string
   } = {},
 ): Promise<[ByteSource | null, IOResult]> {
   const { registry, context, dispatch, namespace } = ctx
@@ -287,6 +290,7 @@ export async function runOnMount(
         : {}),
       ...(opts.argv !== undefined ? { argv: opts.argv } : {}),
       ...(opts.find !== undefined ? { find: opts.find } : {}),
+      ...(opts.scopeRoot !== undefined ? { scopeRoot: opts.scopeRoot } : {}),
     })
   } catch (err) {
     // Command-owned usage errors (extra operands, missing patterns) become

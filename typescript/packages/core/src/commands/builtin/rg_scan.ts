@@ -155,6 +155,8 @@ function byName(a: string, b: string): number {
 
 /** How a walk reads ignore files: a file's bytes (null when it is not there) and a directory's entry names (null when it cannot be listed). */
 export interface IgnoreReader {
+  /** The highest directory to check for parent ignores. */
+  scopeRoot(path: string): string
   read(path: string): Promise<Uint8Array | null>
   names(dir: string): Promise<ReadonlySet<string> | null>
 }
@@ -195,8 +197,7 @@ export async function dirRules(
 }
 
 /**
- * The stack a walk of `root` starts from: the ignore files of every
- * directory above it, nearest first, when the sources read parents. With
+ * The parent ignore stack for `root`, up to its mount root. With
  * parents off a repository above still counts, so a `.gitignore` below it
  * applies, as the ignore crate keeps its parents' `.git` while it drops
  * their rules. Each is listed once, so a file no listing names costs no
@@ -211,7 +212,8 @@ export async function rootStack(
   const repos = sources.vcs && sources.requireGit
   if (root === '/' || !(sources.parents || repos)) return stack
   const above: string[] = []
-  for (let dir = root; dir !== '/';) {
+  const boundary = reader.scopeRoot(root)
+  for (let dir = root; dir !== '/' && dir !== boundary;) {
     dir = dir.slice(0, dir.lastIndexOf('/')) || '/'
     above.push(dir)
   }

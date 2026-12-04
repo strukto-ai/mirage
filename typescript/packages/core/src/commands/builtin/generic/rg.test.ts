@@ -18,13 +18,96 @@ import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { OpenStream } from '../../../rs/stream.ts'
+import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { ScriptedMachine } from '../../../../tests/fixtures/machine.ts'
+import { FakeFiles } from '../../../../tests/fixtures/machine_files.ts'
 import { rgGeneric } from './rg.ts'
 import { FaultRAM } from '../../../test-utils.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
+
+it('leaves the machine above the search mount asleep', async () => {
+  const files = new FakeFiles({ '/.gitignore': 'x.txt\n', '/.git/info/exclude': '' })
+  const box = new ScriptedMachine('box', files.answer)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }), '/workspace': new RAMVFS() },
+    { mode: MountMode.WRITE, machines: { box }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    expect((await ws.shell("printf 'foo\\n' > /workspace/x.txt")).exitCode).toBe(0)
+    const before = box.execCalls
+    const result = await ws.shell('rg foo', { cwd: '/workspace' })
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toBe('x.txt:foo\n')
+    expect(DEC.decode(result.stderr)).toBe('')
+    expect(box.execCalls).toBe(before)
+  } finally {
+    await ws.close()
+  }
+})
+
+it("keeps a nested mount run's operand ignores", async () => {
+  const files = new FakeFiles({ '/.ignore': '*.txt\n' })
+  const box = new ScriptedMachine('box', files.answer)
+  const ws = new Workspace(
+    {
+      '/': new MachineVFS({ root: '/' }),
+      '/workspace': new RAMVFS(),
+      '/workspace/m': new RAMVFS(),
+    },
+    { mode: MountMode.WRITE, machines: { box }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    const setup = await ws.shell(
+      "printf '*.log\\n' > /workspace/.ignore && printf 'foo\\n' > /workspace/m/debug.log && printf 'foo\\n' > /workspace/m/a.txt",
+    )
+    expect(setup.exitCode).toBe(0)
+    const before = box.execCalls
+    const walked = await ws.shell('rg foo', { cwd: '/workspace' })
+    expect(DEC.decode(walked.stdout)).toBe('m/a.txt:foo\n')
+    expect(walked.exitCode).toBe(0)
+    const typed = await ws.shell('rg foo m', { cwd: '/workspace' })
+    expect(DEC.decode(typed.stdout).split('\n').filter(Boolean).sort()).toEqual([
+      'm/a.txt:foo',
+      'm/debug.log:foo',
+    ])
+    const both = await ws.shell('rg foo m .', { cwd: '/workspace' })
+    expect(DEC.decode(both.stdout).split('\n').filter(Boolean).sort()).toEqual([
+      './m/a.txt:foo',
+      'm/a.txt:foo',
+      'm/debug.log:foo',
+    ])
+    expect(box.execCalls).toBe(before)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('skips a mount .gitignore when the repository is above the mount', async () => {
+  const files = new FakeFiles({ '/.git/info/exclude': '' })
+  const box = new ScriptedMachine('box', files.answer)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }), '/workspace': new RAMVFS() },
+    { mode: MountMode.WRITE, machines: { box }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    const setup = await ws.shell(
+      "printf '*.log\\n' > /workspace/.gitignore && printf 'foo\\n' > /workspace/debug.log",
+    )
+    expect(setup.exitCode).toBe(0)
+    const before = box.execCalls
+    const result = await ws.shell('rg foo', { cwd: '/workspace' })
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toBe('debug.log:foo\n')
+    expect(DEC.decode(result.stderr)).toBe('')
+    expect(box.execCalls).toBe(before)
+  } finally {
+    await ws.close()
+  }
+})
 
 const FILES: Record<string, string> = {
   '/a.txt': 'hello\nworld\n',

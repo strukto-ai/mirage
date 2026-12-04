@@ -466,6 +466,7 @@ export function walkOf(off: ReadonlySet<string>, vfs: Files, maxMemory: number):
     },
     hidden: off.has('hidden'),
     reader: {
+      scopeRoot: (path) => vfs.mountOf(path) ?? '/',
       // ast-grep's walker goes on past an ignore file it cannot read.
       read: async (path) => {
         const file = PathSpec.fromStrPath(path)
@@ -646,8 +647,9 @@ async function fileText(
 /**
  * The project configuration every verb reads before it runs, as ast-grep
  * does: the file `--config` names, else the nearest `sgconfig.yml`, or
- * `sgconfig.yaml` beside none, at or above the working directory; null when
- * there is none. One that cannot be read or parsed fails any verb.
+ * `sgconfig.yaml` beside none, at or above the working directory up to its
+ * mount's root; null when there is none. One that cannot be read or parsed
+ * fails any verb.
  */
 async function project(
   vfs: Files,
@@ -658,10 +660,11 @@ async function project(
 ): Promise<Project | null> {
   let file = config
   let folder = cwd
+  const top = vfs.mountOf(cwd) ?? '/'
   while (file === undefined) {
     for (const name of ['sgconfig.yml', 'sgconfig.yaml'])
       if (file === undefined && (await vfs.exists(folder.join(name)))) file = folder.join(name)
-    if (file === undefined && folder.virtual === '/') return null
+    if (file === undefined && (folder.virtual === '/' || folder.virtual === top)) return null
     folder = folder.parent
   }
   const text = await fileText(vfs, file, READ_CONFIGURATION, '', maxMemory)

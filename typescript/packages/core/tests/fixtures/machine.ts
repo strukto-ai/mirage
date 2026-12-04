@@ -48,6 +48,7 @@ export function failed(err: string, code = 1): RunAnswer {
  */
 export class ScriptedMachine extends MachineHandle {
   static override readonly provider = 'scripted'
+  execCalls = 0
   readonly lines: string[] = []
   readonly fed: (Uint8Array | null)[] = []
   readonly cwds: string[] = []
@@ -75,6 +76,7 @@ export class ScriptedMachine extends MachineHandle {
     output: OutputFn,
     errors: OutputFn,
   ): Promise<RunResult> {
+    this.execCalls += 1
     // Asked once before the first program: runs here join no cgroup, and the
     // lines recorded stay the ones a test runs.
     if (argv[0] === '/bin/sh' && argv[1] === '-c' && argv[2] === CGROUP_LINE) return { exitCode: 0 }

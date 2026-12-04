@@ -49,6 +49,6 @@ ast-grep scan -r rules/logging.yml --report-style short src
 ast-grep outline src/bytes.ts --match 'encodeText|decodeText'
 ```
 
-The first rewrite previews a diff. The second writes the replacements. Use `scan --inline-rules` for a YAML rule on the command line. A plain `scan` discovers `sgconfig.yml` in the working directory or its ancestors and loads YAML files from its `ruleDirs`. Repeat `--globs` to select paths during a recursive search. The command tree and available flags appear in `ast-grep --help` and each subcommand’s help.
+The first rewrite previews a diff. The second writes the replacements. Use `scan --inline-rules` for a YAML rule on the command line. A plain `scan` discovers `sgconfig.yml` in the working directory or its ancestors up to the root of its mount, and loads YAML files from its `ruleDirs`. Repeat `--globs` to select paths during a recursive search. The command tree and available flags appear in `ast-grep --help` and each subcommand’s help.
 
 <License />

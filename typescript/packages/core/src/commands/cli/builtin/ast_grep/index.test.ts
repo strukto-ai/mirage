@@ -18,11 +18,14 @@ import type { ByteSource } from '../../../../io/types.ts'
 import { ALL_COMMANDS } from '../../../../policy/builtin/output_cap.ts'
 import { Limit, MountMode, type FileStat, type PathSpec } from '../../../../types.ts'
 import { mountedPath } from '../../../../utils/key_prefix.ts'
+import { MachineVFS } from '../../../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../../vfs/types.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { AST_GREP } from './index.ts'
+import { ScriptedMachine } from '../../../../../tests/fixtures/machine.ts'
+import { FakeFiles } from '../../../../../tests/fixtures/machine_files.ts'
 
 // ast-grep reads --match and --type before any file, so a file it outlines
 // as nothing found (JSON) refuses a bad one as a parsed file (Python) does.
@@ -321,6 +324,32 @@ it.each([
       0,
     ])
     expect(vfs.reads.filter((key) => key.endsWith('.py')).sort()).toEqual(reads)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('leaves the machine above the mount asleep', async () => {
+  const files = new FakeFiles({ '/.ignore': 'a.py\n', '/sgconfig.yml': 'ruleDirs: [\n' })
+  const box = new ScriptedMachine('box', files.answer)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }), '/workspace': new RAMVFS() },
+    { mode: MountMode.WRITE, machines: { box }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    ws.registerCli('ast-grep', AST_GREP)
+    const setup = await ws.shell(
+      "mkdir /workspace/d && printf 'print(1)\\n' > /workspace/d/a.py && printf 'print(2)\\n' > /workspace/d/b.py",
+    )
+    expect(setup.exitCode).toBe(0)
+    const before = box.execCalls
+    const result = await ws.shell("ast-grep run -l py -p 'print($A)' --files-with-matches d", {
+      cwd: '/workspace',
+    })
+    expect(result.stderrText).toBe('')
+    expect(result.exitCode).toBe(0)
+    expect(result.stdoutText.split('\n').filter(Boolean).sort()).toEqual(['d/a.py', 'd/b.py'])
+    expect(box.execCalls).toBe(before)
   } finally {
     await ws.close()
   }

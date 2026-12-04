@@ -102,6 +102,7 @@ from mirage.types import (
 )
 from mirage.utils.compress import GzipDataError, gunzip_stream
 from mirage.view.types import MountView
+from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)
 
@@ -504,15 +505,25 @@ async def ignore_rules(
 
 
 class _DispatchReader:
-    """How a walk reads the ignore files it meets, through the dispatcher
-    so a file on any mount is read.
+    """Read ignore files through the dispatcher and bound parent discovery.
 
     Args:
-        dispatch (DispatchFn): the workspace's dispatcher.
+        vfs (Files): the session's files.
+        top (str | None): the root of the mount the search's operand is
+            on, for a run over a mount nested in it.
     """
 
-    def __init__(self, dispatch: DispatchFn) -> None:
-        self._dispatch = dispatch
+    def __init__(self, vfs: Files, top: str | None) -> None:
+        self._vfs = vfs
+        self._top = top
+
+    def scope_root(self, path: str) -> str:
+        """The root of the mount the search started on.
+
+        Args:
+            path (str): the starting directory's virtual path.
+        """
+        return self._top or self._vfs.mount_of(path) or "/"
 
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when it is not there.
@@ -521,7 +532,7 @@ class _DispatchReader:
             path (str): the file's virtual path.
         """
         try:
-            data, _ = await self._dispatch("read", to_pathspec(path))
+            data, _ = await self._vfs.dispatch("read", to_pathspec(path))
             return await materialize(data)
         except FS_ERRORS as exc:
             logger.debug("no ignore file at %s: %s", path, exc)
@@ -534,7 +545,7 @@ class _DispatchReader:
             dir_ (str): the directory's virtual path.
         """
         try:
-            entries, _ = await self._dispatch("readdir", to_pathspec(dir_))
+            entries, _ = await self._vfs.dispatch("readdir", to_pathspec(dir_))
         except FS_ERRORS as exc:
             logger.debug("cannot list %s: %s", dir_, exc)
             return None
@@ -543,13 +554,17 @@ class _DispatchReader:
         )
 
 
-def ignore_reader(dispatch: DispatchFn | None) -> IgnoreReader | None:
-    """How a walk reads ignore files, None without a dispatcher.
+def ignore_reader(
+    vfs: Files | None, top: str | None = None
+) -> IgnoreReader | None:
+    """How a walk reads ignore files, None without the session's files.
 
     Args:
-        dispatch (DispatchFn | None): the workspace's dispatcher.
+        vfs (Files | None): the session's files.
+        top (str | None): the root of the mount the search's operand is
+            on, for a run over a mount nested in it.
     """
-    return None if dispatch is None else _DispatchReader(dispatch)
+    return None if vfs is None else _DispatchReader(vfs, top)
 
 
 def filters_files(f: RgFlags) -> bool:
@@ -745,7 +760,7 @@ async def rg_generic(
         boundary,
         link_resolver(ctx),
         stopped,
-        ignore_reader(dispatch_of(ctx)),
+        ignore_reader(ctx.vfs, ctx.scope_root),
         notes,
     )
     if f.sort not in (None, "none") and not (

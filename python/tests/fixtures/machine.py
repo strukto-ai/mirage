@@ -59,6 +59,7 @@ class ScriptedMachine(MachineHandle):
     def __init__(self, name: str, answer: Answer) -> None:
         super().__init__(name)
         self.answer = answer
+        self.exec_calls = 0
         self.lines: list[str] = []
         self.fed: list[bytes | None] = []
         self.cwds: list[str] = []
@@ -77,6 +78,7 @@ class ScriptedMachine(MachineHandle):
         output: OutputFn,
         errors: OutputFn,
     ) -> RunResult:
+        self.exec_calls += 1
         if argv == ("/bin/sh", "-c", CGROUP_LINE):
             # Asked once before the first program: runs here join no
             # cgroup, and the lines recorded stay the ones a test runs.

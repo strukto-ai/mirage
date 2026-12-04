@@ -79,6 +79,11 @@ class Context:
             runs its code, and what policy lets that code start and load.
         find (FindExpr | None): find's expression, read once by mirage-rs
             for the whole line; ``find`` reads it in place of its words.
+        scope_root (str | None): The root of the mount a cross-mount
+            search's operand is on, for a run over one of the mounts
+            nested in it: that run looks for parent ignore files up to
+            here, not up to its own mount's root. None for a run that
+            starts its own walk.
     """
 
     stdin: ByteSource | None = None
@@ -96,6 +101,7 @@ class Context:
     ids: IdSource = field(default_factory=SystemIdSource)
     find: FindExpr | None = None
     cli_name: str | None = None
+    scope_root: str | None = None
 
 
 CommandFnResult = CommandOutput | None
