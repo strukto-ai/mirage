@@ -233,9 +233,9 @@ class SlackEventHook:
                 {"channel": channel_id, "ts": ts, "limit": 1},
             )
         except SlackApiError as exc:
-            if exc.slack_error != "thread_not_found":
-                raise
-            logger.debug("slack message %s is gone: %s", ts, exc)
+            # The message is gone or Slack will not say; the transcript's
+            # own update still goes out.
+            logger.debug("slack names no thread for %s: %s", ts, exc)
             return None
         found = data.get("messages") or [{}]
         return text_field(found[0], "thread_ts")

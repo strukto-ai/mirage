@@ -15,9 +15,11 @@
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
+from functools import partial
 from typing import cast
 
 from mirage.accessor.slack import SlackAccessor
+from mirage.cache.index.scope import sole_command_started
 from mirage.core.render.json import jsonl_bytes
 from mirage.core.slack.client import slack_get
 from mirage.core.slack.paginate import cursor_pages
@@ -204,6 +206,68 @@ async def get_thread_jsonl(
         before=f"{end:.6f}" if end < float(END_OF_TIME) else None,
     )
     return jsonl_bytes([m for m in messages if start <= float(m["ts"]) < end])
+
+
+async def _kept_thread(
+    accessor: SlackAccessor, channel_id: str, thread_ts: str
+) -> bytes:
+    """A thread as JSONL: the one the running command already read, else
+    read now and kept for that command. Outside any command nothing is
+    kept, since no command bounds how long the thread would be served.
+
+    Args:
+        accessor (SlackAccessor): Slack accessor.
+        channel_id (str): channel ID.
+        thread_ts (str): parent message ts.
+    """
+    fetch = partial(
+        get_thread_jsonl, accessor, channel_id, thread_ts, accessor.time_range
+    )
+    started = sole_command_started()
+    if started is None:
+        return await fetch()
+    key = (started, channel_id, thread_ts)
+    if accessor.sized_thread_key != key:
+        accessor.sized_thread.clear()
+        accessor.sized_thread_key = key
+    return await accessor.sized_thread.get(key, fetch)
+
+
+async def sized_thread_jsonl(
+    accessor: SlackAccessor, channel_id: str, thread_ts: str
+) -> bytes:
+    """A thread as JSONL for the size its stat reports, kept for the read
+    of it that follows in the same command.
+
+    A command stats a file, often more than once, and then reads it, so
+    only the last thread sized is kept, only for the command that sized
+    it, and for at most ``LISTING_TRUST_WINDOW`` seconds (none under
+    ``fresh``). That command's later stats and its read take it instead
+    of reading the thread again.
+
+    Args:
+        accessor (SlackAccessor): Slack accessor.
+        channel_id (str): channel ID.
+        thread_ts (str): parent message ts.
+    """
+    return await _kept_thread(accessor, channel_id, thread_ts)
+
+
+async def read_thread_jsonl(
+    accessor: SlackAccessor, channel_id: str, thread_ts: str
+) -> bytes:
+    """A thread as JSONL for its read: the one the running command's stat
+    just read (``sized_thread_jsonl``), else read now. Either way the
+    thread is no longer kept.
+
+    Args:
+        accessor (SlackAccessor): Slack accessor.
+        channel_id (str): channel ID.
+        thread_ts (str): parent message ts.
+    """
+    body = await _kept_thread(accessor, channel_id, thread_ts)
+    accessor.sized_thread.clear()
+    return body
 
 
 async def fetch_recent_messages(

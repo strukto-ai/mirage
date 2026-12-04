@@ -47,13 +47,15 @@ def item_channel(payload: JsonValue) -> tuple[str | None, str | None]:
 
     Both wrap the thing they happened to in an ``item`` rather than
     naming it at the top level, and both spell the id ``channel``
-    inside it where ``file_shared`` spells it ``channel_id`` outside.
+    inside it where ``file_shared`` spells it ``channel_id`` outside. A
+    reaction names its message by ``ts``; a pin carries the message.
 
     Args:
         payload (JsonValue): The event body.
     """
     item = field(payload, "item")
-    return text_field(item, "channel"), text_field(item, "ts")
+    ts = text_field(item, "ts") or text_field(field(item, "message"), "ts")
+    return text_field(item, "channel"), ts
 
 
 def subject(payload: JsonValue) -> JsonValue:

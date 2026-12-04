@@ -53,8 +53,10 @@ export const VFS_MD = `\`\`\`text
 - \`chat.jsonl\` holds one message per line (\`.text\`, \`.user\`, \`.ts\`,
   \`.files\`). \`.user\` is a user id (\`U…\`); match it against
   \`users/<username>__<user-id>.json\`.
-- \`chat.jsonl\` holds no thread replies; a message with \`.reply_count\` has its
-  thread in \`threads/<ts>.jsonl\`, under the parent's day.
+- \`chat.jsonl\` holds a thread's reply only if it was also sent to the
+  channel; a message with \`.reply_count\` has its thread in
+  \`threads/<ts>.jsonl\`, under the parent's day. A time range keeps the
+  threads whose parent it holds.
 - Without \`start_time\`/\`end_time\`, a channel lists the 90 days up to its
   newest message; a date glob finds earlier days.
 - Unless \`walk_limit\` is -1, \`grep -rw\` and \`rg -w\` read only the days

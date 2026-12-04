@@ -24,7 +24,7 @@ import type { ScopeMatch } from '../hierarchy/scope.ts'
 import {
   fetchMessagesForDay,
   getHistoryJsonl,
-  getThreadJsonl,
+  readThreadJsonl,
   streamMessagesForDay,
 } from './history.ts'
 import { downloadFile, refusalsDenied } from './client.ts'
@@ -52,7 +52,7 @@ async function readThread(
   await guardDay(accessor, match, path.virtual)
   if (entry === null) throw enoent(path)
   const { channel_id: channelId, thread_ts: threadTs } = entry.extra
-  return refusalsDenied(path, () => getThreadJsonl(accessor, String(channelId), String(threadTs)))
+  return refusalsDenied(path, () => readThreadJsonl(accessor, String(channelId), String(threadTs)))
 }
 
 async function readUser(

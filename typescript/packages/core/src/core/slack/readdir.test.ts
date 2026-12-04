@@ -355,4 +355,27 @@ describe('threads', () => {
       await ws.close()
     }
   })
+
+  it.each(['du -b', 'wc -c', 'grep -c pizza'])(
+    'reads a thread once for its size and its text under %s',
+    async (command) => {
+      // A command stats a file, some more than once, and then reads it.
+      const lunch = '1762214460.000001'
+      const thread = `/mnt/slack/channels/general__C1/2025-11-04/threads/${lunch}.jsonl`
+      await workspace.post('C1', 'pizza please', { thread_ts: lunch })
+      const text = async (line: string): Promise<string> => {
+        const ws = mounted()
+        try {
+          return new TextDecoder().decode((await ws.shell(line)).stdout)
+        } finally {
+          await ws.close()
+        }
+      }
+      await workspace.record()
+      await text(`${command} ${thread}`)
+      expect(await workspace.count(REPLIES)).toBe(1)
+      const sized = Number(await text(`stat -c %s ${thread}`))
+      expect(sized).toBe(new TextEncoder().encode(await text(`cat ${thread}`)).length)
+    },
+  )
 })

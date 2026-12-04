@@ -347,3 +347,18 @@ async def test_listing_threads_reads_none_of_them(slack, slack_workspace):
     assert await slack_workspace.count(REPLIES) == 0
     await slack(f"cat {day}/threads/{LUNCH}.jsonl")
     assert await slack_workspace.count(REPLIES) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["du -b", "wc -c", "grep -c pizza"])
+async def test_a_command_reads_a_thread_once_for_its_size_and_its_text(
+    slack, slack_workspace, command
+):
+    # A command stats a file, some more than once, and then reads it.
+    thread = f"/slack/channels/general__C1/2025-11-04/threads/{LUNCH}.jsonl"
+    await slack_workspace.post("C1", "pizza please", thread_ts=LUNCH)
+    _, code, *_ = await slack(f"{command} {thread}")
+    assert (code, await slack_workspace.count(REPLIES)) == (0, 1)
+    sized, *_ = await slack(f"stat -c %s {thread}")
+    body, *_ = await slack(f"cat {thread}")
+    assert int(sized) == len(body.encode())

@@ -27,7 +27,7 @@ from mirage.core.slack.client import (
 from mirage.core.slack.history import (
     fetch_messages_for_day,
     get_history_jsonl,
-    get_thread_jsonl,
+    read_thread_jsonl,
     stream_messages_for_day,
 )
 from mirage.core.slack.scope import detect_scope
@@ -70,11 +70,10 @@ async def _read_thread(
     if entry is None:
         raise enoent(path.virtual)
     with refusals_denied(path):
-        return await get_thread_jsonl(
+        return await read_thread_jsonl(
             accessor,
             str(entry.extra["channel_id"]),
             str(entry.extra["thread_ts"]),
-            accessor.time_range,
         )
 
 

@@ -13,10 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { FileChangeKind, PathSpec } from '../../../types.ts'
+import { FileChangeKind, type JsonValue, PathSpec } from '../../../types.ts'
 import { serve } from '../../../../tests/fixtures/kit_fake.ts'
-import { INFO, SlackWorkspace } from '../../../../tests/core/slack/workspace.ts'
+import { INFO, REPLIES, SlackWorkspace } from '../../../../tests/core/slack/workspace.ts'
 import { SlackEventHook } from './hook.ts'
+import { dayOf } from './payload.ts'
 
 // 2025-08-15T23:30:00Z is 4:30pm PDT the same day, so client and mount
 // agree; 2025-08-16T05:00:00Z is 10pm PDT on the 15th, where they do not.
@@ -27,6 +28,12 @@ const COFFEE = '1762131600.000001'
 const LUNCH = '1762214460.000001'
 
 const ROOT = new PathSpec({ virtual: '/s', directory: '/s', vfsPath: '' })
+
+// A reaction names its message by ts; a pin carries the message.
+function item(event: string, ts: string): JsonValue {
+  const named = event.startsWith('pin') ? { message: { ts } } : { ts }
+  return { item: { channel: 'C1', ...named } }
+}
 
 let origin = ''
 let workspace: SlackWorkspace
@@ -90,15 +97,35 @@ describe('SlackEventHook', () => {
       // sent on, and the event names the reply alone.
       const reply = await workspace.post('C1', 'pizza', { thread_ts: LUNCH })
       const hook = new SlackEventHook(workspace.accessor())
-      const threads = '/s/channels/general__C1/2025-11-04/threads'
+      const channel = '/s/channels/general__C1'
       for (const ts of [LUNCH, reply]) {
-        const events = await hook.toEvents(ROOT, event, { item: { channel: 'C1', ts } })
-        expect(events.slice(1).map((e) => [e.kind, e.path.virtual])).toEqual([
-          [FileChangeKind.UPDATE, `${threads}/${LUNCH}.jsonl`],
+        const events = await hook.toEvents(ROOT, event, item(event, ts))
+        expect(events.map((e) => [e.kind, e.path.virtual])).toEqual([
+          [FileChangeKind.UPDATE, `${channel}/${String(dayOf(ts))}/chat.jsonl`],
+          [FileChangeKind.UPDATE, `${channel}/2025-11-04/threads/${LUNCH}.jsonl`],
         ])
       }
     },
   )
+
+  it('maps an event that names no message to nothing', async () => {
+    const hook = new SlackEventHook(workspace.accessor())
+    expect(await hook.toEvents(ROOT, 'reaction_added', { item: {} })).toEqual([])
+  })
+
+  it('maps a thread whose ts names no day to nothing', async () => {
+    const hook = new SlackEventHook(workspace.accessor())
+    const reply = { channel: 'C1', ts: TS, thread_ts: 'soon' }
+    expect(await hook.toEvents(ROOT, 'message', reply)).toEqual([])
+  })
+
+  it('keeps the transcript update when the thread lookup is refused', async () => {
+    await workspace.post('C1', 'pizza', { thread_ts: LUNCH })
+    await workspace.run.answerNext('GET', REPLIES, 200, { ok: false, error: 'missing_scope' })
+    const hook = new SlackEventHook(workspace.accessor())
+    const events = await hook.toEvents(ROOT, 'reaction_added', item('reaction_added', LUNCH))
+    expect(events.map((e) => e.path.virtual.split('/').at(-1))).toEqual(['chat.jsonl'])
+  })
 
   it('updates no thread for a reaction outside one', async () => {
     // One that never had a reply, and one Slack no longer holds.
@@ -134,7 +161,7 @@ describe('SlackEventHook', () => {
 
   it('updates the transcript for a pin', async () => {
     const hook = new SlackEventHook(workspace.accessor())
-    const events = await hook.toEvents(ROOT, 'pin_added', { item: { channel: 'C1', ts: TS } })
+    const events = await hook.toEvents(ROOT, 'pin_added', item('pin_added', TS))
     expect(events[0]?.kind).toBe(FileChangeKind.UPDATE)
   })
 

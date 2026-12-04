@@ -13,8 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from collections.abc import Iterable
+from typing import Any
 
 from mirage.accessor.base import SessionAccessor
+from mirage.accessor.responses import ResponseCache
+from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.core.slack.config import SlackConfig
 from mirage.core.time_range import TimeRange
 
@@ -33,3 +37,12 @@ class SlackAccessor(SessionAccessor):
             asyncio.Future[tuple[frozenset[str], frozenset[str] | None] | None]
             | None
         ) = None
+        # The thread a command's stat read for its size, kept for the read
+        # of it that follows in the same command, and which thread that is.
+        self.sized_thread: ResponseCache[tuple[int, str, str], bytes] = (
+            ResponseCache(ttl=LISTING_TRUST_WINDOW)
+        )
+        self.sized_thread_key: tuple[int, str, str] | None = None
+
+    def caches(self) -> Iterable[ResponseCache[Any, Any]]:
+        return (self.sized_thread,)

@@ -36,11 +36,13 @@ export function dayOf(ts: unknown): string | null {
  *
  * Both wrap the thing they happened to in an `item` rather than naming it at
  * the top level, and both spell the id `channel` inside it where `file_shared`
- * spells it `channel_id` outside.
+ * spells it `channel_id` outside. A reaction names its message by `ts`; a pin
+ * carries the message.
  */
 export function itemChannel(payload: JsonValue): [string | null, string | null] {
   const item = field(payload, 'item')
-  return [textField(item, 'channel'), textField(item, 'ts')]
+  const ts = textField(item, 'ts') ?? textField(field(item, 'message'), 'ts')
+  return [textField(item, 'channel'), ts]
 }
 
 /**
