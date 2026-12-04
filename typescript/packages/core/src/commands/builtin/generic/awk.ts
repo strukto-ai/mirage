@@ -16,6 +16,7 @@ import { byteView, decodeText } from '../../../shell/bytes.ts'
 import { isStdin } from '../utils/stream.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import { memoryRoom } from '../../../io/memory.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import type { PathSpec, ReadStreamFn } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
@@ -148,12 +149,14 @@ export async function awkGeneric(
   // An empty operand names no file and mawk skips it, as it does an
   // operand ARGV no longer holds; a `var=value` operand is assigned when
   // the input reaches it. FILENAME reports the operand as typed.
+  const limit = memoryRoom()
   const engine = await openStream('awk', {
     program: byteView(program),
     operands: paths.map((p) => byteView(p.rawPath)),
     assignments: f.assignments.map((a) => byteView(a)),
     fs: f.fieldSeparator === null ? null : byteView(f.fieldSeparator),
     environ: Object.entries(ctx.env ?? {}).map(([name, value]) => byteView(`${name}=${value}`)),
+    ...(limit === null ? {} : { memory: limit }),
   })
   if (!engine.busy()) {
     const stderr = engine.takeStderr()

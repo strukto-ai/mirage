@@ -14,6 +14,7 @@
 
 import { stripSlash } from '../../../utils/slash.ts'
 import { describe, expect, it } from 'vitest'
+import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
@@ -155,6 +156,25 @@ describe('awk fatal paths', () => {
     ['{print | "cat"}', 'awk: running a command requires a workspace\n'],
   ])('refuses %j', async (program, message) => {
     expect(await runIo(program, 'a\n')).toEqual(['', 2, message])
+  })
+})
+
+describe('awk under the memory room', () => {
+  const budget = new MemoryBudget(1 << 20, () => 0)
+
+  it('refuses an array past the room', async () => {
+    const ran = await runWithMemory(budget, () =>
+      runIo('BEGIN { for (i = 0; i < 100000; i++) a[i] = i; print length(a) }', ''),
+    )
+    expect(ran).toEqual(['', 2, 'awk: out of memory\n'])
+  })
+
+  it('runs an ordinary program', async () => {
+    const stdin = Array.from({ length: 20000 }, (_, i) => `${i % 50} x\n`).join('')
+    const ran = await runWithMemory(budget, () =>
+      runIo('{ c[$1]++ } END { print length(c), c[7] }', stdin),
+    )
+    expect(ran).toEqual(['50 400\n', 0, ''])
   })
 })
 

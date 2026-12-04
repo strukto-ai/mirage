@@ -4,6 +4,7 @@ import pytest
 
 from mirage.commands.builtin.generic.awk import awk_generic
 from mirage.commands.errors import UsageError
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.types import PathSpec
 
 
@@ -271,6 +272,28 @@ async def test_awk_increments_a_missing_field():
         await _run_stdin("BEGIN { print $1++; print NF,$1 }", b"")
         == "0\n1 1\n"
     )
+
+
+@pytest.mark.asyncio
+async def test_awk_refuses_an_array_past_the_memory_room():
+    ran = await run_with_memory(
+        MemoryBudget(1 << 20, lambda: 0),
+        _run_io(
+            "BEGIN { for (i = 0; i < 100000; i++) a[i] = i; print length(a) }",
+            b"",
+        ),
+    )
+    assert ran == ("", 2, b"awk: out of memory\n")
+
+
+@pytest.mark.asyncio
+async def test_awk_under_the_memory_room_runs_an_ordinary_program():
+    stdin = b"".join(b"%d x\n" % (i % 50) for i in range(20000))
+    ran = await run_with_memory(
+        MemoryBudget(1 << 20, lambda: 0),
+        _run_io("{ c[$1]++ } END { print length(c), c[7] }", stdin),
+    )
+    assert ran == ("50 400\n", 0, b"")
 
 
 def test_awk_f(env):
