@@ -31,6 +31,16 @@ async def _file_or_root(path: PathSpec) -> FileStat:
     return FileStat(name=path.virtual[1:], type=FileType.FILE, size=1)
 
 
+async def _empty_file_or_root(path: PathSpec) -> FileStat:
+    return replace(await _file_or_root(path), size=0)
+
+
+async def _file_or_rate_limit(path: PathSpec) -> FileStat:
+    if path.virtual == "/b":
+        raise RuntimeError("rate limited")
+    return await _file_or_root(path)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", [FileType.DIRECTORY, FileType.SYMLINK])
 async def test_walk_does_not_read_cached_bytes_for_non_files(
@@ -145,15 +155,10 @@ async def test_a_run_ends_before_empty_lists_a_directory(
         listed.append(path.virtual)
         return tree[path.virtual]
 
-    async def stat(path: PathSpec) -> FileStat:
-        if path.virtual == "/":
-            return FileStat(name="", type=FileType.DIRECTORY)
-        return FileStat(name=path.virtual, type=FileType.FILE, size=0)
-
     async for run in walk_find(
         PathSpec.from_str_path("/"),
         readdir=readdir,
-        stat=stat,
+        stat=_empty_file_or_root,
         args=FindArgs(empty=True, depth_first=depth_first),
     ):
         seen.append((run, list(listed)))
@@ -184,20 +189,12 @@ async def test_a_run_holds_at_most_run_rows():
 
 @pytest.mark.asyncio
 async def test_rows_found_before_a_failure_are_handed_over_first():
-    async def readdir(path: PathSpec) -> list[str]:
-        return ["/a", "/b"]
-
-    async def stat(path: PathSpec) -> FileStat:
-        if path.virtual == "/b":
-            raise RuntimeError("rate limited")
-        return await _file_or_root(path)
-
     rows: list[str] = []
     with pytest.raises(RuntimeError, match="rate limited"):
         async for run in walk_find(
             PathSpec.from_str_path("/"),
-            readdir=readdir,
-            stat=stat,
+            readdir=AsyncMock(return_value=["/a", "/b"]),
+            stat=_file_or_rate_limit,
             args=FindArgs(),
         ):
             rows.extend(run)
