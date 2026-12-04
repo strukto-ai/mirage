@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type AddressInfo, connect, createServer, type Socket } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { reset } from './gateway.ts'
 
 const opened: (() => void)[] = []
@@ -30,7 +30,13 @@ async function pair(): Promise<[Socket, Socket]> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const program = connect((server.address() as AddressInfo).port, '127.0.0.1')
   program.on('error', () => undefined)
+  const connected = new Promise<void>((resolve) => {
+    program.once('connect', () => {
+      resolve()
+    })
+  })
   const held = await accepted
+  await connected
   opened.push(() => {
     program.destroy()
     held.destroy()
@@ -58,6 +64,20 @@ describe('reset', () => {
     program.resume()
     reset(held)
     expect(await read).toBe('ECONNRESET')
+  })
+
+  // Seen from the relay's end: a program on macOS loopback does not always
+  // notice a reset that lands on megabytes it has yet to read.
+  it('resets a connection that ended with output still queued', async () => {
+    const [held] = await pair()
+    const cut = vi.spyOn(held, 'resetAndDestroy')
+    const went = outcome(held)
+    held.write(Buffer.alloc(32 << 20))
+    held.end()
+    expect(held.writableLength).toBeGreaterThan(0)
+    reset(held)
+    expect(cut).toHaveBeenCalledOnce()
+    expect(await went).toBe('closed')
   })
 
   it('closes a connection whose end the relay already passed on', async () => {

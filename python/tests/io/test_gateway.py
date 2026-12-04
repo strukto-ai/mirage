@@ -614,3 +614,18 @@ async def test_a_reset_closes_a_connection_its_program_hung_up(pair):
     _reset(held)
     await asyncio.wait_for(held.wait_closed(), 5)
     assert held.transport.is_closing()
+
+
+@pytest.mark.asyncio
+async def test_a_reset_cuts_a_connection_that_ended_with_output_still_queued(
+    pair,
+):
+    """Seen from the relay's end: a program on macOS loopback does not
+    always notice a reset that lands on megabytes it has yet to read."""
+    (_, held), _ = pair
+    held.write(bytes(32 << 20))
+    held.write_eof()
+    assert held.transport.get_write_buffer_size() > 0
+    _reset(held)
+    assert held.transport.get_write_buffer_size() == 0
+    await asyncio.wait_for(held.wait_closed(), 5)

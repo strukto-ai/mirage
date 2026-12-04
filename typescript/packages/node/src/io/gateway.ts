@@ -46,14 +46,16 @@ interface Ticket {
 
 /**
  * Abort a socket so its peer reads a reset, never a clean end. One whose
- * write side has ended (its program hung up, or the relay passed on the
- * other side's end) is destroyed: its end is already on the way, and Node
- * refuses to reset a socket that is shutting down and then never closes
- * it. Mirrors Python's `_reset`.
+ * write side has ended with nothing left to send (its program hung up, or
+ * the relay passed on the other side's end and all of it went out) is
+ * destroyed: its end is already on the way, and Node refuses to reset a
+ * socket that is shutting down and then never closes it. One that ended
+ * with output still queued has not begun to shut down and is reset, so
+ * what was cut cannot pass for the whole. Mirrors Python's `_reset`.
  */
 export function reset(socket: net.Socket): void {
   if (socket.destroyed) return
-  if (socket.writableEnded) socket.destroy()
+  if (socket.writableEnded && socket.writableLength === 0) socket.destroy()
   else socket.resetAndDestroy()
 }
 
