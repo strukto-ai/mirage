@@ -209,6 +209,34 @@ async def test_a_stale_guard_does_not_cost_the_next_claim(tmp_path):
     assert os.listdir(tmp_path) == ["k.json"]
 
 
+# Another waiter is reclaiming the stale lock: its guard is fresh, so
+# this one leaves both alone and loses the claim. Concurrent writers
+# reach this only when their timing lines up.
+@pytest.mark.asyncio
+async def test_a_claim_leaves_a_lock_another_waiter_is_reclaiming(tmp_path):
+    client = DiskRecordClient(str(tmp_path), "")
+    _stale_lock(client, "k")
+    Path(client.path("k") + ".lock.reclaim").write_text("424242")
+    assert not await client.cas_put("k", {"generation": 1}, 0)
+    assert sorted(os.listdir(tmp_path)) == [
+        "k.json.lock",
+        "k.json.lock.reclaim",
+    ]
+
+
+# A waiter for the lock reclaims a stale one and takes it on its next
+# turn. Over a live lock it gets there only when the holder lets go
+# between its two looks.
+@pytest.mark.asyncio
+async def test_lock_takes_over_a_stale_lock(tmp_path):
+    client = DiskRecordClient(str(tmp_path), "")
+    lock_path = _stale_lock(client, "k")
+    fd = await client.lock("k")
+    assert Path(lock_path).read_text() == str(os.getpid())
+    await client.unlock("k", fd)
+    assert os.listdir(tmp_path) == []
+
+
 # The holder released the lock as this writer looked (its stat finds
 # none), and another writer took it before this one's claim: this one
 # loses without writing, and the new holder's lock stays. Concurrent
