@@ -32,6 +32,9 @@ const MAX_FIELDS: usize = 1 << 22;
 /// room for.
 const SPARE_ARGS: usize = 64;
 
+/// Bytes an element costs beyond its key and value, measured as RSS growth per element.
+const ENTRY: usize = 180;
+
 #[derive(Default)]
 struct Slot {
     scalar: Option<Value>,
@@ -355,9 +358,20 @@ impl Record {
     }
 }
 
+/// The bytes a value adds to its element.
+fn weight(value: &Value) -> usize {
+    match value {
+        Value::Str(text) | Value::Strnum(text) => text.len(),
+        _ => 0,
+    }
+}
+
+/// The arrays, with the bytes each holds and their sum, bounded by the memory room.
 #[derive(Default)]
 struct Arrays {
     items: Vec<Ordered<Value>>,
+    held: Vec<usize>,
+    total: usize,
     free: Vec<usize>,
 }
 
@@ -365,13 +379,58 @@ impl Arrays {
     fn alloc(&mut self) -> usize {
         self.free.pop().unwrap_or_else(|| {
             self.items.push(Ordered::default());
+            self.held.push(0);
             self.items.len() - 1
         })
     }
 
     fn release(&mut self, id: usize) -> Retired<Value> {
         self.free.push(id);
+        self.retire(id)
+    }
+
+    fn retire(&mut self, id: usize) -> Retired<Value> {
+        self.total -= std::mem::take(&mut self.held[id]);
         self.items[id].retire()
+    }
+
+    fn credit(&mut self, id: usize, bytes: usize) {
+        self.held[id] -= bytes;
+        self.total -= bytes;
+    }
+
+    fn entry(&mut self, id: usize, key: &Text) -> &mut Value {
+        let Arrays {
+            items, held, total, ..
+        } = self;
+        let mut made = false;
+        let value = items[id].entry(key, || {
+            made = true;
+            Value::Uninit
+        });
+        if made {
+            held[id] += ENTRY + key.len();
+            *total += ENTRY + key.len();
+        }
+        value
+    }
+
+    fn insert(&mut self, id: usize, key: impl Into<Text>, value: Value) {
+        let key = key.into();
+        let made = ENTRY + key.len();
+        let mut cost = weight(&value);
+        match self.items[id].insert(key, value) {
+            Some(old) => self.credit(id, weight(&old)),
+            None => cost += made,
+        }
+        self.held[id] += cost;
+        self.total += cost;
+    }
+
+    fn remove(&mut self, id: usize, key: &[u8]) {
+        if let Some(old) = self.items[id].remove(key) {
+            self.credit(id, ENTRY + key.len() + weight(&old));
+        }
     }
 }
 
@@ -740,12 +799,15 @@ pub(super) struct Machine {
     print_args: Vec<Value>,
     print_output: Output,
     print_bytes: Vec<u8>,
+    /// The bytes the arrays may hold, and the longest a concatenation may reach.
+    room: usize,
     pub(super) status: i32,
     pub(super) done: bool,
     pub(super) io: Io,
 }
 
 pub(super) struct Setup {
+    pub(super) memory: Option<u64>,
     pub(super) operands: Vec<Vec<u8>>,
     pub(super) assignments: Vec<(Vec<u8>, Vec<u8>)>,
     pub(super) fs: Option<Vec<u8>>,
@@ -786,6 +848,9 @@ impl Machine {
             print_args: Vec::new(),
             print_output: Output::default(),
             print_bytes: Vec::new(),
+            room: setup.memory.map_or(usize::MAX, |room| {
+                usize::try_from(room).unwrap_or(usize::MAX)
+            }),
             status: 0,
             done: false,
             io: Io::default(),
@@ -802,15 +867,17 @@ impl Machine {
             }
         }
         let argv = machine.array(Arr::Global(ARGV));
-        machine.arrays.items[argv].insert(b"0".to_vec(), string(b"awk".to_vec()));
+        machine
+            .arrays
+            .insert(argv, b"0".to_vec(), string(b"awk".to_vec()));
         for (position, operand) in setup.operands.iter().enumerate() {
             let key = (position + 1).to_string().into_bytes();
-            machine.arrays.items[argv].insert(key, strnum(operand.clone()));
+            machine.arrays.insert(argv, key, strnum(operand.clone()));
         }
         machine.globals[ARGC as usize].scalar = Some(Value::Num(setup.operands.len() as f64 + 1.0));
         let environ = machine.array(Arr::Global(ENVIRON));
         for (name, value) in setup.environ {
-            machine.arrays.items[environ].insert(name, strnum(value));
+            machine.arrays.insert(environ, name, strnum(value));
         }
         if let Some(fs) = setup.fs {
             machine.globals[FS as usize].scalar = Some(string(fs));
@@ -929,6 +996,10 @@ impl Machine {
             };
             if let Err(message) = result {
                 self.salvage(message);
+                return;
+            }
+            if self.arrays.total > self.room {
+                self.salvage(no_memory());
                 return;
             }
         }
@@ -1180,7 +1251,7 @@ impl Machine {
                                 SubTarget::Var(var) => self.store(var, string(result))?,
                                 SubTarget::Field(index) => self.set_field(index, result.into())?,
                                 SubTarget::Element(id, key) => {
-                                    self.arrays.items[id].insert(key, string(result))
+                                    self.arrays.insert(id, key, string(result))
                                 }
                                 SubTarget::Invalid => {
                                     return Err(b"awk: assignment to a non-lvalue".to_vec());
@@ -1204,8 +1275,11 @@ impl Machine {
                             }
                             SearchStep::Done(text) => {
                                 split.count += 1;
-                                self.arrays.items[split.array]
-                                    .insert(split.count.to_string().into_bytes(), strnum(text));
+                                self.arrays.insert(
+                                    split.array,
+                                    split.count.to_string().into_bytes(),
+                                    strnum(text),
+                                );
                                 split.view = None;
                                 *work = work.saturating_sub(16);
                             }
@@ -1811,7 +1885,7 @@ impl Machine {
             Op::LoadElem(arr) => {
                 let key = self.pop_text();
                 let id = self.array(arr);
-                let value = self.arrays.items[id].entry(&key, || Value::Uninit).clone();
+                let value = self.arrays.entry(id, &key).clone();
                 let at = self.stack.len();
                 self.stack.push(value);
                 while self.loaded.last().is_some_and(|(slot, ..)| *slot >= at) {
@@ -1823,15 +1897,16 @@ impl Machine {
                 let value = self.pop();
                 let key = self.pop_text();
                 let id = self.array(arr);
-                self.arrays.items[id].insert(key, value.clone());
+                self.arrays.insert(id, key, value.clone());
                 self.stack.push(value);
             }
             Op::IncDecElem(arr, delta, pre) => {
                 let key = self.pop_text();
                 let id = self.array(arr);
-                let slot = self.arrays.items[id].entry(&key, || Value::Uninit);
+                let slot = self.arrays.entry(id, &key);
                 let current = slot.num();
-                *slot = Value::Num(current + delta);
+                let old = std::mem::replace(slot, Value::Num(current + delta));
+                self.arrays.credit(id, weight(&old));
                 self.stack
                     .push(Value::Num(if pre { current + delta } else { current }));
             }
@@ -1844,11 +1919,11 @@ impl Machine {
             Op::Delete(arr) => {
                 let key = self.pop_text();
                 let id = self.array(arr);
-                self.arrays.items[id].remove(&key);
+                self.arrays.remove(id, &key);
             }
             Op::DeleteAll(arr) => {
                 let id = self.array(arr);
-                self.pending = Some(Pending::Retire(self.arrays.items[id].retire()));
+                self.pending = Some(Pending::Retire(self.arrays.retire(id)));
             }
             Op::Pop => {
                 self.stack.pop();
@@ -1887,7 +1962,7 @@ impl Machine {
                 let right = self.pop_text();
                 let left = self.pop_text();
                 let len = left.len().saturating_add(right.len());
-                if len > MAX_HELD {
+                if len > MAX_HELD.min(self.room) {
                     return Err(no_memory());
                 }
                 self.pending = Some(Pending::String(StringWork::Join {
@@ -2139,7 +2214,7 @@ impl Machine {
             Op::SubElem(arr, global) => {
                 let key = self.pop_text();
                 let id = self.array(arr);
-                let subject = self.arrays.items[id].entry(&key, || Value::Uninit).clone();
+                let subject = self.arrays.entry(id, &key).clone();
                 self.substitute(subject, global, SubTarget::Element(id, key), work)?;
             }
             Op::SubValue(global) => {
@@ -2154,7 +2229,7 @@ impl Machine {
                 };
                 let subject = self.pop_text();
                 let id = self.array(arr);
-                let retired = self.arrays.items[id].retire();
+                let retired = self.arrays.retire(id);
                 self.pending = Some(Pending::Split(Box::new(FieldSplit {
                     subject,
                     separator,
@@ -2900,6 +2975,7 @@ mod tests {
         let mut machine = Machine::new(
             code,
             Setup {
+                memory: None,
                 operands: Vec::new(),
                 assignments: vec![(b"source".to_vec(), input)],
                 fs: None,

@@ -94,13 +94,15 @@ impl<T> Ordered<T> {
         &mut self.slots.get_mut(&at).expect("indexed slots are live").1
     }
 
-    pub(super) fn insert(&mut self, key: impl Into<Text>, value: T) {
+    /// Set `key` to `value`, handing back the value it replaced.
+    pub(super) fn insert(&mut self, key: impl Into<Text>, value: T) -> Option<T> {
         let key = key.into();
         if let Some(&at) = self.index.get(&key) {
-            self.slots.get_mut(&at).expect("indexed slots are live").1 = value;
-        } else {
-            self.entry(&key, || value);
+            let slot = &mut self.slots.get_mut(&at).expect("indexed slots are live").1;
+            return Some(std::mem::replace(slot, value));
         }
+        self.entry(&key, || value);
+        None
     }
 
     pub(super) fn remove(&mut self, key: &[u8]) -> Option<T> {

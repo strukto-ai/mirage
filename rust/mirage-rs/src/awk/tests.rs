@@ -14,7 +14,14 @@ struct Run {
 }
 
 fn run_with(program: &str, operands: &[&str], stdin: &str, files: &[(&str, &str)]) -> Run {
-    let config = json!({"program": program, "operands": operands});
+    run_config(
+        json!({"program": program, "operands": operands}),
+        stdin,
+        files,
+    )
+}
+
+fn run_config(config: serde_json::Value, stdin: &str, files: &[(&str, &str)]) -> Run {
     let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
     let mut host = Host::with(files, stdin);
     let status = host.drive(stream.as_mut());
@@ -857,6 +864,7 @@ fn array_snapshots_and_scope_cleanup_preserve_order_across_small_budgets() {
         let mut machine = super::vm::Machine::new(
             code,
             super::vm::Setup {
+                memory: None,
                 operands: Vec::new(),
                 assignments: Vec::new(),
                 fs: None,
@@ -916,6 +924,7 @@ fn large_numeric_values_prepare_before_reads_updates_and_formatting() {
         let mut machine = super::vm::Machine::new(
             code,
             super::vm::Setup {
+                memory: None,
                 operands: Vec::new(),
                 assignments: vec![
                     (
@@ -1046,6 +1055,7 @@ fn control_formats_preserve_numeric_identity_and_assignment_results() {
         let mut machine = super::vm::Machine::new(
             code,
             super::vm::Setup {
+                memory: None,
                 operands: Vec::new(),
                 assignments: Vec::new(),
                 fs: None,
@@ -1245,4 +1255,122 @@ fn reading_the_first_field_leaves_the_rest_unsplit() {
         &format!("{}\n", crate::constants::DRAIN_STEPS * 20),
     );
     assert!(first * 4 < count, "first {first}, count {count}");
+}
+
+fn run_in(program: &str, stdin: &str, memory: usize) -> Run {
+    run_config(json!({"program": program, "memory": memory}), stdin, &[])
+}
+
+#[test]
+fn what_arrays_hold_past_the_memory_room_runs_out_of_memory() {
+    let lines = |count: usize, width: usize| format!("{}\n", "x".repeat(width)).repeat(count);
+    for (program, stdin, memory) in [
+        (
+            "BEGIN{print \"kept\"; for(i=0;i<100000;i++) a[i]=i; print \"never\"}",
+            String::new(),
+            1_000_000,
+        ),
+        (
+            "BEGIN{for(i=0;i<100000;i++) if (a[i]) n++; print \"never\"}",
+            String::new(),
+            1_000_000,
+        ),
+        (
+            "BEGIN{for(i=0;i<100000;i++) a[i]++; print \"never\"}",
+            String::new(),
+            1_000_000,
+        ),
+        (
+            "BEGIN{for(i=0;i<100000;i++) sub(/x/,\"y\",a[i]); print \"never\"}",
+            String::new(),
+            1_000_000,
+        ),
+        (
+            "{a[NR]=$0} END{print \"never\"}",
+            lines(20_000, 100),
+            1_000_000,
+        ),
+        (
+            "{a[NR]=$0} END{print \"never\"}",
+            lines(5, 300_000),
+            1_000_000,
+        ),
+        (
+            "{split($0,a,\"\")} END{print \"never\"}",
+            lines(1, 200_000),
+            1_000_000,
+        ),
+        (
+            "BEGIN{s=\"x\"; while(length(s)<200000) s=s s; print \"never\"}",
+            String::new(),
+            100_000,
+        ),
+    ] {
+        let ran = run_in(program, &stdin, memory);
+        assert_eq!(
+            (
+                ran.out.replace("kept\n", "").as_str(),
+                ran.err.as_str(),
+                ran.status
+            ),
+            ("", "awk: out of memory\n", 2),
+            "{program}"
+        );
+    }
+    let ran = run_in("BEGIN{print \"kept\"; for(;;) a[i++]=i}", "", 1_000_000);
+    assert_eq!(ran.out, "kept\n");
+}
+
+#[test]
+fn the_memory_room_counts_what_arrays_hold_now_not_what_they_held() {
+    let words = "a b c\n".repeat(20_000);
+    for (program, stdin, expected) in [
+        (
+            "{n+=split($0,x)} END{print n, length(x)}",
+            words.as_str(),
+            "60000 3\n",
+        ),
+        (
+            "BEGIN{for(i=0;i<100000;i++) a[1]=sprintf(\"%1000s\",i); print length(a)}",
+            "",
+            "1\n",
+        ),
+        (
+            "BEGIN{for(i=0;i<100000;i++){a[i]=i; delete a[i]}; print length(a)}",
+            "",
+            "0\n",
+        ),
+        (
+            "BEGIN{for(j=0;j<50;j++){for(i=0;i<2000;i++) a[i]=i; delete a}; print length(a)}",
+            "",
+            "0\n",
+        ),
+        (
+            "function f(i,  l){l[i]=i; return length(l)} BEGIN{for(i=0;i<100000;i++) n+=f(i); print n}",
+            "",
+            "100000\n",
+        ),
+        (
+            "BEGIN{for(i=0;i<2000;i++){a[1]=sprintf(\"%1000s\",i); a[1]++}; print a[1]}",
+            "",
+            "2000\n",
+        ),
+        (
+            "BEGIN{for(i=0;i<2000;i++){a[1]=sprintf(\"%1000s\",i); sub(/ /,\"\",a[1])}; print length(a[1])}",
+            "",
+            "999\n",
+        ),
+        (
+            "BEGIN{for(i=0;i<2000;i++){x=sprintf(\"%1000s\",i); split(x,a,\"\"); delete a}; print length(a)}",
+            "",
+            "0\n",
+        ),
+    ] {
+        let ran = run_in(program, stdin, 1_000_000);
+        assert_eq!(
+            (ran.out.as_str(), ran.err.as_str(), ran.status),
+            (expected, "", 0),
+            "{program}"
+        );
+    }
 }

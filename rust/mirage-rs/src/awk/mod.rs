@@ -42,6 +42,9 @@ struct Config {
     /// The exported environment, each `name=value`.
     #[serde(default, deserialize_with = "crate::latin1_list")]
     environ: Vec<Vec<u8>>,
+    /// The workspace's memory room in bytes; none for no cap.
+    #[serde(default)]
+    memory: Option<u64>,
 }
 
 enum Awk {
@@ -69,6 +72,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         }
     };
     let setup = Setup {
+        memory: config.memory,
         operands: config.operands,
         assignments: config
             .assignments
