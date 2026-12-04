@@ -19,11 +19,14 @@ import pytest
 from mirage.policy import Deny
 from mirage.policy.base import Policy
 from mirage.runtime.types import RunAnswer
-from mirage.types import MountMode
+from mirage.types import FileStat, FileType, MountMode, PathSpec, WritePolicy
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.lookup.search import search_path
+from mirage.workspace.mount import Mount
+from mirage.workspace.session import SessionState
 from tests.fixtures.machine import ScriptedMachine, on
 from tests.fixtures.machine_files import FakeFiles
 
@@ -693,4 +696,39 @@ async def test_a_link_on_path_to_a_machine_file_still_runs_it():
         0,
     )
     assert dev.argvs[-1][-1:] == ("x",)
+    await ws.close()
+
+
+# RAM says at once which of PATH's directories hold nothing under a name, but
+# not for a mount whose commands stage what they write.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "write,asked",
+    [
+        (WritePolicy.UNCONDITIONAL, ["/data/bin/tool"]),
+        (WritePolicy.STAGED, ["/data/none/tool", "/data/bin/tool"]),
+    ],
+)
+async def test_a_ram_directory_without_the_name_is_asked_nothing(write, asked):
+    ws = Workspace({"data": Mount(RAMVFS(), write=write)}, mode=MountMode.EXEC)
+    await ws.shell(SETUP)
+    stats: list[str | PathSpec] = []
+
+    async def stat(path: str | PathSpec) -> FileStat | None:
+        stats.append(path)
+        if path != "/data/bin/tool":
+            return None
+        return FileStat(name="tool", type=FileType.FILE, mode=0o755)
+
+    found = await search_path(
+        "tool",
+        SessionState(session_id="s"),
+        ws._registry,
+        stat,
+        None,
+        "/data/none:/data/bin",
+    )
+
+    assert [file.path for file in found] == ["/data/bin/tool"]
+    assert stats == asked
     await ws.close()

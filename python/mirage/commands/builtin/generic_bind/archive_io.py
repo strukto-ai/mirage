@@ -60,7 +60,7 @@ async def _walk_with(
         args=parse_find_args((), type=find_type),
         unreadable=unreadable,
     )
-    paths = sorted([row async for row in rows])
+    paths = sorted([row async for run in rows for row in run])
     return Walked(paths=tuple(paths), unreadable=tuple(unreadable))
 
 

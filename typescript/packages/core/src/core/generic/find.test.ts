@@ -17,15 +17,15 @@ import { currentCaller, bindCaller } from '../../context/session_context.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { CacheManager } from '../../cache/manager.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
-import { modifiedTs, walkFind, type WalkFindDeps } from './find.ts'
+import { modifiedTs, RUN_ROWS, walkFind, type WalkFindDeps } from './find.ts'
 import type { PredNode } from './types.ts'
 import { isEnoent } from '../../errors/fs.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { parseFindExpression } from '../../rs/find.ts'
 import { collected } from '../../test-utils.ts'
 
-const walk = (...args: Parameters<typeof walkFind>): Promise<string[]> =>
-  collected(walkFind(...args))
+const walk = async (...args: Parameters<typeof walkFind>): Promise<string[]> =>
+  (await collected(walkFind(...args))).flat()
 function enoent(p: string): Error {
   const e = new Error(`ENOENT: ${p}`) as Error & { code: string }
   e.code = 'ENOENT'
@@ -78,6 +78,88 @@ describe('walkFind', () => {
     expect(await walk(ROOT, deps, { name: '*.json' })).toEqual([owned, shared])
     expect(await walk(ROOT, deps, { pathPattern: '/owned/*' })).toEqual([owned])
     expect(await walk(ROOT, deps, { minSize: 101, maxSize: 1023 })).toEqual([readme])
+  })
+
+  // A reader gets what the walk found before it lists a directory, which can
+  // take a while, and before it hears of a failure.
+  it('ends a run before a listing and at a failure', async () => {
+    const denied = Object.assign(new Error('denied'), { code: 'EACCES' })
+    const tree = makeDeps(
+      { '/': ['/a', '/b/', '/c'] },
+      { '/': {}, '/a': { size: 1 }, '/c': { size: 1 } },
+    )
+    const unreadable: string[] = []
+    const deps: WalkFindDeps = {
+      ...tree,
+      readdir: (path) => (path.virtual === '/' ? tree.readdir(path) : Promise.reject(denied)),
+      unreadable,
+    }
+    const seen: [string[], number][] = []
+    for await (const run of walkFind(ROOT, deps)) seen.push([run, unreadable.length])
+    expect(seen).toEqual([
+      [['/'], 0],
+      [['/a', '/b'], 0],
+      [[], 1],
+      [['/c'], 1],
+    ])
+  })
+
+  it.each([
+    [
+      false,
+      [
+        [['/b/a'], ['/', '/b']],
+        [['/b/c'], ['/', '/b', '/b/c']],
+      ],
+    ],
+    [
+      true,
+      [
+        [['/b/a'], ['/', '/b']],
+        [
+          ['/b/c', '/b/d'],
+          ['/', '/b', '/b/c'],
+        ],
+      ],
+    ],
+  ])('ends a run before -empty lists a directory, with -depth %s', async (depthFirst, expected) => {
+    const tree = makeDeps(
+      { '/': ['/b/'], '/b': ['/b/a', '/b/c/', '/b/d'], '/b/c': [] },
+      { '/': {}, '/b/a': { size: 0 }, '/b/d': { size: 0 } },
+    )
+    const listed: string[] = []
+    const readdir: WalkFindDeps['readdir'] = (path) => {
+      listed.push(path.virtual)
+      return tree.readdir(path)
+    }
+    const seen: [string[], string[]][] = []
+    for await (const run of walkFind(ROOT, { ...tree, readdir }, { empty: true, depthFirst }))
+      seen.push([run, [...listed]])
+    expect(seen.slice(0, expected.length)).toEqual(expected)
+  })
+
+  it('holds at most RUN_ROWS in a run', async () => {
+    const names = Array.from(
+      { length: RUN_ROWS * 2 + 1 },
+      (_, i) => `/${String(i).padStart(4, '0')}`,
+    )
+    const stats = Object.fromEntries(names.map((name) => [name, { size: 1 }]))
+    const runs = await collected(
+      walkFind(ROOT, makeDeps({ '/': names }, { '/': {}, ...stats }), { type: 'f' }),
+    )
+    expect(runs.map((run) => run.length)).toEqual([RUN_ROWS, RUN_ROWS, 1])
+    expect(runs.flat()).toEqual(names)
+  })
+
+  it('hands over the rows found before a failure first', async () => {
+    const deps = makeDeps({ '/': ['/a', '/b'] }, { '/': {}, '/a': { size: 1 } })
+    const stat = (spec: PathSpec) =>
+      spec.virtual === '/b' ? Promise.reject(new Error('rate limited')) : deps.stat(spec)
+    const rows: string[] = []
+    await expect(async () => {
+      for await (const run of walkFind(ROOT, { ...deps, stat })) rows.push(...run)
+    }).rejects.toThrow('rate limited')
+    expect(rows).toEqual(['/', '/a'])
   })
 
   it.each([FileType.DIRECTORY, FileType.SYMLINK])(

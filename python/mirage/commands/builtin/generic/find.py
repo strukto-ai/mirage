@@ -521,13 +521,20 @@ async def find_generic(
             # GNU names a directory it may not open in the walk's own
             # order, after the directory's own row, and exits 1 like a
             # start point it could not read.
-            async with aclosing(walked) as rows:
-                async for key in rows:
+            async with aclosing(walked) as runs:
+                async for keys in runs:
+                    rows = [
+                        respell_one(key, search.virtual, search.raw_path)
+                        for key in keys
+                    ]
+                    if rows:
+                        yield "".join(f"{row}\n" for row in rows).encode()
+                    records.extend(
+                        PathRecord(_matched_path(row, search), run)
+                        for row in rows
+                    )
                     for line in met():
                         say(line)
-                    row = respell_one(key, search.virtual, search.raw_path)
-                    yield (row + "\n").encode()
-                    records.append(PathRecord(_matched_path(row, search), run))
             for line in met():
                 say(line)
             for line in budget.stopped:

@@ -1208,7 +1208,23 @@ async def _run_lines(
                 return_exceptions=True,
             )
 
-    mapped = bounded_map_stream(admitted(), invoke, procs)
+    async def in_turn() -> AsyncGenerator[
+        tuple[list[IOResult], asyncio.Task[None] | None], None
+    ]:
+        # Each command ends before the next is asked for, so none can stop
+        # xargs as it waits for one.
+        while stop is None:
+            try:
+                event = await anext(events)
+            except StopAsyncIteration:
+                return
+            yield await invoke(event)
+
+    mapped = (
+        in_turn()
+        if procs == 1
+        else bounded_map_stream(admitted(), invoke, procs)
+    )
     try:
         async for results, task in mapped:
             yield results, stop

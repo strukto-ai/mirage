@@ -191,6 +191,8 @@ class IndexView(IndexCacheStore):
             # A child of a folder this mount owns is its own too, unless a
             # nested mount sits at that very name.
             nested = set(self._excluded_prefixes())
+            if not nested and child is not None:
+                return result
 
             def kept(paths: list[str]) -> list[str]:
                 return [p for p in paths if p not in nested or self._owns(p)]

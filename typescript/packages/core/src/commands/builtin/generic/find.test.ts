@@ -51,15 +51,15 @@ function spec(p: string): PathSpec {
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await -- a walk that fails before its first row
-async function* fakeFind(root: PathSpec, _options: FindArgs): AsyncGenerator<string> {
+async function* fakeFind(root: PathSpec, _options: FindArgs): AsyncGenerator<string[]> {
   if (root.virtual === '/missing') throw enoent(root.virtual)
   if (root.virtual === '/limited') throw new Error('rate limited')
-  yield '/found.txt'
+  yield ['/found.txt']
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await -- rows a walk would yield
-async function* walked(...rows: string[]): AsyncGenerator<string> {
-  yield* rows
+async function* walked(...rows: string[]): AsyncGenerator<string[]> {
+  yield rows
 }
 
 // The real walk over a listing that must not be read.
@@ -125,7 +125,7 @@ describe('generic command find', () => {
       content: ContentType.TEXT,
     } as FileStat
 
-    function unreachedFind(): AsyncIterable<string> {
+    function unreachedFind(): AsyncIterable<string[]> {
       throw new Error('find op must not be called for a file start point')
     }
 
