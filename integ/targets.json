@@ -4795,6 +4795,24 @@
       ]
     },
     {
+      "id": "disk-git-links",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "clis": [
+        "git"
+      ],
+      "mounts": [
+        {
+          "path": "/repo",
+          "vfs": "disk",
+          "backend": "tmpdir",
+          "host_fixture": "disk/git-links"
+        }
+      ]
+    },
+    {
       "id": "slack-time-scope",
       "hosts": [
         "python",

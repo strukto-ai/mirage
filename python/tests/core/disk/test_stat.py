@@ -19,7 +19,14 @@ import pytest
 from mirage import MountMode, Workspace
 from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk.stat import stat
-from mirage.types import FileStat, FileType, PathSpec, ReadPolicy, ReadSpec
+from mirage.types import (
+    LINK_TARGET_KEY,
+    FileStat,
+    FileType,
+    PathSpec,
+    ReadPolicy,
+    ReadSpec,
+)
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.disk import DiskVFS
 from mirage.workspace.mount import Mount
@@ -70,6 +77,27 @@ async def test_stat_file_not_found(tmp_path):
                 directory="/missing.txt",
             ),
         )
+
+
+@pytest.mark.asyncio
+async def test_stat_answers_a_host_link_without_following_it(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "a.txt").write_text("alpha")
+    (tmp_path / "sub" / "up").symlink_to("../a.txt")
+    result = await stat(
+        DiskAccessor(tmp_path), PathSpec.from_str_path("/sub/up")
+    )
+    assert result.type is FileType.SYMLINK
+    assert result.extra == {LINK_TARGET_KEY: "../a.txt"}
+    assert (result.name, result.size, result.mode) == ("up", 8, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["../outside.txt", "/etc/hosts"])
+async def test_stat_hides_a_host_link_out_of_the_root(tmp_path, target):
+    (tmp_path / "out").symlink_to(target)
+    with pytest.raises(FileNotFoundError):
+        await stat(DiskAccessor(tmp_path), PathSpec.from_str_path("/out"))
 
 
 @pytest.mark.asyncio

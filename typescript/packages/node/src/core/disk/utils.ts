@@ -19,6 +19,7 @@ import {
   open,
   opendir,
   readdir,
+  readlink,
   realpath,
   type FileHandle,
 } from 'node:fs/promises'
@@ -190,12 +191,15 @@ export function insidePath(root: string, virtual: string): string {
  * @param virtual - the mount-relative path, when not `spec.mountPath`.
  * @param opened - the opens of the parents a batch of checks has proved
  *   readable, shared across its calls (`probeName`).
+ * @param link - whether the last name may be a link, answered unfollowed (an
+ *   lstat); a link anywhere above it still refuses.
  */
 export async function resolveInside(
   root: string,
   spec: PathSpec,
   virtual: string = spec.mountPath,
   opened?: Map<string, Promise<void>>,
+  link = false,
 ): Promise<string> {
   const base = path.resolve(root)
   const full = insidePath(root, virtual)
@@ -215,15 +219,49 @@ export async function resolveInside(
       if (!info.isSymbolicLink() && i + 1 < end) {
         probe = probeName(current.at, parts[i + 1] ?? '', opened)
       }
-      exact = info.isSymbolicLink() ? false : await exactName(current, info)
+      if (!info.isSymbolicLink()) exact = await exactName(current, info)
+      else
+        exact =
+          link && i + 1 === parts.length && (await readdir(current.parent)).includes(current.part)
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code === 'ENOENT' || code === 'ENOTDIR') return full
       throw diskError(err, spec)
     }
-    if (!exact || info.isSymbolicLink()) throw enoent(spec)
+    if (!exact) throw enoent(spec)
   }
   return full
+}
+
+/**
+ * A host link's target when the mount shows the link, null when it hides it:
+ * the target must be UTF-8, relative and, read name by name from the link's
+ * folder, never climb above the root, so no host path outside the root is ever
+ * named.
+ * The link is never followed. Mirrors Python's `shown_target`.
+ *
+ * @param root - the mount root on the host.
+ * @param link - the link, below the root.
+ */
+export async function shownTarget(root: string, link: string): Promise<string | null> {
+  let target
+  try {
+    target = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      await readlink(link, { encoding: 'buffer' }),
+    )
+  } catch (err) {
+    console.debug(`${link}: link not read: ${String(err)}`)
+    return null
+  }
+  if (path.isAbsolute(target)) return null
+  const from = path.relative(path.resolve(root), path.dirname(path.resolve(link)))
+  let depth = from === '' ? 0 : from.split(path.sep).length
+  for (const part of target.split(path.sep === '/' ? '/' : /[\\/]/)) {
+    if (part === '' || part === '.') continue
+    depth += part === '..' ? -1 : 1
+    if (depth < 0) return null
+  }
+  return target
 }
 
 /**
@@ -242,9 +280,13 @@ export async function openRegular(file: string): Promise<FileHandle> {
   return handle
 }
 
-/** List visible entries without following host symlinks. All disk walks use this policy. */
-export async function readEntries(directory: string): Promise<Dirent[]> {
+/**
+ * List visible entries without following host symlinks. Every disk walk leaves
+ * links out, so a walk never meets one; only `readdir` asks for them
+ * (`links`), to list each unfollowed (`shownTarget`).
+ */
+export async function readEntries(directory: string, links = false): Promise<Dirent[]> {
   return (await readdir(directory, { withFileTypes: true })).filter(
-    (entry) => !entry.isSymbolicLink(),
+    (entry) => links || !entry.isSymbolicLink(),
   )
 }

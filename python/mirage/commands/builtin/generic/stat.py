@@ -1050,6 +1050,7 @@ async def stat(
                 stat_path=stat_path,
                 mounts=mounts,
                 links=links,
+                follow=L,
             )
         except FS_ERRORS as exc:
             # GNU stat keeps reporting the remaining operands, exit 1.

@@ -24,6 +24,7 @@ SHARED_TARGETS = [
     "ram",
     "disk",
     "disk-host-links",
+    "disk-git-links",
     "disk-capacity-permissions",
     "redis",
     "ram-history",

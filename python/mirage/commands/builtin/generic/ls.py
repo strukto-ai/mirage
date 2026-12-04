@@ -890,20 +890,26 @@ def sort_stats(
     ]
 
 
-async def _operand_stat(path: PathSpec, stat: StatFn) -> FileStat | None:
+async def _operand_stat(
+    path: PathSpec, stat: StatFn, deref: bool = False
+) -> FileStat | None:
     """An operand's stat, None for a path nothing is at.
 
     Args:
         path (PathSpec): the operand.
         stat (StatFn): the stat it is asked through.
+        deref (bool): -L; the namespace has followed its own links
+            already, so a link row left is one its store reports, which
+            is never followed and answers as nothing there.
 
     Raises:
         OSError: when its stat fails other than by absence.
     """
     try:
-        return await stat(path)
+        found = await stat(path)
     except MISS_ERRORS:
         return None
+    return None if deref and found.type is FileType.SYMLINK else found
 
 
 async def _file_entry(
@@ -1247,7 +1253,7 @@ async def probe_operand(
         found: FileStat | None = None
         refused: str | None = None
         try:
-            found = await _operand_stat(path, own_stat)
+            found = await _operand_stat(path, own_stat, deref)
         except OSError as stat_exc:
             refused = _err_text(stat_exc)
         if found is not None and found.type != FileType.DIRECTORY:

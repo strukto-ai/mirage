@@ -786,7 +786,7 @@ export async function statGeneric(
     }
     let s: FileStat
     try {
-      s = await operandStat(p, stat, statPath, mountsOf(ctx), linksOf(ctx))
+      s = await operandStat(p, stat, statPath, mountsOf(ctx), linksOf(ctx), parsed.deref)
     } catch (e) {
       // GNU stat keeps reporting the remaining operands, exit 1.
       if (!isFsError(e)) throw e

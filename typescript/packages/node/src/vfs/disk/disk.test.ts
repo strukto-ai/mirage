@@ -17,13 +17,23 @@ import { chmod, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/prom
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends'
-import { CapacityState, FileType, MountMode, PathSpec, VFSName } from '@struktoai/mirage-core/types'
+import {
+  CapacityState,
+  FileType,
+  LINK_TARGET_KEY,
+  MountMode,
+  PathSpec,
+  VFSName,
+} from '@struktoai/mirage-core/types'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import { SharedStorageError } from '@struktoai/mirage-core/workspace/mount/errors'
 import { ops } from '@struktoai/mirage-core/test-utils'
+import { MountCore } from '@struktoai/mirage-core/mount/core'
+import { S_IFLNK } from '@struktoai/mirage-core/utils/stat_view'
 import { copy as copyCore } from '../../core/disk/copy.ts'
 import { logger as capacityLogger } from '../../core/disk/capacity.ts'
 import { exists as existsCore } from '../../core/disk/exists.ts'
+import { stat as statCore } from '../../core/disk/stat.ts'
 import { rmR as rmRCore } from '../../core/disk/rm.ts'
 import { readStream as streamCore } from '../../core/disk/stream.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
@@ -323,6 +333,7 @@ interface HostFixture {
   symlinks: Record<string, string>
   visible_files: string[]
   hidden_paths: string[]
+  links: Record<string, string>
 }
 
 describe('DiskVFS — shared host-link contract', () => {
@@ -352,9 +363,15 @@ describe('DiskVFS — shared host-link contract', () => {
     expect(Object.keys((await vfs.getState()).files).sort()).toEqual(fixture.visible_files)
     expect(await shell(vfs, 'find /data -type f', 'du -sb /data')).toEqual([
       fixture.visible_files.map((p) => `/data/${p}\n`).join(''),
-      '13\t/data\n',
+      '29\t/data\n',
     ])
-    for (const p of fixture.hidden_paths) {
+    for (const [p, target] of Object.entries(fixture.links)) {
+      expect(await statCore(vfs.accessor, spec(p))).toMatchObject({
+        type: FileType.SYMLINK,
+        extra: { [LINK_TARGET_KEY]: target },
+      })
+    }
+    for (const p of [...fixture.hidden_paths, ...Object.keys(fixture.links)]) {
       expect(await existsCore(vfs.accessor, spec(p))).toBe(false)
       await expect(ops(vfs).read(spec(p))).rejects.toMatchObject({ code: 'ENOENT' })
       await expect(
@@ -364,11 +381,22 @@ describe('DiskVFS — shared host-link contract', () => {
     expect(await readFile(join(root, 'outside/secret.txt'), 'utf8')).toBe('outside\n')
   })
 
+  it('reads a host link back through a kernel mount as a link', async () => {
+    const ws = new Workspace({ '/': vfs })
+    try {
+      const core = new MountCore(ws.vfs)
+      expect((await core.getattr('/file-link')).mode & 0o170000).toBe(S_IFLNK)
+      expect(await core.readlink('/file-link')).toBe('plain.txt')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('keeps the same visible tree when the mount root is an alias', async () => {
     const alias = join(root, 'alias')
     await symlink(vfs.root, alias)
     const mounted = new DiskVFS({ root: alias })
-    expect(await shell(mounted, 'du -sb /data')).toEqual(['13\t/data\n'])
+    expect(await shell(mounted, 'du -sb /data')).toEqual(['29\t/data\n'])
     expect(Object.keys((await mounted.getState()).files).sort()).toEqual(fixture.visible_files)
   })
 

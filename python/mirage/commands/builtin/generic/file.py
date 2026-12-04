@@ -386,6 +386,18 @@ async def file_generic(
         if s.type == FileType.DIRECTORY:
             said(p, FileType.DIRECTORY, i)
             continue
+        if s.type == FileType.SYMLINK:
+            # A link its store reports is never followed, so its target
+            # is as unreachable as a broken link's.
+            target = s.extra.get(LINK_TARGET_KEY, "")
+            said(
+                p,
+                MIME_BROKEN_SYMLINK
+                if i
+                else f"broken symbolic link to {target}",
+                False,
+            )
+            continue
         if parsed.special and s.type == FileType.FIFO:
             # file 5.46 reads no FIFO, and has no reason to name.
             io.exit_code = 1

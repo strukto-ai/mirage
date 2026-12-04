@@ -1,0 +1,13 @@
+{
+  "files": {
+    "root/a.txt": "alpha\n",
+    "root/sub/b.txt": "beta\n"
+  },
+  "directories": [],
+  "symlinks": {
+    "root/link": "a.txt",
+    "root/dirlink": "sub",
+    "root/sub/up": "../a.txt"
+  },
+  "build": "disk/git-links.sh"
+}

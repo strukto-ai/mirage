@@ -16,12 +16,17 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+from stat import S_ISLNK
 
 from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk.errors import disk_error
 from mirage.core.disk.listing_version import folder_version
-from mirage.core.disk.stat import stat_of
-from mirage.core.disk.utils import read_entries, resolve_inside_sync
+from mirage.core.disk.stat import link_of, stat_of
+from mirage.core.disk.utils import (
+    read_entries,
+    resolve_inside_sync,
+    shown_target,
+)
 from mirage.errors.fs import enoent, enotdir
 from mirage.types import DirListing, FileStat, PathSpec
 from mirage.utils.dates import wall_ns
@@ -31,12 +36,13 @@ logger = logging.getLogger(__name__)
 
 
 def _row_of(
-    entry: os.DirEntry[str], now_ns: int, versioned: bool
+    root: Path, entry: os.DirEntry[str], now_ns: int, versioned: bool
 ) -> FileStat | None:
     """An entry as ``stat`` answers it, None for one removed during the
-    scan.
+    scan or a link the mount hides.
 
     Args:
+        root (Path): mount root on the host.
         entry (os.DirEntry[str]): the host entry.
         now_ns (int): the wall clock, read before the scan.
         versioned (bool): whether the mount stores folder versions.
@@ -46,19 +52,24 @@ def _row_of(
     except FileNotFoundError as exc:
         logger.debug("%s left during the scan: %s", entry.path, exc)
         return None
-    return stat_of(entry.name, st, now_ns, versioned, entry.path)
+    if not S_ISLNK(st.st_mode):
+        return stat_of(entry.name, st, now_ns, versioned, entry.path)
+    target = shown_target(root, Path(entry.path))
+    return None if target is None else link_of(entry.name, st, target)
 
 
-def _scan(p: Path, versioned: bool) -> DirListing:
+def _scan(root: Path, p: Path, versioned: bool) -> DirListing:
     """The folder's entries, each as ``stat`` answers it, at its version.
 
     The version is read first: a change landing during the scan then
     leaves the stored version behind the folder's, and the next check
-    re-lists instead of serving rows that missed it. A host symlink is
-    not an entry of the mount (see ``resolve_inside``), and an entry
-    removed during the scan is not listed.
+    re-lists instead of serving rows that missed it. A host link is
+    listed unfollowed, or not at all when its target leaves the root
+    (``shown_target``), and an entry removed during the scan is not
+    listed.
 
     Args:
+        root (Path): mount root on the host.
         p (Path): the host directory.
         versioned (bool): whether the mount stores folder versions.
     """
@@ -66,8 +77,8 @@ def _scan(p: Path, versioned: bool) -> DirListing:
     version = folder_version(p, now_ns) if versioned else None
     rows = [
         row
-        for entry in read_entries(p)
-        if (row := _row_of(entry, now_ns, versioned)) is not None
+        for entry in read_entries(p, links=True)
+        if (row := _row_of(root, entry, now_ns, versioned)) is not None
     ]
     rows.sort(key=lambda row: row.name)
     return DirListing(rows, version=version)
@@ -84,7 +95,7 @@ async def readdir(accessor: DiskAccessor, path_spec: PathSpec) -> DirListing:
         # Restamped onto the PathSpec so the virtual path, never the real
         # fs path, is reported.
         try:
-            return _scan(p, accessor.folder_versions)
+            return _scan(accessor.root, p, accessor.folder_versions)
         except FileNotFoundError as exc:
             raise enoent(path_spec) from exc
         except NotADirectoryError as exc:

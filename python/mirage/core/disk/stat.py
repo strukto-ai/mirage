@@ -16,14 +16,15 @@ import asyncio
 import logging
 import os
 import sys
-from pathlib import Path
-from stat import S_ISDIR
+from stat import S_ISDIR, S_ISLNK
 
 from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.fingerprint import token_of
-from mirage.core.disk.utils import resolve_inside_sync
-from mirage.types import FileStat, FileType, PathSpec
+from mirage.core.disk.utils import resolve_inside_sync, shown_target
+from mirage.errors.fs import enoent
+from mirage.shell.bytes import encode_text
+from mirage.types import LINK_TARGET_KEY, FileStat, FileType, PathSpec
 from mirage.utils.dates import ns_to_iso, wall_ns
 from mirage.utils.filetype import content_type_for_path
 
@@ -114,17 +115,44 @@ def stat_of(
     )
 
 
+def link_of(name: str, st: os.stat_result, target: str) -> FileStat:
+    """What ``stat`` answers for a host link the mount shows, as the
+    namespace answers for its own: the target travels in ``extra``, the
+    size is its byte length and the mode is left to the formatter.
+
+    Args:
+        name (str): the link's name.
+        st (os.stat_result): its host lstat.
+        target (str): its target, as ``shown_target`` passed it.
+    """
+    return FileStat(
+        name=name,
+        size=len(encode_text(target)),
+        modified=ns_to_iso(st.st_mtime_ns),
+        type=FileType.SYMLINK,
+        atime=ns_to_iso(st.st_atime_ns),
+        ctime=ns_to_iso(st.st_ctime_ns),
+        extra={LINK_TARGET_KEY: target},
+    )
+
+
 async def stat(accessor: DiskAccessor, path_spec: PathSpec) -> FileStat:
-    def host() -> tuple[Path, os.stat_result, int]:
-        p = resolve_inside_sync(accessor.root, path_spec)
+    def row() -> FileStat:
+        p = resolve_inside_sync(accessor.root, path_spec, link=True)
         now_ns = wall_ns()
         # One stat, restamped: an existence check first would read ENOTDIR
-        # (a path under a plain file) as plain absence.
+        # (a path under a plain file) as plain absence. Only the root,
+        # which may be an alias, is followed.
         with disk_errors(path_spec.virtual):
-            return p, os.stat(p), now_ns
-
-    def row() -> FileStat:
-        p, st, now_ns = host()
-        return stat_of(p.name, st, now_ns, accessor.folder_versions, str(p))
+            root = str(p) == os.path.abspath(accessor.root)
+            st = os.stat(p, follow_symlinks=root)
+        if not S_ISLNK(st.st_mode):
+            return stat_of(
+                p.name, st, now_ns, accessor.folder_versions, str(p)
+            )
+        target = shown_target(accessor.root, p)
+        if target is None:
+            raise enoent(path_spec)
+        return link_of(p.name, st, target)
 
     return await asyncio.to_thread(row)

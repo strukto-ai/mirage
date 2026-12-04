@@ -20,7 +20,14 @@ import {
 import { attachedStat, stdinFstat } from '../../../../commands/builtin/utils/stream.ts'
 import { stdinLink } from '../../../../commands/builtin/utils/links.ts'
 import { effectivePathMode, sessionAccess } from '../../../../context/session_context.ts'
-import { isEbadf, isEfbig, isEnoent, isRefusal } from '../../../../errors/fs.ts'
+import {
+  isEacces,
+  isEbadf,
+  isEfbig,
+  isEnoent,
+  isMissError,
+  isRefusal,
+} from '../../../../errors/fs.ts'
 import { readPrefix } from '../../../../io/cooperative.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { PolicyDenied } from '../../../../policy/errors.ts'
@@ -89,6 +96,20 @@ async function dotsResolve(ctx: CondContext, path: PathSpec): Promise<boolean> {
     (v) => ctx.namespace.sessionLinks(ctx.session).follow(v),
   )
   return refusal === null
+}
+
+/**
+ * Whether the store under `where` reports a link there itself (a host link on
+ * a disk mount), as an lstat answers. Mirrors Python's `_store_link`.
+ */
+async function storeLink(ctx: CondContext, where: string): Promise<boolean> {
+  try {
+    const [row] = await ctx.dispatch('stat', PathSpec.fromStrPath(where), [], { nofollow: true })
+    return (row as FileStat | null)?.type === FileType.SYMLINK
+  } catch (err) {
+    if (isMissError(err) || isEacces(err)) return false
+    throw err
+  }
 }
 
 /**
@@ -213,7 +234,8 @@ export async function applyUnary(
       }
     }
     const where = absPath(walked, ctx.session.cwd)
-    return ctx.links !== undefined && ctx.links.statAt(where) !== null
+    if (ctx.links !== undefined && ctx.links.statAt(where) !== null) return true
+    return !text.endsWith('/') && (await storeLink(ctx, where))
   }
   if (FILE_UNARY.has(op)) {
     if (!(val instanceof PathSpec) && text === '') return false

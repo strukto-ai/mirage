@@ -298,6 +298,13 @@ export async function fileGeneric(
       said(p, FileType.DIRECTORY, mime)
       continue
     }
+    if (s.type === FileType.SYMLINK) {
+      // A link its store reports is never followed, so its target is as
+      // unreachable as a broken link's.
+      const target = typeof s.extra[LINK_TARGET_KEY] === 'string' ? s.extra[LINK_TARGET_KEY] : ''
+      said(p, mime ? MIME_BROKEN_SYMLINK : `broken symbolic link to ${target}`, false)
+      continue
+    }
     if (flags.special && s.type === FileType.FIFO) {
       // file 5.46 reads no FIFO, and has no reason to name.
       io.exitCode = 1

@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import shutil
+import subprocess
 import tempfile
 import uuid
 from collections.abc import Awaitable, Callable
@@ -3114,19 +3115,15 @@ def build_sql(
 
 
 def seed_host_fixture(root: Path, fixture_name: str) -> list[Path]:
-    """Lay a host fixture's files, folders and symlinks out under root.
+    """Lay a host fixture's files, folders and symlinks out under root,
+    then run its ``build`` script over them, if it names one.
 
     Args:
         root (Path): the folder to seed.
         fixture_name (str): the fixture under integ/fixtures/, sans .json.
     """
-    fixture = json.loads(
-        (
-            Path(__file__).resolve().parents[3]
-            / "fixtures"
-            / (fixture_name + ".json")
-        ).read_text()
-    )
+    fixtures = Path(__file__).resolve().parents[3] / "fixtures"
+    fixture = json.loads((fixtures / (fixture_name + ".json")).read_text())
     for relative, text in fixture["files"].items():
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -3135,6 +3132,8 @@ def seed_host_fixture(root: Path, fixture_name: str) -> list[Path]:
         (root / relative).mkdir(parents=True, exist_ok=True)
     for relative, link in fixture["symlinks"].items():
         (root / relative).symlink_to(link)
+    if "build" in fixture:
+        subprocess.run(["bash", fixtures / fixture["build"], root], check=True)
     modes = fixture.get("modes", {})
     for relative in reversed(sorted(modes)):
         (root / relative).chmod(modes[relative])

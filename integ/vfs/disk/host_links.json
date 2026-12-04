@@ -7,7 +7,7 @@
       "command": "ls /data",
       "expect": {
         "exit": 0,
-        "stdout": "destination\nempty\nlib\nonly-links\nplain.txt\n",
+        "stdout": "destination\ndir-link\nempty\nfile-link\nlib\nloop\nonly-links\nplain.txt\n",
         "stderr": ""
       }
     },
@@ -89,13 +89,167 @@
       }
     },
     {
-      "id": "disk_host_links_namespace",
+      "id": "disk_host_links_long_listing",
       "seq": 9,
+      "targets": ["disk-host-links"],
+      "command": "ls -l /data | awk '$1 ~ /^l/ {print $1, $(NF-2), $(NF-1), $NF}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "lrwxrwxrwx dir-link -> lib\nlrwxrwxrwx file-link -> plain.txt\nlrwxrwxrwx loop -> loop\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "disk_host_links_readlink",
+      "seq": 10,
+      "targets": ["disk-host-links"],
+      "command": "readlink /data/file-link /data/dir-link /data/loop",
+      "expect": {
+        "exit": 0,
+        "stdout": "plain.txt\nlib\nloop\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "disk_host_links_readlink_escape",
+      "seq": 11,
+      "targets": ["disk-host-links"],
+      "command": "readlink /data/escape",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "disk_host_links_find_links",
+      "seq": 12,
+      "targets": ["disk-host-links"],
+      "command": "find /data -type l",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/dir-link\n/data/file-link\n/data/loop\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "disk_host_links_stat",
+      "seq": 13,
+      "targets": ["disk-host-links"],
+      "command": "stat -c '%F %N' /data/file-link",
+      "expect": {
+        "exit": 0,
+        "stdout": "symbolic link '/data/file-link' -> 'plain.txt'\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "disk_host_links_not_followed",
+      "seq": 14,
+      "targets": ["disk-host-links"],
+      "command": "test -L /data/file-link && test ! -e /data/file-link && test ! -f /data/file-link && echo unfollowed",
+      "expect": {
+        "exit": 0,
+        "stdout": "unfollowed\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "disk_host_links_read_link",
+      "seq": 15,
+      "targets": ["disk-host-links"],
+      "command": "cat /data/file-link",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: /data/file-link: No such file or directory\n"
+      }
+    },
+    {
+      "id": "disk_host_links_ln_over_link",
+      "seq": 16,
+      "targets": ["disk-host-links"],
+      "command": "ln -s plain.txt /data/file-link",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "ln: failed to create symbolic link '/data/file-link': File exists\n"
+      }
+    },
+    {
+      "id": "disk_host_links_stat_dereferenced",
+      "seq": 17,
+      "targets": ["disk-host-links"],
+      "command": "stat -L /data/file-link",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "stat: cannot statx '/data/file-link': No such file or directory\n"
+      }
+    },
+    {
+      "id": "disk_host_links_ls_dereferenced",
+      "seq": 18,
+      "targets": ["disk-host-links"],
+      "command": "ls -L /data/file-link",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "ls: cannot access '/data/file-link': No such file or directory\n"
+      }
+    },
+    {
+      "id": "disk_host_links_file",
+      "seq": 19,
+      "targets": ["disk-host-links"],
+      "command": "file /data/file-link /data/dir-link",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/file-link: broken symbolic link to plain.txt\n/data/dir-link:  broken symbolic link to lib\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "disk_host_links_slash_not_a_link",
+      "seq": 20,
+      "targets": ["disk-host-links"],
+      "command": "test -L /data/file-link/ || echo followed",
+      "expect": {
+        "exit": 0,
+        "stdout": "followed\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "disk_host_links_namespace",
+      "seq": 21,
       "targets": ["disk-host-links"],
       "command": "ln -s /data/plain.txt /data/virtual-link && cat /data/virtual-link",
       "expect": {
         "exit": 0,
         "stdout": "inside\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "disk_git_links_status",
+      "seq": 22,
+      "targets": ["disk-git-links"],
+      "command": "git -C /repo status --porcelain",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "disk_git_links_add_all",
+      "seq": 23,
+      "targets": ["disk-git-links"],
+      "command": "cd /repo && git add -A && git diff --cached --name-status && git status --porcelain && git ls-files -s",
+      "expect": {
+        "exit": 0,
+        "stdout": "100644 4a58007052a65fbc2fc3f910f2855f45a4058e74 0\ta.txt\n120000 3de0f365ba57c94daac626bf53a7da269b65f57c 0\tdirlink\n120000 8d14cbf983b3fad683171c9418998d9f68340823 0\tlink\n100644 65b2df87f7df3aeedef04be96703e55ac19c2cfb 0\tsub/b.txt\n120000 d8b329f3df485f7a4f27c3cf2896bbc75c528585 0\tsub/up\n",
         "stderr": ""
       }
     }

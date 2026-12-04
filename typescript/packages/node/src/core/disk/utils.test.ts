@@ -18,7 +18,7 @@ import { join, resolve, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
 import { gnuBasename as basename, norm, parent } from '@struktoai/mirage-core/utils/path'
-import { resolveInside } from './utils.ts'
+import { resolveInside, shownTarget } from './utils.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
@@ -92,6 +92,26 @@ describe('resolveInside', () => {
     cleanupOutside()
   })
 
+  it.each([
+    ['up', join('lib', 'a.txt'), join('lib', 'a.txt')],
+    [join('lib', 'back'), join('..', 'lib64'), join('..', 'lib64')],
+    [join('lib', 'here'), '.', '.'],
+    ['self', 'self', 'self'],
+    [join('lib', 'out'), join('..', '..', 'outside', 'secret.txt'), null],
+    ['out', join('..', 'outside'), null],
+    ['detour', 'lib/../../root/lib', null],
+    ['host', '/etc/hosts', null],
+  ])('shows %s -> %s only when its target stays in the root', async (link, target, shown) => {
+    await symlink(target, join(root, link))
+    expect(await shownTarget(root, join(root, link))).toBe(shown)
+  })
+  it('hides a link it cannot read', async () => {
+    expect(await shownTarget(root, join(root, 'gone'))).toBeNull()
+  })
+  it('hides a link whose target is not UTF-8', async () => {
+    await symlink(Buffer.from([0x61, 0xff, 0x62]), join(root, 'raw'))
+    expect(await shownTarget(root, join(root, 'raw'))).toBeNull()
+  })
   it('answers the host path for a path with no link in it', async () => {
     expect(await resolveInside(root, spec('/lib/a.txt'))).toBe(join(resolve(root), 'lib', 'a.txt'))
   })

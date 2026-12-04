@@ -25,7 +25,7 @@ from dataclasses import replace
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.concurrency.limiter import bounded_map
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
-from mirage.errors.fs import eisdir
+from mirage.errors.fs import eisdir, enoent
 from mirage.errors.render import fs_error_line
 from mirage.errors.types import DotWalkError
 from mirage.io.cooperative import chunks
@@ -86,6 +86,7 @@ async def operand_stat(
     stat_path: StatPath | None = None,
     mounts: MountView | None = None,
     links: LinkView | None = None,
+    follow: bool = False,
 ) -> FileStat:
     """Stat one operand the way a reporting command needs it.
 
@@ -114,6 +115,10 @@ async def operand_stat(
             workspace.
         links (LinkView | None): namespace links, including descendants
             that can make an otherwise absent directory exist.
+        follow (bool): whether the command dereferences the operand; the
+            namespace has followed its own links already, so a link row
+            left is one its store reports, which is never followed and
+            answers as one whose target is gone.
 
     Raises:
         OSError: neither channel could answer, re-raised from the backend
@@ -136,6 +141,8 @@ async def operand_stat(
         if fallback is None:
             raise
         return fallback
+    if follow and row.type is FileType.SYMLINK:
+        raise enoent(path)
     if mounts is not None and mounts.is_root(path.virtual):
         return replace(row, name=operand_name(path))
     return row

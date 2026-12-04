@@ -117,6 +117,7 @@ import {
   FileChangeKind,
   FileStat,
   FileType,
+  LINK_TARGET_KEY,
   MountMode,
   PathSpec,
   type SearchQuery,
@@ -328,6 +329,22 @@ function lists(listing: readonly string[], virtual: string): boolean {
 // A call a staged unit's stage leaves to the store. Mirrors Python's
 // `_UNHELD`.
 const UNHELD: unique symbol = Symbol('unheld')
+
+/**
+ * `result`, unless it is a following stat's answer of a link the store
+ * reports itself: only the namespace follows a link, so such a link answers
+ * as one whose target is gone. Mirrors Python's `_unfollowed`.
+ */
+function unfollowed(call: Call, result: unknown): unknown {
+  if (
+    call.name === 'stat' &&
+    !call.noFollow &&
+    result instanceof FileStat &&
+    result.type === FileType.SYMLINK
+  )
+    throw enoent(call.path)
+  return result
+}
 
 /**
  * `result` as the unit that holds files on its mount sees it: a listing names
@@ -1465,10 +1482,10 @@ export class Dispatcher {
       if (answered !== UNHELD) return [answered, new IOResult()]
     }
     const cached = await this.serveCached(call, mount, boundary, mark)
-    if (cached !== null) return [seenHeld(stage, call, cached), new IOResult()]
+    if (cached !== null) return [seenHeld(stage, call, unfollowed(call, cached)), new IOResult()]
     const result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
     if (prune && result === null) throw walkDeclined(vfs.name, name, call.path)
-    return [seenHeld(stage, call, result), new IOResult()]
+    return [seenHeld(stage, call, unfollowed(call, result)), new IOResult()]
   }
 
   /** Make the call on the backend and settle what it changed. */
@@ -4870,7 +4887,7 @@ export class Dispatcher {
       target = this.namespace.readlink(path.virtual) ?? ''
       result = row
     } else {
-      const found = this.namespace.readlink(path.virtual)
+      const found = this.namespace.readlink(path.virtual) ?? (await this.storeLink(path, issuer))
       if (found === null) throw await this.readlinkMiss(path, issuer)
       target = found
       result = found
@@ -4902,6 +4919,27 @@ export class Dispatcher {
       return
     }
     await this.changed(parent, FileChangeKind.UPDATE, null, { times: false })
+  }
+
+  /**
+   * The target of a link the path's store reports itself (a host link on a
+   * disk mount), null when the store holds none there. The store's own row is
+   * the only place such a link lives. Mirrors Python's
+   * Dispatcher._store_link.
+   */
+  private async storeLink(path: PathSpec, issuer?: symbol): Promise<string | null> {
+    if (this.namespace.tryMountFor(path.virtual) === null) return null
+    let row: FileStat | null
+    try {
+      const resolved = await this.namespace.resolve(path.virtual, false)
+      row = (await this.probeRead('stat', resolved, issuer)) as FileStat | null
+    } catch (err) {
+      if (err instanceof PolicyDenied || err instanceof PolicyError || isEnotdir(err)) return null
+      throw err
+    }
+    if (row?.type !== FileType.SYMLINK) return null
+    const target = row.extra[LINK_TARGET_KEY]
+    return typeof target === 'string' ? target : null
   }
 
   /**

@@ -16,7 +16,7 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DiskAccessor } from '../../accessor/disk.ts'
-import { type DirListing, PathSpec } from '@struktoai/mirage-core/types'
+import { type DirListing, FileType, LINK_TARGET_KEY, PathSpec } from '@struktoai/mirage-core/types'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
 import { readdir } from './readdir.ts'
@@ -54,11 +54,20 @@ describe('core/disk/readdir', () => {
     }
   })
 
-  it('leaves a host symlink out', async () => {
+  it('lists a host link inside the root as a link', async () => {
     await mkdir(join(root, 'lib'))
     await symlink('lib', join(root, 'lib64'))
     await symlink('/nowhere/python3', join(root, 'python'))
-    expect(paths(await readdir(accessor, spec('/')), '/')).toEqual(['/lib'])
+    await symlink('../outside', join(root, 'up'))
+    const listing = await readdir(accessor, spec('/'))
+    expect(paths(listing, '/')).toEqual(['/lib', '/lib64'])
+    expect(listing.entries[1]).toMatchObject({
+      type: FileType.SYMLINK,
+      extra: { [LINK_TARGET_KEY]: 'lib' },
+      size: 3,
+      mode: null,
+      fingerprint: null,
+    })
   })
 
   it('refuses a directory reached through a host symlink', async () => {

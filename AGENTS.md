@@ -265,8 +265,10 @@ databases, disk, RAM. Each backend is three layers with one name:
 `accessor/x.py` (client), `core/x/` (pure functions), `vfs/x/` (the
 `BaseVFS` subclass, whose methods are its ops, and its config model).
 `vfs/registry.py` (`known_vfs_names`, `build_vfs`) and the entry-point group
-`mirage.vfs` are the registry. A VFS never stores a symlink, reports leaf
-files only, and classifies an entry through `stat`, never by name.
+`mirage.vfs` are the registry. A VFS never creates a symlink (`ln -s`
+lands in the namespace; disk reports a host link that stays in its root as
+a link row, never following it), reports leaf files only, and classifies
+an entry through `stat`, never by name.
 
 ### POSIX layer
 
