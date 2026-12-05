@@ -263,6 +263,45 @@ function engineRefusal(
   return null
 }
 
+// The patterns of each -X file among the options (those in TYPED and the -X
+// files, in the order typed), read where it was typed, each with whether
+// --ignore-file-name-case held for its file, and the first thing diffutils'
+// option loop refuses of them: an option the engine refuses before a file, or
+// a file that cannot be read. A file read from stdin is not read here, as
+// reading stdin cannot fail; nor is any with no reader to read it. Mirrors
+// Python's `_read_in_order`.
+async function readInOrder(
+  fl: FlagView,
+  occurrences: readonly [string, ParsedFlagValue][],
+  utf8: boolean,
+  stream: ((path: PathSpec) => AsyncIterable<Uint8Array>) | null,
+): Promise<[[string, boolean][], [Uint8Array, number] | null]> {
+  const files = excludes(fl)[1][Symbol.iterator]()
+  const taken: [string, ParsedFlagValue][] = []
+  const patterns: [string, boolean][] = []
+  for (const [name, value] of occurrences) {
+    if (name !== 'exclude_from') {
+      taken.push([name, value])
+      continue
+    }
+    const refusal = engineRefusal(fl, taken, utf8)
+    if (refusal !== null) return [patterns, refusal]
+    const next = files.next()
+    if (next.done === true) continue
+    const [source, nocase] = next.value
+    if (stream === null || isStdin(source)) continue
+    let text: string
+    try {
+      text = DEC.decode(await materialize(stream(source)))
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      return [patterns, [formatFsError('diff', err, [source]), 2]]
+    }
+    for (const line of text.split('\n')) if (line !== '') patterns.push([line, nocase])
+  }
+  return [patterns, engineRefusal(fl, taken, utf8)]
+}
+
 /**
  * What diff refuses among the options typed before a refused word: its stderr
  * and exit status, or null when nothing before the word is refused.
@@ -281,37 +320,52 @@ export async function loopRefusal(
   refusals: readonly (readonly [number, string])[],
 ): Promise<[Uint8Array, number] | null> {
   const fl = new FlagView(ctx.flags, specOf('diff'))
-  const utf8 = utf8Locale(ctx.env)
   const vfs = ctx.vfs
-  const read =
+  const [, refusal] = await readInOrder(
+    fl,
+    fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...TYPED, 'exclude_from'),
+    utf8Locale(ctx.env),
     vfs === undefined
       ? null
-      : stdinStream(async function* (path: PathSpec) {
+      : async function* (path: PathSpec) {
           yield await vfs.read(path)
-        }, ctx.stdin)
-  const files = fl.asPaths('exclude_from')[Symbol.iterator]()
-  const taken: [string, ParsedFlagValue][] = []
-  for (const [name, value] of fl.occurrencesBefore(
-    refusals[0]?.[0] ?? 0,
-    ...TYPED,
-    'exclude_from',
-  )) {
-    if (name !== 'exclude_from') {
-      taken.push([name, value])
-      continue
-    }
-    const refusal = engineRefusal(fl, taken, utf8)
-    if (refusal !== null) return refusal
-    const source = files.next().value
-    if (read === null || source === undefined) continue
-    try {
-      await materialize(read(source))
-    } catch (err) {
-      if (!isFsError(err)) throw err
-      return [formatFsError('diff', err, [source]), 2]
-    }
+        },
+  )
+  return refusal
+}
+
+/**
+ * diff's options as `parseFlags` reads them, each -X file read where
+ * diffutils' option loop reads it: an option refused before the file is
+ * reported first, and so is a file that cannot be read before an option
+ * refused after it (`diff -X missing --color=bogus a b` reports the file). A
+ * file read from stdin is left to the comparison, which reads stdin through
+ * one cursor. The flags, each file read into their patterns, or diff's
+ * refusal, exit 2. Mirrors Python's `read_flags`.
+ */
+export async function readFlags(
+  bag: Record<string, FlagValue>,
+  utf8: boolean,
+  stream: (path: PathSpec) => AsyncIterable<Uint8Array>,
+): Promise<DiffFlags | IOResult> {
+  const fl = new FlagView(bag, specOf('diff'))
+  const [patterns, refusal] = await readInOrder(
+    fl,
+    fl.occurrences(...TYPED, 'exclude_from'),
+    utf8,
+    stream,
+  )
+  if (refusal !== null) {
+    const [stderr, exitCode] = refusal
+    return new IOResult({ exitCode, stderr })
   }
-  return engineRefusal(fl, taken, utf8)
+  const parsed = parseFlags(bag, utf8)
+  if (parsed instanceof IOResult) return parsed
+  return {
+    ...parsed,
+    exclude: [...parsed.exclude, ...patterns],
+    excludeFrom: parsed.excludeFrom.filter(([path]) => isStdin(path)),
+  }
 }
 
 /**

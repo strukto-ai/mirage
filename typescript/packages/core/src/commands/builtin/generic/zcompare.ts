@@ -21,7 +21,7 @@ import type { Context } from '../../config.ts'
 import { quoteText } from '../../quote.ts'
 import { isStdin, resolveSource, stdinStat } from '../utils/stream.ts'
 import { cmpGeneric, parseFlags as cmpFlags } from './cmp.ts'
-import { diffGeneric, parseFlags as diffFlags } from './diff.ts'
+import { diffGeneric, readFlags as diffFlags } from './diff.ts'
 
 const COMPRESSED_NAME = /(?:[-.]gz[^]*|[-.][zZ]|\.t[ga]z)$/
 const STRIPPED_ENDING = /(?:\.t[ga]z|[-.](?:gz|[zZ]))$/
@@ -94,7 +94,8 @@ export async function zcompareGeneric(
   command: 'zcmp' | 'zdiff',
 ): Promise<[ByteSource | null, IOResult]> {
   const cmpParsed = command === 'zcmp' ? cmpFlags(ctx.flags, texts) : null
-  const diffParsed = command === 'zdiff' ? diffFlags(ctx.flags, utf8Locale(ctx.env)) : null
+  const diffParsed =
+    command === 'zdiff' ? await diffFlags(ctx.flags, utf8Locale(ctx.env), read) : null
   if (cmpParsed instanceof IOResult) return [null, cmpParsed]
   if (diffParsed instanceof IOResult) return [null, diffParsed]
   const [only, other, extra] = paths

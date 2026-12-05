@@ -26,7 +26,7 @@ from mirage.commands.builtin.generic.diff import (
     DiffFlags,
     diff_generic,
 )
-from mirage.commands.builtin.generic.diff import parse_flags as diff_flags
+from mirage.commands.builtin.generic.diff import read_flags as diff_flags
 from mirage.commands.builtin.utils.stream import (
     is_stdin,
     resolve_source,
@@ -149,7 +149,7 @@ async def zcompare_generic(
     """
     cmp_parsed = cmp_flags(ctx.flags, texts) if command == "zcmp" else None
     diff_parsed = (
-        diff_flags(ctx.flags, utf8_locale(ctx.env))
+        await diff_flags(ctx.flags, utf8_locale(ctx.env), read)
         if command == "zdiff"
         else None
     )

@@ -16,7 +16,7 @@ from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.diff import (
     diff_generic,
     facts,
-    parse_flags,
+    read_flags,
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
@@ -35,10 +35,10 @@ async def diff(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    parsed = parse_flags(ctx.flags, utf8_locale(ctx.env))
+    files = command_files(ctx, paths)
+    parsed = await read_flags(ctx.flags, utf8_locale(ctx.env), files.read)
     if isinstance(parsed, IOResult):
         return None, parsed
-    files = command_files(ctx, paths)
     resolved = await files.resolve_glob(paths)
     return await diff_generic(
         parsed,

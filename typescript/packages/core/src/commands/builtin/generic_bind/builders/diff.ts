@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { diffGeneric, facts, parseFlags } from '../../generic/diff.ts'
+import { diffGeneric, facts, readFlags } from '../../generic/diff.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { utf8Locale } from '../../../../shell/bytes.ts'
 import type { CommandFn } from '../../../config.ts'
@@ -20,9 +20,9 @@ import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, fileSize, resolveOrEmpty } from '../files.ts'
 
 const diff: CommandFn = async (_accessor, paths, _texts, ctx) => {
-  const parsed = parseFlags(ctx.flags, utf8Locale(ctx.env))
-  if (parsed instanceof IOResult) return [null, parsed]
   const files = commandFiles(ctx, paths)
+  const parsed = await readFlags(ctx.flags, utf8Locale(ctx.env), files.read)
+  if (parsed instanceof IOResult) return [null, parsed]
   const resolved = await resolveOrEmpty(files, paths)
   return diffGeneric(
     parsed,

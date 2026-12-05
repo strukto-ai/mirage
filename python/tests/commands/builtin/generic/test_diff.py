@@ -5203,6 +5203,75 @@ GNU_DIFF = [
         "diff: missing: No such file or directory\n",
         2,
     ),
+    (
+        "printf 'a\\n' > a; "
+        "printf 'b\\n' > b; "
+        "diff -X missing --color=bogus a b",
+        "",
+        "diff: missing: No such file or directory\n",
+        2,
+    ),
+    (
+        "printf 'a\\n' > a; printf 'b\\n' > b; diff -X missing -u -c a b",
+        "",
+        "diff: missing: No such file or directory\n",
+        2,
+    ),
+    (
+        "printf 'a\\n' > a; printf 'b\\n' > b; diff -u -c -X missing a b",
+        "",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "printf 'a\\n' > a; "
+        "printf 'b\\n' > b; "
+        "mkdir dx; "
+        "diff -X dx --color=bogus a b",
+        "",
+        "diff: dx: Is a directory\n",
+        2,
+    ),
+    (
+        "mkdir d1 d2; "
+        "echo x > d1/x; "
+        "echo y > d2/x; "
+        "echo z > d1/k; "
+        "echo w > d2/k; "
+        "printf 'x\\n' > xp; "
+        "diff -r -X xp d1 d2",
+        "diff -r -X xp d1/k d2/k\n1c1\n< z\n---\n> w\n",
+        "",
+        1,
+    ),
+    (
+        "mkdir d1 d2; "
+        "echo x > d1/x; "
+        "echo y > d2/x; "
+        "echo z > d1/k; "
+        "echo w > d2/k; "
+        "printf 'X\\n' > up; "
+        "diff -r --ignore-file-name-case -X up d1 d2",
+        "diff -r --ignore-file-name-case -X up d1/k d2/k\n"
+        "1c1\n"
+        "< z\n"
+        "---\n"
+        "> w\n",
+        "",
+        1,
+    ),
+    (
+        "mkdir d1 d2; "
+        "echo x > d1/x; "
+        "echo y > d2/x; "
+        "echo z > d1/k; "
+        "echo w > d2/k; "
+        "printf 'x\\n' | diff -r -X - d1 d2",
+        "diff -r -X - d1/k d2/k\n1c1\n< z\n---\n> w\n",
+        "",
+        1,
+    ),
 ]
 
 
