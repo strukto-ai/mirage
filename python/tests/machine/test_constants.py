@@ -784,7 +784,11 @@ _FAKE_INSTALLERS = {
         f"printf '%s' '{_FUSE}' > \"$p/bin/mirage-fuse\"\n"
         '/bin/chmod +x "$p/bin/mirage-fuse"\n'
     ),
-    "curl": '#!/bin/sh\necho "curl $*" >> "$LOG"\n/bin/cat "$PACKAGE"\n',
+    "curl": (
+        '#!/bin/sh\necho "curl $*" >> "$LOG"\n'
+        '[ -z "$CUT" ] || { /usr/bin/head -c 60 "$PACKAGE"; exit 18; }\n'
+        '/bin/cat "$PACKAGE"\n'
+    ),
     "wget": '#!/bin/sh\necho "wget $*" >> "$LOG"\n/bin/cat "$PACKAGE"\n',
 }
 
@@ -900,6 +904,13 @@ def test_mirage_fuse_line_unpacks_the_npm_package(tmp_path, tool, flags):
     code, calls = _mirage_fuse_line(tmp_path, [tool], PACKAGE=package)
     assert (code, calls) == (0, [f"{tool} {flags} {MIRAGE_FUSE_PACKAGE}"])
     assert [p.name for p in (tmp_path / "home/.mirage").iterdir()] == ["bin"]
+
+
+def test_mirage_fuse_line_takes_wget_after_a_download_cut_short(tmp_path):
+    package = _mirage_fuse_package(tmp_path)
+    tools = ["curl", "wget"]
+    code, calls = _mirage_fuse_line(tmp_path, tools, PACKAGE=package, CUT="1")
+    assert (code, [call.split()[0] for call in calls]) == (0, tools)
 
 
 def test_mirage_fuse_line_fails_with_nothing_to_install_with(tmp_path):

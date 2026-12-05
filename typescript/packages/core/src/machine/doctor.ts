@@ -59,8 +59,8 @@ function present(value: string | undefined): value is string {
  *
  * A tool Mirage installs at the first mount (sshfs, and the fusermount it
  * brings, through a package manager with root or sudo; mirage-fuse with uv,
- * npm, curl or wget) is missing with no fix; one it cannot install names how
- * to put it in the image. The host serves through sshfs under `ssh` and through
+ * npm, or tar with curl or wget) is missing with no fix; one it cannot install
+ * names how to put it in the image. The host serves through sshfs under `ssh` and through
  * mirage-fuse under `mirage` and `both`; a Mac refuses `ssh` outright, so it
  * is told to take `mirage`, and what that needs is checked instead. Mirrors
  * Python's `doctor_findings`.
@@ -127,7 +127,7 @@ export function doctorFindings(
       finding(
         'mirage-fuse',
         'missing',
-        `none speaking fsproto ${String(FSPROTO_VERSION)}, and no uv, npm, curl or wget to install one`,
+        `none speaking fsproto ${String(FSPROTO_VERSION)}, and no uv, npm, or tar with curl or wget to install one`,
         MIRAGE_FUSE_FIX,
       )
   }

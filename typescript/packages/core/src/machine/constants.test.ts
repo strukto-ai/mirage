@@ -853,7 +853,10 @@ const FAKE_INSTALLERS: Record<string, string> = {
     '/bin/mkdir -p "$p/bin"\n' +
     `printf '%s' '${FUSE}' > "$p/bin/mirage-fuse"\n` +
     '/bin/chmod +x "$p/bin/mirage-fuse"\n',
-  curl: '#!/bin/sh\necho "curl $*" >> "$LOG"\n/bin/cat "$PACKAGE"\n',
+  curl:
+    '#!/bin/sh\necho "curl $*" >> "$LOG"\n' +
+    '[ -z "$CUT" ] || { /usr/bin/head -c 60 "$PACKAGE"; exit 18; }\n' +
+    '/bin/cat "$PACKAGE"\n',
   wget: '#!/bin/sh\necho "wget $*" >> "$LOG"\n/bin/cat "$PACKAGE"\n',
 }
 
@@ -944,11 +947,7 @@ describe('MIRAGE_FUSE_LINE', () => {
     })
     expect(found.stdout).toBe(fuse)
   })
-  it.each([
-    ['curl', '-fsSL'],
-    ['wget', '-qO-'],
-  ])('unpacks the npm package with %s', (tool, flags) => {
-    const dir = machine()
+  function packaged(dir: string): string {
     mkdirSync(join(dir, 'package', 'bin'), { recursive: true })
     writeFileSync(join(dir, 'package', 'package.json'), '{}')
     writeFileSync(join(dir, 'package', 'bin', 'mirage-fuse'), FUSE, { mode: 0o755 })
@@ -958,8 +957,22 @@ describe('MIRAGE_FUSE_LINE', () => {
       const path = spawnSync('/bin/sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout
       symlinkSync(path.trim(), join(dir, 'bin', name))
     }
+    return PACKAGE
+  }
+  it.each([
+    ['curl', '-fsSL'],
+    ['wget', '-qO-'],
+  ])('unpacks the npm package with %s', (tool, flags) => {
+    const dir = machine()
+    const PACKAGE = packaged(dir)
     expect(line(dir, [tool], { PACKAGE })).toEqual([0, [`${tool} ${flags} ${MIRAGE_FUSE_PACKAGE}`]])
     expect(readdirSync(join(dir, 'home', '.mirage'))).toEqual(['bin'])
+  })
+  it('takes wget after a download cut short', () => {
+    const dir = machine()
+    const PACKAGE = packaged(dir)
+    const [code, calls] = line(dir, ['curl', 'wget'], { PACKAGE, CUT: '1' })
+    expect([code, calls.map((call) => call.split(' ')[0])]).toEqual([0, ['curl', 'wget']])
   })
   it('fails with nothing to install with', () => {
     expect(line(machine(), [])).toEqual([1, []])
