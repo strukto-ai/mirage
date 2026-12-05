@@ -685,7 +685,9 @@ async function unwatched(
   if (registry.clis.get(name) !== null && session.visibility.paths !== null) return false
   const policies = registry.policies
   const sid = session.sessionId
-  return !((await policies.watchesCommand(name, sid)) || (await policies.wantsFor('postCommand', sid)))
+  return !(
+    (await policies.watchesCommand(name, sid)) || (await policies.wantsFor('postCommand', sid))
+  )
 }
 
 /**

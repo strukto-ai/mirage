@@ -525,7 +525,14 @@ describe('admission', () => {
     const session = w.sessionManager.get(w.sessionManager.defaultId)
     const answered = vi.spyOn(w.registry.policies, 'answers')
     const words = await classifyParts(['cat', '/data/x'], w.registry, session.cwd)
-    const verdict = await admit('cat', ['/data/x'], words.slice(1), session, w.registry, w.namespace)
+    const verdict = await admit(
+      'cat',
+      ['/data/x'],
+      words.slice(1),
+      session,
+      w.registry,
+      w.namespace,
+    )
     expect(verdict).toBeInstanceOf(Admitted)
     const admitted = verdict as Admitted
     expect([...admitted.judged]).toEqual(['/data/x'])
