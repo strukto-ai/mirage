@@ -51,34 +51,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `hubspot` installed
       List records. --type: Object type, such as contacts or deals. --properties: Properties to read, separated by commas. --limit: Most rows to read, up to 100. --after: Cursor of the page to read. --format: How to print the result (default jsonl).
     hubspot objects get [id...] --type str [--properties str] [--format jsonl|json|table]
       Read records by ID. --type: Object type, such as contacts or deals. --properties: Properties to read, separated by commas. --format: How to print the result (default jsonl).
-    hubspot objects search --type str [--filter str (repeat: --filter a --filter b)] [--properties str] [--sort str] [--sort-dir asc|desc] [--limit int] [--after str] [--format jsonl|json|table]
-      Find records by their properties. --type: Object type, such as contacts or deals. --filter: Conditions joined by AND, such as amount>1000; repeat for OR. --properties: Properties to read, separated by commas. --sort: Property to sort by. --sort-dir: Sort direction (default desc). --limit: Most rows to read, up to 100. --after: Cursor of the page to read. --format: How to print the result (default jsonl).
-    hubspot objects count --type str [--filter str (repeat: --filter a --filter b)] [--format jsonl|json|table]
-      Count records. --type: Object type, such as contacts or deals. --filter: Conditions joined by AND, such as amount>1000; repeat for OR. --format: How to print the result (default jsonl).
-    hubspot objects create --type str [--property str (repeat: --property a --property b)] [--dry-run] [--format jsonl|json|table]
-      Create records. --type: Object type, such as contacts or deals. --property: name=value to set, repeatable. --dry-run: Show the change without making it. --format: How to print the result (default jsonl).
-    hubspot objects update [id...] --type str [--property str (repeat: --property a --property b)] [--dry-run] [--digest str] [--confirm str] [--format jsonl|json|table]
-      Change records, after a --dry-run. --type: Object type, such as contacts or deals. --property: name=value to set, repeatable. --dry-run: Show the change without making it. --digest: Digest the --dry-run printed. --confirm: Record ID, or the number of records. --format: How to print the result (default jsonl).
-    hubspot properties list --type str [--format jsonl|json|table]
-      List properties. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot properties get [name...] --type str [--format jsonl|json|table]
-      Read a property. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot properties options-list [name...] --type str [--format jsonl|json|table]
-      List the values a property allows. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot pipelines list --type str [--format jsonl|json|table]
-      List pipelines. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot pipelines get [id...] --type str [--format jsonl|json|table]
-      Read a pipeline. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot pipelines stages --type str --pipeline str [--format jsonl|json|table]
-      List a pipeline's stages. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot associations list --from str --to str [--limit int] [--after str] [--format jsonl|json|table]
-      List the records linked to one. --from: Record, such as contacts:123. --to: Object type of the linked records. --limit: Most rows to read, up to 100. --after: Cursor of the page to read. --format: How to print the result (default jsonl).
-    hubspot associations create [--from str] [--to str] [--format jsonl|json|table]
-      Link records. --from: Record, such as contacts:123. --to: Record, such as deals:456. --format: How to print the result (default jsonl).
-    hubspot owners list [--format jsonl|json|table]
-      List owners. --format: How to print the result (default jsonl).
-    hubspot activities list [--contact str] [--deal str] [--company str] [--ticket str] [--type str] [--record str] [--activity-type CALL|EMAIL|NOTE|MEETING|TASK] [--limit int] [--format jsonl|json|table]
-      List a record's activities, newest first. --type: Object type of --record. --record: ID of any record. --activity-type: Only this kind of activity. --limit: Most activities (default 100). --format: How to print the result (default jsonl).
+    … 14 more subcommands, one line each
     ```
   </Tab>
   <Tab title="Raw">
@@ -103,34 +76,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `hubspot` installed
       List records. --type: Object type, such as contacts or deals. --properties: Properties to read, separated by commas. --limit: Most rows to read, up to 100. --after: Cursor of the page to read. --format: How to print the result (default jsonl).
     hubspot objects get [id...] --type str [--properties str] [--format jsonl|json|table]
       Read records by ID. --type: Object type, such as contacts or deals. --properties: Properties to read, separated by commas. --format: How to print the result (default jsonl).
-    hubspot objects search --type str [--filter str (repeat: --filter a --filter b)] [--properties str] [--sort str] [--sort-dir asc|desc] [--limit int] [--after str] [--format jsonl|json|table]
-      Find records by their properties. --type: Object type, such as contacts or deals. --filter: Conditions joined by AND, such as amount>1000; repeat for OR. --properties: Properties to read, separated by commas. --sort: Property to sort by. --sort-dir: Sort direction (default desc). --limit: Most rows to read, up to 100. --after: Cursor of the page to read. --format: How to print the result (default jsonl).
-    hubspot objects count --type str [--filter str (repeat: --filter a --filter b)] [--format jsonl|json|table]
-      Count records. --type: Object type, such as contacts or deals. --filter: Conditions joined by AND, such as amount>1000; repeat for OR. --format: How to print the result (default jsonl).
-    hubspot objects create --type str [--property str (repeat: --property a --property b)] [--dry-run] [--format jsonl|json|table]
-      Create records. --type: Object type, such as contacts or deals. --property: name=value to set, repeatable. --dry-run: Show the change without making it. --format: How to print the result (default jsonl).
-    hubspot objects update [id...] --type str [--property str (repeat: --property a --property b)] [--dry-run] [--digest str] [--confirm str] [--format jsonl|json|table]
-      Change records, after a --dry-run. --type: Object type, such as contacts or deals. --property: name=value to set, repeatable. --dry-run: Show the change without making it. --digest: Digest the --dry-run printed. --confirm: Record ID, or the number of records. --format: How to print the result (default jsonl).
-    hubspot properties list --type str [--format jsonl|json|table]
-      List properties. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot properties get [name...] --type str [--format jsonl|json|table]
-      Read a property. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot properties options-list [name...] --type str [--format jsonl|json|table]
-      List the values a property allows. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot pipelines list --type str [--format jsonl|json|table]
-      List pipelines. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot pipelines get [id...] --type str [--format jsonl|json|table]
-      Read a pipeline. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot pipelines stages --type str --pipeline str [--format jsonl|json|table]
-      List a pipeline's stages. --type: Object type, such as contacts or deals. --format: How to print the result (default jsonl).
-    hubspot associations list --from str --to str [--limit int] [--after str] [--format jsonl|json|table]
-      List the records linked to one. --from: Record, such as contacts:123. --to: Object type of the linked records. --limit: Most rows to read, up to 100. --after: Cursor of the page to read. --format: How to print the result (default jsonl).
-    hubspot associations create [--from str] [--to str] [--format jsonl|json|table]
-      Link records. --from: Record, such as contacts:123. --to: Record, such as deals:456. --format: How to print the result (default jsonl).
-    hubspot owners list [--format jsonl|json|table]
-      List owners. --format: How to print the result (default jsonl).
-    hubspot activities list [--contact str] [--deal str] [--company str] [--ticket str] [--type str] [--record str] [--activity-type CALL|EMAIL|NOTE|MEETING|TASK] [--limit int] [--format jsonl|json|table]
-      List a record's activities, newest first. --type: Object type of --record. --record: ID of any record. --activity-type: Only this kind of activity. --limit: Most activities (default 100). --format: How to print the result (default jsonl).
+    … 14 more subcommands, one line each
     ```
   </Tab>
 </Tabs>

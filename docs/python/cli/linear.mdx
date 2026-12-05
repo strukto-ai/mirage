@@ -51,60 +51,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `linear` installed.
       Get one team by key, name, or ID.
     linear team members [TEXT...]
       List a team's members.
-    linear issue list --team str
-      List a team's issues. --team: Team key, name, or ID.
-    linear issue get [TEXT...]
-      Get one issue by key or ID.
-    linear issue create --team str --title str [--description str] [--assignee str] [--state str] [--priority int] [--label str (repeat: --label a --label b)] [--due-date str] [--parent str]
-      Create an issue. --team: Team key, name, or ID. --description: Body text (or pipe via stdin). --assignee: Assignee, by email or user ID. --state: Workflow state name on the issue's team. --priority: 0=none, 1=urgent, 2=high, 3=medium, 4=low. --label: Label name, repeatable. --due-date: Due date (YYYY-MM-DD). --parent: Parent issue key or ID.
-    linear issue update [TEXT...] [--title str] [--description str] [--assignee str] [--state str] [--priority int] [--label str (repeat: --label a --label b)] [--due-date str] [--parent str] [--clear-due-date] [--clear-parent]
-      Update an issue. --description: Body text (or pipe via stdin). --assignee: Assignee, by email or user ID. --state: Workflow state name on the issue's team. --priority: 0=none, 1=urgent, 2=high, 3=medium, 4=low. --label: Label name, repeatable. --due-date: Due date (YYYY-MM-DD). --parent: Parent issue key or ID. --clear-due-date: Remove the due date. --clear-parent: Remove the parent issue.
-    linear issue assign [TEXT...] [--assignee-id str] [--assignee-email str]
-      Assign an issue to a user.
-    linear issue transition [TEXT...] [--state-id str] [--state-name str]
-      Move an issue to a workflow state.
-    linear issue set-priority [TEXT...] --priority int
-      Set an issue's priority. --priority: 0=none, 1=urgent, 2=high, 3=medium, 4=low.
-    linear issue set-project [TEXT...] [--project str] [--project-name str]
-      Attach an issue to a project. --project-name: Project name, looked up on the issue's team.
-    linear issue relation add ISSUE RELATION RELATED
-      Create an issue relation.
-    linear issue relation list ISSUE
-      List incoming and outgoing relations.
-    linear issue relation delete ISSUE RELATION RELATED [--yes]
-      Delete an issue relation. --yes: Confirm relation deletion.
-    linear issue add-label [TEXT...] [--label str] [--label-name str]
-      Add a label to an issue. --label-name: Label name, looked up on the issue's team.
-    linear issue remove-label [TEXT...] [--label str] [--label-name str]
-      Remove a label from an issue. --label-name: Label name, looked up on the issue's team.
-    linear project list --team str
-      List a team's projects. --team: Team key, name, or ID.
-    linear project get [TEXT...] --team str
-      Get one project by ID. --team: Team key, name, or ID.
-    linear cycle list --team str
-      List a team's cycles. --team: Team key, name, or ID.
-    linear cycle current --team str
-      Get a team's current cycle. --team: Team key, name, or ID.
-    linear cycle get [TEXT...] --team str
-      Get one cycle by ID. --team: Team key, name, or ID.
-    linear label list --team str
-      List a team's labels. --team: Team key, name, or ID.
-    linear comment list [TEXT...]
-      List an issue's comments.
-    linear comment add [TEXT...] [--body str]
-      Comment on an issue. --body: Comment text (or pipe via stdin).
-    linear comment update --comment str [--body str]
-      Edit a comment. --body: Comment text (or pipe via stdin).
-    linear user list
-      List workspace users.
-    linear user get [TEXT...]
-      Get one user by email.
-    linear document list --team str
-      List a team's documents. --team: Team key, name, or ID.
-    linear document get [TEXT...] --team str
-      Get one document by ID. --team: Team key, name, or ID.
-    linear search [TEXT...] [--query str]
-      Search issues by text.
+    … 27 more subcommands, one line each
     ```
   </Tab>
   <Tab title="Raw">
@@ -129,60 +76,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `linear` installed.
       Get one team by key, name, or ID.
     linear team members [TEXT...]
       List a team's members.
-    linear issue list --team str
-      List a team's issues. --team: Team key, name, or ID.
-    linear issue get [TEXT...]
-      Get one issue by key or ID.
-    linear issue create --team str --title str [--description str] [--assignee str] [--state str] [--priority int] [--label str (repeat: --label a --label b)] [--due-date str] [--parent str]
-      Create an issue. --team: Team key, name, or ID. --description: Body text (or pipe via stdin). --assignee: Assignee, by email or user ID. --state: Workflow state name on the issue's team. --priority: 0=none, 1=urgent, 2=high, 3=medium, 4=low. --label: Label name, repeatable. --due-date: Due date (YYYY-MM-DD). --parent: Parent issue key or ID.
-    linear issue update [TEXT...] [--title str] [--description str] [--assignee str] [--state str] [--priority int] [--label str (repeat: --label a --label b)] [--due-date str] [--parent str] [--clear-due-date] [--clear-parent]
-      Update an issue. --description: Body text (or pipe via stdin). --assignee: Assignee, by email or user ID. --state: Workflow state name on the issue's team. --priority: 0=none, 1=urgent, 2=high, 3=medium, 4=low. --label: Label name, repeatable. --due-date: Due date (YYYY-MM-DD). --parent: Parent issue key or ID. --clear-due-date: Remove the due date. --clear-parent: Remove the parent issue.
-    linear issue assign [TEXT...] [--assignee-id str] [--assignee-email str]
-      Assign an issue to a user.
-    linear issue transition [TEXT...] [--state-id str] [--state-name str]
-      Move an issue to a workflow state.
-    linear issue set-priority [TEXT...] --priority int
-      Set an issue's priority. --priority: 0=none, 1=urgent, 2=high, 3=medium, 4=low.
-    linear issue set-project [TEXT...] [--project str] [--project-name str]
-      Attach an issue to a project. --project-name: Project name, looked up on the issue's team.
-    linear issue relation add ISSUE RELATION RELATED
-      Create an issue relation.
-    linear issue relation list ISSUE
-      List incoming and outgoing relations.
-    linear issue relation delete ISSUE RELATION RELATED [--yes]
-      Delete an issue relation. --yes: Confirm relation deletion.
-    linear issue add-label [TEXT...] [--label str] [--label-name str]
-      Add a label to an issue. --label-name: Label name, looked up on the issue's team.
-    linear issue remove-label [TEXT...] [--label str] [--label-name str]
-      Remove a label from an issue. --label-name: Label name, looked up on the issue's team.
-    linear project list --team str
-      List a team's projects. --team: Team key, name, or ID.
-    linear project get [TEXT...] --team str
-      Get one project by ID. --team: Team key, name, or ID.
-    linear cycle list --team str
-      List a team's cycles. --team: Team key, name, or ID.
-    linear cycle current --team str
-      Get a team's current cycle. --team: Team key, name, or ID.
-    linear cycle get [TEXT...] --team str
-      Get one cycle by ID. --team: Team key, name, or ID.
-    linear label list --team str
-      List a team's labels. --team: Team key, name, or ID.
-    linear comment list [TEXT...]
-      List an issue's comments.
-    linear comment add [TEXT...] [--body str]
-      Comment on an issue. --body: Comment text (or pipe via stdin).
-    linear comment update --comment str [--body str]
-      Edit a comment. --body: Comment text (or pipe via stdin).
-    linear user list
-      List workspace users.
-    linear user get [TEXT...]
-      Get one user by email.
-    linear document list --team str
-      List a team's documents. --team: Team key, name, or ID.
-    linear document get [TEXT...] --team str
-      Get one document by ID. --team: Team key, name, or ID.
-    linear search [TEXT...] [--query str]
-      Search issues by text.
+    … 27 more subcommands, one line each
     ```
   </Tab>
 </Tabs>

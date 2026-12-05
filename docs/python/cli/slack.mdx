@@ -51,40 +51,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `slack` installed.
       Replace the text of a message.
     slack delete-message --channel str --ts str
       Delete a message.
-    slack upload-file --channel str --file path [--initial-comment str] [--thread-ts str]
-      Share a workspace file in a channel or thread. --file: Workspace file to upload. --initial-comment: Message posted with the file. --thread-ts: Share in this thread.
-    slack read-messages --channel str [--thread-ts str] [--after str] [--before str] [--limit int=20]
-      Read the most recent messages of a channel, DM or thread. --channel: Channel or DM ID, or a user ID for their DM. --thread-ts: Read this thread. --after: Only messages after this ts. --before: Only messages before this ts. --limit: Max messages.
-    slack open-conversation --users str
-      Open a DM or group DM. --users: User IDs, comma-separated.
-    slack list-channels [--query str] [--types str=public_channel,private_channel]
-      List channels, optionally filtered. --query: Name filter. --types: Slack conversation types.
-    slack schedule-message --channel str --text str --post-at int [--thread-ts str]
-      Post a message later. --post-at: When to post, in Unix seconds. --thread-ts: Reply in this thread.
-    slack list-scheduled-messages [--channel str]
-      List messages waiting to be posted. --channel: Only in this channel.
-    slack delete-scheduled-message --channel str --id str
-      Cancel a message waiting to be posted.
-    slack react --channel str --ts str --emoji str
-      Add an emoji reaction to a message. --emoji: Emoji name without colons.
-    slack reactions --channel str --ts str
-      List the reactions on a message.
-    slack pin-message --channel str --ts str
-      Pin a message to its channel.
-    slack unpin-message --channel str --ts str
-      Remove a pin from a message.
-    slack list-pins --channel str
-      List the pinned items of a channel.
-    slack member-info [--user str]
-      Fetch one user's profile. --user: User ID (default: your own).
-    slack list-members [--query str] [--channel str]
-      List workspace members, optionally filtered. --query: Name or email filter. --channel: Only this channel's members.
-    slack list-files [--channel str] [--user str] [--count int] [--page int]
-      List shared files, newest first. --channel: Only files shared here. --user: Only files this user shared. --count: Results per page (default 100). --page: 1-based page number (default 1).
-    slack emoji-list
-      List the workspace's custom emoji.
-    slack search --query str [--count int] [--page int]
-      Search messages with Slack query operators. --query: Slack search query (supports operators like 'from:@user', 'in:#channel'). --count: Results per page (1-100, default 20). --page: 1-based page number (default 1).
+    … 17 more subcommands, one line each
     ```
   </Tab>
   <Tab title="Raw">
@@ -109,40 +76,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `slack` installed.
       Replace the text of a message.
     slack delete-message --channel str --ts str
       Delete a message.
-    slack upload-file --channel str --file path [--initial-comment str] [--thread-ts str]
-      Share a workspace file in a channel or thread. --file: Workspace file to upload. --initial-comment: Message posted with the file. --thread-ts: Share in this thread.
-    slack read-messages --channel str [--thread-ts str] [--after str] [--before str] [--limit int=20]
-      Read the most recent messages of a channel, DM or thread. --channel: Channel or DM ID, or a user ID for their DM. --thread-ts: Read this thread. --after: Only messages after this ts. --before: Only messages before this ts. --limit: Max messages.
-    slack open-conversation --users str
-      Open a DM or group DM. --users: User IDs, comma-separated.
-    slack list-channels [--query str] [--types str=public_channel,private_channel]
-      List channels, optionally filtered. --query: Name filter. --types: Slack conversation types.
-    slack schedule-message --channel str --text str --post-at int [--thread-ts str]
-      Post a message later. --post-at: When to post, in Unix seconds. --thread-ts: Reply in this thread.
-    slack list-scheduled-messages [--channel str]
-      List messages waiting to be posted. --channel: Only in this channel.
-    slack delete-scheduled-message --channel str --id str
-      Cancel a message waiting to be posted.
-    slack react --channel str --ts str --emoji str
-      Add an emoji reaction to a message. --emoji: Emoji name without colons.
-    slack reactions --channel str --ts str
-      List the reactions on a message.
-    slack pin-message --channel str --ts str
-      Pin a message to its channel.
-    slack unpin-message --channel str --ts str
-      Remove a pin from a message.
-    slack list-pins --channel str
-      List the pinned items of a channel.
-    slack member-info [--user str]
-      Fetch one user's profile. --user: User ID (default: your own).
-    slack list-members [--query str] [--channel str]
-      List workspace members, optionally filtered. --query: Name or email filter. --channel: Only this channel's members.
-    slack list-files [--channel str] [--user str] [--count int] [--page int]
-      List shared files, newest first. --channel: Only files shared here. --user: Only files this user shared. --count: Results per page (default 100). --page: 1-based page number (default 1).
-    slack emoji-list
-      List the workspace's custom emoji.
-    slack search --query str [--count int] [--page int]
-      Search messages with Slack query operators. --query: Slack search query (supports operators like 'from:@user', 'in:#channel'). --count: Results per page (1-100, default 20). --page: 1-based page number (default 1).
+    … 17 more subcommands, one line each
     ```
   </Tab>
 </Tabs>

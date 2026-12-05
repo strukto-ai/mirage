@@ -129,6 +129,8 @@ TOKEN = re.compile(
 CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 FRONTMATTER = re.compile(r"\A---\n.*?\n---\n+", re.S)
 FENCE = re.compile(r"^`{3,}")
+# The subcommands a CLI page shows of its SKILL.md entries.
+EXCERPT = 3
 BOX = (
     '<div className="rounded-xl border border-gray-200 dark:border-gray-800 '
     'px-5 my-4">'
@@ -670,6 +672,35 @@ def rendered(markdown: str) -> str:
     return "\n".join(lines)
 
 
+def excerpt(markdown: str) -> str:
+    """``markdown`` with each SKILL.md CLI's entries cut to the first
+    ``EXCERPT`` subcommands and a line counting the rest.
+
+    Args:
+        markdown (str): A SKILL.md.
+    """
+    lines: list[str] = []
+    entry = False
+    shown = hidden = 0
+    for line in markdown.split("\n"):
+        if entry and not line:
+            if hidden:
+                noun = "subcommand" if hidden == 1 else "subcommands"
+                lines.append(f"… {hidden} more {noun}, one line each")
+            entry = False
+        if entry:
+            shown += not line.startswith("  ")
+            if shown > EXCERPT:
+                hidden += not line.startswith("  ")
+                continue
+        elif "\n# Commands\n" in markdown and re.fullmatch(
+            r"## [^`\s]+", line
+        ):
+            entry, shown, hidden = True, 0, 0
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def tabs(markdown: str) -> str:
     """``markdown`` rendered in one tab and as its source in another,
     boxed apart from the page around it.
@@ -743,13 +774,14 @@ async def _skill_md(name: str) -> str:
 
 def skill_md(name: str, omit: frozenset[str] = frozenset()) -> Rendered:
     """Render the SKILL.md a workspace with only ``name`` installed
-    answers, rendered and raw, one tab each.
+    answers, its entries cut to an excerpt, rendered and raw, one tab
+    each.
 
     Args:
         name (str): The bundled CLI.
         omit (frozenset[str]): Nothing can be left out of a document.
     """
-    markdown = asyncio.run(_skill_md(name))
+    markdown = excerpt(asyncio.run(_skill_md(name)))
     return Rendered(tabs(markdown.rstrip("\n")), [], sorted(omit))
 
 
@@ -870,6 +902,12 @@ def selftest() -> None:
     document = "---\nname: x\n---\n\n# T\n\n```text\n# kept\n```\n\n## S"
     assert rendered(document) == "**T**\n\n```text\n# kept\n```\n\n**S**"
     assert tabs(document).count("    # kept") == 2
+    entries = "".join(f"x v{i}\n  Do {i}.\n" for i in range(5))
+    assert excerpt(f"---\n---\n\n# Commands\n\n## x\n{entries}\n") == (
+        "---\n---\n\n# Commands\n\n## x\n"
+        "x v0\n  Do 0.\nx v1\n  Do 1.\nx v2\n  Do 2.\n"
+        "… 2 more subcommands, one line each\n\n"
+    )
     skill = (
         "---\nname: x\n---\n\n# Commands\n\nx\n\n## x\nx run\n  Run.\n\n## `y`"
     )
