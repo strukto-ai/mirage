@@ -243,6 +243,8 @@ class FakePty {
   // The pid a connection joined after a pause, and whether it has gone since.
   joined: number | null = null
   gone = false
+  // What an input on its way waits for before the pause fails it.
+  late: Promise<void> | null = null
 
   create(opts: {
     cols: number
@@ -282,8 +284,9 @@ class FakePty {
     this.onData(new TextEncoder().encode(data))
   }
 
-  sendInput(pid: number, data: Uint8Array): Promise<void> {
+  async sendInput(pid: number, data: Uint8Array): Promise<void> {
     expect(pid).toBe(this.pid)
+    if (this.late !== null) await this.late
     if (this.asleep) return Promise.reject(new FakeSandboxNotRunningError('paused'))
     if (this.refuse) return Promise.reject(new Error('the machine went away'))
     this.sent.push(data)
@@ -941,6 +944,46 @@ describe('E2BMachine started by Mirage', () => {
     const first = await reader.read()
     const second = await reader.read()
     expect([first, second].map(({ value }) => DEC.decode(value))).toEqual(['\u0000sftp', 'reply'])
+  })
+  it('sends an input that fails once its pipe is joined again there', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    const machine = startable(new MapMemory())
+    await machine.ensureConnected()
+    const pty = FakeMachine.last.pty
+    const pipe = await machine.openPipe('exec mirage-fuse')
+    await busyWith(machine, () => Promise.resolve())
+    await settled()
+    let fail: () => void = () => undefined
+    pty.late = new Promise((resolve) => {
+      fail = resolve
+    })
+    pipe.writer.write(new TextEncoder().encode('changed a.txt'))
+    await settled()
+    now.mockReturnValue(1_000 + IDLE_TIMEOUT_SECONDS * 1000)
+    pty.pause()
+    await machine.ensureConnected()
+    fail()
+    await settled()
+    expect(FakeMachine.last.pty.sent.map((data) => DEC.decode(data))).toEqual(['changed a.txt'])
+  })
+  it('keeps a pipe through a pause that beats the busy timeout', async () => {
+    const machine = startable(new MapMemory())
+    await machine.ensureConnected()
+    const pty = FakeMachine.last.pty
+    const pipe = await machine.openPipe('exec mirage-fuse')
+    await busyWith(machine, () => Promise.resolve())
+    await settled()
+    vi.spyOn(FakeMachine, 'setTimeout').mockImplementation(async () => {
+      pty.pause()
+      await settled()
+      throw new FakeSandboxNotRunningError('paused')
+    })
+    await busyWith(machine, async () => {
+      await machine.ensureConnected()
+      pipe.writer.write(new TextEncoder().encode('changed a.txt'))
+      await settled()
+    })
+    expect(FakeMachine.last.pty.sent.map((data) => DEC.decode(data))).toEqual(['changed a.txt'])
   })
   it('ends a pipe whose program is gone after a pause', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)

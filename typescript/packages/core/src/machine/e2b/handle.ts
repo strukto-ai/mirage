@@ -231,6 +231,9 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
   // Whether the sandbox paused itself since its last work and is being reached
   // again: the pipes it held are joined again once it answers.
   private resuming = false
+  // Whether work came while the idle timeout ran, its busy timeout not landed
+  // yet: the sandbox may have paused first.
+  private landing = false
   // What joins each open pipe again after a pause: its program, frozen with
   // the sandbox's memory, still runs.
   private readonly pipes = new Set<() => Promise<void>>()
@@ -484,7 +487,12 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       this.idleAt = null
       this.push(BUSY_TIMEOUT_SECONDS)
       if (waking && this.pushing !== null) {
-        await this.pushing
+        this.landing = true
+        try {
+          await this.pushing
+        } finally {
+          this.landing = false
+        }
         if (this.missed) this.asleep = true
       }
     }
@@ -528,7 +536,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
   private sleeps(sdk: E2bSdk, error: unknown): boolean {
     return (
       error instanceof sdk.SandboxNotRunningError &&
-      (this.idleAt !== null || this.asleep || this.resuming)
+      (this.idleAt !== null || this.landing || this.asleep || this.resuming)
     )
   }
 
@@ -915,10 +923,13 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
           await held
           continue
         }
+        const mine = turn
         try {
           await this.sandbox?.pty.sendInput(handle.pid, data)
           return
         } catch (err) {
+          // Joined again since, so it is sent there.
+          if (mine !== turn) continue
           if (!this.sleeps(sdk, err)) throw err
           hold()
         }

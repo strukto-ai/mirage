@@ -231,6 +231,8 @@ class FakePty:
         self.asleep = False
         self.joined = None
         self.gone = False
+        # What an input on its way waits for before the pause fails it.
+        self.late = None
 
     async def create(self, size, *, on_data, timeout):
         self.created = (size.rows, size.cols, timeout)
@@ -251,6 +253,8 @@ class FakePty:
 
     async def send_stdin(self, pid, data):
         assert pid == self.handle.pid
+        if self.late is not None:
+            await self.late.wait()
         if self.asleep:
             raise SandboxNotRunningException("paused")
         if self.refuse:
@@ -904,8 +908,9 @@ async def test_a_connect_after_the_idle_timeout_resumes_with_no_work(
     assert [sid for sid, _ in FakeMachine.connected] == ["sb-new-1"]
 
 
-async def _idle_pipe(monkeypatch):
-    """A started sandbox that paused with a pipe open."""
+async def _idle_pipe(monkeypatch, late=None):
+    """A started sandbox that paused with a pipe open, and an input on its
+    way there under ``late``."""
     clock = [1000.0]
     monkeypatch.setattr(e2b_handle, "monotonic", lambda: clock[0])
     machine = _startable(MapMemory())
@@ -915,6 +920,10 @@ async def _idle_pipe(monkeypatch):
     async with machine._at_work():
         pass
     await _settled()
+    if late is not None:
+        pty.late = late
+        pipe.writer.write(b"changed a.txt")
+        await _settled()
     clock[0] += IDLE_TIMEOUT_SECONDS
     pty.pause()
     return machine, pty, pipe
@@ -935,6 +944,43 @@ async def test_a_pipe_outlives_a_pause_and_sends_what_it_was_written(
     assert (woken.joined, woken.sent) == (7, [b"changed a.txt"])
     woken.on_data(b"reply")
     assert await pipe.reader.readexactly(10) == b"\x00sftpreply"
+
+
+@pytest.mark.asyncio
+async def test_an_input_that_fails_once_its_pipe_is_joined_again_is_sent_there(
+    monkeypatch,
+):
+    late = asyncio.Event()
+    machine, _, _ = await _idle_pipe(monkeypatch, late)
+    await machine.ensure_connected()
+    late.set()
+    await _settled()
+    assert FakeMachine.last.pty.sent == [b"changed a.txt"]
+
+
+@pytest.mark.asyncio
+async def test_a_pipe_outlives_a_pause_that_beats_the_busy_timeout(
+    monkeypatch,
+):
+    machine = _startable(MapMemory())
+    await machine.ensure_connected()
+    pty = FakeMachine.last.pty
+    pipe = await machine.open_pipe("exec mirage-fuse")
+    async with machine._at_work():
+        pass
+    await _settled()
+
+    async def paused_first(*args, **kwargs):
+        pty.pause()
+        await _settled()
+        raise SandboxNotFoundException("paused")
+
+    monkeypatch.setattr(FakeMachine, "set_timeout", paused_first)
+    async with machine._at_work():
+        await machine.ensure_connected()
+        pipe.writer.write(b"changed a.txt")
+        await _settled()
+    assert FakeMachine.last.pty.sent == [b"changed a.txt"]
 
 
 @pytest.mark.asyncio

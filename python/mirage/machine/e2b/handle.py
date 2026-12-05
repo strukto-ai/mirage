@@ -217,6 +217,9 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         # Whether the sandbox paused itself since its last work and is being
         # reached again: the pipes it held are joined again once it answers.
         self._resuming = False
+        # Whether work came while the idle timeout ran, its busy timeout not
+        # landed yet: the sandbox may have paused first.
+        self._landing = False
         # What joins each open pipe again after a pause: its program, frozen
         # with the sandbox's memory, still runs.
         self._pipes: set[Callable[[], Awaitable[None]]] = set()
@@ -523,7 +526,11 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             self._idle_at = None
             self._push(BUSY_TIMEOUT_SECONDS)
             if waking and self._pushing is not None:
-                await asyncio.shield(self._pushing)
+                self._landing = True
+                try:
+                    await asyncio.shield(self._pushing)
+                finally:
+                    self._landing = False
                 if self._missed:
                     self._asleep = True
         if self._refresher is None:
@@ -566,7 +573,10 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             exc (BaseException): what an SDK call raised.
         """
         return isinstance(exc, self._sdk.SandboxNotRunningException) and (
-            self._idle_at is not None or self._asleep or self._resuming
+            self._idle_at is not None
+            or self._landing
+            or self._asleep
+            or self._resuming
         )
 
     async def _rejoin(self) -> None:
@@ -926,10 +936,14 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                 await awake.wait()
                 if closed:
                     return
+                mine = turn
                 try:
                     await self._sandbox.pty.send_stdin(handle.pid, data)
                     return
                 except Exception as exc:
+                    if mine != turn:
+                        # Joined again since, so it is sent there.
+                        continue
                     if not self._sleeps(exc):
                         raise
                     awake.clear()
