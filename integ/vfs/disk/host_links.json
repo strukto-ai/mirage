@@ -199,8 +199,19 @@
       }
     },
     {
-      "id": "disk_host_links_file",
+      "id": "disk_host_links_ls_dereferenced_itself",
       "seq": 19,
+      "targets": ["disk-host-links"],
+      "command": "ls -dL /data/file-link",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "ls: cannot access '/data/file-link': No such file or directory\n"
+      }
+    },
+    {
+      "id": "disk_host_links_file",
+      "seq": 20,
       "targets": ["disk-host-links"],
       "command": "file /data/file-link /data/dir-link",
       "expect": {
@@ -211,7 +222,7 @@
     },
     {
       "id": "disk_host_links_slash_not_a_link",
-      "seq": 20,
+      "seq": 21,
       "targets": ["disk-host-links"],
       "command": "test -L /data/file-link/ || echo followed",
       "expect": {
@@ -222,7 +233,7 @@
     },
     {
       "id": "disk_host_links_namespace",
-      "seq": 21,
+      "seq": 22,
       "targets": ["disk-host-links"],
       "command": "ln -s /data/plain.txt /data/virtual-link && cat /data/virtual-link",
       "expect": {
@@ -233,7 +244,7 @@
     },
     {
       "id": "disk_git_links_status",
-      "seq": 22,
+      "seq": 23,
       "targets": ["disk-git-links"],
       "command": "git -C /repo status --porcelain",
       "expect": {
@@ -244,7 +255,7 @@
     },
     {
       "id": "disk_git_links_add_all",
-      "seq": 23,
+      "seq": 24,
       "targets": ["disk-git-links"],
       "command": "cd /repo && git add -A && git diff --cached --name-status && git status --porcelain && git ls-files -s",
       "expect": {
