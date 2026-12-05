@@ -26,6 +26,7 @@ import {
   isEfbig,
   isEnoent,
   isMissError,
+  isNoMount,
   isRefusal,
 } from '../../../../errors/fs.ts'
 import { readPrefix } from '../../../../io/cooperative.ts'
@@ -107,7 +108,7 @@ async function storeLink(ctx: CondContext, where: string): Promise<boolean> {
     const [row] = await ctx.dispatch('stat', PathSpec.fromStrPath(where), [], { nofollow: true })
     return (row as FileStat | null)?.type === FileType.SYMLINK
   } catch (err) {
-    if (isMissError(err) || isEacces(err)) return false
+    if (isMissError(err) || isNoMount(err) || isEacces(err)) return false
     throw err
   }
 }

@@ -38,7 +38,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.classify import is_entry_error
 from mirage.errors.constants import MISS_ERRORS
-from mirage.errors.fs import fs_strerror, strerror_of
+from mirage.errors.fs import enoent, fs_strerror, strerror_of
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import DotWalkError, DotWalkLoop, FsCondition
 from mirage.io.types import ByteSource, IOResult
@@ -1338,6 +1338,7 @@ async def _operand_row(
     links: LinkView | None,
     child_mounts: ChildMounts | None,
     stdin: ByteSource | None = None,
+    deref: bool = False,
 ) -> FileStat | LsWarning:
     """The row ``ls -d`` prints for one operand, or why it cannot.
 
@@ -1349,6 +1350,9 @@ async def _operand_row(
             names, which make a path no backend serves a directory.
         stdin (ByteSource | None): standard input, which the links
             naming it lead to.
+        deref (bool): -L; the namespace has followed its own links
+            already, so a link row left is one its store reports, which
+            is never followed and answers as nothing there.
     """
     link_row = _link_row(path, links, stdin)
     if link_row is not None:
@@ -1367,6 +1371,11 @@ async def _operand_row(
             return FileStat(name=path.raw_path, type=FileType.DIRECTORY)
         return LsWarning(
             f"ls: cannot access '{path.raw_path}': {_err_text(exc)}", True
+        )
+    if deref and listed.type is FileType.SYMLINK:
+        return LsWarning(
+            f"ls: cannot access '{path.raw_path}': {strerror_of(enoent(path))}",
+            True,
         )
     # GNU ls -d prints the operand as given.
     return replace(listed, name=path.raw_path)
@@ -1778,7 +1787,9 @@ async def ls(
         rows: list[FileStat] = []
         row_hrefs: list[str] = []
         for p in paths:
-            row = await _operand_row(p, stat, links, child_mounts, stdin)
+            row = await _operand_row(
+                p, stat, links, child_mounts, stdin, deref
+            )
             if isinstance(row, LsWarning):
                 warnings.append(row)
                 continue

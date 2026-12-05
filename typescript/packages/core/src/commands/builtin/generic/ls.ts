@@ -50,6 +50,7 @@ import { UsageError } from '../../errors.ts'
 import { isEntryError } from '../../../errors/classify.ts'
 import { identityOf, type Identity } from '../utils/identity.ts'
 import {
+  enoent,
   fsStrerror,
   isDotWalkError,
   isEacces,
@@ -799,12 +800,17 @@ async function operandRow(
   links: LinkView | null,
   childMounts: ChildMounts | null,
   stdin: ByteSource | null = null,
+  deref = false,
 ): Promise<FileStat | LsWarning> {
   const link = linkRow(path, links, stdin)
   if (link !== null) return link
   try {
+    const found = await stat(path)
+    // Under -L the namespace has followed its own links already, so a link
+    // row left is one its store reports, which is never followed.
+    if (deref && found.type === FileType.SYMLINK) throw enoent(path)
     // GNU ls -d prints the operand as given.
-    return asOperand(await stat(path), path)
+    return asOperand(found, path)
   } catch (err) {
     if (!isWalkError(err)) throw err
     if (!isDotWalkError(err) && (childMounts?.(path.virtual) ?? []).length > 0) {
@@ -1423,7 +1429,7 @@ export async function lsGeneric(
     // with no headers.
     const collected: { row: FileStat; href: string }[] = []
     for (const p of targets) {
-      const row = await operandRow(p, stat, links, childMounts, ctx.stdin ?? null)
+      const row = await operandRow(p, stat, links, childMounts, ctx.stdin ?? null, deref)
       if (row instanceof FileStat) collected.push({ row, href: p.virtual })
       else warnings.push(row)
     }
