@@ -123,7 +123,7 @@ impl<'a> Writer<'a> {
     /// The name a write lands on: a reference's target when `follow_ref`.
     fn aim(&self, name: &str, follow_ref: bool) -> String {
         if follow_ref {
-            self.store.target(name)
+            self.store.target(name).to_owned()
         } else {
             name.to_owned()
         }
@@ -369,7 +369,7 @@ impl<'a> Writer<'a> {
     /// stays as they left it, as bash's does. An index past the largest
     /// wraps to the most negative, as bash's does.
     pub fn push(&mut self, name: &str, words: Vec<Vec<u8>>) -> Result<(), Fault> {
-        let name = self.store.target(name);
+        let name = self.store.target(name).to_owned();
         self.writable(&name)?;
         let Some(var) = self.store.record(&name) else {
             return Err(Fault::Host("no array to append to"));
@@ -435,7 +435,7 @@ impl<'a> Writer<'a> {
         subscript: &[u8],
         every: bool,
     ) -> Result<Element, Fault> {
-        let name = self.store.target(name);
+        let name = self.store.target(name).to_owned();
         if self.store.hidden(&name) {
             return Ok(Element::Landed);
         }
@@ -554,7 +554,7 @@ impl<'a> Writer<'a> {
         key: Option<Vec<u8>>,
         text: Vec<u8>,
     ) -> Result<(), Fault> {
-        let name = self.store.target(name);
+        let name = self.store.target(name).to_owned();
         let index = |key: Option<&[u8]>| key.and_then(parse_decimal).unwrap_or(0);
         match self.store.record(&name).and_then(|var| var.value.as_ref()) {
             Some(Value::Assoc(_)) => {
@@ -694,7 +694,7 @@ impl<'a> Writer<'a> {
         value: &[u8],
         append: bool,
     ) -> Result<Element, Fault> {
-        let name = self.store.target(name);
+        let name = self.store.target(name).to_owned();
         if self.store.hidden(&name) {
             return Ok(Element::Hidden);
         }
@@ -823,7 +823,7 @@ impl<'a> Writer<'a> {
         let value = outcome.value;
         let mut landed = Ok(());
         for write in outcome.writes {
-            if self.store.hidden(&self.store.target(&write.name)) {
+            if self.store.hidden(self.store.target(&write.name)) {
                 landed = Err(Fault::Hidden(write.name));
                 break;
             }
@@ -870,7 +870,7 @@ impl<'a> Writer<'a> {
         }
         let open = |write: &arith::Write| {
             let target = self.store.target(&write.name);
-            !self.store.hidden(&target) && !self.store.is_readonly(&target, false)
+            !self.store.hidden(target) && !self.store.is_readonly(target, false)
         };
         let bytes = outcome
             .writes

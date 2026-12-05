@@ -92,7 +92,7 @@ class TaskHost(Protocol):
         framed: bool,
         said: list[str | bytes],
         nodes: list[ShellNode],
-        call: tuple[str, list[str], ShellNode] | None,
+        unread: bytes,
     ) -> tuple[int, str, int, bool]:
         """Run a list of statements on the shell the task lent.
 
@@ -113,10 +113,8 @@ class TaskHost(Protocol):
             nodes (list[ShellNode]): the statements to run in place of
                 list ``index``'s, from the first to run, when the list is
                 one the construct found inside its own (a ``case`` arm's).
-            call (tuple[str, list[str], ShellNode] | None): the
-                function, the words and the statement of a call whose body
-                the construct ran up to ``start``, which runs on from
-                there as a call of its own.
+            unread (bytes): what a call the list now runs had read off the
+                construct's input, which goes back to it first.
 
         Returns:
             Its status, the tag and levels of what unwinds, and whether
@@ -303,7 +301,7 @@ async def drive(
                         framed,
                         said,
                         nodes,
-                        call,
+                        unread,
                     ):
                         answer = partial(
                             task.answer_ran,
@@ -317,7 +315,7 @@ async def drive(
                                 framed,
                                 said,
                                 nodes,
-                                call,
+                                unread,
                             ),
                         )
                     case ("admit", shell, name, words, node):

@@ -217,8 +217,8 @@ impl<H: Host> Expander<'_, H> {
     fn array_assignment(&self, name: &str) -> Vec<u8> {
         let vars = &self.shell.vars;
         let target = vars.deref(name);
-        if let Some(var) = listing::computed(vars, &target) {
-            return listing::line(&target, &var);
+        if let Some(var) = listing::computed(vars, target) {
+            return listing::line(target, &var);
         }
         match vars.visible(name) {
             Some(var) => listing::line(name, var),

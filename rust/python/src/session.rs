@@ -400,12 +400,12 @@ impl Shell {
 
     /// The variable a name stands for, references followed.
     fn deref(&self, name: &str) -> PyResult<String> {
-        Ok(self.store()?.deref(name))
+        Ok(self.store()?.deref(name).to_owned())
     }
 
     /// Where a write to a name lands, references followed.
     fn target(&self, name: &str) -> PyResult<String> {
-        Ok(self.store()?.target(name))
+        Ok(self.store()?.target(name).to_owned())
     }
 
     fn is_readonly(&self, name: &str, follow_ref: bool) -> PyResult<bool> {
@@ -1219,18 +1219,7 @@ impl ShellTask {
                     .iter()
                     .map(|&index| self.node(index))
                     .collect::<Vec<_>>(),
-                run.call
-                    .map(|(name, words, node)| -> PyResult<_> {
-                        Ok((
-                            text_of(py, &name)?,
-                            words
-                                .iter()
-                                .map(|word| text_of(py, word))
-                                .collect::<PyResult<Vec<_>>>()?,
-                            self.node(node),
-                        ))
-                    })
-                    .transpose()?,
+                PyBytes::new(py, &run.unread),
             )
                 .into_pyobject(py)?
                 .into_any(),

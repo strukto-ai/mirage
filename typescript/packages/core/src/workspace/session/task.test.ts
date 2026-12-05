@@ -281,10 +281,9 @@ describe('drive', () => {
     }
   })
 
-  it('runs a call on from the statement the loop stopped at', async () => {
-    // A word that expands to a pattern sends the rest of the body to the
-    // host, which runs the call on from there in a frame of its own, the
-    // statements before it run once.
+  it('runs a call whole when a statement of its body needs the host', async () => {
+    // A word that expands to a pattern sends the call to the host, what the
+    // statements before it did in the loop undone.
     const step = vi.spyOn(ShellTask.prototype, 'step')
     const ws = new Workspace({})
     try {
@@ -296,8 +295,8 @@ describe('drive', () => {
       const runs = step.mock.results
         .map((r) => r.value as Ask | null)
         .filter((ask): ask is Extract<Ask, { 0: 'run' }> => ask?.[0] === 'run')
-        .map((ask) => [ask[5], ask[10]?.slice(0, 2)])
-      expect(runs).toEqual([[2, ['f', ['q*', 'b']]]])
+        .map((ask) => ask[5])
+      expect(runs).toEqual([0])
     } finally {
       await ws.close()
     }

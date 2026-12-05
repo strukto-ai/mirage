@@ -74,7 +74,6 @@ async def run_shell_function(
     context: EvaluationContext,
     stdin: ByteSource | None,
     call_stack: CallStack | None,
-    start: int = 0,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a user-defined shell function's body statement by statement.
 
@@ -106,8 +105,6 @@ async def run_shell_function(
         stdin (ByteSource | None): stdin forwarded to each statement.
         call_stack (CallStack | None): the caller's stack, or a fresh
             one for a top-level call.
-        start (int): the body's first statement to run, those before it
-            having run on the shell (a loop running the call itself).
     """
     handed = deps.handed
     decisions = deps.registry.decisions
@@ -216,7 +213,7 @@ async def run_shell_function(
             stdout, merged_io, last_exec = await execute_body(
                 body_deps,
                 execute_node,
-                func_body[start:],
+                func_body,
                 context,
                 stdin,
                 cs,

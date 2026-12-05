@@ -35,10 +35,10 @@ fn refusal(voice: &[u8], name: &[u8], rest: &str) -> Vec<u8> {
 /// Whether a name holds a value a reader of the session can see.
 fn holds_value(shell: &Shell, name: &str) -> bool {
     let target = shell.vars.deref(name);
-    !shell.vars.hidden(&target)
+    !shell.vars.hidden(target)
         && shell
             .vars
-            .record(&target)
+            .record(target)
             .is_some_and(|var| var.value.is_some())
 }
 
@@ -148,8 +148,8 @@ async fn unset_word<H: Host>(
     }
     if subscript.is_none() {
         let landed = shell.vars.deref(&name);
-        if matches!(landed.as_str(), "OPTIND" | "FUNCNAME") {
-            out.tracked = Some(landed);
+        if matches!(landed, "OPTIND" | "FUNCNAME") {
+            out.tracked = Some(landed.to_owned());
         }
     }
     if mode.is_none() && !existed && unsetting.function {
