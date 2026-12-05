@@ -1001,6 +1001,9 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                 raise
             waiter = asyncio.create_task(follow(handle, turn))
             awake.set()
+            if closed:
+                # Stopped meanwhile, when ``stop`` could not reach it.
+                await self._sandbox.pty.kill(handle.pid)
 
         self._pipes.add(join)
 

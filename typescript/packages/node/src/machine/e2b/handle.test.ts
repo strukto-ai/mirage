@@ -975,6 +975,31 @@ describe('E2BMachine started by Mirage', () => {
     if (dropped === undefined) expect(DEC.decode((await read).value)).toBe('\u0000sftp')
     else await expect(read).rejects.toThrow('paused')
   })
+  it('ends the program of a pipe stopped while it is joined again', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    const machine = startable(new MapMemory())
+    await machine.ensureConnected()
+    const pty = FakeMachine.last.pty
+    const pipe = await machine.openPipe('exec mirage-fuse')
+    await busyWith(machine, () => Promise.resolve())
+    await settled()
+    now.mockReturnValue(1_000 + IDLE_TIMEOUT_SECONDS * 1000)
+    pty.pause()
+    await settled()
+    const connect = FakeMachine.connect.bind(FakeMachine)
+    vi.spyOn(FakeMachine, 'connect').mockImplementation(async (id, params) => {
+      const sandbox = await connect(id, params)
+      const join = sandbox.pty.connect.bind(sandbox.pty)
+      vi.spyOn(sandbox.pty, 'connect').mockImplementation(async (pid, opts) => {
+        await pipe.stop()
+        return join(pid, opts)
+      })
+      return sandbox
+    })
+    await machine.ensureConnected()
+    const woken = FakeMachine.last.pty
+    expect([woken.joined, woken.ended]).toEqual([7, true])
+  })
   it('keeps a pipe through a pause that beats the busy timeout', async () => {
     const machine = startable(new MapMemory())
     await machine.ensureConnected()

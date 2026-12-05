@@ -976,6 +976,23 @@ async def test_an_input_that_may_have_landed_ends_its_pipe_instead(
 
 
 @pytest.mark.asyncio
+async def test_a_pipe_stopped_while_it_is_joined_again_ends_its_program(
+    monkeypatch,
+):
+    machine, _, pipe = await _idle_pipe(monkeypatch)
+    connect = FakePty.connect
+
+    async def stopped_first(self, pid, **kwargs):
+        await pipe.stop()
+        return await connect(self, pid, **kwargs)
+
+    monkeypatch.setattr(FakePty, "connect", stopped_first)
+    await machine.ensure_connected()
+    woken = FakeMachine.last.pty
+    assert (woken.joined, woken.handle.ended.is_set()) == (7, True)
+
+
+@pytest.mark.asyncio
 async def test_a_pipe_outlives_a_pause_that_beats_the_busy_timeout(
     monkeypatch,
 ):

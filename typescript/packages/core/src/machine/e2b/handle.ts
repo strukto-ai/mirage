@@ -980,6 +980,8 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       waiting = follow(handle)
       held = null
       release()
+      // Stopped meanwhile, when `stop` could not reach it.
+      if (!this.pipes.has(join)) await sandbox.pty.kill(handle.pid)
     }
     this.pipes.add(join)
     // The reader closes first, so the server ends even when a PTY whose
