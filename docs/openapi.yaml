@@ -2045,7 +2045,7 @@ paths:
                     check: mirage-fuse
                     state: missing
                     detail: none speaking fsproto 1, and no tar with curl or wget to install one
-                    fix: uv tool install mirage-fuse==0.1.0
+                    fix: uv tool install mirage-fuse==0.1.1
                   - machine: docker:box
                     check: cgroup
                     state: missing

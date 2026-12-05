@@ -1,6 +1,6 @@
 {
   "name": "@struktoai/mirage-mastra",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Mirage workspace tools for a Mastra Agent",
   "keywords": [
     "mirage",
