@@ -37,71 +37,39 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `pdftotext` install
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Available commands**
+    **Commands**
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    pdftotext
 
-    **`pdftotext`**
+    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
+    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
+    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
 
+    **pdftotext**
     ```text
-    usage: pdftotext [-f int] [-l int] [-layout] [-raw] [-nodiag] [-enc string] [-eol string] [-nopgbrk] [-opw string] [-upw string] [-q] [-h] [PDF-file [text-file] ...]
-
-    Write the text of a PDF file to a text file, or to standard output when the text file is '-'. Pages end in a form feed.
-
-    positional arguments:
-      PDF-file [text-file]  The PDF file, '-' for standard input; then the text file
-
-    options:
-      -f int                 First page to read (default: 1)
-      -l int                 Last page to read (default: the last)
-      -layout                Keep each page's columns and spacing
-      -raw                   Keep text in the order the page draws it
-      -nodiag                Leave out text set at a slant
-      -enc string            Encoding of the text written; UTF-8 is the one served
-      -eol string            Line ending to write: unix, dos or mac
-      -nopgbrk               Write no form feed after each page
-      -opw string            Owner password of an encrypted file
-      -upw string            User password of an encrypted file
-      -q                     Print no messages and no errors
-      -h, -help, --help, -?  Show this help and exit
+    pdftotext [-f str=1] [-l str] [-layout] [-raw] [-nodiag] [-enc str] [-eol str] [-nopgbrk] [-opw str] [-upw str] [-q] [PDF-file [text-file]...]
+      Write the text of a PDF file to a text file, or to standard output when the text file is '-'. Pages end in a form feed. -f: First page to read. -l: Last page to read (default: the last). -layout: Keep each page's columns and spacing. -raw: Keep text in the order the page draws it. -nodiag: Leave out text set at a slant. -enc: Encoding of the text written; UTF-8 is the one served. -eol: Line ending to write: unix, dos or mac. -nopgbrk: Write no form feed after each page. -opw: Owner password of an encrypted file. -upw: User password of an encrypted file. -q: Print no messages and no errors. PDF-file [text-file]: The PDF file, '-' for standard input; then the text file.
     ```
   </Tab>
   <Tab title="Raw">
-    ````markdown
+    ```markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Available commands
+    # Commands
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    pdftotext
 
-    ## `pdftotext`
+    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
+    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
+    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
 
-    ```text
-    usage: pdftotext [-f int] [-l int] [-layout] [-raw] [-nodiag] [-enc string] [-eol string] [-nopgbrk] [-opw string] [-upw string] [-q] [-h] [PDF-file [text-file] ...]
-
-    Write the text of a PDF file to a text file, or to standard output when the text file is '-'. Pages end in a form feed.
-
-    positional arguments:
-      PDF-file [text-file]  The PDF file, '-' for standard input; then the text file
-
-    options:
-      -f int                 First page to read (default: 1)
-      -l int                 Last page to read (default: the last)
-      -layout                Keep each page's columns and spacing
-      -raw                   Keep text in the order the page draws it
-      -nodiag                Leave out text set at a slant
-      -enc string            Encoding of the text written; UTF-8 is the one served
-      -eol string            Line ending to write: unix, dos or mac
-      -nopgbrk               Write no form feed after each page
-      -opw string            Owner password of an encrypted file
-      -upw string            User password of an encrypted file
-      -q                     Print no messages and no errors
-      -h, -help, --help, -?  Show this help and exit
+    ## pdftotext
+    pdftotext [-f str=1] [-l str] [-layout] [-raw] [-nodiag] [-enc str] [-eol str] [-nopgbrk] [-opw str] [-upw str] [-q] [PDF-file [text-file]...]
+      Write the text of a PDF file to a text file, or to standard output when the text file is '-'. Pages end in a form feed. -f: First page to read. -l: Last page to read (default: the last). -layout: Keep each page's columns and spacing. -raw: Keep text in the order the page draws it. -nodiag: Leave out text set at a slant. -enc: Encoding of the text written; UTF-8 is the one served. -eol: Line ending to write: unix, dos or mac. -nopgbrk: Write no form feed after each page. -opw: Owner password of an encrypted file. -upw: User password of an encrypted file. -q: Print no messages and no errors. PDF-file [text-file]: The PDF file, '-' for standard input; then the text file.
     ```
-    ````
   </Tab>
 </Tabs>
 </div>

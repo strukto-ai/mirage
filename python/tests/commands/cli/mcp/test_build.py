@@ -296,13 +296,13 @@ def test_flags_refuse_an_argument_with_no_option_name():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("flags", "note"),
+    ("flags", "entry"),
     [
-        (False, "takes its arguments as a single JSON string"),
-        (True, "takes its arguments as flags"),
+        (False, "\nitems add-item [JSON]\n"),
+        (True, "\nitems add-item --name str\n  Add an item.\n"),
     ],
 )
-async def test_skill_md_says_how_the_subcommands_take_arguments(flags, note):
+async def test_skill_md_writes_each_tool_as_one_entry(flags, entry):
     config = {"url": "http://127.0.0.1:9/mcp", "flags": flags}
     ws = Workspace({})
     ws.register_cli(
@@ -310,4 +310,4 @@ async def test_skill_md_says_how_the_subcommands_take_arguments(flags, note):
         build_cli(MCPSource("Items", (_tool("add_item"),), flags=flags)),
         config,
     )
-    assert note in await ws.skill_md()
+    assert entry in await ws.skill_md()

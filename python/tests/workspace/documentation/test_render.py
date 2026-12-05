@@ -36,7 +36,12 @@ from mirage.vfs.ram import RAMVFS
 from mirage.vfs.sharepoint import SharePointConfig, SharePointVFS
 from mirage.vfs.slack import SlackConfig, SlackVFS
 from mirage.workspace import Workspace
-from mirage.workspace.documentation.constants import CHANGES
+from mirage.workspace.documentation.constants import (
+    CHANGES,
+    ENTRY_KEY,
+    ENTRY_LIMIT,
+)
+from mirage.workspace.documentation.entry import entry_of, leaves
 
 
 def row(markdown: str, section: str, path: str) -> str:
@@ -555,13 +560,11 @@ async def test_skill_md_lists_the_clis_the_profile_allows():
             ),
         )
     skill = await ws.skill_md()
-    assert skill.startswith(
+    assert skill == (
         "---\nname: workspace-commands\ndescription: The CLIs registered "
         "in this workspace and how to call them.\n---\n\n"
-        "# Available commands\n"
+        f"# Commands\n\nshown\n\n{ENTRY_KEY}\n\n## shown\nshown\n"
     )
-    assert "## `shown`" in skill
-    assert "hidden" not in skill
 
 
 def gws() -> CLI:
@@ -571,6 +574,7 @@ def gws() -> CLI:
     }
     spec = CommandSpec(
         name="gws",
+        arguments=(Argument("--format"),),
         subcommands=(
             CommandSpec(
                 name="drive",
@@ -669,6 +673,7 @@ async def test_skill_md_keeps_the_page_of_a_subcommand_with_no_help():
         CLI(
             CommandSpec(
                 name="tool",
+                arguments=(Argument("--format"),),
                 subcommands=(
                     CommandSpec(
                         name="group",
@@ -735,6 +740,67 @@ async def test_skill_md_lists_no_denied_subcommand():
 async def test_skill_md_says_when_no_cli_is_registered():
     ws = Workspace({"/": (RAMVFS(), MountMode.WRITE)})
     assert (await ws.skill_md()).endswith("No CLIs are registered.\n")
+
+
+@pytest.mark.asyncio
+async def test_skill_md_keeps_every_page_as_before_when_no_cli_has_entries():
+    ws = Workspace({"/": (RAMVFS(), MountMode.WRITE)})
+    ws.register_cli("tool", TOOL)
+    assert await ws.skill_md() == (
+        "---\nname: workspace-commands\ndescription: The CLIs registered "
+        "in this workspace and how to call them.\n---\n\n"
+        "# Available commands\n\n"
+        "These commands are registered with this shell; `--help` after a "
+        "command or subcommand shows its usage.\n\n"
+        "## `tool`\n\n```text\nusage: tool --token TOKEN [-h] {run} ...\n\n"
+        "commands:\n  run\n\noptions:\n  --token TOKEN  (required)\n"
+        "  -h, --help     Show this help and exit\n```\n"
+    )
+
+
+def _flags_cli(tools: int) -> CLI:
+    return build_cli(
+        MCPSource(
+            title="Issues",
+            tools=tuple(_issue_tool(i) for i in range(tools)),
+            flags=True,
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_skill_md_gives_entries_beside_the_pages_of_other_clis():
+    ws = Workspace(
+        {"/": (RAMVFS(), MountMode.WRITE)},
+        profiles={"default": {"commands": {"fx": {"issue-action-1": "deny"}}}},
+    )
+    ws.register_cli("fx", _flags_cli(2), {"url": "http://x/mcp"})
+    ws.register_cli("tool", TOOL)
+    skill = await ws.skill_md()
+    head, _, rest = skill.partition("\n\n## fx\n")
+    assert head.endswith(f"# Commands\n\nfx · tool\n\n{ENTRY_KEY}")
+    assert rest.startswith(
+        "fx issue-action-0 [--field-0 str] [--field-1 str] [--field-2 str] "
+        "[--field-3 str] [--field-4 str] [--field-5 str]\n"
+        "  Do action 0 on an issue. --field-0: The 0th field of the issue, "
+        "as the API spells it."
+    )
+    assert "issue-action-1" not in skill
+    assert "\n\n## `tool`\n\n```text\nusage: tool" in rest
+
+
+@pytest.mark.asyncio
+async def test_skill_md_keeps_the_page_of_a_cli_past_the_entry_limit():
+    ws = Workspace({"/": (RAMVFS(), MountMode.WRITE)})
+    cli = _flags_cli(60)
+    entries = "\n".join(
+        entry_of(("fx", *path), leaf) for path, leaf in leaves(cli.spec)
+    )
+    assert len(entries) > ENTRY_LIMIT
+    ws.register_cli("fx", cli, {"url": "http://x/mcp"})
+    skill = await ws.skill_md()
+    assert "# Available commands" in skill
+    assert "## `fx`\n" in skill
 
 
 SETUP = "echo hello > /m/f; mkdir /m/d0 /m/d1; echo x > /m/d1/a"

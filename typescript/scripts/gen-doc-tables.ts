@@ -471,19 +471,31 @@ function fenced(text: string, info: string): string {
   return `${'`'.repeat(Math.max(3, ...runs))}${info}\n${text}\n${'`'.repeat(Math.max(3, ...runs))}`
 }
 
-// A VFS.md as a docs page shows it: no frontmatter, and every heading a
-// bold line, so none joins the page's own outline.
+// A VFS.md or SKILL.md as a docs page shows it: no frontmatter, every
+// heading a bold line, so none joins the page's own outline, and a SKILL.md
+// CLI's entries one text block, so their lines stay apart.
 function rendered(markdown: string): string {
   const lines: string[] = []
   let fence = 0
+  let entry = false
+  const skill = markdown.includes('\n# Commands\n')
   for (let line of markdown.replace(FRONTMATTER, '').split('\n')) {
+    if (entry && line === '') {
+      lines.push('```')
+      entry = false
+    }
     const run = FENCE.exec(line)
     const bare = line.trim()
     if (fence === 0 && run !== null) fence = run[0].length
     else if (fence > 0 && /^`+$/.test(bare) && bare.length >= fence) fence = 0
-    else if (fence === 0 && line.startsWith('#')) line = `**${line.replace(/^#+/, '').trim()}**`
+    else if (fence === 0 && line.startsWith('#')) {
+      entry = skill && /^## [^`\s]+$/.test(line)
+      line = `**${line.replace(/^#+/, '').trim()}**`
+      if (entry) line += '\n```text'
+    }
     lines.push(line)
   }
+  if (entry) lines.push('```')
   return lines.join('\n')
 }
 
@@ -639,6 +651,10 @@ function selftest(): void {
   }
   const document = '---\nname: x\n---\n\n# T\n\n```text\n# kept\n```\n\n## S'
   assert.equal(rendered(document), '**T**\n\n```text\n# kept\n```\n\n**S**')
+  assert.equal(
+    rendered('---\nname: x\n---\n\n# Commands\n\nx\n\n## x\nx run\n  Run.\n\n## `y`'),
+    '**Commands**\n\nx\n\n**x**\n```text\nx run\n  Run.\n```\n\n**`y`**',
+  )
   assert.equal(tabs(document).split('    # kept').length, 3)
   assert.equal(
     '| `/<path>` | `gcal`, write |\n| `/<path>` | write |'.replace(MODE_CELL, '$1`<mode>` |'),

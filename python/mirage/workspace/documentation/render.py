@@ -28,10 +28,17 @@ from mirage.utils.hidden import is_glob, path_visible
 from mirage.workspace.documentation.constants import (
     ASKS,
     CHANGES,
+    ENTRY_KEY,
+    ENTRY_LIMIT,
     INTRO,
     READS,
     REFUSED,
     WALKS,
+)
+from mirage.workspace.documentation.entry import (
+    entry_of,
+    expressible,
+    leaves,
 )
 from mirage.workspace.documentation.types import Change
 from mirage.workspace.executor.command.reading import read_line
@@ -648,40 +655,73 @@ def cli_pages(
     return pages
 
 
+def cli_entries(
+    head: str,
+    node: CommandSpec,
+    session: SessionState,
+    registry: MountRegistry,
+) -> list[str]:
+    """The entries of the subcommands of one CLI the profile lets run.
+
+    Args:
+        head (str): the CLI's installed name.
+        node (CommandSpec): the CLI's root.
+        session (SessionState): the session the skill is for.
+        registry (MountRegistry): the workspace's live CLI registry.
+    """
+    return [
+        entry_of((head, *path), leaf)
+        for path, leaf in leaves(node)
+        if allowed(session, registry, session.cwd, (head, *path), node=True)
+    ]
+
+
 def skill_md(registry: MountRegistry, session: SessionState) -> str:
     """Render the skill: the registered CLIs the session's profile lets
-    it run, from their specs.
+    it run, from their specs. A CLI one line per subcommand states in
+    full, within ``ENTRY_LIMIT``, gets those entries; any other keeps its
+    help pages.
 
     Args:
         registry (MountRegistry): the workspace's live CLI registry.
         session (SessionState): the session the skill is for.
     """
-    parts = [
+    front = (
         "---\nname: workspace-commands\ndescription: The CLIs registered "
-        "in this workspace and how to call them.\n---",
-        "# Available commands",
-    ]
-    pages: list[str] = []
+        "in this workspace and how to call them.\n---"
+    )
+    names: list[str] = []
+    sections: list[str] = []
+    entries = False
     for head, install in sorted(registry.clis.items().items()):
-        found = cli_pages(
-            head,
-            install.cli.spec,
-            install.cli.spec.usage_style,
-            session,
-            registry,
-        )
-        pages.extend(found)
-        if found and owns_argv(install.cli):
+        spec = install.cli.spec
+        if expressible(install.cli):
+            found = cli_entries(head, spec, session, registry)
+            section = "\n".join((f"## {head}", *found))
+            if found and len(section) <= ENTRY_LIMIT:
+                names.append(head)
+                sections.append(section)
+                entries = True
+                continue
+        pages = cli_pages(head, spec, spec.usage_style, session, registry)
+        if not pages:
+            continue
+        if owns_argv(install.cli):
             pages.append(
                 "This program parses its own arguments; "
                 "only its registered description is available here."
             )
-    if pages:
-        parts.append(
+        names.append(head)
+        sections.append("\n\n".join(pages))
+    if entries:
+        parts = [front, "# Commands", " · ".join(names), ENTRY_KEY]
+    elif sections:
+        parts = [
+            front,
+            "# Available commands",
             "These commands are registered with this shell; `--help` "
-            "after a command or subcommand shows its usage."
-        )
-        parts.extend(pages)
+            "after a command or subcommand shows its usage.",
+        ]
     else:
-        parts.append("No CLIs are registered.")
-    return "\n\n".join(parts) + "\n"
+        parts = [front, "# Available commands", "No CLIs are registered."]
+    return "\n\n".join((*parts, *sections)) + "\n"

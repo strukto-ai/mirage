@@ -367,6 +367,25 @@
         "stdout": "",
         "stderr": "add-item: unrecognized arguments: extra\n"
       }
+    },
+    {
+      "id": "mcp_flags_skill_md_writes_each_tool_on_one_line",
+      "seq": 571110,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "documents": [
+        {
+          "kind": "skill",
+          "path": "/SKILL.md"
+        }
+      ],
+      "command": "sed -n '/^## items$/,$p' /SKILL.md",
+      "expect": {
+        "exit": 0,
+        "stdout": "## items\nitems list-items\n  List the items.\nitems add-item --name str\n  Add an item.\nitems fail-always\n  Always fails.\nitems echo-args [JSON]\n  Echo the arguments back. JSON: the tool's arguments as one object.\n  JSON any JSON object\nitems repeat-x [--count int]\n  Answer with x repeated count times.\n",
+        "stderr": ""
+      }
     }
   ]
 }

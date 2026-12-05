@@ -34,59 +34,39 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `pdfinfo` installed
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Available commands**
+    **Commands**
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    pdfinfo
 
-    **`pdfinfo`**
+    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
+    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
+    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
 
+    **pdfinfo**
     ```text
-    usage: pdfinfo [-f int] [-l int] [-opw string] [-upw string] [-q] [-h] [PDF-file ...]
-
-    Print a PDF file's document information: its metadata, page count, page size and PDF version.
-
-    positional arguments:
-      PDF-file  The PDF file, '-' for standard input
-
-    options:
-      -f int                 First page whose size to list
-      -l int                 Last page whose size to list
-      -opw string            Owner password of an encrypted file
-      -upw string            User password of an encrypted file
-      -q                     Print no messages and no errors
-      -h, -help, --help, -?  Show this help and exit
+    pdfinfo [-f str] [-l str] [-opw str] [-upw str] [-q] [PDF-file...]
+      Print a PDF file's document information: its metadata, page count, page size and PDF version. -f: First page whose size to list. -l: Last page whose size to list. -opw: Owner password of an encrypted file. -upw: User password of an encrypted file. -q: Print no messages and no errors. PDF-file: The PDF file, '-' for standard input.
     ```
   </Tab>
   <Tab title="Raw">
-    ````markdown
+    ```markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Available commands
+    # Commands
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    pdfinfo
 
-    ## `pdfinfo`
+    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
+    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
+    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
 
-    ```text
-    usage: pdfinfo [-f int] [-l int] [-opw string] [-upw string] [-q] [-h] [PDF-file ...]
-
-    Print a PDF file's document information: its metadata, page count, page size and PDF version.
-
-    positional arguments:
-      PDF-file  The PDF file, '-' for standard input
-
-    options:
-      -f int                 First page whose size to list
-      -l int                 Last page whose size to list
-      -opw string            Owner password of an encrypted file
-      -upw string            User password of an encrypted file
-      -q                     Print no messages and no errors
-      -h, -help, --help, -?  Show this help and exit
+    ## pdfinfo
+    pdfinfo [-f str] [-l str] [-opw str] [-upw str] [-q] [PDF-file...]
+      Print a PDF file's document information: its metadata, page count, page size and PDF version. -f: First page whose size to list. -l: Last page whose size to list. -opw: Owner password of an encrypted file. -upw: User password of an encrypted file. -q: Print no messages and no errors. PDF-file: The PDF file, '-' for standard input.
     ```
-    ````
   </Tab>
 </Tabs>
 </div>

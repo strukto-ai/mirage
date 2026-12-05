@@ -27,7 +27,8 @@ import type { MountRegistry } from '../mount/registry.ts'
 import { readLine } from '../executor/command/reading.ts'
 import { unlistedService } from '../node/admission.ts'
 import type { SessionState } from '../session/session.ts'
-import { ASKS, CHANGES, INTRO, READS, REFUSED, WALKS } from './constants.ts'
+import { ASKS, CHANGES, ENTRY_KEY, ENTRY_LIMIT, INTRO, READS, REFUSED, WALKS } from './constants.ts'
+import { entryOf, expressible, leaves } from './entry.ts'
 import type { Change } from './types.ts'
 import { lineFacts } from '../lookup/index.ts'
 import { rstripSlash } from '../../utils/slash.ts'
@@ -491,33 +492,65 @@ export function cliPages(
   return pages
 }
 
+/** The entries of the subcommands of one CLI the profile lets run. */
+function cliEntries(
+  head: string,
+  node: CommandSpec,
+  session: SessionState,
+  registry: MountRegistry,
+): string[] {
+  const found: string[] = []
+  for (const [path, leaf] of leaves(node)) {
+    const words = [head, ...path]
+    if (allowed(session, registry, session.cwd, words, false, true))
+      found.push(entryOf(words, leaf))
+  }
+  return found
+}
+
 /**
  * Render the skill: the registered CLIs the session's profile lets it run,
- * from their specs. Mirrors Python's `skill_md`.
+ * from their specs. A CLI one line per subcommand states in full, within
+ * `ENTRY_LIMIT`, gets those entries; any other keeps its help pages.
+ * Mirrors Python's `skill_md`.
  */
 export function skillMd(registry: MountRegistry, session: SessionState): string {
-  const parts = [
-    '---\nname: workspace-commands\ndescription: The CLIs registered in this workspace and how to call them.\n---',
-    '# Available commands',
-  ]
-  const pages: string[] = []
+  const front =
+    '---\nname: workspace-commands\ndescription: The CLIs registered in this workspace and how to call them.\n---'
+  const names: string[] = []
+  const sections: string[] = []
+  let entries = false
   for (const [head, install] of [...registry.clis.items()].sort(([a], [b]) =>
     compareCodePoints(a, b),
   )) {
-    const found = cliPages(head, install.cli.spec, install.cli.spec.usageStyle, session, registry)
-    for (const item of found) pages.push(item)
-    if (found.length > 0 && ownsArgv(install.cli))
+    const spec = install.cli.spec
+    if (expressible(install.cli)) {
+      const found = cliEntries(head, spec, session, registry)
+      const section = [`## ${head}`, ...found].join('\n')
+      if (found.length > 0 && Array.from(section).length <= ENTRY_LIMIT) {
+        names.push(head)
+        sections.push(section)
+        entries = true
+        continue
+      }
+    }
+    const pages = cliPages(head, spec, spec.usageStyle, session, registry)
+    if (pages.length === 0) continue
+    if (ownsArgv(install.cli))
       pages.push(
         'This program parses its own arguments; only its registered description is available here.',
       )
+    names.push(head)
+    sections.push(pages.join('\n\n'))
   }
-  if (pages.length > 0) {
-    parts.push(
+  let parts: string[]
+  if (entries) parts = [front, '# Commands', names.join(' · '), ENTRY_KEY]
+  else if (sections.length > 0)
+    parts = [
+      front,
+      '# Available commands',
       'These commands are registered with this shell; `--help` after a command or subcommand shows its usage.',
-      ...pages,
-    )
-  } else {
-    parts.push('No CLIs are registered.')
-  }
-  return parts.join('\n\n') + '\n'
+    ]
+  else parts = [front, '# Available commands', 'No CLIs are registered.']
+  return [...parts, ...sections].join('\n\n') + '\n'
 }

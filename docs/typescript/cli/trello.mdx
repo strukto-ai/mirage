@@ -33,55 +33,99 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `trello` installed.
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Available commands**
+    **Commands**
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    trello
 
-    **`trello`**
+    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
+    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
+    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
 
+    **trello**
     ```text
-    usage: trello [-h] {board,list,label,card} ...
-
-    Trello REST API client
-
-    commands:
-      board  Read boards
-      list   Read lists
-      label  Read labels
-      card   Manage cards
-
-    options:
-      -h, --help  Show this help and exit
+    trello board list
+      List the boards in scope as JSON.
+    trello board show [TEXTS...]
+      Get one board by ID.
+    trello board members [TEXTS...]
+      List a board's members.
+    trello list list [TEXTS...]
+      List a board's lists.
+    trello label list [TEXTS...]
+      List a board's labels.
+    trello card list [TEXTS...]
+      List the cards in a list.
+    trello card show [TEXTS...]
+      Get one card by ID.
+    trello card comments [TEXTS...]
+      List a card's comments.
+    trello card create [--list_id str] [--name str] [--desc str] [--desc_file path]
+      Create a new card. --desc: Inline description text. --desc_file: Path to file containing description.
+    trello card update [--card_id str] [--name str] [--desc str] [--desc_file path] [--due str] [--closed str]
+      Update an existing card. --name: New card name. --desc: Inline description text. --desc_file: Path to file containing description. --due: Due date. --closed: Archive card (true/false).
+    trello card move [--card_id str] [--list_id str]
+      Move a card to a different list.
+    trello card assign [--card_id str] [--member_id str]
+      Assign a member to a card.
+    trello card label [--card_id str] [--label_id str]
+      Add a label to a card.
+    trello card unlabel [--card_id str] [--label_id str]
+      Remove a label from a card.
+    trello card comment [--card_id str] [--text str] [--text_file path]
+      Add a comment to a card. --text: Inline comment text. --text_file: Path to file containing text.
+    trello card comment-update [--card_id str] [--comment_id str] [--text str] [--text_file path]
+      Update an existing comment. --text: Inline comment text. --text_file: Path to file containing text.
     ```
   </Tab>
   <Tab title="Raw">
-    ````markdown
+    ```markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Available commands
+    # Commands
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    trello
 
-    ## `trello`
+    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
+    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
+    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
 
-    ```text
-    usage: trello [-h] {board,list,label,card} ...
-
-    Trello REST API client
-
-    commands:
-      board  Read boards
-      list   Read lists
-      label  Read labels
-      card   Manage cards
-
-    options:
-      -h, --help  Show this help and exit
+    ## trello
+    trello board list
+      List the boards in scope as JSON.
+    trello board show [TEXTS...]
+      Get one board by ID.
+    trello board members [TEXTS...]
+      List a board's members.
+    trello list list [TEXTS...]
+      List a board's lists.
+    trello label list [TEXTS...]
+      List a board's labels.
+    trello card list [TEXTS...]
+      List the cards in a list.
+    trello card show [TEXTS...]
+      Get one card by ID.
+    trello card comments [TEXTS...]
+      List a card's comments.
+    trello card create [--list_id str] [--name str] [--desc str] [--desc_file path]
+      Create a new card. --desc: Inline description text. --desc_file: Path to file containing description.
+    trello card update [--card_id str] [--name str] [--desc str] [--desc_file path] [--due str] [--closed str]
+      Update an existing card. --name: New card name. --desc: Inline description text. --desc_file: Path to file containing description. --due: Due date. --closed: Archive card (true/false).
+    trello card move [--card_id str] [--list_id str]
+      Move a card to a different list.
+    trello card assign [--card_id str] [--member_id str]
+      Assign a member to a card.
+    trello card label [--card_id str] [--label_id str]
+      Add a label to a card.
+    trello card unlabel [--card_id str] [--label_id str]
+      Remove a label from a card.
+    trello card comment [--card_id str] [--text str] [--text_file path]
+      Add a comment to a card. --text: Inline comment text. --text_file: Path to file containing text.
+    trello card comment-update [--card_id str] [--comment_id str] [--text str] [--text_file path]
+      Update an existing comment. --text: Inline comment text. --text_file: Path to file containing text.
     ```
-    ````
   </Tab>
 </Tabs>
 </div>

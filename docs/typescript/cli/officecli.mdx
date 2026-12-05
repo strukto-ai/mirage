@@ -35,73 +35,79 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `officecli` install
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Available commands**
+    **Commands**
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    officecli
 
-    **`officecli`**
+    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
+    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
+    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
 
+    **officecli**
     ```text
-    usage: officecli [-h] {help,create,raw,get,query,set,add,remove,move,swap,batch} ...
-
-    officecli: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)
-
-    commands:
-      help    Show the OfficeCLI schema reference for docx, xlsx and pptx
-      create  Create a blank Office document
-      raw     View raw XML of a document part
-      get     Get a document node by path
-      query   Query document elements with CSS-like selectors
-      set     Modify a document node's properties
-      add     Add a new element to the document
-      remove  Remove an element from the document
-      move    Move an element to a new position or parent
-      swap    Swap two elements in the document
-      batch   Execute multiple commands from a JSON array in a single pass
-
-    options:
-      -h, --help  Show this help and exit
-
-    Schema reference: officecli help <format> [verb] [element] [--json]
+    officecli help [format] [verb-or-element] [element] [--json] [--jsonl]
+      Show the OfficeCLI schema reference for docx, xlsx and pptx. format: docx, xlsx, pptx, a command, or all. verb-or-element: add, set, get, query, remove, or an element name. element: Element to inspect for the given verb. --json: Output as JSON (AI-friendly). --jsonl: Emit one JSON object per line for help all.
+    officecli create file [--force] [--json]
+      Create a blank Office document. file: Output file path (.docx, .xlsx, .pptx). --force: Overwrite an existing file. --json: Output as JSON (AI-friendly).
+    officecli raw file [part] [--start int] [--end int] [--cols str] [--json]
+      View raw XML of a document part. file: Office document path (required even with open/close mode). part: Document part or package XML path. --start: Start row number (Excel sheets only). --end: End row number (Excel sheets only). --cols: Column filter, comma-separated (Excel only). --json: Output as JSON (AI-friendly).
+    officecli get file [path] [--depth int] [--json]
+      Get a document node by path. file: Office document path (required even with open/close mode). path: DOM path [default: /]. --depth: Depth of child nodes to include [default: 1]. --json: Output as JSON (AI-friendly).
+    officecli query file selector [--json] [--find str]
+      Query document elements with CSS-like selectors. file: Office document path (required even with open/close mode). selector: CSS-like selector: element type, [attribute] predicates with = != ~= > < >= <= and and/or, '>' child… --json: Output as JSON (AI-friendly). --find: Filter results to elements containing this text (case-insensitive substring).
+    officecli set file path [--prop str (repeat: --prop a --prop b)] [--json]
+      Modify a document node's properties. file: Office document path (required even with open/close mode). path: DOM path to the element. --prop: Property to set (key=value). --json: Output as JSON (AI-friendly).
+    officecli add file parent [--type str] [--from str] [--index int] [--after str] [--before str] [--prop str (repeat: --prop a --prop b)] [--json] [--force]
+      Add a new element to the document. file: Office document path (required even with open/close mode). parent: Parent DOM path. --type: Element type to add (e.g. paragraph, run, table, sheet, row, cell, slide, shape, picture,… --from: Copy from an existing element path (e.g. /slide[1]/shape[2]). --index: Insert position (0-based). --after: Insert after the element at this path (e.g. p[@paraId=1A2B3C4D]). --before: Insert before the element at this path. --prop: Property to set (key=value, e.g. --prop src=image.png --prop width=6in). --json: Output as JSON (AI-friendly). --force: Force write even if document is protected.
+    officecli remove file path [--json]
+      Remove an element from the document. file: Office document path (required even with open/close mode). path: DOM path of the element to remove. --json: Output as JSON (AI-friendly).
+    officecli move file path [--to str] [--index int] [--after str] [--before str] [--prop str (repeat: --prop a --prop b)] [--json]
+      Move an element to a new position or parent. file: Office document path (required even with open/close mode). path: DOM path of the element to move. --to: Target parent path. --index: Insert position (0-based) among the remaining siblings after the element is detached — moving p[1]… --after: Move after the element at this path. --before: Move before the element at this path. --prop: Property to set on the move (e.g. --prop trackChange.author=Alice for tracked moves). --json: Output as JSON (AI-friendly).
+    officecli swap file path1 path2 [--json]
+      Swap two elements in the document. file: Office document path. path1: DOM path of the first element. path2: DOM path of the second element. --json: Output as JSON (AI-friendly).
+    officecli batch file [--input path] [--commands str] [--force] [--stop-on-error] [--best-effort] [--json]
+      Execute multiple commands from a JSON array in a single pass. file: Office document path. --input: JSON file containing batch commands. --commands: Inline JSON array of batch commands (alternative to --input or stdin). --force: Deprecated alias for the default continue-on-error mode (kept for compatibility). --stop-on-error: Abort the batch as soon as any command fails. --best-effort: Apply the items that succeed even when others fail. --json: Output as JSON (AI-friendly).
     ```
   </Tab>
   <Tab title="Raw">
-    ````markdown
+    ```markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Available commands
+    # Commands
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    officecli
 
-    ## `officecli`
+    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
+    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
+    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
 
-    ```text
-    usage: officecli [-h] {help,create,raw,get,query,set,add,remove,move,swap,batch} ...
-
-    officecli: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)
-
-    commands:
-      help    Show the OfficeCLI schema reference for docx, xlsx and pptx
-      create  Create a blank Office document
-      raw     View raw XML of a document part
-      get     Get a document node by path
-      query   Query document elements with CSS-like selectors
-      set     Modify a document node's properties
-      add     Add a new element to the document
-      remove  Remove an element from the document
-      move    Move an element to a new position or parent
-      swap    Swap two elements in the document
-      batch   Execute multiple commands from a JSON array in a single pass
-
-    options:
-      -h, --help  Show this help and exit
-
-    Schema reference: officecli help <format> [verb] [element] [--json]
+    ## officecli
+    officecli help [format] [verb-or-element] [element] [--json] [--jsonl]
+      Show the OfficeCLI schema reference for docx, xlsx and pptx. format: docx, xlsx, pptx, a command, or all. verb-or-element: add, set, get, query, remove, or an element name. element: Element to inspect for the given verb. --json: Output as JSON (AI-friendly). --jsonl: Emit one JSON object per line for help all.
+    officecli create file [--force] [--json]
+      Create a blank Office document. file: Output file path (.docx, .xlsx, .pptx). --force: Overwrite an existing file. --json: Output as JSON (AI-friendly).
+    officecli raw file [part] [--start int] [--end int] [--cols str] [--json]
+      View raw XML of a document part. file: Office document path (required even with open/close mode). part: Document part or package XML path. --start: Start row number (Excel sheets only). --end: End row number (Excel sheets only). --cols: Column filter, comma-separated (Excel only). --json: Output as JSON (AI-friendly).
+    officecli get file [path] [--depth int] [--json]
+      Get a document node by path. file: Office document path (required even with open/close mode). path: DOM path [default: /]. --depth: Depth of child nodes to include [default: 1]. --json: Output as JSON (AI-friendly).
+    officecli query file selector [--json] [--find str]
+      Query document elements with CSS-like selectors. file: Office document path (required even with open/close mode). selector: CSS-like selector: element type, [attribute] predicates with = != ~= > < >= <= and and/or, '>' child… --json: Output as JSON (AI-friendly). --find: Filter results to elements containing this text (case-insensitive substring).
+    officecli set file path [--prop str (repeat: --prop a --prop b)] [--json]
+      Modify a document node's properties. file: Office document path (required even with open/close mode). path: DOM path to the element. --prop: Property to set (key=value). --json: Output as JSON (AI-friendly).
+    officecli add file parent [--type str] [--from str] [--index int] [--after str] [--before str] [--prop str (repeat: --prop a --prop b)] [--json] [--force]
+      Add a new element to the document. file: Office document path (required even with open/close mode). parent: Parent DOM path. --type: Element type to add (e.g. paragraph, run, table, sheet, row, cell, slide, shape, picture,… --from: Copy from an existing element path (e.g. /slide[1]/shape[2]). --index: Insert position (0-based). --after: Insert after the element at this path (e.g. p[@paraId=1A2B3C4D]). --before: Insert before the element at this path. --prop: Property to set (key=value, e.g. --prop src=image.png --prop width=6in). --json: Output as JSON (AI-friendly). --force: Force write even if document is protected.
+    officecli remove file path [--json]
+      Remove an element from the document. file: Office document path (required even with open/close mode). path: DOM path of the element to remove. --json: Output as JSON (AI-friendly).
+    officecli move file path [--to str] [--index int] [--after str] [--before str] [--prop str (repeat: --prop a --prop b)] [--json]
+      Move an element to a new position or parent. file: Office document path (required even with open/close mode). path: DOM path of the element to move. --to: Target parent path. --index: Insert position (0-based) among the remaining siblings after the element is detached — moving p[1]… --after: Move after the element at this path. --before: Move before the element at this path. --prop: Property to set on the move (e.g. --prop trackChange.author=Alice for tracked moves). --json: Output as JSON (AI-friendly).
+    officecli swap file path1 path2 [--json]
+      Swap two elements in the document. file: Office document path. path1: DOM path of the first element. path2: DOM path of the second element. --json: Output as JSON (AI-friendly).
+    officecli batch file [--input path] [--commands str] [--force] [--stop-on-error] [--best-effort] [--json]
+      Execute multiple commands from a JSON array in a single pass. file: Office document path. --input: JSON file containing batch commands. --commands: Inline JSON array of batch commands (alternative to --input or stdin). --force: Deprecated alias for the default continue-on-error mode (kept for compatibility). --stop-on-error: Abort the batch as soon as any command fails. --best-effort: Apply the items that succeed even when others fail. --json: Output as JSON (AI-friendly).
     ```
-    ````
   </Tab>
 </Tabs>
 </div>

@@ -15,6 +15,10 @@
 import re
 from collections.abc import Mapping, Sequence
 
+from mirage.commands.cli.constants import (
+    FLAG_SCHEMA_HEADING,
+    JSON_SCHEMA_HEADING,
+)
 from mirage.commands.cli.types import FlagInput, FlagKind
 from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.types import Argument, CommandSpec, ValueType
@@ -78,7 +82,7 @@ def json_leaf(
         limit (int | None): the characters of schema shown; past it the
             schema is cut and the heading says so. None shows it whole.
     """
-    first, epilog = _epilog(description, "JSON arguments", schema, limit)
+    first, epilog = _epilog(description, JSON_SCHEMA_HEADING, schema, limit)
     return CommandSpec(
         name=name,
         description=first,
@@ -348,7 +352,9 @@ def flag_leaf(
     for defs in ("$defs", "definitions"):
         if shown and defs in schema:
             shown[defs] = schema[defs]
-    first, epilog = _epilog(description, "JSON options", shown or None, limit)
+    first, epilog = _epilog(
+        description, FLAG_SCHEMA_HEADING, shown or None, limit
+    )
     return (
         CommandSpec(
             name=name,
