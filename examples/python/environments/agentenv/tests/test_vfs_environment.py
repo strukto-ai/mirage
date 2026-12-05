@@ -132,9 +132,7 @@ def file_part(path: str, data: bytes) -> FilePart:
 
 
 async def test_shell_calls_the_gateway_as_the_caller(env: str) -> None:
-    assert (
-        await shell(env, 'greet \'{"message": "hi"}\'') == "solver: hi"
-    )
+    assert await shell(env, 'greet \'{"message": "hi"}\'') == "solver: hi"
 
 
 async def test_set_acting_user_calls_the_gateway_as_that_user(

@@ -14,6 +14,7 @@
 
 import base64
 import shlex
+from collections.abc import Sequence
 
 import frontmatter
 from agentenv_protocol import (
@@ -61,12 +62,21 @@ class VFSEnvironment(AgentEnvEnvironment):
     Args:
         daemon (Daemon): the Mirage daemon the workspaces live on.
         gateway_url (str): the env gateway's MCP endpoint.
+        services (Sequence[str]): the services that run on Mirage's
+            mocks.
     """
 
-    def __init__(self, daemon: Daemon, gateway_url: str) -> None:
+    def __init__(
+        self,
+        daemon: Daemon,
+        gateway_url: str,
+        services: Sequence[str] = (),
+    ) -> None:
         self.daemon = daemon
         self.clock = GatewayClock()
-        self.workspace = MirageWorkspace(gateway_url, daemon, self.clock)
+        self.workspace = MirageWorkspace(
+            gateway_url, daemon, self.clock, services
+        )
         self.acting_user: str | None = None
 
     def user(self, role: str | None = None) -> str:
@@ -78,7 +88,9 @@ class VFSEnvironment(AgentEnvEnvironment):
         """
         return self.acting_user or role or DEFAULT_ROLE
 
-    @extension(uri=ACTING_USER, description="Set the user the tools are called as.")
+    @extension(
+        uri=ACTING_USER, description="Set the user the tools are called as."
+    )
     async def set_acting_user(self, user_email: str) -> dict:
         """Act as ``user_email`` from the next workspace on.
 

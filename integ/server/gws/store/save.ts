@@ -346,6 +346,7 @@ export interface Rows {
     version: number
     description: string
     originalFilename: string
+    modifiedBy: string | null
     content: Uint8Array<ArrayBuffer>
     driveId: string | null
     seq: number
@@ -369,6 +370,7 @@ export interface Rows {
     role: string
     type: string
     emailAddress: string | null
+    domain: string | null
     seq: number
   }[]
   docs: { tenant: string; id: string; title: string }[]
@@ -594,6 +596,7 @@ export function buildRows(tenant: string, st: GwsState): Rows {
       version: item.version,
       description: item.description,
       originalFilename: item.originalFilename,
+      modifiedBy: orNull(item.modifiedBy),
       content: blob(item.content),
       driveId: orNull(item.driveId),
       seq: (seq += 1),
@@ -622,6 +625,7 @@ export function buildRows(tenant: string, st: GwsState): Rows {
         role: permission.role,
         type: permission.type,
         emailAddress: orNull(permission.emailAddress),
+        domain: orNull(permission.domain),
         seq: (permissionSeq += 1),
       })
     }

@@ -104,7 +104,10 @@ export function createDriveItem(
     originalFilename: blob ? name : '',
     content,
     revisions: [],
-    permissions: [],
+    permissions:
+      st.viewer === undefined
+        ? []
+        : [{ id: st.nextId('perm'), role: 'owner', type: 'user', emailAddress: st.viewer }],
   }
   item.modifiedTime = item.createdTime
   const parentDrive = st.files.get(item.parents[0] ?? '')?.driveId

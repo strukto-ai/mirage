@@ -18,6 +18,8 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { makePool, makeState } from './base.ts'
 import type { Fake, Runtime, RunState } from './base.ts'
+import { CLOCK_PATH } from './clock.ts'
+import type { Clock } from './clock.ts'
 import type { MinimalClient } from './db.ts'
 import {
   FaultError,
@@ -26,6 +28,7 @@ import {
   NoRunError,
   ResetBodyError,
   RunExistsError,
+  SeedError,
   SnapshotError,
   TenantError,
 } from './errors.ts'
@@ -38,7 +41,14 @@ import type { Requests } from './request.ts'
 import { Router } from './route.ts'
 import type { Ctx } from './route.ts'
 import { DEFAULT_FIXTURE, DEFAULT_FIXTURE_ROOT } from './fixture.ts'
-import { applyReset, defaultTenantsOf, parseResetBody, withPathRun } from './reset.ts'
+import {
+  ROWS_PATH,
+  applyReset,
+  defaultTenantsOf,
+  parseResetBody,
+  replaceRows,
+  withPathRun,
+} from './reset.ts'
 import { loadState, parseSnapshot, schemaDigest, snapshotOf } from './snapshot.ts'
 import type { LoadedSnapshot, RunSnapshot } from './snapshot.ts'
 import { checkName, DEFAULT_RUN, RUN_PREFIX, resolveIdentity, splitRunPath } from './tenant.ts'
@@ -310,6 +320,43 @@ function faultsEndpoint<C extends MinimalClient>(
   return { status: 200, body: { plans: faults.report() } }
 }
 
+// POST {"now": <an ISO time>} sets the tenant's clock running from then.
+function clockEndpoint(clock: Clock, method: string, raw: Buffer): Reply {
+  if (method !== 'POST') {
+    return { status: 405, body: { error: 'method_not_allowed', method, path: CLOCK_PATH } }
+  }
+  const now = Date.parse(String((parseBody(raw) as { now?: JsonValue }).now))
+  if (Number.isNaN(now)) {
+    return { status: 400, body: { error: 'bad_clock', message: 'the body is {"now": <ISO time>}' } }
+  }
+  clock.run(now)
+  return { status: 200, body: { now: clock.lastIso() } }
+}
+
+// PUT {<fixture key>: [<row>, ...]} makes those the tenant's rows of the tables
+// the keys name.
+async function rowsEndpoint<C extends MinimalClient>(
+  rt: Runtime<C>,
+  run: string,
+  tenant: string,
+  method: string,
+  raw: Buffer,
+): Promise<Reply> {
+  if (method !== 'PUT') {
+    return { status: 405, body: { error: 'method_not_allowed', method, path: ROWS_PATH } }
+  }
+  const rows = parseBody(raw)
+  if (typeof rows !== 'object' || rows === null || Array.isArray(rows)) {
+    return { status: 400, body: { error: 'bad_rows', message: 'the body is {<table>: [<row>]}' } }
+  }
+  try {
+    return { status: 200, body: await replaceRows(rt.fake, rt.pool, run, tenant, rows) }
+  } catch (err: unknown) {
+    if (!(err instanceof SeedError)) throw err
+    return { status: 400, body: { error: 'bad_rows', message: err.message } }
+  }
+}
+
 // The list of requests every kit fake keeps, on the tenant the request
 // resolves to exactly as an API request would. POST starts it, emptying what
 // an earlier start kept, and keeps the headers its body names; GET lists the
@@ -538,6 +585,12 @@ async function answer<C extends MinimalClient>(
     return router.run(run, method !== 'GET', () =>
       faultsEndpoint(router, rt.state(run).of(tenant).faults, method, raw),
     )
+  }
+  if (path === CLOCK_PATH) {
+    return router.run(run, true, () => clockEndpoint(rt.state(run).of(tenant).clock, method, raw))
+  }
+  if (path === ROWS_PATH) {
+    return router.run(run, true, () => rowsEndpoint(rt, run, tenant, method, raw))
   }
   if (path === REQUESTS_PATH) {
     return router.run(run, method !== 'GET', () =>

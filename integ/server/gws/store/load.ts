@@ -214,8 +214,10 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
         role: p.role,
         type: p.type,
         ...(p.emailAddress === null ? {} : { emailAddress: p.emailAddress }),
+        ...(p.domain === null ? {} : { domain: p.domain }),
       })),
       ...(row.driveId === null ? {} : { driveId: row.driveId }),
+      ...(row.modifiedBy === null ? {} : { modifiedBy: row.modifiedBy }),
     }
     st.files.set(item.id, item)
   }

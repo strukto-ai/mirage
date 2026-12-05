@@ -14,6 +14,7 @@
 
 import { createHash } from 'node:crypto'
 import type { JsonValue, Reply } from '../../kit/typescript/index.ts'
+import { nameOf } from '../store/state.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission, Revision } from '../store/types.ts'
 import { FieldsError, checkFields, ordered, parseFields, selectFields } from '../wire/fields.ts'
@@ -163,6 +164,7 @@ const LIST_PERMISSION_ORDER = [
   'permissionDetails',
   'photoLink',
   'emailAddress',
+  'domain',
   'role',
   'deleted',
   'pendingOwner',
@@ -442,8 +444,15 @@ export function driveUser(st: GwsState): JsonObj {
 }
 
 /** The address of the colleague an item belongs to, undefined for the account's own. */
-export function colleague(item: DriveItem): string | undefined {
-  return item.permissions.find((p) => p.role === 'owner')?.emailAddress
+export function colleague(st: GwsState, item: DriveItem): string | undefined {
+  const owner = item.permissions.find((p) => p.role === 'owner')?.emailAddress
+  return owner === st.account().emailAddress ? undefined : owner
+}
+
+/** Someone other than the account, as a user resource. */
+function otherUser(st: GwsState, address: string): JsonObj {
+  const { permissionId: _id, photoLink: _photo, ...rest } = driveUser(st)
+  return { ...rest, displayName: nameOf(address), emailAddress: address, me: false }
 }
 
 /** The account's own permission on an item it owns, single-resource order. */
@@ -473,6 +482,7 @@ export function permissionResource(p: Permission): JsonObj {
     id: p.id,
     type: p.type,
     ...(p.emailAddress === undefined ? {} : { emailAddress: p.emailAddress }),
+    ...(p.domain === undefined ? {} : { domain: p.domain }),
     role: p.role,
     permissionDetails: [{ permissionType: 'file', role: p.role, inherited: false }],
     deleted: false,
@@ -482,10 +492,11 @@ export function permissionResource(p: Permission): JsonObj {
 
 /** Every permission on an item, the owner's first, single-resource order. */
 export function permissionsOf(st: GwsState, item: DriveItem): JsonObj[] {
-  const granted = item.permissions.map(permissionResource)
-  return item.driveId === undefined && colleague(item) === undefined
-    ? [ownerPermission(st), ...granted]
-    : granted
+  if (item.driveId !== undefined || colleague(st, item) !== undefined) {
+    return item.permissions.map(permissionResource)
+  }
+  const granted = item.permissions.filter((p) => p.role !== 'owner')
+  return [ownerPermission(st), ...granted.map(permissionResource)]
 }
 
 /** The permission `id` on an item, or undefined. */
@@ -521,7 +532,9 @@ export function fileResource(st: GwsState, item: DriveItem): JsonObj {
   const blob = !folder && !editor
   const shared = item.driveId !== undefined
   const user = driveUser(st)
-  const owner = colleague(item)
+  const owner = colleague(st, item)
+  const changer = item.modifiedBy ?? (user.emailAddress as string)
+  const mine = changer === user.emailAddress
   const out: JsonObj = {
     kind: 'drive#file',
     id: item.id,
@@ -545,17 +558,16 @@ export function fileResource(st: GwsState, item: DriveItem): JsonObj {
   if (editor) out.viewedByMeTime = item.createdTime
   out.createdTime = item.createdTime
   out.modifiedTime = item.modifiedTime
-  out.modifiedByMeTime = item.modifiedTime
-  out.modifiedByMe = true
+  if (mine) out.modifiedByMeTime = item.modifiedTime
+  out.modifiedByMe = mine
   if (shared) out.driveId = item.driveId as string
   else if (owner === undefined) out.owners = [user]
-  else {
-    const { permissionId: _id, photoLink: _photo, ...rest } = user
-    out.owners = [{ ...rest, displayName: owner, emailAddress: owner, me: false }]
-  }
-  out.lastModifyingUser = { ...user }
+  else out.owners = [otherUser(st, owner)]
+  out.lastModifyingUser = mine ? { ...user } : otherUser(st, changer)
   // Drive leaves `shared` out for an item in a shared drive.
-  if (!shared) out.shared = item.permissions.length > 0
+  if (!shared) {
+    out.shared = owner !== undefined || item.permissions.some((p) => p.role !== 'owner')
+  }
   if (!shared) out.ownedByMe = owner === undefined
   out.downloadRestrictions = {
     itemDownloadRestriction: { restrictedForReaders: false, restrictedForWriters: false },
