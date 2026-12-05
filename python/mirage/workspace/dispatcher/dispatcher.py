@@ -5294,9 +5294,7 @@ class Dispatcher:
         else:
             found = self._namespace.readlink(path.virtual)
             if found is None:
-                found = await self._store_link(path, caller)
-            if found is None:
-                raise await self._readlink_miss(path, caller)
+                found = await self._store_readlink(path, caller)
             target = found
             result = found
         record(
@@ -5340,51 +5338,39 @@ class Dispatcher:
             times=False,
         )
 
-    async def _store_link(self, path: PathSpec, caller: Caller) -> str | None:
-        """The target of a link the path's store reports itself (a host
-        link on a disk mount), None when the store holds none there. The
-        store's own row is the only place such a link lives.
-
-        Args:
-            path (PathSpec): the path the readlink named.
-            caller (Caller): who asked.
-        """
-        mount = self._namespace.try_mount_for(path.virtual)
-        if mount is None:
-            return None
-        try:
-            row = await self._probe_read("stat", mount, path, caller)
-        except (PolicyError, PolicyDenied, NotADirectoryError):
-            return None
-        if row is None or row.type is not FileType.SYMLINK:
-            return None
-        target = row.extra.get(LINK_TARGET_KEY)
-        return target if isinstance(target, str) else None
-
-    async def _readlink_miss(self, path: PathSpec, caller: Caller) -> OSError:
-        """The error a readlink of something that is not a link answers.
+    async def _store_readlink(self, path: PathSpec, caller: Caller) -> str:
+        """What readlink answers where the node table holds no link: the
+        target of a link the path's store reports itself (a host link on
+        a disk mount), else the miss.
 
         readlink(2) splits the two misses and callers read them
         differently: a path that is there but is not a link is EINVAL,
         and one that is not there at all is ENOENT, which is the code a
-        guest's ``except FileNotFoundError`` catches. The node table
-        only knows the first half, so absence is probed here and only
-        here, on the failure path, where one extra round trip buys the
-        right errno.
+        guest's ``except FileNotFoundError`` catches. One probe answers
+        all three, on the path a namespace link never takes.
 
         Args:
             path (PathSpec): the path the readlink named.
             caller (Caller): who asked.
+
+        Raises:
+            OSError: EINVAL when something other than a link is there,
+                ENOENT when nothing is.
         """
-        present, _ = await self._occupancy(path, caller)
+        present, _, row = await self._occupancy(path, caller)
+        if row is not None and row.type is FileType.SYMLINK:
+            target = row.extra.get(LINK_TARGET_KEY)
+            if isinstance(target, str):
+                return target
         if present:
-            return einval(path.virtual)
-        return enoent(path.virtual)
+            raise einval(path.virtual)
+        raise enoent(path.virtual)
 
     async def _occupancy(
         self, path: PathSpec, caller: Caller
-    ) -> tuple[bool, list[str] | None]:
-        """Whether anything at all is at `path`, and the parent's listing.
+    ) -> tuple[bool, list[str] | None, FileStat | None]:
+        """Whether anything at all is at `path`, the parent's listing, and
+        the backend's row when that is what settled it.
 
         Four channels, asked in the order of what they prove. The
         namespace goes first: a link, and a directory that exists only
@@ -5412,7 +5398,7 @@ class Dispatcher:
             caller (Caller): who asked.
         """
         if self._namespace.is_link(path.virtual):
-            return True, None
+            return True, None, None
         prefixes = [
             m.prefix for m in self._namespace.registry.visible_mounts()
         ]
@@ -5422,16 +5408,16 @@ class Dispatcher:
             )
             is not None
         ):
-            return True, None
+            return True, None, None
         mount = self._namespace.try_mount_for(path.virtual)
         if mount is None:
-            return False, None
+            return False, None, None
         if norm_dir(mount.prefix) == norm_dir(path.virtual):
-            return True, None
+            return True, None, None
         try:
             row = await self._probe_read("stat", mount, path, caller)
             if row is not None and row.type is not FileType.DIRECTORY:
-                return True, None
+                return True, None, row
             listing = await self._parent_listing(path, caller)
         except (PolicyError, PolicyDenied):
             # A channel that refuses to answer is not evidence of
@@ -5439,8 +5425,12 @@ class Dispatcher:
             # every miss gave before the split, which asserts nothing the
             # policy is withholding; reporting absence would assert a
             # fact the dispatcher was not allowed to check.
-            return True, None
-        return listing is not None and _lists(listing, path.virtual), listing
+            return True, None, None
+        return (
+            listing is not None and _lists(listing, path.virtual),
+            listing,
+            None,
+        )
 
     async def _symlink_refusal(
         self, path: PathSpec, caller: Caller
@@ -5458,7 +5448,7 @@ class Dispatcher:
                 already walked.
             caller (Caller): who makes the link.
         """
-        present, listing = await self._occupancy(path, caller)
+        present, listing, _ = await self._occupancy(path, caller)
         if present:
             return eexist(path.virtual)
         if listing:

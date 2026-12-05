@@ -129,10 +129,12 @@ async function diskHarness(): Promise<Harness> {
   settle()
   const actual = await vi.importActual<typeof UtilsModule>('../core/disk/utils.ts')
   let scans = 0
-  vi.mocked(diskUtils.readEntries).mockImplementation(async (directory: string) => {
-    scans += 1
-    return actual.readEntries(directory)
-  })
+  vi.mocked(diskUtils.readEntries).mockImplementation(
+    async (directory: string, links?: boolean) => {
+      scans += 1
+      return actual.readEntries(directory, links)
+    },
+  )
   const proto = Reconciler.prototype as unknown as {
     listingFingerprint: (mount: unknown, path: string) => Promise<string | null>
   }
