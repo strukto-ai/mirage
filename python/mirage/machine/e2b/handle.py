@@ -941,10 +941,15 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                     await self._sandbox.pty.send_stdin(handle.pid, data)
                     return
                 except Exception as exc:
-                    if mine != turn:
-                        # Joined again since, so it is sent there.
+                    # Only an input the sandbox refused is sent again: one
+                    # whose connection dropped, the error's cause, may have
+                    # landed.
+                    refused = exc.__cause__ is None and isinstance(
+                        exc, self._sdk.SandboxNotRunningException
+                    )
+                    if refused and mine != turn:
                         continue
-                    if not self._sleeps(exc):
+                    if not refused or not self._sleeps(exc):
                         raise
                     awake.clear()
 

@@ -233,6 +233,8 @@ class FakePty:
         self.gone = False
         # What an input on its way waits for before the pause fails it.
         self.late = None
+        # The connection that dropped under an input, which may have landed.
+        self.dropped = None
 
     async def create(self, size, *, on_data, timeout):
         self.created = (size.rows, size.cols, timeout)
@@ -256,7 +258,7 @@ class FakePty:
         if self.late is not None:
             await self.late.wait()
         if self.asleep:
-            raise SandboxNotRunningException("paused")
+            raise SandboxNotRunningException("paused") from self.dropped
         if self.refuse:
             raise RuntimeError("the machine went away")
         self.sent.append(data)
@@ -956,6 +958,21 @@ async def test_an_input_that_fails_once_its_pipe_is_joined_again_is_sent_there(
     late.set()
     await _settled()
     assert FakeMachine.last.pty.sent == [b"changed a.txt"]
+
+
+@pytest.mark.asyncio
+async def test_an_input_that_may_have_landed_ends_its_pipe_instead(
+    monkeypatch,
+):
+    late = asyncio.Event()
+    machine, pty, pipe = await _idle_pipe(monkeypatch, late)
+    pty.dropped = ConnectionError("dropped")
+    await machine.ensure_connected()
+    late.set()
+    await _settled()
+    assert FakeMachine.last.pty.sent == []
+    with pytest.raises(SandboxNotRunningException):
+        await pipe.reader.read()
 
 
 @pytest.mark.asyncio

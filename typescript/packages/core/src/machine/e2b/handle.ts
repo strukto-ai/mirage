@@ -928,9 +928,11 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
           await this.sandbox?.pty.sendInput(handle.pid, data)
           return
         } catch (err) {
-          // Joined again since, so it is sent there.
-          if (mine !== turn) continue
-          if (!this.sleeps(sdk, err)) throw err
+          // Only an input the sandbox refused is sent again: one whose
+          // connection dropped, the error's cause, may have landed.
+          const refused = err instanceof sdk.SandboxNotRunningError && err.cause === undefined
+          if (refused && mine !== turn) continue
+          if (!refused || !this.sleeps(sdk, err)) throw err
           hold()
         }
       }

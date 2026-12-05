@@ -245,6 +245,8 @@ class FakePty {
   gone = false
   // What an input on its way waits for before the pause fails it.
   late: Promise<void> | null = null
+  // The connection that dropped under an input, which may have landed.
+  dropped: Error | undefined = undefined
 
   create(opts: {
     cols: number
@@ -287,7 +289,7 @@ class FakePty {
   async sendInput(pid: number, data: Uint8Array): Promise<void> {
     expect(pid).toBe(this.pid)
     if (this.late !== null) await this.late
-    if (this.asleep) return Promise.reject(new FakeSandboxNotRunningError('paused'))
+    if (this.asleep) throw new FakeSandboxNotRunningError('paused', { cause: this.dropped })
     if (this.refuse) return Promise.reject(new Error('the machine went away'))
     this.sent.push(data)
     if (this.sent.length === 1 && this.joined === null) {
@@ -945,7 +947,10 @@ describe('E2BMachine started by Mirage', () => {
     const second = await reader.read()
     expect([first, second].map(({ value }) => DEC.decode(value))).toEqual(['\u0000sftp', 'reply'])
   })
-  it('sends an input that fails once its pipe is joined again there', async () => {
+  it.each([
+    ['sends an input refused once its pipe is joined again there', undefined, ['changed a.txt']],
+    ['ends the pipe of an input that may have landed', new Error('dropped'), []],
+  ])('%s', async (_, dropped, sent) => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
     const machine = startable(new MapMemory())
     await machine.ensureConnected()
@@ -957,6 +962,7 @@ describe('E2BMachine started by Mirage', () => {
     pty.late = new Promise((resolve) => {
       fail = resolve
     })
+    pty.dropped = dropped
     pipe.writer.write(new TextEncoder().encode('changed a.txt'))
     await settled()
     now.mockReturnValue(1_000 + IDLE_TIMEOUT_SECONDS * 1000)
@@ -964,7 +970,10 @@ describe('E2BMachine started by Mirage', () => {
     await machine.ensureConnected()
     fail()
     await settled()
-    expect(FakeMachine.last.pty.sent.map((data) => DEC.decode(data))).toEqual(['changed a.txt'])
+    expect(FakeMachine.last.pty.sent.map((data) => DEC.decode(data))).toEqual(sent)
+    const read = pipe.reader.getReader().read()
+    if (dropped === undefined) expect(DEC.decode((await read).value)).toBe('\u0000sftp')
+    else await expect(read).rejects.toThrow('paused')
   })
   it('keeps a pipe through a pause that beats the busy timeout', async () => {
     const machine = startable(new MapMemory())
