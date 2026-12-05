@@ -87,17 +87,19 @@ def parse_rules(value: bytes | None) -> WhitespaceRules:
 
 def _faults(line: bytes, rules: WhitespaceRules) -> list[bytes]:
     body = line.removesuffix(b"\r") if rules.cr else line
-    kept = BLANK_END.sub(b"", body)
+    kept = BLANK_END.sub(b"", body) if rules.at_eol else body
     indent = kept[: len(kept) - len(kept.lstrip(b" \t"))]
+    # A tab after a space is that fault alone.
+    tabs = indent.replace(b" \t", b"") if rules.before_tab else indent
     found = (
-        (rules.at_eol and kept != body, b"trailing whitespace"),
+        (kept != body, b"trailing whitespace"),
         (rules.before_tab and b" \t" in indent, b"space before tab in indent"),
         (
             rules.spaces
             and len(indent.rpartition(b"\t")[2]) >= rules.tab_width,
             b"indent with spaces",
         ),
-        (rules.tabs and b"\t" in indent, b"tab in indent"),
+        (rules.tabs and b"\t" in tabs, b"tab in indent"),
     )
     return [fault for wrong, fault in found if wrong]
 
@@ -145,7 +147,7 @@ def check_changes(
 ) -> bytes:
     """What ``git diff --check`` prints of a comparison; empty when clean.
 
-    A binary file is passed over, as git does. The rules a
+    A file now binary is passed over, as git does. The rules a
     ``.gitattributes`` sets for a path are not read.
 
     Args:
@@ -158,7 +160,7 @@ def check_changes(
         if row.new is None:
             continue
         old, new = blob_data(repo, row.old), blob_data(repo, row.new)
-        if not any(b"\0" in data[:BINARY_SNIFF] for data in (old, new)):
+        if b"\0" not in new[:BINARY_SNIFF]:
             out.append(
                 whitespace_errors(
                     row.path, byte_lines(old), byte_lines(new), rules

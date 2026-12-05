@@ -73,16 +73,18 @@ export function parseRules(value: string | undefined): WhitespaceRules {
 
 function faults(line: string, rules: WhitespaceRules): string[] {
   const body = rules.cr ? line.replace(/\r$/, '') : line
-  const kept = body.replace(BLANK_END, '')
+  const kept = rules.atEol ? body.replace(BLANK_END, '') : body
   const indent = /^[ \t]*/.exec(kept)?.[0] ?? ''
+  // A tab after a space is that fault alone.
+  const tabs = rules.beforeTab ? indent.replaceAll(' \t', '') : indent
   const found: [boolean, string][] = [
-    [rules.atEol && kept !== body, 'trailing whitespace'],
+    [kept !== body, 'trailing whitespace'],
     [rules.beforeTab && indent.includes(' \t'), 'space before tab in indent'],
     [
       rules.spaces && indent.length - indent.lastIndexOf('\t') - 1 >= rules.tabWidth,
       'indent with spaces',
     ],
-    [rules.tabs && indent.includes('\t'), 'tab in indent'],
+    [rules.tabs && tabs.includes('\t'), 'tab in indent'],
   ]
   return found.filter(([wrong]) => wrong).map(([, fault]) => fault)
 }
@@ -126,9 +128,9 @@ export function whitespaceErrors(
 }
 
 /**
- * What `git diff --check` prints of a comparison; empty when clean. A binary
- * file is passed over, as git does. The rules a `.gitattributes` sets for a
- * path are not read. Mirrors Python's `check_changes`.
+ * What `git diff --check` prints of a comparison; empty when clean. A file
+ * now binary is passed over, as git does. The rules a `.gitattributes` sets for
+ * a path are not read. Mirrors Python's `check_changes`.
  */
 export async function checkChanges(
   repo: Repo,
@@ -140,7 +142,7 @@ export async function checkChanges(
     if (row.new === null) continue
     const old = await blobData(repo, row.old),
       fresh = await blobData(repo, row.new)
-    if (![old, fresh].some((data) => data.subarray(0, BINARY_SNIFF).includes(0)))
+    if (!fresh.subarray(0, BINARY_SNIFF).includes(0))
       out.push(whitespaceErrors(row.path, byteLines(old), byteLines(fresh), rules))
   }
   return out.join('')

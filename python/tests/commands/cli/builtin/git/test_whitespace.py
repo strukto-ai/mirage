@@ -118,6 +118,21 @@ from mirage.commands.cli.builtin.git.whitespace import (
             b"tab-in-indent",
             b"f:2: trailing whitespace, tab in indent.\n+\te \n",
         ),
+        (
+            b"a\n",
+            b"a\n \tb\n\t \tc\n",
+            b"tab-in-indent",
+            b"f:2: space before tab in indent.\n"
+            b"+ \tb\n"
+            b"f:3: space before tab in indent, tab in indent.\n"
+            b"+\t \tc\n",
+        ),
+        (
+            b"a\n",
+            b"a\n\t\nb \n",
+            b"-blank-at-eol,tab-in-indent",
+            b"f:2: tab in indent.\n+\t\n",
+        ),
         (b"a\n", b"b \n", b"bogus", b"f:1: trailing whitespace.\n+b \n"),
     ],
 )

@@ -64,6 +64,13 @@ describe('whitespaceErrors', () => {
       'f:2: indent with spaces.\n+    b\nf:4: indent with spaces.\n+\t    d\nf:5: indent with spaces.\n+        e\n',
     ],
     ['a\n', 'a\n\te \n', 'tab-in-indent', 'f:2: trailing whitespace, tab in indent.\n+\te \n'],
+    [
+      'a\n',
+      'a\n \tb\n\t \tc\n',
+      'tab-in-indent',
+      'f:2: space before tab in indent.\n+ \tb\nf:3: space before tab in indent, tab in indent.\n+\t \tc\n',
+    ],
+    ['a\n', 'a\n\t\nb \n', '-blank-at-eol,tab-in-indent', 'f:2: tab in indent.\n+\t\n'],
     ['a\n', 'b \n', 'bogus', 'f:1: trailing whitespace.\n+b \n'],
   ])('prints what git prints: %j to %j under %s', (old, fresh, config, printed) => {
     const lines = [old, fresh].map((text) => byteLines(encodeText(text))) as [string[], string[]]

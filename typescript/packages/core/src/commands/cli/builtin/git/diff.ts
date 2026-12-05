@@ -114,7 +114,7 @@ async function sides(
  * pathspecs, read once the revisions have resolved, as git reads them, and
  * every format shows only the paths they name. --check prints the whitespace
  * errors and conflict markers the change adds in place of every format, and
- * exits 2 for any.
+ * exits 2 for any; after it, -s leaves nothing to print or fail on, as in git.
  */
 export async function diff(
   _accessor: NOOPAccessor,
