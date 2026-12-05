@@ -1386,3 +1386,129 @@ fn a_kept_file_refuses_a_link() {
     );
     assert_eq!(host.files["/out/rel"], b"old");
 }
+
+/// An extraction of these members into a host, with `-k` or not.
+fn extracted(host: &mut Host, members: &[Vec<u8>], keep: bool) -> (i32, String) {
+    let tar = [members.concat(), vec![0; 2 * BLOCK]].concat();
+    let typed = if keep {
+        json!([["extract", ""], ["keep_old_files", ""]])
+    } else {
+        json!([["extract", ""]])
+    };
+    let (status, _, err) = read(host, &tar, json!({"mode": "extract", "typed": typed}));
+    let end = "tar: Exiting with failure status due to previous errors\n";
+    (status, err.replace(end, ""))
+}
+
+// Each answer below is GNU tar 1.35's.
+#[test]
+fn a_link_and_a_later_member_of_its_name_land_as_tar_lands_them() {
+    let exists = |line: &str| (2, format!("tar: x: Cannot {line}: File exists\n"));
+    let quiet = (0, String::new());
+    let text = || member("x", (0, b""));
+    let to = |target: &str| link("x", target, b'2');
+    let refused = "create symlink to 'second'";
+    let cases = [
+        // A link that can lead out of the root keeps its place.
+        (to("/first"), to("second"), "/first", exists(refused)),
+        (to("/first"), to("/third"), "/first", quiet.clone()),
+        (to("/first"), text(), "/first", exists("open")),
+        // Any other gives it up.
+        (to("first"), to("second"), "second", exists(refused)),
+        (to("first"), to("/third"), "/third", exists("open")),
+        (to("first"), text(), "", exists("open")),
+    ];
+    for (first, later, holds, kept) in cases {
+        let first_holds = host_link(&first);
+        let members = [first, later];
+        let mut host = Host::default();
+        assert_eq!(extracted(&mut host, &members, false), quiet);
+        let held = host.links.get("/out/x").map_or("", |target| &target[..]);
+        assert_eq!(held, holds);
+        assert_eq!(host.files.contains_key("/out/x"), holds.is_empty());
+        let mut host = Host::default();
+        assert_eq!(extracted(&mut host, &members, true), kept);
+        assert_eq!(host.links["/out/x"], first_holds);
+    }
+    let mut host = Host::default();
+    host.files.insert("/out/x".into(), b"old".to_vec());
+    assert_eq!(extracted(&mut host, &[to("/first")], true), exists("open"));
+    assert_eq!(host.files["/out/x"], b"old");
+}
+
+/// What a link member's header says it holds.
+fn host_link(header: &[u8]) -> String {
+    let target = header[157..257].split(|&b| b == 0).next();
+    String::from_utf8_lossy(target.unwrap_or_default()).into_owned()
+}
+
+#[test]
+fn a_hard_link_to_a_link_is_that_link() {
+    let mut host = Host::default();
+    let members = [link("x", "a", b'2'), link("y", "x", b'1')];
+    assert_eq!(extracted(&mut host, &members, false), (0, String::new()));
+    assert_eq!(
+        (&host.links["/out/x"][..], &host.links["/out/y"][..]),
+        ("a", "a")
+    );
+}
+
+#[test]
+fn a_link_takes_an_empty_directory_s_place_and_changes_nothing_it_leads_to() {
+    let dir = |name: &str| {
+        let stamp = header::Stamp {
+            mode: Some(0o700),
+            ..Default::default()
+        };
+        header::encode(name.as_bytes(), Kind::Dir, 0, b"", &stamp)
+    };
+    for target in ["/victim", "other"] {
+        let mut host = Host::default();
+        host.directories.push("/victim".into());
+        host.directories.push("/out/other".into());
+        let members = [dir("d/"), link("d", target, b'2')];
+        assert_eq!(extracted(&mut host, &members, false), (0, String::new()));
+        assert_eq!(host.links["/out/d"], target);
+        assert!(
+            host.modes
+                .keys()
+                .chain(host.mtimes.keys())
+                .all(|path| path == "/out/d")
+        );
+    }
+    let mut host = Host::default();
+    let members = [
+        dir("d/"),
+        member("d/in", (0, b"")),
+        link("d", "/victim", b'2'),
+    ];
+    let (status, err) = extracted(&mut host, &members, false);
+    assert_eq!(
+        (status, &err[..]),
+        (
+            2,
+            "tar: d: Cannot create symlink to '/victim': File exists\n"
+        )
+    );
+    assert!(host.links.is_empty());
+}
+
+#[test]
+fn a_hard_link_is_renamed_by_its_own_rules_and_read_from_the_root() {
+    let tar = [member("a", (0, b"")), link("hard", "a", b'1')];
+    let tar = [tar.concat(), vec![0; 2 * BLOCK]].concat();
+    let mut host = Host::default();
+    let typed = json!([["extract", ""], ["transform", "s/^a$/b/RS"]]);
+    let (status, _, err) = read(&mut host, &tar, json!({"mode": "extract", "typed": typed}));
+    assert_eq!(status, 2);
+    assert!(
+        err.starts_with("tar: hard: Cannot hard link to 'b': No such file or directory\n"),
+        "{err}"
+    );
+    let mut host = Host::default();
+    host.files.insert("/out/a".into(), b"standing".to_vec());
+    let typed = json!([["extract", ""], ["one_top_level", "top"]]);
+    let (status, _, _) = read(&mut host, &tar, json!({"mode": "extract", "typed": typed}));
+    assert_eq!(status, 0);
+    assert_eq!(host.files["/out/top/hard"], b"standing");
+}

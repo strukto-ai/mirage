@@ -1472,6 +1472,29 @@
         "k",
         "skip-old-files"
       ]
+    },
+    {
+      "id": "arch_tar_a_link_over_a_directory_changes_nothing_it_leads_to",
+      "seq": 15700010,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/tl4/s/d /data/tl4/o /data/tl4/v && cd /data/tl4/s && chmod 700 d && chmod 755 ../v && touch -d 2020-01-01T00:00:00Z ../v && tar -cf ../t.tar d && rmdir d && ln -s /data/tl4/v d && tar -rf ../t.tar d && cd ../o && tar -xpf ../t.tar; echo \"rc=$?\"; readlink d; stat -c '%a %Y' ../v; cd / && rm -r /data/tl4",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n/data/tl4/v\n755 1577836800\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "r",
+        "x",
+        "p",
+        "f"
+      ]
     }
   ]
 }

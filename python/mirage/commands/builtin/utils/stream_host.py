@@ -679,6 +679,7 @@ class StreamHost:
             raise exdev(src)
         if self._where(src) == self._where(dst):
             return
+        original, _ = await self.dispatch("stat", src)
         try:
             standing, _ = await self.dispatch("stat", dst, nofollow=True)
         except FileNotFoundError as exc:
@@ -688,7 +689,6 @@ class StreamHost:
             if standing.type == FileType.DIRECTORY:
                 raise eisdir(dst)
             await self.dispatch("unlink", dst)
-        original, _ = await self.dispatch("stat", src)
         try:
             await self.dispatch("copy", src, dst=dst)
         except OperationNotSupportedError as exc:

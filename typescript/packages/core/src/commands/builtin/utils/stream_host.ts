@@ -721,6 +721,7 @@ export class StreamHost {
       throw exdev(src)
     }
     if (this.where(src) === this.where(dst)) return
+    const [original] = await dispatch('stat', src)
     let standing: unknown
     try {
       ;[standing] = await dispatch('stat', dst, [], { nofollow: true })
@@ -732,7 +733,6 @@ export class StreamHost {
       if ((standing as FileStat).type === FileType.DIRECTORY) throw eisdir(dst)
       await dispatch('unlink', dst)
     }
-    const [original] = await dispatch('stat', src)
     try {
       await dispatch('copy', src, [dst])
     } catch (error) {
