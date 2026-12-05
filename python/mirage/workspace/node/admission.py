@@ -546,6 +546,7 @@ async def gate(
     every: bool = False,
     rules_only: bool = False,
     line: str = "",
+    unwatched: bool = False,
 ) -> tuple[CommandContext, Deny | Ask | None, tuple[Deny | Ask | Route, ...]]:
     """Everything the gate decides about one command before anything is
     spent on it: the classified context, and the policy chain's answer
@@ -583,6 +584,9 @@ async def gate(
             command.
         line (str): the line the command was parsed from, empty
             outside a line.
+        unwatched (bool): no policy can see the command (``_unwatched``):
+            the context holds what its run reads, the paths and words its
+            line names, and no policy is asked.
 
     Returns:
         The context, the chain's answer (the first Deny, else the first
@@ -601,7 +605,11 @@ async def gate(
     # The methods read the session this command is judged in, which for a
     # line explain walks is the walked one, not the stored one.
     views = registry.policies.views
-    handles = views(session.session_id, session) if views is not None else None
+    handles = (
+        views(session.session_id, session)
+        if views is not None and not unwatched
+        else None
+    )
     view, vfs, caller = handles or (None, None, None)
     # Each read of the words is a pass over all of them, so a command of
     # a million words yields between them: a cancel or the line's
@@ -626,7 +634,7 @@ async def gate(
         session, context_words(name, reading, redirects), unread
     )
     await budget.run()
-    write = _writes(
+    write = not unwatched and _writes(
         name,
         args,
         operands,
@@ -658,6 +666,8 @@ async def gate(
         vfs=vfs,
         caller=caller,
     )
+    if unwatched:
+        return ctx, None, ()
     said = await registry.policies.answers(
         "pre_command", ctx, every, rules_only
     )
@@ -863,6 +873,7 @@ async def admit(
             unread=unread,
             rules_only=rules_only,
             line=claimant.occurrence.source if claimant is not None else "",
+            unwatched=await _unwatched(name, session, registry),
         )
     ctx, asked, answers = gated
     action = await resolved(ctx, asked, registry, cancel, claimant)
@@ -883,6 +894,35 @@ async def admit(
         )
     err, code = await render_command_deny(name, action, ctx)
     return Refused(err, code, decision_of(action))
+
+
+async def _unwatched(
+    name: str, session: SessionState, registry: MountRegistry
+) -> bool:
+    """Whether no policy can see a command, so its gate asks none: no
+    rule is in force, it is no path and no service CLI a hiding profile
+    leaves out, no policy's ``pre_command`` watches it (the chain then
+    allows it whatever its words) and none reads it after it runs.
+
+    Args:
+        name (str): command name, expanded.
+        session (SessionState): the session running the line.
+        registry (MountRegistry): registry holding the policies and the
+            CLI installs.
+    """
+    if session.commands is not None or "/" in name:
+        return False
+    if (
+        registry.clis.get(name) is not None
+        and session.visibility.paths is not None
+    ):
+        return False
+    policies = registry.policies
+    sid = session.session_id
+    return not (
+        await policies.watches_command(name, sid)
+        or await policies.wants_for("post_command", sid)
+    )
 
 
 @dataclass(frozen=True, slots=True)

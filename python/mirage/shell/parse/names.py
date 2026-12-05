@@ -16,7 +16,8 @@ from collections.abc import Iterator
 
 from mirage.shell.bytes import decode_text
 from mirage.shell.parse import constants
-from mirage.shell.types import TSNodeLike
+from mirage.shell.parse.program import ProgramNode
+from mirage.shell.types import Invocation, TSNodeLike
 
 
 def _collect_names(node: TSNodeLike, out: set[str]) -> None:
@@ -194,9 +195,7 @@ def command_args(node: TSNodeLike) -> list[TSNodeLike]:
     ]
 
 
-def command_invocations(
-    node: TSNodeLike,
-) -> tuple[tuple[str | None, tuple[str | None, ...]], ...]:
+def command_invocations(node: TSNodeLike) -> tuple[Invocation, ...]:
     """Every plain command's head word with its argument words.
 
     Head and arguments are reported as their literal text, or None for
@@ -205,12 +204,24 @@ def command_invocations(
     word is not there" from "this word is unknowable". A None head is
     the stronger fact: the command that runs is not decidable before
     expansion, so the fill pass treats the line as an opaque read.
-    Assignment prefixes and redirects are not arguments.
+    Assignment prefixes and redirects are not arguments. A program's
+    node is read once, and the parse keeps what it found, so a loop's
+    body reads each of its statements once however often it runs.
 
     Args:
         node (TSNodeLike): root node from parse().
     """
-    out: list[tuple[str | None, tuple[str | None, ...]]] = []
+    if not isinstance(node, ProgramNode):
+        return _invocations(node)
+    kept = node.program.invocations
+    found = kept.get(node.id)
+    if found is None:
+        found = kept[node.id] = _invocations(node)
+    return found
+
+
+def _invocations(node: TSNodeLike) -> tuple[Invocation, ...]:
+    out: list[Invocation] = []
     for n in walk_named_outside_defs(node):
         if n.type != "command":
             continue

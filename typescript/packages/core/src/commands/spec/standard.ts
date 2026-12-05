@@ -241,9 +241,12 @@ export function standardRequest(
     return option === null ? null : answer(name, spec, option)
   }
   let first: { index: number; read: number; option: string } | null = null
+  const clusters = argv.filter((word) => word.startsWith('-') && word[1] !== '-')
   for (const option of offered) {
-    const chars = letters(spec, option)
-    if (!whole.typedDests.includes(option) && !argv.some((word) => spells(word, chars))) continue
+    if (!whole.typedDests.includes(option)) {
+      const chars = clusters.length > 0 ? letters(spec, option) : new Set<string>()
+      if (!clusters.some((word) => spells(word, chars))) continue
+    }
     const reached = position(name, spec, argv, option)
     if (reached === null) continue
     const [index, read] = reached

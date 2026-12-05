@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TSNodeLike } from '../types.ts'
+import type { Invocation, TSNodeLike } from '../types.ts'
 import * as constants from './constants.ts'
+import { ProgramNode } from './program.ts'
 
 /**
  * Whether two facade nodes name the same tree node. The parser hands out
@@ -185,9 +186,22 @@ export function commandArgs(node: TSNodeLike): TSNodeLike[] {
  * stronger fact: the command that runs is not decidable before
  * expansion, so the fill pass treats the line as an opaque read.
  * Assignment prefixes and redirects are not arguments.
+ * A program's node is read once, and the parse keeps what it found, so a
+ * loop's body reads each of its statements once however often it runs.
  */
-export function commandInvocations(node: TSNodeLike): [string | null, (string | null)[]][] {
-  const out: [string | null, (string | null)[]][] = []
+export function commandInvocations(node: TSNodeLike): readonly Invocation[] {
+  if (!(node instanceof ProgramNode)) return invocations(node)
+  const kept = node.program.invocations
+  let found = kept.get(node.id)
+  if (found === undefined) {
+    found = invocations(node)
+    kept.set(node.id, found)
+  }
+  return found
+}
+
+function invocations(node: TSNodeLike): readonly Invocation[] {
+  const out: Invocation[] = []
   for (const current of walkNamedOutsideDefs(node)) {
     if (current.type !== 'command') continue
     const nameNode = current.childForFieldName?.('name') ?? null

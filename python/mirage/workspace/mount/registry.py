@@ -16,7 +16,7 @@ import asyncio
 import errno
 import json
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from typing import Any, Protocol
 from weakref import WeakValueDictionary
 
@@ -895,8 +895,7 @@ class MountRegistry:
         like every mount, and letting it win would route pathless
         commands to the device mount (mirrors the TS scan).
         """
-        candidates = self._fallback_candidates(cmd_name)
-        return candidates[0] if candidates else None
+        return next(self._fallbacks(cmd_name), None)
 
     def _fallback_candidates(
         self,
@@ -904,6 +903,23 @@ class MountRegistry:
         access: SessionAccess | None = None,
         visible: list[MountEntry] | None = None,
     ) -> list[MountEntry]:
+        return list(self._fallbacks(cmd_name, access, visible))
+
+    def _fallbacks(
+        self,
+        cmd_name: str,
+        access: SessionAccess | None = None,
+        visible: list[MountEntry] | None = None,
+    ) -> Iterator[MountEntry]:
+        """The mounts a pathless run of ``cmd_name`` can reach, the root
+        first, each read only once the one before it is passed over.
+
+        Args:
+            cmd_name (str): command name.
+            access (SessionAccess | None): owner, else the current session.
+            visible (list[MountEntry] | None): the mounts the session
+                sees; None reads them.
+        """
         if visible is None:
             visible = self.visible_mounts(
                 access.session_id if access is not None else None
@@ -915,13 +931,13 @@ class MountRegistry:
         )
         candidates.extend(m for m in visible if m is not self._root)
         visibility = session_visibility(access)
-        return [
-            m
-            for m in candidates
-            if m.prefix != DEV_PREFIX
-            and path_visible(visibility, m.prefix)
-            and m.resolve_command(cmd_name) is not None
-        ]
+        for m in candidates:
+            if (
+                m.prefix != DEV_PREFIX
+                and path_visible(visibility, m.prefix)
+                and m.resolve_command(cmd_name) is not None
+            ):
+                yield m
 
     def serves_tree(self, cmd_name: str) -> bool:
         """Whether some mount serves a command tree under ``cmd_name``,

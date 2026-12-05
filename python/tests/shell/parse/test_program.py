@@ -74,3 +74,14 @@ def test_compact_offsets_keep_byte_coordinates(text):
     assert offsets[-1] == len(encode_text(text))
     assert program.root.source_text == encode_text(text)
     program.release()
+
+
+def test_a_read_a_node_kept_still_checks_its_program_is_held():
+    program = parse_program("echo hello")
+    command = program.root.named_children[0]
+    kept = (command.type, command.children, command.parent)
+    assert kept[0] == "command"
+    program.release()
+    for read in ("type", "children", "named_children", "parent"):
+        with pytest.raises(RuntimeError, match="released"):
+            getattr(command, read)

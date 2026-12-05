@@ -1475,6 +1475,76 @@ class Watching(Policy):
         return None
 
 
+class SeesCat(Policy):
+    """Keeps the words of each ``cat`` it is asked about."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, ...]] = []
+
+    async def pre_command(self, ctx: CommandContext) -> Action | None:
+        if ctx.command == "cat":
+            self.seen.append(tuple(ctx.argv))
+        return None
+
+
+@pytest.mark.asyncio
+async def test_a_command_no_policy_sees_is_admitted_unasked(monkeypatch):
+    # No rule and no policy can see the command, so no policy is asked and
+    # nothing only a policy reads is built: the chain allows it whatever
+    # its words. The paths its line names are still read, for the
+    # freshness probe and the entries the gate let through.
+    ws = Workspace(
+        {"/data/": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE
+    )
+
+    async def unasked(*args, **kwargs):
+        raise AssertionError("asked a policy about a command none sees")
+
+    monkeypatch.setattr(ws._registry.policies, "answers", unasked)
+    try:
+        session = ws._session_mgr.get(ws._session_mgr.default_id)
+        registry, namespace = ws._registry, ws._namespace
+        words = await classify_parts(["cat", "/data/x"], registry, session.cwd)
+        verdict = await admit(
+            "cat", ["/data/x"], words[1:], session, registry, namespace
+        )
+        assert isinstance(verdict, Admitted)
+        assert verdict.judged == frozenset({"/data/x"})
+        assert [p.virtual for p in verdict.ctx.paths] == ["/data/x"]
+        assert [w.text for w in verdict.ctx.words] == ["cat", "/data/x"]
+        assert (verdict.ctx.program, verdict.ctx.session) == (("cat",), None)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", [SeesCat, Watching])
+async def test_a_command_a_policy_can_see_is_read_whole(policy):
+    # A policy that may answer for the command, or reads it after it
+    # runs, is asked about it, with the session it runs in.
+    watching = policy()
+    ws = Workspace(
+        {"/data/": (RAMVFS(), MountMode.WRITE)},
+        mode=MountMode.WRITE,
+        policies=[watching],
+    )
+    try:
+        session = ws._session_mgr.get(ws._session_mgr.default_id)
+        registry, namespace = ws._registry, ws._namespace
+        words = await classify_parts(["cat", "/data/x"], registry, session.cwd)
+        verdict = await admit(
+            "cat", ["/data/x"], words[1:], session, registry, namespace
+        )
+        assert isinstance(verdict, Admitted)
+        assert [p.virtual for p in verdict.ctx.paths] == ["/data/x"]
+        assert verdict.judged == frozenset({"/data/x"})
+        assert verdict.ctx.session is not None
+        if isinstance(watching, SeesCat):
+            assert watching.seen == [("/data/x",)]
+    finally:
+        await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_a_test_the_gate_answers_nothing_needs_no_command():
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)

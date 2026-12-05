@@ -327,7 +327,24 @@ export class CycleError extends Error {
 }
 
 export function resolveSymlinks(path: string, links: ReadonlyMap<string, string>): string {
+  if (unlinked(path, links)) return path
   return _resolveSymlinks(path, links, null)
+}
+
+/** Whether the walk would hand `path` back as it is: an absolute path of
+ * plain names, none of whose prefixes is a link. Mirrors Python's
+ * `_unlinked`. */
+function unlinked(path: string, links: ReadonlyMap<string, string>): boolean {
+  if (!path.startsWith('/')) return false
+  const body = path.length > 1 && path.endsWith('/') ? path.slice(1, -1) : path.slice(1)
+  if (body === '') return path === '/'
+  let prefix = ''
+  for (const part of body.split('/')) {
+    if (part === '' || part === '.' || part === '..') return false
+    prefix += '/' + part
+    if (links.has(prefix)) return false
+  }
+  return true
 }
 
 export function traceSymlinks(path: string, links: ReadonlyMap<string, string>): LinkStep[] {

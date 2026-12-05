@@ -946,22 +946,38 @@ export class MountRegistry {
     access?: SessionAccess,
     visible: MountEntry[] = this.visibleMounts(access?.sessionId),
   ): MountEntry[] {
+    return [...this.fallbacks(cmdName, access, visible)]
+  }
+
+  /**
+   * The mounts a pathless run of `cmdName` can reach, the root first, each
+   * read only once the one before it is passed over.
+   */
+  private *fallbacks(
+    cmdName: string,
+    access?: SessionAccess,
+    visible: MountEntry[] = this.visibleMounts(access?.sessionId),
+  ): Generator<MountEntry> {
     const ordered =
       this.rootRef === null
         ? visible
         : [this.rootRef, ...visible.filter((mount) => mount !== this.rootRef)]
     const visibility = sessionVisibility(access)
-    return ordered.filter(
-      (mount) =>
+    for (const mount of ordered) {
+      if (
         visible.includes(mount) &&
         mount.prefix !== DEV_PREFIX &&
         pathVisible(visibility, mount.prefix) &&
-        mount.resolveCommand(cmdName) !== null,
-    )
+        mount.resolveCommand(cmdName) !== null
+      ) {
+        yield mount
+      }
+    }
   }
 
   mountForCommand(cmdName: string, access?: SessionAccess): MountEntry | null {
-    return this.fallbackCandidates(cmdName, access)[0] ?? null
+    for (const mount of this.fallbacks(cmdName, access)) return mount
+    return null
   }
 
   /**
