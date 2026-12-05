@@ -57,7 +57,7 @@ import {
 import { loadOptionalPeer } from '../../utils/optional_peer.ts'
 import type { E2bSdk } from './sdk.ts'
 import { E2BConfig } from './config.ts'
-import type { CommandResult, Sandbox } from 'e2b'
+import type { CommandHandle, CommandResult, Sandbox } from 'e2b'
 
 const ENC = new TextEncoder()
 
@@ -228,6 +228,15 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
   // Whether work that came out of idle found its busy timeout missed: the
   // sandbox may have paused first, so the next connect reaches it anew.
   private asleep = false
+  // Whether the sandbox paused itself since its last work and is being reached
+  // again: the pipes it held are joined again once it answers.
+  private resuming = false
+  // Whether work came while the idle timeout ran, its busy timeout not landed
+  // yet: the sandbox may have paused first.
+  private landing = false
+  // What joins each open pipe again after a pause: its program, frozen with
+  // the sandbox's memory, still runs.
+  private readonly pipes = new Set<() => Promise<void>>()
 
   constructor(name: string, config?: E2BConfig) {
     super(name, config, E2BMachine.configFields)
@@ -291,6 +300,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
           this.unsaved = false
         }
         this.reached = true
+        await this.rejoin()
         return
       } catch (error) {
         const hint = this.gone(sdk, error)
@@ -298,6 +308,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
         if (!this.startedHere) throw new Error(hint, { cause: error })
         await this.memory?.forget(this.name)
         this.sandboxId = null
+        this.pipesLost()
       }
     }
     const start = await this.beginStart()
@@ -476,7 +487,12 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       this.idleAt = null
       this.push(BUSY_TIMEOUT_SECONDS)
       if (waking && this.pushing !== null) {
-        await this.pushing
+        this.landing = true
+        try {
+          await this.pushing
+        } finally {
+          this.landing = false
+        }
         if (this.missed) this.asleep = true
       }
     }
@@ -505,6 +521,38 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     this.asleep = false
     this.idleAt = null
     return true
+  }
+
+  /**
+   * The sandbox paused itself: its memory, with each pipe's program, is kept,
+   * so the pipes are joined again once it answers rather than served anew.
+   */
+  protected override slept(): void {
+    this.connecting = null
+    this.resuming = true
+  }
+
+  /** Whether the sandbox is paused, or may be, for no work of Mirage's. */
+  private sleeps(sdk: E2bSdk, error: unknown): boolean {
+    return (
+      error instanceof sdk.SandboxNotRunningError &&
+      (this.idleAt !== null || this.landing || this.asleep || this.resuming)
+    )
+  }
+
+  /**
+   * Join each pipe a pause left once the sandbox runs again; a pipe whose
+   * program is gone has the next line serve the mounts again.
+   */
+  private async rejoin(): Promise<void> {
+    if (!this.resuming) return
+    const joined = await Promise.allSettled([...this.pipes].map((join) => join()))
+    this.resuming = false
+    for (const end of joined) {
+      if (end.status === 'fulfilled') continue
+      logger.debug?.(`${this.machine.toString()}: pipe not joined again: ${String(end.reason)}`)
+    }
+    if (joined.some((end) => end.status === 'rejected')) this.pipesLost()
   }
 
   /** Whether the idle timeout has passed since Mirage's last work ended. */
@@ -819,7 +867,6 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
   async openPipe(command: string): Promise<MachinePipe> {
     if (this.sandbox === null) throw new Error('e2b sandbox not connected')
     const sdk = await this.ensureSdk()
-    const pty = this.sandbox.pty
     let feed: ReadableStreamDefaultController<Uint8Array> | null = null
     // Whether the reader has ended: the PTY ended, a stop closed it or its
     // consumer cancelled it.
@@ -846,12 +893,23 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       head = null
       if (rest.byteLength > 0) feed?.enqueue(rest)
     }
-    const handle = await pty
+    let handle = await this.sandbox.pty
       .create({ cols: 80, rows: 24, onData, timeoutMs: 0 })
       .catch((error: unknown) => {
         throw this.lost(sdk, error) ?? error
       })
     let failed = false
+    let ended = false
+    // Which connection to the program is the current one, and what its writes
+    // wait on while the sandbox sleeps.
+    let turn = 0
+    let held: Promise<void> | null = null
+    let release: () => void = () => undefined
+    const hold = (): void => {
+      held ??= new Promise((resolve) => {
+        release = resolve
+      })
+    }
     const fail = async (err: unknown): Promise<void> => {
       failed = true
       feed?.error(err)
@@ -859,35 +917,84 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
         console.debug(`e2b: stopping the PTY for ${command} failed`, stopErr)
       })
     }
-    const writer = new PtyWriter((data) => pty.sendInput(handle.pid, data), fail)
+    const send = async (data: Uint8Array): Promise<void> => {
+      while (!closed) {
+        if (held !== null) {
+          await held
+          continue
+        }
+        const mine = turn
+        try {
+          await this.sandbox?.pty.sendInput(handle.pid, data)
+          return
+        } catch (err) {
+          // Only an input the sandbox refused is sent again: one whose
+          // connection dropped, the error's cause, may have landed.
+          const refused = err instanceof sdk.SandboxNotRunningError && err.cause === undefined
+          if (refused && mine !== turn) continue
+          if (!refused || !this.sleeps(sdk, err)) throw err
+          hold()
+        }
+      }
+    }
+    const writer = new PtyWriter(send, fail)
     const close = (): void => {
       if (closed) return
       closed = true
+      this.pipes.delete(join)
+      release()
       if (!failed) feed?.close()
       writer.end()
     }
-    let ended = false
-    const waiting = handle
-      .wait()
-      .then(
-        () => undefined,
-        (err: unknown) => {
-          console.debug(`e2b: the PTY for ${command} ended`, err)
-        },
-      )
-      .finally(() => {
+    const follow = async (current: CommandHandle): Promise<void> => {
+      turn += 1
+      const mine = turn
+      try {
+        await current.wait()
+      } catch (err) {
+        if (mine !== turn) return
+        if (!closed && this.sleeps(sdk, err)) {
+          hold()
+          return
+        }
+        console.debug(`e2b: the PTY for ${command} ended`, err)
+      }
+      if (mine !== turn) return
+      ended = true
+      close()
+    }
+    let waiting = follow(handle)
+    // The program ran on through the pause, or it did not and this fails.
+    const join = async (): Promise<void> => {
+      const sandbox = this.sandbox
+      if (closed || sandbox === null) return
+      turn += 1
+      try {
+        await handle.disconnect()
+        handle = await sandbox.pty.connect(handle.pid, { onData, timeoutMs: 0 })
+      } catch (err) {
         ended = true
         close()
-      })
+        throw err
+      }
+      waiting = follow(handle)
+      held = null
+      release()
+      // Stopped meanwhile, when `stop` could not reach it.
+      if (!this.pipes.has(join)) await sandbox.pty.kill(handle.pid)
+    }
+    this.pipes.add(join)
     // The reader closes first, so the server ends even when a PTY whose
-    // connection went answers neither the kill nor its wait.
+    // connection went answers neither the kill nor its wait. A PTY of a
+    // sandbox that sleeps goes with its next mount.
     const stop = async (): Promise<void> => {
+      const sleeping = held !== null
       close()
-      if (!ended) await pty.kill(handle.pid)
+      if (!ended && !sleeping) await this.sandbox?.pty.kill(handle.pid)
       await waiting
     }
     try {
-      await pty.sendInput(handle.pid, ENC.encode(`${PTY_RAW}${command}\n`))
+      await this.sandbox.pty.sendInput(handle.pid, ENC.encode(`${PTY_RAW}${command}\n`))
     } catch (err) {
       await stop().catch((stopErr: unknown) => {
         console.debug(`e2b: stopping the PTY for ${command} failed`, stopErr)

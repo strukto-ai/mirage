@@ -281,9 +281,9 @@ machine serves, and rules that depend on which program opens a file.
 ### mirage
 
 - The machine needs FUSE (`fuse3`) and `mirage-fuse`, found in
-  `~/.mirage/bin` or on its `PATH`. When it has none, Mirage installs it
-  into `~/.mirage/bin` at its own version, with `uv` or `npm`, whichever
-  the machine has. No Mirage, keys or open port.
+  `~/.mirage/bin` or on its `PATH`. When it has none, Mirage downloads it
+  into `~/.mirage/bin` at its own version, with `curl` or `wget`. No
+  Mirage, keys or open port.
 - Files on `ram` mounts, and on `sql` mounts whose database only the
   workspace opens (one in memory, a Durable Object's own), stay
   cached on the machine until they change, so a program that walks a
@@ -338,8 +338,10 @@ machine serves, and rules that depend on which program opens a file.
 
 `mirage-fuse` runs on Linux, x86_64, arm64 or 32-bit ARM (armv7 and armv6,
 so every Raspberry Pi), with glibc or musl, and on macOS, Apple silicon or
-Intel. For a machine without `uv`, `npm` or network access, put it in the
-image with either:
+Intel. When the machine has none, Mirage downloads the npm package at its own
+version at the first mount, with `curl` or `wget`, and unpacks it with `tar`.
+For a machine without those or without network access, or to choose the
+version yourself, put it in the image with either:
 
 ```bash
 npm install -g @struktoai/mirage-fuse
@@ -580,7 +582,7 @@ $ mirage workspace doctor -w ID
 MACHINE         CHECK        STATE        DETAIL
 host:laptop     reachable    ok           the workspace's own host
 docker:box      reachable    ok           0.1 s
-docker:box      mirage-fuse  missing      none speaking fsproto 1, and no uv or npm to install one
+docker:box      mirage-fuse  missing      none speaking fsproto 1, and no tar with curl or wget to install one
   fix: uv tool install mirage-fuse==0.1.0
 docker:box      /dev/fuse    missing      a FUSE mount takes the device
   fix: give the machine /dev/fuse (docker run --device /dev/fuse)
@@ -599,7 +601,8 @@ e2b:sandbox     reachable    not_checked  not running for this workspace; reachi
 
 A tool Mirage installs itself at the first mount is `missing` with no fix:
 sshfs, and the `fusermount` it brings, through `apt-get`, `apk`, `dnf` or
-`yum` with root or passwordless `sudo`, and mirage-fuse with `uv` or `npm`.
+`yum` with root or passwordless `sudo`, and mirage-fuse with `uv`, `npm`,
+or `tar` with `curl` or `wget`.
 The fix for mirage-fuse names the version of the Mirage that runs the doctor,
 so the two speak the same fsproto.
 

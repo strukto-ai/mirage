@@ -56,7 +56,6 @@ import {
   getPipelineStages,
   getRedirects,
   getText,
-  getUnsetArgs,
   getWhileParts,
   readRow,
   withOwnRedirects,
@@ -127,7 +126,7 @@ import {
 } from './admission.ts'
 import { executeAssignment } from './assignment.ts'
 import { executeCommand } from './command_dispatch.ts'
-import { executeDeclaration } from './declaration.ts'
+import { executeDeclaration, unsetWords } from './declaration.ts'
 import { diagnosticStderr } from './diagnostics.ts'
 import { claimantFor, definedAt } from './occurrence.ts'
 import { ProcessSubScope } from './process_sub.ts'
@@ -1523,10 +1522,12 @@ async function executeNodeBody(
   }
 
   if (kind === NodeKind.UNSET) {
-    const args = getUnsetArgs(node)
-    const unset = await handleUnset(args, context, executeFn, callStack)
-    bindLastWord(session, ['unset', ...args])
-    return unset
+    return commandScope(async () => {
+      const args = await unsetWords(node, context, executeFn, registry, deps.namespace, callStack)
+      const unset = await handleUnset(args, context, executeFn, callStack)
+      bindLastWord(session, ['unset', ...args])
+      return unset
+    })
   }
 
   if (kind === NodeKind.TEST) {

@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import shlex
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from types import SimpleNamespace
@@ -987,32 +986,6 @@ def get_declaration_keyword(node: TSNodeLike) -> str:
     return next(
         c.type for c in node.children if c.type not in REDIRECT_NODE_TYPES
     )
-
-
-def get_unset_args(node: TSNodeLike) -> list[str]:
-    """Get every operand word of unset_command, keeping ``-f``/``-v``/``-n``.
-
-    The leading option words are preserved so the handler can tell a
-    function unset (``unset -f``) from a variable unset, and the operand
-    span is split the way the shell does so a subscript target
-    (``unset arr[1]``, quoted or not) stays one word. A redirect among
-    or before the words is no operand.
-    """
-    words = [c for c in node.children if c.type not in REDIRECT_NODE_TYPES]
-    operands = words[1:]
-    if not operands:
-        return []
-    text = bytearray(node.text or b"")
-    for child in node.children:
-        if child.type in REDIRECT_NODE_TYPES:
-            start = child.start_byte - node.start_byte
-            end = child.end_byte - node.start_byte
-            text[start:end] = b" " * (end - start)
-    start = operands[0].start_byte - node.start_byte
-    try:
-        return shlex.split(decode_text(bytes(text[start:])))
-    except ValueError:
-        return [get_text(c) for c in operands if c.is_named]
 
 
 def get_negated_command(node: TSNodeLike) -> TSNodeLike | None:

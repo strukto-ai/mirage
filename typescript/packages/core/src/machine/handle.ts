@@ -895,10 +895,24 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    */
   protected disconnected(): void {
     this.connecting = null
+    this.pipesLost()
+  }
+
+  /** The machine's pipes went: the next line serves its mounts again. */
+  protected pipesLost(): void {
     this.mounts?.disconnected()
     // What answers the next connect may be another machine (a sandbox started
     // anew), so its cgroups are asked again.
     this.cgroups = null
+  }
+
+  /**
+   * The connection went stale (`stale`): the next run connects again. A
+   * provider whose machine keeps what runs on it through a pause may keep its
+   * pipes too.
+   */
+  protected slept(): void {
+    this.disconnected()
   }
 
   /**
@@ -952,7 +966,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    */
   async doctor(): Promise<MachineFinding[]> {
     if (this.startsOnConnect) {
-      if (this.stale()) this.disconnected()
+      if (this.stale()) this.slept()
       if (this.connecting === null) {
         return [
           {
@@ -1048,7 +1062,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    */
   async ensureConnected(signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted()
-    if (this.stale()) this.disconnected()
+    if (this.stale()) this.slept()
     this.connecting ??= this.connect().catch((err: unknown) => {
       this.connecting = null
       throw err instanceof MachineUnreachableError

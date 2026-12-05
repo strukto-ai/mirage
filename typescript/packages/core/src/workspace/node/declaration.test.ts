@@ -27,6 +27,18 @@ function makeWs(): Workspace {
   return new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
 }
 
+describe('unsetWords', () => {
+  it('expands its words', async () => {
+    const io = await makeWs().shell(
+      'A=1 B=2 C=3 D=4 E=5; names="A B"; unset $names; ' +
+        'for n in C; do unset "$n"; done; unset $(echo D) {E,F}; ' +
+        'U=(x y z); i=1; unset "U[$i]" U[0]; none=; unset $none; ' +
+        'echo "rc=$? [$A$B$C$D$E] [${U[@]}]"',
+    )
+    expect([stdoutStr(io), stderrStr(io), io.exitCode]).toEqual(['rc=0 [] [z]\n', '', 0])
+  })
+})
+
 describe('executeDeclaration', () => {
   it('changes only its copy on a deciding line', async () => {
     const ws = makeWs()

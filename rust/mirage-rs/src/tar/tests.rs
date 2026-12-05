@@ -69,7 +69,8 @@ fn an_archive_round_trips_through_the_host() {
     assert_eq!(run(&mut host, config), (0, String::new(), String::new()));
     let tar = host.files["a.tar"].clone();
     let (status, out, _) = read(&mut host, &tar, json!({"mode": "extract", "verbose": true}));
-    assert_eq!((status, out.as_str()), (0, "d/\nd/b.txt\na.txt\n"));
+    assert_eq!((status, out.as_str()), (0, "d/\nd/b.txt\na.txt\nl\n"));
+    assert_eq!(host.links["/out/l"], "a.txt");
     assert_eq!(host.files["/out/d/b.txt"], body.as_bytes());
     assert_eq!(host.files["/out/a.txt"], b"hello\n");
     let plain = json!({"archive": "-", "members": [file("a.txt", 2, None)]});
@@ -1326,4 +1327,235 @@ fn a_short_last_block_is_not_added_and_a_missing_archive_is_said() {
         )
     );
     assert_eq!(folder.files["a.tar"], before);
+}
+
+/// A link's header: `flag` is `2` for a symbolic one and `1` for a hard one.
+fn link(name: &str, target: &str, flag: u8) -> Vec<u8> {
+    let stamp = header::Stamp::default();
+    let mut out = header::encode(name.as_bytes(), Kind::Link, 0, target.as_bytes(), &stamp);
+    out[156] = flag;
+    out[148..156].fill(b' ');
+    let sum: u32 = out.iter().map(|&b| u32::from(b)).sum();
+    out[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    out
+}
+
+#[test]
+fn a_link_member_is_extracted_as_tar_extracts_it() {
+    // GNU tar 1.34: a link that leaves the folder is made last, and nothing
+    // is written through it.
+    let tar = [
+        member("a", (0, b"")),
+        link("rel", "a", b'2'),
+        link("out", "/etc/x", b'2'),
+        member("out/in", (0, b"")),
+        link("hard", "a", b'1'),
+        link("none", "gone", b'1'),
+        vec![0; 2 * BLOCK],
+    ]
+    .concat();
+    let mut host = Host::default();
+    host.files.insert("/out/rel".into(), b"old".to_vec());
+    let (status, _, err) = read(&mut host, &tar, json!({"mode": "extract"}));
+    assert_eq!(status, 2);
+    assert_eq!(
+        err,
+        "tar: out/in: Cannot open: Not a directory\n\
+         tar: none: Cannot hard link to 'gone': No such file or directory\n\
+         tar: Exiting with failure status due to previous errors\n"
+    );
+    assert_eq!(
+        (&host.links["/out/rel"][..], &host.links["/out/out"][..]),
+        ("a", "/etc/x")
+    );
+    assert_eq!(host.files["/out/hard"], b"hello\n");
+    assert!(!host.files.contains_key("/out/rel"));
+}
+
+#[test]
+fn a_kept_file_refuses_a_link() {
+    let mut host = Host::default();
+    host.files.insert("/out/rel".into(), b"old".to_vec());
+    let tar = [link("rel", "a", b'2'), vec![0; 2 * BLOCK]].concat();
+    let typed = json!([["extract", ""], ["keep_old_files", ""]]);
+    let (status, _, err) = read(&mut host, &tar, json!({"mode": "extract", "typed": typed}));
+    assert_eq!(status, 2);
+    assert!(
+        err.starts_with("tar: rel: Cannot create symlink to 'a': File exists\n"),
+        "{err}"
+    );
+    assert_eq!(host.files["/out/rel"], b"old");
+}
+
+/// An extraction of these members into a host, with `-k` or not.
+fn extracted(host: &mut Host, members: &[Vec<u8>], keep: bool) -> (i32, String) {
+    let tar = [members.concat(), vec![0; 2 * BLOCK]].concat();
+    let typed = if keep {
+        json!([["extract", ""], ["keep_old_files", ""]])
+    } else {
+        json!([["extract", ""]])
+    };
+    let (status, _, err) = read(host, &tar, json!({"mode": "extract", "typed": typed}));
+    let end = "tar: Exiting with failure status due to previous errors\n";
+    (status, err.replace(end, ""))
+}
+
+// Each answer below is GNU tar 1.35's.
+#[test]
+fn a_link_and_a_later_member_of_its_name_land_as_tar_lands_them() {
+    let exists = |line: &str| (2, format!("tar: x: Cannot {line}: File exists\n"));
+    let quiet = (0, String::new());
+    let text = || member("x", (0, b""));
+    let to = |target: &str| link("x", target, b'2');
+    let refused = "create symlink to 'second'";
+    let cases = [
+        // A link that can lead out of the root keeps its place.
+        (to("/first"), to("second"), "/first", exists(refused)),
+        (to("/first"), to("/third"), "/first", quiet.clone()),
+        (to("/first"), text(), "/first", exists("open")),
+        // Any other gives it up.
+        (to("first"), to("second"), "second", exists(refused)),
+        (to("first"), to("/third"), "/third", exists("open")),
+        (to("first"), text(), "", exists("open")),
+    ];
+    for (first, later, holds, kept) in cases {
+        let first_holds = host_link(&first);
+        let members = [first, later];
+        let mut host = Host::default();
+        assert_eq!(extracted(&mut host, &members, false), quiet);
+        let held = host.links.get("/out/x").map_or("", |target| &target[..]);
+        assert_eq!(held, holds);
+        assert_eq!(host.files.contains_key("/out/x"), holds.is_empty());
+        let mut host = Host::default();
+        assert_eq!(extracted(&mut host, &members, true), kept);
+        assert_eq!(host.links["/out/x"], first_holds);
+    }
+    let mut host = Host::default();
+    host.files.insert("/out/x".into(), b"old".to_vec());
+    assert_eq!(extracted(&mut host, &[to("/first")], true), exists("open"));
+    assert_eq!(host.files["/out/x"], b"old");
+}
+
+/// What a link member's header says it holds.
+fn host_link(header: &[u8]) -> String {
+    let target = header[157..257].split(|&b| b == 0).next();
+    String::from_utf8_lossy(target.unwrap_or_default()).into_owned()
+}
+
+#[test]
+fn a_hard_link_to_a_link_is_that_link() {
+    let mut host = Host::default();
+    let members = [link("x", "a", b'2'), link("y", "x", b'1')];
+    assert_eq!(extracted(&mut host, &members, false), (0, String::new()));
+    assert_eq!(
+        (&host.links["/out/x"][..], &host.links["/out/y"][..]),
+        ("a", "a")
+    );
+}
+
+// GNU tar 1.35 finds the member a hard link names as it places members,
+// `.` and empty components left out.
+#[test]
+fn a_hard_link_finds_a_member_named_with_dots_and_doubled_slashes() {
+    let mut host = Host::default();
+    let members = [
+        member("./a", (0, b"")),
+        link("./s", "a", b'2'),
+        link("./h", "./s", b'1'),
+        link("./g", ".//a", b'1'),
+    ];
+    assert_eq!(extracted(&mut host, &members, false), (0, String::new()));
+    assert_eq!(
+        (&host.links["/out/h"][..], &host.files["/out/g"][..]),
+        ("a", &b"hello\n"[..])
+    );
+}
+
+// Making a link changes its directory's time on a disk, an empty directory's
+// place taken or not; GNU tar 1.35 leaves the directory the archive's time.
+#[test]
+fn a_link_leaves_its_directory_the_time_the_archive_gave_it() {
+    let dir = |name: &str| {
+        let stamp = header::Stamp {
+            mtime: 1_577_836_800,
+            ..Default::default()
+        };
+        header::encode(name.as_bytes(), Kind::Dir, 0, b"", &stamp)
+    };
+    for target in ["target", "/victim"] {
+        for over in [false, true] {
+            let mut host = Host::default();
+            host.directories.push("/victim".into());
+            let mut members = vec![dir("p/")];
+            if over {
+                members.push(dir("p/x/"));
+            }
+            members.push(link("p/x", target, b'2'));
+            assert_eq!(extracted(&mut host, &members, false), (0, String::new()));
+            assert_eq!(
+                (&host.links["/out/p/x"][..], host.mtimes["/out/p"]),
+                (target, 1_577_836_800)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_link_takes_an_empty_directory_s_place_and_changes_nothing_it_leads_to() {
+    let dir = |name: &str| {
+        let stamp = header::Stamp {
+            mode: Some(0o700),
+            ..Default::default()
+        };
+        header::encode(name.as_bytes(), Kind::Dir, 0, b"", &stamp)
+    };
+    for target in ["/victim", "other"] {
+        let mut host = Host::default();
+        host.directories.push("/victim".into());
+        host.directories.push("/out/other".into());
+        let members = [dir("d/"), link("d", target, b'2')];
+        assert_eq!(extracted(&mut host, &members, false), (0, String::new()));
+        assert_eq!(host.links["/out/d"], target);
+        assert!(
+            host.modes
+                .keys()
+                .chain(host.mtimes.keys())
+                .all(|path| path == "/out/d")
+        );
+    }
+    let mut host = Host::default();
+    let members = [
+        dir("d/"),
+        member("d/in", (0, b"")),
+        link("d", "/victim", b'2'),
+    ];
+    let (status, err) = extracted(&mut host, &members, false);
+    assert_eq!(
+        (status, &err[..]),
+        (
+            2,
+            "tar: d: Cannot create symlink to '/victim': File exists\n"
+        )
+    );
+    assert!(host.links.is_empty());
+}
+
+#[test]
+fn a_hard_link_is_renamed_by_its_own_rules_and_read_from_the_root() {
+    let tar = [member("a", (0, b"")), link("hard", "a", b'1')];
+    let tar = [tar.concat(), vec![0; 2 * BLOCK]].concat();
+    let mut host = Host::default();
+    let typed = json!([["extract", ""], ["transform", "s/^a$/b/RS"]]);
+    let (status, _, err) = read(&mut host, &tar, json!({"mode": "extract", "typed": typed}));
+    assert_eq!(status, 2);
+    assert!(
+        err.starts_with("tar: hard: Cannot hard link to 'b': No such file or directory\n"),
+        "{err}"
+    );
+    let mut host = Host::default();
+    host.files.insert("/out/a".into(), b"standing".to_vec());
+    let typed = json!([["extract", ""], ["one_top_level", "top"]]);
+    let (status, _, _) = read(&mut host, &tar, json!({"mode": "extract", "typed": typed}));
+    assert_eq!(status, 0);
+    assert_eq!(host.files["/out/top/hard"], b"standing");
 }

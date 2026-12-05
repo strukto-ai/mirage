@@ -205,7 +205,7 @@ export function parseDiffFlags(
   }
 }
 
-interface Change {
+export interface Change {
   path: string
   oldPath: string
   old: TreeEntry | null

@@ -284,3 +284,15 @@ async def test_every_operand_expands_before_one_pattern_matches(
     ws = _ws()
     await _run(ws, "cd /data; printf x > pkg; printf x > p2")
     assert await _run(ws, line) == (out, err, 0)
+
+
+@pytest.mark.asyncio
+async def test_unset_expands_its_words():
+    out, err, code = await _run(
+        _ws(),
+        'A=1 B=2 C=3 D=4 E=5; names="A B"; unset $names; '
+        'for n in C; do unset "$n"; done; unset $(echo D) {E,F}; '
+        'U=(x y z); i=1; unset "U[$i]" U[0]; none=; unset $none; '
+        'echo "rc=$? [$A$B$C$D$E] [${U[@]}]"',
+    )
+    assert (out, err, code) == ("rc=0 [] [z]\n", "", 0)

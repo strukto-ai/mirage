@@ -24,7 +24,15 @@ import { zoneFromEnv } from '../../../utils/timezone.ts'
 import type { util } from 'zod'
 import { currentCaller } from '../../../context/session_context.ts'
 import { classify } from '../../../errors/classify.ts'
-import { eisdir, eloop, enoent, exdev, isWalkError, strerrorOf } from '../../../errors/fs.ts'
+import {
+  eexist,
+  eisdir,
+  eloop,
+  enoent,
+  exdev,
+  isWalkError,
+  strerrorOf,
+} from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { CHUNK_SIZE, chunks } from '../../../io/cooperative.ts'
@@ -274,6 +282,11 @@ export class StreamHost {
       }
       case 'readlink':
         return this.readlink(typeof request.path === 'string' ? request.path : '')
+      case 'symlink':
+        return this.symlink(
+          typeof request.path === 'string' ? request.path : '',
+          typeof request.target === 'string' ? request.target : '',
+        )
       case 'copy':
       case 'rename':
         return this.move(
@@ -654,6 +667,28 @@ export class StreamHost {
     return { reply: {} }
   }
 
+  /** Make a link holding `target`, refused where anything stands. Mirrors Python's `_symlink`. */
+  private async symlink(name: string, target: string): Promise<Served> {
+    const dispatch = dispatchOf(this.ctx)
+    if (dispatch === undefined) return { reply: { fatal: 'file output requires a workspace' } }
+    const path = PathSpec.fromStrPath(textView(name), undefined, this.ctx.cwd)
+    try {
+      let standing = true
+      try {
+        await dispatch('stat', path, [], { nofollow: true })
+      } catch (error) {
+        if (classify(error) !== 'ENOENT') throw error
+        standing = false
+      }
+      if (standing) throw eexist(path)
+      await dispatch('symlink', path, [], { target: textView(target) })
+    } catch (error) {
+      if (!isWalkError(error)) throw error
+      return { reply: failure(error) }
+    }
+    return { reply: {} }
+  }
+
   /**
    * Move a name, a link as itself, or keep a copy of a file as a rename would
    * put it there (`keep`).
@@ -686,6 +721,7 @@ export class StreamHost {
       throw exdev(src)
     }
     if (this.where(src) === this.where(dst)) return
+    const [original] = await dispatch('stat', src)
     let standing: unknown
     try {
       ;[standing] = await dispatch('stat', dst, [], { nofollow: true })
@@ -697,7 +733,6 @@ export class StreamHost {
       if ((standing as FileStat).type === FileType.DIRECTORY) throw eisdir(dst)
       await dispatch('unlink', dst)
     }
-    const [original] = await dispatch('stat', src)
     try {
       await dispatch('copy', src, [dst])
     } catch (error) {

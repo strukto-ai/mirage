@@ -56,7 +56,7 @@ from mirage.commands.cli.builtin.git.pathspec import (
     pattern_roots,
     visible_path,
 )
-from mirage.commands.cli.builtin.git.repo import config_bool
+from mirage.commands.cli.builtin.git.repo import config_bool, config_values
 from mirage.commands.cli.builtin.git.revparse import (
     merge_bases,
     range_commits,
@@ -82,6 +82,11 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
     verb_usage,
 )
+from mirage.commands.cli.builtin.git.whitespace import (
+    WhitespaceRules,
+    check_changes,
+    parse_rules,
+)
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult, Rows
@@ -102,6 +107,9 @@ from mirage.workspace.files import Files
 
 
 Tree = dict[bytes, tuple[int, bytes]]
+
+# What --check adds to the exit status when it finds an error.
+CHECK_FAILED = 2
 
 
 def _sides(
@@ -166,7 +174,9 @@ async def diff(
     revision, HEAD by default, or the empty tree on an unborn branch.
     Operands after ``--`` are pathspecs, read once the revisions have
     resolved, as git reads them, and every format shows only the paths
-    they name.
+    they name. --check prints the whitespace errors and conflict markers
+    the change adds in place of every format, and exits 2 for any; after it,
+    -s leaves nothing to print or fail on, as in git.
 
     Args:
         accessor (Accessor): git reaches no service.
@@ -195,6 +205,15 @@ async def diff(
         ),
         prefix_settings=await prefix_config(vfs, location),
     )
+    rules = None
+    if fl.as_bool("check"):
+        if parsed.name_only or parsed.name_status:
+            raise GitError(
+                "options '--name-only', '--name-status', '--check', and '-s' "
+                "cannot be used together"
+            )
+        values = await config_values(vfs, location, b"core", b"whitespace")
+        rules = parse_rules(values[-1] if values else None)
     warning = b""
     patterns = pathspec_patterns(location, start_point(fl).virtual, pathspecs)
     state_side: Tree = {}
@@ -242,6 +261,7 @@ async def diff(
         (before, after),
         fl,
         warning,
+        rules,
     )
 
 
@@ -258,6 +278,7 @@ def _compared(
     sides: tuple[Tree, Tree],
     fl: FlagView,
     warning: bytes = b"",
+    rules: WhitespaceRules | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Answer one comparison: its rows, and exit 1 when asked to say
     whether anything differs.
@@ -269,6 +290,8 @@ def _compared(
         sides (tuple[Tree, Tree]): the old side and the new.
         fl (FlagView): parsed flags.
         warning (bytes): what to print on stderr first.
+        rules (WhitespaceRules | None): what --check calls an error; None
+            without it.
     """
     quiet = fl.as_bool("quiet")
     report = quiet or fl.as_bool("exit_code")
@@ -285,14 +308,19 @@ def _compared(
             # The changes rendered, and whether anything differs, which
             # --exit-code answers with.
             rows = compare(repo, old_side, new_side, parsed.renames)
-            return (
-                render_changes(repo, rows, parsed),
-                bool(filtered(with_unmerged(rows, parsed), parsed)),
+            kept = filtered(with_unmerged(rows, parsed), parsed)
+            body = (
+                render_changes(repo, rows, parsed)
+                if rules is None or parsed.no_patch
+                else check_changes(repo, kept, rules)
             )
+            return body, bool(kept)
 
         body, differs = await asyncio.to_thread(output)
         if report and differs:
             io.exit_code = 1
+        if rules is not None and body and not quiet:
+            io.exit_code |= CHECK_FAILED
         return None if quiet else body or None
 
     io = IOResult(stderr=warning if warning else None, rows=Rows(rows, render))

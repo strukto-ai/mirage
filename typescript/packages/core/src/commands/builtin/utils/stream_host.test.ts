@@ -232,11 +232,45 @@ describe('StreamHost', () => {
     // file standing there, its mode kept.
     expect([files.get('/f.bak'), modes.get('/f.bak')]).toEqual([ENC.encode('body'), 0o640])
     expect(calls).toContain('unlink /f.bak')
+    const none = await h.serve({ op: 'copy', path: '/none', to: '/f.bak' }, new Uint8Array())
+    expect(none.reply).toEqual({ error: 'No such file or directory', errno: 'ENOENT' })
+    expect(files.get('/f.bak')).toEqual(ENC.encode('body'))
     const onto = await h.serve({ op: 'copy', path: '/f', to: '/d' }, new Uint8Array())
     expect(onto.reply).toEqual({ error: 'Is a directory', errno: 'EISDIR' })
     const missing = await h.serve({ op: 'readlink', path: '/none' }, new Uint8Array())
     expect(missing.reply).toEqual({ error: 'No such file or directory', errno: 'ENOENT' })
     expect((await h.serve({ op: 'readlink', path: '/f' }, new Uint8Array())).reply).toEqual({})
+  })
+
+  it('makes a link only where nothing stands', async () => {
+    const links = new Map<string, unknown>()
+    const dispatch = async (
+      op: string,
+      p: PathSpec,
+      _args: readonly unknown[] = [],
+      kwargs: Record<string, unknown> = {},
+    ): Promise<[unknown, IOResult]> => {
+      await Promise.resolve()
+      if (op === 'stat' && p.virtual !== '/f') {
+        const code = p.virtual === '/locked' ? 'EACCES' : 'ENOENT'
+        throw Object.assign(new Error(p.virtual), { code })
+      }
+      if (op === 'symlink') links.set(p.virtual, kwargs.target)
+      return [null, new IOResult()]
+    }
+    const ctx = {
+      stdin: null,
+      flags: {},
+      cwd: PathSpec.fromStrPath('/'),
+      vfs: new Files(dispatch, null, null, { logOps: false }),
+    } as unknown as Context
+    const h = new StreamHost([], () => parts(), ctx)
+    const ask = async (path: string) =>
+      (await h.serve({ op: 'symlink', path, target: '../a' }, new Uint8Array())).reply
+    expect(await ask('/new')).toEqual({})
+    expect(await ask('/f')).toEqual({ error: 'File exists', errno: 'EEXIST' })
+    expect(await ask('/locked')).toEqual({ error: 'Permission denied', errno: 'EACCES' })
+    expect([...links]).toEqual([['/new', '../a']])
   })
 
   it('opens a file a skip passes whole', async () => {
@@ -383,6 +417,7 @@ describe('StreamHost', () => {
     [{ op: 'readlink', path: '/f' }],
     [{ op: 'copy', path: '/f', to: '/g' }],
     [{ op: 'rename', path: '/f', to: '/g' }],
+    [{ op: 'symlink', path: '/f', target: 'g' }],
   ])('refuses %j outside a workspace', async (request) => {
     const h = host({})
     const served = await h.serve(request, new Uint8Array())

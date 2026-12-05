@@ -113,6 +113,23 @@ async function matched(
 }
 
 /**
+ * `unset`'s words after its keyword, expanded and matched as any command's
+ * are: `unset $names` unsets each name. Mirrors Python's unset_words.
+ */
+export async function unsetWords(
+  node: TSNodeLike,
+  context: EvaluationContext,
+  executeFn: ExecuteFn,
+  registry: MountRegistry,
+  namespace: Namespace,
+  callStack: CallStack | null,
+): Promise<string[]> {
+  const words = node.children.filter((c) => !REDIRECT_NODE_TYPES.has(c.type))
+  const fields = await expandWords(words.slice(1), context, executeFn, callStack)
+  return matched(fields, context, registry, namespace)
+}
+
+/**
  * Execute one declaration statement (export/local/declare/readonly).
  *
  * The executor only reads the operands: it expands them and sorts out the
