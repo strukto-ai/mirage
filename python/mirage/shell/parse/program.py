@@ -4,7 +4,7 @@ from typing import Any
 
 from mirage._rs import ShellNode
 from mirage.shell.bytes import encode_text
-from mirage.shell.types import TSNodeLike
+from mirage.shell.types import Invocation, TSNodeLike
 
 
 class ParsedProgram:
@@ -30,6 +30,7 @@ class ParsedProgram:
         self._text: bytes | None = None
         self.read_rows: dict[int, int] = {}
         self.line_rows: dict[int, int] = {}
+        self.invocations: dict[int, tuple[Invocation, ...]] = {}
         self._root: ProgramNode | None = self.wrap(root)
 
     @property
@@ -81,7 +82,7 @@ class ParsedProgram:
 
     def check(self) -> None:
         if self.references == 0:
-            raise RuntimeError("parsed program is released")
+            raise _released()
 
     def retain(self) -> Callable[[], None]:
         self.check()
@@ -106,6 +107,7 @@ class ParsedProgram:
         if self.references == 0:
             for node in self._nodes.values():
                 node._borrowed = None
+                node._type = None
                 node._parent = None
                 node._children = None
                 node._named = None
@@ -116,6 +118,7 @@ class ParsedProgram:
             self._text = None
             self.read_rows.clear()
             self.line_rows.clear()
+            self.invocations.clear()
             self._root = None
 
 
@@ -124,7 +127,8 @@ class ProgramNode:
 
     Its program builds it once (``ParsedProgram.wrap``), and the wrappers
     of its parent and children, and its type, are read once and kept, so
-    a walk that comes back to a node pays for none of them again.
+    a walk that comes back to a node pays for none of them again. The
+    final release drops what a node kept, so a kept read checks too.
 
     Args:
         node (TSNodeLike): the node it reads.
@@ -151,9 +155,10 @@ class ProgramNode:
 
     @property
     def _node(self) -> TSNodeLike:
-        self.program.check()
-        assert self._borrowed is not None
-        return self._borrowed
+        node = self._borrowed
+        if node is None:
+            raise _released()
+        return node
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._node, name)
@@ -168,10 +173,10 @@ class ProgramNode:
 
     @property
     def type(self) -> str:
-        node = self._node
-        if self._type is None:
-            self._type = node.type
-        return self._type
+        kind = self._type
+        if kind is None:
+            kind = self._type = self._node.type
+        return kind
 
     @property
     def text(self) -> bytes | None:
@@ -191,24 +196,26 @@ class ProgramNode:
 
     @property
     def children(self) -> list["ProgramNode"]:
-        node = self._node
-        if self._children is None:
-            self._children = [self.program.wrap(n) for n in node.children]
-        return list(self._children)
+        kept = self._children
+        if kept is None:
+            wrap = self.program.wrap
+            kept = self._children = [wrap(n) for n in self._node.children]
+        return list(kept)
 
     @property
     def named_children(self) -> list["ProgramNode"]:
-        node = self._node
-        if self._named is None:
-            self._named = [self.program.wrap(n) for n in node.named_children]
-        return list(self._named)
+        kept = self._named
+        if kept is None:
+            wrap = self.program.wrap
+            kept = self._named = [wrap(n) for n in self._node.named_children]
+        return list(kept)
 
     @property
     def parent(self) -> "ProgramNode | None":
-        node = self._node
-        if self._parent is None:
-            self._parent = (self._wrap(node.parent),)
-        return self._parent[0]
+        kept = self._parent
+        if kept is None:
+            kept = self._parent = (self._wrap(self._node.parent),)
+        return kept[0]
 
     @property
     def next_sibling(self) -> "ProgramNode | None":
@@ -224,6 +231,10 @@ class ProgramNode:
 
     def child_by_field_name(self, name: str) -> "ProgramNode | None":
         return self._wrap(self._node.child_by_field_name(name))
+
+
+def _released() -> RuntimeError:
+    return RuntimeError("parsed program is released")
 
 
 def shell_node(node: TSNodeLike) -> ShellNode | None:

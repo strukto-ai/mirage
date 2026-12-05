@@ -23,6 +23,7 @@ from mirage.shell.parse import (
     parse,
     referenced_names,
 )
+from mirage.shell.parse.parse import parse_program
 
 
 @pytest.mark.parametrize(
@@ -112,6 +113,19 @@ def test_command_words(command, words):
 )
 def test_command_invocations(command, invocations):
     assert command_invocations(parse(command)) == invocations
+
+
+def test_a_program_node_is_read_for_its_invocations_once():
+    # A loop's body is one parse its statements run from each time round,
+    # so the parse keeps what it found, until it is released.
+    program = parse_program("for i in 1 2; do grep -c x f; done")
+    loop = program.root.named_children[0]
+    statement = loop.child_by_field_name("body").named_children[0]
+    found = command_invocations(statement)
+    assert found == (("grep", ("-c", "x", "f")),)
+    assert command_invocations(statement) is found
+    program.release()
+    assert not program.invocations
 
 
 @pytest.mark.parametrize(

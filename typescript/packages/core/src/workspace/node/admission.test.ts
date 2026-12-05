@@ -515,6 +515,54 @@ describe('admission', () => {
     expect([...admitted.judged]).toEqual(['/data/x'])
     expect(admitted.granted).toEqual([])
   })
+
+  it('admits a command no policy sees unasked', async () => {
+    // No rule and no policy can see the command, so no policy is asked and
+    // nothing only a policy reads is built: the chain allows it whatever its
+    // words. The paths its line names are still read, for the freshness probe
+    // and the entries the gate let through.
+    const w = new Workspace({ '/data/': new RAMVFS() }, { mode: MountMode.WRITE })
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    const answered = vi.spyOn(w.registry.policies, 'answers')
+    const words = await classifyParts(['cat', '/data/x'], w.registry, session.cwd)
+    const verdict = await admit('cat', ['/data/x'], words.slice(1), session, w.registry, w.namespace)
+    expect(verdict).toBeInstanceOf(Admitted)
+    const admitted = verdict as Admitted
+    expect([...admitted.judged]).toEqual(['/data/x'])
+    expect(admitted.ctx.paths.map((p) => p.virtual)).toEqual(['/data/x'])
+    expect(admitted.ctx.words?.map((word) => word.text)).toEqual(['cat', '/data/x'])
+    expect([admitted.ctx.program, admitted.ctx.session]).toEqual([['cat'], undefined])
+    expect(answered).not.toHaveBeenCalled()
+    await w.close()
+  })
+
+  it.each([
+    ['pre_command', { preCommand: () => null }],
+    ['post_command', { postCommand: () => null }],
+  ])('asks a %s policy that can see a command about it', async (_, policy) => {
+    // A policy that may answer for the command, or reads it after it runs, is
+    // asked about it, with the session it runs in.
+    const w = new Workspace(
+      { '/data/': new RAMVFS() },
+      { mode: MountMode.WRITE, policies: [policy] },
+    )
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    const words = await classifyParts(['cat', '/data/x'], w.registry, session.cwd)
+    const verdict = await admit(
+      'cat',
+      ['/data/x'],
+      words.slice(1),
+      session,
+      w.registry,
+      w.namespace,
+    )
+    expect(verdict).toBeInstanceOf(Admitted)
+    const admitted = verdict as Admitted
+    expect(admitted.ctx.paths.map((p) => p.virtual)).toEqual(['/data/x'])
+    expect([...admitted.judged]).toEqual(['/data/x'])
+    expect(admitted.ctx.session).toBeDefined()
+    await w.close()
+  })
 })
 
 describe('what the handler a command resolves to declares', () => {

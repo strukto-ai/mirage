@@ -286,7 +286,7 @@ export function opaqueReads(node: TSNodeLike): boolean {
  * `--`) are not operands, and a word no static read can spell may
  * expand to any of the shapes, so it selects all three.
  */
-function cdReads(args: (string | null)[]): ReadonlySet<string> {
+function cdReads(args: readonly (string | null)[]): ReadonlySet<string> {
   const operands: string[] = []
   for (const arg of args) {
     if (arg === null) return new Set(['HOME', 'OLDPWD', 'CDPATH'])

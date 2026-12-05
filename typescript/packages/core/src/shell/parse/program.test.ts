@@ -61,3 +61,19 @@ it.each(['echo é😀', 'echo \udcff', 'ec\\\nho é😀', 'cat <<E\né😀\nE\n'
     program.release()
   },
 )
+
+it('checks a kept read of a node still has its program held', () => {
+  const program = parseProgram('echo hello')
+  const command = program.root.namedChildren[0]
+  assert(command !== undefined)
+  expect([command.type, command.children.length > 0, command.parent]).toEqual([
+    'command',
+    true,
+    program.root,
+  ])
+  program.release()
+  expect(() => command.type).toThrow('released')
+  expect(() => command.children).toThrow('released')
+  expect(() => command.namedChildren).toThrow('released')
+  expect(() => command.parent).toThrow('released')
+})

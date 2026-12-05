@@ -539,6 +539,9 @@ export async function gate(
   every = false,
   rulesOnly = false,
   line = '',
+  // No policy can see the command (`unwatched`): the context holds what its
+  // run reads, the paths and words its line names, and no policy is asked.
+  unwatched = false,
 ): Promise<[CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]]> {
   const tool = intrinsic || isTool(name, session, registry)
   const env = envSnapshot(session)
@@ -563,7 +566,9 @@ export async function gate(
   )
   const words = seenWords(session, contextWords(name, reading, redirects), unread)
   await budget.run()
-  const write = writes(name, args, operands, reading, facts, session, registry, namespace, implied)
+  const write =
+    !unwatched &&
+    writes(name, args, operands, reading, facts, session, registry, namespace, implied)
   await budget.run()
   const ctx: CommandContext = {
     line,
@@ -583,8 +588,9 @@ export async function gate(
     moveTarget: facts.moveTarget,
     // The methods read the session this command is judged in, which for a
     // line explain walks is the walked one, not the stored one.
-    ...registry.policies.views?.(session.sessionId, session),
+    ...(unwatched ? {} : registry.policies.views?.(session.sessionId, session)),
   }
+  if (unwatched) return [ctx, null, []]
   const answers = [...(await registry.policies.answers('preCommand', ctx, every, rulesOnly))]
   const named = programNamed(name, session, registry, namespace)
   if (named !== null) {
@@ -665,6 +671,24 @@ export async function gate(
 }
 
 /**
+ * Whether no policy can see a command, so its gate asks none: no rule is in
+ * force, it is no path and no service CLI a hiding profile leaves out, no
+ * policy's `preCommand` watches it (the chain then allows it whatever its
+ * words) and none reads it after it runs. Mirrors Python's `_unwatched`.
+ */
+async function unwatched(
+  name: string,
+  session: SessionState,
+  registry: MountRegistry,
+): Promise<boolean> {
+  if (session.commands !== null || name.includes('/')) return false
+  if (registry.clis.get(name) !== null && session.visibility.paths !== null) return false
+  const policies = registry.policies
+  const sid = session.sessionId
+  return !((await policies.watchesCommand(name, sid)) || (await policies.wantsFor('postCommand', sid)))
+}
+
+/**
  * The chain's answer once the decisions have had their say. An Ask is the chain's
  * answer only after every Deny had its say; the decisions answer it from the
  * session's records or the host, so an answer never re-opens a deny. A wait
@@ -734,6 +758,7 @@ export async function admit(
       false,
       rulesOnly,
       claimant?.occurrence.source ?? '',
+      await unwatched(name, session, registry),
     ))
   const action = await resolved(ctx, asked, registry, signal, claimant)
   if (action === null) {

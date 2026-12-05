@@ -63,6 +63,9 @@ class TSNodeLike(Protocol):
     def reread_lines(self) -> list[tuple[int, int, int]]: ...
 
 
+Invocation = tuple[str | None, tuple[str | None, ...]]
+
+
 @dataclass(frozen=True, slots=True)
 class AliasExpansion:
     """Alias ownership of a rewritten tree's source bytes.

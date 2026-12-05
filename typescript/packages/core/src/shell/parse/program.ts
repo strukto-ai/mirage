@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ShellTreeNode } from '../../rs/shell.ts'
-import type { ShellNode, TSNodeLike } from '../types.ts'
+import type { Invocation, ShellNode, TSNodeLike } from '../types.ts'
 
 /** One parse of a line: its tree, where each of its chars sits in the line as
  * typed, and the references that keep it readable. Each node read has one
@@ -24,6 +24,7 @@ export class ParsedProgram {
   references = 1
   readonly readRows = new Map<number, number>()
   readonly lineRows = new Map<number, number>()
+  readonly invocations = new Map<number, readonly Invocation[]>()
   private released = false
 
   private sourceOffsets: Uint32Array | undefined
@@ -37,7 +38,7 @@ export class ParsedProgram {
   }
 
   get root(): ProgramNode {
-    if (this.parsedRoot === undefined) throw new Error('parsed program is released')
+    if (this.parsedRoot === undefined) throw released()
     return this.parsedRoot
   }
 
@@ -62,7 +63,7 @@ export class ParsedProgram {
   }
 
   check(): void {
-    if (this.references === 0) throw new Error('parsed program is released')
+    if (this.references === 0) throw released()
   }
 
   retain(): () => void {
@@ -95,6 +96,7 @@ export class ParsedProgram {
       this.newlines = null
       this.readRows.clear()
       this.lineRows.clear()
+      this.invocations.clear()
     }
   }
 
@@ -122,9 +124,10 @@ export class ParsedProgram {
 }
 
 /** A node of a parsed program; every read checks the program is still held.
- * Its program builds it once (`ParsedProgram.wrap`), and the wrappers of its
- * parent and children are read once and kept, as in Python. */
+ * Its program builds it once (`ParsedProgram.wrap`), and its type and the
+ * wrappers of its parent and children are read once and kept, as in Python. */
 export class ProgramNode implements ShellNode {
+  private kind: string | undefined
   private up: ProgramNode | null | undefined
   private all: ProgramNode[] | undefined
   private named: ProgramNode[] | undefined
@@ -138,6 +141,7 @@ export class ProgramNode implements ShellNode {
   }
   /** Drop the wrappers it keeps, as its program's final release does. */
   forget(): void {
+    this.kind = undefined
     this.up = undefined
     this.all = undefined
     this.named = undefined
@@ -168,7 +172,8 @@ export class ProgramNode implements ShellNode {
     return this.node.rereadLines?.() ?? new Map()
   }
   get type(): string {
-    return this.node.type
+    this.kind ??= this.node.type
+    return this.kind
   }
   get text(): string {
     return this.node.text
@@ -221,6 +226,10 @@ export class ProgramNode implements ShellNode {
   childForFieldName(name: string): ProgramNode | null {
     return this.wrap(this.node.childForFieldName(name))
   }
+}
+
+function released(): Error {
+  return new Error('parsed program is released')
 }
 
 /** The parser's own node a node reads, null for a synthetic one. Mirrors
