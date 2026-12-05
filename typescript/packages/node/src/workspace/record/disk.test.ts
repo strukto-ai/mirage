@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RecordNamespaceStore } from '@struktoai/mirage-core/workspace/mount/namespace/store'
+import { CAS_MAX_RETRIES, generationOf } from '@struktoai/mirage-core/workspace/record/types'
 import { DiskRecordClient, reclaimStaleLock } from './disk.ts'
 
 vi.mock('node:fs/promises', async (original) => {
@@ -120,10 +121,10 @@ describe('DiskRecordClient lock reclaim and release', () => {
   )
 
   // The holder released the lock as this writer looked (its stat finds
-  // none), and another writer took it before this one's claim: this one loses
-  // without writing, and the new holder's lock stays. Concurrent writers
+  // none), and another writer took it before this one's claim: this one
+  // waits for the new holder without writing past it. Concurrent writers
   // reach this only when their timing lines up.
-  it('loses the claim to a lock taken again after it went', async () => {
+  it('waits out a lock taken again after it went', async () => {
     const client = new DiskRecordClient(root, '')
     await client.put('k', { generation: 0 })
     const lock = `${client.path('k')}.lock`
@@ -135,9 +136,17 @@ describe('DiskRecordClient lock reclaim and release', () => {
       }
       return real.stat(p, opts)
     }) as typeof fs.stat)
-    expect(await client.casPut('k', { generation: 1 }, 0)).toBe(false)
+    let settled = false
+    const claim = client.casPut('k', { generation: 1 }, 0).finally(() => {
+      settled = true
+    })
+    await pause(50)
+    expect(settled).toBe(false)
     expect(JSON.parse(readFileSync(client.path('k'), 'utf8'))).toEqual({ generation: 0 })
     expect(readdirSync(root).sort()).toEqual(['k.json', 'k.json.lock'])
+    rmSync(lock)
+    expect(await claim).toBe(true)
+    expect(JSON.parse(readFileSync(client.path('k'), 'utf8'))).toEqual({ generation: 1 })
   })
 
   it('lets the next claim win over a stale guard', async () => {
@@ -149,14 +158,73 @@ describe('DiskRecordClient lock reclaim and release', () => {
   })
 
   // Another waiter is reclaiming the stale lock: its guard is fresh, so
-  // this one leaves both alone and loses the claim. Concurrent writers
+  // this one leaves both alone and waits its turn. Concurrent writers
   // reach this only when their timing lines up.
-  it('leaves a lock another waiter is reclaiming', async () => {
+  it('waits while another waiter reclaims the lock', async () => {
     const client = new DiskRecordClient(root, '')
-    staleLock(client, 'k')
-    writeFileSync(`${client.path('k')}.lock.reclaim`, '424242')
-    expect(await client.casPut('k', { generation: 1 }, 0)).toBe(false)
+    const lock = staleLock(client, 'k')
+    writeFileSync(`${lock}.reclaim`, '424242')
+    let settled = false
+    const claim = client.casPut('k', { generation: 1 }, 0).finally(() => {
+      settled = true
+    })
+    await pause(50)
+    expect(settled).toBe(false)
     expect(readdirSync(root).sort()).toEqual(['k.json.lock', 'k.json.lock.reclaim'])
+    rmSync(lock)
+    rmSync(`${lock}.reclaim`)
+    expect(await claim).toBe(true)
+    expect(readdirSync(root)).toEqual(['k.json'])
+  })
+
+  // A held lock is a write in progress, not a conflict: two claims that
+  // each try CAS_MAX_RETRIES times both land while every write is slow.
+  it('lets a slow write cost a concurrent claim no retry', async () => {
+    const client = new DiskRecordClient(root, '')
+    vi.mocked(fs.rename).mockImplementation(async (src, dst) => {
+      await pause(20)
+      await real.rename(src, dst)
+    })
+    const claim = async (who: string): Promise<void> => {
+      for (let i = 0; i < CAS_MAX_RETRIES; i++) {
+        const [stored] = await client.get('ws')
+        const expected = generationOf(stored)
+        const fields = { ...stored, [who]: true, generation: expected + 1 }
+        if (await client.casPut('ws', fields, expected)) return
+      }
+      throw new Error(`${who} kept conflicting`)
+    }
+    await Promise.all([claim('a'), claim('b')])
+    expect((await client.get('ws'))[0]).toEqual({ a: true, b: true, generation: 2 })
+  })
+
+  // A holder stalled past the stale window loses its lock to a waiter that
+  // reclaims it and writes; the holder then resolves false instead of
+  // renaming its older record over the newer one.
+  it('writes nothing for a holder whose lock was reclaimed', async () => {
+    const client = new DiskRecordClient(root, '')
+    await client.put('k', { generation: 0 })
+    const lock = `${client.path('k')}.lock`
+    const record = client as unknown as {
+      writeRecord: (...args: unknown[]) => Promise<boolean>
+    }
+    const write = record.writeRecord.bind(client)
+    let stalled = false
+    vi.spyOn(record, 'writeRecord').mockImplementation(async (...args) => {
+      if (!stalled) {
+        stalled = true
+        const old = (Date.now() - 100_000) / 1000
+        utimesSync(lock, old, old)
+        expect(await client.casPut('k', { generation: 1, by: 'waiter' }, 0)).toBe(true)
+      }
+      return write(...args)
+    })
+    expect(await client.casPut('k', { generation: 1, by: 'holder' }, 0)).toBe(false)
+    expect(JSON.parse(readFileSync(client.path('k'), 'utf8'))).toEqual({
+      generation: 1,
+      by: 'waiter',
+    })
+    expect(readdirSync(root)).toEqual(['k.json'])
   })
 
   // A waiter for the lock reclaims a stale one and takes it on its next
@@ -382,13 +450,18 @@ describe('RecordNamespaceStore over DiskRecordClient', () => {
     expect(await store.casSet('s', { session_id: 's', generation: 1 }, 0)).toBe(true)
   })
 
-  it('loses to a live lock and wins after release', async () => {
+  it('waits out a live lock', async () => {
     await store.set('s', { session_id: 's', generation: 1 })
     const lock = join(root, 'sessions', 's.json.lock')
     writeFileSync(lock, '9999999')
-    expect(await store.casSet('s', { session_id: 's', generation: 2 }, 1)).toBe(false)
+    let settled = false
+    const claim = store.casSet('s', { session_id: 's', generation: 2 }, 1).finally(() => {
+      settled = true
+    })
+    await pause(50)
+    expect(settled).toBe(false)
     rmSync(lock)
-    expect(await store.casSet('s', { session_id: 's', generation: 2 }, 1)).toBe(true)
+    expect(await claim).toBe(true)
   })
 
   it('reclaims a stale lock', async () => {
