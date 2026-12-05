@@ -6703,6 +6703,12 @@ components:
           title: Config
           description: Settings and credentials for the `cli` type. `GET /v1/clis/types`
             lists each type's fields.
+        flat:
+          type: boolean
+          title: Flat
+          default: false
+          description: Install each of the CLI's subcommands as a command of its own. The entry's key
+            then only names the entry. A `script` entry cannot be flat.
       additionalProperties: false
       type: object
       required:
@@ -6712,7 +6718,7 @@ components:
         to a program file. Use `config` for settings and credentials. `machine` is the machine type it
         runs on, `in_process` for `cli`; a script can also run on `host`. `runtime` selects the runtime
         that runs a script on `in_process`; when omitted, Mirage uses the first one for the script
-        language.
+        language. `flat` installs each subcommand as a command of its own.
     CancelLinesResponse:
       properties:
         canceled:
