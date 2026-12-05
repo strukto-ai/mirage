@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, Server as TcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -168,6 +168,26 @@ class FakeClerk {
   }
 }
 
+/**
+ * A server out of reach that keeps its port: it drops every connection as
+ * it opens. A stopped server's port can go to the next server a test
+ * starts, which would then answer in its place.
+ */
+class Unreachable {
+  url = ''
+  private readonly server = new TcpServer((socket) => socket.destroy())
+
+  async start(): Promise<this> {
+    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve))
+    this.url = `http://127.0.0.1:${String((this.server.address() as AddressInfo).port)}`
+    return this
+  }
+
+  async stop(): Promise<void> {
+    await new Promise((resolve) => this.server.close(resolve))
+  }
+}
+
 async function run(args: string[]): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   let stdout = ''
   let stderr = ''
@@ -304,8 +324,7 @@ describe('mirage login', () => {
   })
 
   it('names what failed on the way to a login', async () => {
-    const down = await new FakeClerk().start()
-    await down.stop()
+    const down = await new Unreachable().start()
     const cases: [ConstructorParameters<typeof FakeClerk>[0], RegExp][] = [
       [{ resource: {} }, /published no issuer to log in through/],
       [
@@ -316,13 +335,17 @@ describe('mirage login', () => {
       [{ tokenEndpoint: `${down.url}/oauth/token` }, /could not reach the issuer/],
       [{ refuseCode: true }, /the issuer refused the code: invalid_grant/],
     ]
-    for (const [opts, message] of cases) {
-      const fake = await new FakeClerk(opts).start()
-      try {
-        await expect(browserLogin(fake.url)).rejects.toThrow(message)
-      } finally {
-        await fake.stop()
+    try {
+      for (const [opts, message] of cases) {
+        const fake = await new FakeClerk(opts).start()
+        try {
+          await expect(browserLogin(fake.url)).rejects.toThrow(message)
+        } finally {
+          await fake.stop()
+        }
       }
+    } finally {
+      await down.stop()
     }
   })
 

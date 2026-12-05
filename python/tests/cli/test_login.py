@@ -279,14 +279,18 @@ def test_metadata_naming_another_issuer_is_refused(browser):
     assert browser == []
 
 
-def _closed_url() -> str:
+@pytest.fixture
+def closed_url() -> Iterator[str]:
+    """A URL nothing answers, its port held bound but not listening for the
+    whole test: a released port can go to the next server a test starts,
+    which would then answer in its place."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
-        return f"http://127.0.0.1:{s.getsockname()[1]}"
+        yield f"http://127.0.0.1:{s.getsockname()[1]}"
 
 
-def test_each_failure_on_the_way_to_a_login_is_named(browser):
-    down = _closed_url()
+def test_each_failure_on_the_way_to_a_login_is_named(browser, closed_url):
+    down = closed_url
     cases = [
         ({"resource": {}}, "published no issuer to log in through"),
         (
