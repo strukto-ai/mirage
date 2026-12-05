@@ -25,6 +25,9 @@ from mirage.types import LsTimeKind, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
 from mirage.workspace.executor.command.flags import (
+    loop_option_error,
+)
+from mirage.workspace.executor.command.flags import (
     parse_flags as parse_line_flags,
 )
 from tests.fixtures.fault_ram import FaultRAM
@@ -1718,4 +1721,63 @@ async def test_a_bad_block_size_is_refused_before_stdin_is_read():
     assert (refused.stderr, refused.exit_code) == (
         b"du: invalid -B argument 'bogus'\n",
         1,
+    )
+
+
+# GNU du's loop reads each -X file where it was typed and ends at a bad -B,
+# so a file typed after it is never opened (a FIFO there would hold up the
+# refusal) and one typed before it is (coreutils 9.7).
+BLOCK_SIZE_ORDERS = [
+    (["-B", "bogus", "-X", "p"], []),
+    (["-X", "p", "-B", "bogus"], ["p"]),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("argv", "opened"), BLOCK_SIZE_ORDERS)
+async def test_a_bad_block_size_ends_the_exclude_reads_after_it(argv, opened):
+    read: list[str] = []
+
+    async def reader(path: PathSpec) -> AsyncIterator[bytes]:
+        read.append(path.raw_path)
+        yield b"x\n"
+
+    refused = await read_flags(
+        Context(
+            flags=parse_line_flags(argv, SPECS["du"], "du", "/").flag_kwargs
+        ),
+        reader,
+    )
+    assert isinstance(refused, IOResult)
+    assert (refused.stderr, refused.exit_code, read) == (
+        b"du: invalid -B argument 'bogus'\n",
+        1,
+        opened,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("argv", "opened"), BLOCK_SIZE_ORDERS)
+async def test_a_bad_block_size_ends_the_exclude_reads_before_a_refused_word(
+    argv, opened
+):
+    read: list[str] = []
+
+    class SessionFiles:
+        async def read(self, path: PathSpec) -> bytes:
+            read.append(path.raw_path)
+            return b"x\n"
+
+    async def unexpanded(path: PathSpec) -> list[PathSpec]:
+        raise AssertionError(f"expanded {path.raw_path}")
+
+    refused = await loop_option_error(
+        "du",
+        parse_line_flags([*argv, "--nope"], SPECS["du"], "du", "/"),
+        Context(vfs=SessionFiles()),  # type: ignore[arg-type]
+        unexpanded,
+    )
+    assert (refused, read) == (
+        (b"du: invalid -B argument 'bogus'\n", 1),
+        opened,
     )

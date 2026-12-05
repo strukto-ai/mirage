@@ -29,6 +29,7 @@ import {
   toVirtual,
 } from './du.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
+import { yieldBytes } from '../../../io/stream.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -39,7 +40,10 @@ import { rstripSlash } from '../../../utils/slash.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import { FaultRAM } from '../../../test-utils.ts'
 import { specOf } from '../../spec/builtins.ts'
-import { parseFlags as parseLineFlags } from '../../../workspace/executor/command/flags.ts'
+import {
+  loopOptionError,
+  parseFlags as parseLineFlags,
+} from '../../../workspace/executor/command/flags.ts'
 
 const DEC = new TextDecoder()
 
@@ -1195,3 +1199,60 @@ it('refuses a bad block size before it reads stdin', async () => {
     1,
   ])
 })
+
+// GNU du's loop reads each -X file where it was typed and ends at a bad -B, so
+// a file typed after it is never opened (a FIFO there would hold up the
+// refusal) and one typed before it is (coreutils 9.7). Mirrors test_du.py.
+const BLOCK_SIZE_ORDERS: [string[], string[]][] = [
+  [['-B', 'bogus', '-X', 'p'], []],
+  [['-X', 'p', '-B', 'bogus'], ['p']],
+]
+
+it.each(BLOCK_SIZE_ORDERS)('ends the -X reads after a bad block size: %j', async (argv, opened) => {
+  const read: string[] = []
+  const refused = await readFlags(
+    {
+      stdin: null,
+      flags: parseLineFlags(argv, specOf('du'), 'du', '/').flagKwargs,
+      cwd: PathSpec.fromStrPath('/'),
+    },
+    (path: PathSpec) => {
+      read.push(path.rawPath)
+      return yieldBytes(new TextEncoder().encode('x\n'))
+    },
+  )
+  if (!(refused instanceof IOResult)) throw new Error('du took a bad block size')
+  expect([new TextDecoder().decode(refused.stderr as Uint8Array), refused.exitCode, read]).toEqual([
+    "du: invalid -B argument 'bogus'\n",
+    1,
+    opened,
+  ])
+})
+
+it.each(BLOCK_SIZE_ORDERS)(
+  'ends the -X reads after a bad block size before a refused word: %j',
+  async (argv, opened) => {
+    const read: string[] = []
+    const refused = await loopOptionError(
+      'du',
+      parseLineFlags([...argv, '--nope'], specOf('du'), 'du', '/'),
+      {
+        stdin: null,
+        flags: {},
+        cwd: PathSpec.fromStrPath('/'),
+        vfs: {
+          read: (path: PathSpec) => {
+            read.push(path.rawPath)
+            return Promise.resolve(new TextEncoder().encode('x\n'))
+          },
+        } as never,
+      },
+      (path) => Promise.reject(new Error(`expanded ${path.rawPath}`)),
+    )
+    expect([
+      refused === null ? null : new TextDecoder().decode(refused[0]),
+      refused?.[1],
+      read,
+    ]).toEqual(["du: invalid -B argument 'bogus'\n", 1, opened])
+  },
+)
