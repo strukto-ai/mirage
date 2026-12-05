@@ -1045,6 +1045,26 @@ it.each([
     1,
   ],
   ["printf 'x\\n' | du -B bogus -X -", '', "du: invalid -B argument 'bogus'\n", 1],
+  [
+    'mkdir dd; du -X - -X missing < dd',
+    '',
+    "du: -: Is a directory\ndu: missing: No such file or directory\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  ["printf 'x\\n' | du -B bogus -X -", '', "du: invalid -B argument 'bogus'\n", 1],
+  ["printf 'x\\n' | du -X - -B bogus", '', "du: invalid -B argument 'bogus'\n", 1],
+  [
+    'du -X missing -B bogus -X m2',
+    '',
+    "du: missing: No such file or directory\ndu: invalid -B argument 'bogus'\n",
+    1,
+  ],
+  [
+    'du -X missing -d x -X m2 -t y -X m3',
+    '',
+    "du: missing: No such file or directory\ndu: invalid maximum depth 'x'\ndu: m2: No such file or directory\ndu: invalid -t argument 'y'\n",
+    1,
+  ],
 ])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

@@ -3997,6 +3997,19 @@ it.each([
     '',
     1,
   ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; mkdir dd; diff -X - -X missing a b < dd",
+    '',
+    'diff: -: Is a directory\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; mkdir dd; diff -X missing -X - a b < dd",
+    '',
+    'diff: missing: No such file or directory\n',
+    2,
+  ],
+  ["printf 'b\\n' > b; printf 'x\\n' | diff -X - - b", '0a1\n> b\n', '', 1],
 ])('answers %s as GNU diffutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

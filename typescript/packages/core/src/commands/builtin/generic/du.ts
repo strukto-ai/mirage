@@ -43,7 +43,7 @@ import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import { DIR_SIZE } from '../../../utils/stat_view.ts'
 import { usageHint } from '../../spec/usage.ts'
 import { listedNames } from '../utils/files0.ts'
-import { isStdin, stdinStream } from '../utils/stream.ts'
+import { stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import type { MountView, StatPath } from '../../../view/types.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
@@ -64,6 +64,9 @@ type Newest = [key: number, stamp: string]
 const TIMES: Record<string, LsTimeKind> = { atime: 'atime', ctime: 'ctime' }
 
 const STDIN_NAME = '-'
+// A line no option of du prints, placed on its scan's tape to learn whether the
+// option loop gets that far. Mirrors Python's `_PROBE`.
+const PROBE = '\0'
 
 /** The parsed `du` command line. */
 export interface DuFlags {
@@ -277,7 +280,11 @@ function typedOptions(occurrences: readonly [string, ParsedFlagValue][]): [strin
 // loop printed and went on from where it printed it; `lines` are in tape
 // order, each as how many tape entries came before it and its text. Mirrors
 // Python's `_tape`.
-function tape(fl: FlagView, lines: readonly (readonly [number, string])[]): [string, string][] {
+function tape(
+  fl: FlagView,
+  lines: readonly (readonly [number, string])[],
+  cut: number | null = null,
+): [string, string][] {
   const typed: [string, string][] = []
   let read: [string, ParsedFlagValue][] = []
   for (const [at, line] of lines) {
@@ -285,23 +292,40 @@ function tape(fl: FlagView, lines: readonly (readonly [number, string])[]): [str
     typed.push(...typedOptions(before.slice(read.length)), [REFUSED, line])
     read = before
   }
-  typed.push(...typedOptions(fl.occurrences(...SCANNED).slice(read.length)))
+  const rest = cut === null ? fl.occurrences(...SCANNED) : fl.occurrencesBefore(cut, ...SCANNED)
+  typed.push(...typedOptions(rest.slice(read.length)))
   return typed
+}
+
+// Whether du's option loop comes to the tape entry `at` entries in: no option
+// typed before it ends the loop, as a bad -B, -t or --time word does. The scan
+// carries a line placed there into its report only when the loop gets that
+// far; `lines` are those the loop printed and went on from so far, in tape
+// order. Mirrors Python's `_reaches`.
+function reaches(fl: FlagView, lines: readonly (readonly [number, string])[], at: number): boolean {
+  const refusal = loopRefused('du', [
+    ...tape(
+      fl,
+      lines.filter(([place]) => place <= at),
+      at,
+    ),
+    [REFUSED, PROBE],
+  ])
+  return refusal !== null && decodeText(refusal[0]).includes(`${PROBE}\n`)
 }
 
 // The patterns each -X file holds, one a line, and each file that cannot be
 // read as how many tape entries du's option loop had read when it got there,
 // itself included, and the line du prints for it, which the loop reports and
-// goes on from. `stream` reads a pattern file, `-` from stdin; `stdin` picks
-// the files read from stdin rather than the others. A named file is read
-// before the options are checked, where the loop reads it, so one that cannot
-// be read is reported in its turn. Stdin is read only once they pass: an open
-// pipe must not hold up `du -B bogus -X -`, and what reading it reports comes
-// after them anyway. Mirrors Python's `_read_excludes`.
+// goes on from. `stream` reads a pattern file, `-` from stdin; `lines` are
+// those getopt printed for the words it refused, each where it was typed. Each
+// file is read where it was typed, stdin too, unless an option before it ends
+// the loop, so `du -B bogus -X -` is refused without waiting on stdin and `du
+// -X - -B bogus` reads it first. Mirrors Python's `_read_excludes`.
 async function readExcludes(
   fl: FlagView,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-  stdin: boolean,
+  lines: readonly (readonly [number, string])[],
 ): Promise<[string[], [number, string][]]> {
   const patterns: string[] = []
   const unread: [number, string][] = []
@@ -311,14 +335,22 @@ async function readExcludes(
     throw new Error(`du: ${String(sources.length)} -X files at ${String(places.length)} places`)
   }
   for (const [index, source] of sources.entries()) {
-    if (isStdin(source) !== stdin) continue
+    const place = places[index] ?? 0
+    if (
+      !reaches(
+        fl,
+        [...unread, ...lines].sort(([a], [b]) => a - b),
+        place,
+      )
+    )
+      break
     const held: Uint8Array[] = []
     try {
       for await (const chunk of stream(source)) held.push(chunk)
     } catch (err) {
       if (!isFsError(err)) throw err
       const detail = fsStrerror(err) ?? posixPhrase('ENOENT')
-      unread.push([(places[index] ?? 0) + 1, `du: ${source.rawPath}: ${detail}`])
+      unread.push([place + 1, `du: ${source.rawPath}: ${detail}`])
       continue
     }
     for (const line of decodeText(concat(held)).split('\n')) if (line !== '') patterns.push(line)
@@ -355,7 +387,7 @@ export async function loopRefusal(
             stdinStream(async function* (path: PathSpec) {
               yield await vfs.read(path)
             }, ctx.stdin),
-            false,
+            refusals,
           )
         )[1]
   // A file the loop read before a refused word placed it on the tape level
@@ -432,7 +464,7 @@ export async function readFlags(
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
 ): Promise<DuFlags | IOResult> {
   const fl = new FlagView(ctx.flags, specOf('du'))
-  const [read, unread] = await readExcludes(fl, stream, false)
+  const [read, unread] = await readExcludes(fl, stream, [])
   const refusal = unread.length > 0 ? loopRefused('du', tape(fl, unread)) : null
   if (refusal !== null) {
     const [stderr, exitCode] = refusal
@@ -440,13 +472,7 @@ export async function readFlags(
   }
   const flags = parseFlags(ctx)
   if (flags instanceof IOResult) return flags
-  const [piped, unpiped] = await readExcludes(fl, stream, true)
-  const pipeRefusal = unpiped.length > 0 ? loopRefused('du', tape(fl, unpiped)) : null
-  if (pipeRefusal !== null) {
-    const [stderr, exitCode] = pipeRefusal
-    return new IOResult({ exitCode, stderr })
-  }
-  const patterns = [...(flags.excludes ?? []), ...read, ...piped]
+  const patterns = [...(flags.excludes ?? []), ...read]
   const listing = fl.asPath('files0_from')
   if (listing === undefined) return { ...flags, excludes: patterns }
   const label = listing.rawPath

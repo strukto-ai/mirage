@@ -1536,6 +1536,42 @@ GNU_DU = [
         "du: invalid -B argument 'bogus'\n",
         1,
     ),
+    (
+        "mkdir dd; du -X - -X missing < dd",
+        "",
+        "du: -: Is a directory\n"
+        "du: missing: No such file or directory\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "printf 'x\\n' | du -B bogus -X -",
+        "",
+        "du: invalid -B argument 'bogus'\n",
+        1,
+    ),
+    (
+        "printf 'x\\n' | du -X - -B bogus",
+        "",
+        "du: invalid -B argument 'bogus'\n",
+        1,
+    ),
+    (
+        "du -X missing -B bogus -X m2",
+        "",
+        "du: missing: No such file or directory\n"
+        "du: invalid -B argument 'bogus'\n",
+        1,
+    ),
+    (
+        "du -X missing -d x -X m2 -t y -X m3",
+        "",
+        "du: missing: No such file or directory\n"
+        "du: invalid maximum depth 'x'\n"
+        "du: m2: No such file or directory\n"
+        "du: invalid -t argument 'y'\n",
+        1,
+    ),
 ]
 
 

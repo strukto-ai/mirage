@@ -19,7 +19,7 @@ import { PathSpec, type ReadStreamFn, type ReaddirFn, type StatFn } from '../../
 import { gunzipStream } from '../../../utils/compress.ts'
 import type { Context } from '../../config.ts'
 import { quoteText } from '../../quote.ts'
-import { isStdin, resolveSource, stdinStat } from '../utils/stream.ts'
+import { isStdin, resolveSource, stdinStat, stdinStream } from '../utils/stream.ts'
 import { cmpGeneric, parseFlags as cmpFlags } from './cmp.ts'
 import { diffGeneric, readFlags as diffFlags } from './diff.ts'
 
@@ -140,7 +140,7 @@ export async function zcompareGeneric(
   if (command === 'zdiff') {
     // gzip's zdiff checks and opens its operands before it runs diff, whose
     // option loop then reads each -X file where it was typed.
-    const diffParsed = await diffFlags(ctx.flags, utf8Locale(ctx.env), read)
+    const diffParsed = await diffFlags(ctx.flags, utf8Locale(ctx.env), stdinStream(read, ctx.stdin))
     if (diffParsed instanceof IOResult) return [null, diffParsed]
     return diffGeneric(diffParsed, sides, side, reading, readdir, statSide, unsized)
   }

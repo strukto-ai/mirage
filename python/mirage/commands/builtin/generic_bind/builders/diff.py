@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
+
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.diff import (
     diff_generic,
@@ -23,7 +25,9 @@ from mirage.commands.builtin.generic_bind.files import (
     command_files,
     file_size,
 )
+from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.config import Context
+from mirage.io.stream import ensure_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import utf8_locale
 from mirage.types import PathSpec
@@ -35,8 +39,15 @@ async def diff(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
+    # One stdin cursor for the -X files and the comparison, so a `-X -`
+    # read where it was typed is not read again as an operand.
+    ctx = replace(
+        ctx, stdin=None if ctx.stdin is None else ensure_stream(ctx.stdin)
+    )
     files = command_files(ctx, paths)
-    parsed = await read_flags(ctx.flags, utf8_locale(ctx.env), files.read)
+    parsed = await read_flags(
+        ctx.flags, utf8_locale(ctx.env), stdin_stream(files.read, ctx.stdin)
+    )
     if isinstance(parsed, IOResult):
         return None, parsed
     resolved = await files.resolve_glob(paths)

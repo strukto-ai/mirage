@@ -18,7 +18,6 @@ from mirage.commands.builtin.utils.formatting import (
     full_iso_time,
 )
 from mirage.commands.builtin.utils.links import dispatch_of, links_of
-from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.builtin.utils.paths import vfs_stat_path
 from mirage.commands.builtin.utils.stream import (
     is_stdin,
@@ -1471,8 +1470,7 @@ async def _read_in_order(
     """The patterns of each ``-X`` file among the options, read where it
     was typed, and the first thing diffutils' option loop refuses of
     them: an option the engine refuses before a file, or a file that
-    cannot be read. A file read from stdin is not read here, as reading
-    stdin cannot fail; nor is any with no reader to read it.
+    cannot be read. With no reader, no file is read.
 
     Args:
         fl (FlagView): the parsed flags.
@@ -1500,7 +1498,7 @@ async def _read_in_order(
         if refusal is not None:
             return patterns, refusal
         source, nocase = next(files)
-        if stream is None or is_stdin(source):
+        if stream is None:
             continue
         try:
             text = (await materialize(stream(source))).decode(errors="replace")
@@ -1540,7 +1538,7 @@ async def loop_refusal(
         fl,
         fl.occurrences_before(refusals[0][0], *_TYPED, "exclude_from"),
         utf8_locale(ctx.env),
-        None if ctx.vfs is None else normalized_read(ctx.vfs.read),
+        None if ctx.vfs is None else stdin_stream(ctx.vfs.read, ctx.stdin),
     )
     return refusal
 
@@ -1554,14 +1552,15 @@ async def read_flags(
     file read where diffutils' option loop reads it: an option refused
     before the file is reported first, and so is a file that cannot be
     read before an option refused after it (`diff -X missing
-    --color=bogus a b` reports the file). A file read from stdin is left
-    to the comparison, which reads stdin through one cursor.
+    --color=bogus a b` reports the file, and `diff -X - -X missing a b <
+    dir` the directory on stdin).
 
     Args:
         flags (Mapping[str, FlagValue]): the parsed flags.
         utf8 (bool): the session reads text as UTF-8.
         stream (Callable[[PathSpec], AsyncIterator[bytes]]): reads a
-            pattern file.
+            pattern file, ``-`` through the stdin cursor the comparison
+            reads on from.
 
     Returns:
         DiffFlags | IOResult: the flags, each file read into their
@@ -1578,13 +1577,7 @@ async def read_flags(
     if isinstance(parsed, IOResult):
         return parsed
     return replace(
-        parsed,
-        exclude=(*parsed.exclude, *patterns),
-        exclude_from=tuple(
-            (path, nocase)
-            for path, nocase in parsed.exclude_from
-            if is_stdin(path)
-        ),
+        parsed, exclude=(*parsed.exclude, *patterns), exclude_from=()
     )
 
 

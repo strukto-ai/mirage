@@ -30,6 +30,7 @@ from mirage.commands.builtin.utils.stream import (
     is_stdin,
     resolve_source,
     stdin_stat,
+    stdin_stream,
 )
 from mirage.commands.config import Context
 from mirage.commands.quote import quote_text
@@ -203,7 +204,9 @@ async def zcompare_generic(
     if command == "zdiff":
         # gzip's zdiff checks and opens its operands before it runs diff,
         # whose option loop then reads each -X file where it was typed.
-        diff_parsed = await diff_flags(ctx.flags, utf8_locale(ctx.env), read)
+        diff_parsed = await diff_flags(
+            ctx.flags, utf8_locale(ctx.env), stdin_stream(read, ctx.stdin)
+        )
         if isinstance(diff_parsed, IOResult):
             return None, diff_parsed
         return await diff_generic(

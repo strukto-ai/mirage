@@ -268,8 +268,7 @@ function engineRefusal(
 // files, in the order typed), read where it was typed, each with whether
 // --ignore-file-name-case held for its file, and the first thing diffutils'
 // option loop refuses of them: an option the engine refuses before a file, or
-// a file that cannot be read. A file read from stdin is not read here, as
-// reading stdin cannot fail; nor is any with no reader to read it. Mirrors
+// a file that cannot be read. With no reader, no file is read. Mirrors
 // Python's `_read_in_order`.
 async function readInOrder(
   fl: FlagView,
@@ -291,7 +290,7 @@ async function readInOrder(
     const next = files.next()
     if (next.done === true) continue
     const [source, nocase] = next.value
-    if (stream === null || isStdin(source)) continue
+    if (stream === null) continue
     let text: string
     try {
       text = DEC.decode(await materialize(stream(source)))
@@ -330,9 +329,9 @@ export async function loopRefusal(
     utf8Locale(ctx.env),
     vfs === undefined
       ? null
-      : async function* (path: PathSpec) {
+      : stdinStream(async function* (path: PathSpec) {
           yield await vfs.read(path)
-        },
+        }, ctx.stdin),
   )
   return refusal
 }
@@ -341,10 +340,11 @@ export async function loopRefusal(
  * diff's options as `parseFlags` reads them, each -X file read where
  * diffutils' option loop reads it: an option refused before the file is
  * reported first, and so is a file that cannot be read before an option
- * refused after it (`diff -X missing --color=bogus a b` reports the file). A
- * file read from stdin is left to the comparison, which reads stdin through
- * one cursor. The flags, each file read into their patterns, or diff's
- * refusal, exit 2. Mirrors Python's `read_flags`.
+ * refused after it (`diff -X missing --color=bogus a b` reports the file, and
+ * `diff -X - -X missing a b < dir` the directory on stdin). `stream` reads a
+ * pattern file, `-` through the stdin cursor the comparison reads on from.
+ * The flags, each file read into their patterns, or diff's refusal, exit 2.
+ * Mirrors Python's `read_flags`.
  */
 export async function readFlags(
   bag: Record<string, FlagValue>,
@@ -367,7 +367,7 @@ export async function readFlags(
   return {
     ...parsed,
     exclude: [...parsed.exclude, ...patterns],
-    excludeFrom: parsed.excludeFrom.filter(([path]) => isStdin(path)),
+    excludeFrom: [],
   }
 }
 
