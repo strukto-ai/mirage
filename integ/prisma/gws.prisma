@@ -109,6 +109,8 @@ model DriveFile {
   version          Int     @default(1)
   originalFilename String  @default("")
   description      String  @default("")
+  // Who changed it last; null for the world's own account.
+  modifiedBy       String?
   content          Bytes   @default("")
   driveId          String?
   seq              Int     @default(0)
@@ -216,6 +218,7 @@ model Permission {
   role         String
   type         String
   emailAddress String?
+  domain       String?
   seq          Int     @default(0)
 
   file DriveFile @relation(fields: [tenant, fileId], references: [tenant, id])

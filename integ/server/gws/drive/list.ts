@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue, Reply } from '../../kit/typescript/index.ts'
+import { may } from './access.ts'
 import { docPlainText } from '../docs/body.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem } from '../store/types.ts'
@@ -89,7 +90,7 @@ function orderOf(raw: string | null): Compare | null {
 
 export function listFiles(st: GwsState, query: URLSearchParams): Reply {
   const q = query.get('q')
-  let items = [...st.files.values()]
+  let items = [...st.files.values()].filter((item) => may(st, item, 'reader'))
   // Real files.list hides shared-drive items unless the caller opts in, and
   // corpora=drive&driveId scopes to one drive.
   const driveId = query.get('driveId')

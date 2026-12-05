@@ -31,12 +31,38 @@ An [agent-env](https://github.com/scaleapi/agentenv-framework) env, `vfs`, that 
 
 The workspaces live on a Mirage daemon that `main.py` runs beside the env, with its own home and token. agent-env serves envs on `mcp<2`, and Mirage builds MCP CLIs on `mcp>=2.3`, so the two can't share a process.
 
+## Services on Mirage's mocks
+
+`mocks/` serves Linear, Airtable, HubSpot and Google's Drive, Docs and Sheets from Mirage's own mocks, in place of the benchmark's servers of the same names. The mocks answer as the real services do, and the agent reaches them through Mirage's `linear`, `airtable`, `hubspot` and `gws` CLIs and the `/linear`, `/airtable` and `/gdrive` mounts. The scripted events, the colleagues and the judges still call the tools they know, so a service's data is the same for everyone.
+
+| File                                                       |                                                                                                         |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `mocks/linear.py`, `mocks/airtable.py`, `mocks/hubspot.py` | a service's tools, under the names the tasks use, and its loader of the company's data                  |
+| `mocks/gdrive.py`, `mocks/gdocs.py`, `mocks/gsheets.py`    | the same for Google's, on one mock that `gdrive` runs                                                   |
+| `mocks/google.py`                                          | `Google`, what those three share                                                                        |
+| `mocks/service.py`                                         | `Service`, what they all share: the caller each call is made as, the gateway's clock and the data hooks |
+| `mocks/mock.py`                                            | `Mock`, the running mock                                                                                |
+| `mocks/main.py`, `mocks/Dockerfile`                        | serves the service agent-env names the container after                                                  |
+| `services.py`                                              | the account a workspace's CLI and mount use at a mock                                                   |
+
+To use them, copy this folder into the bundle once more for each service, as `envs/mirage-linear`, `envs/mirage-airtable` and so on, each with an `env.toml` of its own:
+
+```toml
+environment_name = "linear"
+image = { dockerfile = "mocks/Dockerfile" }
+```
+
+Then name them in the multi env below in place of the benchmark's own, and add `ENV VFS_SERVICES='["linear", "airtable", "hubspot", "gdrive"]'` to the `vfs` env's `Dockerfile`. `gdrive`, `gdocs` and `gsheets` go together, and `gdrive` is the one `VFS_SERVICES` names. The tasks need no change: a server gets its data by its `environment_name`.
+
+The benchmark's other servers stay. Slack and Gmail have to for now, as the tasks' triggers fire on the messages an agent sends through the gateway. Since Gmail stays, sharing a file on the mock emails no one, and the agent's `gws` refuses `gmail`, `calendar` and `people`. Scores on this setup don't compare with the public leaderboard's.
+
 ## Settings
 
 | Variable            | Default                              |                                                  |
 | ------------------- | ------------------------------------ | ------------------------------------------------ |
 | `VFS_MIRAGE_PYTHON` | the image's `/opt/mirage/bin/python` | a Python with `mirage-ai`, which runs the daemon |
 | `VFS_GATEWAY_URL`   | `http://gateway:18765/mcp`           | the gateway's MCP endpoint                       |
+| `VFS_SERVICES`      | `[]`                                 | the services on Mirage's mocks, a JSON list      |
 
 ## Deploy
 

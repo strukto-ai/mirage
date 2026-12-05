@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 export const TICK_MS = 1000
+export const CLOCK_PATH = '/_kit/clock'
 
 export interface ClockState {
   baseMs: number
@@ -26,6 +27,7 @@ export interface ClockState {
 export class Clock {
   private baseMs: number
   private ticks = 0
+  private startedMs: number | null = null
 
   constructor(epoch?: string) {
     this.baseMs = epoch === undefined ? Date.now() : Date.parse(epoch)
@@ -34,22 +36,43 @@ export class Clock {
   setEpoch(epoch?: string): void {
     this.baseMs = epoch === undefined ? Date.now() : Date.parse(epoch)
     this.ticks = 0
+    this.startedMs = null
+  }
+
+  // Runs on from `nowMs` at real speed, as a simulated world's own clock does,
+  // rather than a second a touch. A reset stops it.
+  run(nowMs: number): void {
+    this.baseMs = nowMs
+    this.ticks = 0
+    this.startedMs = Date.now()
+  }
+
+  get running(): boolean {
+    return this.startedMs !== null
+  }
+
+  private readMs(): number {
+    if (this.startedMs !== null) return this.baseMs + Date.now() - this.startedMs
+    return this.baseMs + this.ticks * TICK_MS
   }
 
   // What a run's snapshot keeps of the clock, and what loading it puts back:
   // the next tick after a load is the one the snapshot would have handed out.
   snapshot(): ClockState {
-    return { baseMs: this.baseMs, ticks: this.ticks }
+    return this.running
+      ? { baseMs: this.readMs(), ticks: 0 }
+      : { baseMs: this.baseMs, ticks: this.ticks }
   }
 
   load(state: ClockState): void {
     this.baseMs = state.baseMs
     this.ticks = state.ticks
+    this.startedMs = null
   }
 
   nowMs(): number {
     this.ticks += 1
-    return this.baseMs + this.ticks * TICK_MS
+    return this.readMs()
   }
 
   nowIso(millis = true): string {
@@ -60,7 +83,7 @@ export class Clock {
   // has to sort after the writes before it, where another tick would move
   // every later timestamp a fixture or golden already pins.
   lastIso(millis = true): string {
-    return iso(this.baseMs + this.ticks * TICK_MS, millis)
+    return iso(this.readMs(), millis)
   }
 }
 

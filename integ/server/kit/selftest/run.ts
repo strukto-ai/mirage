@@ -14,7 +14,9 @@
 
 import { runFaultTests } from './faults.ts'
 import { runHoldTests } from './holds.ts'
+import { runClockTests } from './clock.ts'
 import { runRequestTests } from './requests.ts'
+import { runRowsTests } from './rows.ts'
 import { runSnapshotTests } from './snapshot.ts'
 import { runLifecycleTests } from './runs.ts'
 import { spawn } from 'node:child_process'
@@ -1122,5 +1124,7 @@ await main()
 await runLifecycleTests()
 await runFaultTests()
 await runRequestTests()
+await runClockTests()
+await runRowsTests()
 await runHoldTests()
 await runSnapshotTests()

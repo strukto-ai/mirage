@@ -21,7 +21,7 @@ from vfs_environment import VFSEnvironment
 def main() -> None:
     settings = Settings()
     with Daemon.spawn(settings.mirage_python) as daemon:
-        VFSEnvironment(daemon, settings.gateway_url).serve()
+        VFSEnvironment(daemon, settings.gateway_url, settings.services).serve()
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TICK_MS } from '../../kit/typescript/index.ts'
+import type { Clock } from '../../kit/typescript/index.ts'
 import type {
   CalendarEntry,
   CalendarEvent,
@@ -34,6 +35,12 @@ import type {
 export interface Account {
   emailAddress: string
   displayName: string
+}
+
+/** The name an address of the shape `first.last@` spells. */
+export function nameOf(address: string): string {
+  const words = (address.split('@')[0] ?? '').split('.')
+  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
 }
 
 export const SYSTEM_LABELS = [
@@ -103,6 +110,10 @@ export class GwsState {
   calendarChanges: [number, string, string][] = []
   readonly epochMs: number
   ticks: number
+  // Both are the request's: the person whose key it carries, in a world
+  // several people share, and the run's clock while that runs on.
+  viewer: string | undefined
+  clock: Clock | undefined
 
   constructor(epochMs: number, ticks = 0) {
     this.epochMs = epochMs
@@ -112,6 +123,9 @@ export class GwsState {
   // The account every call acts as: the one whose primary calendar this is.
   // Google names that calendar by the account's address.
   account(): Account {
+    if (this.viewer !== undefined) {
+      return { emailAddress: this.viewer, displayName: nameOf(this.viewer) }
+    }
     const own = [...this.calendars.values()].find((cal) => cal.primary === true)
     return own === undefined
       ? { emailAddress: 'integ@example.com', displayName: 'Integ User' }
@@ -122,6 +136,8 @@ export class GwsState {
   // at the time of the request's last tick: the change happened then, and
   // reading the clock again would advance it.
   noteChange(fileId: string): void {
+    const item = this.files.get(fileId)
+    if (item !== undefined && this.viewer !== undefined) item.modifiedBy = this.viewer
     this.changes.push([this.next('change'), fileId, this.current()])
   }
 
@@ -169,6 +185,11 @@ export class GwsState {
   // arithmetic; only the storage differs.
   nowMs(): number {
     this.ticks += 1
+    return this.readMs()
+  }
+
+  private readMs(): number {
+    if (this.clock !== undefined) return Date.parse(this.clock.lastIso())
     return this.epochMs + this.ticks * TICK_MS
   }
 
@@ -178,6 +199,6 @@ export class GwsState {
 
   // The time of the last tick, without taking another.
   current(): string {
-    return new Date(this.epochMs + this.ticks * TICK_MS).toISOString()
+    return new Date(this.readMs()).toISOString()
   }
 }

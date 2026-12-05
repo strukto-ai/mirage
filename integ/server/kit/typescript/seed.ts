@@ -88,7 +88,7 @@ function modelByName(dmmf: Dmmf, name: string): DmmfModel {
 // A fixture's top-level key names a model, and the two spellings differ only
 // by case and an English plural, so the mapping is derived rather than
 // declared. A fake with a key the derivation cannot reach passes `roots`.
-function rootModel(dmmf: Dmmf, key: string, roots: Record<string, string>): DmmfModel {
+export function rootModel(dmmf: Dmmf, key: string, roots: Record<string, string>): DmmfModel {
   const override = roots[key]
   if (override !== undefined) return modelByName(dmmf, override)
   const wants = [key, key.replace(/ies$/, 'y'), key.replace(/es$/, ''), key.replace(/s$/, '')].map(
