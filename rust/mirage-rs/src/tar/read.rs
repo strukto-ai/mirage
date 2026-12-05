@@ -840,8 +840,9 @@ impl Run<'_, '_> {
     }
 
     /// Make a link in place of a file or a link, or of an empty directory
-    /// when `over` one; false when a directory keeps it out.
-    async fn symlink(&mut self, path: &[u8], link: &Pending, over: bool) -> bool {
+    /// when `over` one: whether it was made, a failure said, and nothing
+    /// when a directory keeps it out.
+    async fn symlink(&mut self, path: &[u8], link: &Pending, over: bool) -> Option<bool> {
         let ask = || Request::Symlink {
             path: path.to_vec(),
             target: link.target.clone(),
@@ -857,14 +858,15 @@ impl Run<'_, '_> {
             if !crate::request::failed(&self.host.ask(clear).await.0) {
                 reply = self.host.ask(ask()).await.0;
             } else if !over {
-                return false;
+                return None;
             }
         }
-        if crate::request::failed(&reply) {
+        let failed = crate::request::failed(&reply);
+        if failed {
             let text = crate::request::failure_text(&reply);
             self.unlinked(&link.shown, b"create symlink", &link.target, &text);
         }
-        true
+        Some(!failed)
     }
 
     fn unlinked(&mut self, shown: &[u8], verb: &[u8], target: &[u8], text: &[u8]) {
@@ -935,16 +937,14 @@ impl Run<'_, '_> {
             self.links.insert(path, link);
             return;
         }
-        let name = trimmed(&target[prefix(&target).len()..]).to_vec();
-        let kept = name
-            .split(|&b| b == b'/')
-            .skip(config.strip)
-            .collect::<Vec<_>>()
-            .join(&b'/');
+        let named = |part: &&[u8]| !part.is_empty() && *part != b".";
         let from = if config.absolute && target.starts_with(b"/") {
-            target.clone()
+            let parts = target.split(|&b| b == b'/').filter(named);
+            [b"/", &parts.collect::<Vec<_>>().join(&b'/')[..]].concat()
         } else {
-            [base, b"/", &kept].concat()
+            let name = trimmed(&target[prefix(&target).len()..]);
+            let parts = name.split(|&b| b == b'/').skip(config.strip).filter(named);
+            [base, b"/", &parts.collect::<Vec<_>>().join(&b'/')[..]].concat()
         };
         if let Some(link) = self.links.get(&from).cloned() {
             self.links.insert(path, Pending { shown, ..link });
@@ -962,8 +962,10 @@ impl Run<'_, '_> {
     /// parents, as tar does: a directory made read-only early would refuse
     /// what goes in it, and a parent closed first the change of its child.
     /// Where each directory is and each link goes is found before the first
-    /// link is made, and a link that takes an empty directory's place comes
-    /// last, so nothing goes through a link of the archive.
+    /// link is made, and a directory a link took the place of is left
+    /// alone, so nothing goes through a link of the archive. Every link is
+    /// made before the directories get their times, so making one changes
+    /// no time tar set.
     async fn settle(&mut self) {
         let mut dirs = std::mem::take(&mut self.dirs);
         let (mut found, mut links) = (HashMap::new(), Vec::new());
@@ -979,12 +981,18 @@ impl Run<'_, '_> {
         }
         let mut over = Vec::new();
         for (path, link) in links {
-            if !self.symlink(&path, &link, false).await {
+            if self.symlink(&path, &link, false).await.is_none() {
                 over.push((path, link));
             }
         }
+        let mut taken = HashSet::new();
+        for (path, link) in over {
+            if self.symlink(&path, &link, true).await == Some(true) {
+                taken.insert(path);
+            }
+        }
         let mut last = HashMap::new();
-        for dir in dirs {
+        for dir in dirs.into_iter().filter(|dir| !taken.contains(&dir.path)) {
             last.insert(dir.path.clone(), dir);
         }
         let mut dirs: Vec<Landed> = last.into_values().collect();
@@ -1001,9 +1009,6 @@ impl Run<'_, '_> {
                 }
             }
             self.utime(&dir.path, dir.mtime, &dir.shown).await;
-        }
-        for (path, link) in over {
-            self.symlink(&path, &link, true).await;
         }
     }
 

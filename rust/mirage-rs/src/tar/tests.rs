@@ -1453,6 +1453,53 @@ fn a_hard_link_to_a_link_is_that_link() {
     );
 }
 
+// GNU tar 1.35 finds the member a hard link names as it places members,
+// `.` and empty components left out.
+#[test]
+fn a_hard_link_finds_a_member_named_with_dots_and_doubled_slashes() {
+    let mut host = Host::default();
+    let members = [
+        member("./a", (0, b"")),
+        link("./s", "a", b'2'),
+        link("./h", "./s", b'1'),
+        link("./g", ".//a", b'1'),
+    ];
+    assert_eq!(extracted(&mut host, &members, false), (0, String::new()));
+    assert_eq!(
+        (&host.links["/out/h"][..], &host.files["/out/g"][..]),
+        ("a", &b"hello\n"[..])
+    );
+}
+
+// Making a link changes its directory's time on a disk, an empty directory's
+// place taken or not; GNU tar 1.35 leaves the directory the archive's time.
+#[test]
+fn a_link_leaves_its_directory_the_time_the_archive_gave_it() {
+    let dir = |name: &str| {
+        let stamp = header::Stamp {
+            mtime: 1_577_836_800,
+            ..Default::default()
+        };
+        header::encode(name.as_bytes(), Kind::Dir, 0, b"", &stamp)
+    };
+    for target in ["target", "/victim"] {
+        for over in [false, true] {
+            let mut host = Host::default();
+            host.directories.push("/victim".into());
+            let mut members = vec![dir("p/")];
+            if over {
+                members.push(dir("p/x/"));
+            }
+            members.push(link("p/x", target, b'2'));
+            assert_eq!(extracted(&mut host, &members, false), (0, String::new()));
+            assert_eq!(
+                (&host.links["/out/p/x"][..], host.mtimes["/out/p"]),
+                (target, 1_577_836_800)
+            );
+        }
+    }
+}
+
 #[test]
 fn a_link_takes_an_empty_directory_s_place_and_changes_nothing_it_leads_to() {
     let dir = |name: &str| {

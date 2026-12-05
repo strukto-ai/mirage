@@ -1495,6 +1495,49 @@
         "p",
         "f"
       ]
+    },
+    {
+      "id": "arch_tar_a_hard_link_finds_a_member_named_with_dots",
+      "seq": 15700011,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "(mkdir -p /data/tl5 && cd /data/tl5 && echo 'H4sIAAAAAAAC/+3WOw7DIBBF0amzClZg8xnBeiiipAqS7ew/xKUjOZWRE+5pRgK6x0MMY5aj2SqqrrPazkrFhWh9ilbf666uqBgrDTznJU/GyFTKsnfu2/6PKo/rRdCtYZyb9D+ltNN/u+2/D7X/PtP/4/O/n+D9/8g/JCvGtbic3ed/O2P+6nXN//jfSef5AwAAAAAAAAAAAAD+wwtkP7vfACgAAA==' | base64 -d > t.tgz && tar -xzf t.tgz; echo \"rc=$?\"; readlink h; cat g; cd / && rm -r /data/tl5)",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\na\none\n",
+        "stderr": ""
+      },
+      "flags": [
+        "x",
+        "z",
+        "f"
+      ]
+    },
+    {
+      "id": "arch_tar_a_link_leaves_its_directory_the_archived_time",
+      "seq": 15700012,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/tl6/s/p/x /data/tl6/o && cd /data/tl6/s && touch -d 2020-01-01T00:00:00Z p && tar -cf ../t.tar p && rmdir p/x && ln -s target p/x && tar -rf ../t.tar p/x && cd ../o && tar -xf ../t.tar; echo \"rc=$?\"; stat -c '%F %Y' p; readlink p/x; cd / && rm -r /data/tl6",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\ndirectory 1577836800\ntarget\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "r",
+        "x",
+        "f"
+      ]
     }
   ]
 }

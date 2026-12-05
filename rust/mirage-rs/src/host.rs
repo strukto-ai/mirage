@@ -21,6 +21,10 @@ enum Writer {
     Replace(Vec<u8>),
 }
 
+/// The time a directory takes when a name in it changes: well past every
+/// time a test sets.
+const NOW: i64 = 4_102_444_800;
+
 #[derive(Default)]
 pub(crate) struct Host {
     pub(crate) files: HashMap<String, Vec<u8>>,
@@ -96,6 +100,16 @@ impl Host {
                 .map(|(name, body)| (name.to_string(), body.as_bytes().to_vec()))
                 .collect(),
             ..Host::default()
+        }
+    }
+
+    /// A name was added to or taken from `path`'s directory: its time
+    /// becomes now, as a disk's does. A directory whose time nothing set
+    /// keeps having none.
+    fn touched(&mut self, path: &str) {
+        let parent = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        if let Some(mtime) = self.mtimes.get_mut(parent) {
+            *mtime = NOW;
         }
     }
 
@@ -393,6 +407,7 @@ impl Host {
                 {
                     return (failure("EEXIST", "File exists"), Vec::new());
                 }
+                self.touched(&path);
                 self.links.insert(path, target);
                 (json!({}), Vec::new())
             }
@@ -438,6 +453,7 @@ impl Host {
                 match self.directories.iter().position(|dir| *dir == path) {
                     Some(at) if !busy => {
                         self.directories.remove(at);
+                        self.touched(&path);
                         (json!({}), Vec::new())
                     }
                     Some(_) => (failure("ENOTEMPTY", "Directory not empty"), Vec::new()),
