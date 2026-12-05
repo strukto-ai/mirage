@@ -158,6 +158,25 @@ export class CLIHandler {
   }
 }
 
+/**
+ * The fields a `CLI` is built from. A `CLI` is one too, so a copy with a
+ * field changed spreads it as this.
+ */
+export interface CLIInit {
+  spec: CommandSpec
+  handlers?: Readonly<Record<string, CLIHandler>>
+  vfsOnly?: boolean
+  configModel?: CLI['configModel']
+  /** Builds the install's accessor once per install; a `NOOPAccessor` by default. */
+  accessor?: CLI['accessor']
+  script?: ScriptSource | null
+  machine?: string
+  runtime?: string | null
+  mcp?: MCPSource | null
+  openapi?: OpenAPISource | null
+  flat?: boolean
+}
+
 /** Bind the shared command grammar to handlers and account configuration. */
 export class CLI {
   readonly spec: CommandSpec
@@ -180,20 +199,13 @@ export class CLI {
   readonly mcp: MCPSource | null
   /** The operations the tree was built from, so a snapshot rebuilds it without the spec. */
   readonly openapi: OpenAPISource | null
+  /**
+   * Install each subcommand as a command of its own rather than under one
+   * head word; the install's name then names the entry, not a command.
+   */
+  readonly flat: boolean
 
-  constructor(init: {
-    spec: CommandSpec
-    handlers?: Readonly<Record<string, CLIHandler>>
-    vfsOnly?: boolean
-    configModel?: CLI['configModel']
-    /** Builds the install's accessor once per install; a `NOOPAccessor` by default. */
-    accessor?: CLI['accessor']
-    script?: ScriptSource | null
-    machine?: string
-    runtime?: string | null
-    mcp?: MCPSource | null
-    openapi?: OpenAPISource | null
-  }) {
+  constructor(init: CLIInit) {
     this.spec = init.spec
     this.script = init.script ?? null
     this.machine = init.machine ?? IN_PROCESS
@@ -201,6 +213,7 @@ export class CLI {
     this.mcp = init.mcp ?? null
     this.openapi = init.openapi ?? null
     this.vfsOnly = init.vfsOnly ?? false
+    this.flat = init.flat ?? false
     this.configModel = init.configModel ?? null
     this.accessor = init.accessor ?? noopAccessor
     const handlers = { ...init.handlers }
@@ -262,6 +275,12 @@ function validateCli(cli: CLI): void {
     if (Object.values(cli.handlers).some((handler) => handler.fn !== null)) {
       throw new Error(`cli '${name}': a node takes fn or script, not both`)
     }
+  }
+  if (cli.flat && (cli.script !== null || cli.spec.subcommands.length === 0)) {
+    throw new Error(`cli '${name}': only subcommands can be flat`)
+  }
+  if (cli.flat && cli.spec.arguments.length > 0) {
+    throw new Error(`cli '${name}': a flat CLI's own arguments would be unreachable`)
   }
   const refused = placementError(cli.machine, cli.runtime, cli.script !== null)
   if (refused !== null) throw new Error(`cli '${name}': ${refused}`)
@@ -407,4 +426,35 @@ export interface LeafParse {
   readonly mirageHelp: boolean
   readonly unknownIsOperand: boolean
   readonly abbreviations: readonly string[] | undefined
+}
+
+/**
+ * The commands a flat CLI installs: each subcommand, and each of its
+ * aliases, as a CLI of its own whose root is that subcommand. Mirrors
+ * Python's `flat_commands`.
+ */
+export function flatCommands(cli: CLI): Map<string, CLI> {
+  const commands = new Map<string, CLI>()
+  for (const sub of cli.spec.subcommands) {
+    const handlers: Record<string, CLIHandler> = {}
+    for (const [path, handler] of Object.entries(cli.handlers)) {
+      if (path === sub.name) handlers[''] = handler
+      else if (path.startsWith(`${sub.name} `)) handlers[path.slice(sub.name.length + 1)] = handler
+    }
+    // The subcommand's own class, as Python's `replace` keeps it: each
+    // subclass takes its fields back by the names it holds them under.
+    const Spec = sub.constructor as new (init: CommandSpecInit) => CommandSpec
+    const spec: CommandSpecInit = sub
+    const command = new CLI({
+      spec: new Spec({ ...spec, usageStyle: cli.spec.usageStyle }),
+      handlers,
+      configModel: cli.configModel,
+      accessor: cli.accessor,
+      machine: cli.machine,
+      runtime: cli.runtime,
+      vfsOnly: cli.vfsOnly,
+    })
+    for (const word of [sub.name, ...sub.aliases]) commands.set(word, command)
+  }
+  return commands
 }

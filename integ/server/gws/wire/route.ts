@@ -15,11 +15,13 @@
 import { Prisma } from '../../../generated/gws/index.js'
 import { RouteError } from '../../kit/typescript/index.ts'
 import type { Ctx, Dmmf, KitHandler, KitRoute, Reply } from '../../kit/typescript/index.ts'
+import { refuseAccess } from '../drive/access.ts'
 import { dropState, flushedRows, installFlushed, withState } from '../store/cache.ts'
 import type { C } from '../store/client.ts'
 import { loadState } from '../store/load.ts'
 import { saveState } from '../store/save.ts'
 import type { GwsState } from '../store/state.ts'
+import { header } from './reply.ts'
 
 // gws's own path compiler, because the kit's differs from the regexes this
 // fake is a port of in two ways that are both observable.
@@ -49,6 +51,9 @@ const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g
 
 const DMMF = Prisma.dmmf as unknown as Dmmf
 
+// A key that ends in an address is that person's, in a world several share.
+const KEY_HOLDER = /([^\s:]+@[^\s:]+)$/
+
 export interface RouteOpts {
   write?: boolean
   classes?: Record<string, ParamClass>
@@ -70,9 +75,15 @@ export interface RouteOpts {
 // true of every route today, and it is checked rather than trusted. Cached,
 // such a mutation would survive in a world that never reaches the file, so a
 // mismatch evicts as well as complaining.
-function stateful(handler: KitHandler<GwsState>, write: boolean): KitHandler<C> {
+function stateful(method: string, handler: KitHandler<GwsState>, write: boolean): KitHandler<C> {
   return async (ctx: Ctx<C>): Promise<Reply> => {
     const st = await withState(ctx.sql, ctx.tenant, () => loadState(ctx.sql, ctx.tenant))
+    // Set beside the handler, which runs to its end before another request's.
+    st.viewer = KEY_HOLDER.exec(header(ctx.headers, 'authorization'))?.[1]
+    st.clock = ctx.clock.running ? ctx.clock : undefined
+    const named = ctx.params.id ?? ctx.params.target ?? ''
+    const refused = refuseAccess(st, method, ctx.url.pathname, named, write)
+    if (refused !== null) return refused
     const before = write ? 0 : fingerprint(st)
     try {
       const reply = await handler({ ...ctx, db: st })
@@ -155,7 +166,7 @@ export function route(
     path,
     pattern: new RegExp(`^${body}$`),
     params,
-    handler: stateful(handler, write),
+    handler: stateful(method.toUpperCase(), handler, write),
     write,
   }
 }

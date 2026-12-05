@@ -2257,3 +2257,49 @@ async def test_an_openapi_spec_is_read_only_where_its_network_lets_it():
         with pytest.raises(OpenAPISpecError, match="cannot read the spec"):
             await build_source_clis(cfg)
     assert fake.spec_auth == []
+
+
+@pytest.mark.asyncio
+async def test_a_flat_mcp_entry_installs_each_tool_as_a_command():
+    async with served_mcp() as fake:
+        cfg = load_config(
+            {
+                "mounts": {},
+                "clis": {
+                    "fx": {
+                        "cli": "mcp",
+                        "flat": True,
+                        "machine": "in_process",
+                        "config": fake.bearer_config(),
+                    }
+                },
+            }
+        )
+        kwargs = cfg.to_workspace_kwargs(
+            source_clis=await build_source_clis(cfg)
+        )
+        ws = Workspace(**kwargs)
+        try:
+            listed = await ws.shell("list-items")
+            under = await ws.shell("fx list-items")
+        finally:
+            await ws.close()
+    assert (listed.exit_code, listed.stdout) == (0, b"apple\nbanana\n")
+    assert under.exit_code == 127
+
+
+def test_a_script_entry_cannot_be_flat():
+    with pytest.raises(ValueError, match="a script entry cannot be flat"):
+        load_config(
+            {
+                "mounts": {},
+                "clis": {
+                    "pager": {
+                        "script": "pager.py",
+                        "flat": True,
+                        "machine": "in_process",
+                        "runtime": "monty",
+                    }
+                },
+            }
+        )

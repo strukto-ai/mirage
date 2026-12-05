@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pydantic import BaseModel, ValidationError
 
 from mirage.accessor.base import Accessor
-from mirage.commands.cli.types import CLI
+from mirage.commands.cli.types import CLI, flat_commands
 from mirage.commands.spec import SPECS
 from mirage.secrets.summary import error_summary
 from mirage.types import JsonValue
@@ -67,6 +67,7 @@ class CLIRegistry:
         clock: Clock | None = None,
     ) -> None:
         self._installs: dict[str, CLIInstall] = {}
+        self._heads: dict[str, CLIInstall] = {}
         self._peers = peers
         self._clock: Clock = clock if clock is not None else SystemClock()
         self._clocks_bound = False
@@ -117,9 +118,17 @@ class CLIRegistry:
                 spec's ``config_model``, or an instance of that model or
                 of a subclass of it, narrowed to the model's fields.
         """
-        if name in self._installs:
-            raise ValueError(f"CLI name {name!r} is already installed")
-        self.check_name(name)
+        commands = flat_commands(spec) if spec.flat else {}
+        for word in (*commands, name) if commands else (name,):
+            if word in self._installs or word in self._heads:
+                raise ValueError(f"CLI name {word!r} is already installed")
+        if commands:
+            if not name or any(ch.isspace() for ch in name):
+                raise ValueError(f"CLI name {name!r} must be a single word")
+            for word in commands:
+                self.check_name(word)
+        else:
+            self.check_name(name)
         validated = self._validate_config(name, spec, config)
         accessor = spec.accessor(validated)
         accessor.join(
@@ -131,6 +140,14 @@ class CLIRegistry:
         if self._clocks_bound:
             accessor.bind_clock(self._clock, id(install))
         self._installs[name] = install
+        for word, command in commands.items():
+            self._heads[word] = CLIInstall(
+                name=word,
+                cli=command,
+                config=validated,
+                accessor=accessor,
+                activity=install.activity,
+            )
         return install
 
     def _validate_config(
@@ -247,6 +264,11 @@ class CLIRegistry:
         install = self._installs.pop(name, None)
         if install is None:
             raise KeyError(f"CLI name {name!r} is not installed")
+        self._heads = {
+            word: head
+            for word, head in self._heads.items()
+            if head.activity is not install.activity
+        }
         identity = id(install)
         closing = asyncio.create_task(_retire(install, self._shutdown))
         self._retiring[identity] = closing
@@ -273,6 +295,7 @@ class CLIRegistry:
         shutdown.set()
         installs = list(self._installs.values())
         self._installs.clear()
+        self._heads.clear()
         for install in installs:
             self._retiring[id(install)] = asyncio.create_task(
                 _close_after_grace(install)
@@ -294,20 +317,37 @@ class CLIRegistry:
             )
 
     def get(self, name: str) -> CLIInstall | None:
-        """Look up an installation by head word.
+        """Look up the installation a head word runs: a CLI's, or one
+        command of a flat CLI, whose own name runs nothing.
 
         Args:
             name (str): candidate head word.
         """
-        return self._installs.get(name)
+        head = self._heads.get(name)
+        if head is not None:
+            return head
+        install = self._installs.get(name)
+        return None if install is None or install.cli.flat else install
 
     def items(self) -> dict[str, CLIInstall]:
-        """Snapshot of the installed CLIs keyed by head word."""
+        """Snapshot of the installed CLIs keyed by installed name."""
         return dict(self._installs)
+
+    def commands(self) -> dict[str, CLIInstall]:
+        """The installation each head word runs: every CLI under its
+        name, and each command of a flat CLI under its own."""
+        return {
+            **{
+                name: install
+                for name, install in self._installs.items()
+                if not install.cli.flat
+            },
+            **self._heads,
+        }
 
     def names(self) -> frozenset[str]:
         """The installed head words."""
-        return frozenset(self._installs)
+        return frozenset(self.commands())
 
 
 async def _retire(install: CLIInstall, shutdown: asyncio.Event) -> None:

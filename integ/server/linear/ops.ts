@@ -314,9 +314,19 @@ async function everyone(ctx: Parameters<Op>[0]): Promise<User[]> {
   )
 }
 
-// The fake models no key holders, so the key is the first user's.
+// Whose key this is: a user's email is their key, and any other is no one's.
+async function holderOf(ctx: Parameters<Op>[0]): Promise<User | undefined> {
+  const key = ctx.headers.authorization
+  return (await everyone(ctx)).find((user) => user.email !== null && user.email === key)
+}
+
+// A write's time: the one the goldens spell, or the clock's once it runs.
+const stampOf = (ctx: Parameters<Op>[0]): string =>
+  ctx.clock.running ? ctx.clock.nowIso() : WRITE_STAMP
+
+// A key that is no one's reads as the first user's.
 export const viewer: Op = async (ctx) => {
-  const [first] = await everyone(ctx)
+  const first = (await holderOf(ctx)) ?? (await everyone(ctx))[0]
   return first === undefined
     ? errorsReply('Authentication required')
     : dataReply({ viewer: userNode(first) })
@@ -449,6 +459,7 @@ export const issueCreate: Op = async (ctx, vars) => {
     team.id,
   )
   const number = (top?.n ?? 0) + 1
+  const stamp = stampOf(ctx)
   const identifier = `${team.key}-${String(number)}`
   exec(
     ctx.sql,
@@ -465,13 +476,13 @@ export const issueCreate: Op = async (ctx, vars) => {
     priority as number | null,
     writeRaw(raw),
     `${ISSUE_URL_BASE}/${identifier}`,
-    WRITE_STAMP,
-    WRITE_STAMP,
+    stamp,
+    stamp,
     refIds.stateId ?? null,
     refIds.projectId ?? null,
     refIds.cycleId ?? null,
     refIds.assigneeId ?? null,
-    refIds.creatorId ?? null,
+    refIds.creatorId ?? (await holderOf(ctx))?.id ?? null,
     refIds.dueDate ?? null,
     refIds.parentId ?? null,
     await nextIssueSeq(ctx.sql, ctx.tenant),
@@ -523,7 +534,7 @@ export const issueUpdate: Op = async (ctx, vars) => {
     return errorsReply('missing duplicate relation')
   const raw = readRaw(row.raw)
   const sets = ['updatedAt = ?']
-  const values: SQLInputValue[] = [WRITE_STAMP]
+  const values: SQLInputValue[] = [stampOf(ctx)]
   for (const key of UPDATABLE) {
     if (!(key in input)) continue
     const natural = key === 'priority' ? isNaturalInt : isNaturalString
@@ -561,6 +572,7 @@ export const commentCreate: Op = async (ctx, vars) => {
   const row = await issueById(ctx, idOf(input.issueId))
   if (row === null) return errorsReply('issue not found')
   const id = ctx.minter.mint('cmt')
+  const stamp = stampOf(ctx)
   const identifier = row.identifier
   const raw: RawMap = {}
   const body = stage(raw, 'body', 'body' in input ? input.body : '', isNaturalString)
@@ -574,7 +586,7 @@ export const commentCreate: Op = async (ctx, vars) => {
   exec(
     ctx.sql,
     'INSERT INTO Comment (tenant, id, issueId, body, raw, url, createdAt, updatedAt, userId, seq) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)',
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ctx.tenant,
     id,
     row.id,
@@ -584,8 +596,9 @@ export const commentCreate: Op = async (ctx, vars) => {
     // No fixture omits one and issueCreate always mints one, but the old
     // fake's url is the oracle and this is what it wrote.
     `${ISSUE_URL_BASE}/${identifier ?? 'None'}#${id}`,
-    WRITE_STAMP,
-    WRITE_STAMP,
+    stamp,
+    stamp,
+    (await holderOf(ctx))?.id ?? null,
     seq,
   )
   return dataReply({
@@ -611,7 +624,7 @@ export const commentUpdate: Op = async (ctx, vars) => {
     changeOne(
       ctx.sql,
       'UPDATE Comment SET updatedAt = ?, body = ?, raw = ? WHERE tenant = ? AND id = ?',
-      WRITE_STAMP,
+      stampOf(ctx),
       body,
       writeRaw(raw),
       ctx.tenant,
@@ -621,7 +634,7 @@ export const commentUpdate: Op = async (ctx, vars) => {
     changeOne(
       ctx.sql,
       'UPDATE Comment SET updatedAt = ? WHERE tenant = ? AND id = ?',
-      WRITE_STAMP,
+      stampOf(ctx),
       ctx.tenant,
       row.id,
     )
@@ -768,7 +781,7 @@ export const createRelation: Op = async (ctx, vars) => {
       'UPDATE Issue SET stateId = ?, raw = ?, updatedAt = ? WHERE tenant = ? AND id = ?',
       stateId,
       writeRaw(raw),
-      WRITE_STAMP,
+      stampOf(ctx),
       ctx.tenant,
       source.id,
     )
@@ -792,7 +805,7 @@ export const deleteRelation: Op = async (ctx, vars) => {
         'UPDATE Issue SET stateId = ?, raw = ?, updatedAt = ? WHERE tenant = ? AND id = ?',
         row.previousStateId,
         writeRaw(raw),
-        WRITE_STAMP,
+        stampOf(ctx),
         ctx.tenant,
         row.issueId,
       )

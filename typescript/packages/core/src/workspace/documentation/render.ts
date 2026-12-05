@@ -14,6 +14,7 @@
 
 import { GENERAL_COMMANDS } from '../../commands/builtin/general/index.ts'
 import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
+import { flatCommands } from '../../commands/cli/types.ts'
 import { nodeHelp, ownsArgv } from '../../commands/cli/walk.ts'
 import type { CommandSpec, CommandSpecInit, UsageStyle } from '../../commands/spec/types.ts'
 import { effectivePathMode } from '../../context/session_context.ts'
@@ -504,6 +505,20 @@ export function skillMd(registry: MountRegistry, session: SessionState): string 
   for (const [head, install] of [...registry.clis.items()].sort(([a], [b]) =>
     compareCodePoints(a, b),
   )) {
+    if (install.cli.flat) {
+      const rows = [...flatCommands(install.cli)]
+        .sort(([a], [b]) => compareCodePoints(a, b))
+        .filter(([word]) => allowed(session, registry, session.cwd, [word], false, true))
+        .map(([word, command]) => [word, command.spec.description ?? ''] as const)
+      if (rows.length > 0) {
+        const width = Math.max(...rows.map(([word]) => word.length))
+        const listing = rows
+          .map(([word, text]) => `  ${word.padEnd(width)}  ${text}`.trimEnd())
+          .join('\n')
+        pages.push(`## Commands\n\n${fenced(`commands:\n${listing}`, 'text')}`)
+      }
+      continue
+    }
     const found = cliPages(head, install.cli.spec, install.cli.spec.usageStyle, session, registry)
     for (const item of found) pages.push(item)
     if (found.length > 0 && ownsArgv(install.cli))

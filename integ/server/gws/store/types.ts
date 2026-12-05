@@ -29,6 +29,7 @@ export interface Permission {
   role: string
   type: string
   emailAddress?: string
+  domain?: string
 }
 
 export interface DriveItem {
@@ -48,6 +49,7 @@ export interface DriveItem {
   // takes the current name for; empty means the item's name.
   description: string
   originalFilename: string
+  modifiedBy?: string
   content: Buffer
   revisions: Revision[]
   permissions: Permission[]

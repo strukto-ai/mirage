@@ -1818,6 +1818,86 @@ async def test_load_with_an_unbuildable_vfs_override_is_a_bad_request(
 
 
 @pytest.mark.asyncio
+async def test_clone_and_load_start_at_an_override_system_time():
+    app, _ = _make_app_with_short_grace(grace=10.0)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        config = _minimal_config()
+        config["config"]["system_time"] = "2026-03-02T09:00:00Z"
+        wid = (await client.post("/v1/workspaces", json=config)).json()["id"]
+        later = {"override": {"system_time": "2026-07-01T21:58:17Z"}}
+        kept = await client.post(f"/v1/workspaces/{wid}/clone", json={})
+        assert kept.json()["system_time"] == "2026-03-02T09:00:00Z"
+        moved = await client.post(f"/v1/workspaces/{wid}/clone", json=later)
+        assert moved.status_code == 201, moved.text
+        assert moved.json()["system_time"] == "2026-07-01T21:58:17Z"
+        tar = await _download(client, wid)
+        loaded = await _upload(client, tar, later)
+        assert loaded.status_code == 201, loaded.text
+        assert loaded.json()["system_time"] == "2026-07-01T21:58:17Z"
+        for made in (moved, loaded):
+            r = await client.post(
+                f"/v1/workspaces/{made.json()['id']}/shell",
+                json={"command": "date -u +%F"},
+            )
+            assert r.json()["stdout"] == "2026-07-01\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["yesterday", 1782943097])
+async def test_an_override_system_time_that_is_no_instant_is_refused(value):
+    app, _ = _make_app_with_short_grace(grace=10.0)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        wid = (
+            await client.post("/v1/workspaces", json=_minimal_config())
+        ).json()["id"]
+        bad = {"override": {"system_time": value}}
+        r = await client.post(f"/v1/workspaces/{wid}/clone", json=bad)
+        assert r.status_code == 400, r.text
+        r = await _upload(client, await _download(client, wid), bad)
+        assert r.status_code == 400, r.text
+        assert r.json()["error"]["code"] == "invalid_request"
+
+
+@pytest.mark.asyncio
+async def test_a_load_takes_fresh_configs_for_redacted_clis():
+    async with served_mcp() as fake:
+        config = fake.bearer_config()
+        created = _minimal_config()
+        created["config"]["clis"] = {
+            "fx": {
+                "cli": "mcp",
+                "machine": "in_process",
+                "config": config,
+            }
+        }
+        app, _ = _make_app_with_short_grace(grace=10.0)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            r = await client.post("/v1/workspaces", json=created)
+            assert r.status_code == 201, r.text
+            wid = r.json()["id"]
+            cloned = await client.post(f"/v1/workspaces/{wid}/clone", json={})
+            assert cloned.status_code == 201, cloned.text
+            tar = await _download(client, wid)
+            refused = await _upload(client, tar)
+            assert refused.status_code == 400, refused.text
+            fresh = created["config"]["clis"]
+            loaded = await _upload(client, tar, {"override": {"clis": fresh}})
+            assert loaded.status_code == 201, loaded.text
+            for made in (cloned, loaded):
+                r = await client.post(
+                    f"/v1/workspaces/{made.json()['id']}/shell",
+                    json={"command": "fx list-items"},
+                )
+                assert r.json()["stdout"] == "apple\nbanana\n", r.text
+
+
+@pytest.mark.asyncio
 async def test_workspace_cancel_and_kill_reach_every_session(tmp_path):
     app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
     async with AsyncClient(

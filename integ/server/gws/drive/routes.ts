@@ -35,6 +35,7 @@ import {
   noContent,
 } from '../wire/reply.ts'
 import type { Ctx } from '../../kit/typescript/index.ts'
+import { may, notAllowed } from './access.ts'
 import { createDriveItem, deleteTree, pushRevision } from './item.ts'
 import { exportFile, listFiles } from './list.ts'
 import {
@@ -129,6 +130,7 @@ function listChanges(st: GwsState, query: URLSearchParams): Reply {
   const changes: JsonValue[] = []
   for (const [fileId, [, time]] of latest) {
     const item = st.files.get(fileId)
+    if (item !== undefined && !may(st, item, 'reader')) continue
     const entry: JsonObj = item === undefined ? {} : { file: listedFile(st, item) }
     changes.push({
       ...entry,
@@ -316,6 +318,8 @@ function patchFile(ctx: GwsCtx): Reply {
       'fieldNotWritable',
     )
   }
+  const trashed = asBool(body.trashed)
+  if (trashed !== undefined && !may(ctx.db, item, 'owner')) return notAllowed(item.id)
   // Judged before anything is applied: a refused parent leaves the whole
   // file as it was, name and trash state included.
   const parents = movedParents(
@@ -339,7 +343,6 @@ function patchFile(ctx: GwsCtx): Reply {
     if (pres !== undefined) pres.title = name
   }
   item.description = asStr(body.description) ?? item.description
-  const trashed = asBool(body.trashed)
   if (trashed !== undefined) item.trashed = trashed
   const starred = asBool(body.starred)
   if (starred !== undefined) item.starred = starred
@@ -355,7 +358,12 @@ function copyFile(ctx: GwsCtx): Reply {
   const src = fileOr404(ctx)
   if (isReply(src)) return src
   const body = asObj(ctx.json())
-  const parents = bodyParents(body.parents) ?? [...src.parents]
+  // Beside the original where its folder takes one, else in My Drive.
+  const beside = src.parents.filter((id) => {
+    const folder = ctx.db.files.get(id)
+    return folder !== undefined && may(ctx.db, folder, 'writer')
+  })
+  const parents = bodyParents(body.parents) ?? beside
   const refused = refuseParents(ctx.db, parents)
   if (refused !== null) return refused
   const copy = createDriveItem(
@@ -393,11 +401,17 @@ function addPermission(ctx: GwsCtx): Reply {
   if (isReply(item)) return item
   const body = asObj(ctx.json())
   const email = asStr(body.emailAddress)
+  const domain = asStr(body.domain)
   const permission: Permission = {
     id: ctx.db.nextId('perm'),
     role: String(body.role ?? 'reader'),
     type: String(body.type ?? 'user'),
     ...(email === undefined ? {} : { emailAddress: email }),
+    ...(domain === undefined ? {} : { domain }),
+  }
+  if (permission.role === 'owner') {
+    if (!may(ctx.db, item, 'owner')) return notAllowed(item.id)
+    for (const held of item.permissions) if (held.role === 'owner') held.role = 'writer'
   }
   item.permissions.push(permission)
   return driveReply(ctx.query, permissionResource(permission), PERMISSION, DEFAULTS.permission)

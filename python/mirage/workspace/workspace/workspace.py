@@ -45,6 +45,7 @@ from mirage.cache.index import NULL_INDEX, IndexConfig
 from mirage.cache.staged.types import StagedLanding
 from mirage.commands.cli import CLI
 from mirage.commands.cli.specs import cli_spec_for
+from mirage.commands.cli.types import flat_commands
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.concurrency.limiter import on_loop, run_blocking
@@ -1572,9 +1573,10 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
+        trees = flat_commands(spec) if spec.flat else {name: spec}
         grammars = {
             **self._grammars(),
-            name: _tree_grammar(spec),
+            **{word: _tree_grammar(tree) for word, tree in trees.items()},
         }
         self._check_trees(grammars)
         install = self._registry.clis.install(name, spec, config)
@@ -2385,6 +2387,7 @@ class Workspace:
         ids: IdSource | None = None,
         max_snapshot_bytes: int | None = None,
         max_snapshot_encoded_bytes: int | None = None,
+        system_time: str | None = None,
     ) -> "Workspace":
         """Reconstruct a Workspace from a tar.
 
@@ -2455,6 +2458,9 @@ class Workspace:
             ids (IdSource | None): where the restored workspace draws
                 its generated ids and random values; None means the
                 system source.
+            system_time (str | None): the time the restored workspace's
+                clock starts at, in place of the ``system_time`` the
+                snapshot recorded; None keeps the recorded one.
         """
         # Disk mount files are staged on disk, not held in memory, until
         # the restored mounts have copied them in.
@@ -2488,6 +2494,7 @@ class Workspace:
                 ceilings=ceilings,
                 clock=clock,
                 ids=ids,
+                system_time=system_time,
             )
         finally:
             await run_blocking(shutil.rmtree, staging, ignore_errors=True)
@@ -2510,6 +2517,7 @@ class Workspace:
         ceilings: Ceilings | None = None,
         clock: Clock | None = None,
         ids: IdSource | None = None,
+        system_time: str | None = None,
     ) -> "Workspace":
         """Reconstruct a Workspace directly from a state dict (no tar).
 
@@ -2561,6 +2569,9 @@ class Workspace:
             ids (IdSource | None): where the restored workspace draws
                 its generated ids and random values; None means the
                 system source.
+            system_time (str | None): the time the restored workspace's
+                clock starts at, in place of the state's ``system_time``;
+                None keeps the state's.
         """
         ws = await cls._from_state(
             state,
@@ -2575,6 +2586,7 @@ class Workspace:
             ceilings=ceilings,
             clock=clock,
             ids=ids,
+            system_time=system_time,
         )
         try:
             await install_fingerprints(
@@ -2659,6 +2671,7 @@ class Workspace:
         shared: frozenset[str] = frozenset(),
         clock: Clock | None = None,
         ids: IdSource | None = None,
+        system_time: str | None = None,
     ) -> "Workspace":
         args = build_mount_args(state, mounts, clis)
         # A caller's own profile table or default is a document the
@@ -2676,7 +2689,9 @@ class Workspace:
             max_body_bytes=args.max_body_bytes,
             max_env=args.max_env,
             network=args.network,
-            system_time=args.system_time,
+            system_time=(
+                args.system_time if system_time is None else system_time
+            ),
             cache=args.cache,
             mode=MountMode.READ,
             write=args.write_default,
@@ -2932,7 +2947,7 @@ class Workspace:
                 held = served.setdefault(name, [])
                 if all(cli.spec is not other.spec for other in held):
                     held.append(cli)
-        for name, install in self._registry.clis.items().items():
+        for name, install in self._registry.clis.commands().items():
             served[name] = [install.cli]
         return {
             name: replace(
