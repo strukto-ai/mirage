@@ -160,7 +160,9 @@ def test_an_unserved_machine_is_asked_only_of_its_cgroup(rows, detail):
 
 # A Mac mounts through macFUSE and has no cgroups to ask of.
 def test_a_mac_is_asked_for_macfuse_and_not_for_cgroups():
-    missing = doctor_findings(BOX, said(system="Darwin", curl="/usr/bin/curl"), "mirage")
+    missing = doctor_findings(
+        BOX, said(system="Darwin", curl="/usr/bin/curl"), "mirage"
+    )
     assert shown(missing) == [
         ("mirage-fuse", FindingState.MISSING, None),
         ("macFUSE", FindingState.MISSING, "brew install --cask macfuse"),
