@@ -2261,6 +2261,45 @@
         "stdout": "16807\n10791\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "loop_function_frame_reference",
+      "seq": 502868,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(declare -n r=FUNCNAME; f() { case f in \"$r\") echo yes ;; *) echo no ;; esac; }; for i in 1 2; do f; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "yes\nyes\n",
+        "stderr": ""
+      }
     }
   ]
 }

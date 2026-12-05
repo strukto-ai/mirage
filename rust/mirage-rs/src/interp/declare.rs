@@ -521,12 +521,12 @@ impl<H: Host> Run<'_, H> {
     ) -> Result<(), Fault> {
         let follows = follow && attr != NAMEREF;
         let target = if follows {
-            self.store().deref(name).to_owned()
+            self.store().deref(name)
         } else {
-            name.to_owned()
+            name
         };
         if target == checked {
-            self.shell.vars.set_attr(&target, Some(attr), on);
+            self.shell.vars.set_attr(checked, Some(attr), on);
             Ok(())
         } else {
             self.writer().mark(name, Some(attr), on, follow)

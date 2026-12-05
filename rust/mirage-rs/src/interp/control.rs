@@ -1717,6 +1717,9 @@ impl<H: Host + Runs> Walk<'_, H> {
                     break;
                 }
                 let runs = self.expander().pattern_runs(node).await?;
+                if self.framed_read() && self.captured.take().is_some() {
+                    return Err(Fault::Host("the host runs what holds the list"));
+                }
                 let mut compiled = Pattern::default();
                 compiled.nocase = self.shell.shopt("nocasematch");
                 for (text, quoted) in &runs {
@@ -1841,7 +1844,7 @@ mod tests {
     use super::super::expand::Field;
     use super::super::expand::Substitution;
     use super::*;
-    use crate::vars::{INTEGER, READONLY, Store};
+    use crate::vars::{INTEGER, NAMEREF, READONLY, Store};
 
     thread_local! {
         /// What the last line driven said with its lists.
@@ -2734,6 +2737,18 @@ mod tests {
             assert_eq!(shell.vars.scalar("x"), x, "{shown}");
             assert_eq!(host.lines, left, "{shown}");
         }
+    }
+
+    #[test]
+    fn a_call_whose_case_reads_its_frame_by_another_name_goes_to_the_host() {
+        let mut shell = shell();
+        shell.vars.seed("r", Value::Scalar(b"FUNCNAME".to_vec()));
+        shell.vars.set_attr("r", Some(NAMEREF), true);
+        let definition = b"f() { x=1; case f in \"$r\") echo yes;; *) echo no;; esac; }";
+        let (_, host) = drive_calling(&mut shell, b"f", &[b"1"], &[(b"f", definition)], vec![]);
+        assert_eq!(host.ran, [(0, false)]);
+        assert!(host.wrote.is_empty());
+        assert_eq!(shell.vars.scalar("x"), None);
     }
 
     #[test]

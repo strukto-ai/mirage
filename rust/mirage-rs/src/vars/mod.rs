@@ -146,6 +146,8 @@ pub struct Store {
     random_state: Option<u32>,
     random_seed: Seed,
     random_last: u32,
+    /// The first seed the host gave, which a draw undone starts from again.
+    first_seed: Option<u32>,
     hidden: Option<Arc<VisibilityMatcher>>,
     ids: Ids,
     held: usize,
@@ -216,6 +218,7 @@ impl Store {
             random_state: None,
             random_seed: Seed::Fresh,
             random_last: 0,
+            first_seed: None,
             hidden: None,
             ids,
             held: 0,
@@ -708,6 +711,7 @@ impl Store {
     /// Put the store back as `attempt` found it.
     pub fn undo(&mut self, before: Self) {
         let replaced = self.replaced.take().unwrap_or_default();
+        let first_seed = self.first_seed;
         let mut records = std::mem::replace(self, before).vars;
         let vars = Arc::make_mut(&mut records);
         for replaced in replaced.into_iter().rev() {
@@ -727,6 +731,7 @@ impl Store {
             }
         }
         self.vars = records;
+        self.first_seed = first_seed;
     }
 
     /// The name a `declare -n` reference points at; None for one not yet
@@ -1071,6 +1076,7 @@ impl Store {
         if child.random_seed != Seed::Off {
             child.random_state = None;
             child.random_last = 0;
+            child.first_seed = None;
             child.random_seed = match self.record(RANDOM).and_then(Var::text) {
                 Some(word) => Seed::Word(word.to_vec()),
                 None => Seed::Fresh,
@@ -1233,7 +1239,7 @@ impl Store {
         };
         let (state, last) = match (reseed, self.random_state) {
             (Some(seed), _) => (seed, 0),
-            (None, None) => ((self.ids)(), 0),
+            (None, None) => (*self.first_seed.get_or_insert_with(|| (self.ids)()), 0),
             (None, Some(state)) => (state, self.random_last),
         };
         let (state, value) = draw(state, last);
@@ -1261,8 +1267,8 @@ impl Store {
 
     /// Put the generator back where what drew from it runs again.
     pub fn set_generator(&mut self, (state, last, seed, record): Generator) {
-        if (self.random_state, self.random_last) != (state, last) {
-            (self.random_state, self.random_last, self.random_seed) = (state, last, seed);
+        (self.random_state, self.random_last, self.random_seed) = (state, last, seed);
+        if self.vars.get(RANDOM) != record.as_ref() {
             self.place(RANDOM, record);
         }
     }
@@ -1515,6 +1521,27 @@ mod tests {
         drop(before);
         assert!(store.replaced.is_none());
         assert_eq!(store.scalar("x"), Some(&b"kept"[..]));
+    }
+
+    #[test]
+    fn a_draw_undone_draws_the_same_again() {
+        let asked = Arc::new(AtomicU64::new(0));
+        let counted = Arc::clone(&asked);
+        let mut store = Store::new(Arc::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed) as u32 + 7
+        }));
+        let before = store.attempt();
+        let drawn = store.next_random().unwrap();
+        store.undo(before);
+        assert!(store.record(RANDOM).is_none());
+        let generator = store.generator();
+        assert_eq!(store.next_random().unwrap(), drawn);
+        store.set_generator(generator);
+        assert!(store.record(RANDOM).is_none());
+        assert_eq!(store.next_random().unwrap(), drawn);
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        store.subshell().next_random().unwrap();
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
     }
 
     #[test]
