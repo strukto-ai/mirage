@@ -293,12 +293,12 @@ def standard_request(
         answer = _loop_answer(name, spec, whole, offered, shorts)
         return None if answer is None else _answer(name, spec, answer)
     reached: list[tuple[tuple[int, int], str]] = []
+    clusters = [word for word in argv if word[:1] == "-" and word[1:2] != "-"]
     for option in offered:
-        letters = _letters(spec, option)
-        if option not in whole.typed_dests and not any(
-            _spells(word, letters) for word in argv
-        ):
-            continue
+        if option not in whole.typed_dests:
+            letters = _letters(spec, option) if clusters else set()
+            if not any(_spells(word, letters) for word in clusters):
+                continue
         position = _position(name, spec, argv, option)
         if position is not None:
             reached.append((position, option))

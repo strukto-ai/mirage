@@ -368,7 +368,32 @@ def resolve_symlinks(path: str, links: Mapping[str, str]) -> str:
         CycleError: If resolution exceeds ``MAX_SYMLINK_HOPS`` (a loop or
             unbounded expansion), matching POSIX ELOOP.
     """
+    if _unlinked(path, links):
+        return path
     return _resolve_symlinks(path, links, None)
+
+
+def _unlinked(path: str, links: Mapping[str, str]) -> bool:
+    """Whether the walk would hand ``path`` back as it is: an absolute
+    path of plain names, none of whose prefixes is a link.
+
+    Args:
+        path (str): An absolute virtual path.
+        links (Mapping[str, str]): Map of link virtual-path to target.
+    """
+    if not path.startswith("/"):
+        return False
+    body = path[1:-1] if len(path) > 1 and path.endswith("/") else path[1:]
+    if not body:
+        return path == "/"
+    prefix = ""
+    for part in body.split("/"):
+        if part in ("", ".", ".."):
+            return False
+        prefix += "/" + part
+        if prefix in links:
+            return False
+    return True
 
 
 def trace_symlinks(

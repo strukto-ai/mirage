@@ -162,14 +162,14 @@ def copy_state(value: Any) -> Any:
     Args:
         value (Any): the field value.
     """
-    if isinstance(value, ShellVars):
-        return value.fork()
     if isinstance(value, dict):
         return {k: copy_state(v) for k, v in value.items()}
     if isinstance(value, set):
         return set(value)
     if isinstance(value, list):
         return list(value)
+    if isinstance(value, ShellVars):
+        return value.fork()
     return value
 
 

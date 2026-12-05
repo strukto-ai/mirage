@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { describe, expect, it } from 'vitest'
+import { assert, describe, expect, it } from 'vitest'
 import {
   arithReads,
   assignmentValues,
@@ -21,7 +21,7 @@ import {
   referencedNames,
 } from './index.ts'
 import type { TSNodeLike } from '../types.ts'
-import { parse } from './parse.ts'
+import { parse, parseProgram } from './parse.ts'
 
 describe('referencedNames', () => {
   it.each<[string, string[]]>([
@@ -103,6 +103,20 @@ describe('commandInvocations', () => {
   ])('%s invokes %j', (command, invocations) => {
     const root = parse(command) as unknown as TSNodeLike
     expect(commandInvocations(root)).toEqual(invocations)
+  })
+
+  it('reads a program node for its invocations once', () => {
+    // A loop's body is one parse its statements run from each time round, so
+    // the parse keeps what it found, until it is released.
+    const program = parseProgram('for i in 1 2; do grep -c x f; done')
+    const loop = program.root.namedChildren[0]
+    const statement = loop?.childForFieldName('body')?.namedChildren[0]
+    assert(statement !== undefined)
+    const found = commandInvocations(statement)
+    expect(found).toEqual([['grep', ['-c', 'x', 'f']]])
+    expect(commandInvocations(statement)).toBe(found)
+    program.release()
+    expect(program.invocations.size).toBe(0)
   })
 })
 

@@ -435,6 +435,11 @@ export interface BacktickSegment {
   readonly end: number
 }
 
+/** A plain command's head word with its argument words, each its literal
+ * text or null where no static read spells it. Mirrors Python's
+ * `Invocation`. */
+export type Invocation = readonly [string | null, readonly (string | null)[]]
+
 export interface ShellNode extends TSNodeLike {
   readonly id: number
   readonly isNamed: boolean

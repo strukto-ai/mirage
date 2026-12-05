@@ -223,6 +223,26 @@ def test_resolve_symlinks_no_links_is_identity():
     assert resolve_symlinks("/a/b", {}) == "/a/b"
 
 
+@pytest.mark.parametrize(
+    ("path", "resolved"),
+    [
+        ("/usr/local/bin/sed", "/usr/local/bin/sed"),
+        ("/usr/bin/", "/usr/bin/"),
+        ("/", "/"),
+        ("//", "/"),
+        ("/bin/sed", "/usr/bin/sed"),
+        ("/a//b", "/a/b"),
+        ("/a/./b", "/a/b"),
+        ("/a/../bin/x", "/usr/bin/x"),
+        ("a/b", "/a/b"),
+    ],
+)
+def test_resolve_symlinks_hands_back_a_plain_unlinked_path(path, resolved):
+    from mirage.utils.path import resolve_symlinks
+
+    assert resolve_symlinks(path, {"/bin": "usr/bin"}) == resolved
+
+
 def test_resolve_symlinks_cycle_raises():
     import pytest
 

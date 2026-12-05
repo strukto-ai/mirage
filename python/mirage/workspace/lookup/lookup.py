@@ -212,7 +212,9 @@ def _is_native(runtime: RuntimeIdentity | None, name: str) -> bool:
         runtime (Runtime | None): the runtime bound to the name.
         name (str): expanded command name.
     """
-    if not isinstance(runtime, (LineExecutorMixin, ProcessExecutorMixin)):
+    if runtime is None or not isinstance(
+        runtime, (LineExecutorMixin, ProcessExecutorMixin)
+    ):
         return False
     return not (
         isinstance(runtime, LanguageRuntime) and name in runtime.commands

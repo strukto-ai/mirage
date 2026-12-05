@@ -29,6 +29,20 @@ import {
 } from './path.ts'
 
 describe('resolveSymlinks', () => {
+  it.each([
+    ['/usr/local/bin/sed', '/usr/local/bin/sed'],
+    ['/usr/bin/', '/usr/bin/'],
+    ['/', '/'],
+    ['//', '/'],
+    ['/bin/sed', '/usr/bin/sed'],
+    ['/a//b', '/a/b'],
+    ['/a/./b', '/a/b'],
+    ['/a/../bin/x', '/usr/bin/x'],
+    ['a/b', '/a/b'],
+  ])('hands back %s as %s', (path, resolved) => {
+    expect(resolveSymlinks(path, new Map([['/bin', 'usr/bin']]))).toBe(resolved)
+  })
+
   it('substitutes the longest matching link prefix', () => {
     const links = new Map([['/a/link', '/a/real']])
     expect(resolveSymlinks('/a/link/f.txt', links)).toBe('/a/real/f.txt')
