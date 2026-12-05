@@ -27,11 +27,11 @@ async function setup(kind: string, count = 0, walkLimit?: number) {
         await writeFile(join(root, 'large', String(number)), 'x')
     }
     const original = diskUtils.readEntries
-    vi.spyOn(diskUtils, 'readEntries').mockImplementation((path) => {
+    vi.spyOn(diskUtils, 'readEntries').mockImplementation((path, links) => {
       opened.push(basename(path))
       if (basename(path) === 'c')
         return Promise.reject(Object.assign(new Error('denied'), { code: 'EACCES' }))
-      return original(path)
+      return original(path, links)
     })
   } else if (vfs instanceof SSHVFS) {
     const state = {

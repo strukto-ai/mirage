@@ -30,13 +30,13 @@ def unreadable_tree(request, tmp_path, monkeypatch):
         module = importlib.import_module("mirage.core.disk.readdir")
         original = module.read_entries
 
-        def read_entries(path: Path):
+        def read_entries(path: Path, links: bool = False):
             opened.append(path.name)
             if path.name == "c":
                 raise PermissionError(
                     errno.EACCES, "Permission denied", str(path)
                 )
-            return original(path)
+            return original(path, links)
 
         monkeypatch.setattr(module, "read_entries", read_entries)
         return DiskVFS(root=tmp_path), opened

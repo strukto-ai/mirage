@@ -201,9 +201,9 @@ async def _disk(request: pytest.FixtureRequest) -> AsyncIterator[Harness]:
         scan = disk_readdir.read_entries
         check = Reconciler._listing_fingerprint
 
-        def counted_scan(directory):
+        def counted_scan(directory, links=False):
             scans.append(str(directory))
-            return scan(directory)
+            return scan(directory, links)
 
         async def counted_check(self, mount, path):
             checks.append(path)

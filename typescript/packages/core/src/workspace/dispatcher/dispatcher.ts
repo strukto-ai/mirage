@@ -4887,8 +4887,8 @@ export class Dispatcher {
       target = this.namespace.readlink(path.virtual) ?? ''
       result = row
     } else {
-      const found = this.namespace.readlink(path.virtual) ?? (await this.storeLink(path, issuer))
-      if (found === null) throw await this.readlinkMiss(path, issuer)
+      const found =
+        this.namespace.readlink(path.virtual) ?? (await this.storeReadlink(path, issuer))
       target = found
       result = found
     }
@@ -4922,44 +4922,27 @@ export class Dispatcher {
   }
 
   /**
-   * The target of a link the path's store reports itself (a host link on a
-   * disk mount), null when the store holds none there. The store's own row is
-   * the only place such a link lives. Mirrors Python's
-   * Dispatcher._store_link.
-   */
-  private async storeLink(path: PathSpec, issuer?: symbol): Promise<string | null> {
-    if (this.namespace.tryMountFor(path.virtual) === null) return null
-    let row: FileStat | null
-    try {
-      const resolved = await this.namespace.resolve(path.virtual, false)
-      row = (await this.probeRead('stat', resolved, issuer)) as FileStat | null
-    } catch (err) {
-      if (err instanceof PolicyDenied || err instanceof PolicyError || isEnotdir(err)) return null
-      throw err
-    }
-    if (row?.type !== FileType.SYMLINK) return null
-    const target = row.extra[LINK_TARGET_KEY]
-    return typeof target === 'string' ? target : null
-  }
-
-  /**
-   * The error a readlink of something that is not a link answers.
+   * What readlink answers where the node table holds no link: the target of a
+   * link the path's store reports itself (a host link on a disk mount), else
+   * the miss.
    *
    * readlink(2) splits the two misses and callers read them differently:
    * a path that is there but is not a link is EINVAL, and one that is
    * not there at all is ENOENT, which is the code a guest's
-   * `except FileNotFoundError` catches. The node table only knows the
-   * first half, so absence is probed here and only here, on the failure
-   * path, where one extra round trip buys the right errno. Mirrors
-   * Python's Dispatcher._readlink_miss.
+   * `except FileNotFoundError` catches. One probe answers all three, on the
+   * path a namespace link never takes. Mirrors Python's
+   * Dispatcher._store_readlink.
    */
-  private async readlinkMiss(path: PathSpec, issuer?: symbol): Promise<FsError> {
-    const [present] = await this.occupancy(path, issuer)
-    return present ? einval(path) : enoent(path)
+  private async storeReadlink(path: PathSpec, issuer?: symbol): Promise<string> {
+    const [present, , row] = await this.occupancy(path, issuer)
+    const target = row?.type === FileType.SYMLINK ? row.extra[LINK_TARGET_KEY] : undefined
+    if (typeof target === 'string') return target
+    throw present ? einval(path) : enoent(path)
   }
 
   /**
-   * Whether anything at all is at `path`, and the parent's listing.
+   * Whether anything at all is at `path`, the parent's listing, and the
+   * backend's row when that is what settled it.
    *
    * Four channels, asked in the order of what they prove. The namespace
    * goes first: a link, and a directory that exists only because a
@@ -4985,23 +4968,23 @@ export class Dispatcher {
   private async occupancy(
     path: PathSpec,
     issuer?: symbol,
-  ): Promise<[boolean, readonly string[] | null]> {
-    if (this.namespace.isLink(path.virtual)) return [true, null]
+  ): Promise<[boolean, readonly string[] | null, FileStat | null]> {
+    if (this.namespace.isLink(path.virtual)) return [true, null, null]
     const prefixes = this.namespace.mountPrefixes()
     if (
       namespaceStat(sessionVisibility(this.access), prefixes, this.namespace, path.virtual) !== null
     ) {
-      return [true, null]
+      return [true, null, null]
     }
     const mount = this.namespace.tryMountFor(path.virtual)
     // Only "no mount serves this path" is the absence being probed for.
-    if (mount === null) return [false, null]
+    if (mount === null) return [false, null, null]
     const resolved = await this.namespace.resolve(path.virtual, false)
-    if (normDir(mount.prefix) === normDir(path.virtual)) return [true, null]
+    if (normDir(mount.prefix) === normDir(path.virtual)) return [true, null, null]
     let listing: readonly string[] | null
     try {
       const row = (await this.probeRead('stat', resolved, issuer)) as FileStat | null
-      if (row !== null && row.type !== FileType.DIRECTORY) return [true, null]
+      if (row !== null && row.type !== FileType.DIRECTORY) return [true, null, row]
       listing = await this.parentListing(path.virtual, issuer)
     } catch (err) {
       if (!(err instanceof PolicyDenied) && !(err instanceof PolicyError)) throw err
@@ -5010,9 +4993,9 @@ export class Dispatcher {
       // gave before the split, which asserts nothing the policy is
       // withholding; reporting absence would assert a fact the dispatcher was
       // not allowed to check.
-      return [true, null]
+      return [true, null, null]
     }
-    return [listing !== null && lists(listing, path.virtual), listing]
+    return [listing !== null && lists(listing, path.virtual), listing, null]
   }
 
   /**
