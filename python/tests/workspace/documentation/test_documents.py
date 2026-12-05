@@ -73,9 +73,10 @@ async def test_a_preview_opens_no_session_and_each_reader_renders_its_own(
     )
     assert restricted == preview.encode() and b"/secret" in full
     skill = await ws.skill_md()
-    assert "## `tool`" in skill
+    assert ("## `tool`" in skill) == owns_argv
+    assert ("## tool\n" in skill) != owns_argv
     assert ("This program parses its own arguments" in skill) == owns_argv
-    assert ("--output OUTPUT" in skill) == bool(arguments)
+    assert ("--output str" in skill) == bool(arguments)
     authored_help = any(argument.help for argument in arguments)
     assert ("Destination document" in skill) == authored_help
     manual = await ws.shell("man tool")

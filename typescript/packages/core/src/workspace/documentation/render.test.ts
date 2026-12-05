@@ -29,7 +29,10 @@ import { GDocsVFS } from '../../vfs/gdocs/gdocs.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SharePointVFS } from '../../vfs/sharepoint/sharepoint.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { CHANGES } from './constants.ts'
+import { CHANGES, ENTRY_KEY, ENTRY_LIMIT } from './constants.ts'
+import { entryOf, leaves } from './entry.ts'
+import { buildCli } from '../../commands/cli/mcp/build.ts'
+import type { MCPTool } from '../../commands/cli/mcp/types.ts'
 
 const SUPPORTED = '## Supported Unix Commands for VFS'
 const LIMITS = '## Limitations of Unix Commands for VFS'
@@ -91,6 +94,29 @@ const NOTES = new CLI({
   },
 })
 
+function issueTool(i: number): MCPTool {
+  const properties: Record<string, { type: string; description: string }> = {}
+  for (let k = 0; k < 6; k++)
+    properties[`field_${String(k)}`] = {
+      type: 'string',
+      description: `The ${String(k)}th field of the issue, as the API spells it.`,
+    }
+  return {
+    name: `issue_action_${String(i)}`,
+    description: `Do action ${String(i)} on an issue.\nWhen to use action ${String(i)}.`,
+    inputSchema: { type: 'object', properties },
+    annotations: { readOnlyHint: i % 2 === 0 },
+  }
+}
+
+function flagsCli(tools: number): CLI {
+  return buildCli({
+    title: 'Issues',
+    tools: Array.from({ length: tools }, (_, i) => issueTool(i)),
+    flags: true,
+  })
+}
+
 function gdocs(): GDocsVFS {
   return new GDocsVFS({ clientId: 'x', clientSecret: 'y', refreshToken: 'z' })
 }
@@ -98,6 +124,7 @@ function gdocs(): GDocsVFS {
 function gws(): CLI {
   const spec = new CommandSpec({
     name: 'gws',
+    arguments: [new Argument('--format')],
     subcommands: [
       new CommandSpec({
         name: 'drive',
@@ -539,12 +566,56 @@ describe('skillMd', () => {
           handlers: { '': new CLIHandler({ fn: () => null }) },
         }),
       )
-    const skill = await ws.skillMd()
-    expect(skill).toMatch(
-      /^---\nname: workspace-commands\ndescription: The CLIs registered in this workspace and how to call them\.\n---\n\n# Available commands\n/,
+    expect(await ws.skillMd()).toBe(
+      '---\nname: workspace-commands\ndescription: The CLIs registered in this workspace and how to call them.\n---\n\n' +
+        `# Commands\n\nshown\n\n${ENTRY_KEY}\n\n## shown\nshown\n`,
     )
-    expect(skill).toContain('## `shown`')
-    expect(skill).not.toContain('hidden')
+  })
+
+  it('keeps every page as before when no CLI has entries', async () => {
+    const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
+    ws.registerCli('tool', TOOL)
+    expect(await ws.skillMd()).toBe(
+      '---\nname: workspace-commands\ndescription: The CLIs registered in this workspace and how to call them.\n---\n\n' +
+        '# Available commands\n\n' +
+        'These commands are registered with this shell; `--help` after a command or subcommand shows its usage.\n\n' +
+        '## `tool`\n\n```text\nusage: tool --token TOKEN [-h] {run} ...\n\n' +
+        'commands:\n  run\n\noptions:\n  --token TOKEN  (required)\n' +
+        '  -h, --help     Show this help and exit\n```\n',
+    )
+  })
+
+  it('gives entries beside the pages of other CLIs', async () => {
+    const ws = new Workspace(
+      { '/': [new RAMVFS(), MountMode.WRITE] },
+      {
+        profiles: {
+          default: SessionProfile({ commands: { fx: { 'issue-action-1': 'deny' } } }),
+        },
+      },
+    )
+    ws.registerCli('fx', flagsCli(2), { url: 'http://x/mcp' })
+    ws.registerCli('tool', TOOL)
+    const skill = await ws.skillMd()
+    const at = skill.indexOf('\n\n## fx\n')
+    expect(skill.slice(0, at)).toMatch(new RegExp(`# Commands\\n\\nfx · tool\\n\\n`))
+    expect(skill.slice(0, at).endsWith(ENTRY_KEY)).toBe(true)
+    expect(skill.slice(at + 8)).toMatch(
+      /^fx issue-action-0 \[--field-0 str\] \[--field-1 str\] \[--field-2 str\] \[--field-3 str\] \[--field-4 str\] \[--field-5 str\]\n {2}Do action 0 on an issue\. --field-0: The 0th field of the issue, as the API spells it\./,
+    )
+    expect(skill).not.toContain('issue-action-1')
+    expect(skill).toContain('\n\n## `tool`\n\n```text\nusage: tool')
+  })
+
+  it('keeps the page of a CLI past the entry limit', async () => {
+    const cli = flagsCli(60)
+    const entries = [...leaves(cli.spec)].map(([path, leaf]) => entryOf(['fx', ...path], leaf))
+    expect(entries.join('\n').length).toBeGreaterThan(ENTRY_LIMIT)
+    const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE] })
+    ws.registerCli('fx', cli, { url: 'http://x/mcp' })
+    const skill = await ws.skillMd()
+    expect(skill).toContain('# Available commands')
+    expect(skill).toContain('## `fx`\n')
   })
 
   it('keeps the path to an allowed leaf', async () => {
@@ -624,6 +695,7 @@ describe('skillMd', () => {
       new CLI({
         spec: new CommandSpec({
           name: 'tool',
+          arguments: [new Argument('--format')],
           subcommands: [
             new CommandSpec({
               name: 'group',

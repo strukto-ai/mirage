@@ -35,75 +35,91 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `discord` installed
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
-    **Available commands**
+    **Commands**
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    discord
 
-    **`discord`**
+    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
+    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
+    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
 
+    **discord**
     ```text
-    usage: discord [-h] {send,read,edit,delete,react,reactions,pin-message,unpin-message,list-pins,search,thread-create,poll,members,server-info} ...
-
-    Discord REST API client
-
-    commands:
-      send           Send a message to a channel
-      read           Read the most recent messages of a channel
-      edit           Edit a message the bot authored
-      delete         Delete a message
-      react          Add an emoji reaction to a message
-      reactions      List the reactions on a message
-      pin-message    Pin a message to its channel
-      unpin-message  Remove a pin from a message
-      list-pins      List a channel's pinned messages
-      search         Search a guild's messages by content
-      thread-create  Create a thread, standalone or from a message
-      poll           Post a poll message to a channel
-      members        List a guild's members, optionally filtered
-      server-info    Fetch a guild's metadata
-
-    options:
-      -h, --help  Show this help and exit
+    discord send --channel str --text str [--reply-to str] [--file path]
+      Send a message to a channel. --reply-to: Reply to this message ID. --file: Workspace file to attach.
+    discord read --channel str [--limit int=20]
+      Read the most recent messages of a channel. --limit: Max messages.
+    discord edit --channel str --message str --text str
+      Edit a message the bot authored.
+    discord delete --channel str --message str
+      Delete a message.
+    discord react --channel str --message str --emoji str
+      Add an emoji reaction to a message. --emoji: Unicode emoji or name:id.
+    discord reactions --channel str --message str
+      List the reactions on a message.
+    discord pin-message --channel str --message str
+      Pin a message to its channel.
+    discord unpin-message --channel str --message str
+      Remove a pin from a message.
+    discord list-pins --channel str
+      List a channel's pinned messages.
+    discord search --guild str --query str [--channel str]
+      Search a guild's messages by content. --channel: Restrict to one channel.
+    discord thread-create --channel str --name str [--message str]
+      Create a thread, standalone or from a message. --message: Start the thread from this message.
+    discord poll --channel str --question str --answer str (repeat: --answer a --answer b) [--duration int=24] [--multiselect]
+      Post a poll message to a channel. --answer: Answer option (repeatable). --duration: Poll lifetime in hours. --multiselect: Allow selecting several answers.
+    discord members --guild str [--query str]
+      List a guild's members, optionally filtered. --query: Username prefix filter.
+    discord server-info --guild str
+      Fetch a guild's metadata.
     ```
   </Tab>
   <Tab title="Raw">
-    ````markdown
+    ```markdown
     ---
     name: workspace-commands
     description: The CLIs registered in this workspace and how to call them.
     ---
 
-    # Available commands
+    # Commands
 
-    These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
+    discord
 
-    ## `discord`
+    Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.
+    `[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.
+    Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.
 
-    ```text
-    usage: discord [-h] {send,read,edit,delete,react,reactions,pin-message,unpin-message,list-pins,search,thread-create,poll,members,server-info} ...
-
-    Discord REST API client
-
-    commands:
-      send           Send a message to a channel
-      read           Read the most recent messages of a channel
-      edit           Edit a message the bot authored
-      delete         Delete a message
-      react          Add an emoji reaction to a message
-      reactions      List the reactions on a message
-      pin-message    Pin a message to its channel
-      unpin-message  Remove a pin from a message
-      list-pins      List a channel's pinned messages
-      search         Search a guild's messages by content
-      thread-create  Create a thread, standalone or from a message
-      poll           Post a poll message to a channel
-      members        List a guild's members, optionally filtered
-      server-info    Fetch a guild's metadata
-
-    options:
-      -h, --help  Show this help and exit
+    ## discord
+    discord send --channel str --text str [--reply-to str] [--file path]
+      Send a message to a channel. --reply-to: Reply to this message ID. --file: Workspace file to attach.
+    discord read --channel str [--limit int=20]
+      Read the most recent messages of a channel. --limit: Max messages.
+    discord edit --channel str --message str --text str
+      Edit a message the bot authored.
+    discord delete --channel str --message str
+      Delete a message.
+    discord react --channel str --message str --emoji str
+      Add an emoji reaction to a message. --emoji: Unicode emoji or name:id.
+    discord reactions --channel str --message str
+      List the reactions on a message.
+    discord pin-message --channel str --message str
+      Pin a message to its channel.
+    discord unpin-message --channel str --message str
+      Remove a pin from a message.
+    discord list-pins --channel str
+      List a channel's pinned messages.
+    discord search --guild str --query str [--channel str]
+      Search a guild's messages by content. --channel: Restrict to one channel.
+    discord thread-create --channel str --name str [--message str]
+      Create a thread, standalone or from a message. --message: Start the thread from this message.
+    discord poll --channel str --question str --answer str (repeat: --answer a --answer b) [--duration int=24] [--multiselect]
+      Post a poll message to a channel. --answer: Answer option (repeatable). --duration: Poll lifetime in hours. --multiselect: Allow selecting several answers.
+    discord members --guild str [--query str]
+      List a guild's members, optionally filtered. --query: Username prefix filter.
+    discord server-info --guild str
+      Fetch a guild's metadata.
     ```
-    ````
   </Tab>
 </Tabs>
 </div>

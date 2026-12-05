@@ -4,8 +4,9 @@ description: The Markdown file that tells an agent which CLIs it can run and how
 icon: file-lines
 ---
 
-SKILL.md lists the CLIs installed in a workspace, each with its top-level
-help; a subcommand's usage is one `--help` away. It is built from the live
+SKILL.md lists the CLIs installed in a workspace and how to call each
+subcommand, so an agent can run one without reading its `--help` first.
+It is built from the live
 workspace and follows the session's [profile](/home/policy/overview): a CLI
 or subcommand the profile denies is never mentioned. Each CLI's reference
 shows its SKILL.md, such as [Slack](/python/cli/slack#skill-md). The mounted
@@ -61,11 +62,35 @@ paths are in [VFS.md](/home/setup/vfs-md).
 
 ## What SKILL.md says about each CLI
 
-- **Usage**: the CLI's top-level `--help`: its groups, options and operands,
-  from the same spec its parser uses.
-- **Denied subcommands**: when the profile allows only part of a CLI, the
-  help pages down to what it allows, listing only the subcommands that lead
-  there.
+A CLI is shown in one of two forms, both built from the same spec its parser
+uses.
+
+- **One line per subcommand**, when such a line can state the CLI's whole
+  grammar. Each line gives every option with its value type (`str`, `int`,
+  `num`, `path`, `json` or its choices), its default when that is one word,
+  and whether it repeats. Under it come the subcommand's description, the
+  first sentence of each option's help (cut at 100 characters, and left out
+  when it only repeats the command and option names), and the keys of each
+  JSON value its schema names. A key at
+  the top of the file explains the notation.
+
+  ```text
+  notion API-post-search [--query str] [--sort json] [--page-size num=100]
+    Search by title. --query: The text that the API compares page and database titles against.
+    --sort {direction, timestamp}
+  ```
+
+- **The CLI's top-level `--help`**, for every other CLI: one that parses its
+  own arguments, whose groups take options of their own, whose options take
+  their value from the environment, attached to the flag or as a number
+  shorthand, whose positionals need one or more values, or whose section
+  would run past 8,000 characters. A subcommand's own usage is then one
+  `--help` away.
+
+Either way:
+
+- **Denied subcommands** are left out. In the help form, the pages go down
+  to what the profile allows, listing only the subcommands that lead there.
 - **Own argument parsing**: a script CLI with no spec shows only its
   registered description.
 

@@ -18,6 +18,7 @@ import { slug } from '../../utils/naming.ts'
 import { isRecord } from '../../utils/records.ts'
 import { flagKwargName } from '../spec/constants.ts'
 import { Argument, CommandSpec, type ValueType } from '../spec/types.ts'
+import { FLAG_SCHEMA_HEADING, JSON_SCHEMA_HEADING } from './constants.ts'
 import type { FlagInput, FlagKind } from './types.ts'
 
 /** The JSON Schema types a flag carries as one word, and how it reads it. */
@@ -64,7 +65,7 @@ export function jsonLeaf(
   help: string,
   limit: number | null = null,
 ): CommandSpec {
-  const [first, text] = epilog(description, 'JSON arguments', schema, limit)
+  const [first, text] = epilog(description, JSON_SCHEMA_HEADING, schema, limit)
   return new CommandSpec({
     name,
     description: first,
@@ -269,7 +270,7 @@ export function flagLeaf(
   for (const defs of ['$defs', 'definitions']) {
     if (any && defs in schema) shown[defs] = schema[defs] ?? null
   }
-  const [first, text] = epilog(description, 'JSON options', any ? shown : null, limit)
+  const [first, text] = epilog(description, FLAG_SCHEMA_HEADING, any ? shown : null, limit)
   return [
     new CommandSpec({
       name,

@@ -286,14 +286,14 @@ describe('buildCli with flags', () => {
 
 describe('SKILL.md', () => {
   it.each([
-    { flags: false, note: 'takes its arguments as a single JSON string' },
-    { flags: true, note: 'takes its arguments as flags' },
-  ])('says how the subcommands take arguments (flags: $flags)', async ({ flags, note }) => {
+    { flags: false, entry: '\nitems add-item [JSON]\n' },
+    { flags: true, entry: '\nitems add-item --name str\n  Add an item.\n' },
+  ])('writes each tool as one entry (flags: $flags)', async ({ flags, entry }) => {
     const ws = new Workspace({})
     ws.registerCli('items', buildCli({ title: 'Items', tools: [tool('add_item')], flags }), {
       url: 'http://127.0.0.1:9/mcp',
       flags,
     })
-    expect(await ws.skillMd()).toContain(note)
+    expect(await ws.skillMd()).toContain(entry)
   })
 })

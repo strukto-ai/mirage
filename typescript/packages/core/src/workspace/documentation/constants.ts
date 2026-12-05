@@ -63,3 +63,14 @@ export const ASKS: readonly (readonly [string, string])[] = [
 // past it.
 export const WALKS: readonly string[] = ['grep -r', 'find', 'du']
 export const REFUSED: readonly string[] = ['tar -c', 'cp -r', 'rm -r']
+
+// The longest a CLI's section of entries, heading included, may run in
+// /SKILL.md, in characters; a CLI past it keeps its help page.
+export const ENTRY_LIMIT = 8000
+
+// The key /SKILL.md gives before the entries.
+export const ENTRY_KEY = [
+  "Each entry is one subcommand's complete usage. `--help` shows the same options with longer descriptions.",
+  '`[ ]` optional · `(repeat)` give the flag once per value · `=v` default · `a|b` choices · `json` one quoted JSON value, its keys after the entry when the schema names them.',
+  'Flags are spelled exactly as shown; no abbreviations. Quote a value that contains spaces.',
+].join('\n')

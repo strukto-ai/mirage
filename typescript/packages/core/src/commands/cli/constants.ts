@@ -38,6 +38,11 @@ export const HELP_EXIT = 0
 // where a path belongs.
 export const CLI_CONFIG_ENV = 'MIRAGE_CLI_CONFIG'
 
+// The headings over the schemas a flag-mode and a JSON-mode leaf's help
+// ends with; /SKILL.md reads the keys of each JSON value from under them.
+export const FLAG_SCHEMA_HEADING = 'JSON options'
+export const JSON_SCHEMA_HEADING = 'JSON arguments'
+
 // clap exits 2 for a usage error at every level of its tree, agreeing with
 // argparse by coincidence rather than by lineage. It lives here rather than
 // beside the refusal renderers because the walk reads it too, and the walk
