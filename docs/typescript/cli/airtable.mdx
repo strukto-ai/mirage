@@ -49,20 +49,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `airtable` installe
       Get one base and its tables (base.json).
     airtable table get --base str [TABLE]
       Get one table's fields and views (table.json). --base: Base ID (app...).
-    airtable record list --base str --table str [--view str] [--formula str] [--field str (repeat: --field a --field b)] [--sort str (repeat: --sort a --sort b)] [--max-records int]
-      List records as JSONL (records.jsonl). --base: Base ID (app...). --table: Table ID or name. --view: View ID or name; its filter and sort apply. --formula: Only the records this formula is true for (filterByFormula). --field: Only this field, repeatable. --sort: Field to sort by, or FIELD:desc, repeatable. --max-records: Stop after N records.
-    airtable record get --base str --table str [RECORD]
-      Get one record as a JSONL line. --base: Base ID (app...). --table: Table ID or name.
-    airtable record create --base str --table str [--fields str] [--typecast]
-      Create records from --fields or stdin. --base: Base ID (app...). --table: Table ID or name. --fields: Cell values as a JSON object keyed by field name. --typecast: Let Airtable convert string values to the field types.
-    airtable record update --base str --table str [--fields str] [--typecast] [RECORD]
-      Update records' cells (PATCH) from RECORD --fields or stdin. --base: Base ID (app...). --table: Table ID or name. --fields: Cell values as a JSON object keyed by field name. --typecast: Let Airtable convert string values to the field types.
-    airtable record delete --base str --table str [RECORD...]
-      Delete records by RECORD or from stdin. --base: Base ID (app...). --table: Table ID or name.
-    airtable comment list --base str --table str [RECORD]
-      List a record's comments, newest first. --base: Base ID (app...). --table: Table ID or name.
-    airtable comment add --base str --table str [--text str] [--parent str] [RECORD]
-      Comment on a record. --base: Base ID (app...). --table: Table ID or name. --text: Comment text (or pipe via stdin). --parent: Reply to this comment ID.
+    … 7 more subcommands, one line each
     ```
   </Tab>
   <Tab title="Raw">
@@ -87,20 +74,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `airtable` installe
       Get one base and its tables (base.json).
     airtable table get --base str [TABLE]
       Get one table's fields and views (table.json). --base: Base ID (app...).
-    airtable record list --base str --table str [--view str] [--formula str] [--field str (repeat: --field a --field b)] [--sort str (repeat: --sort a --sort b)] [--max-records int]
-      List records as JSONL (records.jsonl). --base: Base ID (app...). --table: Table ID or name. --view: View ID or name; its filter and sort apply. --formula: Only the records this formula is true for (filterByFormula). --field: Only this field, repeatable. --sort: Field to sort by, or FIELD:desc, repeatable. --max-records: Stop after N records.
-    airtable record get --base str --table str [RECORD]
-      Get one record as a JSONL line. --base: Base ID (app...). --table: Table ID or name.
-    airtable record create --base str --table str [--fields str] [--typecast]
-      Create records from --fields or stdin. --base: Base ID (app...). --table: Table ID or name. --fields: Cell values as a JSON object keyed by field name. --typecast: Let Airtable convert string values to the field types.
-    airtable record update --base str --table str [--fields str] [--typecast] [RECORD]
-      Update records' cells (PATCH) from RECORD --fields or stdin. --base: Base ID (app...). --table: Table ID or name. --fields: Cell values as a JSON object keyed by field name. --typecast: Let Airtable convert string values to the field types.
-    airtable record delete --base str --table str [RECORD...]
-      Delete records by RECORD or from stdin. --base: Base ID (app...). --table: Table ID or name.
-    airtable comment list --base str --table str [RECORD]
-      List a record's comments, newest first. --base: Base ID (app...). --table: Table ID or name.
-    airtable comment add --base str --table str [--text str] [--parent str] [RECORD]
-      Comment on a record. --base: Base ID (app...). --table: Table ID or name. --text: Comment text (or pipe via stdin). --parent: Reply to this comment ID.
+    … 7 more subcommands, one line each
     ```
   </Tab>
 </Tabs>
