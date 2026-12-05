@@ -2707,7 +2707,135 @@
       "1\nf\n",
       "cp: 'f' and '../d/f' are the same file\n",
       0
-    ]
+    ],
+    [
+      "cp --backup=bogus --nope a b",
+      "",
+      "cp: unrecognized option '--nope'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --context=x --nope a b",
+      "",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: unrecognized option '--nope'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --context=x --reflink=bogus --nope a b",
+      "",
+      "cp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: invalid argument 'bogus' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --no-preserve=bogus --nope a b",
+      "",
+      "cp: invalid argument 'bogus' for '--no-preserve'\nValid arguments are:\n  - 'mode'\n  - 'timestamps'\n  - 'ownership'\n  - 'links'\n  - 'context'\n  - 'xattr'\n  - 'all'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --no-preserve=bogus --preserve=context a b",
+      "",
+      "cp: invalid argument 'bogus' for '--no-preserve'\nValid arguments are:\n  - 'mode'\n  - 'timestamps'\n  - 'ownership'\n  - 'links'\n  - 'context'\n  - 'xattr'\n  - 'all'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --nope --reflink=bogus a b",
+      "",
+      "cp: unrecognized option '--nope'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --preserve=bogus --nope a b",
+      "",
+      "cp: invalid argument 'bogus' for '--preserve'\nValid arguments are:\n  - 'mode'\n  - 'timestamps'\n  - 'ownership'\n  - 'links'\n  - 'context'\n  - 'xattr'\n  - 'all'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --preserve=bogus --reflink=bogus a b",
+      "",
+      "cp: invalid argument 'bogus' for '--preserve'\nValid arguments are:\n  - 'mode'\n  - 'timestamps'\n  - 'ownership'\n  - 'links'\n  - 'context'\n  - 'xattr'\n  - 'all'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --preserve=context --nope a b",
+      "",
+      "cp: unrecognized option '--nope'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --reflink=always --sparse=never --preserve=bogus a b",
+      "",
+      "cp: invalid argument 'bogus' for '--preserve'\nValid arguments are:\n  - 'mode'\n  - 'timestamps'\n  - 'ownership'\n  - 'links'\n  - 'context'\n  - 'xattr'\n  - 'all'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --reflink=always --sparse=never a b",
+      "",
+      "cp: --reflink can be used only with --sparse=auto\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --reflink=auto --nope a b",
+      "",
+      "cp: unrecognized option '--nope'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --reflink=bogus --nope a b",
+      "",
+      "cp: invalid argument 'bogus' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --reflink=bogus --preserve=bogus a b",
+      "",
+      "cp: invalid argument 'bogus' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --reflink=bogus -t",
+      "",
+      "cp: invalid argument 'bogus' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --sparse=always --reflink --nope a b",
+      "",
+      "cp: unrecognized option '--nope'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --sparse=bogus --nope a b",
+      "",
+      "cp: invalid argument 'bogus' for '--sparse'\nValid arguments are:\n  - 'never'\n  - 'auto'\n  - 'always'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --update=bogus --nope a b",
+      "",
+      "cp: invalid argument 'bogus' for '--update'\nValid arguments are:\n  - 'all'\n  - 'none'\n  - 'none-fail'\n  - 'older'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --update=bogus --reflink=bogus a b",
+      "",
+      "cp: invalid argument 'bogus' for '--update'\nValid arguments are:\n  - 'all'\n  - 'none'\n  - 'none-fail'\n  - 'older'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp --update=bogus -y a b",
+      "",
+      "cp: invalid argument 'bogus' for '--update'\nValid arguments are:\n  - 'all'\n  - 'none'\n  - 'none-fail'\n  - 'older'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    [
+      "cp -l -s --nope a b",
+      "",
+      "cp: unrecognized option '--nope'\nTry 'cp --help' for more information.\n",
+      1
+    ],
+    ["cp -t . -t . --nope a", "", "cp: multiple target directories specified\n", 1],
+    ["cp -t . -t . a", "", "cp: multiple target directories specified\n", 1]
   ],
   "cross_mount": [
     ["printf a > f; cp -v f m/g; cat m/g", "'f' -> 'm/g'\na", "", 0],

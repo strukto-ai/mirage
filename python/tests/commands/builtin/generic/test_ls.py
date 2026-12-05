@@ -2818,6 +2818,312 @@ GNU_LS = [
         "",
         0,
     ),
+    # GNU's option loop checks each value as it takes it and stops at the
+    # first word getopt refuses, so a bad value typed before that word is
+    # the one refused; typed after it, or valid, the word is.
+    (
+        "ls --block-size=x --nope",
+        "",
+        "ls: invalid --block-size argument 'x'\n",
+        2,
+    ),
+    (
+        "ls --color=bogus --color",
+        "",
+        "ls: invalid argument 'bogus' for '--color'\n"
+        "Valid arguments are:\n"
+        "  - 'always', 'yes', 'force'\n"
+        "  - 'never', 'no', 'none'\n"
+        "  - 'auto', 'tty', 'if-tty'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --color=bogus --nope",
+        "",
+        "ls: invalid argument 'bogus' for '--color'\n"
+        "Valid arguments are:\n"
+        "  - 'always', 'yes', 'force'\n"
+        "  - 'never', 'no', 'none'\n"
+        "  - 'auto', 'tty', 'if-tty'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --format=bogus --nope",
+        "",
+        "ls: invalid argument 'bogus' for '--format'\n"
+        "Valid arguments are:\n"
+        "  - 'verbose', 'long'\n"
+        "  - 'commas'\n"
+        "  - 'horizontal', 'across'\n"
+        "  - 'vertical'\n"
+        "  - 'single-column'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --hyperlink=bogus --nope",
+        "",
+        "ls: invalid argument 'bogus' for '--hyperlink'\n"
+        "Valid arguments are:\n"
+        "  - 'always', 'yes', 'force'\n"
+        "  - 'never', 'no', 'none'\n"
+        "  - 'auto', 'tty', 'if-tty'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --indicator-style=bogus --nope",
+        "",
+        "ls: invalid argument 'bogus' for '--indicator-style'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'slash'\n"
+        "  - 'file-type'\n"
+        "  - 'classify'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --nope --sort=bogus",
+        "",
+        "ls: unrecognized option '--nope'\n"
+        "Try 'ls --help' for more information.\n",
+        2,
+    ),
+    (
+        "ls --quoting-style=bogus --nope",
+        "",
+        "ls: invalid argument 'bogus' for '--quoting-style'\n"
+        "Valid arguments are:\n"
+        "  - 'literal'\n"
+        "  - 'shell'\n"
+        "  - 'shell-always'\n"
+        "  - 'shell-escape'\n"
+        "  - 'shell-escape-always'\n"
+        "  - 'c'\n"
+        "  - 'c-maybe'\n"
+        "  - 'escape'\n"
+        "  - 'locale'\n"
+        "  - 'clocale'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --sort=bogus --all=x",
+        "",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --sort=bogus --nope",
+        "",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --sort=bogus --sort",
+        "",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --sort=bogus --sort=size --nope",
+        "",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --sort=bogus -I",
+        "",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --sort=bogus -w x",
+        "",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --sort=bogus -y",
+        "",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --sort=s --nope",
+        "",
+        "ls: unrecognized option '--nope'\n"
+        "Try 'ls --help' for more information.\n",
+        2,
+    ),
+    (
+        "ls --sort=size --nope",
+        "",
+        "ls: unrecognized option '--nope'\n"
+        "Try 'ls --help' for more information.\n",
+        2,
+    ),
+    (
+        "ls --sort=size --sort=bogus --nope",
+        "",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --time-style=bogus --nope",
+        "",
+        "ls: unrecognized option '--nope'\n"
+        "Try 'ls --help' for more information.\n",
+        2,
+    ),
+    (
+        "ls --time-style=bogus --sort=bogus",
+        "",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls --time=bogus --nope",
+        "",
+        "ls: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "  - 'mtime', 'modification'\n"
+        "  - 'birth', 'creation'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls -I",
+        "",
+        "ls: option requires an argument -- 'I'\n"
+        "Try 'ls --help' for more information.\n",
+        2,
+    ),
+    (
+        "ls -I x --sort=bogus --nope",
+        "",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        1,
+    ),
+    (
+        "ls -T x --nope",
+        "",
+        "ls: invalid tab size: 'x'\n",
+        2,
+    ),
+    (
+        "ls -T x -w y --nope",
+        "",
+        "ls: invalid tab size: 'x'\n",
+        2,
+    ),
+    (
+        "ls -w x --nope",
+        "",
+        "ls: invalid line width: 'x'\n",
+        2,
+    ),
+    (
+        "ls -w x --sort=bogus",
+        "",
+        "ls: invalid line width: 'x'\n",
+        2,
+    ),
 ]
 
 

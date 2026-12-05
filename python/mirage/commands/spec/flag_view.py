@@ -27,7 +27,7 @@ T = TypeVar("T")
 _TAPE_ONLY = frozenset({OPERAND, REFUSED, SPELLED})
 
 
-def _typed_text(value: FlagValue) -> str:
+def typed_text(value: FlagValue) -> str:
     """One occurrence as typed text: a switch empty, an integer as digits.
 
     Args:
@@ -40,6 +40,21 @@ def _typed_text(value: FlagValue) -> str:
     if isinstance(value, PathSpec):
         return value.virtual
     return value if isinstance(value, str) else ""
+
+
+def _typed_texts(
+    occurrences: Sequence[tuple[str, FlagValue]],
+) -> list[tuple[str, str]]:
+    """Each occurrence as typed text, a switch that is off left out.
+
+    Args:
+        occurrences (Sequence[tuple[str, FlagValue]]): the occurrences.
+    """
+    return [
+        (name, typed_text(value))
+        for name, value in occurrences
+        if value is not False
+    ]
 
 
 class FlagBag(dict[str, T], Generic[T]):
@@ -177,6 +192,45 @@ class FlagView:
                     result.append((name, value))
         return result
 
+    def occurrences_before(
+        self, read: int, *names: str
+    ) -> list[tuple[str, FlagValue]]:
+        """Each occurrence among the tape's first ``read`` entries, in the
+        order typed: what a program's option loop had taken when it came
+        to the word there. Nothing stands in for an option not typed yet.
+
+        Args:
+            read (int): how many tape entries to read, such as
+                ``ParsedArgs.refused_at`` gives for a refused word.
+            names (str): as in :meth:`occurrences`.
+        """
+        wanted = {
+            name if name in _TAPE_ONLY else self._key(name) for name in names
+        }
+        tape = (
+            self._flags.occurrences if isinstance(self._flags, FlagBag) else []
+        )
+        return [
+            (name, value)
+            for name, value in tape[:read]
+            if name in wanted and (name in _TAPE_ONLY or name in self._flags)
+        ]
+
+    def places(self, name: str) -> list[int]:
+        """How many tape entries come before each typed occurrence of
+        ``name``: the count :meth:`occurrences_before` reads to stop
+        where it was typed. Flags with no tape place every value first.
+
+        Args:
+            name (str): a spec-bound option name.
+        """
+        key = self._key(name)
+        tape = (
+            self._flags.occurrences if isinstance(self._flags, FlagBag) else []
+        )
+        placed = [at for at, (typed, _) in enumerate(tape) if typed == key]
+        return placed or [0 for _ in self.occurrences(name)]
+
     def texts(self, *names: str) -> list[tuple[str, str]]:
         """Each typed occurrence as the text a line would have typed.
 
@@ -188,11 +242,16 @@ class FlagView:
         Args:
             names (str): Spec-bound option names to read.
         """
-        return [
-            (name, _typed_text(value))
-            for name, value in self.occurrences(*names)
-            if value is not False
-        ]
+        return _typed_texts(self.occurrences(*names))
+
+    def texts_before(self, read: int, *names: str) -> list[tuple[str, str]]:
+        """:meth:`texts` over :meth:`occurrences_before`.
+
+        Args:
+            read (int): as in :meth:`occurrences_before`.
+            names (str): Spec-bound option names to read.
+        """
+        return _typed_texts(self.occurrences_before(read, *names))
 
     def as_bool(self, name: str) -> bool:
         value = self._flags.get(self._key(name))

@@ -81,6 +81,7 @@ import { pathStat } from '../../mount/namespace/probe.ts'
 import { MountCommandUnsupported, type MountRegistry } from '../../mount/registry.ts'
 import { makeCheckUnlink, makeStorageKey } from '../../mount/storage.ts'
 import type { SessionState } from '../../session/session.ts'
+import type { Context } from '../../../commands/config.ts'
 import { envSnapshot, sessionView, visibleEnv } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { operandFollow } from '../builtins/links/links.ts'
@@ -110,7 +111,7 @@ import {
   type LeafCall,
 } from './cli.ts'
 import { dispatchStat } from '../../../commands/builtin/utils/paths.ts'
-import { optionError, parseFlags } from './flags.ts'
+import { loopOptionError, optionError, parseFlags } from './flags.ts'
 import { runShellFunction } from './functions.ts'
 import {
   CWD_DEFAULT_RAW,
@@ -432,6 +433,26 @@ async function boundFind(
   return findExpr
 }
 
+/**
+ * One operand as the line's glob rules expand it: a glob into its matches, an
+ * unmatched one into itself, like bash. Mirrors Python's `_expand_operand`.
+ */
+async function expandOperand(
+  registry: MountRegistry,
+  namespace: Namespace | undefined,
+  session: SessionState,
+  path: PathSpec,
+): Promise<PathSpec[]> {
+  const expanded = await resolveGlobs(
+    [path],
+    registry,
+    false,
+    namespace === undefined ? null : namespace.sessionLinks(session),
+    globOptions(session),
+  )
+  return expanded.filter((p): p is PathSpec => typeof p !== 'string')
+}
+
 /** Run a line whose operands span mounts. Mirrors Python's `_run_cross_mount`. */
 async function runCrossMount(
   runCtx: RunOnMountCtx,
@@ -470,7 +491,18 @@ async function runCrossMount(
     )
   let csFlags = csParsed.flagKwargs
   const csTexts = findExpr !== null ? rawArgv.slice(findExpr.start) : csParsed.texts
-  const csRefusal = optionError(cmdName, csParsed)
+  const csRefusal = await loopOptionError(
+    cmdName,
+    csParsed,
+    {
+      stdin,
+      flags: {},
+      cwd: PathSpec.fromStrPath(session.cwd),
+      env: envSnapshot(session),
+      vfs: files,
+    } satisfies Context,
+    (path) => expandOperand(registry, namespace, session, path),
+  )
   if (csRefusal !== null) {
     const [msg, code] = csRefusal
     return failed(cmdStr, code, msg)
@@ -487,16 +519,8 @@ async function runCrossMount(
     // unmatched glob stays the literal word, like bash. One operand at a
     // time, so join's option loop sees each match where its glob was typed.
     const groups: PathSpec[][] = []
-    for (const scope of csScopes) {
-      const expanded = await resolveGlobs(
-        [scope],
-        registry,
-        false,
-        namespace === undefined ? null : namespace.sessionLinks(session),
-        globOptions(session),
-      )
-      groups.push(expanded.filter((p): p is PathSpec => typeof p !== 'string'))
-    }
+    for (const scope of csScopes)
+      groups.push(await expandOperand(registry, namespace, session, scope))
     csScopes = groups.flat()
     csFlags = spreadOperands(
       csFlags,
@@ -629,13 +653,24 @@ async function runSingleMount(
   findExpr: FindExpr | null,
   stdin: ByteSource | null,
 ): Promise<RedirectResult> {
-  const { registry, context, dispatch, executeFn, signal, follow } = runCtx
+  const { registry, context, dispatch, namespace, executeFn, signal, follow } = runCtx
   const session = context.session
   const parsedLine =
     prepared ?? parseFlags(parts.slice(1), mount.specFor(cmdName), cmdName, session.cwd)
   const { paths: parsedPaths, flagKwargs, warnings: parseWarnings } = parsedLine
   const textsRaw = parsedLine.texts
-  const refusal = optionError(cmdName, parsedLine)
+  const refusal = await loopOptionError(
+    cmdName,
+    parsedLine,
+    {
+      stdin,
+      flags: {},
+      cwd: PathSpec.fromStrPath(session.cwd),
+      env: envSnapshot(session),
+      vfs: files,
+    } satisfies Context,
+    (path) => expandOperand(registry, namespace, session, path),
+  )
   if (refusal !== null) {
     const [msg, code] = refusal
     return failed(cmdStr, code, msg)

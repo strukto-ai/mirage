@@ -206,12 +206,19 @@ WHOLE_WORD_LONG_OPTIONS = frozenset({"jq"})
 # prints the help.
 OWN_OPTION_LOOP = frozenset({"jq"})
 
+# The builtins whose getopt loop goes on past a word it refuses, so the
+# letters after a refused one in a cluster are read too: `du -ydx`
+# refuses y, then the depth x (coreutils 9.7). Every other program stops
+# at its first refusal and never reads what follows it in the cluster.
+READS_PAST_REFUSAL = frozenset({"du"})
+
 # The name a refused option goes by on the tape of an OWN_OPTION_LOOP
 # program, whose value is the option word as the program names it: the
 # whole word for a long option (`--indent=3`), the dash and the first
 # letter it does not know for a cluster (`-x`), and the option itself when
 # the line ends before its value (`--arg`). No option of such a program is
-# spelled `-?`, so no dest is `?`.
+# spelled `-?`, so no dest is `?`. sort's scan tape ends with it, valued
+# empty, where the parser refused a word, since sort's own loop stops there.
 REFUSED = "?"
 
 # The name a SPELLED_WORDS word goes by on the tape. No option is spelled

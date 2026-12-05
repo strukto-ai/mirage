@@ -1,5 +1,5 @@
 import inspect
-from collections.abc import AsyncIterator, Awaitable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Callable, TypeAlias
@@ -47,20 +47,62 @@ class WCFlags:
     files0_from: PathSpec | None = None
 
 
-def parse_flags(flags: Mapping[str, FlagValue]) -> WCFlags:
-    fl = FlagView(flags, spec=SPECS["wc"])
-    raw_total = fl.as_str("total")
-    # `--total=` is NOT the default: GNU reads the empty word as a prefix
-    # of every candidate and answers `ambiguous argument ''` (exit 1).
-    # The old `or "auto"` took it as `auto` and exited 0, which was also
-    # the one py/ts split here -- TypeScript refused it.
-    word = "auto" if raw_total is None else raw_total
+def _total_word(word: str) -> str:
+    """One ``--total`` word, or a prefix of one, as the word it names.
+
+    `--total=` is not the default: GNU reads the empty word as a prefix
+    of every candidate and answers `ambiguous argument ''` (exit 1).
+
+    Args:
+        word (str): the word as typed.
+
+    Raises:
+        UsageError: wc's refusal of the word.
+    """
     match = match_word(word, TOTAL_ARGS)
     if not isinstance(match, WordMatch):
         raise word_refusal_error(
             "wc", "--total", word, TOTAL_ARGS, None, match.kind
         )
-    total = match.word
+    return match.word
+
+
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
+) -> tuple[bytes, int] | None:
+    """What wc refuses among the options typed before a refused word.
+
+    GNU wc checks each ``--total`` word as its getopt loop takes it, and
+    the loop stops at the first word getopt refuses, so `wc --total=bogus
+    --nope` refuses the word.
+
+    Args:
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
+        refusals (Sequence[tuple[int, str]]): the parser's refusals, each
+            as how many tape entries it read before it and the line getopt
+            printed for it; wc's loop stops at the first.
+
+    Returns:
+        tuple[bytes, int] | None: wc's stderr and exit status, or None
+            when nothing before the word is refused.
+    """
+    fl = FlagView(ctx.flags, spec=SPECS["wc"])
+    try:
+        for _, word in fl.texts_before(refusals[0][0], "total"):
+            _total_word(word)
+    except UsageError as refusal:
+        return encode_text(f"{refusal}\n"), refusal.exit_code
+    return None
+
+
+def parse_flags(flags: Mapping[str, FlagValue]) -> WCFlags:
+    fl = FlagView(flags, spec=SPECS["wc"])
+    # Each word is checked where it was typed, the first bad one refused
+    # as GNU's option loop refuses it, and the last one counts.
+    total = "auto"
+    for _, word in fl.texts("total"):
+        total = _total_word(word)
     return WCFlags(
         lines=fl.as_bool("lines"),
         words=fl.as_bool("words"),

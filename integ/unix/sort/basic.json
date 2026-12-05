@@ -600,6 +600,41 @@
         "stdout": "1\n2\n3\nrc=0\n1\n2\n3\nrc=0\nrc=2\n",
         "stderr": "sort: --batch-size argument '+4294967296' too large\nsort: maximum --batch-size argument with current rlimit is 1048573\n"
       }
+    },
+    {
+      "id": "sort_refuses_what_its_option_loop_reads_before_a_refused_word",
+      "seq": 615028,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "sort --sort=bogus -S; echo rc=$?; sort --sort=numeric -S; echo rc=$?; sort -t ab --nope; echo rc=$?; sort -cCx; echo rc=$?; sort -g -n -S; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=2\nrc=2\nrc=2\nrc=2\n",
+        "stderr": "sort: invalid argument 'bogus' for '--sort'\nValid arguments are:\n  - 'general-numeric'\n  - 'human-numeric'\n  - 'month'\n  - 'numeric'\n  - 'random'\n  - 'version'\nTry 'sort --help' for more information.\nsort: option requires an argument -- 'S'\nTry 'sort --help' for more information.\nsort: multi-character tab 'ab'\nsort: options '-cC' are incompatible\nsort: option requires an argument -- 'S'\nTry 'sort --help' for more information.\n"
+      }
     }
   ]
 }

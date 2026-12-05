@@ -22,14 +22,14 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { wordRefusalError } from '../../spec/usage.ts'
 import { matchWord } from '../../spec/word_choice.ts'
 import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
-import { OPERAND } from '../../spec/constants.ts'
-import { FlagView } from '../../spec/flag_view.ts'
+import { OPERAND, REFUSED } from '../../spec/constants.ts'
+import { FlagView, typedText } from '../../spec/flag_view.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused } from '../../../rs/scan.ts'
 import { openStream, openStreamSync } from '../../../rs/stream.ts'
-import { byteView, encodeText } from '../../../shell/bytes.ts'
+import { byteView, encodeText, fromByteView } from '../../../shell/bytes.ts'
 import type { JsonValue } from '../../../types.ts'
 
 export interface UniqFlags {
@@ -47,6 +47,74 @@ export interface UniqFlags {
 // aliases in either, so one candidate per line.
 const ALL_REPEATED_ARGS = ['none', 'prepend', 'separate'] as const
 const GROUP_ARGS = ['prepend', 'append', 'separate', 'both'] as const
+// The words uniq's option loop checks as it takes them: the counts, the method
+// words and the operands, which uniq's getopt hands over in turn.
+const TYPED = [OPERAND, 'skip_fields', 'skip_chars', 'check_chars', 'all_repeated', 'group']
+
+// The words uniq's option loop checks, in the order typed, a count as its
+// digits: a method option with no word (`-D`, a bare `--group`) has none to
+// check. Mirrors Python's `_typed_words`.
+function typedWords(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
+  return occurrences
+    .filter(([, value]) => typeof value !== 'boolean')
+    .map(([name, value]): [string, string] => [name, typedText(value)])
+}
+
+// Every word uniq's option loop checks, in the order typed; a call whose flags
+// carry no tape reads the operands after every option. Mirrors Python's
+// `_words`.
+function words(fl: FlagView, operands: readonly string[]): [string, string][] {
+  const typed = typedWords(fl.occurrences(...TYPED))
+  if (typed.every(([name]) => name !== OPERAND)) {
+    typed.push(...operands.map((word): [string, string] => [OPERAND, word]))
+  }
+  return typed
+}
+
+// What the uniq engine refuses of the typed words, read in order. Mirrors
+// Python's `_engine_refusal`.
+function engineRefusal(typed: [string, string][]): StreamRefusal | null {
+  try {
+    openStreamSync(
+      'uniq',
+      engineConfig({
+        count: false,
+        duplicatesOnly: false,
+        uniqueOnly: false,
+        typed,
+        ignoreCase: false,
+        allRepeated: null,
+        group: null,
+        zeroTerminated: false,
+      }),
+    ).close()
+  } catch (err) {
+    if (!(err instanceof StreamRefusal)) throw err
+    return err
+  }
+  return null
+}
+
+/**
+ * What uniq refuses among the words typed before a refused option: its stderr
+ * and exit status, or null when nothing before the word is refused.
+ * `refusals` are the parser's, each as how many tape entries it read before it
+ * and the line getopt printed for it; uniq's loop stops at the first.
+ *
+ * GNU uniq checks each count, method word and operand as its getopt loop takes
+ * it, and the loop stops at the first word getopt refuses, so `uniq
+ * --group=bogus --nope` refuses the method word and `uniq a b c --nope` the
+ * extra operand. Mirrors loop_refusal in uniq.py.
+ */
+export function loopRefusal(
+  ctx: Context,
+  refusals: readonly (readonly [number, string])[],
+): [Uint8Array, number] | null {
+  const fl = new FlagView(ctx.flags, specOf('uniq'))
+  const typed = typedWords(fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...TYPED))
+  const refusal = engineRefusal([...typed, [REFUSED, '']])
+  return refusal === null ? null : [fromByteView(`${refusal.message}\n`), refusal.status]
+}
 
 function methodWord(
   value: ParsedFlagValue | undefined,
@@ -69,10 +137,7 @@ function methodWord(
 
 function parseFlags(bag: Record<string, FlagValue>, operands: readonly string[]): UniqFlags {
   const fl = new FlagView(bag, specOf('uniq'))
-  const typed = fl.texts(OPERAND, 'skip_fields', 'skip_chars', 'check_chars')
-  if (typed.every(([name]) => name !== OPERAND)) {
-    typed.push(...operands.map((word): [string, string] => [OPERAND, word]))
-  }
+  const typed = words(fl, operands)
   const count = fl.asBool('count')
   const duplicatesOnly = fl.asBool('repeated')
   const uniqueOnly = fl.asBool('unique')
@@ -116,27 +181,23 @@ function conflict(parsed: UniqFlags): string | null {
 }
 
 /**
- * uniq's options, its counts and operands refused by the engine in the order
- * typed, before any operand is read: the flags, or uniq's refusal. The flags
- * carry each operand's glob spread over its matches. Mirrors Python's
- * `uniq_flags`.
+ * uniq's options, its counts, method words and operands refused by the engine
+ * in the order typed, before any operand is read: the flags, or uniq's
+ * refusal. The flags carry each operand's glob spread over its matches.
+ * Mirrors Python's `uniq_flags`.
  */
 export function uniqFlags(
   bag: Record<string, FlagValue>,
   operands: readonly string[] = [],
 ): UniqFlags | IOResult {
+  const typedRefusal = engineRefusal(words(new FlagView(bag, specOf('uniq')), operands))
+  if (typedRefusal !== null) return refused(typedRefusal)
   let parsed: UniqFlags
   try {
     parsed = parseFlags(bag, operands)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     return new IOResult({ exitCode: 1, stderr: encodeText(`${message}\n`) })
-  }
-  try {
-    openStreamSync('uniq', engineConfig(parsed)).close()
-  } catch (err) {
-    if (!(err instanceof StreamRefusal)) throw err
-    return refused(err)
   }
   const refusal = conflict(parsed)
   if (refusal !== null) return new IOResult({ exitCode: 1, stderr: encodeText(`${refusal}\n`) })

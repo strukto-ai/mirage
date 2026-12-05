@@ -326,6 +326,41 @@
       "flags": [
         "l"
       ]
+    },
+    {
+      "id": "wc_refuses_what_its_option_loop_reads_before_a_refused_word",
+      "seq": 615030,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "wc --total=bogus --nope; echo rc=$?; wc --nope --total=bogus; echo rc=$?; wc --total=never --nope; echo rc=$?; wc --total=bogus --total=auto; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "wc: invalid argument 'bogus' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\nwc: unrecognized option '--nope'\nTry 'wc --help' for more information.\nwc: unrecognized option '--nope'\nTry 'wc --help' for more information.\nwc: invalid argument 'bogus' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\n"
+      }
     }
   ]
 }

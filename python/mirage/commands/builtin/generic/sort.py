@@ -21,9 +21,10 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stream,
     stdin_unopened,
 )
+from mirage.commands.config import Context
 from mirage.commands.constants import ROOT_CWD
 from mirage.commands.spec import SPECS
-from mirage.commands.spec.constants import OPERAND
+from mirage.commands.spec.constants import OPERAND, REFUSED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint
@@ -204,6 +205,7 @@ def _typed_options(
     paths: list[PathSpec],
     env: Mapping[str, str] | None,
     unread: bool = False,
+    cut: int | None = None,
 ) -> list[tuple[str, str]]:
     """sort's options in the order typed, then its operands.
 
@@ -222,6 +224,9 @@ def _typed_options(
         unread (bool): the operands are in a ``--files0-from`` list not
             read yet, which GNU reads before it checks the options against
             each other.
+        cut (int | None): how many of sort's options were typed before a
+            word the parser refused. The tape stops there, as GNU's option
+            loop does, and holds no operand.
 
     Raises:
         ValueError: the tape holds other words than the paths.
@@ -247,17 +252,52 @@ def _typed_options(
             path.raw_path if path.raw_path is not None else path.virtual
             for path in named
         )
-    for name, value in tape:
+    for name, value in tape[:cut]:
         if name in words:
             typed.append((name, next(words[name])))
         elif value is True:
             typed.append(("c" if name == "check" else name, ""))
         elif isinstance(value, str):
             typed.append((name, value))
+    if cut is not None:
+        typed.append((REFUSED, ""))
+        return typed
     if unread:
         typed.append(("files0_from", ""))
     typed.extend((OPERAND, path.raw_path) for path in paths)
     return typed
+
+
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
+) -> tuple[bytes, int] | None:
+    """What sort refuses among the options typed before a refused word.
+
+    GNU sort checks each option as its getopt loop takes it, and the loop
+    stops at the first word getopt refuses, so `sort --sort=bogus -S`
+    refuses the word, exit 1, and `sort -t ab --nope` the tab. Only the
+    options before that word are read, and none is checked against the
+    others, which GNU does once the loop is done: `sort -g -n -S` is
+    refused for the missing value.
+
+    Args:
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
+        refusals (Sequence[tuple[int, str]]): the parser's refusals, each
+            as how many tape entries it read before it and the line getopt
+            printed for it; sort's loop stops at the first.
+
+    Returns:
+        tuple[bytes, int] | None: sort's stderr and exit status, or None
+            when nothing before the word is refused.
+    """
+    fl = FlagView(ctx.flags, spec=SPECS["sort"])
+    cut = len(fl.occurrences_before(refusals[0][0], *GRAMMAR))
+    try:
+        scan("sort", _typed_options(fl, [], None, cut=cut))
+    except StreamRefusal as refusal:
+        return from_byte_view(f"{refusal.message}\n"), refusal.status
+    return None
 
 
 def engine_config(values: Mapping[str, JsonValue]) -> dict[str, JsonValue]:

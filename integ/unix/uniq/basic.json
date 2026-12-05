@@ -140,6 +140,76 @@
         "stderr": ""
       },
       "flags": []
+    },
+    {
+      "id": "uniq_refuses_what_its_option_loop_reads_before_a_refused_word",
+      "seq": 615032,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "uniq --group=bogus --nope; echo rc=$?; uniq --nope --group=bogus; echo rc=$?; uniq --group=both --nope; echo rc=$?; uniq -f x --group=bogus; echo rc=$?; uniq a b c --nope; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "uniq: invalid argument 'bogus' for '--group'\nValid arguments are:\n  - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\nTry 'uniq --help' for more information.\nuniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\nuniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\nuniq: x: invalid number of fields to skip\nuniq: extra operand 'c'\nTry 'uniq --help' for more information.\n"
+      }
+    },
+    {
+      "id": "uniq_counts_a_glob_s_matches_and_an_empty_operand_before_a_refused_word",
+      "seq": 615039,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "uniq /data/[abc].txt --nope; echo rc=$?; uniq /data/[ab].txt --nope; echo rc=$?; uniq /data/a.txt /data/b.txt '' --nope; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\n",
+        "stderr": "uniq: extra operand '/data/c.txt'\nTry 'uniq --help' for more information.\nuniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\nuniq: extra operand ''\nTry 'uniq --help' for more information.\n"
+      }
     }
   ]
 }

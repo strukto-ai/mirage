@@ -37,6 +37,7 @@ from mirage.commands.builtin.utils.identity import find_ids, identity_from
 from mirage.commands.builtin.utils.paths import dispatch_stat
 from mirage.commands.cli.types import CLI
 from mirage.commands.cli.walk import invoked_env_names, supplied_env_names
+from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.builtins import is_builtin_grammar, registered_spec
@@ -95,7 +96,11 @@ from mirage.workspace.executor.command.cli import (
     reaches_service,
     walk_leaf,
 )
-from mirage.workspace.executor.command.flags import option_error, parse_flags
+from mirage.workspace.executor.command.flags import (
+    loop_option_error,
+    option_error,
+    parse_flags,
+)
 from mirage.workspace.executor.command.functions import run_shell_function
 from mirage.workspace.executor.command.handler import framed, mount_voice
 from mirage.workspace.executor.command.resolved import (
@@ -568,6 +573,31 @@ async def _bound_find(
     return find_expr
 
 
+async def _expand_operand(
+    registry: MountRegistry,
+    namespace: Namespace | None,
+    session: SessionState,
+    path: PathSpec,
+) -> list[PathSpec]:
+    """One operand as the line's glob rules expand it: a glob into its
+    matches, an unmatched one into itself, like bash.
+
+    Args:
+        registry (MountRegistry): registry holding the mounts.
+        namespace (Namespace | None): the mount table and links.
+        session (SessionState): the session, whose ``shopt`` options a
+            glob takes.
+        path (PathSpec): the operand.
+    """
+    expanded = await resolve_globs(
+        [path],
+        registry,
+        links=None if namespace is None else namespace.session_links(session),
+        options=glob_options(session),
+    )
+    return [p for p in expanded if isinstance(p, PathSpec)]
+
+
 async def _run_cross_mount(
     cmd_name: str,
     cmd_str: str,
@@ -640,7 +670,17 @@ async def _run_cross_mount(
         if find_expr is not None
         else cross_parsed.texts
     )
-    cross_refusal = option_error(cmd_name, cross_parsed)
+    cross_refusal = await loop_option_error(
+        cmd_name,
+        cross_parsed,
+        Context(
+            stdin=stdin,
+            cwd=PathSpec.from_str_path(session.cwd),
+            env=env_snapshot(session),
+            vfs=files,
+        ),
+        functools.partial(_expand_operand, registry, namespace, session),
+    )
     if cross_refusal is not None:
         refusal_msg, code = cross_refusal
         return _failed(cmd_str, code, refusal_msg)
@@ -660,19 +700,10 @@ async def _run_cross_mount(
         # here; an unmatched glob stays the literal word, like bash.
         # One operand at a time, so join's option loop sees each match
         # where its glob was typed.
-        groups: list[list[PathSpec]] = []
-        for scope in cross_scopes:
-            expanded = await resolve_globs(
-                [scope],
-                registry,
-                links=(
-                    None
-                    if namespace is None
-                    else namespace.session_links(session)
-                ),
-                options=glob_options(session),
-            )
-            groups.append([p for p in expanded if isinstance(p, PathSpec)])
+        groups = [
+            await _expand_operand(registry, namespace, session, scope)
+            for scope in cross_scopes
+        ]
         cross_scopes = [p for group in groups for p in group]
         cross_flags = spread_operands(
             cross_flags,
@@ -840,7 +871,17 @@ async def _run_single_mount(
         single_parsed.flag_kwargs,
         single_parsed.warnings,
     )
-    refusal = option_error(cmd_name, single_parsed)
+    refusal = await loop_option_error(
+        cmd_name,
+        single_parsed,
+        Context(
+            stdin=stdin,
+            cwd=PathSpec.from_str_path(session.cwd),
+            env=env_snapshot(session),
+            vfs=files,
+        ),
+        functools.partial(_expand_operand, registry, namespace, session),
+    )
     if refusal is not None:
         refusal_msg, code = refusal
         return _failed(cmd_str, code, refusal_msg)

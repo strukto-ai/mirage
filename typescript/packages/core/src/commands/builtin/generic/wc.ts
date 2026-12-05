@@ -23,6 +23,7 @@ import { concat } from '../../../utils/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
+import { UsageError } from '../../errors.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { type FlagValue } from '../../spec/types.ts'
 import { usageHint, wordRefusalError } from '../../spec/usage.ts'
@@ -66,20 +67,52 @@ export interface WcFlags {
   files0From: PathSpec | null
 }
 
+// One `--total` word, or a prefix of one, as the word it names; throws wc's
+// refusal of the word. `--total=` is not the default: GNU reads the empty word
+// as a prefix of every candidate and answers `ambiguous argument ''` (exit 1).
+// Mirrors Python's `_total_word`.
+function totalWord(word: string): WcFlags['total'] {
+  const match = matchWord(word, TOTAL_ARGS)
+  if (!match.matched) {
+    throw wordRefusalError('wc', '--total', word, TOTAL_ARGS, undefined, match.kind)
+  }
+  return match.word as WcFlags['total']
+}
+
+/**
+ * What wc refuses among the options typed before a refused word: its stderr
+ * and exit status, or null when nothing before the word is refused.
+ * `refusals` are the parser's, each as how many tape entries it read before it
+ * and the line getopt printed for it; wc's loop stops at the first.
+ *
+ * GNU wc checks each `--total` word as its getopt loop takes it, and the loop
+ * stops at the first word getopt refuses, so `wc --total=bogus --nope`
+ * refuses the word. Mirrors loop_refusal in wc.py.
+ */
+export function loopRefusal(
+  ctx: Context,
+  refusals: readonly (readonly [number, string])[],
+): [Uint8Array, number] | null {
+  const fl = new FlagView(ctx.flags, specOf('wc'))
+  try {
+    for (const [, word] of fl.textsBefore(refusals[0]?.[0] ?? 0, 'total')) totalWord(word)
+  } catch (err) {
+    if (!(err instanceof UsageError)) throw err
+    return [encodeText(`${err.message}\n`), err.exitCode]
+  }
+  return null
+}
+
 export function parseFlags(bag: Record<string, FlagValue>): WcFlags | string {
   const fl = new FlagView(bag, specOf('wc'))
-  // `--total=` is NOT the default: GNU reads the empty word as a prefix of
-  // every candidate and answers `ambiguous argument ''` (exit 1), which is
-  // what the shared renderer words. Python read it as `auto` and exited 0,
-  // the one py/ts split at this slot. `asStr` keeps the empty string (it
-  // tests `typeof === 'string'`), so the empty word still reaches the
-  // renderer rather than defaulting.
-  const rawTotal = fl.asStr('total') ?? 'auto'
-  const match = matchWord(rawTotal, TOTAL_ARGS)
-  if (!match.matched) {
-    return (
-      wordRefusalError('wc', '--total', rawTotal, TOTAL_ARGS, undefined, match.kind).message + '\n'
-    )
+  // Each word is checked where it was typed, the first bad one refused as
+  // GNU's option loop refuses it, and the last one counts.
+  let total: WcFlags['total'] = 'auto'
+  try {
+    for (const [, word] of fl.texts('total')) total = totalWord(word)
+  } catch (err) {
+    if (!(err instanceof UsageError)) throw err
+    return `${err.message}\n`
   }
   return {
     lines: fl.asBool('lines'),
@@ -87,7 +120,7 @@ export function parseFlags(bag: Record<string, FlagValue>): WcFlags | string {
     bytes: fl.asBool('bytes'),
     chars: fl.asBool('chars'),
     maxLineLength: fl.asBool('max_line_length'),
-    total: match.word as WcFlags['total'],
+    total,
     files0From: fl.asPath('files0_from') ?? null,
   }
 }

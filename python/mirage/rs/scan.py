@@ -109,6 +109,28 @@ def scanned(
         raise UsageError(text_view(refusal.message), refusal.status) from None
 
 
+def loop_refused(
+    command: str, options: Sequence[tuple[str, str]]
+) -> tuple[bytes, int] | None:
+    """What a command's option loop refuses on a tape the host cut at a
+    word its getopt refused, ``scan`` reading it.
+
+    Args:
+        command (str): the command whose grammar reads them.
+        options (Sequence[tuple[str, str]]): the tape, in order, ending
+            where the loop stops.
+
+    Returns:
+        tuple[bytes, int] | None: the command's stderr and exit status, or
+            None when nothing on the tape is refused.
+    """
+    try:
+        scan(command, options)
+    except StreamRefusal as refusal:
+        return from_byte_view(f"{refusal.message}\n"), refusal.status
+    return None
+
+
 def refused(refusal: StreamRefusal) -> IOResult:
     """A scan's refusal as the command's result.
 
@@ -121,4 +143,4 @@ def refused(refusal: StreamRefusal) -> IOResult:
     )
 
 
-__all__ = ["refused", "scan", "scanned"]
+__all__ = ["loop_refused", "refused", "scan", "scanned"]

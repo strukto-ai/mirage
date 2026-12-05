@@ -18,7 +18,7 @@ import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { DiffPool } from '../../../rs/diff_pool.ts'
 import type { DiffComputer, DiffMode, PairResult } from '../../../rs/diff_types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
-import { byteView } from '../../../shell/bytes.ts'
+import { byteView, fromByteView, utf8Locale } from '../../../shell/bytes.ts'
 import { refused } from '../../../rs/scan.ts'
 import { openStreamSync } from '../../../rs/stream.ts'
 import type { Argument } from '../../spec/types.ts'
@@ -43,6 +43,7 @@ import { rstripSlash } from '../../../utils/slash.ts'
 import type { Context } from '../../config.ts'
 import type { LinkView, StatPath } from '../../../view/types.ts'
 import { formatFsError } from '../../../errors/render.ts'
+import { ApiError } from '../../../core/api/errors.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { fsStrerror, isEnoent, isFsError } from '../../../errors/fs.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
@@ -51,7 +52,7 @@ import { extraOperandError, missingOperandError } from '../../spec/usage.ts'
 import { isStdin, stdinStat, stdinStream } from '../utils/stream.ts'
 import { UsageError } from '../../errors.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
-import { CommandName, type FlagValue } from '../../spec/types.ts'
+import { CommandName, type FlagValue, type ParsedFlagValue } from '../../spec/types.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { fnmatch } from '../../../utils/fnmatch.ts'
 import { shellQuote } from '../../../utils/quote.ts'
@@ -178,8 +179,12 @@ function typed(fl: FlagView, ...names: string[]): (string | null)[] {
 
 // diff's checked options in the order typed, `[name, value]` each: a bare
 // option's value null, a file's the word typed, and any other one character
-// per byte. Mirrors Python's `_typed_options`.
-function typedOptions(fl: FlagView): [string, string | null][] {
+// per byte. `occurrences` are the options in TYPED that were read, in the
+// order typed. Mirrors Python's `_typed_options`.
+function typedOptions(
+  fl: FlagView,
+  occurrences: readonly [string, ParsedFlagValue][],
+): [string, string | null][] {
   const words = new Map<string, string[]>()
   for (const option of WORDS) {
     words.set(
@@ -188,7 +193,7 @@ function typedOptions(fl: FlagView): [string, string | null][] {
     )
   }
   const options: [string, string | null][] = []
-  for (const [name, value] of fl.occurrences(...TYPED)) {
+  for (const [name, value] of occurrences) {
     if (value === false) continue
     const word = words.get(name)?.shift()
     if (word !== undefined) options.push([name, byteView(word)])
@@ -242,6 +247,130 @@ function excludes(fl: FlagView): [[string, boolean][], [PathSpec, boolean][], bo
   return [patterns, paths.map((path, at) => [path, files[at] ?? false]), folded]
 }
 
+// What the diff engine refuses of the options taken so far, in the order
+// typed: diff's stderr and exit status, or null. Mirrors Python's
+// `_engine_refusal`.
+function engineRefusal(
+  fl: FlagView,
+  taken: readonly [string, ParsedFlagValue][],
+  utf8: boolean,
+): [Uint8Array, number] | null {
+  try {
+    openStreamSync('diff', { typed: typedOptions(fl, taken), utf8 }).close()
+  } catch (err) {
+    if (!(err instanceof StreamRefusal)) throw err
+    return [fromByteView(`${err.message}\n`), err.status]
+  }
+  return null
+}
+
+// The patterns of each -X file among the options (those in TYPED and the -X
+// files, in the order typed), read where it was typed, each with whether
+// --ignore-file-name-case held for its file, and the first thing diffutils'
+// option loop refuses of them: an option the engine refuses before a file, or
+// a file that cannot be read. With no reader, no file is read. Mirrors
+// Python's `_read_in_order`.
+async function readInOrder(
+  fl: FlagView,
+  occurrences: readonly [string, ParsedFlagValue][],
+  utf8: boolean,
+  stream: ((path: PathSpec) => AsyncIterable<Uint8Array>) | null,
+): Promise<[[string, boolean][], [Uint8Array, number] | null]> {
+  const files = excludes(fl)[1][Symbol.iterator]()
+  const taken: [string, ParsedFlagValue][] = []
+  const patterns: [string, boolean][] = []
+  for (const [name, value] of occurrences) {
+    if (name !== 'exclude_from') {
+      taken.push([name, value])
+      continue
+    }
+    if (value === false) continue
+    const refusal = engineRefusal(fl, taken, utf8)
+    if (refusal !== null) return [patterns, refusal]
+    const next = files.next()
+    if (next.done === true) continue
+    const [source, nocase] = next.value
+    if (stream === null) continue
+    let text: string
+    try {
+      text = DEC.decode(await materialize(stream(source)))
+    } catch (err) {
+      if (isFsError(err)) return [patterns, [formatFsError('diff', err, [source]), 2]]
+      if (!(err instanceof ApiError)) throw err
+      return [patterns, [ENC.encode(`diff: ${err.message}\n`), 2]]
+    }
+    for (const line of text.split('\n')) if (line !== '') patterns.push([line, nocase])
+  }
+  return [patterns, engineRefusal(fl, taken, utf8)]
+}
+
+/**
+ * What diff refuses among the options typed before a refused word: its stderr
+ * and exit status, or null when nothing before the word is refused.
+ * `refusals` are the parser's, each as how many tape entries it read before it
+ * and the line getopt printed for it; diff's loop stops at the first.
+ *
+ * diffutils checks each option as its getopt loop takes it and reads a -X file
+ * there, and the loop stops at the first word getopt refuses, so `diff
+ * --color=bogus --nope a b` refuses the color, `diff -u -c --nope a b` the
+ * second style and `diff -X missing --nope a b` the file. A pattern is
+ * compiled in the session's locale, as the line's own run compiles it.
+ * Mirrors loop_refusal in diff.py.
+ */
+export async function loopRefusal(
+  ctx: Context,
+  refusals: readonly (readonly [number, string])[],
+): Promise<[Uint8Array, number] | null> {
+  const fl = new FlagView(ctx.flags, specOf('diff'))
+  const vfs = ctx.vfs
+  const [, refusal] = await readInOrder(
+    fl,
+    fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...TYPED, 'exclude_from'),
+    utf8Locale(ctx.env),
+    vfs === undefined
+      ? null
+      : stdinStream(async function* (path: PathSpec) {
+          yield await vfs.read(path)
+        }, ctx.stdin),
+  )
+  return refusal
+}
+
+/**
+ * diff's options as `parseFlags` reads them, each -X file read where
+ * diffutils' option loop reads it: an option refused before the file is
+ * reported first, and so is a file that cannot be read before an option
+ * refused after it (`diff -X missing --color=bogus a b` reports the file, and
+ * `diff -X - -X missing a b < dir` the directory on stdin). `stream` reads a
+ * pattern file, `-` through the stdin cursor the comparison reads on from.
+ * The flags, each file read into their patterns, or diff's refusal, exit 2.
+ * Mirrors Python's `read_flags`.
+ */
+export async function readFlags(
+  bag: Record<string, FlagValue>,
+  utf8: boolean,
+  stream: (path: PathSpec) => AsyncIterable<Uint8Array>,
+): Promise<DiffFlags | IOResult> {
+  const fl = new FlagView(bag, specOf('diff'))
+  const [patterns, refusal] = await readInOrder(
+    fl,
+    fl.occurrences(...TYPED, 'exclude_from'),
+    utf8,
+    stream,
+  )
+  if (refusal !== null) {
+    const [stderr, exitCode] = refusal
+    return new IOResult({ exitCode, stderr })
+  }
+  const parsed = parseFlags(bag, utf8)
+  if (parsed instanceof IOResult) return parsed
+  return {
+    ...parsed,
+    exclude: [...parsed.exclude, ...patterns],
+    excludeFrom: [],
+  }
+}
+
 /**
  * diff's options, the ones diffutils refuses before any operand refused
  * here, in the order typed: two output styles, a third --label, an unknown
@@ -251,7 +380,7 @@ function excludes(fl: FlagView): [[string, boolean][], [PathSpec, boolean][], bo
  */
 export function parseFlags(bag: Record<string, FlagValue>, utf8 = false): DiffFlags | IOResult {
   const fl = new FlagView(bag, specOf('diff'))
-  const settled = settle(typedOptions(fl), utf8)
+  const settled = settle(typedOptions(fl, fl.occurrences(...TYPED)), utf8)
   if (settled instanceof IOResult) return settled
   const ignoreLines = fl.asList('ignore_matching_lines')
   const functionLines = fl.asList('show_function_line')

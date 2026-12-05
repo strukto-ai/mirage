@@ -2,7 +2,13 @@ import asyncio
 import functools
 import inspect
 import math
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Mapping
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Mapping,
+    Sequence,
+)
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -27,7 +33,8 @@ from mirage.commands.builtin.utils.stream import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
-from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.constants import REFUSED
+from mirage.commands.spec.flag_view import FlagView, typed_text
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import enoent, fs_strerror
@@ -44,7 +51,7 @@ from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
 from mirage.rs.errors import StreamRefusal
-from mirage.rs.scan import refused, scan
+from mirage.rs.scan import loop_refused, refused, scan
 from mirage.rs.select import progress
 from mirage.rs.stream import close_stream, open_stream
 from mirage.runtime.types import DispatchFn
@@ -120,6 +127,15 @@ RETRY_INITIAL = b"tail: warning: --retry only effective for the initial open\n"
 PID_IGNORED = (
     b"tail: warning: PID ignored; --pid=PID is useful only when following\n"
 )
+# What tail's scan reads, each value where it was typed.
+_SCANNED = (
+    "lines",
+    "bytes",
+    "sleep_interval",
+    "pid",
+    "max_unchanged_stats",
+    "follow",
+)
 # A name is what -F follows, and standard input has none.
 STDIN_BY_NAME = b"tail: cannot follow '-' by name\n"
 # What a waited-for name is announced as when it turns up: a missing file
@@ -133,12 +149,15 @@ def _follow_flags(fl: FlagView, how: str | None) -> tuple[bool, bool, bool]:
 
     Args:
         fl (FlagView): the tail flag view.
-        how (str | None): the ``--follow`` word mirage-rs read, if typed.
+        how (str | None): the last ``--follow`` word mirage-rs read, if
+            one was typed.
     """
     raw = fl.raw("follow")
     # -F is --follow=name --retry. The mode is whichever of -f/--follow
     # and -F came last, GNU's own order (`-F --follow=descriptor` follows
-    # the descriptor), while -F's --retry half stays on either way.
+    # the descriptor), while -F's --retry half stays on either way. A
+    # last --follow with no word follows the descriptor, whatever word an
+    # earlier one gave (`--follow=name -f`).
     typed = [
         k
         for k in fl.typed_order("follow", "F")
@@ -147,7 +166,11 @@ def _follow_flags(fl: FlagView, how: str | None) -> tuple[bool, bool, bool]:
     ]
     if not typed:
         return False, False, fl.as_bool("retry")
-    by_name = how == "name" if typed[-1] == "follow" else True
+    by_name = (
+        isinstance(raw, str) and how == "name"
+        if typed[-1] == "follow"
+        else True
+    )
     return True, by_name, fl.as_bool("retry") or "F" in typed
 
 
@@ -184,6 +207,48 @@ def _read_ends(counts: TailCounts) -> bool:
     )
 
 
+def _typed_values(
+    occurrences: Sequence[tuple[str, FlagValue]],
+) -> list[tuple[str, str]]:
+    """The values tail checks, as its scan reads them in the order typed,
+    a count as its digits: a ``--follow`` with no word (``-f``) has
+    nothing to check.
+
+    Args:
+        occurrences (Sequence[tuple[str, FlagValue]]): the options read.
+    """
+    return [
+        (name, typed_text(value))
+        for name, value in occurrences
+        if not isinstance(value, bool)
+    ]
+
+
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
+) -> tuple[bytes, int] | None:
+    """What tail refuses among the options typed before a refused word.
+
+    GNU tail checks each count, interval, PID and ``--follow`` word as its
+    getopt loop takes it, and the loop stops at the first word getopt
+    refuses, so `tail --follow=bogus --nope` refuses the word.
+
+    Args:
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
+        refusals (Sequence[tuple[int, str]]): the parser's refusals, each
+            as how many tape entries it read before it and the line getopt
+            printed for it; tail's loop stops at the first.
+
+    Returns:
+        tuple[bytes, int] | None: tail's stderr and exit status, or None
+            when nothing before the word is refused.
+    """
+    fl = FlagView(ctx.flags, spec=SPECS["tail"])
+    typed = _typed_values(fl.occurrences_before(refusals[0][0], *_SCANNED))
+    return loop_refused("tail", [*typed, (REFUSED, "")])
+
+
 def parse_flags(flags: Mapping[str, FlagValue]) -> TailFlags | IOResult:
     """tail's options, the values read by mirage-rs before any operand is
     resolved.
@@ -195,14 +260,8 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TailFlags | IOResult:
         TailFlags | IOResult: the flags, or tail's refusal of a value.
     """
     fl = FlagView(flags, spec=SPECS["tail"])
-    raw = fl.raw("follow")
-    typed = fl.texts(
-        "lines", "bytes", "sleep_interval", "pid", "max_unchanged_stats"
-    )
-    if isinstance(raw, str):
-        typed.append(("follow", raw))
     try:
-        values = scan("tail", typed)
+        values = scan("tail", _typed_values(fl.occurrences(*_SCANNED)))
     except StreamRefusal as refusal:
         return refused(refusal)
     how = values.get("follow")
