@@ -944,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "mirage-fuse"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fuser",
  "libc",
@@ -953,21 +953,21 @@ dependencies = [
 
 [[package]]
 name = "mirage-gh-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mirage-rs",
 ]
 
 [[package]]
 name = "mirage-pdf-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mirage-rs",
 ]
 
 [[package]]
 name = "mirage-rs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake2",
  "brotli",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "mirage-rs-python"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mirage-rs",
  "pyo3",
@@ -1008,14 +1008,14 @@ dependencies = [
 
 [[package]]
 name = "mirage-rs-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mirage-rs",
 ]
 
 [[package]]
 name = "mirage-shell-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mirage-rs",
 ]

@@ -583,7 +583,7 @@ MACHINE         CHECK        STATE        DETAIL
 host:laptop     reachable    ok           the workspace's own host
 docker:box      reachable    ok           0.1 s
 docker:box      mirage-fuse  missing      none speaking fsproto 1, and no tar with curl or wget to install one
-  fix: uv tool install mirage-fuse==0.1.0
+  fix: uv tool install mirage-fuse==0.1.1
 docker:box      /dev/fuse    missing      a FUSE mount takes the device
   fix: give the machine /dev/fuse (docker run --device /dev/fuse)
 docker:box      cgroup       missing      the cgroup tree is read-only, so a stop scans /proc
