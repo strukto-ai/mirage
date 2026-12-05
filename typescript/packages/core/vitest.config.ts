@@ -15,19 +15,14 @@
 import { defineConfig } from 'vitest/config'
 
 import { onUnhandledError } from './tests/fixtures/unhandled_error.ts'
+import { V8_FLAGS } from './tests/fixtures/v8_flags.ts'
 
 export default defineConfig({
   test: {
     // A console line lost as a worker ends fails no run.
     onUnhandledError,
-    // Node 24's V8 tiers a wasm-to-JS import wrapper up after 1000 calls and
-    // frees the old one from a process-wide cache. When a terminated worker
-    // thread (pyodide, one per python.test.ts case) released it, its JIT
-    // page is already gone and the worker aborts on
-    // `Check failed: jit_page.has_value()` on Linux. A budget no test reaches
-    // never tiers up. It is a V8 flag, so NODE_OPTIONS refuses it; execArgv
-    // sets it for the whole fork, worker threads included.
-    execArgv: ['--wasm-wrapper-tiering-budget=1000000000'],
+    // A pyodide worker thread's wasm wrappers abort no fork (v8_flags.ts).
+    execArgv: V8_FLAGS,
     // Where a test file finds the run's kit fakes; it starts none itself.
     globalSetup: ['tests/fixtures/kit_fake_setup.ts'],
     // A file's beforeAll waits for its kit fake, which `serve`

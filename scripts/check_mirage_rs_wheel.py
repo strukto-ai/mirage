@@ -74,7 +74,7 @@ def main() -> None:
     checks = {
         "file signature": (
             run("file", {}, b"%P", b"DF-1.4"),
-            b"application/pdf",
+            b"PDF document, version 1.4",
         ),
         "date parser": (
             str(

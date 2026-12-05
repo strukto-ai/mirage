@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import type { ViteUserConfig } from 'vitest/config'
 
 import { onUnhandledError } from './unhandled_error.ts'
+import { V8_FLAGS } from './v8_flags.ts'
 
 const PACKAGES = fileURLToPath(new URL('../../../', import.meta.url))
 
@@ -70,8 +71,9 @@ function sourceAliases(): Alias[] {
 // anywhere in a loaded file's path, so allowExternal reports the other
 // packages' files a test runs; their untested files are not, since only this
 // package's root is searched for those. A console line lost as a worker ends
-// fails no run (unhandled_error.ts).
+// fails no run (unhandled_error.ts), and a pyodide worker thread's wasm
+// wrappers abort no fork (v8_flags.ts).
 export const WORKSPACE_SOURCE: ViteUserConfig = {
   resolve: { alias: sourceAliases() },
-  test: { coverage: { allowExternal: true }, onUnhandledError },
+  test: { coverage: { allowExternal: true }, execArgv: V8_FLAGS, onUnhandledError },
 }
