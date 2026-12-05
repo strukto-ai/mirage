@@ -107,12 +107,18 @@ def _reclaim_stale_lock(lock_path: str) -> bool:
         _release_lock(fd, guard)
 
 
+def _owns(fd: int, lock_path: str) -> bool:
+    """True while ``lock_path`` is still the lock ``fd`` holds."""
+    try:
+        return os.path.samestat(os.fstat(fd), os.stat(lock_path))
+    except FileNotFoundError:
+        return False
+
+
 def _release_lock(fd: int, lock_path: str) -> None:
     # Unlink only after closing: Windows refuses to unlink an open file.
     try:
-        owned = os.path.samestat(os.fstat(fd), os.stat(lock_path))
-    except FileNotFoundError:
-        owned = False
+        owned = _owns(fd, lock_path)
     finally:
         os.close(fd)
     if owned:
@@ -211,15 +217,17 @@ class DiskRecordClient:
         writer, re-read under the lock, check the generation, then
         tmp-write + rename. Only a moved generation returns False, as on
         every other store: a held lock is a write in progress, and the
-        callers' few retries are for conflicts.
+        callers' few retries are for conflicts. The rename happens only
+        while the lock is still this call's, so a holder stalled past
+        the stale window, whose lock a waiter reclaimed, returns False
+        instead of writing over the newer record.
         """
         fd = await self.lock(name)
         try:
             stored, _ = await self.get(name)
             if generation_of(stored) != expected_generation:
                 return False
-            await self._write_record(self.path(name), fields)
-            return True
+            return await self._write_record(self.path(name), fields, fd)
         finally:
             await self.unlock(name, fd)
 
@@ -244,7 +252,20 @@ class DiskRecordClient:
     async def unlock(self, name: str, fd: int) -> None:
         await _release_owned(fd, self.path(name) + ".lock")
 
-    async def _write_record(self, path: str, fields: dict[str, Any]) -> None:
+    async def _write_record(
+        self, path: str, fields: dict[str, Any], lock: int | None = None
+    ) -> bool:
+        """Write one record atomically: tmp, synced, then rename(2).
+
+        Args:
+            path (str): the record's file.
+            fields (dict[str, Any]): the record.
+            lock (int | None): the fd of the record's lock this write
+                must still hold when it renames; None for a plain put.
+
+        Returns:
+            bool: False when ``lock`` was lost and nothing was written.
+        """
         tmp = f"{path}.{os.getpid()}.{next(_tmp_counter)}.tmp"
         async with aiofiles.open(tmp, "wb") as f:
             await f.write(json.dumps(fields).encode())
@@ -264,7 +285,13 @@ class DiskRecordClient:
                 os.fsync(fd)
 
             await run_blocking(sync)
+        if lock is not None and not await run_blocking(
+            _owns, lock, path + ".lock"
+        ):
+            await run_blocking(os.unlink, tmp)
+            return False
         await run_blocking(os.replace, tmp, path)
+        return True
 
     async def list_names(self) -> list[str]:
         if not await aiofiles.os.path.isdir(self._dir):

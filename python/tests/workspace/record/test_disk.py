@@ -261,6 +261,38 @@ async def test_a_slow_write_costs_a_concurrent_claim_no_retry(
     assert stored == {"a": True, "b": True, "generation": 2}
 
 
+# A holder stalled past the stale window loses its lock to a waiter that
+# reclaims it and writes; the holder then returns False instead of
+# renaming its older record over the newer one.
+@pytest.mark.asyncio
+async def test_a_holder_whose_lock_was_reclaimed_writes_nothing(
+    tmp_path, monkeypatch
+):
+    client = DiskRecordClient(str(tmp_path), "")
+    await client.put("k", {"generation": 0})
+    lock_path = client.path("k") + ".lock"
+    write = client._write_record
+    stalled = []
+
+    async def stall(path, fields, lock=None):
+        if not stalled:
+            stalled.append(path)
+            old = time.time() - 100
+            os.utime(lock_path, (old, old))
+            waiter = {"generation": 1, "by": "waiter"}
+            assert await client.cas_put("k", waiter, 0)
+        return await write(path, fields, lock)
+
+    monkeypatch.setattr(client, "_write_record", stall)
+    holder = {"generation": 1, "by": "holder"}
+    assert not await client.cas_put("k", holder, 0)
+    assert json.loads(Path(client.path("k")).read_text()) == {
+        "generation": 1,
+        "by": "waiter",
+    }
+    assert os.listdir(tmp_path) == ["k.json"]
+
+
 # A waiter for the lock reclaims a stale one and takes it on its next
 # turn. Over a live lock it gets there only when the holder lets go
 # between its two looks.

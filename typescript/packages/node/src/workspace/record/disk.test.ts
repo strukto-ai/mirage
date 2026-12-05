@@ -198,6 +198,35 @@ describe('DiskRecordClient lock reclaim and release', () => {
     expect((await client.get('ws'))[0]).toEqual({ a: true, b: true, generation: 2 })
   })
 
+  // A holder stalled past the stale window loses its lock to a waiter that
+  // reclaims it and writes; the holder then resolves false instead of
+  // renaming its older record over the newer one.
+  it('writes nothing for a holder whose lock was reclaimed', async () => {
+    const client = new DiskRecordClient(root, '')
+    await client.put('k', { generation: 0 })
+    const lock = `${client.path('k')}.lock`
+    const record = client as unknown as {
+      writeRecord: (...args: unknown[]) => Promise<boolean>
+    }
+    const write = record.writeRecord.bind(client)
+    let stalled = false
+    vi.spyOn(record, 'writeRecord').mockImplementation(async (...args) => {
+      if (!stalled) {
+        stalled = true
+        const old = (Date.now() - 100_000) / 1000
+        utimesSync(lock, old, old)
+        expect(await client.casPut('k', { generation: 1, by: 'waiter' }, 0)).toBe(true)
+      }
+      return write(...args)
+    })
+    expect(await client.casPut('k', { generation: 1, by: 'holder' }, 0)).toBe(false)
+    expect(JSON.parse(readFileSync(client.path('k'), 'utf8'))).toEqual({
+      generation: 1,
+      by: 'waiter',
+    })
+    expect(readdirSync(root)).toEqual(['k.json'])
+  })
+
   // A waiter for the lock reclaims a stale one and takes it on its next
   // turn. Over a live lock it gets there only when the holder lets go
   // between its two looks.

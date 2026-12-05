@@ -109,15 +109,23 @@ export async function reclaimStaleLock(lockPath: string): Promise<boolean> {
   }
 }
 
+/** True while `lockPath` is still the lock `fh` holds. */
+async function owns(fh: FileHandle, lockPath: string): Promise<boolean> {
+  try {
+    const held = await fh.stat({ bigint: true })
+    const current = await stat(lockPath, { bigint: true })
+    return held.dev === current.dev && held.ino === current.ino
+  } catch (e) {
+    if (!isMissing(e)) throw e
+    return false
+  }
+}
+
 // Unlink only after closing: on Windows an open, unlinked lock can block the next one.
 async function releaseLock(fh: FileHandle, lockPath: string): Promise<void> {
   let owned = false
   try {
-    const held = await fh.stat({ bigint: true })
-    const current = await stat(lockPath, { bigint: true })
-    owned = held.dev === current.dev && held.ino === current.ino
-  } catch (e) {
-    if (!isMissing(e)) throw e
+    owned = await owns(fh, lockPath)
   } finally {
     await fh.close()
   }
@@ -206,7 +214,10 @@ export class DiskRecordClient {
    * writer, re-read under the lock, check the generation, then
    * tmp-write + rename. Only a moved generation resolves false, as on
    * every other store: a held lock is a write in progress, and the
-   * callers' few retries are for conflicts.
+   * callers' few retries are for conflicts. The rename happens only
+   * while the lock is still this call's, so a holder stalled past the
+   * stale window, whose lock a waiter reclaimed, resolves false instead
+   * of writing over the newer record.
    */
   async casPut(
     name: string,
@@ -217,8 +228,7 @@ export class DiskRecordClient {
     try {
       const [stored] = await this.get(name)
       if (generationOf(stored) !== expectedGeneration) return false
-      await this.writeRecord(this.path(name), fields)
-      return true
+      return await this.writeRecord(this.path(name), fields, fh)
     } finally {
       await this.unlock(name, fh)
     }
@@ -280,7 +290,16 @@ export class DiskRecordClient {
     await releaseLock(fh, `${this.path(name)}.lock`)
   }
 
-  private async writeRecord(target: string, fields: Record<string, unknown>): Promise<void> {
+  /**
+   * Write one record atomically: tmp, synced, then rename(2). With
+   * `lock`, the record's lock this write must still hold when it
+   * renames, it resolves false and writes nothing once that lock is lost.
+   */
+  private async writeRecord(
+    target: string,
+    fields: Record<string, unknown>,
+    lock?: FileHandle,
+  ): Promise<boolean> {
     const tmp = `${target}.${String(process.pid)}.${String(tmpCounter++)}.tmp`
     const fh = await open(tmp, 'w')
     try {
@@ -289,6 +308,11 @@ export class DiskRecordClient {
     } finally {
       await fh.close()
     }
+    if (lock !== undefined && !(await owns(lock, `${target}.lock`))) {
+      await unlink(tmp)
+      return false
+    }
     await rename(tmp, target)
+    return true
   }
 }
