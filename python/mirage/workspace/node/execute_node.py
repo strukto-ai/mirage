@@ -71,7 +71,6 @@ from mirage.shell.helpers import (
     get_pipeline_stages,
     get_redirects,
     get_text,
-    get_unset_args,
     get_while_parts,
     read_row,
     with_own_redirects,
@@ -164,7 +163,10 @@ from mirage.workspace.node.admission import (
 )
 from mirage.workspace.node.assignment import execute_assignment
 from mirage.workspace.node.command_dispatch import execute_command
-from mirage.workspace.node.declaration import execute_declaration
+from mirage.workspace.node.declaration import (
+    execute_declaration,
+    unset_words,
+)
 from mirage.workspace.node.diagnostics import diagnostic_stderr
 from mirage.workspace.node.occurrence import claimant_for, defined_at
 from mirage.workspace.node.process_sub import ProcessSubScope
@@ -1748,8 +1750,11 @@ async def _execute_node_body(
         return ran
 
     if kind == NodeKind.UNSET:
-        args = get_unset_args(node)
-        unset = await handle_unset(args, context, execute_fn, cs)
+        async with command_scope():
+            args = await unset_words(
+                node, context, execute_fn, registry, namespace, cs
+            )
+            unset = await handle_unset(args, context, execute_fn, cs)
         bind_last_word(session, ["unset", *args])
         return unset
 

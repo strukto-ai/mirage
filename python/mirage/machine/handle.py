@@ -1009,7 +1009,7 @@ class MachineHandle:
         ``DOCTOR_WAIT_SECONDS``."""
         if self.starts_on_connect:
             if self._stale():
-                self._disconnected()
+                self._slept()
             if not self._connected:
                 return [
                     MachineFinding(
@@ -1176,7 +1176,7 @@ class MachineHandle:
         """``ensure_connected``'s body, which a provider with a connection
         of its own to keep replaces."""
         if self._stale():
-            self._disconnected()
+            self._slept()
         async with self._connect_lock:
             if not self._connected:
                 await self.connect()
@@ -1439,11 +1439,22 @@ class MachineHandle:
         again then: a connection that went took their pipes with it
         (``MachineMounts.disconnected``)."""
         self._connected = False
+        self._pipes_lost()
+
+    def _pipes_lost(self) -> None:
+        """The machine's pipes went: the next line serves its mounts
+        again."""
         if self._mounts is not None:
             self._mounts.disconnected()
         # What answers the next connect may be another machine (a sandbox
         # started anew), so its cgroups are asked again.
         self._cgroups_known = False
+
+    def _slept(self) -> None:
+        """The connection went stale (``_stale``): the next run connects
+        again. A provider whose machine keeps what runs on it through a
+        pause may keep its pipes too."""
+        self._disconnected()
 
     async def close(self) -> None:
         """Unmount what the machine was served; the machine is the user's.

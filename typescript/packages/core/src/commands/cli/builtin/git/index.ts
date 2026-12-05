@@ -1624,6 +1624,10 @@ export const GIT = new CLI({
         arguments: [
           ...DIFF_OPTIONS,
           ...DIFF_RESULT_OPTIONS,
+          new Argument('--check', {
+            action: 'store_true',
+            help: 'Warn of whitespace errors and conflict markers',
+          }),
           new Argument('--cached', {
             action: 'store_true',
             help: 'Compare the index with a commit',

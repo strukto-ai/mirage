@@ -31,8 +31,8 @@ def said(**rows: str) -> str:
         "fusermount": "no",
         "sshfs": "no",
         "mirage-fuse": "no",
-        "uv": "no",
-        "npm": "no",
+        "curl": "no",
+        "wget": "no",
         "packages": "apt-get",
         "macfuse": "no",
         "cgroup": "ro",
@@ -89,15 +89,19 @@ def test_sshfs_mirage_cannot_install_names_the_image_s_fix(rows):
     ]
 
 
-# mirage-fuse comes with uv or npm at the first mount; with neither, the fix
-# names this release's, so the two hosts speak one fsproto.
-def test_mirage_fuse_is_installed_with_uv_or_npm_else_named_at_this_release():
-    with_npm = doctor_findings(BOX, said(npm="/usr/bin/npm"), "mirage")
-    assert (with_npm[0].state, with_npm[0].detail, with_npm[0].fix) == (
+# mirage-fuse comes with curl or wget at the first mount; with neither, the
+# fix names this release's, so the two hosts speak one fsproto.
+@pytest.mark.parametrize("tool", ["curl", "wget"])
+def test_mirage_fuse_is_installed_with(tool):
+    found = doctor_findings(BOX, said(**{tool: f"/usr/bin/{tool}"}), "mirage")
+    assert (found[0].state, found[0].detail, found[0].fix) == (
         FindingState.MISSING,
-        "installed with npm at the first mount",
+        f"installed with {tool} at the first mount",
         None,
     )
+
+
+def test_mirage_fuse_is_named_at_this_release_where_it_cannot_install():
     bare = doctor_findings(BOX, said(), "mirage")
     assert (bare[0].check, bare[0].fix) == (
         "mirage-fuse",
@@ -156,7 +160,9 @@ def test_an_unserved_machine_is_asked_only_of_its_cgroup(rows, detail):
 
 # A Mac mounts through macFUSE and has no cgroups to ask of.
 def test_a_mac_is_asked_for_macfuse_and_not_for_cgroups():
-    missing = doctor_findings(BOX, said(system="Darwin", uv="uv"), "mirage")
+    missing = doctor_findings(
+        BOX, said(system="Darwin", curl="/usr/bin/curl"), "mirage"
+    )
     assert shown(missing) == [
         ("mirage-fuse", FindingState.MISSING, None),
         ("macFUSE", FindingState.MISSING, "brew install --cask macfuse"),

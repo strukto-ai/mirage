@@ -4,7 +4,7 @@
 //! next header; a member whose data runs out ends it. Meta headers (GNU long
 //! names, pax records) shape the member after them.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde::Deserialize;
 
@@ -797,6 +797,10 @@ struct Run<'c, 'h> {
     /// Each directory member, its mode and time given once the run ends
     /// (`settle`).
     dirs: Vec<Landed>,
+    /// Each symbolic link by where it will stand, made once every member has
+    /// landed (`settle`), so none is written through one. GNU tar writes
+    /// through a link that stays in the extraction root.
+    links: BTreeMap<Vec<u8>, Pending>,
     /// The files this run gave a mode other than `FRESH_FILE`, which a later
     /// member of the same name wanting `FRESH_FILE` must set back.
     moded: HashSet<Vec<u8>>,
@@ -811,14 +815,184 @@ struct Landed {
     shown: Vec<u8>,
 }
 
+/// A link waiting to be made: what it holds, its name as tar shows it, and
+/// whether it can lead out of the extraction root, which no later member of
+/// its name displaces, as in tar.
+#[derive(Clone)]
+struct Pending {
+    target: Vec<u8>,
+    shown: Vec<u8>,
+    away: bool,
+}
+
 impl Run<'_, '_> {
+    /// Whether a link waiting to be made stands above `path`.
+    fn under_link(&self, path: &[u8]) -> bool {
+        let mut ends = path.iter().enumerate().filter(|&(_, &b)| b == b'/');
+        !self.links.is_empty() && ends.any(|(at, _)| self.links.contains_key(&path[..at]))
+    }
+
+    /// Let a member take the place of a link waiting at its path.
+    fn displace(&mut self, path: &[u8]) {
+        if self.links.get(path).is_some_and(|link| !link.away) {
+            self.links.remove(path);
+        }
+    }
+
+    /// Make a link in place of a file or a link, or of an empty directory
+    /// when `over` one: whether it was made, a failure said, and nothing
+    /// when a directory keeps it out.
+    async fn symlink(&mut self, path: &[u8], link: &Pending, over: bool) -> Option<bool> {
+        let ask = || Request::Symlink {
+            path: path.to_vec(),
+            target: link.target.clone(),
+        };
+        let (mut reply, _) = self.host.ask(ask()).await;
+        if reply.names(&["EEXIST"]) {
+            let path = path.to_vec();
+            let clear = if over {
+                Request::Rmdir { path }
+            } else {
+                Request::Unlink { path }
+            };
+            if !crate::request::failed(&self.host.ask(clear).await.0) {
+                reply = self.host.ask(ask()).await.0;
+            } else if !over {
+                return None;
+            }
+        }
+        let failed = crate::request::failed(&reply);
+        if failed {
+            let text = crate::request::failure_text(&reply);
+            self.unlinked(&link.shown, b"create symlink", &link.target, &text);
+        }
+        Some(!failed)
+    }
+
+    fn unlinked(&mut self, shown: &[u8], verb: &[u8], target: &[u8], text: &[u8]) {
+        let to = escaped(target);
+        self.say(
+            [
+                b"tar: ",
+                shown,
+                b": Cannot ",
+                verb,
+                b" to '",
+                &to,
+                b"': ",
+                text,
+            ]
+            .concat(),
+        );
+        self.failed = true;
+    }
+
+    /// Extract a link member at `path`: a symbolic link waits (`links`), and
+    /// a hard link is a copy of the member it names.
+    async fn link(&mut self, member: &Member, base: &[u8], path: Vec<u8>, shown: Vec<u8>) {
+        let config = self.config;
+        let hard = member.kind == Kind::Hard;
+        let scope = if hard { Scope::Hard } else { Scope::Symlink };
+        let target = config.transformed(&member.target, scope);
+        let away = !hard
+            && (target.starts_with(b"/") || target.split(|&b| b == b'/').any(|part| part == b".."));
+        let verb: &[u8] = if hard {
+            b"hard link"
+        } else {
+            b"create symlink"
+        };
+        if self.under_link(&path) {
+            return self.unlinked(&shown, verb, &target, b"Not a directory");
+        }
+        let stays = self.links.get(&path).is_some_and(|link| link.away);
+        if stays && away {
+            return;
+        }
+        if config.overwrites != Overwrites::Replace && self.taken(&path).await {
+            if config.overwrites == Overwrites::Keep && away {
+                self.cannot(&shown, "open", b"File exists");
+            } else if config.overwrites == Overwrites::Keep {
+                self.unlinked(&shown, verb, &target, b"File exists");
+            } else if config.verbose {
+                self.say([b"tar: ", &shown[..], b": skipping existing file"].concat());
+            }
+            return;
+        }
+        let parent = path[..path.iter().rposition(|&b| b == b'/').unwrap_or(0)].to_vec();
+        if !parent.is_empty() && parent != base {
+            if let Err((_, text)) = self.host.ensure(&mut self.made, &parent).await {
+                return self.unlinked(&shown, verb, &target, &text);
+            }
+        }
+        if stays {
+            return;
+        }
+        self.displace(&path);
+        if !hard {
+            let link = Pending {
+                target,
+                shown,
+                away,
+            };
+            self.links.insert(path, link);
+            return;
+        }
+        let named = |part: &&[u8]| !part.is_empty() && *part != b".";
+        let from = if config.absolute && target.starts_with(b"/") {
+            let parts = target.split(|&b| b == b'/').filter(named);
+            [b"/", &parts.collect::<Vec<_>>().join(&b'/')[..]].concat()
+        } else {
+            let name = trimmed(&target[prefix(&target).len()..]);
+            let parts = name.split(|&b| b == b'/').skip(config.strip).filter(named);
+            [base, b"/", &parts.collect::<Vec<_>>().join(&b'/')[..]].concat()
+        };
+        if let Some(link) = self.links.get(&from).cloned() {
+            self.links.insert(path, Pending { shown, ..link });
+            return;
+        }
+        let (reply, _) = self.host.ask(Request::Copy { from, to: path }).await;
+        if crate::request::failed(&reply) {
+            let text = crate::request::failure_text(&reply);
+            self.unlinked(&shown, verb, &target, &text);
+        }
+    }
+
     /// Give each directory member its mode once everything under it has
     /// landed, the last member of a path deciding and children before their
     /// parents, as tar does: a directory made read-only early would refuse
     /// what goes in it, and a parent closed first the change of its child.
+    /// Where each directory is and each link goes is found before the first
+    /// link is made, and a directory a link took the place of is left
+    /// alone, so nothing goes through a link of the archive. Every link is
+    /// made before the directories get their times, so making one changes
+    /// no time tar set.
     async fn settle(&mut self) {
+        let mut dirs = std::mem::take(&mut self.dirs);
+        let (mut found, mut links) = (HashMap::new(), Vec::new());
+        for (path, link) in std::mem::take(&mut self.links) {
+            let (parent, name) = path.split_at(path.iter().rposition(|&b| b == b'/').unwrap_or(0));
+            let place = [&self.place(&mut found, parent).await[..], name].concat();
+            links.push((place, link));
+        }
+        if !links.is_empty() {
+            for dir in &mut dirs {
+                dir.path = self.place(&mut found, &dir.path).await;
+            }
+        }
+        let mut over = Vec::new();
+        for (path, link) in links {
+            if self.symlink(&path, &link, false).await.is_none() {
+                over.push((path, link));
+            }
+        }
+        let mut taken = HashSet::new();
+        for (path, link) in over {
+            if self.symlink(&path, &link, true).await == Some(true) {
+                taken.insert(path);
+            }
+        }
         let mut last = HashMap::new();
-        for dir in std::mem::take(&mut self.dirs) {
+        for dir in dirs.into_iter().filter(|dir| !taken.contains(&dir.path)) {
             last.insert(dir.path.clone(), dir);
         }
         let mut dirs: Vec<Landed> = last.into_values().collect();
@@ -1028,9 +1202,10 @@ impl Run<'_, '_> {
         whole
     }
 
-    /// Whether anything stands at a path, a link to nothing included.
+    /// Whether anything stands at a path, a link to nothing or one waiting
+    /// to be made included.
     async fn taken(&self, path: &[u8]) -> bool {
-        if self.host.stat(path).await.is_some() {
+        if self.links.contains_key(path) || self.host.stat(path).await.is_some() {
             return true;
         }
         let path = path.to_vec();
@@ -1153,6 +1328,38 @@ impl Run<'_, '_> {
         parts
     }
 
+    /// Where a directory is past every link on the way, one looked up before
+    /// in `found`.
+    async fn place(&self, found: &mut HashMap<Vec<u8>, Vec<u8>>, dir: &[u8]) -> Vec<u8> {
+        let (mut name, mut place) = (Vec::new(), Vec::new());
+        for part in dir.split(|&b| b == b'/').filter(|part| !part.is_empty()) {
+            name = [&name[..], b"/", part].concat();
+            if let Some(known) = found.get(&name) {
+                place.clone_from(known);
+                continue;
+            }
+            place = [&place[..], b"/", part].concat();
+            let path = place.clone();
+            if self
+                .host
+                .ask(Request::Readlink { path })
+                .await
+                .0
+                .target
+                .is_some()
+            {
+                place.extend_from_slice(b"/.");
+                let parts = self.resolved(&place).await;
+                place = parts
+                    .iter()
+                    .flat_map(|part| [b"/", &part[..]].concat())
+                    .collect();
+            }
+            found.insert(name.clone(), place.clone());
+        }
+        place
+    }
+
     /// A hard link member against the two names in its place, as
     /// `--compare` holds one: each must stand, its own name first, and
     /// lead where the other does.
@@ -1253,7 +1460,30 @@ impl Run<'_, '_> {
             return self.compare(input, member, place, called).await;
         }
         match member.kind {
+            Kind::Dir | Kind::File | Kind::Other(_)
+                if !config.to_stdout && !parts.is_empty() && self.under_link(&path) =>
+            {
+                let verb: &[u8] = if member.kind == Kind::Dir {
+                    b": Cannot mkdir: "
+                } else {
+                    b": Cannot open: "
+                };
+                if config.verbose {
+                    host.print(&[&escaped(&member.name)[..], b"\n"].concat());
+                }
+                self.say([b"tar: ", &shown[..], verb, b"Not a directory"].concat());
+                self.failed = true;
+                input.skip(member.size).await
+            }
+            Kind::Link | Kind::Hard if !config.to_stdout && !parts.is_empty() => {
+                if config.verbose {
+                    host.print(&[&escaped(&member.name)[..], b"\n"].concat());
+                }
+                self.link(member, &base, path, shown).await;
+                input.skip(member.size).await
+            }
             Kind::Dir if !config.to_stdout && !parts.is_empty() => {
+                self.displace(&path);
                 match host.ensure(&mut self.made, &path).await {
                     Ok(()) => {
                         self.dirs.push(Landed {
@@ -1308,6 +1538,7 @@ impl Run<'_, '_> {
                     }
                     return input.skip(member.size).await;
                 }
+                self.displace(&path);
                 let parent = &parts[..parts.len() - 1];
                 if !parent.is_empty() {
                     let dir = [&base[..], b"/", &parent.join(&b'/')].concat();
@@ -1360,8 +1591,8 @@ impl Run<'_, '_> {
                 }
                 whole
             }
-            // A link, a device or a fifo is workspace state no backend
-            // holds, and a directory under -O lands nowhere.
+            // A device or a fifo is state no workspace holds, and under -O a
+            // link and a directory land nowhere.
             _ => input.skip(member.size).await,
         }
     }
@@ -1445,6 +1676,7 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
         },
         made: HashSet::new(),
         dirs: Vec::new(),
+        links: BTreeMap::new(),
         moded: HashSet::new(),
     };
     let (mut skipping, mut selected, mut cut) = (false, false, false);

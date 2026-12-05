@@ -384,6 +384,41 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "unset_expands_its_words",
+      "seq": 940169,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "A=1 B=2 C=3 D=4 E=5; names=\"A B\"; unset $names; for n in C; do unset \"$n\"; done; unset $(echo D) {E,F}; U=(x y z); i=1; unset \"U[$i]\" U[0]; none=; unset $none; echo \"rc=$? [$A$B$C$D$E] [${U[@]}]\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0 [] [z]\n",
+        "stderr": ""
+      }
     }
   ]
 }

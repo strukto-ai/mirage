@@ -12,11 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import io
 import os
 import pathlib
+import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import time
 import tomllib
 import uuid
@@ -32,6 +35,7 @@ from mirage.machine.constants import (
     ENCODE_OUTPUT,
     MIRAGE_FUSE_FIND,
     MIRAGE_FUSE_LINE,
+    MIRAGE_FUSE_PACKAGE,
     MIRAGE_FUSE_VERSION,
     MOUNT_GUARD,
     NOT_RUNNING_STATUS,
@@ -759,28 +763,31 @@ def test_sshfs_line_fails_when_it_cannot_install(tmp_path, tools, env):
     assert (code, calls) == (1, [])
 
 
-# Stand-ins for the installers MIRAGE_FUSE_LINE calls, on a PATH of their
-# own: each logs its call and, unless told to fail, puts a mirage-fuse
-# speaking this host's fsproto where it was asked to. npm, as npm does,
-# refuses to replace a file there without --force.
+# Stand-ins for the downloads MIRAGE_FUSE_LINE makes, on a PATH of their
+# own: each logs its call and prints the package, curl only its first 60
+# bytes when told to cut the download short.
 _FUSE = f'#!/bin/sh\necho "mirage-fuse 0 fsproto {FSPROTO_VERSION}"\n'
 _FAKE_INSTALLERS = {
-    "uv": (
-        '#!/bin/sh\necho "uv $* in $UV_TOOL_BIN_DIR" >> "$LOG"\n'
-        '[ -z "$UV_FAILS" ] || exit 1\n/bin/mkdir -p "$UV_TOOL_BIN_DIR"\n'
-        f"printf '%s' '{_FUSE}' > \"$UV_TOOL_BIN_DIR/mirage-fuse\"\n"
-        '/bin/chmod +x "$UV_TOOL_BIN_DIR/mirage-fuse"\n'
+    "curl": (
+        '#!/bin/sh\necho "curl $*" >> "$LOG"\n'
+        '[ -z "$CUT" ] || { /usr/bin/head -c 60 "$PACKAGE"; exit 18; }\n'
+        '/bin/cat "$PACKAGE"\n'
     ),
-    "npm": (
-        '#!/bin/sh\necho "npm $*" >> "$LOG"\nf=; p=\n'
-        "while [ $# -gt 0 ]; do case $1 in --force) f=1;; "
-        "--prefix) p=$2;; esac; shift; done\n"
-        '[ -e "$p/bin/mirage-fuse" ] && [ -z "$f" ] && exit 1\n'
-        '/bin/mkdir -p "$p/bin"\n'
-        f"printf '%s' '{_FUSE}' > \"$p/bin/mirage-fuse\"\n"
-        '/bin/chmod +x "$p/bin/mirage-fuse"\n'
-    ),
+    "wget": '#!/bin/sh\necho "wget $*" >> "$LOG"\n/bin/cat "$PACKAGE"\n',
 }
+
+
+def _mirage_fuse_package(tmp_path):
+    package = tmp_path / "package.tgz"
+    with tarfile.open(package, "w:gz") as tar:
+        for name, text in (("package.json", "{}"), ("bin/mirage-fuse", _FUSE)):
+            info = tarfile.TarInfo(f"package/{name}")
+            info.mode, info.size = 0o755, len(text)
+            tar.addfile(info, io.BytesIO(text.encode()))
+    (tmp_path / "bin").mkdir()
+    for name in ("mkdir", "tar", "gzip"):
+        (tmp_path / "bin" / name).symlink_to(shutil.which(name))
+    return str(package)
 
 
 def _mirage_fuse_line(tmp_path, tools, **env):
@@ -816,30 +823,7 @@ def test_mirage_fuse_line_leaves_a_machine_that_has_it_alone(tmp_path):
     fuse = tmp_path / "bin/mirage-fuse"
     fuse.write_text(_FUSE)
     fuse.chmod(0o755)
-    assert _mirage_fuse_line(tmp_path, ["uv", "npm"]) == (0, [])
-
-
-def test_mirage_fuse_line_installs_with_uv_into_mirages_folder(tmp_path):
-    code, calls = _mirage_fuse_line(tmp_path, ["uv", "npm"])
-    folder = tmp_path / "home/.mirage/bin"
-    assert code == 0
-    assert calls == [
-        f"uv tool install --force mirage-fuse=={MIRAGE_FUSE_VERSION} "
-        f"in {folder}"
-    ]
-    assert (folder / "mirage-fuse").is_file()
-
-
-def test_mirage_fuse_line_falls_back_to_npm(tmp_path):
-    code, calls = _mirage_fuse_line(tmp_path, ["uv", "npm"], UV_FAILS="1")
-    home = tmp_path / "home"
-    assert code == 0
-    assert calls == [
-        f"uv tool install --force mirage-fuse=={MIRAGE_FUSE_VERSION} "
-        f"in {home}/.mirage/bin",
-        f"npm install -g --force --prefix {home}/.mirage "
-        f"@struktoai/mirage-fuse@{MIRAGE_FUSE_VERSION}",
-    ]
+    assert _mirage_fuse_line(tmp_path, ["curl", "wget"]) == (0, [])
 
 
 def test_mirage_fuse_line_replaces_one_speaking_another_fsproto(tmp_path):
@@ -847,7 +831,8 @@ def test_mirage_fuse_line_replaces_one_speaking_another_fsproto(tmp_path):
     stale = tmp_path / "home/.mirage/bin/mirage-fuse"
     stale.write_text('#!/bin/sh\necho "mirage-fuse 0 fsproto 0"\n')
     stale.chmod(0o755)
-    code, calls = _mirage_fuse_line(tmp_path, ["npm"])
+    package = _mirage_fuse_package(tmp_path)
+    code, calls = _mirage_fuse_line(tmp_path, ["curl"], PACKAGE=package)
     assert code == 0
     assert len(calls) == 1
     assert "fsproto 0" not in stale.read_text()
@@ -873,7 +858,24 @@ def test_mirage_fuse_line_takes_the_path_one_past_a_stale_home_one(tmp_path):
     assert found.stdout == str(fuse)
 
 
-def test_mirage_fuse_line_fails_without_uv_or_npm(tmp_path):
+@pytest.mark.parametrize(
+    ("tool", "flags"), [("curl", "-fsSL"), ("wget", "-qO-")]
+)
+def test_mirage_fuse_line_unpacks_the_npm_package(tmp_path, tool, flags):
+    package = _mirage_fuse_package(tmp_path)
+    code, calls = _mirage_fuse_line(tmp_path, [tool], PACKAGE=package)
+    assert (code, calls) == (0, [f"{tool} {flags} {MIRAGE_FUSE_PACKAGE}"])
+    assert [p.name for p in (tmp_path / "home/.mirage").iterdir()] == ["bin"]
+
+
+def test_mirage_fuse_line_takes_wget_after_a_download_cut_short(tmp_path):
+    package = _mirage_fuse_package(tmp_path)
+    tools = ["curl", "wget"]
+    code, calls = _mirage_fuse_line(tmp_path, tools, PACKAGE=package, CUT="1")
+    assert (code, [call.split()[0] for call in calls]) == (0, tools)
+
+
+def test_mirage_fuse_line_fails_with_nothing_to_install_with(tmp_path):
     assert _mirage_fuse_line(tmp_path, []) == (1, [])
 
 

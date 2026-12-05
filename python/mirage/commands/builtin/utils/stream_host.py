@@ -37,7 +37,14 @@ from mirage.commands.quote import quote_text
 from mirage.context.session_context import current_caller
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
-from mirage.errors.fs import eisdir, eloop, enoent, exdev, strerror_of
+from mirage.errors.fs import (
+    eexist,
+    eisdir,
+    eloop,
+    enoent,
+    exdev,
+    strerror_of,
+)
 from mirage.errors.posix import posix_phrase
 from mirage.errors.render import fs_error_line
 from mirage.errors.types import FsCondition, OperationNotSupportedError
@@ -338,6 +345,10 @@ class StreamHost:
             )
         if op == "readlink":
             return await self._readlink(str(request["path"]))
+        if op == "symlink":
+            return await self._symlink(
+                str(request["path"]), str(request["target"])
+            )
         if op in ("copy", "rename"):
             return await self._move(
                 op, str(request["path"]), str(request["to"])
@@ -622,6 +633,23 @@ class StreamHost:
             return Served(_failure(exc))
         return Served({})
 
+    async def _symlink(self, name: str, target: str) -> Served:
+        """Make a link holding ``target``, refused where anything stands."""
+        if self.dispatch is None:
+            return Served({"fatal": "file output requires a workspace"})
+        path = PathSpec.from_str_path(text_view(name), cwd=self.cwd.virtual)
+        try:
+            try:
+                await self.dispatch("stat", path, nofollow=True)
+            except FileNotFoundError as exc:
+                logger.debug("nothing stands at %s: %s", path.virtual, exc)
+            else:
+                raise eexist(path)
+            await self.dispatch("symlink", path, target=text_view(target))
+        except WALK_ERRORS as exc:
+            return Served(_failure(exc))
+        return Served({})
+
     async def _move(self, op: str, source: str, target: str) -> Served:
         """Move a name, a link as itself, or keep a copy of a file as a
         rename would put it there (``_keep``)."""
@@ -651,6 +679,7 @@ class StreamHost:
             raise exdev(src)
         if self._where(src) == self._where(dst):
             return
+        original, _ = await self.dispatch("stat", src)
         try:
             standing, _ = await self.dispatch("stat", dst, nofollow=True)
         except FileNotFoundError as exc:
@@ -660,7 +689,6 @@ class StreamHost:
             if standing.type == FileType.DIRECTORY:
                 raise eisdir(dst)
             await self.dispatch("unlink", dst)
-        original, _ = await self.dispatch("stat", src)
         try:
             await self.dispatch("copy", src, dst=dst)
         except OperationNotSupportedError as exc:

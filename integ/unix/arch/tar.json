@@ -1448,6 +1448,96 @@
         "stdout": "d/\nd/f\ntar: missing: Cannot stat: No such file or directory\ng\ntar: Exiting with failure status due to previous errors\nrc=2\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "arch_tar_extracts_links",
+      "seq": 15700009,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/tl3/s/d /data/tl3/o && cd /data/tl3/s && echo one > a && echo x > d/x && ln -s a rel && ln -s /data/tl3/s/a abs && ln -s ../s/a up && ln -s d dl && tar -cf ../t.tar a d rel abs up dl && cd ../o && echo old > rel && tar -xvf ../t.tar; echo \"rc=$?\"; cat rel abs up dl/x; readlink rel abs up dl; tar -xkf ../t.tar rel; echo \"rc=$?\"; tar --skip-old-files -xvf ../t.tar rel; echo \"rc=$?\"; cd / && rm -r /data/tl3",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nd/\nd/x\nrel\nabs\nup\ndl\nrc=0\none\none\none\nx\na\n/data/tl3/s/a\n../s/a\nd\nrc=2\nrel\nrc=0\n",
+        "stderr": "tar: rel: Cannot create symlink to 'a': File exists\ntar: Exiting with failure status due to previous errors\ntar: rel: skipping existing file\n"
+      },
+      "flags": [
+        "c",
+        "x",
+        "f",
+        "v",
+        "k",
+        "skip-old-files"
+      ]
+    },
+    {
+      "id": "arch_tar_a_link_over_a_directory_changes_nothing_it_leads_to",
+      "seq": 15700010,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/tl4/s/d /data/tl4/o /data/tl4/v && cd /data/tl4/s && chmod 700 d && chmod 755 ../v && touch -d 2020-01-01T00:00:00Z ../v && tar -cf ../t.tar d && rmdir d && ln -s /data/tl4/v d && tar -rf ../t.tar d && cd ../o && tar -xpf ../t.tar; echo \"rc=$?\"; readlink d; stat -c '%a %Y' ../v; cd / && rm -r /data/tl4",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n/data/tl4/v\n755 1577836800\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "r",
+        "x",
+        "p",
+        "f"
+      ]
+    },
+    {
+      "id": "arch_tar_a_hard_link_finds_a_member_named_with_dots",
+      "seq": 15700011,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "(mkdir -p /data/tl5 && cd /data/tl5 && echo 'H4sIAAAAAAAC/+3WOw7DIBBF0amzClZg8xnBeiiipAqS7ew/xKUjOZWRE+5pRgK6x0MMY5aj2SqqrrPazkrFhWh9ilbf666uqBgrDTznJU/GyFTKsnfu2/6PKo/rRdCtYZyb9D+ltNN/u+2/D7X/PtP/4/O/n+D9/8g/JCvGtbic3ed/O2P+6nXN//jfSef5AwAAAAAAAAAAAAD+wwtkP7vfACgAAA==' | base64 -d > t.tgz && tar -xzf t.tgz; echo \"rc=$?\"; readlink h; cat g; cd / && rm -r /data/tl5)",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\na\none\n",
+        "stderr": ""
+      },
+      "flags": [
+        "x",
+        "z",
+        "f"
+      ]
+    },
+    {
+      "id": "arch_tar_a_link_leaves_its_directory_the_archived_time",
+      "seq": 15700012,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "mkdir -p /data/tl6/s/p/x /data/tl6/o && cd /data/tl6/s && touch -d 2020-01-01T00:00:00Z p && tar -cf ../t.tar p && rmdir p/x && ln -s target p/x && tar -rf ../t.tar p/x && cd ../o && tar -xf ../t.tar; echo \"rc=$?\"; stat -c '%F %Y' p; readlink p/x; cd / && rm -r /data/tl6",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\ndirectory 1577836800\ntarget\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "r",
+        "x",
+        "f"
+      ]
     }
   ]
 }

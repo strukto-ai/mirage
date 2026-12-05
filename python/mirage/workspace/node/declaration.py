@@ -131,6 +131,30 @@ async def _matched(
     return [word_text(item) for item in resolved]
 
 
+async def unset_words(
+    node: Any,
+    context: EvaluationContext,
+    execute_fn: Callable[..., Any],
+    registry: MountRegistry,
+    namespace: Namespace,
+    cs: CallStack | None,
+) -> list[str]:
+    """``unset``'s words after its keyword, expanded and matched as any
+    command's are: ``unset $names`` unsets each name.
+
+    Args:
+        node (Any): the ``unset_command`` node.
+        context (EvaluationContext): the evaluation's session and frame.
+        execute_fn (Callable): recursive execute for substitutions.
+        registry (MountRegistry): mount registry for glob resolution.
+        namespace (Namespace): addressing authority holding the links.
+        cs (CallStack | None): function-call scope, if any.
+    """
+    words = [c for c in node.children if c.type not in REDIRECT_NODE_TYPES]
+    fields = await expand_words(words[1:], context, execute_fn, cs)
+    return await _matched(fields, context.session, registry, namespace)
+
+
 async def execute_declaration(
     node: Any,
     context: EvaluationContext,

@@ -116,6 +116,11 @@ pub(crate) enum Request {
     Readlink {
         path: Vec<u8>,
     },
+    /// Make a link at `path` that holds `target`, nothing standing there.
+    Symlink {
+        path: Vec<u8>,
+        target: Vec<u8>,
+    },
     /// Make `to` a copy of file `from`, its bytes and permission bits,
     /// in place of whatever stood there.
     Copy {
@@ -348,6 +353,11 @@ impl Request {
             Request::Readlink { path } => {
                 put("op", "readlink".into());
                 put("path", latin1(path));
+            }
+            Request::Symlink { path, target } => {
+                put("op", "symlink".into());
+                put("path", latin1(path));
+                put("target", latin1(target));
             }
             Request::Copy { from, to } => {
                 put("op", "copy".into());

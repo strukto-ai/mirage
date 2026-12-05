@@ -63,11 +63,11 @@ def doctor_findings(
 
     A tool Mirage installs at the first mount (sshfs, and the fusermount
     it brings, through a package manager with root or sudo; mirage-fuse
-    with uv or npm) is missing with no fix; one it cannot install names
-    how to put it in the image. The host serves through sshfs under
-    ``ssh`` and through mirage-fuse under ``mirage`` and ``both``; a Mac
-    refuses ``ssh`` outright, so it is told to take ``mirage``, and what
-    that needs is checked instead.
+    with tar and curl or wget) is missing with no fix; one it cannot
+    install names how to put it in the image. The host serves through
+    sshfs under ``ssh`` and through mirage-fuse under ``mirage`` and
+    ``both``; a Mac refuses ``ssh`` outright, so it is told to take
+    ``mirage``, and what that needs is checked instead.
 
     Args:
         name (MachineName): the machine.
@@ -123,8 +123,7 @@ def doctor_findings(
     if "mirage-fuse" in serves:
         fuse = rows.get("mirage-fuse", "no")
         installer = next(
-            (t for t in ("uv", "npm") if _present(rows.get(t))),
-            None,
+            (t for t in ("curl", "wget") if _present(rows.get(t))), None
         )
         if _present(fuse):
             finding(
@@ -142,8 +141,8 @@ def doctor_findings(
             finding(
                 "mirage-fuse",
                 FindingState.MISSING,
-                f"none speaking fsproto {FSPROTO_VERSION}, and no uv or npm "
-                "to install one",
+                f"none speaking fsproto {FSPROTO_VERSION}, and no tar with "
+                "curl or wget to install one",
                 MIRAGE_FUSE_FIX,
             )
     if serves and darwin:

@@ -303,6 +303,14 @@ async def test_a_kept_copy_lands_as_a_rename_would_put_it() -> None:
     # file standing there, its mode kept.
     assert (files["/f.bak"], modes["/f.bak"]) == (b"body", 0o640)
     assert "unlink /f.bak" in calls
+    none = await host.serve(
+        {"op": "copy", "path": "/none", "to": "/f.bak"}, b""
+    )
+    assert none.reply == {
+        "error": "No such file or directory",
+        "errno": "ENOENT",
+    }
+    assert files["/f.bak"] == b"body"
     onto = await host.serve({"op": "copy", "path": "/f", "to": "/d"}, b"")
     assert onto.reply == {"error": "Is a directory", "errno": "EISDIR"}
     missing = await host.serve({"op": "readlink", "path": "/none"}, b"")
@@ -313,6 +321,43 @@ async def test_a_kept_copy_lands_as_a_rename_would_put_it() -> None:
     assert (
         await host.serve({"op": "readlink", "path": "/f"}, b"")
     ).reply == {}
+
+
+@pytest.mark.asyncio
+async def test_a_link_is_made_only_where_nothing_stands() -> None:
+    links: dict[str, str] = {}
+
+    async def dispatch(
+        name: str,
+        path: PathSpec,
+        /,
+        *,
+        report: OpReport | None = None,
+        **kwargs: Any,
+    ) -> tuple[None, IOResult]:
+        if name == "stat" and path.virtual == "/locked":
+            raise PermissionError(errno.EACCES, "Permission denied")
+        if name == "stat" and path.virtual != "/f":
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+        if name == "symlink":
+            links[path.virtual] = kwargs["target"]
+        return None, IOResult()
+
+    host = StreamHost([], _nothing, None, dispatch, ROOT_CWD)
+    replies = [
+        (
+            await host.serve(
+                {"op": "symlink", "path": path, "target": "../a"}, b""
+            )
+        ).reply
+        for path in ("/new", "/f", "/locked")
+    ]
+    assert replies == [
+        {},
+        {"error": "File exists", "errno": "EEXIST"},
+        {"error": "Permission denied", "errno": "EACCES"},
+    ]
+    assert links == {"/new": "../a"}
 
 
 async def _kilobyte(path: PathSpec) -> int:
