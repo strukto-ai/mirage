@@ -2533,6 +2533,159 @@ GNU_TAIL = [
         "",
         0,
     ),
+    # GNU's option loop checks each value as it takes it and stops at the
+    # first word getopt refuses, so a bad value typed before that word is
+    # the one refused; typed after it, or valid, the word is.
+    (
+        "tail --follow= --nope",
+        "",
+        "tail: ambiguous argument '' for '--follow'\n"
+        "Valid arguments are:\n"
+        "  - 'descriptor'\n"
+        "  - 'name'\n"
+        "Try 'tail --help' for more information.\n",
+        1,
+    ),
+    (
+        "tail --follow=bogus --follow=name",
+        "",
+        "tail: invalid argument 'bogus' for '--follow'\n"
+        "Valid arguments are:\n"
+        "  - 'descriptor'\n"
+        "  - 'name'\n"
+        "Try 'tail --help' for more information.\n",
+        1,
+    ),
+    (
+        "tail --follow=bogus --follow=name --nope",
+        "",
+        "tail: invalid argument 'bogus' for '--follow'\n"
+        "Valid arguments are:\n"
+        "  - 'descriptor'\n"
+        "  - 'name'\n"
+        "Try 'tail --help' for more information.\n",
+        1,
+    ),
+    (
+        "tail --follow=bogus --nope",
+        "",
+        "tail: invalid argument 'bogus' for '--follow'\n"
+        "Valid arguments are:\n"
+        "  - 'descriptor'\n"
+        "  - 'name'\n"
+        "Try 'tail --help' for more information.\n",
+        1,
+    ),
+    (
+        "tail --follow=bogus -n",
+        "",
+        "tail: invalid argument 'bogus' for '--follow'\n"
+        "Valid arguments are:\n"
+        "  - 'descriptor'\n"
+        "  - 'name'\n"
+        "Try 'tail --help' for more information.\n",
+        1,
+    ),
+    (
+        "tail --follow=bogus -n x",
+        "",
+        "tail: invalid argument 'bogus' for '--follow'\n"
+        "Valid arguments are:\n"
+        "  - 'descriptor'\n"
+        "  - 'name'\n"
+        "Try 'tail --help' for more information.\n",
+        1,
+    ),
+    (
+        "tail --follow=name --nope",
+        "",
+        "tail: unrecognized option '--nope'\n"
+        "Try 'tail --help' for more information.\n",
+        1,
+    ),
+    (
+        "tail --max-unchanged-stats=x --nope",
+        "",
+        "tail: invalid maximum number of unchanged stats between opens: 'x'\n",
+        1,
+    ),
+    (
+        "tail --nope --follow=bogus",
+        "",
+        "tail: unrecognized option '--nope'\n"
+        "Try 'tail --help' for more information.\n",
+        1,
+    ),
+    (
+        "tail --pid=x --nope",
+        "",
+        "tail: invalid PID: 'x'\n",
+        1,
+    ),
+    (
+        "tail -c x --nope",
+        "",
+        "tail: invalid number of bytes: 'x'\n",
+        1,
+    ),
+    (
+        "tail -c y -n x",
+        "",
+        "tail: invalid number of bytes: 'y'\n",
+        1,
+    ),
+    (
+        "tail -f --follow=bogus --nope",
+        "",
+        "tail: invalid argument 'bogus' for '--follow'\n"
+        "Valid arguments are:\n"
+        "  - 'descriptor'\n"
+        "  - 'name'\n"
+        "Try 'tail --help' for more information.\n",
+        1,
+    ),
+    (
+        "tail -f -n x --nope",
+        "",
+        "tail: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "tail -n 1 -n x",
+        "",
+        "tail: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "tail -n x --follow=bogus",
+        "",
+        "tail: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "tail -n x --nope",
+        "",
+        "tail: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "tail -n x -c y",
+        "",
+        "tail: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "tail -s x --nope",
+        "",
+        "tail: invalid number of seconds: 'x'\n",
+        1,
+    ),
+    (
+        "tail -s x --pid=y",
+        "",
+        "tail: invalid number of seconds: 'x'\n",
+        1,
+    ),
 ]
 
 

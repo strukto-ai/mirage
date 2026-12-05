@@ -14,6 +14,7 @@ from mirage.commands.spec.types import FlagValue
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
+from mirage.vfs.ram import RAMVFS
 from tests.fixtures.fault_ram import FaultRAM
 
 
@@ -276,6 +277,215 @@ async def test_uniq_refusals_answer_as_gnu_does(
     # user, each line in a fresh directory after a chmod that makes its
     # refusals; here the mount refuses the same calls instead.
     ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+# Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a fresh
+# directory. GNU's option loop checks each count, method word and operand as
+# it takes it and stops at the first word getopt refuses, so a bad one typed
+# before that word is the one refused; typed after it, or valid, the word is.
+GNU_UNIQ = [
+    (
+        "uniq --all-repeated=bogus --nope",
+        "",
+        "uniq: invalid argument 'bogus' for '--all-repeated'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'prepend'\n"
+        "  - 'separate'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --all-repeated=bogus -D --nope",
+        "",
+        "uniq: invalid argument 'bogus' for '--all-repeated'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'prepend'\n"
+        "  - 'separate'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --group --nope",
+        "",
+        "uniq: unrecognized option '--nope'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --group -c --nope",
+        "",
+        "uniq: unrecognized option '--nope'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --group= --nope",
+        "",
+        "uniq: ambiguous argument '' for '--group'\n"
+        "Valid arguments are:\n"
+        "  - 'prepend'\n"
+        "  - 'append'\n"
+        "  - 'separate'\n"
+        "  - 'both'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --group=a --nope",
+        "",
+        "uniq: unrecognized option '--nope'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --group=bogus --group=both",
+        "",
+        "uniq: invalid argument 'bogus' for '--group'\n"
+        "Valid arguments are:\n"
+        "  - 'prepend'\n"
+        "  - 'append'\n"
+        "  - 'separate'\n"
+        "  - 'both'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --group=bogus --group=both --nope",
+        "",
+        "uniq: invalid argument 'bogus' for '--group'\n"
+        "Valid arguments are:\n"
+        "  - 'prepend'\n"
+        "  - 'append'\n"
+        "  - 'separate'\n"
+        "  - 'both'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --group=bogus --nope",
+        "",
+        "uniq: invalid argument 'bogus' for '--group'\n"
+        "Valid arguments are:\n"
+        "  - 'prepend'\n"
+        "  - 'append'\n"
+        "  - 'separate'\n"
+        "  - 'both'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --group=bogus -f",
+        "",
+        "uniq: invalid argument 'bogus' for '--group'\n"
+        "Valid arguments are:\n"
+        "  - 'prepend'\n"
+        "  - 'append'\n"
+        "  - 'separate'\n"
+        "  - 'both'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --group=bogus -f x",
+        "",
+        "uniq: invalid argument 'bogus' for '--group'\n"
+        "Valid arguments are:\n"
+        "  - 'prepend'\n"
+        "  - 'append'\n"
+        "  - 'separate'\n"
+        "  - 'both'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --group=both --nope",
+        "",
+        "uniq: unrecognized option '--nope'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq --nope --group=bogus",
+        "",
+        "uniq: unrecognized option '--nope'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq -D --all-repeated=bogus --nope",
+        "",
+        "uniq: invalid argument 'bogus' for '--all-repeated'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'prepend'\n"
+        "  - 'separate'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq -c --group --nope",
+        "",
+        "uniq: unrecognized option '--nope'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq -f x --group=bogus",
+        "",
+        "uniq: x: invalid number of fields to skip\n",
+        1,
+    ),
+    (
+        "uniq -f x --nope",
+        "",
+        "uniq: x: invalid number of fields to skip\n",
+        1,
+    ),
+    (
+        "uniq -s x --nope",
+        "",
+        "uniq: x: invalid number of bytes to skip\n",
+        1,
+    ),
+    (
+        "uniq -w x --nope",
+        "",
+        "uniq: x: invalid number of bytes to compare\n",
+        1,
+    ),
+    (
+        "uniq a b c --nope",
+        "",
+        "uniq: extra operand 'c'\nTry 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq a b c -f x",
+        "",
+        "uniq: extra operand 'c'\nTry 'uniq --help' for more information.\n",
+        1,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_UNIQ)
+async def test_uniq_answers_as_gnu_coreutils_does(
+    line, stdout, stderr, status
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     try:
         await ws.shell("cd /data")
         io = await ws.shell(line)

@@ -1184,6 +1184,247 @@ GNU_DU = [
         "",
         0,
     ),
+    # du's option loop goes on past each word getopt refuses: each is
+    # reported in turn with a bad depth, a bad -t, -B or --time ends the
+    # loop, and the hint follows.
+    (
+        "du --all=x --nope",
+        "",
+        "du: option '--all' doesn't allow an argument\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --ex --nope",
+        "",
+        "du: option '--ex' is ambiguous; possibilities: '--exclude' "
+        "'--exclude-from'\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --exclude",
+        "",
+        "du: option '--exclude' requires an argument\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --max-depth=1 --nope",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --max-depth=x --nope",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope --bogus",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: unrecognized option '--bogus'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope --exclude",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: option '--exclude' requires an argument\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope --time=bogus",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope -B x",
+        "",
+        "du: unrecognized option '--nope'\ndu: invalid -B argument 'x'\n",
+        1,
+    ),
+    (
+        "du --nope -d",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: option requires an argument -- 'd'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope -d x",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: invalid maximum depth 'x'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope -s -a",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --time-style=bogus --nope",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --time-style=bogus --time --nope",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --time=atime --nope",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --time=bogus --nope",
+        "",
+        "du: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --time=bogus -d",
+        "",
+        "du: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -B x --nope",
+        "",
+        "du: invalid -B argument 'x'\n",
+        1,
+    ),
+    (
+        "du -d",
+        "",
+        "du: option requires an argument -- 'd'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x --exclude",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: option '--exclude' requires an argument\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x --nope",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x --nope --time=bogus",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: unrecognized option '--nope'\n"
+        "du: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x --nope a",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x --time=bogus",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x -d y --nope",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: invalid maximum depth 'y'\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x -t y --nope",
+        "",
+        "du: invalid maximum depth 'x'\ndu: invalid -t argument 'y'\n",
+        1,
+    ),
+    (
+        "du -d x -y",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: invalid option -- 'y'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -s -a --nope",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -t x --nope",
+        "",
+        "du: invalid -t argument 'x'\n",
+        1,
+    ),
+    (
+        "du -y",
+        "",
+        "du: invalid option -- 'y'\nTry 'du --help' for more information.\n",
+        1,
+    ),
 ]
 
 

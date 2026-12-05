@@ -162,12 +162,13 @@ class ParsedArgs:
     # renderer tells them apart by the tag.
     option_error_kinds: list[str] = field(default_factory=list)
     # How many tape entries (``flags.occurrences``) the scan had read when
-    # it made its first refusal, None for a line it did not refuse. GNU's
+    # it made each refusal, one per ``option_error_kinds`` tag. GNU's
     # getopt loop stops at the first word it refuses, after it has taken
     # every option before it, so a program that checks its own options in
     # the order typed (sort) reads these first: `sort --sort=bogus -S`
-    # refuses the word, not the missing value.
-    refused_at: int | None = None
+    # refuses the word, not the missing value. du's loop goes on past
+    # each one, so it reads them all.
+    refused_at: list[int] = field(default_factory=list)
     needs_value_options: list[str] = field(default_factory=list)
     # Values outside a declared choices set, in scan order. The two
     # lists are the two wordings GNU picks between and the kinds tape
@@ -235,13 +236,13 @@ class _Refusals:
     refusal also drops its tag (``int``, ``float``, ``value``) there,
     beside the scan's own tags, so the reporter can tell which list holds
     the FIRST refusal on the line, the one GNU stops at. ``tape`` is the
-    flags' occurrence tape and ``at`` how many entries it held when the
-    first refusal was made.
+    flags' occurrence tape and ``at`` how many entries it held when each
+    refusal was made.
     """
 
     kinds: list[str]
     tape: list[tuple[str, str | bool | int]] = field(default_factory=list)
-    at: int | None = None
+    at: list[int] = field(default_factory=list)
     ints: list[tuple[str, str]] = field(default_factory=list)
     floats: list[tuple[str, str]] = field(default_factory=list)
     values: list[tuple[str, str, WordChoices]] = field(default_factory=list)
@@ -250,13 +251,12 @@ class _Refusals:
     )
 
     def refuse(self, kind: str) -> None:
-        """Tag one refusal, and at the first keep how far the tape got.
+        """Tag one refusal and keep how far the tape got.
 
         Args:
             kind (str): the refusal's tag.
         """
-        if self.at is None:
-            self.at = len(self.tape)
+        self.at.append(len(self.tape))
         self.kinds.append(kind)
 
 

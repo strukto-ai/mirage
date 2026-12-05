@@ -60,7 +60,7 @@ from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused
 from mirage.rs.stream import open_stream
 from mirage.runtime.types import DispatchFn
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, from_byte_view
 from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
@@ -1346,20 +1346,24 @@ def _typed(fl: FlagView, *names: str) -> list[str | None]:
     ]
 
 
-def _typed_options(fl: FlagView) -> list[JsonValue]:
+def _typed_options(
+    fl: FlagView, occurrences: Sequence[tuple[str, FlagValue]]
+) -> list[JsonValue]:
     """diff's checked options in the order typed, ``[name, value]`` each:
     a bare option's value None, a file's the word typed, and any other
     one character per byte.
 
     Args:
         fl (FlagView): the parsed flags.
+        occurrences (Sequence[tuple[str, FlagValue]]): the options in
+            ``_TYPED`` that were read, in the order typed.
     """
     words = {
         option: iter(_name(path) for path in fl.as_paths(option))
         for option in _WORDS
     }
     typed: list[JsonValue] = []
-    for name, value in fl.occurrences(*_TYPED):
+    for name, value in occurrences:
         if value in (None, False):
             continue
         if name in words:
@@ -1436,6 +1440,36 @@ def _excludes(
     )
 
 
+def loop_refusal(
+    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
+) -> tuple[bytes, int] | None:
+    """What diff refuses among the options typed before a refused word.
+
+    diffutils checks each option as its getopt loop takes it, and the
+    loop stops at the first word getopt refuses, so `diff --color=bogus
+    --nope a b` refuses the color and `diff -u -c --nope a b` the second
+    style. A pattern is compiled as bytes here, where the line's own run
+    reads it in the session's locale.
+
+    Args:
+        flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
+        refusals (Sequence[tuple[int, str]]): the parser's refusals, each
+            as how many tape entries it read before it and the line getopt
+            printed for it; diff's loop stops at the first.
+
+    Returns:
+        tuple[bytes, int] | None: diff's stderr and exit status, or None
+            when nothing before the word is refused.
+    """
+    fl = FlagView(flags, spec=SPECS["diff"])
+    typed = _typed_options(fl, fl.occurrences_before(refusals[0][0], *_TYPED))
+    try:
+        open_stream("diff", {"typed": typed, "utf8": False})
+    except StreamRefusal as refusal:
+        return from_byte_view(f"{refusal.message}\n"), refusal.status
+    return None
+
+
 def parse_flags(
     flags: Mapping[str, FlagValue], utf8: bool = False
 ) -> DiffFlags | IOResult:
@@ -1453,7 +1487,7 @@ def parse_flags(
         DiffFlags | IOResult: the flags, or diff's refusal, exit 2.
     """
     fl = FlagView(flags, spec=SPECS["diff"])
-    settled = _settle(_typed_options(fl), utf8)
+    settled = _settle(_typed_options(fl, fl.occurrences(*_TYPED)), utf8)
     if isinstance(settled, IOResult):
         return settled
     ignore_lines = fl.as_list("ignore_matching_lines")

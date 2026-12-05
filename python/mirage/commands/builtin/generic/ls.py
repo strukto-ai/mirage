@@ -34,6 +34,7 @@ from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
+from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.classify import is_entry_error
@@ -43,7 +44,7 @@ from mirage.errors.posix import posix_phrase
 from mirage.errors.types import DotWalkError, DotWalkLoop, FsCondition
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs import open_stream
-from mirage.rs.scan import scan, scanned
+from mirage.rs.scan import loop_refused, scan, scanned
 from mirage.shell.bytes import decode_text, encode_text, text_view
 from mirage.types import (
     LINK_TARGET_KEY,
@@ -231,25 +232,54 @@ class LsValues:
     warnings: tuple[str, ...]
 
 
-def _tape(fl: FlagView, names: Sequence[str]) -> list[tuple[str, str]]:
+def _tape(
+    occurrences: Sequence[tuple[str, FlagValue]],
+) -> list[tuple[str, str]]:
     """The typed options as the scan reads them: a switch empty, except
     the bare spelling of an option that takes ``WHEN``, which is the word
-    GNU reads it as and stays apart from an explicit empty value.
+    GNU reads it as and stays apart from an explicit empty value, and
+    ``--dired``, which lists long.
 
     Args:
-        fl (FlagView): the ls flag view.
-        names (Sequence[str]): the options to read.
+        occurrences (Sequence[tuple[str, FlagValue]]): the options read,
+            in the order typed.
     """
     return [
         (
-            dest,
+            "args_l" if dest == "dired" else dest,
             "always"
             if value is True and dest in _BARE_ALWAYS
             else (value if isinstance(value, str) else ""),
         )
-        for dest, value in fl.occurrences(*names)
+        for dest, value in occurrences
         if value is not False
     ]
+
+
+def loop_refusal(
+    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
+) -> tuple[bytes, int] | None:
+    """What ls refuses among the options typed before a refused word.
+
+    GNU ls checks each word, width and size as its getopt loop takes it,
+    and the loop stops at the first word getopt refuses, so `ls
+    --sort=bogus --nope` refuses the word, exit 1, and `ls -w x --nope`
+    the width, exit 2. ``--time-style`` is read once the loop is done, so
+    `ls --time-style=bogus --nope` refuses only the option.
+
+    Args:
+        flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
+        refusals (Sequence[tuple[int, str]]): the parser's refusals, each
+            as how many tape entries it read before it and the line getopt
+            printed for it; ls's loop stops at the first.
+
+    Returns:
+        tuple[bytes, int] | None: ls's stderr and exit status, or None
+            when nothing before the word is refused.
+    """
+    fl = FlagView(flags, spec=SPECS["ls"])
+    typed = _tape(fl.occurrences_before(refusals[0][0], *_SCANNED))
+    return loop_refused("ls", [*typed, (REFUSED, "")])
 
 
 def scan_values(
@@ -274,10 +304,7 @@ def scan_values(
         UsageError: the first value ls refuses, in its words and with its
             exit status.
     """
-    tape = [
-        ("args_l" if dest == "dired" else dest, value)
-        for dest, value in _tape(fl, names)
-    ]
+    tape = _tape(fl.occurrences(*names))
     if default_format is not None and not fl.typed_order(*_FORMAT_DESTS):
         tape.insert(0, (default_format, ""))
     if env is not None:

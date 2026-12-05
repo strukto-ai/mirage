@@ -4997,6 +4997,174 @@ GNU_DIFF = [
         "",
         0,
     ),
+    # GNU's option loop checks each value as it takes it and stops at the
+    # first word getopt refuses, so a bad value typed before that word is
+    # the one refused; typed after it, or valid, the word is.
+    (
+        "diff --color=auto --nope a b",
+        "",
+        "diff: unrecognized option '--nope'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --color=bogus --nope a b",
+        "",
+        "diff: invalid color 'bogus'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --color=bogus -U a b",
+        "",
+        "diff: invalid color 'bogus'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --color=bogus -U x a b",
+        "",
+        "diff: invalid color 'bogus'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --horizon-lines=x --nope a b",
+        "",
+        "diff: invalid horizon length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --label=a --label=b --label=c --nope a b",
+        "",
+        "diff: too many file label options\n",
+        2,
+    ),
+    (
+        "diff --line-format='%q' --nope a b",
+        "",
+        "diff: unrecognized option '--nope'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --nope --color=bogus a b",
+        "",
+        "diff: unrecognized option '--nope'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --nope --nope2 a b",
+        "",
+        "diff: unrecognized option '--nope'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --old-group-format='%q' --nope a b",
+        "",
+        "diff: unrecognized option '--nope'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --tabsize=0 --nope a b",
+        "",
+        "diff: invalid tabsize '0'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --tabsize=x --nope a b",
+        "",
+        "diff: invalid tabsize 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff --width=x --nope a b",
+        "",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff -C x --nope a b",
+        "",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff -D x -u --nope a b",
+        "",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff -F '\\(' --nope a b",
+        "",
+        "diff: \\(: Unmatched ( or \\(\n",
+        2,
+    ),
+    (
+        "diff -I '\\(' --nope a b",
+        "",
+        "diff: \\(: Unmatched ( or \\(\n",
+        2,
+    ),
+    (
+        "diff -S a -S b --nope a b",
+        "",
+        "diff: conflicting -S option value 'b'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff -U x --color=bogus a b",
+        "",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff -U x --nope a b",
+        "",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff -U x -y a b",
+        "",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff -W 0 --nope a b",
+        "",
+        "diff: invalid width '0'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff -W x --nope a b",
+        "",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "diff -u -c --nope a b",
+        "",
+        "diff: conflicting output style options\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
 ]
 
 

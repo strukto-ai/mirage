@@ -26,7 +26,9 @@ from mirage.commands.builtin.utils.paths import vfs_stat_path, virtual_key
 from mirage.commands.builtin.utils.strftime import gnu_strftime
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
+from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint
 from mirage.context.session_context import current_caller
 from mirage.errors.constants import FS_ERRORS
@@ -37,7 +39,7 @@ from mirage.errors.types import DotWalkError, FsCondition
 from mirage.io.types import ByteSource, IOResult, PathRecord
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.glob import any_tail_matcher
-from mirage.rs.scan import refused, scan
+from mirage.rs.scan import loop_refused, refused, scan
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileStat, Follow, LineFacts, LsTimeKind, PathSpec
 from mirage.utils.dates import iso_timestamp
@@ -58,6 +60,24 @@ Newest = tuple[float, str]
 
 _HINT = "Try 'du --help' for more information.\n"
 _TIMES = {"atime": LsTimeKind.ATIME, "ctime": LsTimeKind.CTIME}
+# What du's scan reads where it was typed: the depth and the switches it
+# conflicts with, the units, the threshold and the time word.
+_SCANNED = (
+    "max_depth",
+    "summarize",
+    "all",
+    "human_readable",
+    "si",
+    "bytes",
+    "apparent_size",
+    "k",
+    "m",
+    "block_size",
+    "inodes",
+    "t",
+    "threshold",
+    "time",
+)
 
 _STDIN_NAME = "-"
 
@@ -140,6 +160,57 @@ class DuOutput:
     notes: list[tuple[int, bytes]] = field(default_factory=list)
 
 
+def _typed_options(
+    occurrences: Sequence[tuple[str, FlagValue]],
+) -> list[tuple[str, str]]:
+    """The options du's scan reads, in the order typed: a switch empty,
+    and a ``--time`` with no word, which only asks for the time column,
+    left out.
+
+    Args:
+        occurrences (Sequence[tuple[str, FlagValue]]): the options read.
+    """
+    return [
+        (name, value if isinstance(value, str) else "")
+        for name, value in occurrences
+        if value is not False and not (name == "time" and value is True)
+    ]
+
+
+def loop_refusal(
+    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
+) -> tuple[bytes, int] | None:
+    """What du reports of a line whose words getopt refused.
+
+    GNU du's option loop goes on past a word getopt refuses: getopt
+    prints its line there and the loop reads on, a bad depth is reported
+    in its turn, and a bad ``-t``, ``-B`` or ``--time`` ends it. Once
+    the loop is done the help hint follows, exit 1, so `du --nope
+    --bogus` reports both words, `du -d x --nope` the depth first and
+    `du --nope --time=bogus` the word after the option. A file ``-X``
+    names is read later here, so what reading it reports is not among
+    them.
+
+    Args:
+        flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
+        refusals (Sequence[tuple[int, str]]): the parser's refusals, each
+            as how many tape entries it read before it and the line getopt
+            printed for it.
+
+    Returns:
+        tuple[bytes, int] | None: du's stderr and exit status.
+    """
+    fl = FlagView(flags, spec=SPECS["du"])
+    typed: list[tuple[str, str]] = []
+    read: list[tuple[str, FlagValue]] = []
+    for at, line in refusals:
+        before = fl.occurrences_before(at, *_SCANNED)
+        typed += [*_typed_options(before[len(read) :]), (REFUSED, line)]
+        read = before
+    typed += _typed_options(fl.occurrences(*_SCANNED)[len(read) :])
+    return loop_refused("du", typed)
+
+
 def parse_flags(ctx: Context) -> DuFlags | IOResult:
     """du's options, ``--max-depth`` and its conflicts with ``-s`` and
     ``-a`` read by mirage-rs before any operand is resolved.
@@ -154,25 +225,9 @@ def parse_flags(ctx: Context) -> DuFlags | IOResult:
         DuFlags | IOResult: the flags, or du's refusal.
     """
     fl = FlagView(ctx.flags, spec=SPECS["du"])
-    typed = fl.texts(
-        "max_depth",
-        "summarize",
-        "all",
-        "human_readable",
-        "si",
-        "bytes",
-        "apparent_size",
-        "k",
-        "m",
-        "block_size",
-        "inodes",
-        "t",
-        "threshold",
-    )
+    typed = _typed_options(fl.occurrences(*_SCANNED))
     when = fl.raw("time")
     timed = when is not None and when is not False
-    if isinstance(when, str):
-        typed.append(("time", when))
     style = fl.as_str("time_style")
     if style is None and ctx.env is not None:
         style = ctx.env.get("TIME_STYLE")

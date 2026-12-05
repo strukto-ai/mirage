@@ -41,7 +41,7 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { refused, scan } from '../../../rs/scan.ts'
 import { fromByteView } from '../../../shell/bytes.ts'
 import { OPERAND, REFUSED } from '../../spec/constants.ts'
-import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
+import { FlagView } from '../../spec/flag_view.ts'
 import { type FlagValue } from '../../spec/types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { usageHint } from '../../spec/usage.ts'
@@ -229,9 +229,9 @@ function typedOptions(
 
 /**
  * What sort refuses among the options typed before a refused word: its stderr
- * and exit status, or null when nothing before the word is refused. `read` is
- * how many tape entries the parser read before its first refusal
- * (`ParsedArgs.refusedAt`).
+ * and exit status, or null when nothing before the word is refused.
+ * `refusals` are the parser's, each as how many tape entries it read before it
+ * and the line getopt printed for it; sort's loop stops at the first.
  *
  * GNU sort checks each option as its getopt loop takes it, and the loop stops
  * at the first word getopt refuses, so `sort --sort=bogus -S` refuses the
@@ -242,12 +242,10 @@ function typedOptions(
  */
 export function loopRefusal(
   bag: Record<string, FlagValue>,
-  read: number,
+  refusals: readonly (readonly [number, string])[],
 ): [Uint8Array, number] | null {
-  const cut = flagOccurrences(bag)
-    .slice(0, read)
-    .filter(([name]) => (GRAMMAR as readonly string[]).includes(name)).length
   const fl = new FlagView(bag, specOf('sort'))
+  const cut = fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...GRAMMAR).length
   try {
     scan('sort', typedOptions(fl, [], undefined, false, cut))
   } catch (error) {

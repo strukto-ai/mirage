@@ -53,9 +53,9 @@ export interface ParsedCommand {
   missingRequiredOptions: string[]
   oldOptionNeedsValue: string | null
   oldOptionRefusal: string | null
-  // The parse's `refusedAt`: how many tape entries precede its first
-  // refusal, for a program whose own option loop reads them first.
-  refusedAt: number | null
+  // The parse's `refusedAt`: how many tape entries precede each of its
+  // refusals, for a program whose own option loop reads them first.
+  refusedAt: readonly number[]
   // Only a CLI reads these two: the display names of required operand
   // slots the line left empty, and the dests it actually typed in scan
   // order. Both feed a usage line rendered in another program's

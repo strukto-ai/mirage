@@ -1961,6 +1961,79 @@ it.each([
   ['seq 1 2000 > f; tail -n 99999999999999999999 f | wc -l; echo rc=$?', '2000\nrc=0\n', '', 0],
   ['seq 1 2000 > f; tail - f | wc -l; echo rc=$?', '13\nrc=0\n', '', 0],
   ['seq 1 2000 | tail - | wc -l; echo rc=$?', '10\nrc=0\n', '', 0],
+  // GNU's option loop checks each value as it takes it and stops at the
+  // first word getopt refuses, so a bad value typed before that word is
+  // the one refused; typed after it, or valid, the word is.
+  [
+    'tail --follow= --nope',
+    '',
+    "tail: ambiguous argument '' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\n",
+    1,
+  ],
+  [
+    'tail --follow=bogus --follow=name',
+    '',
+    "tail: invalid argument 'bogus' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\n",
+    1,
+  ],
+  [
+    'tail --follow=bogus --follow=name --nope',
+    '',
+    "tail: invalid argument 'bogus' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\n",
+    1,
+  ],
+  [
+    'tail --follow=bogus --nope',
+    '',
+    "tail: invalid argument 'bogus' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\n",
+    1,
+  ],
+  [
+    'tail --follow=bogus -n',
+    '',
+    "tail: invalid argument 'bogus' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\n",
+    1,
+  ],
+  [
+    'tail --follow=bogus -n x',
+    '',
+    "tail: invalid argument 'bogus' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\n",
+    1,
+  ],
+  [
+    'tail --follow=name --nope',
+    '',
+    "tail: unrecognized option '--nope'\nTry 'tail --help' for more information.\n",
+    1,
+  ],
+  [
+    'tail --max-unchanged-stats=x --nope',
+    '',
+    "tail: invalid maximum number of unchanged stats between opens: 'x'\n",
+    1,
+  ],
+  [
+    'tail --nope --follow=bogus',
+    '',
+    "tail: unrecognized option '--nope'\nTry 'tail --help' for more information.\n",
+    1,
+  ],
+  ['tail --pid=x --nope', '', "tail: invalid PID: 'x'\n", 1],
+  ['tail -c x --nope', '', "tail: invalid number of bytes: 'x'\n", 1],
+  ['tail -c y -n x', '', "tail: invalid number of bytes: 'y'\n", 1],
+  [
+    'tail -f --follow=bogus --nope',
+    '',
+    "tail: invalid argument 'bogus' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\n",
+    1,
+  ],
+  ['tail -f -n x --nope', '', "tail: invalid number of lines: 'x'\n", 1],
+  ['tail -n 1 -n x', '', "tail: invalid number of lines: 'x'\n", 1],
+  ['tail -n x --follow=bogus', '', "tail: invalid number of lines: 'x'\n", 1],
+  ['tail -n x --nope', '', "tail: invalid number of lines: 'x'\n", 1],
+  ['tail -n x -c y', '', "tail: invalid number of lines: 'x'\n", 1],
+  ['tail -s x --nope', '', "tail: invalid number of seconds: 'x'\n", 1],
+  ['tail -s x --pid=y', '', "tail: invalid number of seconds: 'x'\n", 1],
 ])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

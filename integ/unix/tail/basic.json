@@ -174,6 +174,41 @@
         "stdout": "4\n5\n5\n4\n5\nrc=0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "tail_refuses_what_its_option_loop_reads_before_a_refused_word",
+      "seq": 615031,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "tail --follow=bogus --nope; echo rc=$?; tail --nope --follow=bogus; echo rc=$?; tail --follow=name --nope; echo rc=$?; tail -n x --nope; echo rc=$?; tail --follow=bogus -n x; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "tail: invalid argument 'bogus' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\ntail: unrecognized option '--nope'\nTry 'tail --help' for more information.\ntail: unrecognized option '--nope'\nTry 'tail --help' for more information.\ntail: invalid number of lines: 'x'\ntail: invalid argument 'bogus' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\n"
+      }
     }
   ]
 }

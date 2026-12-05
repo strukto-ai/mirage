@@ -170,12 +170,13 @@ export class ParsedArgs {
   // the tag.
   readonly optionErrorKinds: string[]
   // How many tape entries (`flagOccurrences(flags)`) the scan had read when
-  // it made its first refusal, null for a line it did not refuse. GNU's
-  // getopt loop stops at the first word it refuses, after it has taken
-  // every option before it, so a program that checks its own options in
-  // the order typed (sort) reads these first: `sort --sort=bogus -S`
-  // refuses the word, not the missing value.
-  readonly refusedAt: number | null
+  // it made each refusal, one per `optionErrorKinds` tag. GNU's getopt loop
+  // stops at the first word it refuses, after it has taken every option
+  // before it, so a program that checks its own options in the order typed
+  // (sort) reads these first: `sort --sort=bogus -S` refuses the word, not
+  // the missing value. du's loop goes on past each one, so it reads them
+  // all.
+  readonly refusedAt: readonly number[]
   readonly needsValueOptions: string[]
   readonly invalidValueOptions: [string, string, WordChoices][]
   readonly ambiguousValueOptions: [string, string, WordChoices][]
@@ -256,7 +257,7 @@ export class ParsedArgs {
     this.invalidOptions = init.invalidOptions ?? []
     this.ambiguousOptions = init.ambiguousOptions ?? []
     this.optionErrorKinds = init.optionErrorKinds ?? []
-    this.refusedAt = init.refusedAt ?? null
+    this.refusedAt = init.refusedAt ?? []
     this.needsValueOptions = init.needsValueOptions ?? []
     this.invalidValueOptions = init.invalidValueOptions ?? []
     this.ambiguousValueOptions = init.ambiguousValueOptions ?? []
@@ -286,9 +287,9 @@ export class ParsedArgs {
 // tag (`int`, `float`, `value`) there, beside the scan's own tags, so the
 // reporter can tell which list holds the FIRST refusal on the line, the
 // one GNU stops at. `tape` is the flags' occurrence tape and `at` how many
-// entries it held when the first refusal was made.
+// entries it held when each refusal was made.
 class Refusals {
-  at: number | null = null
+  readonly at: number[] = []
   readonly ints: [string, string][] = []
   readonly floats: [string, string][] = []
   readonly values: [string, string, WordChoices][] = []
@@ -299,9 +300,9 @@ class Refusals {
     readonly tape: readonly [string, ParsedFlagValue][],
   ) {}
 
-  // Tag one refusal, and at the first keep how far the tape got.
+  // Tag one refusal and keep how far the tape got.
   refuse(kind: string): void {
-    this.at ??= this.tape.length
+    this.at.push(this.tape.length)
     this.kinds.push(kind)
   }
 }

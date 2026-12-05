@@ -35,10 +35,13 @@ import {
   type StatFn,
 } from '../../../types.ts'
 import { UsageError } from '../../errors.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
 import { wordRefusalError, extraOperandError, usageHint } from '../../spec/usage.ts'
 import { matchWord } from '../../spec/word_choice.ts'
-import type { FlagView } from '../../spec/flag_view.ts'
+import { FlagView } from '../../spec/flag_view.ts'
+import { specOf } from '../../spec/builtins.ts'
+import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
 import { modifiedTs } from '../../../core/generic/find.ts'
 import { backupControl, backupTarget } from '../utils/backup.ts'
 import { DEFAULT_BACKUP_SUFFIX } from '../utils/constants.ts'
@@ -107,6 +110,16 @@ const PRESERVE_ATTRS = [
 const DEFAULT_KEEP: ReadonlySet<string> = new Set(['mode', 'ownership', 'timestamps'])
 const ALL_KEEP: ReadonlySet<string> = new Set(PRESERVE_ATTRS.filter((word) => word !== 'all'))
 const NO_SELINUX = 'cp: cannot preserve security context without an SELinux-enabled kernel'
+// What cp's option loop checks as it takes each option, in the order typed.
+const LOOP_CHECKED = [
+  'update',
+  'sparse',
+  'reflink',
+  'context',
+  'preserve',
+  'no_preserve',
+  'target_directory',
+]
 const SPECIAL_FILE_NOUNS: ReadonlyMap<FileType, string> = new Map([
   [FileType.FIFO, 'fifo'],
   [FileType.CHAR_DEVICE, 'special file'],
@@ -876,51 +889,95 @@ export function modeDropped(fl: FlagView): boolean {
 }
 
 /**
- * `--update`, `--sparse` and `--reflink` read in the order typed, with the
- * warning each `--context=CTX` earns on the way: the update mode, the sparse
- * and reflink words, and the warnings.
+ * What cp's option loop checks, read in the order typed: the update mode, the
+ * sparse and reflink words, and the warning each `--context=CTX` earns on the
+ * way. `occurrences` are the options in LOOP_CHECKED, in the order typed.
  *
  * cp refuses a word as it reads it, so the first one typed is the one
- * reported, after the warnings typed before it. A bare `--reflink` is
- * `always`; `-Z` and a bare `--context` ask for the default context, which
- * changes nothing without SELinux. Mirrors Python's `_typed_modes`.
+ * reported, after the warnings typed before it: an `--update`, `--sparse` or
+ * `--reflink` word, an attribute `--preserve` or `--no-preserve` names, or a
+ * second `-t`. A bare `--reflink` is `always`; `-Z` and a bare `--context`
+ * ask for the default context, which changes nothing without SELinux. Mirrors
+ * Python's `_typed_modes`.
  */
-function typedModes(fl: FlagView): [string | null, string, string, string[]] {
+function typedModes(
+  occurrences: readonly [string, ParsedFlagValue][],
+): [string | null, string, string, string[]] {
   let update: string | null = null
   const words = { sparse: 'auto', reflink: 'auto' }
   const choices = { sparse: SPARSE_MODES, reflink: REFLINK_MODES }
   const warnings: string[] = []
-  for (const [name, value] of fl.occurrences('update', 'sparse', 'reflink', 'context')) {
+  let targets = 0
+  for (const [name, value] of occurrences) {
     if (value === false) continue
-    if (name === 'context') {
-      if (typeof value === 'string') warnings.push(CONTEXT_IGNORED)
-    } else if (name === 'update') {
-      if (typeof value !== 'string') {
-        update = 'older'
-        continue
+    try {
+      if (name === 'context') {
+        if (typeof value === 'string') warnings.push(CONTEXT_IGNORED)
+      } else if (name === 'target_directory') {
+        targets += 1
+        if (targets > 1) throw new UsageError('cp: multiple target directories specified', 1)
+      } else if (name === 'preserve' || name === 'no_preserve') {
+        if (value !== true) attrWords(`--${name.replace('_', '-')}`, String(value))
+      } else if (name === 'update') {
+        if (typeof value !== 'string') {
+          update = 'older'
+          continue
+        }
+        const match = matchWord(value, UPDATE_MODES)
+        if (!match.matched) {
+          throw wordRefusalError('cp', '--update', value, UPDATE_MODES, 1, match.kind)
+        }
+        update = match.word
+      } else if (name === 'sparse' || name === 'reflink') {
+        if (typeof value !== 'string') {
+          words[name] = 'always'
+          continue
+        }
+        const allowed = choices[name]
+        const match = matchWord(value, allowed)
+        if (!match.matched) {
+          throw wordRefusalError('cp', `--${name}`, value, allowed, 1, match.kind)
+        }
+        words[name] = match.word
       }
-      const match = matchWord(value, UPDATE_MODES)
-      if (!match.matched) {
-        throw after(
-          warnings,
-          wordRefusalError('cp', '--update', value, UPDATE_MODES, 1, match.kind),
-        )
-      }
-      update = match.word
-    } else if (name === 'sparse' || name === 'reflink') {
-      if (typeof value !== 'string') {
-        words[name] = 'always'
-        continue
-      }
-      const allowed = choices[name]
-      const match = matchWord(value, allowed)
-      if (!match.matched) {
-        throw after(warnings, wordRefusalError('cp', `--${name}`, value, allowed, 1, match.kind))
-      }
-      words[name] = match.word
+    } catch (refused) {
+      if (!(refused instanceof UsageError)) throw refused
+      throw after(warnings, refused)
     }
   }
   return [update, words.sparse, words.reflink, warnings]
+}
+
+/**
+ * What cp refuses or warns of among the options typed before a refused word:
+ * its stderr and exit status, or null when nothing before the word is refused
+ * or warned of. `refusals` are the parser's, each as how many tape entries it
+ * read before it and the line getopt printed for it; cp's loop stops at the
+ * first.
+ *
+ * GNU cp checks each word as its getopt loop takes it and warns of an ignored
+ * `--context` there, and the loop stops at the first word getopt refuses, so
+ * `cp --reflink=bogus --nope a b` refuses the word, and `cp --context=x
+ * --nope a b` warns before getopt's line. What cp checks once the loop is done
+ * (`--backup`'s word, an SELinux context to preserve) is never reached.
+ * Mirrors loop_refusal in cp.py.
+ */
+export function loopRefusal(
+  bag: Record<string, FlagValue>,
+  refusals: readonly (readonly [number, string])[],
+): [Uint8Array, number] | null {
+  const [read, line] = refusals[0] ?? [0, '']
+  const fl = new FlagView(bag, specOf('cp'))
+  let modes: [string | null, string, string, string[]]
+  try {
+    modes = typedModes(fl.occurrencesBefore(read, ...LOOP_CHECKED))
+  } catch (refused) {
+    if (!(refused instanceof UsageError)) throw refused
+    return [encodeText(`${refused.message}\n`), refused.exitCode]
+  }
+  const warnings = modes[3]
+  if (warnings.length === 0) return null
+  return [encodeText(`${[...warnings, line, usageHint('cp')].join('\n')}\n`), 1]
 }
 
 // A refusal with the warnings the options earned ahead of it. Mirrors
@@ -931,7 +988,7 @@ function after(warnings: readonly string[], refused: UsageError): UsageError {
 }
 
 export function parseFlags(fl: FlagView): CpFlags {
-  const [update, sparse, reflink, warnings] = typedModes(fl)
+  const [update, sparse, reflink, warnings] = typedModes(fl.occurrences(...LOOP_CHECKED))
   try {
     return checkedFlags(fl, update, sparse, reflink, warnings)
   } catch (refused) {

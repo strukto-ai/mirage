@@ -4,12 +4,16 @@
 //! remains refused on both hosts. Then the size scale, `-t`'s threshold
 //! (worded by the spelling typed, `-t` or `--threshold`), `--time`'s word
 //! and the time style, which the host hands over only under `--time`,
-//! read from `--time-style` or `TIME_STYLE`.
+//! read from `--time-style` or `TIME_STYLE`. du's option loop goes on past
+//! a word its getopt refused, so the host hands each one over where it
+//! was typed, valued with the line getopt printed: each is reported in
+//! turn with a bad depth, a bad `-t`, `-B` or `--time` after it still
+//! ends the loop, and the checks made once the loop is done never run.
 
 use serde_json::Value as Json;
 
 use crate::number::{self, BLANKS};
-use crate::scan_grammar::{Typed, Values, unknown};
+use crate::scan_grammar::{REFUSED, Typed, Values, unknown};
 use crate::word::{self, Choice};
 use crate::{StreamError, byte_text, quoted};
 
@@ -34,9 +38,9 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     let mut limit = Json::Null;
     let mut time = Json::Null;
     let mut style = Json::Null;
-    let mut diagnostics = String::new();
-    let fatal = |diagnostics: &str, error: StreamError| {
-        let mut stderr = diagnostics.as_bytes().to_vec();
+    let mut diagnostics: Vec<u8> = Vec::new();
+    let fatal = |diagnostics: &[u8], error: StreamError| {
+        let mut stderr = diagnostics.to_vec();
         stderr.extend(error.stderr());
         StreamError::refusal(&stderr, 1)
     };
@@ -44,10 +48,13 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
         match name.as_str() {
             "max_depth" => match depth(raw) {
                 Some(value) => max_depth = Some(value),
-                None => {
-                    diagnostics.push_str(&format!("du: invalid maximum depth '{}'\n", quoted(raw)))
-                }
+                None => diagnostics
+                    .extend(format!("du: invalid maximum depth '{}'\n", quoted(raw)).as_bytes()),
             },
+            REFUSED => {
+                diagnostics.extend(raw);
+                diagnostics.push(b'\n');
+            }
             "summarize" => summarize = true,
             "all" => all = true,
             "human_readable" => {
@@ -93,7 +100,8 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
         }
     }
     if !diagnostics.is_empty() {
-        return Err(usage(diagnostics.trim_end()));
+        diagnostics.extend(HINT.as_bytes());
+        return Err(StreamError::refusal(&diagnostics, 1));
     }
     let depth = max_depth;
     if summarize && all {
@@ -462,6 +470,46 @@ mod tests {
             refusal("du", typed),
             (
                 format!("du: invalid maximum depth 'bad'\ndu: invalid maximum depth 'worse'{HINT}"),
+                1
+            )
+        );
+    }
+
+    // Lines from coreutils 9.7 (debian:stable-slim): du's option loop goes
+    // on past a word getopt refused, so `du -d x --nope --time=bogus`
+    // reports all three, `du --nope -B x` ends at the block size, and `du
+    // --nope -s -a` never reaches the conflict.
+    #[test]
+    fn a_refused_word_is_reported_in_turn_and_the_loop_goes_on() {
+        let nope: &[u8] = b"du: unrecognized option '--nope'";
+        let typed: &[(&str, &[u8])] = &[("max_depth", b"x"), ("?", nope), ("time", b"bogus")];
+        let (stderr, status) = refusal("du", typed);
+        assert!(stderr.starts_with(
+            "du: invalid maximum depth 'x'\ndu: unrecognized option '--nope'\n\
+             du: invalid argument 'bogus' for '--time'\nValid arguments are:\n"
+        ));
+        assert_eq!(status, 1);
+        let typed: &[(&str, &[u8])] = &[("?", nope), ("block_size", b"x")];
+        assert_eq!(
+            refusal("du", typed),
+            (
+                "du: unrecognized option '--nope'\ndu: invalid -B argument 'x'".to_owned(),
+                1
+            )
+        );
+        let typed: &[(&str, &[u8])] = &[("?", nope), ("summarize", b""), ("all", b"")];
+        assert_eq!(
+            refusal("du", typed),
+            (format!("du: unrecognized option '--nope'{HINT}"), 1)
+        );
+        let typed: &[(&str, &[u8])] = &[("?", nope), ("max_depth", b"x"), ("?", nope)];
+        assert_eq!(
+            refusal("du", typed),
+            (
+                format!(
+                    "du: unrecognized option '--nope'\ndu: invalid maximum depth 'x'\n\
+                     du: unrecognized option '--nope'{HINT}"
+                ),
                 1
             )
         );

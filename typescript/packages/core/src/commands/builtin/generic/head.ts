@@ -28,10 +28,11 @@ import { truncateStream } from '../utils/limit.ts'
 import { operandLines, operandsIo, reportFsError, say, splitOpened } from '../utils/operands.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import { REFUSED } from '../../spec/constants.ts'
 import { type FlagValue } from '../../spec/types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
-import { refused, scan } from '../../../rs/scan.ts'
+import { loopRefused, refused, scan } from '../../../rs/scan.ts'
 import { closeStream, openStream } from '../../../rs/stream.ts'
 import { progress } from '../../../rs/select.ts'
 
@@ -47,6 +48,25 @@ export interface HeadFlags {
  * head's options, -n and -c read by mirage-rs before any operand is resolved:
  * the flags, or head's refusal of a count. Mirrors Python's `parse_flags`.
  */
+/**
+ * What head refuses among the options typed before a refused word: its stderr
+ * and exit status, or null when nothing before the word is refused.
+ * `refusals` are the parser's, each as how many tape entries it read before it
+ * and the line getopt printed for it; head's loop stops at the first.
+ *
+ * GNU head checks each count as its getopt loop takes it, and the loop stops
+ * at the first word getopt refuses, so `head -n x --nope` refuses the count.
+ * Mirrors loop_refusal in head.py.
+ */
+export function loopRefusal(
+  bag: Record<string, FlagValue>,
+  refusals: readonly (readonly [number, string])[],
+): [Uint8Array, number] | null {
+  const fl = new FlagView(bag, specOf('head'))
+  const typed = fl.textsBefore(refusals[0]?.[0] ?? 0, 'lines', 'bytes')
+  return loopRefused('head', [...typed, [REFUSED, '']])
+}
+
 export function parseFlags(bag: Record<string, FlagValue>): HeadFlags | IOResult {
   const fl = new FlagView(bag, specOf('head'))
   let values

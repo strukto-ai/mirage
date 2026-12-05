@@ -14,6 +14,8 @@
 
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import { REFUSED } from '../../spec/constants.ts'
+import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
 import { Follow, LineFacts, PathSpec, type LsTimeKind } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { IOResult, type ByteSource, type PathRecord } from '../../../io/types.ts'
@@ -51,7 +53,7 @@ import { followOf, mountsOf } from '../utils/links.ts'
 import { vfsStatPath, virtualKey } from '../utils/paths.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { anyTailMatcher } from '../../../rs/glob.ts'
-import { refused, scan } from '../../../rs/scan.ts'
+import { loopRefused, refused, scan } from '../../../rs/scan.ts'
 export type ComputeSize = (p: PathSpec) => Promise<number>
 export type DuEntries = [entries: [string, number][], total: number]
 export type ComputeEntries = (p: PathSpec) => Promise<DuEntries>
@@ -243,6 +245,63 @@ export function excludedStart(
   )
 }
 
+// What du's scan reads where it was typed: the depth and the switches it
+// conflicts with, the units, the threshold and the time word.
+const SCANNED = [
+  'max_depth',
+  'summarize',
+  'all',
+  'human_readable',
+  'si',
+  'bytes',
+  'apparent_size',
+  'k',
+  'm',
+  'block_size',
+  'inodes',
+  't',
+  'threshold',
+  'time',
+]
+
+// The options du's scan reads, in the order typed: a switch empty, and a
+// `--time` with no word, which only asks for the time column, left out.
+// Mirrors Python's `_typed_options`.
+function typedOptions(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
+  return occurrences
+    .filter(([name, value]) => value !== false && !(name === 'time' && value === true))
+    .map(([name, value]): [string, string] => [name, typeof value === 'string' ? value : ''])
+}
+
+/**
+ * What du reports of a line whose words getopt refused: its stderr and exit
+ * status. `refusals` are the parser's, each as how many tape entries it read
+ * before it and the line getopt printed for it.
+ *
+ * GNU du's option loop goes on past a word getopt refuses: getopt prints its
+ * line there and the loop reads on, a bad depth is reported in its turn, and a
+ * bad `-t`, `-B` or `--time` ends it. Once the loop is done the help hint
+ * follows, exit 1, so `du --nope --bogus` reports both words, `du -d x --nope`
+ * the depth first and `du --nope --time=bogus` the word after the option. A
+ * file `-X` names is read later here, so what reading it reports is not among
+ * them. Mirrors loop_refusal in du.py.
+ */
+export function loopRefusal(
+  bag: Record<string, FlagValue>,
+  refusals: readonly (readonly [number, string])[],
+): [Uint8Array, number] | null {
+  const fl = new FlagView(bag, specOf('du'))
+  const typed: [string, string][] = []
+  let read: [string, ParsedFlagValue][] = []
+  for (const [at, line] of refusals) {
+    const before = fl.occurrencesBefore(at, ...SCANNED)
+    typed.push(...typedOptions(before.slice(read.length)), [REFUSED, line])
+    read = before
+  }
+  typed.push(...typedOptions(fl.occurrences(...SCANNED).slice(read.length)))
+  return loopRefused('du', typed)
+}
+
 /**
  * du's options, `--max-depth` and its conflicts with `-s` and `-a` read by
  * mirage-rs before any operand is resolved: the flags, or du's refusal. The
@@ -251,24 +310,9 @@ export function excludedStart(
  */
 export function parseFlags(ctx: Context): DuFlags | IOResult {
   const fl = new FlagView(ctx.flags, specOf('du'))
-  const typed = fl.texts(
-    'max_depth',
-    'summarize',
-    'all',
-    'human_readable',
-    'si',
-    'bytes',
-    'apparent_size',
-    'k',
-    'm',
-    'block_size',
-    'inodes',
-    't',
-    'threshold',
-  )
+  const typed = typedOptions(fl.occurrences(...SCANNED))
   const when = fl.raw('time')
   const timed = when !== undefined && when !== false
-  if (typeof when === 'string') typed.push(['time', when])
   const style = fl.asStr('time_style') ?? ctx.env?.TIME_STYLE
   if (timed && style !== undefined) typed.push(['time_style', style])
   let values

@@ -16,7 +16,8 @@ import { isStdin, operandHeader, rangedStream, showsHeaders } from '../utils/str
 import { stdinStream, stdinStat } from '../utils/stream.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
-import type { FlagValue } from '../../spec/types.ts'
+import { REFUSED } from '../../spec/constants.ts'
+import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
 import { closeQuietly, OutputStream, sliceStream } from '../../../io/stream.ts'
 import { abortable, hasAborted } from '../../../utils/abort.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
@@ -42,7 +43,7 @@ import { revisionFor } from '../../../observe/context.ts'
 import { dispatchOf } from '../utils/links.ts'
 import { STDIN_HEADER_NAME } from '../utils/constants.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
-import { refused, scan } from '../../../rs/scan.ts'
+import { loopRefused, refused, scan } from '../../../rs/scan.ts'
 import { openStream, closeStream } from '../../../rs/stream.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { progress } from '../../../rs/select.ts'
@@ -898,6 +899,8 @@ async function unfollowable(
 const RETRY_IGNORED = 'tail: warning: --retry ignored; --retry is useful only when following\n'
 const RETRY_INITIAL = 'tail: warning: --retry only effective for the initial open\n'
 const PID_IGNORED = 'tail: warning: PID ignored; --pid=PID is useful only when following\n'
+// What tail's scan reads, each value where it was typed.
+const SCANNED = ['lines', 'bytes', 'sleep_interval', 'pid', 'max_unchanged_stats', 'follow']
 // A name is what -F follows, and standard input has none.
 const STDIN_BY_NAME = "tail: cannot follow '-' by name\n"
 // What a waited-for name is announced as when it turns up: a missing file
@@ -912,18 +915,41 @@ export interface TailFlags {
   readonly following: FollowFlags
 }
 
+// The values tail checks, as its scan reads them in the order typed: a
+// `--follow` with no word (`-f`) has nothing to check. Mirrors Python's
+// `_typed_values`.
+function typedValues(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
+  return occurrences.filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+}
+
+/**
+ * What tail refuses among the options typed before a refused word: its stderr
+ * and exit status, or null when nothing before the word is refused.
+ * `refusals` are the parser's, each as how many tape entries it read before it
+ * and the line getopt printed for it; tail's loop stops at the first.
+ *
+ * GNU tail checks each count, interval, PID and `--follow` word as its getopt
+ * loop takes it, and the loop stops at the first word getopt refuses, so `tail
+ * --follow=bogus --nope` refuses the word. Mirrors loop_refusal in tail.py.
+ */
+export function loopRefusal(
+  bag: Record<string, FlagValue>,
+  refusals: readonly (readonly [number, string])[],
+): [Uint8Array, number] | null {
+  const fl = new FlagView(bag, specOf('tail'))
+  const typed = typedValues(fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...SCANNED))
+  return loopRefused('tail', [...typed, [REFUSED, '']])
+}
+
 /**
  * tail's options, the values read by mirage-rs before any operand is resolved:
  * the flags, or tail's refusal of a value. Mirrors Python's `parse_flags`.
  */
 export function parseFlags(bag: Record<string, FlagValue>): TailFlags | IOResult {
   const fl = new FlagView(bag, specOf('tail'))
-  const raw = fl.raw('follow')
-  const typed = fl.texts('lines', 'bytes', 'sleep_interval', 'pid', 'max_unchanged_stats')
-  if (typeof raw === 'string') typed.push(['follow', raw])
   let values
   try {
-    values = scan('tail', typed)
+    values = scan('tail', typedValues(fl.occurrences(...SCANNED)))
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
     return refused(err)

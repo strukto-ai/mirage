@@ -24,7 +24,7 @@ from mirage.commands.builtin.utils.stream import (
 from mirage.commands.constants import ROOT_CWD
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND, REFUSED
-from mirage.commands.spec.flag_view import FlagBag, FlagView
+from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint
 from mirage.errors.constants import FS_ERRORS
@@ -268,7 +268,7 @@ def _typed_options(
 
 
 def loop_refusal(
-    flags: Mapping[str, FlagValue], read: int
+    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
 ) -> tuple[bytes, int] | None:
     """What sort refuses among the options typed before a refused word.
 
@@ -281,16 +281,16 @@ def loop_refusal(
 
     Args:
         flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
-        read (int): how many tape entries the parser read before its
-            first refusal (``ParsedArgs.refused_at``).
+        refusals (Sequence[tuple[int, str]]): the parser's refusals, each
+            as how many tape entries it read before it and the line getopt
+            printed for it; sort's loop stops at the first.
 
     Returns:
         tuple[bytes, int] | None: sort's stderr and exit status, or None
             when nothing before the word is refused.
     """
-    tape = flags.occurrences[:read] if isinstance(flags, FlagBag) else []
-    cut = sum(name in GRAMMAR for name, _ in tape)
     fl = FlagView(flags, spec=SPECS["sort"])
+    cut = len(fl.occurrences_before(refusals[0][0], *GRAMMAR))
     try:
         scan("sort", _typed_options(fl, [], None, cut=cut))
     except StreamRefusal as refusal:
