@@ -23,14 +23,14 @@ from mirage.commands.builtin.generic.cmp import (
 )
 from mirage.commands.builtin.generic.cmp import parse_flags as cmp_flags
 from mirage.commands.builtin.generic.diff import (
-    DiffFlags,
     diff_generic,
 )
-from mirage.commands.builtin.generic.diff import parse_flags as diff_flags
+from mirage.commands.builtin.generic.diff import read_flags as diff_flags
 from mirage.commands.builtin.utils.stream import (
     is_stdin,
     resolve_source,
     stdin_stat,
+    stdin_stream,
 )
 from mirage.commands.config import Context
 from mirage.commands.quote import quote_text
@@ -148,14 +148,8 @@ async def zcompare_generic(
         command (str): ``zcmp`` or ``zdiff``.
     """
     cmp_parsed = cmp_flags(ctx.flags, texts) if command == "zcmp" else None
-    diff_parsed = (
-        diff_flags(ctx.flags, utf8_locale(ctx.env))
-        if command == "zdiff"
-        else None
-    )
-    for refused in (cmp_parsed, diff_parsed):
-        if isinstance(refused, IOResult):
-            return None, refused
+    if isinstance(cmp_parsed, IOResult):
+        return None, cmp_parsed
     if not paths:
         return _refusal("missing operand")
     if len(paths) > 2:
@@ -207,7 +201,14 @@ async def zcompare_generic(
         return await cmp_generic(
             cmp_parsed, plan.paths, texts, side, reading, _unsized, _unsized
         )
-    if isinstance(diff_parsed, DiffFlags):
+    if command == "zdiff":
+        # gzip's zdiff checks and opens its operands before it runs diff,
+        # whose option loop then reads each -X file where it was typed.
+        diff_parsed = await diff_flags(
+            ctx.flags, utf8_locale(ctx.env), stdin_stream(read, ctx.stdin)
+        )
+        if isinstance(diff_parsed, IOResult):
+            return None, diff_parsed
         return await diff_generic(
             diff_parsed,
             plan.paths,

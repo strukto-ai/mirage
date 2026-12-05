@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from dataclasses import replace
 
 import pytest
@@ -12,15 +13,23 @@ from mirage.commands.builtin.generic.du import (
     inode_count,
     newest_under,
     parse_flags,
+    read_flags,
     rollup,
     to_virtual,
 )
 from mirage.commands.builtin.utils.formatting import BlockSize
 from mirage.commands.config import Context
+from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.io.types import IOResult, materialize
-from mirage.types import PathSpec
+from mirage.types import LsTimeKind, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
+from mirage.workspace.executor.command.flags import (
+    loop_option_error,
+)
+from mirage.workspace.executor.command.flags import (
+    parse_flags as parse_line_flags,
+)
 from tests.fixtures.fault_ram import FaultRAM
 
 
@@ -1184,6 +1193,388 @@ GNU_DU = [
         "",
         0,
     ),
+    # du's option loop goes on past each word getopt refuses: each is
+    # reported in turn with a bad depth, a bad -t, -B or --time ends the
+    # loop, and the hint follows.
+    (
+        "du --all=x --nope",
+        "",
+        "du: option '--all' doesn't allow an argument\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --ex --nope",
+        "",
+        "du: option '--ex' is ambiguous; possibilities: '--exclude' "
+        "'--exclude-from'\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --exclude",
+        "",
+        "du: option '--exclude' requires an argument\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --max-depth=1 --nope",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --max-depth=x --nope",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope --bogus",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: unrecognized option '--bogus'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope --exclude",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: option '--exclude' requires an argument\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope --time=bogus",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope -B x",
+        "",
+        "du: unrecognized option '--nope'\ndu: invalid -B argument 'x'\n",
+        1,
+    ),
+    (
+        "du --nope -d",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: option requires an argument -- 'd'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope -d x",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: invalid maximum depth 'x'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope -s -a",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --time-style=bogus --nope",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --time-style=bogus --time --nope",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --time=atime --nope",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --time=bogus --nope",
+        "",
+        "du: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --time=bogus -d",
+        "",
+        "du: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -B x --nope",
+        "",
+        "du: invalid -B argument 'x'\n",
+        1,
+    ),
+    (
+        "du -d",
+        "",
+        "du: option requires an argument -- 'd'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x --exclude",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: option '--exclude' requires an argument\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x --nope",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x --nope --time=bogus",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: unrecognized option '--nope'\n"
+        "du: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x --nope a",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x --time=bogus",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x -d y --nope",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: invalid maximum depth 'y'\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -d x -t y --nope",
+        "",
+        "du: invalid maximum depth 'x'\ndu: invalid -t argument 'y'\n",
+        1,
+    ),
+    (
+        "du -d x -y",
+        "",
+        "du: invalid maximum depth 'x'\n"
+        "du: invalid option -- 'y'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -s -a --nope",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -t x --nope",
+        "",
+        "du: invalid -t argument 'x'\n",
+        1,
+    ),
+    (
+        "du -y",
+        "",
+        "du: invalid option -- 'y'\nTry 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -X missing --nope",
+        "",
+        "du: missing: No such file or directory\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope -X missing",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: missing: No such file or directory\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -X missing -d x",
+        "",
+        "du: missing: No such file or directory\n"
+        "du: invalid maximum depth 'x'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "printf 'x\\n' > p; du --nope -X missing -X p --bogus -X m2",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: missing: No such file or directory\n"
+        "du: unrecognized option '--bogus'\n"
+        "du: m2: No such file or directory\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -X missing -t y",
+        "",
+        "du: missing: No such file or directory\n"
+        "du: invalid -t argument 'y'\n",
+        1,
+    ),
+    (
+        "du -ydx",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid maximum depth 'x'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -yz",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid option -- 'z'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -yd",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: option requires an argument -- 'd'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -ydxz",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid maximum depth 'xz'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -y- --bogus",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid option -- '-'\n"
+        "du: unrecognized option '--bogus'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -y-d x",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid option -- '-'\n"
+        "du: invalid maximum depth 'x'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -y-",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid option -- '-'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "printf 'x\\n' | du -B bogus -X -",
+        "",
+        "du: invalid -B argument 'bogus'\n",
+        1,
+    ),
+    (
+        "mkdir dd; du -X - -X missing < dd",
+        "",
+        "du: -: Is a directory\n"
+        "du: missing: No such file or directory\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "printf 'x\\n' | du -B bogus -X -",
+        "",
+        "du: invalid -B argument 'bogus'\n",
+        1,
+    ),
+    (
+        "printf 'x\\n' | du -X - -B bogus",
+        "",
+        "du: invalid -B argument 'bogus'\n",
+        1,
+    ),
+    (
+        "du -X missing -B bogus -X m2",
+        "",
+        "du: missing: No such file or directory\n"
+        "du: invalid -B argument 'bogus'\n",
+        1,
+    ),
+    (
+        "du -X missing -d x -X m2 -t y -X m3",
+        "",
+        "du: missing: No such file or directory\n"
+        "du: invalid maximum depth 'x'\n"
+        "du: m2: No such file or directory\n"
+        "du: invalid -t argument 'y'\n",
+        1,
+    ),
 ]
 
 
@@ -1276,3 +1667,117 @@ async def test_du_refusals_answer_as_gnu_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+def test_an_integer_depth_reaches_the_scan_as_its_digits():
+    """A caller's flags may hold a depth as an integer, which du's scan
+    reads as the digits a line would have typed."""
+    parsed = parse_flags(Context(flags={"max_depth": 1}))
+    assert isinstance(parsed, DuFlags)
+    assert parsed.max_depth == 1
+
+
+def test_a_bare_time_after_a_word_shows_the_modification_time():
+    """GNU du sets the clock at each --time, one with no word to the
+    modification time (coreutils 9.7: `du --time=atime --time f` shows f's
+    mtime), and still checks the word before it."""
+    parsed = parse_flags(
+        Context(
+            flags=parse_to_kwargs(
+                parse_command(SPECS["du"], ["--time=atime", "--time"], "/")
+            )
+        )
+    )
+    assert isinstance(parsed, DuFlags)
+    assert parsed.time is LsTimeKind.MTIME
+    refused = parse_flags(
+        Context(
+            flags=parse_to_kwargs(
+                parse_command(SPECS["du"], ["--time=bogus", "--time"], "/")
+            )
+        )
+    )
+    assert isinstance(refused, IOResult)
+    assert refused.exit_code == 1
+
+
+@pytest.mark.asyncio
+async def test_a_bad_block_size_is_refused_before_stdin_is_read():
+    """GNU du's loop stops at a bad -B before it comes to a later `-X -`,
+    so an open pipe never holds up the refusal (coreutils 9.7)."""
+
+    def unread(path: PathSpec) -> AsyncIterator[bytes]:
+        raise AssertionError(f"read {path.raw_path}")
+
+    refused = await read_flags(
+        Context(
+            flags=parse_line_flags(
+                ["-B", "bogus", "-X", "-"], SPECS["du"], "du", "/"
+            ).flag_kwargs
+        ),
+        unread,
+    )
+    assert isinstance(refused, IOResult)
+    assert (refused.stderr, refused.exit_code) == (
+        b"du: invalid -B argument 'bogus'\n",
+        1,
+    )
+
+
+# GNU du's loop reads each -X file where it was typed and ends at a bad -B,
+# so a file typed after it is never opened (a FIFO there would hold up the
+# refusal) and one typed before it is (coreutils 9.7).
+BLOCK_SIZE_ORDERS = [
+    (["-B", "bogus", "-X", "p"], []),
+    (["-X", "p", "-B", "bogus"], ["p"]),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("argv", "opened"), BLOCK_SIZE_ORDERS)
+async def test_a_bad_block_size_ends_the_exclude_reads_after_it(argv, opened):
+    read: list[str] = []
+
+    async def reader(path: PathSpec) -> AsyncIterator[bytes]:
+        read.append(path.raw_path)
+        yield b"x\n"
+
+    refused = await read_flags(
+        Context(
+            flags=parse_line_flags(argv, SPECS["du"], "du", "/").flag_kwargs
+        ),
+        reader,
+    )
+    assert isinstance(refused, IOResult)
+    assert (refused.stderr, refused.exit_code, read) == (
+        b"du: invalid -B argument 'bogus'\n",
+        1,
+        opened,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("argv", "opened"), BLOCK_SIZE_ORDERS)
+async def test_a_bad_block_size_ends_the_exclude_reads_before_a_refused_word(
+    argv, opened
+):
+    read: list[str] = []
+
+    class SessionFiles:
+        async def read(self, path: PathSpec) -> bytes:
+            read.append(path.raw_path)
+            return b"x\n"
+
+    async def unexpanded(path: PathSpec) -> list[PathSpec]:
+        raise AssertionError(f"expanded {path.raw_path}")
+
+    refused = await loop_option_error(
+        "du",
+        parse_line_flags([*argv, "--nope"], SPECS["du"], "du", "/"),
+        Context(vfs=SessionFiles()),  # type: ignore[arg-type]
+        unexpanded,
+    )
+    assert (refused, read) == (
+        (b"du: invalid -B argument 'bogus'\n", 1),
+        opened,
+    )

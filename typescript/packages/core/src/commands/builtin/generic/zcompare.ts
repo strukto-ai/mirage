@@ -19,9 +19,9 @@ import { PathSpec, type ReadStreamFn, type ReaddirFn, type StatFn } from '../../
 import { gunzipStream } from '../../../utils/compress.ts'
 import type { Context } from '../../config.ts'
 import { quoteText } from '../../quote.ts'
-import { isStdin, resolveSource, stdinStat } from '../utils/stream.ts'
+import { isStdin, resolveSource, stdinStat, stdinStream } from '../utils/stream.ts'
 import { cmpGeneric, parseFlags as cmpFlags } from './cmp.ts'
-import { diffGeneric, parseFlags as diffFlags } from './diff.ts'
+import { diffGeneric, readFlags as diffFlags } from './diff.ts'
 
 const COMPRESSED_NAME = /(?:[-.]gz[^]*|[-.][zZ]|\.t[ga]z)$/
 const STRIPPED_ENDING = /(?:\.t[ga]z|[-.](?:gz|[zZ]))$/
@@ -94,9 +94,7 @@ export async function zcompareGeneric(
   command: 'zcmp' | 'zdiff',
 ): Promise<[ByteSource | null, IOResult]> {
   const cmpParsed = command === 'zcmp' ? cmpFlags(ctx.flags, texts) : null
-  const diffParsed = command === 'zdiff' ? diffFlags(ctx.flags, utf8Locale(ctx.env)) : null
   if (cmpParsed instanceof IOResult) return [null, cmpParsed]
-  if (diffParsed instanceof IOResult) return [null, diffParsed]
   const [only, other, extra] = paths
   if (only === undefined) return refusal('missing operand')
   if (extra !== undefined) return refusal(`extra operand '${quoteText(extra.rawPath)}'`)
@@ -139,7 +137,12 @@ export async function zcompareGeneric(
     piped !== undefined && decoded.has(piped.virtual) ? { ...ctx, stdin: reading(piped) } : ctx
   if (cmpParsed !== null)
     return cmpGeneric(cmpParsed, sides, texts, side, reading, unsized, unsized)
-  if (diffParsed !== null)
+  if (command === 'zdiff') {
+    // gzip's zdiff checks and opens its operands before it runs diff, whose
+    // option loop then reads each -X file where it was typed.
+    const diffParsed = await diffFlags(ctx.flags, utf8Locale(ctx.env), stdinStream(read, ctx.stdin))
+    if (diffParsed instanceof IOResult) return [null, diffParsed]
     return diffGeneric(diffParsed, sides, side, reading, readdir, statSide, unsized)
+  }
   throw new Error(`no comparison for ${command}`)
 }

@@ -15,7 +15,15 @@
 // Mirrors python/tests/commands/builtin/generic/test_diff.py.
 
 import { describe, expect, it } from 'vitest'
-import { diffGeneric, parseFlags, quoteHeaderName, switchWords, type DiffFlags } from './diff.ts'
+import {
+  diffGeneric,
+  parseFlags,
+  quoteHeaderName,
+  readFlags,
+  switchWords,
+  type DiffFlags,
+} from './diff.ts'
+import { ApiError } from '../../../core/api/errors.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { parseFlags as parseLineFlags } from '../../../workspace/executor/command/flags.ts'
 import { ALL_COMMANDS } from '../../../policy/builtin/output_cap.ts'
@@ -3779,6 +3787,229 @@ it.each([
     '',
     0,
   ],
+  // GNU's option loop checks each value as it takes it and stops at the
+  // first word getopt refuses, so a bad value typed before that word is
+  // the one refused; typed after it, or valid, the word is.
+  [
+    'diff --color=auto --nope a b',
+    '',
+    "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff --color=bogus --nope a b',
+    '',
+    "diff: invalid color 'bogus'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff --color=bogus -U a b',
+    '',
+    "diff: invalid color 'bogus'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff --color=bogus -U x a b',
+    '',
+    "diff: invalid color 'bogus'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff --horizon-lines=x --nope a b',
+    '',
+    "diff: invalid horizon length 'x'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  ['diff --label=a --label=b --label=c --nope a b', '', 'diff: too many file label options\n', 2],
+  [
+    "diff --line-format='%q' --nope a b",
+    '',
+    "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff --nope --color=bogus a b',
+    '',
+    "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff --nope --nope2 a b',
+    '',
+    "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    "diff --old-group-format='%q' --nope a b",
+    '',
+    "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff --tabsize=0 --nope a b',
+    '',
+    "diff: invalid tabsize '0'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff --tabsize=x --nope a b',
+    '',
+    "diff: invalid tabsize 'x'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff --width=x --nope a b',
+    '',
+    "diff: invalid width 'x'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff -C x --nope a b',
+    '',
+    "diff: invalid context length 'x'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff -D x -u --nope a b',
+    '',
+    "diff: conflicting output style options\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  ["diff -F '\\(' --nope a b", '', 'diff: \\(: Unmatched ( or \\(\n', 2],
+  ["diff -I '\\(' --nope a b", '', 'diff: \\(: Unmatched ( or \\(\n', 2],
+  [
+    'diff -S a -S b --nope a b',
+    '',
+    "diff: conflicting -S option value 'b'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff -U x --color=bogus a b',
+    '',
+    "diff: invalid context length 'x'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff -U x --nope a b',
+    '',
+    "diff: invalid context length 'x'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff -U x -y a b',
+    '',
+    "diff: invalid context length 'x'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff -W 0 --nope a b',
+    '',
+    "diff: invalid width '0'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff -W x --nope a b',
+    '',
+    "diff: invalid width 'x'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    'diff -u -c --nope a b',
+    '',
+    "diff: conflicting output style options\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff -X missing --nope a b",
+    '',
+    'diff: missing: No such file or directory\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff --nope -X missing a b",
+    '',
+    "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; printf 'x\\n' > p; diff -X p --nope a b",
+    '',
+    "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff --exclude-from=missing --nope a b",
+    '',
+    'diff: missing: No such file or directory\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff -I '[' -X missing --nope a b",
+    '',
+    'diff: [: Invalid regular expression\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff -X missing -I '[' --nope a b",
+    '',
+    'diff: missing: No such file or directory\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff -X missing --color=bogus a b",
+    '',
+    'diff: missing: No such file or directory\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff -X missing -u -c a b",
+    '',
+    'diff: missing: No such file or directory\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff -u -c -X missing a b",
+    '',
+    "diff: conflicting output style options\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; mkdir dx; diff -X dx --color=bogus a b",
+    '',
+    'diff: dx: Is a directory\n',
+    2,
+  ],
+  [
+    "mkdir d1 d2; echo x > d1/x; echo y > d2/x; echo z > d1/k; echo w > d2/k; printf 'x\\n' > xp; diff -r -X xp d1 d2",
+    'diff -r -X xp d1/k d2/k\n1c1\n< z\n---\n> w\n',
+    '',
+    1,
+  ],
+  [
+    "mkdir d1 d2; echo x > d1/x; echo y > d2/x; echo z > d1/k; echo w > d2/k; printf 'X\\n' > up; diff -r --ignore-file-name-case -X up d1 d2",
+    'diff -r --ignore-file-name-case -X up d1/k d2/k\n1c1\n< z\n---\n> w\n',
+    '',
+    1,
+  ],
+  [
+    "mkdir d1 d2; echo x > d1/x; echo y > d2/x; echo z > d1/k; echo w > d2/k; printf 'x\\n' | diff -r -X - d1 d2",
+    'diff -r -X - d1/k d2/k\n1c1\n< z\n---\n> w\n',
+    '',
+    1,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; mkdir dd; diff -X - -X missing a b < dd",
+    '',
+    'diff: -: Is a directory\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; mkdir dd; diff -X missing -X - a b < dd",
+    '',
+    'diff: missing: No such file or directory\n',
+    2,
+  ],
+  ["printf 'b\\n' > b; printf 'x\\n' | diff -X - - b", '0a1\n> b\n', '', 1],
 ])('answers %s as GNU diffutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -4054,4 +4285,54 @@ it('asks to walk the whole tree only for a recursive diff', async () => {
   } finally {
     await ws.close()
   }
+})
+
+// diff's option loop compiles a -I pattern where it was typed, in the session's
+// locale, so a line refused for a word after it reports what the line's own run
+// says of the pattern: `[ê-é]` is a range of bytes in C and a reversed range of
+// two characters under UTF-8, which GNU refuses too (diffutils 3.10, exit 2).
+// Mirrors test_diff.py.
+it.each([
+  ['C', 1],
+  ['C.UTF-8', 2],
+])('reads a pattern before a refused word in the %s locale', async (locale, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell("cd /data; printf 'a\\n' > a; printf 'b\\n' > b")
+    const run = await ws.shell(`LC_ALL=${locale} diff -I '[ê-é]' a b`)
+    const refused = await ws.shell(`LC_ALL=${locale} diff -I '[ê-é]' --nope a b`)
+    const dec = new TextDecoder()
+    expect(run.exitCode).toBe(status)
+    const expected =
+      status === 2
+        ? dec.decode(run.stderr)
+        : "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n"
+    expect([dec.decode(refused.stderr), refused.exitCode]).toEqual([expected, 2])
+  } finally {
+    await ws.close()
+  }
+})
+
+// A switched-off -X in a keyword flag bag is no file at all. Mirrors
+// test_diff.py.
+it('takes a switched-off exclude file as absent', async () => {
+  const parsed = await readFlags({ exclude_from: false }, false, (path) => {
+    throw new Error(`read ${path.rawPath}`)
+  })
+  if (parsed instanceof IOResult) throw new Error('diff refused its flags')
+  expect(parsed.excludeFrom).toEqual([])
+})
+
+// GNU diff keeps exit 1 for files that differ: a -X file a backend cannot read
+// is trouble, exit 2, as an operand it cannot read is. Mirrors test_diff.py.
+it('takes a backend failing an exclude file as trouble', async () => {
+  const flags = parseLineFlags(['-X', 'p', 'a', 'b'], specOf('diff'), 'diff', '/').flagKwargs
+  const refused = await readFlags(flags, false, () => {
+    throw new ApiError('service unavailable', 503)
+  })
+  if (!(refused instanceof IOResult)) throw new Error('diff read past a failing backend')
+  expect([new TextDecoder().decode(refused.stderr as Uint8Array), refused.exitCode]).toEqual([
+    'diff: service unavailable\n',
+    2,
+  ])
 })

@@ -49,8 +49,11 @@ from mirage.commands.builtin.utils.stream import (
     stdin_by_name,
 )
 from mirage.commands.builtin.utils.tree import before_full_walk
+from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import (
     extra_operand_error,
     usage_hint,
@@ -82,6 +85,7 @@ from mirage.io.spool import ByteSpool
 from mirage.io.stream import close_quietly, prime_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.runtime.types import DispatchFn
+from mirage.shell.bytes import encode_text
 from mirage.types import (
     LINK_TARGET_KEY,
     CopyDeref,
@@ -129,6 +133,16 @@ _DEFAULT_KEEP = frozenset({"mode", "ownership", "timestamps"})
 _ALL_KEEP = frozenset(PRESERVE_ATTRS) - {"all"}
 _NO_SELINUX = (
     "cp: cannot preserve security context without an SELinux-enabled kernel"
+)
+# What cp's option loop checks as it takes each option, in the order typed.
+_LOOP_CHECKED = (
+    "update",
+    "sparse",
+    "reflink",
+    "context",
+    "preserve",
+    "no_preserve",
+    "target_directory",
 )
 SPECIAL_FILE_NOUNS = {
     FileType.FIFO: "fifo",
@@ -597,49 +611,106 @@ def update_mode(cmd_name: str, fl: FlagView) -> str | None:
     )
 
 
-def _typed_modes(fl: FlagView) -> tuple[str | None, str, str, list[str]]:
-    """``--update``, ``--sparse`` and ``--reflink`` read in the order
-    typed, with the warning each ``--context=CTX`` earns on the way: the
-    update mode, the sparse and reflink words, and the warnings.
+def _typed_modes(
+    occurrences: Sequence[tuple[str, FlagValue]],
+) -> tuple[str | None, str, str, list[str]]:
+    """What cp's option loop checks, read in the order typed: the update
+    mode, the sparse and reflink words, and the warning each
+    ``--context=CTX`` earns on the way.
 
     cp refuses a word as it reads it, so the first one typed is the one
-    reported, after the warnings typed before it. A bare ``--reflink``
-    is ``always``; ``-Z`` and a bare ``--context`` ask for the default
+    reported, after the warnings typed before it: an ``--update``,
+    ``--sparse`` or ``--reflink`` word, an attribute ``--preserve`` or
+    ``--no-preserve`` names, or a second ``-t``. A bare ``--reflink`` is
+    ``always``; ``-Z`` and a bare ``--context`` ask for the default
     context, which changes nothing without SELinux.
 
     Args:
-        fl (FlagView): Flag view constructed with the cp spec.
+        occurrences (Sequence[tuple[str, FlagValue]]): the options in
+            ``_LOOP_CHECKED``, in the order typed.
+
+    Raises:
+        UsageError: the first option cp refuses, after the warnings.
     """
     update: str | None = None
     words = {"sparse": "auto", "reflink": "auto"}
     choices = {"sparse": SPARSE_MODES, "reflink": REFLINK_MODES}
     warnings: list[str] = []
-    for name, value in fl.occurrences(
-        "update", "sparse", "reflink", "context"
-    ):
+    targets = 0
+    for name, value in occurrences:
         if value is None or value is False:
             continue
-        if name == "context":
-            if isinstance(value, str):
-                warnings.append(_CONTEXT_IGNORED)
-        elif value is True:
-            if name == "update":
-                update = "older"
+        try:
+            if name == "context":
+                if isinstance(value, str):
+                    warnings.append(_CONTEXT_IGNORED)
+            elif name == "target_directory":
+                targets += 1
+                if targets > 1:
+                    raise UsageError(
+                        "cp: multiple target directories specified", 1
+                    )
+            elif name in ("preserve", "no_preserve"):
+                if value is not True:
+                    _attr_words(f"--{name.replace('_', '-')}", str(value))
+            elif value is True:
+                if name == "update":
+                    update = "older"
+                else:
+                    words[name] = "always"
             else:
-                words[name] = "always"
-        else:
-            allowed = UPDATE_MODES if name == "update" else choices[name]
-            match = match_word(str(value), allowed)
-            if not isinstance(match, WordMatch):
-                refusal = word_refusal_error(
-                    "cp", f"--{name}", str(value), allowed, 1, match.kind
-                )
-                raise UsageError("\n".join([*warnings, str(refusal)]), 1)
-            if name == "update":
-                update = match.word
-            else:
-                words[name] = match.word
+                allowed = UPDATE_MODES if name == "update" else choices[name]
+                match = match_word(str(value), allowed)
+                if not isinstance(match, WordMatch):
+                    raise word_refusal_error(
+                        "cp", f"--{name}", str(value), allowed, 1, match.kind
+                    )
+                if name == "update":
+                    update = match.word
+                else:
+                    words[name] = match.word
+        except UsageError as refused:
+            raise _after(warnings, refused) from refused
     return update, words["sparse"], words["reflink"], warnings
+
+
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
+) -> tuple[bytes, int] | None:
+    """What cp refuses or warns of among the options typed before a
+    refused word.
+
+    GNU cp checks each word as its getopt loop takes it and warns of an
+    ignored ``--context`` there, and the loop stops at the first word
+    getopt refuses, so `cp --reflink=bogus --nope a b` refuses the word,
+    and `cp --context=x --nope a b` warns before getopt's line. What cp
+    checks once the loop is done (``--backup``'s word, an SELinux
+    context to preserve) is never reached.
+
+    Args:
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
+        refusals (Sequence[tuple[int, str]]): the parser's refusals, each
+            as how many tape entries it read before it and the line getopt
+            printed for it; cp's loop stops at the first.
+
+    Returns:
+        tuple[bytes, int] | None: cp's stderr and exit status, or None
+            when nothing before the word is refused or warned of.
+    """
+    read, line = refusals[0]
+    fl = FlagView(ctx.flags, spec=SPECS["cp"])
+    try:
+        _, _, _, warnings = _typed_modes(
+            fl.occurrences_before(read, *_LOOP_CHECKED)
+        )
+    except UsageError as refused:
+        return encode_text(f"{refused}\n"), refused.exit_code
+    if not warnings:
+        return None
+    return encode_text(
+        "\n".join([*warnings, line, usage_hint("cp")]) + "\n"
+    ), 1
 
 
 def backup_raw(fl: FlagView) -> str | bool | None:
@@ -773,7 +844,9 @@ def parse_flags(fl: FlagView) -> CpFlags:
     Args:
         fl (FlagView): Flag view constructed with the cp spec.
     """
-    update, sparse, reflink, warnings = _typed_modes(fl)
+    update, sparse, reflink, warnings = _typed_modes(
+        fl.occurrences(*_LOOP_CHECKED)
+    )
     try:
         return _checked_flags(fl, update, sparse, reflink, tuple(warnings))
     except UsageError as refused:

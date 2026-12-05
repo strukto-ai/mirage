@@ -280,6 +280,63 @@ it.each([
   ["printf 'a b\\nc\\n' > f; wc - < f", '2 3 6 -\n', '', 0],
   ["printf 'a b\\nc\\n' > f; wc f - < f", ' 2  3  6 f\n 2  3  6 -\n 4  6 12 total\n', '', 0],
   ['seq 100000 > f; wc < f', '100000 100000 588895\n', '', 0],
+  // GNU's option loop checks each value as it takes it and stops at the
+  // first word getopt refuses, so a bad value typed before that word is
+  // the one refused; typed after it, or valid, the word is.
+  [
+    'wc --nope --total=bogus',
+    '',
+    "wc: unrecognized option '--nope'\nTry 'wc --help' for more information.\n",
+    1,
+  ],
+  [
+    'wc --total= --nope',
+    '',
+    "wc: ambiguous argument '' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\n",
+    1,
+  ],
+  [
+    'wc --total=a --nope',
+    '',
+    "wc: ambiguous argument 'a' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\n",
+    1,
+  ],
+  [
+    'wc --total=bogus --files0-from',
+    '',
+    "wc: invalid argument 'bogus' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\n",
+    1,
+  ],
+  [
+    'wc --total=bogus --nope',
+    '',
+    "wc: invalid argument 'bogus' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\n",
+    1,
+  ],
+  [
+    'wc --total=bogus --total=auto',
+    '',
+    "wc: invalid argument 'bogus' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\n",
+    1,
+  ],
+  [
+    'wc --total=bogus --total=auto --nope',
+    '',
+    "wc: invalid argument 'bogus' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\n",
+    1,
+  ],
+  [
+    'wc --total=bogus -y',
+    '',
+    "wc: invalid argument 'bogus' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\n",
+    1,
+  ],
+  [
+    'wc --total=never --nope',
+    '',
+    "wc: unrecognized option '--nope'\nTry 'wc --help' for more information.\n",
+    1,
+  ],
 ])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

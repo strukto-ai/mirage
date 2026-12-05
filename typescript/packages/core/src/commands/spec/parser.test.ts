@@ -1071,6 +1071,40 @@ describe('choices violations are reported, never thrown', () => {
     expect(both.invalidValueOptions.map(([dest]) => dest)).toEqual(['--from', '--to'])
   })
 
+  it('counts what the tape read before each refusal', () => {
+    // GNU's getopt loop takes every option before the word it refuses, so a
+    // program checking its own options in order reads that many first.
+    const spec = specOf('sort')
+    const parsed = parseCommand(spec, ['--sort=bogus', '-n', '-S'], '/', 'sort')
+    expect(parsed.refusedAt).toEqual([2])
+    expect(parsed.optionErrorKinds).toEqual(['needs_value'])
+    expect(parseCommand(spec, ['-n', '--sort=x'], '/', 'sort').refusedAt).toEqual([])
+    expect(parseCommand(spec, ['--nope', '-n'], '/', 'sort').refusedAt).toEqual([0])
+    // The letters of a cluster before the one refused are read first.
+    for (const argv of [['-cCx'], ['-cCS']]) {
+      const cluster = parseCommand(spec, argv, '/', 'sort')
+      expect(cluster.refusedAt).toEqual([2])
+      expect(flagOccurrences(cluster.flags)).toEqual([
+        ['-c', true],
+        ['-C', true],
+      ])
+    }
+    const choices = new CommandSpec({
+      arguments: [new Argument('-n'), new Argument('--mode', { choices: ['a', 'b'] })],
+    })
+    expect(parseCommand(choices, ['-n', '1', '--mode=c', '-n', '2'], '/').refusedAt).toEqual([1])
+    // One entry per refusal, each where the tape stood when it was made:
+    // du's loop goes on past each one.
+    const du = parseCommand(
+      specOf('du'),
+      ['--nope', '-d', 'x', '--bogus', '-s', '--max'],
+      '/',
+      'du',
+    )
+    expect(du.optionErrorKinds).toEqual(['invalid', 'invalid', 'needs_value'])
+    expect(du.refusedAt).toEqual([0, 1, 2])
+  })
+
   it('int checks cover every occurrence of a scalar flag', () => {
     const spec = new CommandSpec({ arguments: [new Argument('-n', { type: 'int' })] })
     const parsed = parseCommand(spec, ['-n', 'abc', '-n', '3'], '/')

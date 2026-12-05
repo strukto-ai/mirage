@@ -1,5 +1,11 @@
 import inspect
-from collections.abc import AsyncIterator, Awaitable, Collection, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Collection,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -23,6 +29,7 @@ from mirage.commands.builtin.utils.stream import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
+from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
@@ -33,7 +40,7 @@ from mirage.io.stream import async_chain, close_quietly, ensure_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
-from mirage.rs.scan import refused, scan
+from mirage.rs.scan import loop_refused, refused, scan
 from mirage.rs.select import progress
 from mirage.rs.stream import close_stream, open_stream
 from mirage.types import FileType, Limit, PathSpec, PolymorphicReadFn, StatFn
@@ -46,6 +53,31 @@ class HeadFlags:
     quiet: bool = False
     verbose: bool = False
     zero_terminated: bool = False
+
+
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
+) -> tuple[bytes, int] | None:
+    """What head refuses among the options typed before a refused word.
+
+    GNU head checks each count as its getopt loop takes it, and the loop
+    stops at the first word getopt refuses, so `head -n x --nope` refuses
+    the count.
+
+    Args:
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
+        refusals (Sequence[tuple[int, str]]): the parser's refusals, each
+            as how many tape entries it read before it and the line getopt
+            printed for it; head's loop stops at the first.
+
+    Returns:
+        tuple[bytes, int] | None: head's stderr and exit status, or None
+            when nothing before the word is refused.
+    """
+    fl = FlagView(ctx.flags, spec=SPECS["head"])
+    typed = fl.texts_before(refusals[0][0], "lines", "bytes")
+    return loop_refused("head", [*typed, (REFUSED, "")])
 
 
 def parse_flags(flags: Mapping[str, FlagValue]) -> HeadFlags | IOResult:

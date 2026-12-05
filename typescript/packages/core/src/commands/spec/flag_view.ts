@@ -82,10 +82,18 @@ export function specFlagNames(spec: CommandSpec): ReadonlySet<string> {
 }
 
 /** One occurrence as typed text: a switch empty, an integer as digits. */
-function typedText(value: ParsedFlagValue): string {
+export function typedText(value: ParsedFlagValue): string {
   if (typeof value === 'boolean') return ''
   if (typeof value === 'number') return Number.isInteger(value) ? BigInt(value).toString() : ''
   return typeof value === 'string' ? value : ''
+}
+
+// Each occurrence as typed text, a switch that is off left out. Mirrors
+// Python's `_typed_texts`.
+function typedTexts(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
+  return occurrences
+    .filter(([, value]) => value !== false)
+    .map(([name, value]) => [name, typedText(value)])
 }
 
 /**
@@ -162,6 +170,31 @@ export class FlagView {
   }
 
   /**
+   * Each occurrence among the tape's first `read` entries, in the order
+   * typed: what a program's option loop had taken when it came to the word
+   * there, such as `ParsedArgs.refusedAt` gives for a refused word. Nothing
+   * stands in for an option not typed yet. Mirrors Python's
+   * `occurrences_before`.
+   */
+  occurrencesBefore(read: number, ...names: string[]): [string, ParsedFlagValue][] {
+    const wanted = new Set(names.map((name) => (TAPE_ONLY.has(name) ? name : this.key(name))))
+    return flagOccurrences(this.flags)
+      .slice(0, read)
+      .filter(([name]) => wanted.has(name) && (TAPE_ONLY.has(name) || name in this.flags))
+  }
+
+  /**
+   * How many tape entries come before each typed occurrence of `name`: the
+   * count `occurrencesBefore` reads to stop where it was typed. Flags with no
+   * tape place every value first. Mirrors Python's `places`.
+   */
+  places(name: string): number[] {
+    const key = this.key(name)
+    const placed = flagOccurrences(this.flags).flatMap(([typed], at) => (typed === key ? [at] : []))
+    return placed.length > 0 ? placed : this.occurrences(name).map(() => 0)
+  }
+
+  /**
    * Each typed occurrence as the text a line would have typed: a string as
    * given, an integer as its digits (`asText`) and a switch that is on as
    * the empty text, in `occurrences` order: what a program that reads its
@@ -169,9 +202,12 @@ export class FlagView {
    * out. Mirrors Python's `texts`.
    */
   texts(...names: string[]): [string, string][] {
-    return this.occurrences(...names)
-      .filter(([, value]) => value !== false)
-      .map(([name, value]) => [name, typedText(value)])
+    return typedTexts(this.occurrences(...names))
+  }
+
+  /** `texts` over `occurrencesBefore`. Mirrors Python's `texts_before`. */
+  textsBefore(read: number, ...names: string[]): [string, string][] {
+    return typedTexts(this.occurrencesBefore(read, ...names))
   }
 
   asBool(name: string): boolean {

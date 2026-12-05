@@ -1,33 +1,31 @@
 //! head's typed counts: `-n` a whole signed decimal, `-c` the same with a
-//! size letter after it, refused in head's words. Only the last of each is
-//! checked, lines before bytes, where GNU checks each one as it is typed:
-//! a divergence both hosts had, kept until it is pinned.
+//! size letter after it, refused in head's words. Each is checked where it
+//! was typed, as GNU's option loop checks it, and the last of each is the
+//! value. A tape the host cut at a word its getopt refused ends there.
 
 use serde_json::Value as Json;
 
 use crate::number;
-use crate::scan_grammar::{Typed, Values, last, unknown};
+use crate::scan_grammar::{REFUSED, Typed, Values, unknown};
 use crate::{StreamError, quoted};
 
 /// The size letters head and tail take after a byte count.
 const BYTE_LETTERS: &[u8] = b"bkKMGTPEZYRQ";
 
 pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
-    if let Some((name, _)) = options
-        .iter()
-        .find(|(name, _)| name != "lines" && name != "bytes")
-    {
-        return Err(unknown("head", name));
+    let (mut line_count, mut byte_count) = (Json::Null, Json::Null);
+    for (name, raw) in options {
+        match name.as_str() {
+            "lines" => line_count = Json::from(lines("head", raw)?),
+            "bytes" => byte_count = Json::from(bytes("head", raw)?),
+            // getopt refused the next word, where head's option loop stops.
+            REFUSED => break,
+            _ => return Err(unknown("head", name)),
+        }
     }
-    let lines = last(options, "lines")
-        .map(|raw| lines("head", raw))
-        .transpose()?;
-    let bytes = last(options, "bytes")
-        .map(|raw| bytes("head", raw))
-        .transpose()?;
     let mut values = Values::new();
-    values.insert("lines".to_owned(), lines.map_or(Json::Null, Json::from));
-    values.insert("bytes".to_owned(), bytes.map_or(Json::Null, Json::from));
+    values.insert("lines".to_owned(), line_count);
+    values.insert("bytes".to_owned(), byte_count);
     Ok(values)
 }
 
@@ -127,14 +125,34 @@ mod tests {
         }
     }
 
+    // Lines from coreutils 9.7 (debian:stable-slim): `head -n x -n 2`,
+    // `head -c y -n x` and `head -n 1 -n x` each refuse the first bad count
+    // typed, and `head -n x --nope` the count before the refused word.
     #[test]
-    fn only_the_last_of_each_is_read_lines_first() {
-        let typed: &[(&str, &[u8])] = &[("lines", b"x"), ("lines", b"2")];
-        assert_eq!(scan("head", typed).expect("read")["lines"], json!(2));
-        let typed: &[(&str, &[u8])] = &[("bytes", b"y"), ("lines", b"x")];
-        assert_eq!(
-            refusal("head", typed).0,
-            "head: invalid number of lines: 'x'"
-        );
+    fn each_count_is_checked_where_it_was_typed() {
+        let typed: &[(&str, &[u8])] = &[("lines", b"2"), ("lines", b"3")];
+        assert_eq!(scan("head", typed).expect("read")["lines"], json!(3));
+        for (typed, refused) in [
+            (
+                &[("lines", b"x".as_slice()), ("lines", b"2")][..],
+                "head: invalid number of lines: 'x'",
+            ),
+            (
+                &[("bytes", b"y"), ("lines", b"x")],
+                "head: invalid number of bytes: 'y'",
+            ),
+            (
+                &[("lines", b"1"), ("lines", b"x")],
+                "head: invalid number of lines: 'x'",
+            ),
+            (
+                &[("lines", b"x"), ("?", b"")],
+                "head: invalid number of lines: 'x'",
+            ),
+        ] {
+            assert_eq!(refusal("head", typed), (refused.to_owned(), 1));
+        }
+        let cut: &[(&str, &[u8])] = &[("lines", b"1"), ("?", b""), ("bytes", b"y")];
+        assert_eq!(scan("head", cut).expect("read")["lines"], json!(1));
     }
 }

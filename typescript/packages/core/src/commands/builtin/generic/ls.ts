@@ -14,6 +14,8 @@
 
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import { REFUSED } from '../../spec/constants.ts'
+import type { ParsedFlagValue } from '../../spec/types.ts'
 import { mountKey, mountPrefixOf, underPath } from '../../../utils/key_prefix.ts'
 import { atOffsets, say } from '../utils/operands.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
@@ -74,7 +76,7 @@ import { vfsStatPath } from '../utils/paths.ts'
 import { WalkBudget } from '../utils/tree.ts'
 import { openStream } from '../../../rs/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
-import { scan, scanned } from '../../../rs/scan.ts'
+import { loopRefused, scan, scanned } from '../../../rs/scan.ts'
 import { decodeText, encodeText, textView } from '../../../shell/bytes.ts'
 import { engineConfig } from './sort.ts'
 
@@ -1092,15 +1094,35 @@ function oneOf<T extends string>(
 
 // The typed options as the scan reads them: a switch empty, except the bare
 // spelling of an option that takes WHEN, which is the word GNU reads it as and
-// stays apart from an explicit empty value.
-function tape(fl: FlagView, names: readonly string[]): [string, string][] {
-  return fl
-    .occurrences(...names)
+// stays apart from an explicit empty value, and `--dired`, which lists long.
+function tape(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
+  return occurrences
     .filter(([, value]) => value !== false)
     .map(([dest, value]): [string, string] => [
-      dest,
+      dest === 'dired' ? 'args_l' : dest,
       value === true && BARE_ALWAYS.has(dest) ? 'always' : typeof value === 'string' ? value : '',
     ])
+}
+
+/**
+ * What ls refuses among the options typed before a refused word: its stderr
+ * and exit status, or null when nothing before the word is refused.
+ * `refusals` are the parser's, each as how many tape entries it read before it
+ * and the line getopt printed for it; ls's loop stops at the first.
+ *
+ * GNU ls checks each word, width and size as its getopt loop takes it, and the
+ * loop stops at the first word getopt refuses, so `ls --sort=bogus --nope`
+ * refuses the word, exit 1, and `ls -w x --nope` the width, exit 2.
+ * `--time-style` is read once the loop is done, so `ls --time-style=bogus
+ * --nope` refuses only the option. Mirrors loop_refusal in ls.py.
+ */
+export function loopRefusal(
+  ctx: Context,
+  refusals: readonly (readonly [number, string])[],
+): [Uint8Array, number] | null {
+  const fl = new FlagView(ctx.flags, specOf('ls'))
+  const typed = tape(fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...SCANNED))
+  return loopRefused('ls', [...typed, [REFUSED, '']])
 }
 
 /**
@@ -1116,10 +1138,7 @@ function scanValues(
   env?: Readonly<Record<string, string>>,
   defaultFormat?: string,
 ): LsValues {
-  const typed = tape(fl, names).map(([dest, value]): [string, string] => [
-    dest === 'dired' ? 'args_l' : dest,
-    value,
-  ])
+  const typed = tape(fl.occurrences(...names))
   if (defaultFormat !== undefined && fl.typedOrder(...FORMAT_DESTS).length === 0)
     typed.unshift([defaultFormat, ''])
   for (const [variable, dest] of ENVIRONMENT) {

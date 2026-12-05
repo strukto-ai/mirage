@@ -100,6 +100,24 @@ export function scanned(
   }
 }
 
+/**
+ * What a command's option loop refuses on a tape the host cut at a word its
+ * getopt refused, `scan` reading it: the command's stderr and exit status, or
+ * null when nothing on the tape is refused. Mirrors Python's `loop_refused`.
+ */
+export function loopRefused(
+  command: string,
+  options: readonly (readonly [string, string])[],
+): [Uint8Array, number] | null {
+  try {
+    scan(command, options)
+  } catch (err) {
+    if (!(err instanceof StreamRefusal)) throw err
+    return [fromByteView(`${err.message}\n`), err.status]
+  }
+  return null
+}
+
 /** A scan's refusal as the command's result. Mirrors Python's `refused`. */
 export function refused(refusal: StreamRefusal): IOResult {
   return new IOResult({

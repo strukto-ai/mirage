@@ -1,4 +1,11 @@
+use crate::scan_grammar::REFUSED;
+use crate::word::{self, Choice};
 use crate::{StreamError, latin1_bytes, number, quoted};
+
+/// `--all-repeated`'s words, in the order uniq lists them back.
+const ALL_REPEATED: &[Choice] = &[&["none"], &["prepend"], &["separate"]];
+/// `--group`'s words, in the order uniq lists them back.
+const GROUP: &[Choice] = &[&["prepend"], &["append"], &["separate"], &["both"]];
 
 /// What the key leaves out and keeps: `-f`, `-s` and `-w`.
 #[derive(Default)]
@@ -8,10 +15,13 @@ pub(super) struct Keys {
     pub(super) check_chars: Option<usize>,
 }
 
-/// `-f`, `-s` and `-w` and the operands as GNU uniq 9.7 reads them, in the
-/// order typed: a count is a whole decimal past blanks, at most one sign,
-/// refused below 0, a count past `usize` the largest, and the last of each
-/// counts; a third operand is refused at its turn.
+/// `-f`, `-s` and `-w`, the `--all-repeated` and `--group` words and the
+/// operands as GNU uniq 9.7 reads them, in the order typed: a count is a
+/// whole decimal past blanks, at most one sign, refused below 0, a count
+/// past `usize` the largest, and the last of each counts; a word is one of
+/// its option's or a prefix of one, which the host resolves; a third
+/// operand is refused at its turn. A tape the host cut at a word its
+/// getopt refused ends there.
 pub(super) fn keys(typed: &[(String, String)]) -> Result<Keys, StreamError> {
     let mut keys = Keys::default();
     let mut operands = 0;
@@ -32,6 +42,15 @@ pub(super) fn keys(typed: &[(String, String)]) -> Result<Keys, StreamError> {
                 }
                 continue;
             }
+            "all_repeated" => {
+                word::choose("uniq", "--all-repeated", &raw, ALL_REPEATED, 1)?;
+                continue;
+            }
+            "group" => {
+                word::choose("uniq", "--group", &raw, GROUP, 1)?;
+                continue;
+            }
+            REFUSED => break,
             "skip_fields" => "fields to skip",
             "skip_chars" => "bytes to skip",
             "check_chars" => "bytes to compare",
@@ -116,6 +135,41 @@ mod tests {
                 ("skip_fields", "99999999999999999999999"),
                 ("skip_chars", "-0")
             ]),
+            None
+        );
+    }
+
+    // Lines from coreutils 9.7 (debian:stable-slim): `uniq -f x
+    // --group=bogus` refuses the count, the reversed line the word, `uniq
+    // --group=bogus --group=both` the first word, and a tape cut at a
+    // refused word reads nothing after it.
+    #[test]
+    fn a_method_word_is_checked_where_it_was_typed() {
+        let fields = Some(("uniq: x: invalid number of fields to skip".to_owned(), 1));
+        assert_eq!(refused(&[("skip_fields", "x"), ("group", "bogus")]), fields);
+        let group = refused(&[("group", "bogus"), ("skip_fields", "x")]).expect("refused");
+        assert_eq!(
+            group,
+            (
+                "uniq: invalid argument 'bogus' for '--group'\nValid arguments are:\n  \
+                 - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\n\
+                 Try 'uniq --help' for more information."
+                    .to_owned(),
+                1
+            )
+        );
+        assert_eq!(
+            refused(&[("group", "bogus"), ("group", "both")]),
+            Some(group)
+        );
+        let all = refused(&[("all_repeated", ""), ("?", "")]).expect("refused");
+        assert!(
+            all.0
+                .starts_with("uniq: ambiguous argument '' for '--all-repeated'\n")
+        );
+        assert_eq!(refused(&[("group", "a"), ("all_repeated", "p")]), None);
+        assert_eq!(
+            refused(&[("group", "both"), ("?", ""), ("skip_fields", "x")]),
             None
         );
     }

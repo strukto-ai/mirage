@@ -3,7 +3,8 @@
 //! `--classify`, `--indicator-style`, `--format`, `--quoting-style`,
 //! `--block-size`, `-w` and `-T` is checked where it was typed, so the
 //! first bad one names the refusal; `--time-style` is read once the
-//! options are, its last value only. The last of `-t -S -X -v -U -f
+//! options are, its last value only, and not at all on a tape the host
+//! cut at a word its getopt refused, where ls's option loop stops. The last of `-t -S -X -v -U -f
 //! --sort` sets the sort, of `-c -u --time` the time, of `-F --classify -p
 //! --file-type --indicator-style` the indicator, of `-l -g -o -n
 //! --full-time -1 -C -x -m --format` the format (`-1` leaves a long one
@@ -20,7 +21,7 @@ use serde_json::{Value as Json, json};
 
 use crate::number;
 use crate::quote::escaped;
-use crate::scan_grammar::{Typed, Values, unknown};
+use crate::scan_grammar::{REFUSED, Typed, Values, unknown};
 use crate::width::{TAB_WIDTH, char_width};
 use crate::word::{self, Choice};
 use crate::{Stream, StreamError, byte_text, parse_config, quoted};
@@ -93,6 +94,7 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     let mut width: Option<Option<u64>> = None;
     let mut tabsize = TAB_WIDTH;
     let mut warnings: Vec<String> = Vec::new();
+    let mut cut = false;
     for (name, raw) in options {
         match name.as_str() {
             "sort" => sort = Json::from(word::choose("ls", "--sort", raw, SORT, 1)?),
@@ -174,8 +176,15 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
             "block_size" => block = crate::block_size::parse(raw, "ls", "--block-size", 2, false)?,
             "human_readable" => block = Json::Null,
             "time_style" => time_style = Some(raw),
+            REFUSED => {
+                cut = true;
+                break;
+            }
             _ => return Err(unknown("ls", name)),
         }
+    }
+    if cut {
+        time_style = None;
     }
     let mut values = Values::new();
     values.insert("sort".to_owned(), sort);
@@ -514,6 +523,23 @@ mod tests {
                 "warnings": [],
             })
         );
+    }
+
+    // Lines from coreutils 9.7 (debian:stable-slim): `ls --sort=bogus
+    // --nope` refuses the word and `ls -w x --nope` the width, while `ls
+    // --time-style=bogus --nope` refuses only the option, since ls reads
+    // the time style once its option loop is done.
+    #[test]
+    fn a_tape_cut_at_a_refused_word_reads_only_what_came_before() {
+        let (stderr, status) = refusal("ls", &[("sort", b"bogus"), ("?", b"")]);
+        assert!(stderr.starts_with("ls: invalid argument 'bogus' for '--sort'\n"));
+        assert_eq!(status, 1);
+        assert_eq!(
+            refusal("ls", &[("width", b"x"), ("?", b""), ("sort", b"bogus")]),
+            ("ls: invalid line width: 'x'".to_owned(), 2)
+        );
+        values(&[("time_style", b"bogus"), ("?", b"")]);
+        values(&[("sort", b"size"), ("?", b""), ("sort", b"bogus")]);
     }
 
     #[test]

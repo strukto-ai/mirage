@@ -134,6 +134,37 @@ GNU_ZCOMPARE = [
         "/usr/bin/zdiff: 96: cannot open nope.gz: No such file\n",
         0,
     ),
+    (
+        "printf 'a\\n' > f; "
+        "printf 'b\\n' > g; "
+        "gzip -k f g; "
+        "zdiff -X missing --color=bogus f.gz g.gz",
+        "",
+        "diff: missing: No such file or directory\n",
+        2,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "printf 'b\\n' > g; "
+        "gzip -k f g; "
+        "zdiff --color=bogus -X missing f.gz g.gz",
+        "",
+        "diff: invalid color 'bogus'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "zdiff --color=bogus",
+        "",
+        "/usr/bin/zdiff: missing operand\n",
+        2,
+    ),
+    (
+        "zdiff -X missing",
+        "",
+        "/usr/bin/zdiff: missing operand\n",
+        2,
+    ),
 ]
 
 

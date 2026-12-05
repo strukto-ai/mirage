@@ -20,6 +20,7 @@ import { ensureStream } from '../../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { uniqFlags, uniqGeneric } from './uniq.ts'
 import { FaultRAM } from '../../../test-utils.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
 
 const DEC = new TextDecoder()
 
@@ -193,4 +194,156 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a fresh
+// directory. GNU's option loop checks each count, method word and operand as
+// it takes it and stops at the first word getopt refuses, so a bad one typed
+// before that word is the one refused; typed after it, or valid, the word is.
+// Mirrors test_uniq.py.
+it.each([
+  [
+    'uniq --all-repeated=bogus --nope',
+    '',
+    "uniq: invalid argument 'bogus' for '--all-repeated'\nValid arguments are:\n  - 'none'\n  - 'prepend'\n  - 'separate'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --all-repeated=bogus -D --nope',
+    '',
+    "uniq: invalid argument 'bogus' for '--all-repeated'\nValid arguments are:\n  - 'none'\n  - 'prepend'\n  - 'separate'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --group --nope',
+    '',
+    "uniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --group -c --nope',
+    '',
+    "uniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --group= --nope',
+    '',
+    "uniq: ambiguous argument '' for '--group'\nValid arguments are:\n  - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --group=a --nope',
+    '',
+    "uniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --group=bogus --group=both',
+    '',
+    "uniq: invalid argument 'bogus' for '--group'\nValid arguments are:\n  - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --group=bogus --group=both --nope',
+    '',
+    "uniq: invalid argument 'bogus' for '--group'\nValid arguments are:\n  - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --group=bogus --nope',
+    '',
+    "uniq: invalid argument 'bogus' for '--group'\nValid arguments are:\n  - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --group=bogus -f',
+    '',
+    "uniq: invalid argument 'bogus' for '--group'\nValid arguments are:\n  - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --group=bogus -f x',
+    '',
+    "uniq: invalid argument 'bogus' for '--group'\nValid arguments are:\n  - 'prepend'\n  - 'append'\n  - 'separate'\n  - 'both'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --group=both --nope',
+    '',
+    "uniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq --nope --group=bogus',
+    '',
+    "uniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq -D --all-repeated=bogus --nope',
+    '',
+    "uniq: invalid argument 'bogus' for '--all-repeated'\nValid arguments are:\n  - 'none'\n  - 'prepend'\n  - 'separate'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'uniq -c --group --nope',
+    '',
+    "uniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  ['uniq -f x --group=bogus', '', 'uniq: x: invalid number of fields to skip\n', 1],
+  ['uniq -f x --nope', '', 'uniq: x: invalid number of fields to skip\n', 1],
+  ['uniq -s x --nope', '', 'uniq: x: invalid number of bytes to skip\n', 1],
+  ['uniq -w x --nope', '', 'uniq: x: invalid number of bytes to compare\n', 1],
+  [
+    'uniq a b c --nope',
+    '',
+    "uniq: extra operand 'c'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  ['uniq a b c -f x', '', "uniq: extra operand 'c'\nTry 'uniq --help' for more information.\n", 1],
+  [
+    'touch g1 g2 g3; uniq g* --nope',
+    '',
+    "uniq: extra operand 'g3'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'touch g1 g2; uniq g* --nope',
+    '',
+    "uniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    "uniq a b '' --nope",
+    '',
+    "uniq: extra operand ''\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// A caller's flags may hold a count as an integer, which uniq's engine reads as
+// the digits a line would have typed: one field skipped leaves `a k` and `b k`
+// the same line. Mirrors test_uniq.py.
+it('reads an integer count as its digits', async () => {
+  const parsed = uniqFlags({ skip_fields: 1 })
+  if (parsed instanceof IOResult) throw new Error('uniq refused its flags')
+  expect(parsed.typed).toEqual([['skip_fields', '1']])
+  const [stdout] = await run(new TextEncoder().encode('a k\nb k\n'), { skip_fields: 1 })
+  expect(DEC.decode(await materialize(stdout))).toBe('a k\n')
 })

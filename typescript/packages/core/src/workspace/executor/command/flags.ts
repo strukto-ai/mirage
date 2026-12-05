@@ -15,9 +15,11 @@
 import { compileSpec } from '../../../commands/spec/compile.ts'
 import {
   BZIP2_FAMILY,
+  OPERAND,
   STANDARD_SPELLINGS,
   flagKwargName,
 } from '../../../commands/spec/constants.ts'
+import { flagOccurrences } from '../../../commands/spec/flag_view.ts'
 import { parseCommand, parseToKwargs } from '../../../commands/spec/parser.ts'
 import { shortFirstFlag } from '../../../commands/spec/standard.ts'
 import {
@@ -30,12 +32,55 @@ import {
   oldOptionError,
   unexpectedValueError,
   unknownOptionError,
+  usageHint,
 } from '../../../commands/spec/usage.ts'
 import type { CommandSpec, FlagValue } from '../../../commands/spec/types.ts'
 import type { ParsedCommand } from './types.ts'
+import type { Context } from '../../../commands/config.ts'
+import * as cp from '../../../commands/builtin/generic/cp.ts'
+import * as diff from '../../../commands/builtin/generic/diff.ts'
+import * as du from '../../../commands/builtin/generic/du.ts'
+import * as head from '../../../commands/builtin/generic/head.ts'
+import * as ls from '../../../commands/builtin/generic/ls.ts'
+import * as sort from '../../../commands/builtin/generic/sort.ts'
+import * as tail from '../../../commands/builtin/generic/tail.ts'
+import * as uniq from '../../../commands/builtin/generic/uniq.ts'
+import * as wc from '../../../commands/builtin/generic/wc.ts'
+import { decodeText } from '../../../shell/bytes.ts'
 import { PathSpec } from '../../../types.ts'
 import { dottedSpelling, resolvePath } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
+
+// Expands one path operand as the line's glob rules do: a glob into its
+// matches, an unmatched one into itself, like bash. Mirrors Python's
+// `ExpandFn`.
+type ExpandFn = (path: PathSpec) => Promise<PathSpec[]>
+
+// The builtins whose own option loop checks each option as it is typed, each
+// with what that loop refuses before the parser's first refusal. GNU reports
+// whichever comes first on the line, so the loop reads the options typed
+// before the word the parser refused. Each is handed the line's context, its
+// flags as the loop reads them, and the parser's refusals as [tape entries
+// read before it, the line getopt printed for it]: du's loop goes on past
+// every one, and the others stop at the first; a loop that reads a file
+// answers once it is read. Mirrors _OPTION_LOOPS in flags.py.
+const OPTION_LOOPS = new Map<
+  string,
+  (
+    ctx: Context,
+    refusals: readonly (readonly [number, string])[],
+  ) => Promise<[Uint8Array, number] | null> | [Uint8Array, number] | null
+>([
+  ['cp', cp.loopRefusal],
+  ['diff', diff.loopRefusal],
+  ['du', du.loopRefusal],
+  ['head', head.loopRefusal],
+  ['ls', ls.loopRefusal],
+  ['sort', sort.loopRefusal],
+  ['tail', tail.loopRefusal],
+  ['uniq', uniq.loopRefusal],
+  ['wc', wc.loopRefusal],
+])
 
 // Single-mount dispatch and cross-mount dispatch both parse through here,
 // so flags, texts, and parser warnings cannot drift between the two paths
@@ -231,6 +276,7 @@ export function parseFlags(
       missingRequiredOptions: parsed.missingRequiredOptions,
       oldOptionNeedsValue: parsed.oldOptionNeedsValue,
       oldOptionRefusal: parsed.oldOptionRefusal,
+      refusedAt: parsed.refusedAt,
       missingRequiredOperands: parsed.missingRequiredOperands,
       typedDests: parsed.typedDests,
       builtin: parsed.builtin,
@@ -260,6 +306,7 @@ export function parseFlags(
     missingRequiredOptions: [],
     oldOptionNeedsValue: null,
     oldOptionRefusal: null,
+    refusedAt: [],
     missingRequiredOperands: [],
     typedDests: [],
     builtin: false,
@@ -274,6 +321,87 @@ export function parseFlags(
 // custom command, so every renderer takes the parse's `builtin` bit.
 // Takes the whole ParsedCommand, mirroring Python's
 // `option_error(cmd_name, parsed)`.
+// The parsed flags with each path operand on their tape as the program's argv
+// holds it, a glob spread over its matches and each word as typed, and each
+// refusal's place on that tape. That is how a program's option loop counts and
+// names its operands: `uniq a b c --nope` refuses the extra operand 'c', and so
+// does `uniq ? --nope` where a, b and c match. Mirrors _operands_as_typed in
+// flags.py.
+async function operandsAsTyped(
+  parsed: ParsedCommand,
+  expand: ExpandFn,
+): Promise<[Record<string, FlagValue>, number[]]> {
+  const spellings = new Map<string, string[][]>()
+  for (const path of parsed.paths) {
+    const matches = path.pattern !== null ? await expand(path) : [path]
+    const queue = spellings.get(path.virtual) ?? []
+    queue.push(matches.map((match) => match.rawPath))
+    spellings.set(path.virtual, queue)
+  }
+  const bag = { ...parsed.flagKwargs }
+  const places: number[] = []
+  const tape = flagOccurrences(bag)
+  for (const [name, value] of flagOccurrences(parsed.flagKwargs)) {
+    places.push(tape.length)
+    const words =
+      name === OPERAND && typeof value === 'string' ? spellings.get(value)?.shift() : undefined
+    if (words === undefined) tape.push([name, value])
+    else tape.push(...words.map((word): [string, typeof value] => [OPERAND, word]))
+  }
+  places.push(tape.length)
+  return [bag, parsed.refusedAt.map((at) => places[at] ?? tape.length)]
+}
+
+// Each refusal the parser made, rendered as it is reported, in the order the
+// parser made them. The kinds tape holds one tag per refusal in scan order and
+// each list is in scan order too, so a tag's detail is the next entry of that
+// tag's list. "invalid" and "unexpected_value" share invalidOptions: a boolean
+// long handed a value is not an unrecognized option, and getopt_long words it
+// differently (`grep --byte-offset=2`). Mirrors _refusals in flags.py.
+function refusals(
+  cmdName: string,
+  parsed: ParsedCommand,
+  builtin: boolean,
+): [Uint8Array, number][] {
+  const taken = new Map<string, number>()
+  const rendered: [Uint8Array, number][] = []
+  for (const kind of parsed.optionErrorKinds) {
+    const group = kind === 'unexpected_value' ? 'invalid' : kind
+    const at = taken.get(group) ?? 0
+    taken.set(group, at + 1)
+    if (kind === 'ambiguous') {
+      const ambiguous = parsed.ambiguousOptions[at]
+      if (ambiguous !== undefined)
+        rendered.push(ambiguousOptionError(cmdName, ...ambiguous, builtin))
+    } else if (kind === 'unexpected_value') {
+      rendered.push(unexpectedValueError(cmdName, parsed.invalidOptions[at] ?? '', builtin))
+    } else if (kind === 'invalid') {
+      rendered.push(unknownOptionError(cmdName, parsed.invalidOptions[at] ?? '', builtin))
+    } else if (kind === 'needs_value') {
+      rendered.push(missingValueError(cmdName, parsed.needsValueOptions[at] ?? '', builtin))
+    } else if (kind === 'int') {
+      const badInt = parsed.invalidIntOptions[at]
+      if (badInt !== undefined) rendered.push(invalidIntError(cmdName, ...badInt, builtin))
+    } else if (kind === 'float') {
+      const badFloat = parsed.invalidFloatOptions[at]
+      if (badFloat !== undefined) rendered.push(invalidFloatError(cmdName, ...badFloat, builtin))
+    } else if (kind === 'value') {
+      const badValue = parsed.invalidValueOptions[at]
+      if (badValue !== undefined) {
+        rendered.push(invalidArgumentError(cmdName, ...badValue, undefined, 'invalid', builtin))
+      }
+    } else if (kind === 'ambiguous_value') {
+      // GNU's other wording for the same refusal, reached only by a
+      // word-choice table: the value is a prefix of two candidates or more.
+      const badValue = parsed.ambiguousValueOptions[at]
+      if (badValue !== undefined) {
+        rendered.push(invalidArgumentError(cmdName, ...badValue, undefined, 'ambiguous', builtin))
+      }
+    }
+  }
+  return rendered
+}
+
 export function optionError(cmdName: string, parsed: ParsedCommand): [Uint8Array, number] | null {
   const builtin = parsed.builtin
   if (builtin && cmdName === 'find') return null
@@ -288,47 +416,61 @@ export function optionError(cmdName: string, parsed: ParsedCommand): [Uint8Array
   if (parsed.oldOptionRefusal !== null) {
     return [new TextEncoder().encode(`${parsed.oldOptionRefusal}\n`), 1]
   }
+  const rendered = refusals(cmdName, parsed, builtin)
   // The first refusal on the line, whichever check made it: GNU stops at
   // the first offending token, so `grep --c --bogus` reports the
   // ambiguity, the reversed line reports --bogus, and `numfmt --from=bad
-  // --bogus` reports the value. The kinds tape holds one tag per refusal
-  // in scan order and each list is in scan order too, so the first tag's
-  // detail is the head of that tag's list. "invalid" and
-  // "unexpected_value" share invalidOptions: a boolean long handed a value
-  // is not an unrecognized option, and getopt_long words it differently
-  // (`grep --byte-offset=2`).
-  for (const kind of parsed.optionErrorKinds) {
-    if (kind === 'ambiguous') {
-      const ambiguous = parsed.ambiguousOptions[0]
-      if (ambiguous !== undefined) return ambiguousOptionError(cmdName, ...ambiguous, builtin)
-    } else if (kind === 'unexpected_value') {
-      return unexpectedValueError(cmdName, parsed.invalidOptions[0] ?? '', builtin)
-    } else if (kind === 'invalid') {
-      return unknownOptionError(cmdName, parsed.invalidOptions[0] ?? '', builtin)
-    } else if (kind === 'needs_value') {
-      return missingValueError(cmdName, parsed.needsValueOptions[0] ?? '', builtin)
-    } else if (kind === 'int') {
-      const badInt = parsed.invalidIntOptions[0]
-      if (badInt !== undefined) return invalidIntError(cmdName, ...badInt, builtin)
-    } else if (kind === 'float') {
-      const badFloat = parsed.invalidFloatOptions[0]
-      if (badFloat !== undefined) return invalidFloatError(cmdName, ...badFloat, builtin)
-    } else if (kind === 'value') {
-      const badValue = parsed.invalidValueOptions[0]
-      if (badValue !== undefined) {
-        return invalidArgumentError(cmdName, ...badValue, undefined, 'invalid', builtin)
-      }
-    } else if (kind === 'ambiguous_value') {
-      // GNU's other wording for the same refusal, reached only by a
-      // word-choice table: the value is a prefix of two candidates or more.
-      const badValue = parsed.ambiguousValueOptions[0]
-      if (badValue !== undefined) {
-        return invalidArgumentError(cmdName, ...badValue, undefined, 'ambiguous', builtin)
-      }
-    }
-  }
+  // --bogus` reports the value.
+  const first = rendered[0]
+  if (first !== undefined) return first
   if (parsed.missingRequiredOptions.length > 0) {
     return missingRequiredError(cmdName, parsed.missingRequiredOptions[0] ?? '', builtin)
   }
   return null
+}
+
+/**
+ * `optionError`, with what a builtin's own option loop refuses before the
+ * parser's first refusal reported ahead of it. GNU reports whichever comes
+ * first on the line, so the loop reads the options typed before the word the
+ * parser refused, in the session's locale and through its files: `diff -X pats
+ * --nope a b` reads pats first, and refuses it if it cannot. `ctx` is the
+ * line's environment, files and input, its flags set here; `expand` expands a
+ * glob operand, which the loop reads as its matches. Mirrors Python's
+ * `loop_option_error`.
+ */
+export async function loopOptionError(
+  cmdName: string,
+  parsed: ParsedCommand,
+  ctx: Context,
+  expand: ExpandFn,
+): Promise<[Uint8Array, number] | null> {
+  const loop = parsed.builtin ? OPTION_LOOPS.get(cmdName) : undefined
+  if (
+    loop === undefined ||
+    parsed.oldOptionNeedsValue !== null ||
+    parsed.oldOptionRefusal !== null
+  ) {
+    return optionError(cmdName, parsed)
+  }
+  const rendered = refusals(cmdName, parsed, true)
+  if (rendered.length > 0) {
+    if (parsed.refusedAt.length !== rendered.length) {
+      throw new Error(
+        `${cmdName}: ${String(rendered.length)} refusals at ${String(parsed.refusedAt.length)} places`,
+      )
+    }
+    const [bag, places] = await operandsAsTyped(parsed, expand)
+    const hint = `${usageHint(cmdName, true)}\n`
+    const earlier = await loop(
+      { ...ctx, flags: bag },
+      rendered.map(([message], index): [number, string] => {
+        const text = decodeText(message)
+        const line = text.endsWith(hint) ? text.slice(0, -hint.length) : text
+        return [places[index] ?? 0, line.replace(/\n+$/, '')]
+      }),
+    )
+    if (earlier !== null) return earlier
+  }
+  return optionError(cmdName, parsed)
 }

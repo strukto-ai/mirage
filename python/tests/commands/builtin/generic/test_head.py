@@ -828,6 +828,95 @@ GNU_HEAD = [
         "",
         0,
     ),
+    # GNU's option loop checks each value as it takes it and stops at the
+    # first word getopt refuses, so a bad value typed before that word is
+    # the one refused; typed after it, or valid, the word is.
+    (
+        "head --nope -n x",
+        "",
+        "head: unrecognized option '--nope'\n"
+        "Try 'head --help' for more information.\n",
+        1,
+    ),
+    (
+        "head -c 1 -n x -y",
+        "",
+        "head: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "head -c x --nope",
+        "",
+        "head: invalid number of bytes: 'x'\n",
+        1,
+    ),
+    (
+        "head -c x -n y",
+        "",
+        "head: invalid number of bytes: 'x'\n",
+        1,
+    ),
+    (
+        "head -n 1 --nope",
+        "",
+        "head: unrecognized option '--nope'\n"
+        "Try 'head --help' for more information.\n",
+        1,
+    ),
+    (
+        "head -n 1 -n x --nope",
+        "",
+        "head: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "head -n x --nope",
+        "",
+        "head: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "head -n x -c",
+        "",
+        "head: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "head -n x -n 1",
+        "",
+        "head: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "head -n x -n 1 --nope",
+        "",
+        "head: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "head -n x -y",
+        "",
+        "head: invalid number of lines: 'x'\n",
+        1,
+    ),
+    (
+        "head -n y -c x",
+        "",
+        "head: invalid number of lines: 'y'\n",
+        1,
+    ),
+    (
+        "head -n1 -cx --nope",
+        "",
+        "head: invalid number of bytes: 'x'\n",
+        1,
+    ),
+    (
+        "head -nx --nope",
+        "",
+        "head: invalid number of lines: 'x'\n",
+        1,
+    ),
 ]
 
 

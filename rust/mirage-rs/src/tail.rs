@@ -1,17 +1,18 @@
 //! tail's typed values: `-n` and `-c` as head reads them, a leading `+`
-//! counting from the start; `--follow`'s word; `-s`, a whole C `strtod`
-//! word of at least 0, `null` when it is infinite; `--pid`, a process id;
-//! and `--max-unchanged-stats`, a count that is only checked. Each typed
+//! counting from the start; `--follow`'s word, which the host hands over
+//! only when one was typed; `-s`, a whole C `strtod` word of at least 0,
+//! `null` when it is infinite; `--pid`, a process id; and
+//! `--max-unchanged-stats`, a count that is only checked. Each typed
 //! occurrence is checked in the order it was typed, and the last of each
-//! is the value; `--follow`'s word, which
-//! the host hands over apart, is checked after them.
+//! is the value. A tape the host cut at a word its getopt refused ends
+//! there.
 
 use serde_json::{Value as Json, json};
 
 use crate::head;
 use crate::number::{EOVERFLOW, unsigned_decimal};
 use crate::printf::number::parse_float;
-use crate::scan_grammar::{Typed, Values, last, unknown};
+use crate::scan_grammar::{REFUSED, Typed, Values, unknown};
 use crate::word::{self, Choice};
 use crate::{StreamError, quoted};
 
@@ -26,6 +27,7 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     let mut bytes = Json::Null;
     let mut seconds = SLEEP_INTERVAL;
     let mut process = Json::Null;
+    let mut how = Json::Null;
     for (name, raw) in options {
         match name.as_str() {
             "lines" => lines = count(raw, head::lines("tail", raw)?),
@@ -33,15 +35,16 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
             "sleep_interval" => seconds = interval(raw)?,
             "pid" => process = Json::from(pid(raw)?),
             "max_unchanged_stats" => stats(raw)?,
-            "follow" => {}
+            "follow" => how = Json::from(follow(raw)?),
+            // getopt refused the next word, where tail's option loop stops.
+            REFUSED => break,
             _ => return Err(unknown("tail", name)),
         }
     }
-    let follow = last(options, "follow").map(follow).transpose()?;
     let mut values = Values::new();
     values.insert("lines".to_owned(), lines);
     values.insert("bytes".to_owned(), bytes);
-    values.insert("follow".to_owned(), follow.map_or(Json::Null, Json::from));
+    values.insert("follow".to_owned(), how);
     let seconds = if seconds.is_finite() {
         Json::from(seconds)
     } else {
@@ -195,6 +198,33 @@ mod tests {
             refusal("tail", &[("follow", b"x\r")]).0,
             format!("tail: invalid argument 'x\\r' for '--follow'{valid}")
         );
+    }
+
+    // Lines from coreutils 9.7 (debian:stable-slim): `tail --follow=bogus
+    // -n x` refuses the word, `tail -n x --follow=bogus` the count, and
+    // `tail --follow=bogus --follow=name` the first word; a tape cut at a
+    // refused word reads nothing after it.
+    #[test]
+    fn follow_is_checked_where_it_was_typed() {
+        let bogus = "tail: invalid argument 'bogus' for '--follow'";
+        for (typed, refused) in [
+            (
+                &[("follow", b"bogus".as_slice()), ("lines", b"x")][..],
+                bogus,
+            ),
+            (
+                &[("lines", b"x"), ("follow", b"bogus")],
+                "tail: invalid number of lines: 'x'",
+            ),
+            (&[("follow", b"bogus"), ("follow", b"name")], bogus),
+            (&[("follow", b"bogus"), ("?", b"")], bogus),
+        ] {
+            let (stderr, status) = refusal("tail", typed);
+            assert!(stderr.starts_with(refused), "{stderr}");
+            assert_eq!(status, 1);
+        }
+        let cut: &[(&str, &[u8])] = &[("follow", b"name"), ("?", b""), ("lines", b"x")];
+        assert_eq!(scan("tail", cut).expect("read")["follow"], json!("name"));
     }
 
     #[test]

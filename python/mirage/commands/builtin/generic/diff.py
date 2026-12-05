@@ -60,7 +60,7 @@ from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused
 from mirage.rs.stream import open_stream
 from mirage.runtime.types import DispatchFn
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, from_byte_view, utf8_locale
 from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
@@ -1346,20 +1346,24 @@ def _typed(fl: FlagView, *names: str) -> list[str | None]:
     ]
 
 
-def _typed_options(fl: FlagView) -> list[JsonValue]:
+def _typed_options(
+    fl: FlagView, occurrences: Sequence[tuple[str, FlagValue]]
+) -> list[JsonValue]:
     """diff's checked options in the order typed, ``[name, value]`` each:
     a bare option's value None, a file's the word typed, and any other
     one character per byte.
 
     Args:
         fl (FlagView): the parsed flags.
+        occurrences (Sequence[tuple[str, FlagValue]]): the options in
+            ``_TYPED`` that were read, in the order typed.
     """
     words = {
         option: iter(_name(path) for path in fl.as_paths(option))
         for option in _WORDS
     }
     typed: list[JsonValue] = []
-    for name, value in fl.occurrences(*_TYPED):
+    for name, value in occurrences:
         if value in (None, False):
             continue
         if name in words:
@@ -1436,6 +1440,147 @@ def _excludes(
     )
 
 
+def _engine_refusal(
+    fl: FlagView, taken: Sequence[tuple[str, FlagValue]], utf8: bool
+) -> tuple[bytes, int] | None:
+    """What the diff engine refuses of the options taken so far.
+
+    Args:
+        fl (FlagView): the parsed flags.
+        taken (Sequence[tuple[str, FlagValue]]): the options in ``_TYPED``
+            the loop took, in the order typed.
+        utf8 (bool): the session reads text as UTF-8.
+
+    Returns:
+        tuple[bytes, int] | None: diff's stderr and exit status, or None.
+    """
+    try:
+        open_stream("diff", {"typed": _typed_options(fl, taken), "utf8": utf8})
+    except StreamRefusal as refusal:
+        return from_byte_view(f"{refusal.message}\n"), refusal.status
+    return None
+
+
+async def _read_in_order(
+    fl: FlagView,
+    occurrences: Sequence[tuple[str, FlagValue]],
+    utf8: bool,
+    stream: Callable[[PathSpec], AsyncIterator[bytes]] | None,
+) -> tuple[list[tuple[str, bool]], tuple[bytes, int] | None]:
+    """The patterns of each ``-X`` file among the options, read where it
+    was typed, and the first thing diffutils' option loop refuses of
+    them: an option the engine refuses before a file, or a file that
+    cannot be read. With no reader, no file is read.
+
+    Args:
+        fl (FlagView): the parsed flags.
+        occurrences (Sequence[tuple[str, FlagValue]]): the options in
+            ``_TYPED`` and the ``-X`` files, in the order typed.
+        utf8 (bool): the session reads text as UTF-8.
+        stream (Callable[[PathSpec], AsyncIterator[bytes]] | None): reads
+            a pattern file.
+
+    Returns:
+        tuple[list[tuple[str, bool]], tuple[bytes, int] | None]: each
+            pattern read with whether --ignore-file-name-case held for
+            its file, and diff's stderr and exit status, or None.
+    """
+    files = iter(_excludes(fl)[1])
+    taken: list[tuple[str, FlagValue]] = []
+    patterns: list[tuple[str, bool]] = []
+    for name, value in occurrences:
+        if name != "exclude_from":
+            taken.append((name, value))
+            continue
+        if value in (None, False):
+            continue
+        refusal = _engine_refusal(fl, taken, utf8)
+        if refusal is not None:
+            return patterns, refusal
+        source, nocase = next(files)
+        if stream is None:
+            continue
+        try:
+            text = (await materialize(stream(source))).decode(errors="replace")
+        except FS_ERRORS as exc:
+            return patterns, (format_fs_error("diff", exc, [source]), 2)
+        except (ApiError, RuntimeError) as exc:
+            return patterns, (f"diff: {exc}\n".encode(), 2)
+        patterns.extend((line, nocase) for line in text.split("\n") if line)
+    return patterns, _engine_refusal(fl, taken, utf8)
+
+
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
+) -> tuple[bytes, int] | None:
+    """What diff refuses among the options typed before a refused word.
+
+    diffutils checks each option as its getopt loop takes it and reads a
+    ``-X`` file there, and the loop stops at the first word getopt
+    refuses, so `diff --color=bogus --nope a b` refuses the color, `diff
+    -u -c --nope a b` the second style and `diff -X missing --nope a b`
+    the file. A pattern is compiled in the session's locale, as the
+    line's own run compiles it.
+
+    Args:
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
+        refusals (Sequence[tuple[int, str]]): the parser's refusals, each
+            as how many tape entries it read before it and the line getopt
+            printed for it; diff's loop stops at the first.
+
+    Returns:
+        tuple[bytes, int] | None: diff's stderr and exit status, or None
+            when nothing before the word is refused.
+    """
+    fl = FlagView(ctx.flags, spec=SPECS["diff"])
+    _, refusal = await _read_in_order(
+        fl,
+        fl.occurrences_before(refusals[0][0], *_TYPED, "exclude_from"),
+        utf8_locale(ctx.env),
+        None if ctx.vfs is None else stdin_stream(ctx.vfs.read, ctx.stdin),
+    )
+    return refusal
+
+
+async def read_flags(
+    flags: Mapping[str, FlagValue],
+    utf8: bool,
+    stream: Callable[[PathSpec], AsyncIterator[bytes]],
+) -> DiffFlags | IOResult:
+    """diff's options as :func:`parse_flags` reads them, each ``-X``
+    file read where diffutils' option loop reads it: an option refused
+    before the file is reported first, and so is a file that cannot be
+    read before an option refused after it (`diff -X missing
+    --color=bogus a b` reports the file, and `diff -X - -X missing a b <
+    dir` the directory on stdin).
+
+    Args:
+        flags (Mapping[str, FlagValue]): the parsed flags.
+        utf8 (bool): the session reads text as UTF-8.
+        stream (Callable[[PathSpec], AsyncIterator[bytes]]): reads a
+            pattern file, ``-`` through the stdin cursor the comparison
+            reads on from.
+
+    Returns:
+        DiffFlags | IOResult: the flags, each file read into their
+            patterns, or diff's refusal, exit 2.
+    """
+    fl = FlagView(flags, spec=SPECS["diff"])
+    patterns, refusal = await _read_in_order(
+        fl, fl.occurrences(*_TYPED, "exclude_from"), utf8, stream
+    )
+    if refusal is not None:
+        stderr, code = refusal
+        return IOResult(exit_code=code, stderr=stderr)
+    parsed = parse_flags(flags, utf8)
+    if isinstance(parsed, IOResult):
+        return parsed
+    return replace(
+        parsed, exclude=(*parsed.exclude, *patterns), exclude_from=()
+    )
+
+
 def parse_flags(
     flags: Mapping[str, FlagValue], utf8: bool = False
 ) -> DiffFlags | IOResult:
@@ -1453,7 +1598,7 @@ def parse_flags(
         DiffFlags | IOResult: the flags, or diff's refusal, exit 2.
     """
     fl = FlagView(flags, spec=SPECS["diff"])
-    settled = _settle(_typed_options(fl), utf8)
+    settled = _settle(_typed_options(fl, fl.occurrences(*_TYPED)), utf8)
     if isinstance(settled, IOResult):
         return settled
     ignore_lines = fl.as_list("ignore_matching_lines")

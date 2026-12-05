@@ -161,6 +161,14 @@ class ParsedArgs:
     # value ("--byte-offset=2"), so the two tags share one list and the
     # renderer tells them apart by the tag.
     option_error_kinds: list[str] = field(default_factory=list)
+    # How many tape entries (``flags.occurrences``) the scan had read when
+    # it made each refusal, one per ``option_error_kinds`` tag. GNU's
+    # getopt loop stops at the first word it refuses, after it has taken
+    # every option before it, so a program that checks its own options in
+    # the order typed (sort) reads these first: `sort --sort=bogus -S`
+    # refuses the word, not the missing value. du's loop goes on past
+    # each one, so it reads them all.
+    refused_at: list[int] = field(default_factory=list)
     needs_value_options: list[str] = field(default_factory=list)
     # Values outside a declared choices set, in scan order. The two
     # lists are the two wordings GNU picks between and the kinds tape
@@ -227,16 +235,29 @@ class _Refusals:
     ``kinds`` is the scan's shared ``option_error_kinds`` tape: every
     refusal also drops its tag (``int``, ``float``, ``value``) there,
     beside the scan's own tags, so the reporter can tell which list holds
-    the FIRST refusal on the line, the one GNU stops at.
+    the FIRST refusal on the line, the one GNU stops at. ``tape`` is the
+    flags' occurrence tape and ``at`` how many entries it held when each
+    refusal was made.
     """
 
     kinds: list[str]
+    tape: list[tuple[str, str | bool | int]] = field(default_factory=list)
+    at: list[int] = field(default_factory=list)
     ints: list[tuple[str, str]] = field(default_factory=list)
     floats: list[tuple[str, str]] = field(default_factory=list)
     values: list[tuple[str, str, WordChoices]] = field(default_factory=list)
     ambiguous_values: list[tuple[str, str, WordChoices]] = field(
         default_factory=list
     )
+
+    def refuse(self, kind: str) -> None:
+        """Tag one refusal and keep how far the tape got.
+
+        Args:
+            kind (str): the refusal's tag.
+        """
+        self.at.append(len(self.tape))
+        self.kinds.append(kind)
 
 
 def _check_value(
@@ -277,11 +298,11 @@ def _check_value(
     """
     if dest in cs.int_dests and not INT_VALUE.match(value):
         refusals.ints.append((dest, value))
-        refusals.kinds.append("int")
+        refusals.refuse("int")
         return value
     if dest in cs.float_dests and not FLOAT_VALUE.match(value):
         refusals.floats.append((dest, value))
-        refusals.kinds.append("float")
+        refusals.refuse("float")
         return value
     allowed = cs.choices_by_dest.get(dest)
     if allowed is None:
@@ -292,16 +313,16 @@ def _check_value(
             return match.word
         if match.kind == "ambiguous":
             refusals.ambiguous_values.append((dest, value, allowed))
-            refusals.kinds.append("ambiguous_value")
+            refusals.refuse("ambiguous_value")
             return value
         refusals.values.append((dest, value, allowed))
-        refusals.kinds.append("value")
+        refusals.refuse("value")
         return value
     for group in value_classes(allowed):
         if value in group:
             return group[0]
     refusals.values.append((dest, value, allowed))
-    refusals.kinds.append("value")
+    refusals.refuse("value")
     return value
 
 
@@ -686,7 +707,7 @@ def parse_command(
     invalid_options: list[str] = []
     ambiguous_options: list[tuple[str, tuple[str, ...]]] = []
     option_error_kinds: list[str] = []
-    refusals = _Refusals(kinds=option_error_kinds)
+    refusals = _Refusals(kinds=option_error_kinds, tape=flags.occurrences)
     needs_value_options: list[str] = []
     # Who owns a dashed word the spec does not declare. The caller
     # already answered that by which reader it called.
@@ -717,6 +738,7 @@ def parse_command(
         negative_numbers = False
         whole_words = False
         own_loop = False
+        reads_on = False
         synonyms: dict[str, str] = {}
         long_table = None
     else:
@@ -761,6 +783,7 @@ def parse_command(
         )
         whole_words = builtin and cmd_name in constants.WHOLE_WORD_LONG_OPTIONS
         own_loop = builtin and cmd_name in constants.OWN_OPTION_LOOP
+        reads_on = builtin and cmd_name in constants.READS_PAST_REFUSAL
         synonyms = {
             spelling: same
             for (name, spelling), same in constants.LONG_SYNONYMS.items()
@@ -840,9 +863,14 @@ def parse_command(
 
     i = 0
     end_of_flags = False
+    # The letters of a cluster after one getopt refused, which a program
+    # that reads past a refusal reads on as a cluster of their own in the
+    # same word (`du -ydx` refuses y, then the depth x).
+    cluster_rest: str | None = None
 
     while i < len(scan_argv):
-        tok = scan_argv[i]
+        tok = cluster_rest if cluster_rest is not None else scan_argv[i]
+        cluster_rest = None
         # Keep option words literal: the shape heuristic would treat
         # `-o/data/out` as a relative path. Synthesized tar flags mark the
         # original cluster here; values and operands receive their own kinds.
@@ -885,7 +913,7 @@ def parse_command(
                 resolved = expand_git_long(abbreviations, typed)
                 if isinstance(resolved, tuple):
                     ambiguous_options.append((tok, resolved))
-                    option_error_kinds.append("ambiguous")
+                    refusals.refuse("ambiguous")
                     i += 1
                     continue
                 if resolved is not None and resolved in cs.dest:
@@ -896,7 +924,7 @@ def parse_command(
                 found = expand_table_long(long_table, typed)
                 if len(found) > 1:
                     ambiguous_options.append((tok, found))
-                    option_error_kinds.append("ambiguous")
+                    refusals.refuse("ambiguous")
                     i += 1
                     continue
                 if found:
@@ -918,7 +946,7 @@ def parse_command(
                     # glibc names the word as typed, `=value` and all
                     # (`ls: option '--re=x' is ambiguous`).
                     ambiguous_options.append((tok, expansions))
-                    option_error_kinds.append("ambiguous")
+                    refusals.refuse("ambiguous")
                     i += 1
                     continue
             etok = spelling if eq == -1 else spelling + tok[eq:]
@@ -972,12 +1000,12 @@ def parse_command(
                 if eq == -1:
                     if not refused_on_tape(spelling):
                         needs_value_options.append(spelling)
-                        option_error_kinds.append("needs_value")
+                        refusals.refuse("needs_value")
                 elif not refused_on_tape(tok):
                     # Multi-value options have no `=` form (jq refuses
                     # `--arg=name` as an unknown option).
                     invalid_options.append(tok)
-                    option_error_kinds.append("invalid")
+                    refusals.refuse("invalid")
                 i += 1
             else:
                 if eq != -1 and (
@@ -998,7 +1026,7 @@ def parse_command(
                     # Declared value flag at end of line with no argument.
                     if not refused_on_tape(etok):
                         needs_value_options.append(etok)
-                        option_error_kinds.append("needs_value")
+                        refusals.refuse("needs_value")
                 elif lenient_dash_operands and not (
                     unknown_is_operand
                     and eq != -1
@@ -1024,10 +1052,10 @@ def parse_command(
                     # along with it.
                     if not refused_on_tape(tok):
                         invalid_options.append(spelling + tok[eq:])
-                        option_error_kinds.append("unexpected_value")
+                        refusals.refuse("unexpected_value")
                 elif not refused_on_tape(tok):
                     invalid_options.append(tok)
-                    option_error_kinds.append("invalid")
+                    refusals.refuse("invalid")
                 i += 1
             continue
 
@@ -1085,7 +1113,7 @@ def parse_command(
                         i += record_values(vf, arity, fixed_attached or None)
                     else:
                         needs_value_options.append(vf[1:])
-                        option_error_kinds.append("needs_value")
+                        refusals.refuse("needs_value")
                         i += 1
                     matched_value = True
                     break
@@ -1193,7 +1221,7 @@ def parse_command(
                         i += record_values(vflag, arity, attached)
                     else:
                         needs_value_options.append(vflag[1:])
-                        option_error_kinds.append("needs_value")
+                        refusals.refuse("needs_value")
                         i += 1
                     continue
                 if (
@@ -1258,13 +1286,13 @@ def parse_command(
                 else:
                     assert mixed is not None
                     needy = mixed[1][1:]
-                    if own_loop:
-                        # The loop reads the cluster's letters in turn.
-                        for name in mixed[0]:
-                            _set_bool_flag(flags, cs, name)
+                    # getopt reads the cluster's letters in turn, so a
+                    # program checking its own options sees them first.
+                    for name in mixed[0]:
+                        _set_bool_flag(flags, cs, name)
                 if not refused_on_tape(f"-{needy}"):
                     needs_value_options.append(needy)
-                    option_error_kinds.append("needs_value")
+                    refusals.refuse("needs_value")
             else:
                 # GNU reports the first offending character, not the token.
                 at = next(
@@ -1277,15 +1305,24 @@ def parse_command(
                     1,
                 )
                 bad = tok[at]
-                if own_loop:
-                    # The letters before it are read first, so jq's `-hx`
-                    # is help.
-                    for ch in tok[1:at]:
-                        if f"-{ch}" in cs.bool_spellings:
-                            _set_bool_flag(flags, cs, f"-{ch}")
+                # The letters before it are read first, so jq's `-hx` is
+                # help and sort's `-cCx` refuses `-cC`.
+                for ch in tok[1:at]:
+                    if f"-{ch}" in cs.bool_spellings:
+                        _set_bool_flag(flags, cs, f"-{ch}")
                 if not refused_on_tape(f"-{bad}"):
                     invalid_options.append(bad)
-                    option_error_kinds.append("invalid")
+                    refusals.refuse("invalid")
+                rest = tok[at + 1 :] if reads_on else ""
+                # A dash inside a cluster is a letter getopt refuses
+                # too, never the start of a long option (`du -y-`).
+                while rest.startswith("-"):
+                    invalid_options.append("-")
+                    refusals.refuse("invalid")
+                    rest = rest[1:]
+                if rest:
+                    cluster_rest = f"-{rest}"
+                    continue
             i += 1
             continue
 
@@ -1557,6 +1594,7 @@ def parse_command(
         invalid_options=invalid_options,
         ambiguous_options=ambiguous_options,
         option_error_kinds=option_error_kinds,
+        refused_at=refusals.at,
         needs_value_options=needs_value_options,
         invalid_value_options=refusals.values,
         ambiguous_value_options=refusals.ambiguous_values,

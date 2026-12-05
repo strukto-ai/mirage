@@ -12,17 +12,23 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { diffGeneric, facts, parseFlags } from '../../generic/diff.ts'
+import { diffGeneric, facts, readFlags } from '../../generic/diff.ts'
 import { IOResult } from '../../../../io/types.ts'
+import { ensureStream } from '../../../../io/stream.ts'
+import { stdinStream } from '../../utils/stream.ts'
 import { utf8Locale } from '../../../../shell/bytes.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, fileSize, resolveOrEmpty } from '../files.ts'
 
-const diff: CommandFn = async (_accessor, paths, _texts, ctx) => {
-  const parsed = parseFlags(ctx.flags, utf8Locale(ctx.env))
-  if (parsed instanceof IOResult) return [null, parsed]
+const diff: CommandFn = async (_accessor, paths, _texts, given) => {
+  // One stdin cursor for the -X files and the comparison, so a `-X -` read
+  // where it was typed is not read again as an operand. Mirrors Python's diff
+  // builder.
+  const ctx = given.stdin === null ? given : { ...given, stdin: ensureStream(given.stdin) }
   const files = commandFiles(ctx, paths)
+  const parsed = await readFlags(ctx.flags, utf8Locale(ctx.env), stdinStream(files.read, ctx.stdin))
+  if (parsed instanceof IOResult) return [null, parsed]
   const resolved = await resolveOrEmpty(files, paths)
   return diffGeneric(
     parsed,

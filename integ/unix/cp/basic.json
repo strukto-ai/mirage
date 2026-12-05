@@ -230,6 +230,39 @@
         "stdout": "'/data/mo_cl/s/./f' -> '/data/mo_cl/t/./f' (backup: '/data/mo_cl/t/./f~')\n'/data/mo_cl/t/./f~' -> '/data/mo_cl/t/./f' (unbackup)\nf\nold\nremoved '/data/mo_cl/t/./f'\n'/data/mo_cl/s/./f' -> '/data/mo_cl/t/./f'\nrc=1\n",
         "stderr": "cp: failed to clone '/data/mo_cl/t/./f' from '/data/mo_cl/s/./f': Operation not supported\ncp: failed to clone '/data/mo_cl/t/./f' from '/data/mo_cl/s/./f': Operation not supported\ncp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: target '/data/mo_cl/missing': No such file or directory\n"
       }
+    },
+    {
+      "id": "cp_refuses_what_its_option_loop_reads_before_a_refused_word",
+      "seq": 615033,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cp --reflink=bogus --nope a b; echo rc=$?; cp --nope --reflink=bogus a b; echo rc=$?; cp --reflink=auto --nope a b; echo rc=$?; cp --context=x --nope a b; echo rc=$?; cp -t . -t . --nope a; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "cp: invalid argument 'bogus' for '--reflink'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'never'\nTry 'cp --help' for more information.\ncp: unrecognized option '--nope'\nTry 'cp --help' for more information.\ncp: unrecognized option '--nope'\nTry 'cp --help' for more information.\ncp: warning: ignoring --context; it requires an SELinux-enabled kernel\ncp: unrecognized option '--nope'\nTry 'cp --help' for more information.\ncp: multiple target directories specified\n"
+      }
     }
   ]
 }

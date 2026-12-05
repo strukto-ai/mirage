@@ -622,6 +622,107 @@ GNU_WC = [
         "",
         0,
     ),
+    # GNU's option loop checks each value as it takes it and stops at the
+    # first word getopt refuses, so a bad value typed before that word is
+    # the one refused; typed after it, or valid, the word is.
+    (
+        "wc --nope --total=bogus",
+        "",
+        "wc: unrecognized option '--nope'\n"
+        "Try 'wc --help' for more information.\n",
+        1,
+    ),
+    (
+        "wc --total= --nope",
+        "",
+        "wc: ambiguous argument '' for '--total'\n"
+        "Valid arguments are:\n"
+        "  - 'auto'\n"
+        "  - 'always'\n"
+        "  - 'only'\n"
+        "  - 'never'\n"
+        "Try 'wc --help' for more information.\n",
+        1,
+    ),
+    (
+        "wc --total=a --nope",
+        "",
+        "wc: ambiguous argument 'a' for '--total'\n"
+        "Valid arguments are:\n"
+        "  - 'auto'\n"
+        "  - 'always'\n"
+        "  - 'only'\n"
+        "  - 'never'\n"
+        "Try 'wc --help' for more information.\n",
+        1,
+    ),
+    (
+        "wc --total=bogus --files0-from",
+        "",
+        "wc: invalid argument 'bogus' for '--total'\n"
+        "Valid arguments are:\n"
+        "  - 'auto'\n"
+        "  - 'always'\n"
+        "  - 'only'\n"
+        "  - 'never'\n"
+        "Try 'wc --help' for more information.\n",
+        1,
+    ),
+    (
+        "wc --total=bogus --nope",
+        "",
+        "wc: invalid argument 'bogus' for '--total'\n"
+        "Valid arguments are:\n"
+        "  - 'auto'\n"
+        "  - 'always'\n"
+        "  - 'only'\n"
+        "  - 'never'\n"
+        "Try 'wc --help' for more information.\n",
+        1,
+    ),
+    (
+        "wc --total=bogus --total=auto",
+        "",
+        "wc: invalid argument 'bogus' for '--total'\n"
+        "Valid arguments are:\n"
+        "  - 'auto'\n"
+        "  - 'always'\n"
+        "  - 'only'\n"
+        "  - 'never'\n"
+        "Try 'wc --help' for more information.\n",
+        1,
+    ),
+    (
+        "wc --total=bogus --total=auto --nope",
+        "",
+        "wc: invalid argument 'bogus' for '--total'\n"
+        "Valid arguments are:\n"
+        "  - 'auto'\n"
+        "  - 'always'\n"
+        "  - 'only'\n"
+        "  - 'never'\n"
+        "Try 'wc --help' for more information.\n",
+        1,
+    ),
+    (
+        "wc --total=bogus -y",
+        "",
+        "wc: invalid argument 'bogus' for '--total'\n"
+        "Valid arguments are:\n"
+        "  - 'auto'\n"
+        "  - 'always'\n"
+        "  - 'only'\n"
+        "  - 'never'\n"
+        "Try 'wc --help' for more information.\n",
+        1,
+    ),
+    (
+        "wc --total=never --nope",
+        "",
+        "wc: unrecognized option '--nope'\n"
+        "Try 'wc --help' for more information.\n",
+        1,
+    ),
 ]
 
 

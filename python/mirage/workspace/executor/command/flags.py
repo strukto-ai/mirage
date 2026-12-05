@@ -13,8 +13,21 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections import defaultdict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 
+from mirage.commands.builtin.generic import (
+    cp,
+    diff,
+    du,
+    head,
+    ls,
+    sort,
+    tail,
+    uniq,
+    wc,
+)
+from mirage.commands.config import Context
 from mirage.commands.spec import (
     CommandSpec,
     flag_kwarg_name,
@@ -22,7 +35,11 @@ from mirage.commands.spec import (
     parse_to_kwargs,
 )
 from mirage.commands.spec.compile import compile_spec
-from mirage.commands.spec.constants import BZIP2_FAMILY, STANDARD_SPELLINGS
+from mirage.commands.spec.constants import (
+    BZIP2_FAMILY,
+    OPERAND,
+    STANDARD_SPELLINGS,
+)
 from mirage.commands.spec.flag_view import FlagBag
 from mirage.commands.spec.standard import short_first_flag
 from mirage.commands.spec.types import FlagValue
@@ -36,11 +53,41 @@ from mirage.commands.spec.usage import (
     old_option_error,
     unexpected_value_error,
     unknown_option_error,
+    usage_hint,
 )
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.utils.path import dotted_spelling, resolve_path
 from mirage.workspace.executor.command.types import ParsedCommand
+
+# Expands one path operand as the line's glob rules do: a glob into its
+# matches, an unmatched one into itself, like bash.
+ExpandFn = Callable[[PathSpec], Awaitable[list[PathSpec]]]
+
+# The builtins whose own option loop checks each option as it is typed,
+# each with what that loop refuses before the parser's first refusal. GNU
+# reports whichever comes first on the line, so the loop reads the options
+# typed before the word the parser refused. Each is handed the line's
+# context, its flags as the loop reads them, and the parser's refusals as
+# (tape entries read before it, the line getopt printed for it): du's loop
+# goes on past every one, and the others stop at the first.
+_OPTION_LOOPS: dict[
+    str,
+    Callable[
+        [Context, Sequence[tuple[int, str]]],
+        Awaitable[tuple[bytes, int] | None],
+    ],
+] = {
+    "cp": cp.loop_refusal,
+    "diff": diff.loop_refusal,
+    "du": du.loop_refusal,
+    "head": head.loop_refusal,
+    "ls": ls.loop_refusal,
+    "sort": sort.loop_refusal,
+    "tail": tail.loop_refusal,
+    "uniq": uniq.loop_refusal,
+    "wc": wc.loop_refusal,
+}
 
 
 def synthesize_path_spec(
@@ -277,6 +324,7 @@ def parse_flags(
             parsed.builtin,
             parsed.env_dests,
             parsed.old_option_refusal,
+            parsed.refused_at,
         )
 
     # No spec: separate by type
@@ -302,6 +350,119 @@ def _short_first_refusal(
     if stop is None or stop[1]:
         return [], []
     return [stop[0]], ["invalid"]
+
+
+async def _operands_as_typed(
+    parsed: ParsedCommand, expand: ExpandFn
+) -> tuple[FlagBag[FlagValue], list[int]]:
+    """The parsed flags with each path operand on their tape as the
+    program's argv holds it, a glob spread over its matches and each word
+    as typed, and each refusal's place on that tape. That is how a
+    program's option loop counts and names its operands: `uniq a b c
+    --nope` refuses the extra operand 'c', and so does `uniq ? --nope`
+    where a, b and c match.
+
+    Args:
+        parsed (ParsedCommand): the parse, its path operands in order.
+        expand (ExpandFn): expands a glob operand.
+    """
+    spellings: dict[str, deque[list[str]]] = defaultdict(deque)
+    for path in parsed.paths:
+        matches = await expand(path) if path.pattern else [path]
+        spellings[path.virtual].append([match.raw_path for match in matches])
+    bag = FlagBag(parsed.flag_kwargs)
+    places: list[int] = []
+    tape: list[tuple[str, str | bool | int]] = []
+    for name, value in bag.occurrences:
+        places.append(len(tape))
+        if name == OPERAND and isinstance(value, str) and spellings[value]:
+            tape += [(OPERAND, word) for word in spellings[value].popleft()]
+        else:
+            tape.append((name, value))
+    places.append(len(tape))
+    bag.occurrences = tape
+    return bag, [places[at] for at in parsed.refused_at]
+
+
+def _refusals(
+    cmd_name: str, parsed: ParsedCommand, builtin: bool
+) -> list[tuple[bytes, int]]:
+    """Each refusal the parser made, rendered as it is reported, in the
+    order the parser made them.
+
+    The kinds tape holds one tag per refusal in scan order and each list
+    is in scan order too, so a tag's detail is the next entry of that
+    tag's list. "invalid" and "unexpected_value" share invalid_options: a
+    boolean long handed a value is not an unrecognized option, and
+    getopt_long words it differently (`grep --byte-offset=2`).
+
+    Args:
+        cmd_name (str): command name for message shape and exit code.
+        parsed (ParsedCommand): parse result carrying the reports.
+        builtin (bool): as in :func:`usage_exit_code`.
+    """
+    taken: dict[str, int] = defaultdict(int)
+    rendered: list[tuple[bytes, int]] = []
+    for kind in parsed.option_error_kinds:
+        group = "invalid" if kind == "unexpected_value" else kind
+        at = taken[group]
+        taken[group] += 1
+        if kind == "ambiguous":
+            token, candidates = parsed.ambiguous_options[at]
+            rendered.append(
+                ambiguous_option_error(cmd_name, token, candidates, builtin)
+            )
+        elif kind == "unexpected_value":
+            rendered.append(
+                unexpected_value_error(
+                    cmd_name, parsed.invalid_options[at], builtin
+                )
+            )
+        elif kind == "invalid":
+            rendered.append(
+                unknown_option_error(
+                    cmd_name, parsed.invalid_options[at], builtin
+                )
+            )
+        elif kind == "needs_value":
+            rendered.append(
+                missing_value_error(
+                    cmd_name, parsed.needs_value_options[at], builtin
+                )
+            )
+        elif kind == "int":
+            option, value = parsed.invalid_int_options[at]
+            rendered.append(
+                invalid_int_error(cmd_name, option, value, builtin)
+            )
+        elif kind == "float":
+            option, value = parsed.invalid_float_options[at]
+            rendered.append(
+                invalid_float_error(cmd_name, option, value, builtin)
+            )
+        elif kind == "value":
+            option, value, choices = parsed.invalid_value_options[at]
+            rendered.append(
+                invalid_argument_error(
+                    cmd_name, option, value, choices, builtin=builtin
+                )
+            )
+        elif kind == "ambiguous_value":
+            # GNU's other wording for the same refusal, reached only by a
+            # word-choice table: the value is a prefix of two candidates
+            # or more.
+            option, value, choices = parsed.ambiguous_value_options[at]
+            rendered.append(
+                invalid_argument_error(
+                    cmd_name,
+                    option,
+                    value,
+                    choices,
+                    kind="ambiguous",
+                    builtin=builtin,
+                )
+            )
+    return rendered
 
 
 def option_error(
@@ -333,56 +494,62 @@ def option_error(
     # getopt runs, so what they refuse there outranks the scan too.
     if parsed.old_option_refusal is not None:
         return encode_text(parsed.old_option_refusal + "\n"), 1
+    refusals = _refusals(cmd_name, parsed, builtin)
     # The first refusal on the line, whichever check made it: GNU stops
     # at the first offending token, so `grep --c --bogus` reports the
     # ambiguity, the reversed line reports --bogus, and `numfmt
-    # --from=bad --bogus` reports the value. The kinds tape holds one tag
-    # per refusal in scan order and each list is in scan order too, so
-    # the first tag's detail is the head of that tag's list. "invalid"
-    # and "unexpected_value" share invalid_options: a boolean long handed
-    # a value is not an unrecognized option, and getopt_long words it
-    # differently (`grep --byte-offset=2`).
-    for kind in parsed.option_error_kinds:
-        if kind == "ambiguous":
-            token, candidates = parsed.ambiguous_options[0]
-            return ambiguous_option_error(cmd_name, token, candidates, builtin)
-        if kind == "unexpected_value":
-            return unexpected_value_error(
-                cmd_name, parsed.invalid_options[0], builtin
-            )
-        if kind == "invalid":
-            return unknown_option_error(
-                cmd_name, parsed.invalid_options[0], builtin
-            )
-        if kind == "needs_value":
-            return missing_value_error(
-                cmd_name, parsed.needs_value_options[0], builtin
-            )
-        if kind == "int":
-            option, value = parsed.invalid_int_options[0]
-            return invalid_int_error(cmd_name, option, value, builtin)
-        if kind == "float":
-            option, value = parsed.invalid_float_options[0]
-            return invalid_float_error(cmd_name, option, value, builtin)
-        if kind == "value":
-            option, value, choices = parsed.invalid_value_options[0]
-            return invalid_argument_error(
-                cmd_name, option, value, choices, builtin=builtin
-            )
-        # GNU's other wording for the same refusal, reached only by a
-        # word-choice table: the value is a prefix of two candidates or more.
-        if kind == "ambiguous_value":
-            option, value, choices = parsed.ambiguous_value_options[0]
-            return invalid_argument_error(
-                cmd_name,
-                option,
-                value,
-                choices,
-                kind="ambiguous",
-                builtin=builtin,
-            )
+    # --from=bad --bogus` reports the value.
+    if refusals:
+        return refusals[0]
     if parsed.missing_required_options:
         return missing_required_error(
             cmd_name, parsed.missing_required_options[0], builtin
         )
     return None
+
+
+async def loop_option_error(
+    cmd_name: str, parsed: ParsedCommand, ctx: Context, expand: ExpandFn
+) -> tuple[bytes, int] | None:
+    """:func:`option_error`, with what a builtin's own option loop
+    refuses before the parser's first refusal reported ahead of it.
+
+    GNU reports whichever comes first on the line, so the loop reads the
+    options typed before the word the parser refused, in the session's
+    locale and through its files: `diff -X pats --nope a b` reads pats
+    first, and refuses it if it cannot.
+
+    Args:
+        cmd_name (str): command name for message shape and exit code.
+        parsed (ParsedCommand): parse result carrying the reports.
+        ctx (Context): the line's environment, files and input; its
+            flags are set here.
+        expand (ExpandFn): expands a glob operand, which the loop reads
+            as its matches.
+    """
+    loop = _OPTION_LOOPS.get(cmd_name) if parsed.builtin else None
+    if (
+        loop is None
+        or parsed.old_option_needs_value is not None
+        or parsed.old_option_refusal is not None
+    ):
+        return option_error(cmd_name, parsed)
+    refusals = _refusals(cmd_name, parsed, True)
+    if refusals:
+        if len(parsed.refused_at) != len(refusals):
+            raise ValueError(
+                f"{cmd_name}: {len(refusals)} refusals at "
+                f"{len(parsed.refused_at)} places"
+            )
+        bag, places = await _operands_as_typed(parsed, expand)
+        hint = f"{usage_hint(cmd_name, True)}\n"
+        earlier = await loop(
+            replace(ctx, flags=bag),
+            [
+                (at, decode_text(text).removesuffix(hint).rstrip("\n"))
+                for at, (text, _) in zip(places, refusals, strict=True)
+            ],
+        )
+        if earlier is not None:
+            return earlier
+    return option_error(cmd_name, parsed)
