@@ -27,6 +27,7 @@ import pytest
 
 import mirage.workspace.record.disk as disk
 from mirage.workspace.record.disk import DiskRecordClient
+from mirage.workspace.record.types import CAS_MAX_RETRIES, generation_of
 
 
 @pytest.mark.asyncio
@@ -210,18 +211,54 @@ async def test_a_stale_guard_does_not_cost_the_next_claim(tmp_path):
 
 
 # Another waiter is reclaiming the stale lock: its guard is fresh, so
-# this one leaves both alone and loses the claim. Concurrent writers
+# this one leaves both alone and waits its turn. Concurrent writers
 # reach this only when their timing lines up.
 @pytest.mark.asyncio
-async def test_a_claim_leaves_a_lock_another_waiter_is_reclaiming(tmp_path):
+async def test_a_claim_waits_while_another_waiter_reclaims(tmp_path):
     client = DiskRecordClient(str(tmp_path), "")
-    _stale_lock(client, "k")
-    Path(client.path("k") + ".lock.reclaim").write_text("424242")
-    assert not await client.cas_put("k", {"generation": 1}, 0)
+    lock = Path(_stale_lock(client, "k"))
+    guard = Path(client.path("k") + ".lock.reclaim")
+    guard.write_text("424242")
+    claim = asyncio.create_task(client.cas_put("k", {"generation": 1}, 0))
+    await asyncio.sleep(0.05)
+    assert not claim.done()
     assert sorted(os.listdir(tmp_path)) == [
         "k.json.lock",
         "k.json.lock.reclaim",
     ]
+    lock.unlink()
+    guard.unlink()
+    assert await claim
+    assert os.listdir(tmp_path) == ["k.json"]
+
+
+# A held lock is a write in progress, not a conflict: two claims that
+# each try CAS_MAX_RETRIES times both land while every write is slow.
+@pytest.mark.asyncio
+async def test_a_slow_write_costs_a_concurrent_claim_no_retry(
+    tmp_path, monkeypatch
+):
+    client = DiskRecordClient(str(tmp_path), "")
+    real_replace = os.replace
+
+    def slow_replace(src, dst):
+        time.sleep(0.02)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", slow_replace)
+
+    async def claim(who: str) -> None:
+        for _ in range(CAS_MAX_RETRIES):
+            stored, _ = await client.get("ws")
+            expected = generation_of(stored)
+            fields = {**(stored or {}), who: True, "generation": expected + 1}
+            if await client.cas_put("ws", fields, expected):
+                return
+        raise AssertionError(f"{who} kept conflicting")
+
+    await asyncio.gather(claim("a"), claim("b"))
+    stored, _ = await client.get("ws")
+    assert stored == {"a": True, "b": True, "generation": 2}
 
 
 # A waiter for the lock reclaims a stale one and takes it on its next
@@ -239,10 +276,10 @@ async def test_lock_takes_over_a_stale_lock(tmp_path):
 
 # The holder released the lock as this writer looked (its stat finds
 # none), and another writer took it before this one's claim: this one
-# loses without writing, and the new holder's lock stays. Concurrent
-# writers reach this only when their timing lines up.
+# waits for the new holder without writing past it. Concurrent writers
+# reach this only when their timing lines up.
 @pytest.mark.asyncio
-async def test_a_lock_taken_again_after_it_went_loses_the_claim(
+async def test_a_lock_taken_again_after_it_went_is_waited_out(
     tmp_path, monkeypatch
 ):
     client = DiskRecordClient(str(tmp_path), "")
@@ -258,9 +295,14 @@ async def test_a_lock_taken_again_after_it_went_loses_the_claim(
         return real_stat(path, *args, **kwargs)
 
     monkeypatch.setattr(os, "stat", stat)
-    assert not await client.cas_put("k", {"generation": 1}, 0)
+    claim = asyncio.create_task(client.cas_put("k", {"generation": 1}, 0))
+    await asyncio.sleep(0.05)
+    assert not claim.done()
     assert json.loads(Path(client.path("k")).read_text()) == {"generation": 0}
     assert sorted(os.listdir(tmp_path)) == ["k.json", "k.json.lock"]
+    Path(lock_path).unlink()
+    assert await claim
+    assert json.loads(Path(client.path("k")).read_text()) == {"generation": 1}
 
 
 @pytest.mark.asyncio

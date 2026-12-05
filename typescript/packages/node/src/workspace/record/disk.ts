@@ -202,31 +202,25 @@ export class DiskRecordClient {
   /**
    * Write one record iff its stored generation matches.
    *
-   * Take the record's lockfile, re-read under the lock, check the
-   * generation, then tmp-write + rename. Losing the lock race or the
-   * generation check resolves false; the caller adopts and retries.
+   * Take the record's lockfile as `lock` does, waiting out a live
+   * writer, re-read under the lock, check the generation, then
+   * tmp-write + rename. Only a moved generation resolves false, as on
+   * every other store: a held lock is a write in progress, and the
+   * callers' few retries are for conflicts.
    */
   async casPut(
     name: string,
     fields: Record<string, unknown>,
     expectedGeneration: number,
   ): Promise<boolean> {
-    await mkdir(this.dir, { recursive: true })
-    const target = this.path(name)
-    const lockPath = `${target}.lock`
-    let fh = await acquireLock(lockPath)
-    if (fh === null) {
-      if (!(await reclaimStaleLock(lockPath))) return false
-      fh = await acquireLock(lockPath)
-      if (fh === null) return false
-    }
+    const fh = await this.lock(name)
     try {
       const [stored] = await this.get(name)
       if (generationOf(stored) !== expectedGeneration) return false
-      await this.writeRecord(target, fields)
+      await this.writeRecord(this.path(name), fields)
       return true
     } finally {
-      await releaseLock(fh, lockPath)
+      await this.unlock(name, fh)
     }
   }
 
@@ -265,10 +259,10 @@ export class DiskRecordClient {
   /**
    * Block until this record's lockfile is held; handle to release.
    *
-   * For callers doing a read-modify-write that is not generation-CAS
-   * (e.g. the single-file namespace plane); spins past contention and
-   * reclaims stale locks, throwing only if a live writer holds the
-   * lock for the whole retry budget (~10s).
+   * For `casPut` and for callers doing a read-modify-write that is not
+   * generation-CAS (e.g. the single-file namespace plane); spins past
+   * contention and reclaims stale locks, throwing only if a live writer
+   * holds the lock for the whole retry budget (~10s).
    */
   async lock(name: string): Promise<FileHandle> {
     await mkdir(this.dir, { recursive: true })
