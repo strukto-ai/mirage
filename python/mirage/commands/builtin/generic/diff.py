@@ -60,7 +60,7 @@ from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused
 from mirage.rs.stream import open_stream
 from mirage.runtime.types import DispatchFn
-from mirage.shell.bytes import byte_view, from_byte_view
+from mirage.shell.bytes import byte_view, from_byte_view, utf8_locale
 from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
@@ -1440,19 +1440,42 @@ def _excludes(
     )
 
 
-def loop_refusal(
-    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
+def _engine_refusal(
+    fl: FlagView, taken: Sequence[tuple[str, FlagValue]], utf8: bool
+) -> tuple[bytes, int] | None:
+    """What the diff engine refuses of the options taken so far.
+
+    Args:
+        fl (FlagView): the parsed flags.
+        taken (Sequence[tuple[str, FlagValue]]): the options in ``_TYPED``
+            the loop took, in the order typed.
+        utf8 (bool): the session reads text as UTF-8.
+
+    Returns:
+        tuple[bytes, int] | None: diff's stderr and exit status, or None.
+    """
+    try:
+        open_stream("diff", {"typed": _typed_options(fl, taken), "utf8": utf8})
+    except StreamRefusal as refusal:
+        return from_byte_view(f"{refusal.message}\n"), refusal.status
+    return None
+
+
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
 ) -> tuple[bytes, int] | None:
     """What diff refuses among the options typed before a refused word.
 
-    diffutils checks each option as its getopt loop takes it, and the
-    loop stops at the first word getopt refuses, so `diff --color=bogus
-    --nope a b` refuses the color and `diff -u -c --nope a b` the second
-    style. A pattern is compiled as bytes here, where the line's own run
-    reads it in the session's locale.
+    diffutils checks each option as its getopt loop takes it and reads a
+    ``-X`` file there, and the loop stops at the first word getopt
+    refuses, so `diff --color=bogus --nope a b` refuses the color, `diff
+    -u -c --nope a b` the second style and `diff -X missing --nope a b`
+    the file. A pattern is compiled in the session's locale, as the
+    line's own run compiles it.
 
     Args:
-        flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
         refusals (Sequence[tuple[int, str]]): the parser's refusals, each
             as how many tape entries it read before it and the line getopt
             printed for it; diff's loop stops at the first.
@@ -1461,13 +1484,28 @@ def loop_refusal(
         tuple[bytes, int] | None: diff's stderr and exit status, or None
             when nothing before the word is refused.
     """
-    fl = FlagView(flags, spec=SPECS["diff"])
-    typed = _typed_options(fl, fl.occurrences_before(refusals[0][0], *_TYPED))
-    try:
-        open_stream("diff", {"typed": typed, "utf8": False})
-    except StreamRefusal as refusal:
-        return from_byte_view(f"{refusal.message}\n"), refusal.status
-    return None
+    fl = FlagView(ctx.flags, spec=SPECS["diff"])
+    utf8 = utf8_locale(ctx.env)
+    read = None if ctx.vfs is None else stdin_stream(ctx.vfs.read, ctx.stdin)
+    files = iter(fl.as_paths("exclude_from"))
+    taken: list[tuple[str, FlagValue]] = []
+    for name, value in fl.occurrences_before(
+        refusals[0][0], *_TYPED, "exclude_from"
+    ):
+        if name != "exclude_from":
+            taken.append((name, value))
+            continue
+        refusal = _engine_refusal(fl, taken, utf8)
+        if refusal is not None:
+            return refusal
+        source = next(files)
+        if read is None:
+            continue
+        try:
+            await materialize(read(source))
+        except FS_ERRORS as exc:
+            return format_fs_error("diff", exc, [source]), 2
+    return _engine_refusal(fl, taken, utf8)
 
 
 def parse_flags(

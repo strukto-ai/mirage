@@ -3911,6 +3911,42 @@ it.each([
     "diff: conflicting output style options\ndiff: Try 'diff --help' for more information.\n",
     2,
   ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff -X missing --nope a b",
+    '',
+    'diff: missing: No such file or directory\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff --nope -X missing a b",
+    '',
+    "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; printf 'x\\n' > p; diff -X p --nope a b",
+    '',
+    "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n",
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff --exclude-from=missing --nope a b",
+    '',
+    'diff: missing: No such file or directory\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff -I '[' -X missing --nope a b",
+    '',
+    'diff: [: Invalid regular expression\n',
+    2,
+  ],
+  [
+    "printf 'a\\n' > a; printf 'b\\n' > b; diff -X missing -I '[' --nope a b",
+    '',
+    'diff: missing: No such file or directory\n',
+    2,
+  ],
 ])('answers %s as GNU diffutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -4183,6 +4219,32 @@ it('asks to walk the whole tree only for a recursive diff', async () => {
       'diff: more than 1 files in scope (walk_limit); narrow the path\n',
       2,
     ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// diff's option loop compiles a -I pattern where it was typed, in the session's
+// locale, so a line refused for a word after it reports what the line's own run
+// says of the pattern: `[ê-é]` is a range of bytes in C and a reversed range of
+// two characters under UTF-8, which GNU refuses too (diffutils 3.10, exit 2).
+// Mirrors test_diff.py.
+it.each([
+  ['C', 1],
+  ['C.UTF-8', 2],
+])('reads a pattern before a refused word in the %s locale', async (locale, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell("cd /data; printf 'a\\n' > a; printf 'b\\n' > b")
+    const run = await ws.shell(`LC_ALL=${locale} diff -I '[ê-é]' a b`)
+    const refused = await ws.shell(`LC_ALL=${locale} diff -I '[ê-é]' --nope a b`)
+    const dec = new TextDecoder()
+    expect(run.exitCode).toBe(status)
+    const expected =
+      status === 2
+        ? dec.decode(run.stderr)
+        : "diff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n"
+    expect([dec.decode(refused.stderr), refused.exitCode]).toEqual([expected, 2])
   } finally {
     await ws.close()
   }

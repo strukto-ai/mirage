@@ -21,6 +21,7 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stream,
     stdin_unopened,
 )
+from mirage.commands.config import Context
 from mirage.commands.constants import ROOT_CWD
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND, REFUSED
@@ -267,8 +268,8 @@ def _typed_options(
     return typed
 
 
-def loop_refusal(
-    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
 ) -> tuple[bytes, int] | None:
     """What sort refuses among the options typed before a refused word.
 
@@ -280,7 +281,8 @@ def loop_refusal(
     refused for the missing value.
 
     Args:
-        flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
         refusals (Sequence[tuple[int, str]]): the parser's refusals, each
             as how many tape entries it read before it and the line getopt
             printed for it; sort's loop stops at the first.
@@ -289,7 +291,7 @@ def loop_refusal(
         tuple[bytes, int] | None: sort's stderr and exit status, or None
             when nothing before the word is refused.
     """
-    fl = FlagView(flags, spec=SPECS["sort"])
+    fl = FlagView(ctx.flags, spec=SPECS["sort"])
     cut = len(fl.occurrences_before(refusals[0][0], *GRAMMAR))
     try:
         scan("sort", _typed_options(fl, [], None, cut=cut))

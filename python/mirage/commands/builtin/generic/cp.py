@@ -15,7 +15,7 @@
 import errno
 import logging
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Callable, overload
@@ -49,6 +49,7 @@ from mirage.commands.builtin.utils.stream import (
     stdin_by_name,
 )
 from mirage.commands.builtin.utils.tree import before_full_walk
+from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -673,8 +674,8 @@ def _typed_modes(
     return update, words["sparse"], words["reflink"], warnings
 
 
-def loop_refusal(
-    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
 ) -> tuple[bytes, int] | None:
     """What cp refuses or warns of among the options typed before a
     refused word.
@@ -687,7 +688,8 @@ def loop_refusal(
     context to preserve) is never reached.
 
     Args:
-        flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
         refusals (Sequence[tuple[int, str]]): the parser's refusals, each
             as how many tape entries it read before it and the line getopt
             printed for it; cp's loop stops at the first.
@@ -697,7 +699,7 @@ def loop_refusal(
             when nothing before the word is refused or warned of.
     """
     read, line = refusals[0]
-    fl = FlagView(flags, spec=SPECS["cp"])
+    fl = FlagView(ctx.flags, spec=SPECS["cp"])
     try:
         _, _, _, warnings = _typed_modes(
             fl.occurrences_before(read, *_LOOP_CHECKED)

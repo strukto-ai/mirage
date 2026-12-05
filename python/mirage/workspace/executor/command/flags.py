@@ -13,7 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections import defaultdict, deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 
 from mirage.commands.builtin.generic import (
     cp,
@@ -26,6 +27,7 @@ from mirage.commands.builtin.generic import (
     uniq,
     wc,
 )
+from mirage.commands.config import Context
 from mirage.commands.spec import (
     CommandSpec,
     flag_kwarg_name,
@@ -58,17 +60,22 @@ from mirage.types import PathSpec
 from mirage.utils.path import dotted_spelling, resolve_path
 from mirage.workspace.executor.command.types import ParsedCommand
 
+# Expands one path operand as the line's glob rules do: a glob into its
+# matches, an unmatched one into itself, like bash.
+ExpandFn = Callable[[PathSpec], Awaitable[list[PathSpec]]]
+
 # The builtins whose own option loop checks each option as it is typed,
 # each with what that loop refuses before the parser's first refusal. GNU
 # reports whichever comes first on the line, so the loop reads the options
-# typed before the word the parser refused. Each is handed the parser's
-# refusals as (tape entries read before it, the line getopt printed for
-# it): du's loop goes on past every one, and the others stop at the first.
+# typed before the word the parser refused. Each is handed the line's
+# context, its flags as the loop reads them, and the parser's refusals as
+# (tape entries read before it, the line getopt printed for it): du's loop
+# goes on past every one, and the others stop at the first.
 _OPTION_LOOPS: dict[
     str,
     Callable[
-        [Mapping[str, FlagValue], Sequence[tuple[int, str]]],
-        tuple[bytes, int] | None,
+        [Context, Sequence[tuple[int, str]]],
+        Awaitable[tuple[bytes, int] | None],
     ],
 ] = {
     "cp": cp.loop_refusal,
@@ -345,30 +352,36 @@ def _short_first_refusal(
     return [stop[0]], ["invalid"]
 
 
-def _operands_as_typed(parsed: ParsedCommand) -> FlagBag[FlagValue]:
-    """The parsed flags with each path operand on their tape as the line
-    typed it, which is how a program's option loop names it (`uniq a b
-    c --nope` refuses the extra operand 'c').
+async def _operands_as_typed(
+    parsed: ParsedCommand, expand: ExpandFn
+) -> tuple[FlagBag[FlagValue], list[int]]:
+    """The parsed flags with each path operand on their tape as the
+    program's argv holds it, a glob spread over its matches and each word
+    as typed, and each refusal's place on that tape. That is how a
+    program's option loop counts and names its operands: `uniq a b c
+    --nope` refuses the extra operand 'c', and so does `uniq ? --nope`
+    where a, b and c match.
 
     Args:
         parsed (ParsedCommand): the parse, its path operands in order.
+        expand (ExpandFn): expands a glob operand.
     """
-    spellings: dict[str, deque[str]] = defaultdict(deque)
+    spellings: dict[str, deque[list[str]]] = defaultdict(deque)
     for path in parsed.paths:
-        spellings[path.virtual].append(
-            path.raw_path if path.raw_path is not None else path.virtual
-        )
+        matches = await expand(path) if path.pattern else [path]
+        spellings[path.virtual].append([match.raw_path for match in matches])
     bag = FlagBag(parsed.flag_kwargs)
-    bag.occurrences = [
-        (
-            name,
-            spellings[value].popleft()
-            if name == OPERAND and isinstance(value, str) and spellings[value]
-            else value,
-        )
-        for name, value in bag.occurrences
-    ]
-    return bag
+    places: list[int] = []
+    tape: list[tuple[str, str | bool | int]] = []
+    for name, value in bag.occurrences:
+        places.append(len(tape))
+        if name == OPERAND and isinstance(value, str) and spellings[value]:
+            tape += [(OPERAND, word) for word in spellings[value].popleft()]
+        else:
+            tape.append((name, value))
+    places.append(len(tape))
+    bag.occurrences = tape
+    return bag, [places[at] for at in parsed.refused_at]
 
 
 def _refusals(
@@ -482,20 +495,6 @@ def option_error(
     if parsed.old_option_refusal is not None:
         return encode_text(parsed.old_option_refusal + "\n"), 1
     refusals = _refusals(cmd_name, parsed, builtin)
-    loop = _OPTION_LOOPS.get(cmd_name) if builtin else None
-    if loop is not None and refusals:
-        hint = f"{usage_hint(cmd_name, builtin)}\n"
-        earlier = loop(
-            _operands_as_typed(parsed),
-            [
-                (at, decode_text(text).removesuffix(hint).rstrip("\n"))
-                for at, (text, _) in zip(
-                    parsed.refused_at, refusals, strict=True
-                )
-            ],
-        )
-        if earlier is not None:
-            return earlier
     # The first refusal on the line, whichever check made it: GNU stops
     # at the first offending token, so `grep --c --bogus` reports the
     # ambiguity, the reversed line reports --bogus, and `numfmt
@@ -507,3 +506,50 @@ def option_error(
             cmd_name, parsed.missing_required_options[0], builtin
         )
     return None
+
+
+async def loop_option_error(
+    cmd_name: str, parsed: ParsedCommand, ctx: Context, expand: ExpandFn
+) -> tuple[bytes, int] | None:
+    """:func:`option_error`, with what a builtin's own option loop
+    refuses before the parser's first refusal reported ahead of it.
+
+    GNU reports whichever comes first on the line, so the loop reads the
+    options typed before the word the parser refused, in the session's
+    locale and through its files: `diff -X pats --nope a b` reads pats
+    first, and refuses it if it cannot.
+
+    Args:
+        cmd_name (str): command name for message shape and exit code.
+        parsed (ParsedCommand): parse result carrying the reports.
+        ctx (Context): the line's environment, files and input; its
+            flags are set here.
+        expand (ExpandFn): expands a glob operand, which the loop reads
+            as its matches.
+    """
+    loop = _OPTION_LOOPS.get(cmd_name) if parsed.builtin else None
+    if (
+        loop is None
+        or parsed.old_option_needs_value is not None
+        or parsed.old_option_refusal is not None
+    ):
+        return option_error(cmd_name, parsed)
+    refusals = _refusals(cmd_name, parsed, True)
+    if refusals:
+        if len(parsed.refused_at) != len(refusals):
+            raise ValueError(
+                f"{cmd_name}: {len(refusals)} refusals at "
+                f"{len(parsed.refused_at)} places"
+            )
+        bag, places = await _operands_as_typed(parsed, expand)
+        hint = f"{usage_hint(cmd_name, True)}\n"
+        earlier = await loop(
+            replace(ctx, flags=bag),
+            [
+                (at, decode_text(text).removesuffix(hint).rstrip("\n"))
+                for at, (text, _) in zip(places, refusals, strict=True)
+            ],
+        )
+        if earlier is not None:
+            return earlier
+    return option_error(cmd_name, parsed)

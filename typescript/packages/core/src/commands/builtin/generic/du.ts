@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { specOf } from '../../spec/builtins.ts'
-import { FlagView } from '../../spec/flag_view.ts'
+import { FlagView, typedText } from '../../spec/flag_view.ts'
 import { REFUSED } from '../../spec/constants.ts'
-import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
+import type { ParsedFlagValue } from '../../spec/types.ts'
 import { Follow, LineFacts, PathSpec, type LsTimeKind } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { IOResult, type ByteSource, type PathRecord } from '../../../io/types.ts'
@@ -43,6 +43,7 @@ import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import { DIR_SIZE } from '../../../utils/stat_view.ts'
 import { usageHint } from '../../spec/usage.ts'
 import { listedNames } from '../utils/files0.ts'
+import { stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import type { MountView, StatPath } from '../../../view/types.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
@@ -60,7 +61,6 @@ export type ComputeEntries = (p: PathSpec) => Promise<DuEntries>
 /** A time as an ordering key and the stamp it was read from. */
 type Newest = [key: number, stamp: string]
 
-const HINT = "Try 'du --help' for more information.\n"
 const TIMES: Record<string, LsTimeKind> = { atime: 'atime', ctime: 'ctime' }
 
 const STDIN_NAME = '-'
@@ -264,13 +264,60 @@ const SCANNED = [
   'time',
 ]
 
-// The options du's scan reads, in the order typed: a switch empty, and a
-// `--time` with no word, which only asks for the time column, left out.
-// Mirrors Python's `_typed_options`.
+// The options du's scan reads, in the order typed: a switch empty, a depth or
+// threshold as its digits, and a `--time` with no word, which has no word to
+// check, left out. Mirrors Python's `_typed_options`.
 function typedOptions(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
   return occurrences
     .filter(([name, value]) => value !== false && !(name === 'time' && value === true))
-    .map(([name, value]): [string, string] => [name, typeof value === 'string' ? value : ''])
+    .map(([name, value]): [string, string] => [name, typedText(value)])
+}
+
+// The options du's scan reads, in the order typed, with each line its option
+// loop printed and went on from where it printed it; `lines` are in tape
+// order, each as how many tape entries came before it and its text. Mirrors
+// Python's `_tape`.
+function tape(fl: FlagView, lines: readonly (readonly [number, string])[]): [string, string][] {
+  const typed: [string, string][] = []
+  let read: [string, ParsedFlagValue][] = []
+  for (const [at, line] of lines) {
+    const before = fl.occurrencesBefore(at, ...SCANNED)
+    typed.push(...typedOptions(before.slice(read.length)), [REFUSED, line])
+    read = before
+  }
+  typed.push(...typedOptions(fl.occurrences(...SCANNED).slice(read.length)))
+  return typed
+}
+
+// The patterns each -X file holds, one a line, and each file that cannot be
+// read as how many tape entries du's option loop had read when it got there,
+// itself included, and the line du prints for it, which the loop reports and
+// goes on from. `stream` reads a pattern file, `-` from stdin. Mirrors
+// Python's `_read_excludes`.
+async function readExcludes(
+  fl: FlagView,
+  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
+): Promise<[string[], [number, string][]]> {
+  const patterns: string[] = []
+  const unread: [number, string][] = []
+  const places = fl.places('exclude_from')
+  const sources = fl.asPaths('exclude_from')
+  if (places.length !== sources.length) {
+    throw new Error(`du: ${String(sources.length)} -X files at ${String(places.length)} places`)
+  }
+  for (const [index, source] of sources.entries()) {
+    const held: Uint8Array[] = []
+    try {
+      for await (const chunk of stream(source)) held.push(chunk)
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      const detail = fsStrerror(err) ?? posixPhrase('ENOENT')
+      unread.push([(places[index] ?? 0) + 1, `du: ${source.rawPath}: ${detail}`])
+      continue
+    }
+    for (const line of decodeText(concat(held)).split('\n')) if (line !== '') patterns.push(line)
+  }
+  return [patterns, unread]
 }
 
 /**
@@ -283,30 +330,45 @@ function typedOptions(occurrences: readonly [string, ParsedFlagValue][]): [strin
  * bad `-t`, `-B` or `--time` ends it. Once the loop is done the help hint
  * follows, exit 1, so `du --nope --bogus` reports both words, `du -d x --nope`
  * the depth first and `du --nope --time=bogus` the word after the option. A
- * file `-X` names is read later here, so what reading it reports is not among
- * them. Mirrors loop_refusal in du.py.
+ * file `-X` names is read where it was typed too, and one that cannot be read
+ * is reported there and the loop goes on, so `du -X missing --nope` reports
+ * the file first. Mirrors loop_refusal in du.py.
  */
-export function loopRefusal(
-  bag: Record<string, FlagValue>,
+export async function loopRefusal(
+  ctx: Context,
   refusals: readonly (readonly [number, string])[],
-): [Uint8Array, number] | null {
-  const fl = new FlagView(bag, specOf('du'))
-  const typed: [string, string][] = []
-  let read: [string, ParsedFlagValue][] = []
-  for (const [at, line] of refusals) {
-    const before = fl.occurrencesBefore(at, ...SCANNED)
-    typed.push(...typedOptions(before.slice(read.length)), [REFUSED, line])
-    read = before
-  }
-  typed.push(...typedOptions(fl.occurrences(...SCANNED).slice(read.length)))
-  return loopRefused('du', typed)
+): Promise<[Uint8Array, number] | null> {
+  const fl = new FlagView(ctx.flags, specOf('du'))
+  const vfs = ctx.vfs
+  const unread =
+    vfs === undefined
+      ? []
+      : (
+          await readExcludes(
+            fl,
+            stdinStream(async function* (path: PathSpec) {
+              yield await vfs.read(path)
+            }, ctx.stdin),
+          )
+        )[1]
+  // A file the loop read before a refused word placed it on the tape level
+  // with that word, so the file goes first.
+  return loopRefused(
+    'du',
+    tape(
+      fl,
+      [...unread, ...refusals].sort(([a], [b]) => a - b),
+    ),
+  )
 }
 
 /**
  * du's options, `--max-depth` and its conflicts with `-s` and `-a` read by
  * mirage-rs before any operand is resolved: the flags, or du's refusal. The
  * time style is read only under --time, from --time-style or
- * else the TIME_STYLE variable. Mirrors Python's `parse_flags`.
+ * else the TIME_STYLE variable. Each --time sets the clock, one with no word
+ * the modification time, so `du --time=atime --time` shows that. Mirrors
+ * Python's `parse_flags`.
  */
 export function parseFlags(ctx: Context): DuFlags | IOResult {
   const fl = new FlagView(ctx.flags, specOf('du'))
@@ -344,7 +406,7 @@ export function parseFlags(ctx: Context): DuFlags | IOResult {
     ...(warning === null ? {} : { warning }),
     inodes: fl.asBool('inodes'),
     threshold: threshold === null ? null : BigInt(threshold),
-    time: !timed ? null : time !== null ? (TIMES[time] ?? 'mtime') : 'mtime',
+    time: !timed ? null : time !== null && when !== true ? (TIMES[time] ?? 'mtime') : 'mtime',
     timeStyle: shape ?? 'long-iso',
     null: fl.asBool('null'),
     excludes: fl.asList('exclude'),
@@ -352,32 +414,26 @@ export function parseFlags(ctx: Context): DuFlags | IOResult {
 }
 
 /**
- * du's options with every -X file read into its patterns, one a line; a file
- * that cannot be read is refused, exit 1. `stream` reads a pattern file,
- * `-` from stdin. Mirrors Python's `read_flags`.
+ * du's options with every -X file read into its patterns, one a line. Each
+ * file is read first, as du's option loop reads it where it was typed: one
+ * that cannot be read is reported in its turn among what the loop refuses,
+ * and the help hint follows, exit 1. `stream` reads a pattern file, `-` from
+ * stdin. Mirrors Python's `read_flags`.
  */
 export async function readFlags(
   ctx: Context,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
 ): Promise<DuFlags | IOResult> {
+  const fl = new FlagView(ctx.flags, specOf('du'))
+  const [read, unread] = await readExcludes(fl, stream)
+  const refusal = unread.length > 0 ? loopRefused('du', tape(fl, unread)) : null
+  if (refusal !== null) {
+    const [stderr, exitCode] = refusal
+    return new IOResult({ exitCode, stderr })
+  }
   const flags = parseFlags(ctx)
   if (flags instanceof IOResult) return flags
-  const patterns = [...(flags.excludes ?? [])]
-  const fl = new FlagView(ctx.flags, specOf('du'))
-  for (const source of fl.asPaths('exclude_from')) {
-    const held: Uint8Array[] = []
-    try {
-      for await (const chunk of stream(source)) held.push(chunk)
-    } catch (err) {
-      if (!isFsError(err)) throw err
-      const detail = fsStrerror(err) ?? posixPhrase('ENOENT')
-      return new IOResult({
-        exitCode: 1,
-        stderr: encodeText(`du: ${source.rawPath}: ${detail}\n${HINT}`),
-      })
-    }
-    for (const line of decodeText(concat(held)).split('\n')) if (line !== '') patterns.push(line)
-  }
+  const patterns = [...(flags.excludes ?? []), ...read]
   const listing = fl.asPath('files0_from')
   if (listing === undefined) return { ...flags, excludes: patterns }
   const label = listing.rawPath

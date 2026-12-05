@@ -477,6 +477,25 @@ GNU_UNIQ = [
         "uniq: extra operand 'c'\nTry 'uniq --help' for more information.\n",
         1,
     ),
+    (
+        "touch g1 g2 g3; uniq g* --nope",
+        "",
+        "uniq: extra operand 'g3'\nTry 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "touch g1 g2; uniq g* --nope",
+        "",
+        "uniq: unrecognized option '--nope'\n"
+        "Try 'uniq --help' for more information.\n",
+        1,
+    ),
+    (
+        "uniq a b '' --nope",
+        "",
+        "uniq: extra operand ''\nTry 'uniq --help' for more information.\n",
+        1,
+    ),
 ]
 
 
@@ -496,3 +515,12 @@ async def test_uniq_answers_as_gnu_coreutils_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_an_integer_count_reaches_the_engine_as_its_digits():
+    """A caller's flags may hold a count as an integer, which uniq's
+    engine reads as the digits a line would have typed: one field skipped
+    leaves `a k` and `b k` the same line."""
+    assert _flags({"skip_fields": 1}).typed == (("skip_fields", "1"),)
+    assert await _collect(b"a k\nb k\n", {"skip_fields": 1}) == b"a k\n"

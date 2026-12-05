@@ -36,6 +36,7 @@ import {
 } from '../../../commands/spec/usage.ts'
 import type { CommandSpec, FlagValue } from '../../../commands/spec/types.ts'
 import type { ParsedCommand } from './types.ts'
+import type { Context } from '../../../commands/config.ts'
 import * as cp from '../../../commands/builtin/generic/cp.ts'
 import * as diff from '../../../commands/builtin/generic/diff.ts'
 import * as du from '../../../commands/builtin/generic/du.ts'
@@ -50,20 +51,26 @@ import { PathSpec } from '../../../types.ts'
 import { dottedSpelling, resolvePath } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 
+// Expands one path operand as the line's glob rules do: a glob into its
+// matches, an unmatched one into itself, like bash. Mirrors Python's
+// `ExpandFn`.
+type ExpandFn = (path: PathSpec) => Promise<PathSpec[]>
+
 // The builtins whose own option loop checks each option as it is typed, each
 // with what that loop refuses before the parser's first refusal. GNU reports
 // whichever comes first on the line, so the loop reads the options typed
-// before the word the parser refused. Each is handed the parser's refusals as
-// [tape entries read before it, the line getopt printed for it]: du's loop
-// goes on past every one, and the others stop at the first. Mirrors
-// _OPTION_LOOPS in flags.py.
-const OPTION_LOOPS: ReadonlyMap<
+// before the word the parser refused. Each is handed the line's context, its
+// flags as the loop reads them, and the parser's refusals as [tape entries
+// read before it, the line getopt printed for it]: du's loop goes on past
+// every one, and the others stop at the first; a loop that reads a file
+// answers once it is read. Mirrors _OPTION_LOOPS in flags.py.
+const OPTION_LOOPS = new Map<
   string,
   (
-    bag: Record<string, FlagValue>,
+    ctx: Context,
     refusals: readonly (readonly [number, string])[],
-  ) => [Uint8Array, number] | null
-> = new Map([
+  ) => Promise<[Uint8Array, number] | null> | [Uint8Array, number] | null
+>([
   ['cp', cp.loopRefusal],
   ['diff', diff.loopRefusal],
   ['du', du.loopRefusal],
@@ -314,25 +321,35 @@ export function parseFlags(
 // custom command, so every renderer takes the parse's `builtin` bit.
 // Takes the whole ParsedCommand, mirroring Python's
 // `option_error(cmd_name, parsed)`.
-// The parsed flags with each path operand on their tape as the line typed it,
-// which is how a program's option loop names it (`uniq a b c --nope` refuses
-// the extra operand 'c'). Mirrors _operands_as_typed in flags.py.
-function operandsAsTyped(parsed: ParsedCommand): Record<string, FlagValue> {
-  const spellings = new Map<string, string[]>()
+// The parsed flags with each path operand on their tape as the program's argv
+// holds it, a glob spread over its matches and each word as typed, and each
+// refusal's place on that tape. That is how a program's option loop counts and
+// names its operands: `uniq a b c --nope` refuses the extra operand 'c', and so
+// does `uniq ? --nope` where a, b and c match. Mirrors _operands_as_typed in
+// flags.py.
+async function operandsAsTyped(
+  parsed: ParsedCommand,
+  expand: ExpandFn,
+): Promise<[Record<string, FlagValue>, number[]]> {
+  const spellings = new Map<string, string[][]>()
   for (const path of parsed.paths) {
+    const matches = path.pattern !== null ? await expand(path) : [path]
     const queue = spellings.get(path.virtual) ?? []
-    queue.push(path.rawPath !== '' ? path.rawPath : path.virtual)
+    queue.push(matches.map((match) => match.rawPath))
     spellings.set(path.virtual, queue)
   }
   const bag = { ...parsed.flagKwargs }
-  flagOccurrences(bag).push(
-    ...flagOccurrences(parsed.flagKwargs).map(([name, value]): [string, typeof value] => {
-      const typed =
-        name === OPERAND && typeof value === 'string' ? spellings.get(value)?.shift() : undefined
-      return [name, typed ?? value]
-    }),
-  )
-  return bag
+  const places: number[] = []
+  const tape = flagOccurrences(bag)
+  for (const [name, value] of flagOccurrences(parsed.flagKwargs)) {
+    places.push(tape.length)
+    const words =
+      name === OPERAND && typeof value === 'string' ? spellings.get(value)?.shift() : undefined
+    if (words === undefined) tape.push([name, value])
+    else tape.push(...words.map((word): [string, typeof value] => [OPERAND, word]))
+  }
+  places.push(tape.length)
+  return [bag, parsed.refusedAt.map((at) => places[at] ?? tape.length)]
 }
 
 // Each refusal the parser made, rendered as it is reported, in the order the
@@ -400,24 +417,6 @@ export function optionError(cmdName: string, parsed: ParsedCommand): [Uint8Array
     return [new TextEncoder().encode(`${parsed.oldOptionRefusal}\n`), 1]
   }
   const rendered = refusals(cmdName, parsed, builtin)
-  const loop = builtin ? OPTION_LOOPS.get(cmdName) : undefined
-  if (loop !== undefined && rendered.length > 0) {
-    if (parsed.refusedAt.length !== rendered.length) {
-      throw new Error(
-        `${cmdName}: ${String(rendered.length)} refusals at ${String(parsed.refusedAt.length)} places`,
-      )
-    }
-    const hint = `${usageHint(cmdName, builtin)}\n`
-    const earlier = loop(
-      operandsAsTyped(parsed),
-      rendered.map(([message], index): [number, string] => {
-        const text = decodeText(message)
-        const line = text.endsWith(hint) ? text.slice(0, -hint.length) : text
-        return [parsed.refusedAt[index] ?? 0, line.replace(/\n+$/, '')]
-      }),
-    )
-    if (earlier !== null) return earlier
-  }
   // The first refusal on the line, whichever check made it: GNU stops at
   // the first offending token, so `grep --c --bogus` reports the
   // ambiguity, the reversed line reports --bogus, and `numfmt --from=bad
@@ -428,4 +427,50 @@ export function optionError(cmdName: string, parsed: ParsedCommand): [Uint8Array
     return missingRequiredError(cmdName, parsed.missingRequiredOptions[0] ?? '', builtin)
   }
   return null
+}
+
+/**
+ * `optionError`, with what a builtin's own option loop refuses before the
+ * parser's first refusal reported ahead of it. GNU reports whichever comes
+ * first on the line, so the loop reads the options typed before the word the
+ * parser refused, in the session's locale and through its files: `diff -X pats
+ * --nope a b` reads pats first, and refuses it if it cannot. `ctx` is the
+ * line's environment, files and input, its flags set here; `expand` expands a
+ * glob operand, which the loop reads as its matches. Mirrors Python's
+ * `loop_option_error`.
+ */
+export async function loopOptionError(
+  cmdName: string,
+  parsed: ParsedCommand,
+  ctx: Context,
+  expand: ExpandFn,
+): Promise<[Uint8Array, number] | null> {
+  const loop = parsed.builtin ? OPTION_LOOPS.get(cmdName) : undefined
+  if (
+    loop === undefined ||
+    parsed.oldOptionNeedsValue !== null ||
+    parsed.oldOptionRefusal !== null
+  ) {
+    return optionError(cmdName, parsed)
+  }
+  const rendered = refusals(cmdName, parsed, true)
+  if (rendered.length > 0) {
+    if (parsed.refusedAt.length !== rendered.length) {
+      throw new Error(
+        `${cmdName}: ${String(rendered.length)} refusals at ${String(parsed.refusedAt.length)} places`,
+      )
+    }
+    const [bag, places] = await operandsAsTyped(parsed, expand)
+    const hint = `${usageHint(cmdName, true)}\n`
+    const earlier = await loop(
+      { ...ctx, flags: bag },
+      rendered.map(([message], index): [number, string] => {
+        const text = decodeText(message)
+        const line = text.endsWith(hint) ? text.slice(0, -hint.length) : text
+        return [places[index] ?? 0, line.replace(/\n+$/, '')]
+      }),
+    )
+    if (earlier !== null) return earlier
+  }
+  return optionError(cmdName, parsed)
 }

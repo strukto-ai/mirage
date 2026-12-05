@@ -82,7 +82,7 @@ export function specFlagNames(spec: CommandSpec): ReadonlySet<string> {
 }
 
 /** One occurrence as typed text: a switch empty, an integer as digits. */
-function typedText(value: ParsedFlagValue): string {
+export function typedText(value: ParsedFlagValue): string {
   if (typeof value === 'boolean') return ''
   if (typeof value === 'number') return Number.isInteger(value) ? BigInt(value).toString() : ''
   return typeof value === 'string' ? value : ''
@@ -181,6 +181,17 @@ export class FlagView {
     return flagOccurrences(this.flags)
       .slice(0, read)
       .filter(([name]) => wanted.has(name) && (TAPE_ONLY.has(name) || name in this.flags))
+  }
+
+  /**
+   * How many tape entries come before each typed occurrence of `name`: the
+   * count `occurrencesBefore` reads to stop where it was typed. Flags with no
+   * tape place every value first. Mirrors Python's `places`.
+   */
+  places(name: string): number[] {
+    const key = this.key(name)
+    const placed = flagOccurrences(this.flags).flatMap(([typed], at) => (typed === key ? [at] : []))
+    return placed.length > 0 ? placed : this.occurrences(name).map(() => 0)
   }
 
   /**

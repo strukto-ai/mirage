@@ -15,7 +15,7 @@
 import { isStdin, operandHeader, rangedStream, showsHeaders } from '../utils/stream.ts'
 import { stdinStream, stdinStat } from '../utils/stream.ts'
 import { specOf } from '../../spec/builtins.ts'
-import { FlagView } from '../../spec/flag_view.ts'
+import { FlagView, typedText } from '../../spec/flag_view.ts'
 import { REFUSED } from '../../spec/constants.ts'
 import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
 import { closeQuietly, OutputStream, sliceStream } from '../../../io/stream.ts'
@@ -74,11 +74,12 @@ export interface FollowFlags {
   readonly pid: number | null
 }
 
-// -f, --follow[=HOW] and -F as (follow, by name, retry), `how` the --follow
-// word mirage-rs read, if typed. -F is --follow=name --retry. The mode is
-// whichever of -f/--follow and -F came last, GNU's own order
+// -f, --follow[=HOW] and -F as (follow, by name, retry), `how` the last
+// --follow word mirage-rs read, if one was typed. -F is --follow=name --retry.
+// The mode is whichever of -f/--follow and -F came last, GNU's own order
 // (`-F --follow=descriptor` follows the descriptor), while -F's --retry half
-// stays on either way.
+// stays on either way. A last --follow with no word follows the descriptor,
+// whatever word an earlier one gave (`--follow=name -f`).
 function followFlags(fl: FlagView, how: string | null): [boolean, boolean, boolean] {
   const raw: unknown = fl.raw('follow')
   const typed = fl
@@ -87,7 +88,8 @@ function followFlags(fl: FlagView, how: string | null): [boolean, boolean, boole
       k === 'F' ? fl.asBool('F') : raw !== undefined && raw !== null && raw !== false,
     )
   const follow = typed.length > 0
-  const byName = follow && (typed[typed.length - 1] === 'F' || how === 'name')
+  const byName =
+    follow && (typed[typed.length - 1] === 'F' || (typeof raw === 'string' && how === 'name'))
   return [follow, byName, fl.asBool('retry') || typed.includes('F')]
 }
 
@@ -915,11 +917,13 @@ export interface TailFlags {
   readonly following: FollowFlags
 }
 
-// The values tail checks, as its scan reads them in the order typed: a
-// `--follow` with no word (`-f`) has nothing to check. Mirrors Python's
-// `_typed_values`.
+// The values tail checks, as its scan reads them in the order typed, a count as
+// its digits: a `--follow` with no word (`-f`) has nothing to check. Mirrors
+// Python's `_typed_values`.
 function typedValues(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
-  return occurrences.filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  return occurrences
+    .filter(([, value]) => typeof value !== 'boolean')
+    .map(([name, value]): [string, string] => [name, typedText(value)])
 }
 
 /**
@@ -933,10 +937,10 @@ function typedValues(occurrences: readonly [string, ParsedFlagValue][]): [string
  * --follow=bogus --nope` refuses the word. Mirrors loop_refusal in tail.py.
  */
 export function loopRefusal(
-  bag: Record<string, FlagValue>,
+  ctx: Context,
   refusals: readonly (readonly [number, string])[],
 ): [Uint8Array, number] | null {
-  const fl = new FlagView(bag, specOf('tail'))
+  const fl = new FlagView(ctx.flags, specOf('tail'))
   const typed = typedValues(fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...SCANNED))
   return loopRefused('tail', [...typed, [REFUSED, '']])
 }

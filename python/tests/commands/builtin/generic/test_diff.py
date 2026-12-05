@@ -5165,6 +5165,44 @@ GNU_DIFF = [
         "diff: Try 'diff --help' for more information.\n",
         2,
     ),
+    (
+        "printf 'a\\n' > a; printf 'b\\n' > b; diff -X missing --nope a b",
+        "",
+        "diff: missing: No such file or directory\n",
+        2,
+    ),
+    (
+        "printf 'a\\n' > a; printf 'b\\n' > b; diff --nope -X missing a b",
+        "",
+        "diff: unrecognized option '--nope'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "printf 'a\\n' > a; printf 'b\\n' > b; printf 'x\\n' > p; diff -X p --nope a b",
+        "",
+        "diff: unrecognized option '--nope'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        2,
+    ),
+    (
+        "printf 'a\\n' > a; printf 'b\\n' > b; diff --exclude-from=missing --nope a b",
+        "",
+        "diff: missing: No such file or directory\n",
+        2,
+    ),
+    (
+        "printf 'a\\n' > a; printf 'b\\n' > b; diff -I '[' -X missing --nope a b",
+        "",
+        "diff: [: Invalid regular expression\n",
+        2,
+    ),
+    (
+        "printf 'a\\n' > a; printf 'b\\n' > b; diff -X missing -I '[' --nope a b",
+        "",
+        "diff: missing: No such file or directory\n",
+        2,
+    ),
 ]
 
 
@@ -5546,6 +5584,36 @@ async def test_only_a_recursive_diff_asks_to_walk_the_whole_tree():
         ) == (
             "",
             "diff: more than 1 files in scope (walk_limit); narrow the path\n",
+            2,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("locale", "status"), [("C", 1), ("C.UTF-8", 2)])
+async def test_a_pattern_before_a_refused_word_is_read_in_the_session_locale(
+    locale, status
+):
+    """diff's option loop compiles a -I pattern where it was typed, in the
+    session's locale, so a line refused for a word after it reports what
+    the line's own run says of the pattern: `[ê-é]` is a range of bytes
+    in C and a reversed range of two characters under UTF-8, which GNU
+    refuses too (diffutils 3.10, exit 2)."""
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data; printf 'a\\n' > a; printf 'b\\n' > b")
+        run = await ws.shell(f"LC_ALL={locale} diff -I '[ê-é]' a b")
+        refused = await ws.shell(f"LC_ALL={locale} diff -I '[ê-é]' --nope a b")
+        assert run.exit_code == status
+        expected = (
+            await run.stderr_str()
+            if status == 2
+            else "diff: unrecognized option '--nope'\n"
+            "diff: Try 'diff --help' for more information.\n"
+        )
+        assert (await refused.stderr_str(), refused.exit_code) == (
+            expected,
             2,
         )
     finally:

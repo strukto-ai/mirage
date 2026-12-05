@@ -55,8 +55,8 @@ class HeadFlags:
     zero_terminated: bool = False
 
 
-def loop_refusal(
-    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
 ) -> tuple[bytes, int] | None:
     """What head refuses among the options typed before a refused word.
 
@@ -65,7 +65,8 @@ def loop_refusal(
     the count.
 
     Args:
-        flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
         refusals (Sequence[tuple[int, str]]): the parser's refusals, each
             as how many tape entries it read before it and the line getopt
             printed for it; head's loop stops at the first.
@@ -74,7 +75,7 @@ def loop_refusal(
         tuple[bytes, int] | None: head's stderr and exit status, or None
             when nothing before the word is refused.
     """
-    fl = FlagView(flags, spec=SPECS["head"])
+    fl = FlagView(ctx.flags, spec=SPECS["head"])
     typed = fl.texts_before(refusals[0][0], "lines", "bytes")
     return loop_refused("head", [*typed, (REFUSED, "")])
 

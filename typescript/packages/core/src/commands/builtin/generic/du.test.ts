@@ -37,6 +37,8 @@ import type { MountView } from '../../../view/types.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import { FaultRAM } from '../../../test-utils.ts'
+import { specOf } from '../../spec/builtins.ts'
+import { parseFlags as parseLineFlags } from '../../../workspace/executor/command/flags.ts'
 
 const DEC = new TextDecoder()
 
@@ -969,6 +971,60 @@ it.each([
   ],
   ['du -t x --nope', '', "du: invalid -t argument 'x'\n", 1],
   ['du -y', '', "du: invalid option -- 'y'\nTry 'du --help' for more information.\n", 1],
+  [
+    'du -X missing --nope',
+    '',
+    "du: missing: No such file or directory\ndu: unrecognized option '--nope'\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  [
+    'du --nope -X missing',
+    '',
+    "du: unrecognized option '--nope'\ndu: missing: No such file or directory\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  [
+    'du -X missing -d x',
+    '',
+    "du: missing: No such file or directory\ndu: invalid maximum depth 'x'\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  [
+    "printf 'x\\n' > p; du --nope -X missing -X p --bogus -X m2",
+    '',
+    "du: unrecognized option '--nope'\ndu: missing: No such file or directory\ndu: unrecognized option '--bogus'\ndu: m2: No such file or directory\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  [
+    'du -X missing -t y',
+    '',
+    "du: missing: No such file or directory\ndu: invalid -t argument 'y'\n",
+    1,
+  ],
+  [
+    'du -ydx',
+    '',
+    "du: invalid option -- 'y'\ndu: invalid maximum depth 'x'\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  [
+    'du -yz',
+    '',
+    "du: invalid option -- 'y'\ndu: invalid option -- 'z'\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  [
+    'du -yd',
+    '',
+    "du: invalid option -- 'y'\ndu: option requires an argument -- 'd'\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  [
+    'du -ydxz',
+    '',
+    "du: invalid option -- 'y'\ndu: invalid maximum depth 'xz'\nTry 'du --help' for more information.\n",
+    1,
+  ],
 ])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -1049,4 +1105,33 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+// A caller's flags may hold a depth as an integer, which du's scan reads as the
+// digits a line would have typed. Mirrors test_du.py.
+it('reads an integer depth as its digits', () => {
+  const parsed = parseFlags({
+    stdin: null,
+    flags: { max_depth: 1 },
+    cwd: PathSpec.fromStrPath('/'),
+  })
+  if (parsed instanceof IOResult) throw new Error('du refused its flags')
+  expect(parsed.maxDepth).toBe(1)
+})
+
+// GNU du sets the clock at each --time, one with no word to the modification
+// time (coreutils 9.7: `du --time=atime --time f` shows f's mtime), and still
+// checks the word before it. Mirrors test_du.py.
+it('reads a bare --time after a word as the modification time', () => {
+  const read = (argv: string[]) =>
+    parseFlags({
+      stdin: null,
+      flags: parseLineFlags(argv, specOf('du'), 'du', '/').flagKwargs,
+      cwd: PathSpec.fromStrPath('/'),
+    })
+  const parsed = read(['--time=atime', '--time'])
+  if (parsed instanceof IOResult) throw new Error('du refused its flags')
+  expect(parsed.time).toBe('mtime')
+  const refused = read(['--time=bogus', '--time'])
+  expect(refused instanceof IOResult ? refused.exitCode : null).toBe(1)
 })

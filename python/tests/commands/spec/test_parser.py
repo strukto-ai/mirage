@@ -466,12 +466,13 @@ def test_optional_value_short_takes_the_rest_of_a_cluster():
 
 def test_plain_short_of_an_optional_long_refuses_an_attached_value():
     # GNU mkdir's -Z takes no argument, only --context= does, so -vZ is a
-    # cluster and -Zfoo refuses the `f` (coreutils 9.7).
+    # cluster and -Zfoo refuses the `f` first (coreutils 9.7); getopt reads
+    # on through the cluster, refusing each letter it does not know.
     clustered = parse_command(SPECS["mkdir"], ["-vZ", "/d"], "/")
     assert clustered.flags["--verbose"] is True
     assert clustered.flags["--context"] is True
     attached = parse_command(SPECS["mkdir"], ["-Zfoo", "/d"], "/")
-    assert attached.invalid_options == ["f"]
+    assert attached.invalid_options == ["f", "o", "o"]
     valued = parse_command(SPECS["mkdir"], ["--context=ctx", "/d"], "/")
     assert valued.flags["--context"] == "ctx"
 
@@ -1659,11 +1660,13 @@ def test_value_word_keeps_its_option_kind():
 def test_invalid_option_word_is_text():
     # GNU refuses the letter: `sort: invalid option -- '/'`. Read as a
     # path, the word reached dispatch resolved and was opened instead.
+    # getopt reads on through the cluster, -d, then a refused a, then -t
+    # taking the rest.
     parsed = parse_command(
         SPECS["sort"], ["-/data/x.txt", "/data/in.txt"], "/"
     )
     assert parsed.word_kinds == ["str", "path"]
-    assert parsed.invalid_options == ["/"]
+    assert parsed.invalid_options == ["/", "a"]
 
 
 def test_dash_word_that_is_an_operand_keeps_the_operand_kind():

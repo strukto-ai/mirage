@@ -861,9 +861,14 @@ def parse_command(
 
     i = 0
     end_of_flags = False
+    # The letters of a cluster after one getopt refused, which it reads
+    # on as a cluster of their own in the same word (`du -ydx` refuses y,
+    # then the depth x). A program with its own option loop stops there.
+    cluster_rest: str | None = None
 
     while i < len(scan_argv):
-        tok = scan_argv[i]
+        tok = cluster_rest if cluster_rest is not None else scan_argv[i]
+        cluster_rest = None
         # Keep option words literal: the shape heuristic would treat
         # `-o/data/out` as a relative path. Synthesized tar flags mark the
         # original cluster here; values and operands receive their own kinds.
@@ -1306,6 +1311,9 @@ def parse_command(
                 if not refused_on_tape(f"-{bad}"):
                     invalid_options.append(bad)
                     refusals.refuse("invalid")
+                if at + 1 < len(tok) and not own_loop:
+                    cluster_rest = f"-{tok[at + 1 :]}"
+                    continue
             i += 1
             continue
 

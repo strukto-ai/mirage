@@ -35,13 +35,14 @@ import {
   type StatFn,
 } from '../../../types.ts'
 import { UsageError } from '../../errors.ts'
+import type { Context } from '../../config.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
 import { wordRefusalError, extraOperandError, usageHint } from '../../spec/usage.ts'
 import { matchWord } from '../../spec/word_choice.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { specOf } from '../../spec/builtins.ts'
-import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
+import type { ParsedFlagValue } from '../../spec/types.ts'
 import { modifiedTs } from '../../../core/generic/find.ts'
 import { backupControl, backupTarget } from '../utils/backup.ts'
 import { DEFAULT_BACKUP_SUFFIX } from '../utils/constants.ts'
@@ -963,11 +964,11 @@ function typedModes(
  * Mirrors loop_refusal in cp.py.
  */
 export function loopRefusal(
-  bag: Record<string, FlagValue>,
+  ctx: Context,
   refusals: readonly (readonly [number, string])[],
 ): [Uint8Array, number] | null {
   const [read, line] = refusals[0] ?? [0, '']
-  const fl = new FlagView(bag, specOf('cp'))
+  const fl = new FlagView(ctx.flags, specOf('cp'))
   let modes: [string | null, string, string, string[]]
   try {
     modes = typedModes(fl.occurrencesBefore(read, ...LOOP_CHECKED))

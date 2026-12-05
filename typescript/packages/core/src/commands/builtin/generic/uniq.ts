@@ -23,7 +23,7 @@ import { wordRefusalError } from '../../spec/usage.ts'
 import { matchWord } from '../../spec/word_choice.ts'
 import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
 import { OPERAND, REFUSED } from '../../spec/constants.ts'
-import { FlagView } from '../../spec/flag_view.ts'
+import { FlagView, typedText } from '../../spec/flag_view.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
@@ -51,11 +51,13 @@ const GROUP_ARGS = ['prepend', 'append', 'separate', 'both'] as const
 // words and the operands, which uniq's getopt hands over in turn.
 const TYPED = [OPERAND, 'skip_fields', 'skip_chars', 'check_chars', 'all_repeated', 'group']
 
-// The words uniq's option loop checks, in the order typed: a method option
-// with no word (`-D`, a bare `--group`) has none to check. Mirrors Python's
-// `_typed_words`.
+// The words uniq's option loop checks, in the order typed, a count as its
+// digits: a method option with no word (`-D`, a bare `--group`) has none to
+// check. Mirrors Python's `_typed_words`.
 function typedWords(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
-  return occurrences.filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  return occurrences
+    .filter(([, value]) => typeof value !== 'boolean')
+    .map(([name, value]): [string, string] => [name, typedText(value)])
 }
 
 // Every word uniq's option loop checks, in the order typed; a call whose flags
@@ -105,10 +107,10 @@ function engineRefusal(typed: [string, string][]): StreamRefusal | null {
  * extra operand. Mirrors loop_refusal in uniq.py.
  */
 export function loopRefusal(
-  bag: Record<string, FlagValue>,
+  ctx: Context,
   refusals: readonly (readonly [number, string])[],
 ): [Uint8Array, number] | null {
-  const fl = new FlagView(bag, specOf('uniq'))
+  const fl = new FlagView(ctx.flags, specOf('uniq'))
   const typed = typedWords(fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...TYPED))
   const refusal = engineRefusal([...typed, [REFUSED, '']])
   return refusal === null ? null : [fromByteView(`${refusal.message}\n`), refusal.status]

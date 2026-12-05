@@ -18,7 +18,7 @@ import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { DiffPool } from '../../../rs/diff_pool.ts'
 import type { DiffComputer, DiffMode, PairResult } from '../../../rs/diff_types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
-import { byteView, fromByteView } from '../../../shell/bytes.ts'
+import { byteView, fromByteView, utf8Locale } from '../../../shell/bytes.ts'
 import { refused } from '../../../rs/scan.ts'
 import { openStreamSync } from '../../../rs/stream.ts'
 import type { Argument } from '../../spec/types.ts'
@@ -246,31 +246,72 @@ function excludes(fl: FlagView): [[string, boolean][], [PathSpec, boolean][], bo
   return [patterns, paths.map((path, at) => [path, files[at] ?? false]), folded]
 }
 
+// What the diff engine refuses of the options taken so far, in the order
+// typed: diff's stderr and exit status, or null. Mirrors Python's
+// `_engine_refusal`.
+function engineRefusal(
+  fl: FlagView,
+  taken: readonly [string, ParsedFlagValue][],
+  utf8: boolean,
+): [Uint8Array, number] | null {
+  try {
+    openStreamSync('diff', { typed: typedOptions(fl, taken), utf8 }).close()
+  } catch (err) {
+    if (!(err instanceof StreamRefusal)) throw err
+    return [fromByteView(`${err.message}\n`), err.status]
+  }
+  return null
+}
+
 /**
  * What diff refuses among the options typed before a refused word: its stderr
  * and exit status, or null when nothing before the word is refused.
  * `refusals` are the parser's, each as how many tape entries it read before it
  * and the line getopt printed for it; diff's loop stops at the first.
  *
- * diffutils checks each option as its getopt loop takes it, and the loop stops
- * at the first word getopt refuses, so `diff --color=bogus --nope a b` refuses
- * the color and `diff -u -c --nope a b` the second style. A pattern is
- * compiled as bytes here, where the line's own run reads it in the session's
- * locale. Mirrors loop_refusal in diff.py.
+ * diffutils checks each option as its getopt loop takes it and reads a -X file
+ * there, and the loop stops at the first word getopt refuses, so `diff
+ * --color=bogus --nope a b` refuses the color, `diff -u -c --nope a b` the
+ * second style and `diff -X missing --nope a b` the file. A pattern is
+ * compiled in the session's locale, as the line's own run compiles it.
+ * Mirrors loop_refusal in diff.py.
  */
-export function loopRefusal(
-  bag: Record<string, FlagValue>,
+export async function loopRefusal(
+  ctx: Context,
   refusals: readonly (readonly [number, string])[],
-): [Uint8Array, number] | null {
-  const fl = new FlagView(bag, specOf('diff'))
-  const options = typedOptions(fl, fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...TYPED))
-  try {
-    openStreamSync('diff', { typed: options, utf8: false }).close()
-  } catch (err) {
-    if (!(err instanceof StreamRefusal)) throw err
-    return [fromByteView(`${err.message}\n`), err.status]
+): Promise<[Uint8Array, number] | null> {
+  const fl = new FlagView(ctx.flags, specOf('diff'))
+  const utf8 = utf8Locale(ctx.env)
+  const vfs = ctx.vfs
+  const read =
+    vfs === undefined
+      ? null
+      : stdinStream(async function* (path: PathSpec) {
+          yield await vfs.read(path)
+        }, ctx.stdin)
+  const files = fl.asPaths('exclude_from')[Symbol.iterator]()
+  const taken: [string, ParsedFlagValue][] = []
+  for (const [name, value] of fl.occurrencesBefore(
+    refusals[0]?.[0] ?? 0,
+    ...TYPED,
+    'exclude_from',
+  )) {
+    if (name !== 'exclude_from') {
+      taken.push([name, value])
+      continue
+    }
+    const refusal = engineRefusal(fl, taken, utf8)
+    if (refusal !== null) return refusal
+    const source = files.next().value
+    if (read === null || source === undefined) continue
+    try {
+      await materialize(read(source))
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      return [formatFsError('diff', err, [source]), 2]
+    }
   }
-  return null
+  return engineRefusal(fl, taken, utf8)
 }
 
 /**

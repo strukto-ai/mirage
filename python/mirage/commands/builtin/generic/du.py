@@ -10,6 +10,7 @@ from collections.abc import (
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
+from operator import itemgetter
 
 from mirage.commands.builtin.utils.files0 import listed_names
 from mirage.commands.builtin.utils.formatting import (
@@ -23,11 +24,12 @@ from mirage.commands.builtin.utils.links import follow_of, mounts_of
 from mirage.commands.builtin.utils.operands import at_offsets
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.paths import vfs_stat_path, virtual_key
+from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.builtin.utils.strftime import gnu_strftime
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import REFUSED
-from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.flag_view import FlagView, typed_text
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint
 from mirage.context.session_context import current_caller
@@ -58,7 +60,6 @@ ComputeEntries = Callable[[PathSpec], Awaitable[DuEntries]]
 # A time as an ordering key and the stamp it was read from.
 Newest = tuple[float, str]
 
-_HINT = "Try 'du --help' for more information.\n"
 _TIMES = {"atime": LsTimeKind.ATIME, "ctime": LsTimeKind.CTIME}
 # What du's scan reads where it was typed: the depth and the switches it
 # conflicts with, the units, the threshold and the time word.
@@ -164,21 +165,75 @@ def _typed_options(
     occurrences: Sequence[tuple[str, FlagValue]],
 ) -> list[tuple[str, str]]:
     """The options du's scan reads, in the order typed: a switch empty,
-    and a ``--time`` with no word, which only asks for the time column,
-    left out.
+    a depth or threshold as its digits, and a ``--time`` with no word,
+    which has no word to check, left out.
 
     Args:
         occurrences (Sequence[tuple[str, FlagValue]]): the options read.
     """
     return [
-        (name, value if isinstance(value, str) else "")
+        (name, typed_text(value))
         for name, value in occurrences
         if value is not False and not (name == "time" and value is True)
     ]
 
 
-def loop_refusal(
-    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
+def _tape(
+    fl: FlagView, lines: Sequence[tuple[int, str]]
+) -> list[tuple[str, str]]:
+    """The options du's scan reads, in the order typed, with each line
+    its option loop printed and went on from where it printed it.
+
+    Args:
+        fl (FlagView): the parsed flags.
+        lines (Sequence[tuple[int, str]]): each line, in tape order, as
+            how many tape entries came before it and its text.
+    """
+    typed: list[tuple[str, str]] = []
+    read: list[tuple[str, FlagValue]] = []
+    for at, line in lines:
+        before = fl.occurrences_before(at, *_SCANNED)
+        typed += [*_typed_options(before[len(read) :]), (REFUSED, line)]
+        read = before
+    typed += _typed_options(fl.occurrences(*_SCANNED)[len(read) :])
+    return typed
+
+
+async def _read_excludes(
+    fl: FlagView, stream: Callable[[PathSpec], AsyncIterator[bytes]]
+) -> tuple[list[str], list[tuple[int, str]]]:
+    """The patterns each ``-X`` file holds, one a line, and each file
+    that cannot be read as how many tape entries du's option loop had
+    read when it got there, itself included, and the line du prints for
+    it, which the loop reports and goes on from.
+
+    Args:
+        fl (FlagView): the parsed flags.
+        stream (Callable[[PathSpec], AsyncIterator[bytes]]): reads a
+            pattern file, ``-`` from stdin.
+    """
+    patterns: list[str] = []
+    unread: list[tuple[int, str]] = []
+    for at, source in zip(
+        fl.places("exclude_from"), fl.as_paths("exclude_from"), strict=True
+    ):
+        held = bytearray()
+        try:
+            async for chunk in stream(source):
+                held += chunk
+        except FS_ERRORS as exc:
+            unread.append(
+                (at + 1, f"du: {source.raw_path}: {fs_strerror(exc)}")
+            )
+            continue
+        patterns.extend(
+            line for line in decode_text(bytes(held)).split("\n") if line
+        )
+    return patterns, unread
+
+
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
 ) -> tuple[bytes, int] | None:
     """What du reports of a line whose words getopt refused.
 
@@ -188,11 +243,13 @@ def loop_refusal(
     the loop is done the help hint follows, exit 1, so `du --nope
     --bogus` reports both words, `du -d x --nope` the depth first and
     `du --nope --time=bogus` the word after the option. A file ``-X``
-    names is read later here, so what reading it reports is not among
-    them.
+    names is read where it was typed too, and one that cannot be read is
+    reported there and the loop goes on, so `du -X missing --nope`
+    reports the file first.
 
     Args:
-        flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
         refusals (Sequence[tuple[int, str]]): the parser's refusals, each
             as how many tape entries it read before it and the line getopt
             printed for it.
@@ -200,15 +257,19 @@ def loop_refusal(
     Returns:
         tuple[bytes, int] | None: du's stderr and exit status.
     """
-    fl = FlagView(flags, spec=SPECS["du"])
-    typed: list[tuple[str, str]] = []
-    read: list[tuple[str, FlagValue]] = []
-    for at, line in refusals:
-        before = fl.occurrences_before(at, *_SCANNED)
-        typed += [*_typed_options(before[len(read) :]), (REFUSED, line)]
-        read = before
-    typed += _typed_options(fl.occurrences(*_SCANNED)[len(read) :])
-    return loop_refused("du", typed)
+    fl = FlagView(ctx.flags, spec=SPECS["du"])
+    unread = (
+        []
+        if ctx.vfs is None
+        else (await _read_excludes(fl, stdin_stream(ctx.vfs.read, ctx.stdin)))[
+            1
+        ]
+    )
+    # A file the loop read before a refused word placed it on the tape
+    # level with that word, so the file goes first.
+    return loop_refused(
+        "du", _tape(fl, sorted([*unread, *refusals], key=itemgetter(0)))
+    )
 
 
 def parse_flags(ctx: Context) -> DuFlags | IOResult:
@@ -216,7 +277,9 @@ def parse_flags(ctx: Context) -> DuFlags | IOResult:
     ``-a`` read by mirage-rs before any operand is resolved.
 
     The time style is read only under ``--time``, from
-    ``--time-style`` or else the ``TIME_STYLE`` variable.
+    ``--time-style`` or else the ``TIME_STYLE`` variable. Each
+    ``--time`` sets the clock, one with no word the modification time,
+    so `du --time=atime --time` shows that.
 
     Args:
         ctx (Context): the flags as the dispatcher parsed them.
@@ -263,7 +326,7 @@ def parse_flags(ctx: Context) -> DuFlags | IOResult:
             None
             if not timed
             else _TIMES[word]
-            if word is not None
+            if word is not None and when is not True
             else LsTimeKind.MTIME
         ),
         time_style=shape or "long-iso",
@@ -276,7 +339,9 @@ async def read_flags(
     ctx: Context, stream: Callable[[PathSpec], AsyncIterator[bytes]]
 ) -> DuFlags | IOResult:
     """du's options with every ``-X`` file read into its patterns, one a
-    line; a file that cannot be read is refused, exit 1.
+    line. Each file is read first, as du's option loop reads it where it
+    was typed: one that cannot be read is reported in its turn among
+    what the loop refuses, and the help hint follows, exit 1.
 
     Args:
         ctx (Context): the flags as the dispatcher parsed them.
@@ -286,23 +351,16 @@ async def read_flags(
     Returns:
         DuFlags | IOResult: the flags, or du's refusal.
     """
+    fl = FlagView(ctx.flags, spec=SPECS["du"])
+    patterns, unread = await _read_excludes(fl, stream)
+    refusal = loop_refused("du", _tape(fl, unread)) if unread else None
+    if refusal is not None:
+        stderr, code = refusal
+        return IOResult(exit_code=code, stderr=stderr)
     flags = parse_flags(ctx)
     if isinstance(flags, IOResult):
         return flags
-    patterns = list(flags.excludes)
-    fl = FlagView(ctx.flags, spec=SPECS["du"])
-    for source in fl.as_paths("exclude_from"):
-        held = bytearray()
-        try:
-            async for chunk in stream(source):
-                held += chunk
-        except FS_ERRORS as exc:
-            line = f"du: {source.raw_path}: {fs_strerror(exc)}\n{_HINT}"
-            return IOResult(exit_code=1, stderr=line.encode())
-        patterns.extend(
-            line for line in decode_text(bytes(held)).split("\n") if line
-        )
-    flags = replace(flags, excludes=tuple(patterns))
+    flags = replace(flags, excludes=(*flags.excludes, *patterns))
     listing = fl.as_path("files0_from")
     if listing is None:
         return flags

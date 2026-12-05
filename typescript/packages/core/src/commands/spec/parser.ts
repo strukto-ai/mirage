@@ -790,8 +790,14 @@ export function parseCommand(
     })
   }
 
+  // The letters of a cluster after one getopt refused, which it reads on as a
+  // cluster of their own in the same word (`du -ydx` refuses y, then the depth
+  // x). A program with its own option loop stops there. Mirrors Python's
+  // `cluster_rest`.
+  let clusterRest: string | null = null
   while (i < scanArgv.length) {
-    let tok = scanArgv[i]
+    let tok: string | undefined = clusterRest ?? scanArgv[i]
+    clusterRest = null
     if (tok === undefined) break
     // Keep option words literal: the shape heuristic would treat
     // `-o/data/out` as a relative path. Synthesized tar flags mark the
@@ -1179,6 +1185,11 @@ export function parseCommand(
         if (!refusedOnTape(`-${bad}`)) {
           invalidOptions.push(bad)
           refusals.refuse('invalid')
+        }
+        const rest: string = tok.slice(1 + before.join('').length + bad.length)
+        if (rest !== '' && !ownLoop) {
+          clusterRest = `-${rest}`
+          continue
         }
       }
       i += 1

@@ -67,8 +67,8 @@ def _total_word(word: str) -> str:
     return match.word
 
 
-def loop_refusal(
-    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
 ) -> tuple[bytes, int] | None:
     """What wc refuses among the options typed before a refused word.
 
@@ -77,7 +77,8 @@ def loop_refusal(
     --nope` refuses the word.
 
     Args:
-        flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
         refusals (Sequence[tuple[int, str]]): the parser's refusals, each
             as how many tape entries it read before it and the line getopt
             printed for it; wc's loop stops at the first.
@@ -86,7 +87,7 @@ def loop_refusal(
         tuple[bytes, int] | None: wc's stderr and exit status, or None
             when nothing before the word is refused.
     """
-    fl = FlagView(flags, spec=SPECS["wc"])
+    fl = FlagView(ctx.flags, spec=SPECS["wc"])
     try:
         for _, word in fl.texts_before(refusals[0][0], "total"):
             _total_word(word)

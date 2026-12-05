@@ -14,10 +14,11 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stream,
     stream_output,
 )
+from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND, REFUSED
-from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.flag_view import FlagView, typed_text
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import word_refusal_error
 from mirage.commands.spec.word_choice import WordMatch, match_word
@@ -78,15 +79,18 @@ def _method_word(option: str, value: str, allowed: tuple[str, ...]) -> str:
 def _typed_words(
     occurrences: Sequence[tuple[str, FlagValue]],
 ) -> list[tuple[str, str]]:
-    """The words uniq's option loop checks, in the order typed: a method
-    option with no word (``-D``, a bare ``--group``) has none to check.
+    """The words uniq's option loop checks, in the order typed, a count
+    as its digits: a method option with no word (``-D``, a bare
+    ``--group``) has none to check.
 
     Args:
         occurrences (Sequence[tuple[str, FlagValue]]): the options and
             operands read.
     """
     return [
-        (name, value) for name, value in occurrences if isinstance(value, str)
+        (name, typed_text(value))
+        for name, value in occurrences
+        if not isinstance(value, bool)
     ]
 
 
@@ -103,8 +107,8 @@ def _engine_refusal(typed: Sequence[tuple[str, str]]) -> StreamRefusal | None:
     return None
 
 
-def loop_refusal(
-    flags: Mapping[str, FlagValue], refusals: Sequence[tuple[int, str]]
+async def loop_refusal(
+    ctx: Context, refusals: Sequence[tuple[int, str]]
 ) -> tuple[bytes, int] | None:
     """What uniq refuses among the words typed before a refused option.
 
@@ -114,7 +118,8 @@ def loop_refusal(
     c --nope` the extra operand.
 
     Args:
-        flags (Mapping[str, FlagValue]): the dispatcher's flag bag.
+        ctx (Context): the line's context, its flags as the loop reads
+            them.
         refusals (Sequence[tuple[int, str]]): the parser's refusals, each
             as how many tape entries it read before it and the line getopt
             printed for it; uniq's loop stops at the first.
@@ -123,7 +128,7 @@ def loop_refusal(
         tuple[bytes, int] | None: uniq's stderr and exit status, or None
             when nothing before the word is refused.
     """
-    fl = FlagView(flags, spec=SPECS["uniq"])
+    fl = FlagView(ctx.flags, spec=SPECS["uniq"])
     typed = _typed_words(fl.occurrences_before(refusals[0][0], *_TYPED))
     refusal = _engine_refusal([*typed, (REFUSED, "")])
     if refusal is None:

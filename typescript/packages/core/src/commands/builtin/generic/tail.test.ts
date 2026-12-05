@@ -2034,6 +2034,8 @@ it.each([
   ['tail -n x -c y', '', "tail: invalid number of lines: 'x'\n", 1],
   ['tail -s x --nope', '', "tail: invalid number of seconds: 'x'\n", 1],
   ['tail -s x --pid=y', '', "tail: invalid number of seconds: 'x'\n", 1],
+  ["printf 'a\\n' | tail --follow=name -f", 'a\n', '', 0],
+  ["printf 'a\\n' | tail -f --follow=name", '', "tail: cannot follow '-' by name\n", 1],
 ])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -2048,4 +2050,12 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+// A caller's flags may hold a count as an integer, which tail's scan reads as
+// the digits a line would have typed. Mirrors test_tail.py.
+it('reads an integer count as its digits', () => {
+  const parsed = parseFlags({ lines: 2 })
+  if (parsed instanceof IOResult) throw new Error('tail refused its flags')
+  expect(parsed.counts.lines).toBe(2)
 })

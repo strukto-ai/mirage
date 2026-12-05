@@ -2686,6 +2686,18 @@ GNU_TAIL = [
         "tail: invalid number of seconds: 'x'\n",
         1,
     ),
+    (
+        "printf 'a\\n' | tail --follow=name -f",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' | tail -f --follow=name",
+        "",
+        "tail: cannot follow '-' by name\n",
+        1,
+    ),
 ]
 
 
@@ -2707,3 +2719,9 @@ async def test_tail_answers_as_gnu_coreutils_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+def test_an_integer_count_reaches_the_scan_as_its_digits():
+    """A caller's flags may hold a count as an integer, which tail's scan
+    reads as the digits a line would have typed."""
+    assert _flags({"lines": 2}).counts.lines == 2

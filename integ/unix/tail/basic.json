@@ -209,6 +209,41 @@
         "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
         "stderr": "tail: invalid argument 'bogus' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\ntail: unrecognized option '--nope'\nTry 'tail --help' for more information.\ntail: unrecognized option '--nope'\nTry 'tail --help' for more information.\ntail: invalid number of lines: 'x'\ntail: invalid argument 'bogus' for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.\n"
       }
+    },
+    {
+      "id": "tail_follows_the_descriptor_when_a_bare_follow_comes_last",
+      "seq": 615040,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' | tail --follow=name -f; echo rc=$?; printf 'a\\n' | tail -f --follow=name; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nrc=0\nrc=1\n",
+        "stderr": "tail: cannot follow '-' by name\n"
+      }
     }
   ]
 }

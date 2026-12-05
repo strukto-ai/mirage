@@ -303,6 +303,24 @@ it.each([
     1,
   ],
   ['uniq a b c -f x', '', "uniq: extra operand 'c'\nTry 'uniq --help' for more information.\n", 1],
+  [
+    'touch g1 g2 g3; uniq g* --nope',
+    '',
+    "uniq: extra operand 'g3'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    'touch g1 g2; uniq g* --nope',
+    '',
+    "uniq: unrecognized option '--nope'\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
+  [
+    "uniq a b '' --nope",
+    '',
+    "uniq: extra operand ''\nTry 'uniq --help' for more information.\n",
+    1,
+  ],
 ])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -317,4 +335,15 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+// A caller's flags may hold a count as an integer, which uniq's engine reads as
+// the digits a line would have typed: one field skipped leaves `a k` and `b k`
+// the same line. Mirrors test_uniq.py.
+it('reads an integer count as its digits', async () => {
+  const parsed = uniqFlags({ skip_fields: 1 })
+  if (parsed instanceof IOResult) throw new Error('uniq refused its flags')
+  expect(parsed.typed).toEqual([['skip_fields', '1']])
+  const [stdout] = await run(new TextEncoder().encode('a k\nb k\n'), { skip_fields: 1 })
+  expect(DEC.decode(await materialize(stdout))).toBe('a k\n')
 })

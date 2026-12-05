@@ -15,7 +15,7 @@
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { REFUSED } from '../../spec/constants.ts'
-import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
+import type { ParsedFlagValue } from '../../spec/types.ts'
 import { mountKey, mountPrefixOf, underPath } from '../../../utils/key_prefix.ts'
 import { atOffsets, say } from '../utils/operands.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
@@ -1107,10 +1107,10 @@ function tape(occurrences: readonly [string, ParsedFlagValue][]): [string, strin
  * --nope` refuses only the option. Mirrors loop_refusal in ls.py.
  */
 export function loopRefusal(
-  bag: Record<string, FlagValue>,
+  ctx: Context,
   refusals: readonly (readonly [number, string])[],
 ): [Uint8Array, number] | null {
-  const fl = new FlagView(bag, specOf('ls'))
+  const fl = new FlagView(ctx.flags, specOf('ls'))
   const typed = tape(fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...SCANNED))
   return loopRefused('ls', [...typed, [REFUSED, '']])
 }

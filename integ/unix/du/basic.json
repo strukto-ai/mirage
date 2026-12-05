@@ -139,6 +139,41 @@
         "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
         "stderr": "du: invalid argument 'bogus' for '--time'\nValid arguments are:\n  - 'atime', 'access', 'use'\n  - 'ctime', 'status'\nTry 'du --help' for more information.\ndu: unrecognized option '--nope'\ndu: invalid argument 'bogus' for '--time'\nValid arguments are:\n  - 'atime', 'access', 'use'\n  - 'ctime', 'status'\nTry 'du --help' for more information.\ndu: unrecognized option '--nope'\nTry 'du --help' for more information.\ndu: invalid maximum depth 'x'\ndu: unrecognized option '--nope'\nTry 'du --help' for more information.\ndu: unrecognized option '--nope'\ndu: unrecognized option '--bogus'\nTry 'du --help' for more information.\n"
       }
+    },
+    {
+      "id": "du_reads_each_exclude_file_and_cluster_letter_where_its_option_loop_does",
+      "seq": 615037,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "du -X /data/missing --nope; echo rc=$?; du --nope -X /data/missing; echo rc=$?; du -X /data/missing -d x; echo rc=$?; du -ydx; echo rc=$?; du -yz; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "du: /data/missing: No such file or directory\ndu: unrecognized option '--nope'\nTry 'du --help' for more information.\ndu: unrecognized option '--nope'\ndu: /data/missing: No such file or directory\nTry 'du --help' for more information.\ndu: /data/missing: No such file or directory\ndu: invalid maximum depth 'x'\nTry 'du --help' for more information.\ndu: invalid option -- 'y'\ndu: invalid maximum depth 'x'\nTry 'du --help' for more information.\ndu: invalid option -- 'y'\ndu: invalid option -- 'z'\nTry 'du --help' for more information.\n"
+      }
     }
   ]
 }

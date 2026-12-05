@@ -59,10 +59,10 @@ export interface HeadFlags {
  * Mirrors loop_refusal in head.py.
  */
 export function loopRefusal(
-  bag: Record<string, FlagValue>,
+  ctx: Context,
   refusals: readonly (readonly [number, string])[],
 ): [Uint8Array, number] | null {
-  const fl = new FlagView(bag, specOf('head'))
+  const fl = new FlagView(ctx.flags, specOf('head'))
   const typed = fl.textsBefore(refusals[0]?.[0] ?? 0, 'lines', 'bytes')
   return loopRefused('head', [...typed, [REFUSED, '']])
 }

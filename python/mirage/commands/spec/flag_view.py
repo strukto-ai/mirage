@@ -27,7 +27,7 @@ T = TypeVar("T")
 _TAPE_ONLY = frozenset({OPERAND, REFUSED, SPELLED})
 
 
-def _typed_text(value: FlagValue) -> str:
+def typed_text(value: FlagValue) -> str:
     """One occurrence as typed text: a switch empty, an integer as digits.
 
     Args:
@@ -51,7 +51,7 @@ def _typed_texts(
         occurrences (Sequence[tuple[str, FlagValue]]): the occurrences.
     """
     return [
-        (name, _typed_text(value))
+        (name, typed_text(value))
         for name, value in occurrences
         if value is not False
     ]
@@ -215,6 +215,21 @@ class FlagView:
             for name, value in tape[:read]
             if name in wanted and (name in _TAPE_ONLY or name in self._flags)
         ]
+
+    def places(self, name: str) -> list[int]:
+        """How many tape entries come before each typed occurrence of
+        ``name``: the count :meth:`occurrences_before` reads to stop
+        where it was typed. Flags with no tape place every value first.
+
+        Args:
+            name (str): a spec-bound option name.
+        """
+        key = self._key(name)
+        tape = (
+            self._flags.occurrences if isinstance(self._flags, FlagBag) else []
+        )
+        placed = [at for at, (typed, _) in enumerate(tape) if typed == key]
+        return placed or [0 for _ in self.occurrences(name)]
 
     def texts(self, *names: str) -> list[tuple[str, str]]:
         """Each typed occurrence as the text a line would have typed.

@@ -90,10 +90,10 @@ function totalWord(word: string): WcFlags['total'] {
  * refuses the word. Mirrors loop_refusal in wc.py.
  */
 export function loopRefusal(
-  bag: Record<string, FlagValue>,
+  ctx: Context,
   refusals: readonly (readonly [number, string])[],
 ): [Uint8Array, number] | null {
-  const fl = new FlagView(bag, specOf('wc'))
+  const fl = new FlagView(ctx.flags, specOf('wc'))
   try {
     for (const [, word] of fl.textsBefore(refusals[0]?.[0] ?? 0, 'total')) totalWord(word)
   } catch (err) {

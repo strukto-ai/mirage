@@ -279,6 +279,41 @@
         "stdout": "rc=2\nrc=2\nrc=2\nrc=2\n",
         "stderr": "diff: invalid color 'bogus'\ndiff: Try 'diff --help' for more information.\ndiff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\ndiff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\ndiff: conflicting output style options\ndiff: Try 'diff --help' for more information.\n"
       }
+    },
+    {
+      "id": "diff_reads_an_exclude_file_typed_before_a_refused_word",
+      "seq": 615038,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "diff -X /data/missing --nope /data/a.txt /data/b.txt; echo rc=$?; diff --nope -X /data/missing /data/a.txt /data/b.txt; echo rc=$?; diff -X /data/patterns.txt --nope /data/a.txt /data/b.txt; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\nrc=2\nrc=2\n",
+        "stderr": "diff: /data/missing: No such file or directory\ndiff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\ndiff: unrecognized option '--nope'\ndiff: Try 'diff --help' for more information.\n"
+      }
     }
   ]
 }

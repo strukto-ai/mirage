@@ -241,10 +241,10 @@ function typedOptions(
  * loop_refusal in sort.py.
  */
 export function loopRefusal(
-  bag: Record<string, FlagValue>,
+  ctx: Context,
   refusals: readonly (readonly [number, string])[],
 ): [Uint8Array, number] | null {
-  const fl = new FlagView(bag, specOf('sort'))
+  const fl = new FlagView(ctx.flags, specOf('sort'))
   const cut = fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...GRAMMAR).length
   try {
     scan('sort', typedOptions(fl, [], undefined, false, cut))

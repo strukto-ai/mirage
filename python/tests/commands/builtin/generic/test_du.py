@@ -17,8 +17,9 @@ from mirage.commands.builtin.generic.du import (
 )
 from mirage.commands.builtin.utils.formatting import BlockSize
 from mirage.commands.config import Context
+from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.io.types import IOResult, materialize
-from mirage.types import PathSpec
+from mirage.types import LsTimeKind, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
 from tests.fixtures.fault_ram import FaultRAM
@@ -1425,6 +1426,79 @@ GNU_DU = [
         "du: invalid option -- 'y'\nTry 'du --help' for more information.\n",
         1,
     ),
+    (
+        "du -X missing --nope",
+        "",
+        "du: missing: No such file or directory\n"
+        "du: unrecognized option '--nope'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du --nope -X missing",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: missing: No such file or directory\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -X missing -d x",
+        "",
+        "du: missing: No such file or directory\n"
+        "du: invalid maximum depth 'x'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "printf 'x\\n' > p; du --nope -X missing -X p --bogus -X m2",
+        "",
+        "du: unrecognized option '--nope'\n"
+        "du: missing: No such file or directory\n"
+        "du: unrecognized option '--bogus'\n"
+        "du: m2: No such file or directory\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -X missing -t y",
+        "",
+        "du: missing: No such file or directory\n"
+        "du: invalid -t argument 'y'\n",
+        1,
+    ),
+    (
+        "du -ydx",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid maximum depth 'x'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -yz",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid option -- 'z'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -yd",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: option requires an argument -- 'd'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -ydxz",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid maximum depth 'xz'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
 ]
 
 
@@ -1517,3 +1591,35 @@ async def test_du_refusals_answer_as_gnu_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+def test_an_integer_depth_reaches_the_scan_as_its_digits():
+    """A caller's flags may hold a depth as an integer, which du's scan
+    reads as the digits a line would have typed."""
+    parsed = parse_flags(Context(flags={"max_depth": 1}))
+    assert isinstance(parsed, DuFlags)
+    assert parsed.max_depth == 1
+
+
+def test_a_bare_time_after_a_word_shows_the_modification_time():
+    """GNU du sets the clock at each --time, one with no word to the
+    modification time (coreutils 9.7: `du --time=atime --time f` shows f's
+    mtime), and still checks the word before it."""
+    parsed = parse_flags(
+        Context(
+            flags=parse_to_kwargs(
+                parse_command(SPECS["du"], ["--time=atime", "--time"], "/")
+            )
+        )
+    )
+    assert isinstance(parsed, DuFlags)
+    assert parsed.time is LsTimeKind.MTIME
+    refused = parse_flags(
+        Context(
+            flags=parse_to_kwargs(
+                parse_command(SPECS["du"], ["--time=bogus", "--time"], "/")
+            )
+        )
+    )
+    assert isinstance(refused, IOResult)
+    assert refused.exit_code == 1
