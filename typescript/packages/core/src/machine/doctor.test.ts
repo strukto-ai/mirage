@@ -29,8 +29,6 @@ function said(rows: Record<string, string> = {}): string {
     fusermount: 'no',
     sshfs: 'no',
     'mirage-fuse': 'no',
-    uv: 'no',
-    npm: 'no',
     curl: 'no',
     wget: 'no',
     packages: 'apt-get',
@@ -86,9 +84,9 @@ describe('doctorFindings', () => {
     },
   )
 
-  // mirage-fuse comes with uv, npm, curl or wget at the first mount; with
-  // none, the fix names this release's, so the two hosts speak one fsproto.
-  it.each(['uv', 'npm', 'curl', 'wget'])('installs mirage-fuse with %s', (tool) => {
+  // mirage-fuse comes with curl or wget at the first mount; with neither, the
+  // fix names this release's, so the two hosts speak one fsproto.
+  it.each(['curl', 'wget'])('installs mirage-fuse with %s', (tool) => {
     const found = doctorFindings(BOX, said({ [tool]: `/usr/bin/${tool}` }), 'mirage')
     expect([found[0]?.state, found[0]?.detail, found[0]?.fix]).toEqual([
       'missing',
@@ -155,7 +153,7 @@ describe('doctorFindings', () => {
 
   // A Mac mounts through macFUSE and has no cgroups to ask of.
   it('asks a Mac for macFUSE and not for cgroups', () => {
-    const missing = doctorFindings(BOX, said({ system: 'Darwin', uv: 'uv' }), 'mirage')
+    const missing = doctorFindings(BOX, said({ system: 'Darwin', curl: '/usr/bin/curl' }), 'mirage')
     expect(shown(missing)).toEqual([
       ['mirage-fuse', 'missing', null],
       ['macFUSE', 'missing', 'brew install --cask macfuse'],

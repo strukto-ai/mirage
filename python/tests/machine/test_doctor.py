@@ -31,8 +31,6 @@ def said(**rows: str) -> str:
         "fusermount": "no",
         "sshfs": "no",
         "mirage-fuse": "no",
-        "uv": "no",
-        "npm": "no",
         "curl": "no",
         "wget": "no",
         "packages": "apt-get",
@@ -91,9 +89,9 @@ def test_sshfs_mirage_cannot_install_names_the_image_s_fix(rows):
     ]
 
 
-# mirage-fuse comes with uv, npm, curl or wget at the first mount; with none,
-# the fix names this release's, so the two hosts speak one fsproto.
-@pytest.mark.parametrize("tool", ["uv", "npm", "curl", "wget"])
+# mirage-fuse comes with curl or wget at the first mount; with neither, the
+# fix names this release's, so the two hosts speak one fsproto.
+@pytest.mark.parametrize("tool", ["curl", "wget"])
 def test_mirage_fuse_is_installed_with(tool):
     found = doctor_findings(BOX, said(**{tool: f"/usr/bin/{tool}"}), "mirage")
     assert (found[0].state, found[0].detail, found[0].fix) == (
@@ -162,7 +160,7 @@ def test_an_unserved_machine_is_asked_only_of_its_cgroup(rows, detail):
 
 # A Mac mounts through macFUSE and has no cgroups to ask of.
 def test_a_mac_is_asked_for_macfuse_and_not_for_cgroups():
-    missing = doctor_findings(BOX, said(system="Darwin", uv="uv"), "mirage")
+    missing = doctor_findings(BOX, said(system="Darwin", curl="/usr/bin/curl"), "mirage")
     assert shown(missing) == [
         ("mirage-fuse", FindingState.MISSING, None),
         ("macFUSE", FindingState.MISSING, "brew install --cask macfuse"),

@@ -834,25 +834,11 @@ describe('SSHFS_LINE', () => {
   })
 })
 
-// Stand-ins for the installers MIRAGE_FUSE_LINE calls, on a PATH of their own:
-// each logs its call and, unless told to fail, puts a mirage-fuse speaking
-// this host's fsproto where it was asked to. npm, as npm does, refuses to
-// replace a file there without --force.
+// Stand-ins for the downloads MIRAGE_FUSE_LINE makes, on a PATH of their own:
+// each logs its call and prints the package, curl only its first 60 bytes when
+// told to cut the download short.
 const FUSE = `#!/bin/sh\necho "mirage-fuse 0 fsproto ${String(FSPROTO_VERSION)}"\n`
 const FAKE_INSTALLERS: Record<string, string> = {
-  uv:
-    '#!/bin/sh\necho "uv $* in $UV_TOOL_BIN_DIR" >> "$LOG"\n' +
-    '[ -z "$UV_FAILS" ] || exit 1\n/bin/mkdir -p "$UV_TOOL_BIN_DIR"\n' +
-    `printf '%s' '${FUSE}' > "$UV_TOOL_BIN_DIR/mirage-fuse"\n` +
-    '/bin/chmod +x "$UV_TOOL_BIN_DIR/mirage-fuse"\n',
-  npm:
-    '#!/bin/sh\necho "npm $*" >> "$LOG"\nf=; p=\n' +
-    'while [ $# -gt 0 ]; do case $1 in --force) f=1;; ' +
-    '--prefix) p=$2;; esac; shift; done\n' +
-    '[ -e "$p/bin/mirage-fuse" ] && [ -z "$f" ] && exit 1\n' +
-    '/bin/mkdir -p "$p/bin"\n' +
-    `printf '%s' '${FUSE}' > "$p/bin/mirage-fuse"\n` +
-    '/bin/chmod +x "$p/bin/mirage-fuse"\n',
   curl:
     '#!/bin/sh\necho "curl $*" >> "$LOG"\n' +
     '[ -z "$CUT" ] || { /usr/bin/head -c 60 "$PACKAGE"; exit 18; }\n' +
@@ -898,27 +884,7 @@ describe('MIRAGE_FUSE_LINE', () => {
     const dir = machine()
     writeFileSync(join(dir, 'bin', 'mirage-fuse'), FUSE)
     chmodSync(join(dir, 'bin', 'mirage-fuse'), 0o755)
-    expect(line(dir, ['uv', 'npm'])).toEqual([0, []])
-  })
-  it("installs with uv into Mirage's folder", () => {
-    const dir = machine()
-    const folder = join(dir, 'home', '.mirage', 'bin')
-    expect(line(dir, ['uv', 'npm'])).toEqual([
-      0,
-      [`uv tool install --force mirage-fuse==${MIRAGE_FUSE_VERSION} in ${folder}`],
-    ])
-    expect(existsSync(join(folder, 'mirage-fuse'))).toBe(true)
-  })
-  it('falls back to npm', () => {
-    const dir = machine()
-    const home = join(dir, 'home')
-    expect(line(dir, ['uv', 'npm'], { UV_FAILS: '1' })).toEqual([
-      0,
-      [
-        `uv tool install --force mirage-fuse==${MIRAGE_FUSE_VERSION} in ${home}/.mirage/bin`,
-        `npm install -g --force --prefix ${home}/.mirage @struktoai/mirage-fuse@${MIRAGE_FUSE_VERSION}`,
-      ],
-    ])
+    expect(line(dir, ['curl', 'wget'])).toEqual([0, []])
   })
   it('replaces one speaking another fsproto', () => {
     const dir = machine()
@@ -926,7 +892,7 @@ describe('MIRAGE_FUSE_LINE', () => {
     mkdirSync(join(dir, 'home', '.mirage', 'bin'), { recursive: true })
     writeFileSync(stale, '#!/bin/sh\necho "mirage-fuse 0 fsproto 0"\n')
     chmodSync(stale, 0o755)
-    const [code, calls] = line(dir, ['npm'])
+    const [code, calls] = line(dir, ['curl'], { PACKAGE: packaged(dir) })
     expect([code, calls.length]).toEqual([0, 1])
     expect(readFileSync(stale, 'utf8')).not.toContain('fsproto 0')
   })
