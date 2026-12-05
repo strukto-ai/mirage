@@ -1494,6 +1494,8 @@ async def _read_in_order(
         if name != "exclude_from":
             taken.append((name, value))
             continue
+        if value in (None, False):
+            continue
         refusal = _engine_refusal(fl, taken, utf8)
         if refusal is not None:
             return patterns, refusal
@@ -1504,6 +1506,8 @@ async def _read_in_order(
             text = (await materialize(stream(source))).decode(errors="replace")
         except FS_ERRORS as exc:
             return patterns, (format_fs_error("diff", exc, [source]), 2)
+        except (ApiError, RuntimeError) as exc:
+            return patterns, (f"diff: {exc}\n".encode(), 2)
         patterns.extend((line, nocase) for line in text.split("\n") if line)
     return patterns, _engine_refusal(fl, taken, utf8)
 

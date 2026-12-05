@@ -24,6 +24,7 @@ import {
   inodeCount,
   newestUnder,
   parseFlags,
+  readFlags,
   rollup,
   toVirtual,
 } from './du.ts'
@@ -1025,6 +1026,25 @@ it.each([
     "du: invalid option -- 'y'\ndu: invalid maximum depth 'xz'\nTry 'du --help' for more information.\n",
     1,
   ],
+  [
+    'du -y- --bogus',
+    '',
+    "du: invalid option -- 'y'\ndu: invalid option -- '-'\ndu: unrecognized option '--bogus'\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  [
+    'du -y-d x',
+    '',
+    "du: invalid option -- 'y'\ndu: invalid option -- '-'\ndu: invalid maximum depth 'x'\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  [
+    'du -y-',
+    '',
+    "du: invalid option -- 'y'\ndu: invalid option -- '-'\nTry 'du --help' for more information.\n",
+    1,
+  ],
+  ["printf 'x\\n' | du -B bogus -X -", '', "du: invalid -B argument 'bogus'\n", 1],
 ])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -1134,4 +1154,24 @@ it('reads a bare --time after a word as the modification time', () => {
   expect(parsed.time).toBe('mtime')
   const refused = read(['--time=bogus', '--time'])
   expect(refused instanceof IOResult ? refused.exitCode : null).toBe(1)
+})
+
+// GNU du's loop stops at a bad -B before it comes to a later `-X -`, so an open
+// pipe never holds up the refusal (coreutils 9.7). Mirrors test_du.py.
+it('refuses a bad block size before it reads stdin', async () => {
+  const refused = await readFlags(
+    {
+      stdin: null,
+      flags: parseLineFlags(['-B', 'bogus', '-X', '-'], specOf('du'), 'du', '/').flagKwargs,
+      cwd: PathSpec.fromStrPath('/'),
+    },
+    (path) => {
+      throw new Error(`read ${path.rawPath}`)
+    },
+  )
+  if (!(refused instanceof IOResult)) throw new Error('du took a bad block size')
+  expect([new TextDecoder().decode(refused.stderr as Uint8Array), refused.exitCode]).toEqual([
+    "du: invalid -B argument 'bogus'\n",
+    1,
+  ])
 })

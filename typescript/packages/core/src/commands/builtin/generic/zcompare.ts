@@ -94,10 +94,7 @@ export async function zcompareGeneric(
   command: 'zcmp' | 'zdiff',
 ): Promise<[ByteSource | null, IOResult]> {
   const cmpParsed = command === 'zcmp' ? cmpFlags(ctx.flags, texts) : null
-  const diffParsed =
-    command === 'zdiff' ? await diffFlags(ctx.flags, utf8Locale(ctx.env), read) : null
   if (cmpParsed instanceof IOResult) return [null, cmpParsed]
-  if (diffParsed instanceof IOResult) return [null, diffParsed]
   const [only, other, extra] = paths
   if (only === undefined) return refusal('missing operand')
   if (extra !== undefined) return refusal(`extra operand '${quoteText(extra.rawPath)}'`)
@@ -140,7 +137,12 @@ export async function zcompareGeneric(
     piped !== undefined && decoded.has(piped.virtual) ? { ...ctx, stdin: reading(piped) } : ctx
   if (cmpParsed !== null)
     return cmpGeneric(cmpParsed, sides, texts, side, reading, unsized, unsized)
-  if (diffParsed !== null)
+  if (command === 'zdiff') {
+    // gzip's zdiff checks and opens its operands before it runs diff, whose
+    // option loop then reads each -X file where it was typed.
+    const diffParsed = await diffFlags(ctx.flags, utf8Locale(ctx.env), read)
+    if (diffParsed instanceof IOResult) return [null, diffParsed]
     return diffGeneric(diffParsed, sides, side, reading, readdir, statSide, unsized)
+  }
   throw new Error(`no comparison for ${command}`)
 }

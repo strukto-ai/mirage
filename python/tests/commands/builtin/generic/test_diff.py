@@ -21,6 +21,7 @@ from mirage.commands.builtin.generic.diff import (
     diff,
     parse_flags,
     quote_header_name,
+    read_flags,
     switch_words,
 )
 from mirage.commands.spec import SPECS
@@ -5687,3 +5688,32 @@ async def test_a_pattern_before_a_refused_word_is_read_in_the_session_locale(
         )
     finally:
         await ws.close()
+
+
+def _unread(path: PathSpec) -> AsyncIterator[bytes]:
+    raise AssertionError(f"read {path.raw_path}")
+
+
+@pytest.mark.asyncio
+async def test_read_flags_takes_a_switched_off_exclude_file_as_absent():
+    parsed = await read_flags({"exclude_from": False}, False, _unread)
+    assert isinstance(parsed, DiffFlags)
+    assert parsed.exclude_from == ()
+
+
+@pytest.mark.asyncio
+async def test_a_backend_failing_an_exclude_file_is_trouble():
+    """GNU diff keeps exit 1 for files that differ: a -X file a backend
+    cannot read is trouble, exit 2, as an operand it cannot read is."""
+
+    async def failing(path: PathSpec) -> AsyncIterator[bytes]:
+        raise ApiError("service unavailable", 503)
+        yield b""
+
+    flags = parse_line_flags(["-X", "p", "a", "b"], SPECS["diff"], "diff", "/")
+    refused = await read_flags(flags.flag_kwargs, False, failing)
+    assert isinstance(refused, IOResult)
+    assert (refused.stderr, refused.exit_code) == (
+        b"diff: service unavailable\n",
+        2,
+    )

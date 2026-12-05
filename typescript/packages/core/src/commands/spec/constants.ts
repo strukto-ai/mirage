@@ -216,6 +216,12 @@ export const WHOLE_WORD_LONG_OPTIONS: ReadonlySet<string> = new Set(['jq'])
 // prints the help.
 export const OWN_OPTION_LOOP: ReadonlySet<string> = new Set(['jq'])
 
+// The builtins whose getopt loop goes on past a word it refuses, so the letters
+// after a refused one in a cluster are read too: `du -ydx` refuses y, then the
+// depth x (coreutils 9.7). Every other program stops at its first refusal and
+// never reads what follows it in the cluster. Mirrors constants.py.
+export const READS_PAST_REFUSAL: ReadonlySet<string> = new Set(['du'])
+
 // The name a refused option goes by on the tape of an OWN_OPTION_LOOP
 // program, whose value is the option word as the program names it: the whole
 // word for a long option (`--indent=3`), the dash and the first letter it

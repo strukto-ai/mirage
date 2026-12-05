@@ -44,6 +44,7 @@ import {
   OBSOLETE_COUNTS,
   OPERAND,
   OWN_OPTION_LOOP,
+  READS_PAST_REFUSAL,
   PARSE_KEPT_CHARS,
   PARSES_KEPT,
   REFUSED,
@@ -669,6 +670,7 @@ export function parseCommand(
   let negativeNumbers: boolean
   let wholeWords: boolean
   let ownLoop: boolean
+  let readsOn: boolean
   let longTable: readonly (readonly string[])[] | undefined
   const synonyms = new Map<string, string>()
   if (unknownIsOperand) {
@@ -691,6 +693,7 @@ export function parseCommand(
     negativeNumbers = false
     wholeWords = false
     ownLoop = false
+    readsOn = false
   } else {
     // getopt_long, with exactly two exceptions, both named rather than derived
     // from the spec because nothing in a declaration tells them apart: see
@@ -723,6 +726,7 @@ export function parseCommand(
     negativeNumbers = builtin && NEGATIVE_NUMBER_OPERANDS.has(cmdName)
     wholeWords = builtin && WHOLE_WORD_LONG_OPTIONS.has(cmdName)
     ownLoop = builtin && OWN_OPTION_LOOP.has(cmdName)
+    readsOn = builtin && READS_PAST_REFUSAL.has(cmdName)
     if (builtin) {
       for (const [key, same] of LONG_SYNONYMS) {
         const [name, spelling] = key.split(' ')
@@ -790,10 +794,9 @@ export function parseCommand(
     })
   }
 
-  // The letters of a cluster after one getopt refused, which it reads on as a
-  // cluster of their own in the same word (`du -ydx` refuses y, then the depth
-  // x). A program with its own option loop stops there. Mirrors Python's
-  // `cluster_rest`.
+  // The letters of a cluster after one getopt refused, which a program that
+  // reads past a refusal reads on as a cluster of their own in the same word
+  // (`du -ydx` refuses y, then the depth x). Mirrors Python's `cluster_rest`.
   let clusterRest: string | null = null
   while (i < scanArgv.length) {
     let tok: string | undefined = clusterRest ?? scanArgv[i]
@@ -1186,8 +1189,15 @@ export function parseCommand(
           invalidOptions.push(bad)
           refusals.refuse('invalid')
         }
-        const rest: string = tok.slice(1 + before.join('').length + bad.length)
-        if (rest !== '' && !ownLoop) {
+        let rest: string = readsOn ? tok.slice(1 + before.join('').length + bad.length) : ''
+        // A dash inside a cluster is a letter getopt refuses too, never the
+        // start of a long option (`du -y-`).
+        while (rest.startsWith('-')) {
+          invalidOptions.push('-')
+          refusals.refuse('invalid')
+          rest = rest.slice(1)
+        }
+        if (rest !== '') {
           clusterRest = `-${rest}`
           continue
         }

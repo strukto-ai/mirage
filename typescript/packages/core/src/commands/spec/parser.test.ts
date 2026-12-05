@@ -420,14 +420,13 @@ describe('parseCommand: optional-value shorts inside a cluster', () => {
   })
 
   // GNU mkdir's -Z takes no argument, only --context= does, so -vZ is a
-  // cluster and -Zfoo refuses the `f` first (coreutils 9.7); getopt reads on
-  // through the cluster, refusing each letter it does not know.
+  // cluster and -Zfoo refuses the `f` (coreutils 9.7).
   it('keeps a plain short of an optional long from taking a value', () => {
     const clustered = parseCommand(specOf('mkdir'), ['-vZ', '/d'], '/')
     expect(clustered.flags['--verbose']).toBe(true)
     expect(clustered.flags['--context']).toBe(true)
     const attached = parseCommand(specOf('mkdir'), ['-Zfoo', '/d'], '/')
-    expect(attached.invalidOptions).toEqual(['f', 'o', 'o'])
+    expect(attached.invalidOptions).toEqual(['f'])
     const valued = parseCommand(specOf('mkdir'), ['--context=ctx', '/d'], '/')
     expect(valued.flags['--context']).toBe('ctx')
   })
@@ -1737,11 +1736,9 @@ describe('the kind of a word the scan reads as syntax', () => {
   it('an invalid option word is TEXT', () => {
     // GNU refuses the letter: `sort: invalid option -- '/'`. Read as a
     // path, the word reached dispatch resolved and was opened instead.
-    // getopt reads on through the cluster, -d, then a refused a, then -t
-    // taking the rest.
     const p = parseCommand(specOf('sort'), ['-/data/x.txt', '/data/in.txt'], '/')
     expect(p.wordKinds).toEqual(['str', 'path'])
-    expect(p.invalidOptions).toEqual(['/', 'a'])
+    expect(p.invalidOptions).toEqual(['/'])
   })
 
   it('a dash word that is an operand keeps the operand kind', () => {

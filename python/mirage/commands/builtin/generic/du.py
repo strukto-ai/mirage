@@ -24,7 +24,7 @@ from mirage.commands.builtin.utils.links import follow_of, mounts_of
 from mirage.commands.builtin.utils.operands import at_offsets
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.paths import vfs_stat_path, virtual_key
-from mirage.commands.builtin.utils.stream import stdin_stream
+from mirage.commands.builtin.utils.stream import is_stdin, stdin_stream
 from mirage.commands.builtin.utils.strftime import gnu_strftime
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
@@ -200,23 +200,33 @@ def _tape(
 
 
 async def _read_excludes(
-    fl: FlagView, stream: Callable[[PathSpec], AsyncIterator[bytes]]
+    fl: FlagView,
+    stream: Callable[[PathSpec], AsyncIterator[bytes]],
+    stdin: bool,
 ) -> tuple[list[str], list[tuple[int, str]]]:
     """The patterns each ``-X`` file holds, one a line, and each file
     that cannot be read as how many tape entries du's option loop had
     read when it got there, itself included, and the line du prints for
     it, which the loop reports and goes on from.
 
+    A named file is read before the options are checked, where the loop
+    reads it, so one that cannot be read is reported in its turn. Stdin
+    is read only once they pass: an open pipe must not hold up `du -B
+    bogus -X -`, and what reading it reports comes after them anyway.
+
     Args:
         fl (FlagView): the parsed flags.
         stream (Callable[[PathSpec], AsyncIterator[bytes]]): reads a
             pattern file, ``-`` from stdin.
+        stdin (bool): read the files read from stdin, not the others.
     """
     patterns: list[str] = []
     unread: list[tuple[int, str]] = []
     for at, source in zip(
         fl.places("exclude_from"), fl.as_paths("exclude_from"), strict=True
     ):
+        if is_stdin(source) != stdin:
+            continue
         held = bytearray()
         try:
             async for chunk in stream(source):
@@ -261,9 +271,11 @@ async def loop_refusal(
     unread = (
         []
         if ctx.vfs is None
-        else (await _read_excludes(fl, stdin_stream(ctx.vfs.read, ctx.stdin)))[
-            1
-        ]
+        else (
+            await _read_excludes(
+                fl, stdin_stream(ctx.vfs.read, ctx.stdin), stdin=False
+            )
+        )[1]
     )
     # A file the loop read before a refused word placed it on the tape
     # level with that word, so the file goes first.
@@ -352,7 +364,7 @@ async def read_flags(
         DuFlags | IOResult: the flags, or du's refusal.
     """
     fl = FlagView(ctx.flags, spec=SPECS["du"])
-    patterns, unread = await _read_excludes(fl, stream)
+    patterns, unread = await _read_excludes(fl, stream, stdin=False)
     refusal = loop_refused("du", _tape(fl, unread)) if unread else None
     if refusal is not None:
         stderr, code = refusal
@@ -360,7 +372,12 @@ async def read_flags(
     flags = parse_flags(ctx)
     if isinstance(flags, IOResult):
         return flags
-    flags = replace(flags, excludes=(*flags.excludes, *patterns))
+    piped, unread = await _read_excludes(fl, stream, stdin=True)
+    refusal = loop_refused("du", _tape(fl, unread)) if unread else None
+    if refusal is not None:
+        stderr, code = refusal
+        return IOResult(exit_code=code, stderr=stderr)
+    flags = replace(flags, excludes=(*flags.excludes, *patterns, *piped))
     listing = fl.as_path("files0_from")
     if listing is None:
         return flags

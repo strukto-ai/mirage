@@ -15,7 +15,15 @@
 // Mirrors python/tests/commands/builtin/generic/test_diff.py.
 
 import { describe, expect, it } from 'vitest'
-import { diffGeneric, parseFlags, quoteHeaderName, switchWords, type DiffFlags } from './diff.ts'
+import {
+  diffGeneric,
+  parseFlags,
+  quoteHeaderName,
+  readFlags,
+  switchWords,
+  type DiffFlags,
+} from './diff.ts'
+import { ApiError } from '../../../core/api/errors.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { parseFlags as parseLineFlags } from '../../../workspace/executor/command/flags.ts'
 import { ALL_COMMANDS } from '../../../policy/builtin/output_cap.ts'
@@ -4290,4 +4298,28 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+// A switched-off -X in a keyword flag bag is no file at all. Mirrors
+// test_diff.py.
+it('takes a switched-off exclude file as absent', async () => {
+  const parsed = await readFlags({ exclude_from: false }, false, (path) => {
+    throw new Error(`read ${path.rawPath}`)
+  })
+  if (parsed instanceof IOResult) throw new Error('diff refused its flags')
+  expect(parsed.excludeFrom).toEqual([])
+})
+
+// GNU diff keeps exit 1 for files that differ: a -X file a backend cannot read
+// is trouble, exit 2, as an operand it cannot read is. Mirrors test_diff.py.
+it('takes a backend failing an exclude file as trouble', async () => {
+  const flags = parseLineFlags(['-X', 'p', 'a', 'b'], specOf('diff'), 'diff', '/').flagKwargs
+  const refused = await readFlags(flags, false, () => {
+    throw new ApiError('service unavailable', 503)
+  })
+  if (!(refused instanceof IOResult)) throw new Error('diff read past a failing backend')
+  expect([new TextDecoder().decode(refused.stderr as Uint8Array), refused.exitCode]).toEqual([
+    'diff: service unavailable\n',
+    2,
+  ])
 })

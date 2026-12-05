@@ -43,6 +43,7 @@ import { rstripSlash } from '../../../utils/slash.ts'
 import type { Context } from '../../config.ts'
 import type { LinkView, StatPath } from '../../../view/types.ts'
 import { formatFsError } from '../../../errors/render.ts'
+import { ApiError } from '../../../core/api/errors.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { fsStrerror, isEnoent, isFsError } from '../../../errors/fs.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
@@ -284,6 +285,7 @@ async function readInOrder(
       taken.push([name, value])
       continue
     }
+    if (value === false) continue
     const refusal = engineRefusal(fl, taken, utf8)
     if (refusal !== null) return [patterns, refusal]
     const next = files.next()
@@ -294,8 +296,9 @@ async function readInOrder(
     try {
       text = DEC.decode(await materialize(stream(source)))
     } catch (err) {
-      if (!isFsError(err)) throw err
-      return [patterns, [formatFsError('diff', err, [source]), 2]]
+      if (isFsError(err)) return [patterns, [formatFsError('diff', err, [source]), 2]]
+      if (!(err instanceof ApiError)) throw err
+      return [patterns, [ENC.encode(`diff: ${err.message}\n`), 2]]
     }
     for (const line of text.split('\n')) if (line !== '') patterns.push([line, nocase])
   }

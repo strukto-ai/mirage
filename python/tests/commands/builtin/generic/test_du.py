@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from dataclasses import replace
 
 import pytest
@@ -12,6 +13,7 @@ from mirage.commands.builtin.generic.du import (
     inode_count,
     newest_under,
     parse_flags,
+    read_flags,
     rollup,
     to_virtual,
 )
@@ -22,6 +24,9 @@ from mirage.io.types import IOResult, materialize
 from mirage.types import LsTimeKind, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
+from mirage.workspace.executor.command.flags import (
+    parse_flags as parse_line_flags,
+)
 from tests.fixtures.fault_ram import FaultRAM
 
 
@@ -1499,6 +1504,38 @@ GNU_DU = [
         "Try 'du --help' for more information.\n",
         1,
     ),
+    (
+        "du -y- --bogus",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid option -- '-'\n"
+        "du: unrecognized option '--bogus'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -y-d x",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid option -- '-'\n"
+        "du: invalid maximum depth 'x'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "du -y-",
+        "",
+        "du: invalid option -- 'y'\n"
+        "du: invalid option -- '-'\n"
+        "Try 'du --help' for more information.\n",
+        1,
+    ),
+    (
+        "printf 'x\\n' | du -B bogus -X -",
+        "",
+        "du: invalid -B argument 'bogus'\n",
+        1,
+    ),
 ]
 
 
@@ -1623,3 +1660,26 @@ def test_a_bare_time_after_a_word_shows_the_modification_time():
     )
     assert isinstance(refused, IOResult)
     assert refused.exit_code == 1
+
+
+@pytest.mark.asyncio
+async def test_a_bad_block_size_is_refused_before_stdin_is_read():
+    """GNU du's loop stops at a bad -B before it comes to a later `-X -`,
+    so an open pipe never holds up the refusal (coreutils 9.7)."""
+
+    def unread(path: PathSpec) -> AsyncIterator[bytes]:
+        raise AssertionError(f"read {path.raw_path}")
+
+    refused = await read_flags(
+        Context(
+            flags=parse_line_flags(
+                ["-B", "bogus", "-X", "-"], SPECS["du"], "du", "/"
+            ).flag_kwargs
+        ),
+        unread,
+    )
+    assert isinstance(refused, IOResult)
+    assert (refused.stderr, refused.exit_code) == (
+        b"du: invalid -B argument 'bogus'\n",
+        1,
+    )

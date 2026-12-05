@@ -738,6 +738,7 @@ def parse_command(
         negative_numbers = False
         whole_words = False
         own_loop = False
+        reads_on = False
         synonyms: dict[str, str] = {}
         long_table = None
     else:
@@ -782,6 +783,7 @@ def parse_command(
         )
         whole_words = builtin and cmd_name in constants.WHOLE_WORD_LONG_OPTIONS
         own_loop = builtin and cmd_name in constants.OWN_OPTION_LOOP
+        reads_on = builtin and cmd_name in constants.READS_PAST_REFUSAL
         synonyms = {
             spelling: same
             for (name, spelling), same in constants.LONG_SYNONYMS.items()
@@ -861,9 +863,9 @@ def parse_command(
 
     i = 0
     end_of_flags = False
-    # The letters of a cluster after one getopt refused, which it reads
-    # on as a cluster of their own in the same word (`du -ydx` refuses y,
-    # then the depth x). A program with its own option loop stops there.
+    # The letters of a cluster after one getopt refused, which a program
+    # that reads past a refusal reads on as a cluster of their own in the
+    # same word (`du -ydx` refuses y, then the depth x).
     cluster_rest: str | None = None
 
     while i < len(scan_argv):
@@ -1311,8 +1313,15 @@ def parse_command(
                 if not refused_on_tape(f"-{bad}"):
                     invalid_options.append(bad)
                     refusals.refuse("invalid")
-                if at + 1 < len(tok) and not own_loop:
-                    cluster_rest = f"-{tok[at + 1 :]}"
+                rest = tok[at + 1 :] if reads_on else ""
+                # A dash inside a cluster is a letter getopt refuses
+                # too, never the start of a long option (`du -y-`).
+                while rest.startswith("-"):
+                    invalid_options.append("-")
+                    refusals.refuse("invalid")
+                    rest = rest[1:]
+                if rest:
+                    cluster_rest = f"-{rest}"
                     continue
             i += 1
             continue
