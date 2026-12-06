@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from datetime import datetime, timezone
 
 import pytest
@@ -83,6 +84,25 @@ async def test_the_workspaces_own_entries_and_history_are_on_its_clock():
             "#1772442000",
             "stat -c '%n %y' / /data /dev /dev/null /usr/bin /.bash_history",
         ]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_vfs_call_records_on_the_workspaces_clock():
+    # A base clock past system_time: a call stamped on it would raise every
+    # later history entry to its time.
+    ws = _started("2026-03-02T09:00:00Z", ManualClock(2_000_000_000))
+    try:
+        await ws.vfs.write("/data/b", b"x")
+        for _ in range(100):
+            events = await ws.observer.events()
+            if any(e.get("path") == "/data/b" for e in events):
+                break
+            await asyncio.sleep(0)
+        await ws.shell("touch /data/a")
+        history = await _out(ws, "cat /.bash_history")
+        assert history.split("\n")[:2] == ["#1772442000", "touch /data/a"]
     finally:
         await ws.close()
 

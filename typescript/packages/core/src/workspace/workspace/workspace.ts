@@ -700,7 +700,7 @@ export class Workspace {
         await this.observer.logOp(rec, sessionId)
       },
       {
-        clock: this.clock,
+        clock: this.registry.recordClock,
         records: this.opLog,
         admitWrite: (write) => this.admitWrite(write),
         openStage: () => this.registry.openStage(),
@@ -1266,7 +1266,7 @@ export class Workspace {
             dispatcher.dispatch,
             this.namespace.readers(() => session.visibility),
             null,
-            { clock: this.clock },
+            { clock: this.registry.recordClock },
           ),
           session: sessionView(session),
           processes: this.sessionProcesses(session),

@@ -70,6 +70,23 @@ describe('system_time', () => {
     ])
   })
 
+  it('records a ws.vfs call on the workspace clock', async () => {
+    // A base clock past system_time: a call stamped on it would raise every
+    // later history entry to its time.
+    const ws = started('2026-03-02T09:00:00Z', new ManualClock(2_000_000_000))
+    await ws.vfs.write('/data/b', 'x')
+    for (let tries = 0; tries < 100; tries++) {
+      const events = await ws.observer.events()
+      if (events.some((e) => e.path === '/data/b')) break
+      await Promise.resolve()
+    }
+    await ws.shell('touch /data/a')
+    expect((await out(ws, 'cat /.bash_history')).split('\n').slice(0, 2)).toEqual([
+      '#1772442000',
+      'touch /data/a',
+    ])
+  })
+
   it('counts find -mtime in whole days on the workspace clock', async () => {
     const clock = new ManualClock(1_000_000)
     const ws = started('2026-03-02T09:00:00Z', clock)

@@ -684,7 +684,7 @@ class Workspace:
             observer=self.observer,
             bind=self._bind_session,
             records=self._op_log,
-            clock=self._clock,
+            clock=self._registry.record_clock,
             admit=self._admit_write,
             open_stage=self._registry.open_stage,
             write_out=self._registry.write_out,
@@ -1727,7 +1727,7 @@ class Workspace:
                         self._namespace.readers(
                             lambda _session: session.visibility
                         ),
-                        clock=self._clock,
+                        clock=self._registry.record_clock,
                     ),
                     session=session_view(session),
                     processes=self._session_processes(session),

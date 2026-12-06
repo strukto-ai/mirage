@@ -53,7 +53,7 @@ def key_stat(store: RAMStore, p: str) -> FileStat | None:
         return FileStat(
             name=p.rsplit("/", 1)[-1] or "/",
             size=None,
-            modified=store.modified.get(p, store.made.iso()),
+            modified=store.modified.get(p) or store.made.iso(),
             type=FileType.DIRECTORY,
             mode=attrs.get("mode"),
             uid=attrs.get("uid"),
