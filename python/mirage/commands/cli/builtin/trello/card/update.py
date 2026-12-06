@@ -16,9 +16,8 @@ from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello.scope import require_card
 from mirage.commands.cli.builtin.trello.util import (
     bool_flag,
-    file_operand,
+    optional_text_input,
     required_flag,
-    resolve_text_input,
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
@@ -38,19 +37,7 @@ async def update(
     fl = FlagView(ctx.flags, ctx.spec)
     card_id = required_flag(fl, "card_id")
     name = fl.as_str("name")
-    desc = None
-    if (
-        fl.as_str("desc") is not None
-        or file_operand(fl, "desc_file") is not None
-        or ctx.stdin is not None
-    ):
-        desc = await resolve_text_input(
-            ctx,
-            fl,
-            value="desc",
-            file="desc_file",
-            error_message="desc is required",
-        )
+    desc = await optional_text_input(ctx, fl, value="desc", file="desc_file")
     closed = bool_flag(fl, "closed")
     due = fl.as_str("due")
     await require_card(accessor, card_id)

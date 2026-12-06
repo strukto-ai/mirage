@@ -39,5 +39,8 @@ async def add(
         fl.as_str("body"), ctx.stdin, "comment body is required"
     )
     comment = await comment_create(accessor, issue_id=issue_id, body=body)
-    payload = normalize_comment(comment, issue_id=issue_id, issue_key=None)
+    issue = comment.get("issue") or {}
+    payload = normalize_comment(
+        comment, issue_id=issue_id, issue_key=issue.get("identifier")
+    )
     return json_bytes(payload), IOResult()

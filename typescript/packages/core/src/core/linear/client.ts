@@ -375,13 +375,16 @@ export async function commentCreate(
   issueId: string,
   body: string,
 ): Promise<Record<string, unknown>> {
-  await transport.graphql(COMMENT_CREATE_MUTATION, { input: { issueId, body } })
-  const comments = await listIssueComments(transport, issueId)
-  const last = comments[comments.length - 1]
-  if (last === undefined) {
-    throw new LinearApiError('comment was created but no comments were returned')
+  const data = await transport.graphql(COMMENT_CREATE_MUTATION, { input: { issueId, body } })
+  const created = data.commentCreate as
+    | { comment?: { id?: string; issue?: { id?: string; identifier?: string } } }
+    | undefined
+  const comment = created?.comment ?? {}
+  const issue = comment.issue ?? { id: issueId }
+  for (const item of await listIssueComments(transport, issueId)) {
+    if (item.id === comment.id) return { ...item, issue }
   }
-  return last
+  throw new LinearApiError("comment was created but is not among the issue's")
 }
 
 export async function commentUpdate(

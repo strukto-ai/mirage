@@ -14,10 +14,10 @@
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
+    description_of,
     issue_fields,
     resolve_issue,
     team_id_of,
-    text_or_stdin,
 )
 from mirage.commands.cli.operand import first_text
 from mirage.commands.config import Context
@@ -37,11 +37,7 @@ async def update(
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     issue_id = await resolve_issue(accessor, first_text(texts, "issue key"))
-    description = None
-    if fl.as_str("description") is not None or ctx.stdin is not None:
-        description = await text_or_stdin(
-            fl.as_str("description"), ctx.stdin, "description is required"
-        )
+    description = await description_of(fl.as_str("description"), ctx.stdin)
     team_id = ""
     if fl.as_str("state") or fl.as_list("label"):
         team_id = await team_id_of(accessor, issue_id)

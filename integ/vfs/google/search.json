@@ -9,7 +9,7 @@
       "command": "grep -rlw hello /docs; rg -lw emea /sheets; grep -rcw region /sheets; grep -rlw Launch /slides; grep -rlw nowhere /docs; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "/docs/owned/2026-01-01_Q1_Plan__doc0001.gdoc.json\n/sheets/owned/2026-01-01_Metrics__sheet0001.gsheet.json\n/sheets/owned/2026-01-01_Metrics__sheet0001.gsheet.json:1\n/slides/owned/2026-01-01_Launch_Deck__pres0001.gslide.json\nrc=1\n",
+        "stdout": "/docs/owned/2026-01-01_Q1_Plan__doc00000000000000000000000000000000000000001.gdoc.json\n/sheets/owned/2026-01-01_Metrics__sheet000000000000000000000000000000000000001.gsheet.json\n/sheets/owned/2026-01-01_Metrics__sheet000000000000000000000000000000000000001.gsheet.json:1\n/slides/owned/2026-01-01_Launch_Deck__pres0000000000000000000000000000000000000001.gslide.json\nrc=1\n",
         "stderr": ""
       }
     },
@@ -64,7 +64,7 @@
       ],
       "expect": {
         "exit": 0,
-        "stdout": "2026-01-01_Launch_Deck__pres0001.gslide.json\n2026-01-01_Split_Deck__1D2dqZx96t_aSHk3kLorY__OWES6DAtwNTt1_NMMVLjM.gslide.json\n1D2dqZx96t_aSHk3kLorY__OWES6DAtwNTt1_NMMVLjM\nrc=1\n",
+        "stdout": "2026-01-01_Launch_Deck__pres0000000000000000000000000000000000000001.gslide.json\n2026-01-01_Split_Deck__1D2dqZx96t_aSHk3kLorY__OWES6DAtwNTt1_NMMVLjM.gslide.json\n1D2dqZx96t_aSHk3kLorY__OWES6DAtwNTt1_NMMVLjM\nrc=1\n",
         "stderr": ""
       }
     }

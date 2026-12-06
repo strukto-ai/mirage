@@ -22,6 +22,7 @@ import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { resolveIssue, textOrStdin } from '../util.ts'
 import { firstText } from '../../../operand.ts'
+import { asObject, pickString } from '../../../../../utils/records.ts'
 
 export async function add(
   accessor: LinearAccessor,
@@ -33,5 +34,6 @@ export async function add(
   const issueId = await resolveIssue(accessor, firstText(texts, 'issue key'))
   const body = await textOrStdin(fl.asStr('body'), ctx.stdin, 'comment body is required')
   const comment = await commentCreate(accessor.transport, issueId, body)
-  return [jsonBytes(normalizeComment(comment, issueId, null)), new IOResult()]
+  const issueKey = pickString(asObject(comment.issue), 'identifier')
+  return [jsonBytes(normalizeComment(comment, issueId, issueKey)), new IOResult()]
 }

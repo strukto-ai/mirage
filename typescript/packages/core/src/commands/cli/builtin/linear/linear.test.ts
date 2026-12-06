@@ -237,6 +237,9 @@ describe('linear verbs', () => {
     await expect(commentAdd(accessor, [], ['ENG-1'], context())).rejects.toThrow(
       'comment body is required',
     )
+    await expect(
+      commentAdd(accessor, [], ['ENG-1'], context({ stdin: new Uint8Array(0) })),
+    ).rejects.toThrow('comment body is required')
     expect(await linear.count('CommentCreate')).toBe(0)
     const comment = await json(
       await commentAdd(
@@ -246,7 +249,11 @@ describe('linear verbs', () => {
         context({ stdin: new TextEncoder().encode('looks good\n') }),
       ),
     )
-    expect([comment.issue_id, comment.body]).toEqual(['ISSUE2', 'looks good'])
+    expect([comment.issue_id, comment.issue_key, comment.body]).toEqual([
+      'ISSUE2',
+      'ENG-2',
+      'looks good',
+    ])
   })
 
   it('comment update names the issue', async () => {
@@ -291,10 +298,19 @@ describe('linear verbs', () => {
       await update(accessor, [], ['ISSUE2'], context({ flags: { title: 'Again' } })),
     )
     expect(again.description).toBe('new body')
-    expect((await variablesOf('IssueUpdate')).at(-1)).toEqual({
-      id: 'ISSUE2',
-      input: { title: 'Again' },
-    })
+    const piped = await json(
+      await update(
+        accessor,
+        [],
+        ['ISSUE2'],
+        context({ flags: { title: 'Once more' }, stdin: new Uint8Array(0) }),
+      ),
+    )
+    expect(piped.description).toBe('new body')
+    expect((await variablesOf('IssueUpdate')).slice(-2)).toEqual([
+      { id: 'ISSUE2', input: { title: 'Again' } },
+      { id: 'ISSUE2', input: { title: 'Once more' } },
+    ])
   })
 
   it('assign looks an email up', async () => {
@@ -343,9 +359,16 @@ describe('linear verbs', () => {
       context({ flags: { team: 'ENG', title: 'A', description: 'given' } }),
     )
     await create(accessor, [], [], context({ flags: { team: 'ENG', title: 'B' } }))
+    await create(
+      accessor,
+      [],
+      [],
+      context({ flags: { team: 'ENG', title: 'C' }, stdin: new Uint8Array(0) }),
+    )
     expect(await variablesOf('IssueCreate')).toEqual([
       { input: { title: 'A', teamId: 'TEAM1', description: 'given' } },
       { input: { title: 'B', teamId: 'TEAM1' } },
+      { input: { title: 'C', teamId: 'TEAM1' } },
     ])
   })
 

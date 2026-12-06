@@ -20,7 +20,7 @@ import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { issueFields, resolveIssue, teamIdOf, textOrStdin } from '../util.ts'
+import { descriptionOf, issueFields, resolveIssue, teamIdOf } from '../util.ts'
 import { firstText } from '../../../operand.ts'
 
 export async function update(
@@ -31,10 +31,7 @@ export async function update(
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const issueId = await resolveIssue(accessor, firstText(texts, 'issue key'))
-  let description: string | null = null
-  if (fl.asStr('description') !== undefined || ctx.stdin !== null) {
-    description = await textOrStdin(fl.asStr('description'), ctx.stdin, 'description is required')
-  }
+  const description = await descriptionOf(fl.asStr('description'), ctx.stdin)
   const named = Boolean(fl.asStr('state')) || fl.asList('label').length > 0
   const fields = await issueFields(accessor, fl, named ? await teamIdOf(accessor, issueId) : '')
   if (fl.asBool('clear_due_date')) fields.dueDate = null

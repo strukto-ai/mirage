@@ -181,6 +181,29 @@ describe('trello card writes reach the board', () => {
     )
     await expect(write('card comment', accessor, { card_id: 'c1' })).rejects.toThrow()
   })
+
+  // An agent's commands read /dev/null: that neither clears a description
+  // nor posts an empty comment.
+  it('empty stdin is no text', async () => {
+    const accessor = trello.accessor()
+    const card = await write(
+      'card create',
+      accessor,
+      { list_id: 'l1', name: 'kept' },
+      ENC.encode('desc'),
+    )
+    const cardId = card.card_id as string
+    const renamed = await write(
+      'card update',
+      accessor,
+      { card_id: cardId, name: 'renamed' },
+      new Uint8Array(0),
+    )
+    expect([renamed.card_name, renamed.desc]).toEqual(['renamed', 'desc'])
+    await expect(
+      write('card comment', accessor, { card_id: cardId }, new Uint8Array(0)),
+    ).rejects.toThrow('comment text is required')
+  })
 })
 
 describe('trello card text operands', () => {

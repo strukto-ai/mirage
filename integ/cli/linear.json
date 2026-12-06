@@ -139,7 +139,7 @@
       "command": "linear label list --team PLAT | jq -r '.[].name'",
       "expect": {
         "exit": 0,
-        "stdout": "feature\nbug\n",
+        "stdout": "feature\nbug\nurgent\n",
         "stderr": ""
       }
     },
@@ -813,6 +813,84 @@
       "expect": {
         "exit": 0,
         "stdout": "true\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cli_update_empty_stdin_keeps_description",
+      "seq": 567977,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "k=$(linear issue create --team WEB --title 'keeps its words' --description 'the words' | jq -r .issue_key); printf '' | linear issue update $k --priority 1 | jq -r .description; linear issue update $k --priority 2 < /dev/null | jq -r .description",
+      "expect": {
+        "exit": 0,
+        "stdout": "the words\nthe words\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cli_comment_add_empty_stdin",
+      "seq": 567978,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "printf '' | linear comment add PLAT-1; echo rc=$?; linear comment add PLAT-1 < /dev/null; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\n",
+        "stderr": "linear comment add: comment body is required\nlinear comment add: comment body is required\n"
+      }
+    },
+    {
+      "id": "ln_cli_comment_add_names_its_issue",
+      "seq": 567979,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear comment add PLAT-2 --body 'keyed' | jq -r '.issue_key, (.url | test(\"^https://linear.app/strukto/issue/PLAT-2#comment-[0-9a-f]{8}$\"))'",
+      "expect": {
+        "exit": 0,
+        "stdout": "PLAT-2\ntrue\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cli_workspace_label",
+      "seq": 567980,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear label list --team WEB | jq -r '.[].name'; linear issue create --team WEB --title 'urgent work' --label urgent | jq -c .label_names; linear issue create --team PLAT --title 'urgent too' --label urgent --label bug | jq -c .label_names",
+      "expect": {
+        "exit": 0,
+        "stdout": "design\nurgent\n[\"urgent\"]\n[\"urgent\",\"bug\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cli_create_default_state",
+      "seq": 567981,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue create --team WEB --title 'where does it land' | jq -r .state_name; linear issue create --team PLAT --title 'and this one' | jq -r .state_name; linear issue create --team WEB --title 'told where' --state Done | jq -r .state_name",
+      "expect": {
+        "exit": 0,
+        "stdout": "Backlog\nTodo\nDone\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cli_create_url_and_id",
+      "seq": 567982,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "for t in '[py][ts] Clean SSH: paths[0]?' 'Café — delete me | 4A_x & 50%' 'Привет Ωmega ¥ ß ½ 日本' 'a & b & c & d & e & f & g & h & i & j & k & l & m & n & o'; do linear issue create --team WEB --title \"$t\" | jq -r '(.url | sub(\"WEB-[0-9]+\"; \"WEB-n\")) + \" \" + (.issue_id | test(\"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$\") | tostring)'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "https://linear.app/strukto/issue/WEB-n/pyts-clean-ssh-paths0 true\nhttps://linear.app/strukto/issue/WEB-n/cafe-delete-me-4a-x-and-50percent true\nhttps://linear.app/strukto/issue/WEB-n/privet-wmega-yen-ss-日本 true\nhttps://linear.app/strukto/issue/WEB-n/a-and-b-and-c-and-d-and-e-and-f-and-g-and-h-and-i-and-j-and-k-and-l true\n",
         "stderr": ""
       }
     }

@@ -178,16 +178,35 @@ export async function issueLabels(
   return { issueId, existing, labelId }
 }
 
+/**
+ * Free text piped to the line, or null when nothing was piped. Empty input
+ * counts as nothing piped: a line whose stdin is `/dev/null`, as every
+ * command an agent runs without a terminal has, must not set a description
+ * or a comment body to "". The pipe's trailing newline (`echo body | ...`)
+ * is not part of the text.
+ */
+export async function pipedText(stdin: ByteSource | null): Promise<string | null> {
+  if (stdin === null) return null
+  const text = rstripNewlines(DEC.decode(await materialize(stdin)))
+  return text === '' ? null : text
+}
+
 export async function textOrStdin(
   inlineText: string | null | undefined,
   stdin: ByteSource | null,
   errorMessage: string,
 ): Promise<string> {
   if (inlineText !== undefined && inlineText !== null && inlineText !== '') return inlineText
-  if (stdin !== null) {
-    // Piped text ends with the pipe's newline (echo body | ...); the
-    // API body should not.
-    return rstripNewlines(DEC.decode(await materialize(stdin)))
-  }
-  throw new Error(errorMessage)
+  const text = await pipedText(stdin)
+  if (text === null) throw new Error(errorMessage)
+  return text
+}
+
+/** An issue's new description, or null to leave it as it is. */
+export async function descriptionOf(
+  inlineText: string | undefined,
+  stdin: ByteSource | null,
+): Promise<string | null> {
+  if (inlineText !== undefined) return textOrStdin(inlineText, stdin, 'description is required')
+  return pipedText(stdin)
 }

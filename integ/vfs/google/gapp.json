@@ -24,7 +24,7 @@
       "command": "ls /docs/owned",
       "expect": {
         "exit": 0,
-        "stdout": "2026-01-01_Q1_Plan__doc0001.gdoc.json\n",
+        "stdout": "2026-01-01_Q1_Plan__doc00000000000000000000000000000000000000001.gdoc.json\n",
         "stderr": ""
       }
     },
@@ -35,10 +35,10 @@
         "gapps"
       ],
       "clear_cache": true,
-      "command": "cat /docs/owned/2026-01-01_Q1_Plan__doc0001.gdoc.json | jq -c '{documentId, title}'",
+      "command": "cat /docs/owned/2026-01-01_Q1_Plan__doc00000000000000000000000000000000000000001.gdoc.json | jq -c '{documentId, title}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"documentId\":\"doc0001\",\"title\":\"Q1 Plan\"}\n",
+        "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"title\":\"Q1 Plan\"}\n",
         "stderr": ""
       }
     },
@@ -52,7 +52,7 @@
       "command": "D=$(cat /docs/owned/*.gdoc.json | jq -r .documentId) && gws docs documents batchUpdate --params \"{\\\"documentId\\\": \\\"$D\\\"}\" --json '{\"requests\": [{\"replaceAllText\": {\"containsText\": {\"text\": \"hello\"}, \"replaceText\": \"HELLO\"}}]}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"documentId\":\"doc0001\",\"replies\":[{\"replaceAllText\":{\"occurrencesChanged\":1}}]}",
+        "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"replies\":[{\"replaceAllText\":{\"occurrencesChanged\":1}}]}",
         "stderr": ""
       }
     },
@@ -80,7 +80,7 @@
       "command": "ls /sheets/owned",
       "expect": {
         "exit": 0,
-        "stdout": "2026-01-01_Metrics__sheet0001.gsheet.json\n",
+        "stdout": "2026-01-01_Metrics__sheet000000000000000000000000000000000000001.gsheet.json\n",
         "stderr": ""
       }
     },
@@ -94,7 +94,7 @@
       "command": "cat /sheets/owned/*.gsheet.json | jq -c '{spreadsheetId, title: .properties.title}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"spreadsheetId\":\"sheet0001\",\"title\":\"Metrics\"}\n",
+        "stdout": "{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"title\":\"Metrics\"}\n",
         "stderr": ""
       }
     },
@@ -136,7 +136,7 @@
       "command": "ls /slides/owned",
       "expect": {
         "exit": 0,
-        "stdout": "2026-01-01_Launch_Deck__pres0001.gslide.json\n",
+        "stdout": "2026-01-01_Launch_Deck__pres0000000000000000000000000000000000000001.gslide.json\n",
         "stderr": ""
       }
     },
@@ -150,7 +150,7 @@
       "command": "cat /slides/owned/*.gslide.json | jq -c '{presentationId, title, slides: (.slides | length)}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"presentationId\":\"pres0001\",\"title\":\"Launch Deck\",\"slides\":1}\n",
+        "stdout": "{\"presentationId\":\"pres0000000000000000000000000000000000000001\",\"title\":\"Launch Deck\",\"slides\":1}\n",
         "stderr": ""
       }
     },
@@ -178,7 +178,7 @@
       "command": "rm -v /slides/owned/nope.gslide.json /slides/owned/*.gslide.json; echo rc=$?; ls /slides/owned | wc -l",
       "expect": {
         "exit": 0,
-        "stdout": "removed '/slides/owned/2026-01-01_Launch_Deck__pres0001.gslide.json'\nrc=1\n0\n",
+        "stdout": "removed '/slides/owned/2026-01-01_Launch_Deck__pres0000000000000000000000000000000000000001.gslide.json'\nrc=1\n0\n",
         "stderr": "rm: cannot remove '/slides/owned/nope.gslide.json': No such file or directory\n"
       }
     },
@@ -345,7 +345,7 @@
       "targets": [
         "gapps"
       ],
-      "command": "cat /sheets/owned/*__sheet0001.gsheet.json | jq -c '[keys, (.sheets[0] | keys), (.sheets[0].data[0] | keys), ([.sheets[0].data[0].rowData[].values[] | keys[]] | unique)]'",
+      "command": "cat /sheets/owned/*__sheet000000000000000000000000000000000000001.gsheet.json | jq -c '[keys, (.sheets[0] | keys), (.sheets[0].data[0] | keys), ([.sheets[0].data[0].rowData[].values[] | keys[]] | unique)]'",
       "expect": {
         "exit": 0,
         "stdout": "[[\"properties\",\"sheets\",\"spreadsheetId\",\"spreadsheetUrl\"],[\"data\",\"properties\"],[\"rowData\"],[\"effectiveValue\",\"formattedValue\",\"userEnteredValue\"]]\n",
@@ -358,11 +358,11 @@
       "targets": [
         "gapps"
       ],
-      "command": "mv /sheets/owned/2026-01-01_Metrics__sheet0001.gsheet.json /sheets/owned/2026-01-01_Revenue__sheet0001.gsheet.json && ls /sheets/owned | grep sheet0001 && cat /sheets/owned/*__sheet0001.gsheet.json | jq -r .properties.title; mv /sheets/owned/*__sheet0001.gsheet.json /sheets/owned/Revenue.gsheet.json; echo rc=$?",
+      "command": "mv /sheets/owned/2026-01-01_Metrics__sheet000000000000000000000000000000000000001.gsheet.json /sheets/owned/2026-01-01_Revenue__sheet000000000000000000000000000000000000001.gsheet.json && ls /sheets/owned | grep sheet000000000000000000000000000000000000001 && cat /sheets/owned/*__sheet000000000000000000000000000000000000001.gsheet.json | jq -r .properties.title; mv /sheets/owned/*__sheet000000000000000000000000000000000000001.gsheet.json /sheets/owned/Revenue.gsheet.json; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "2026-01-01_Revenue__sheet0001.gsheet.json\nRevenue\nrc=1\n",
-        "stderr": "mv: cannot move '/sheets/owned/2026-01-01_Revenue__sheet0001.gsheet.json' to '/sheets/owned/Revenue.gsheet.json': Operation not permitted\n"
+        "stdout": "2026-01-01_Revenue__sheet000000000000000000000000000000000000001.gsheet.json\nRevenue\nrc=1\n",
+        "stderr": "mv: cannot move '/sheets/owned/2026-01-01_Revenue__sheet000000000000000000000000000000000000001.gsheet.json' to '/sheets/owned/Revenue.gsheet.json': Operation not permitted\n"
       }
     }
   ]

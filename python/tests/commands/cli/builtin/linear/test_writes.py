@@ -90,12 +90,23 @@ async def test_comment_add_requires_body(linear_account, accessor):
 
 
 @pytest.mark.asyncio
+async def test_comment_add_refuses_empty_stdin(linear_account, accessor):
+    with pytest.raises(ValueError, match="comment body is required"):
+        await comment_add(accessor, [], ["ENG-1"], Context(stdin=b""))
+    assert await linear_account.count("CommentCreate") == 0
+
+
+@pytest.mark.asyncio
 async def test_comment_add_drops_the_pipes_newline(accessor):
     out, _io = await comment_add(
         accessor, [], ["ENG-2"], Context(stdin=b"looks good\n")
     )
     comment = await _json(out)
-    assert (comment["issue_id"], comment["body"]) == ("ISSUE2", "looks good")
+    assert (comment["issue_id"], comment["issue_key"], comment["body"]) == (
+        "ISSUE2",
+        "ENG-2",
+        "looks good",
+    )
 
 
 @pytest.mark.asyncio
@@ -127,10 +138,20 @@ async def test_update_reads_the_description_from_stdin(
         accessor, [], ["ISSUE2"], Context(flags={"title": "Again"})
     )
     assert (await _json(out))["description"] == "new body"
+    out, _io = await update(
+        accessor,
+        [],
+        ["ISSUE2"],
+        Context(flags={"title": "Once more"}, stdin=b""),
+    )
+    assert (await _json(out))["description"] == "new body"
     updates = [
         v for name, v in await linear_account.asked() if name == "IssueUpdate"
     ]
-    assert updates[-1] == {"id": "ISSUE2", "input": {"title": "Again"}}
+    assert updates[-2:] == [
+        {"id": "ISSUE2", "input": {"title": "Again"}},
+        {"id": "ISSUE2", "input": {"title": "Once more"}},
+    ]
 
 
 @pytest.mark.asyncio
@@ -201,12 +222,19 @@ async def test_create_takes_a_description_flag_or_sends_none(
     await create(
         accessor, [], [], Context(flags={"team": "ENG", "title": "B"})
     )
+    await create(
+        accessor,
+        [],
+        [],
+        Context(flags={"team": "ENG", "title": "C"}, stdin=b""),
+    )
     creates = [
         v for name, v in await linear_account.asked() if name == "IssueCreate"
     ]
     assert creates == [
         {"input": {"title": "A", "teamId": "TEAM1", "description": "given"}},
         {"input": {"title": "B", "teamId": "TEAM1"}},
+        {"input": {"title": "C", "teamId": "TEAM1"}},
     ]
 
 

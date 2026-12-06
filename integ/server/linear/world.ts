@@ -75,7 +75,7 @@ export function changeOne(db: Db, sql: string, ...params: SQLInputValue[]): void
 }
 
 export interface TeamScoped {
-  teamId: string
+  teamId: string | null
   seq: number
 }
 
@@ -85,11 +85,12 @@ export interface TeamScoped {
 // order first and then position within the team, and two reads depend on it
 // (UserLookup takes the first user with an email, IssueSearch fills its page
 // in that order), so the global maps are rebuilt in exactly that order rather
-// than in whatever order SQLite hands back.
+// than in whatever order SQLite hands back. A row with no team (a workspace
+// label) comes after every team's.
 export function byTeamThenSeq<T extends TeamScoped>(rows: T[], teamSeq: Map<string, number>): T[] {
-  return [...rows].sort(
-    (a, b) => (teamSeq.get(a.teamId) ?? 0) - (teamSeq.get(b.teamId) ?? 0) || a.seq - b.seq,
-  )
+  const rank = (row: T): number =>
+    row.teamId === null ? Number.MAX_SAFE_INTEGER : (teamSeq.get(row.teamId) ?? 0)
+  return [...rows].sort((a, b) => rank(a) - rank(b) || a.seq - b.seq)
 }
 
 export function indexById<T extends { id: string }>(rows: T[]): Map<string, T> {

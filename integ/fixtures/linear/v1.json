@@ -184,6 +184,11 @@
      "id": "st_web_done",
      "name": "Done",
      "type": "completed"
+    },
+    {
+     "id": "st_web_backlog",
+     "name": "Backlog",
+     "type": "backlog"
     }
    ],
    "labels": [
@@ -248,6 +253,12 @@
      "url": "https://linear.app/strukto/document/doc_web_design"
     }
    ]
+  }
+ ],
+ "labels": [
+  {
+   "id": "lbl_ws_urgent",
+   "name": "urgent"
   }
  ]
 }

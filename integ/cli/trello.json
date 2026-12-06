@@ -387,6 +387,19 @@
         "stdout": "true\nfalse\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "tr_write_empty_stdin_is_no_text",
+      "seq": 9940010,
+      "targets": [
+        "cli-trello"
+      ],
+      "command": "k=$(trello card create --list_id lst_todo --name 'Keeps desc' --desc 'still here' | jq -r .card_id); printf '' | trello card update --card_id $k --name Renamed | jq -r '.card_name + \"|\" + .desc'; printf '' | trello card comment --card_id $k; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "Renamed|still here\nrc=1\n",
+        "stderr": "trello card comment: comment text is required\n"
+      }
     }
   ]
 }

@@ -420,15 +420,17 @@ async def issue_update(
 async def comment_create(
     accessor: LinearAccessor, *, issue_id: str, body: str
 ) -> dict[str, Any]:
-    await graphql_request(
+    data = await graphql_request(
         accessor,
         COMMENT_CREATE_MUTATION,
         {"input": {"issueId": issue_id, "body": body}},
     )
-    comments = await list_issue_comments(accessor, issue_id)
-    if not comments:
-        raise RuntimeError("comment was created but no comments were returned")
-    return comments[-1]
+    comment: dict[str, Any] = data["commentCreate"]["comment"]
+    issue = comment.get("issue") or {"id": issue_id}
+    for item in await list_issue_comments(accessor, issue_id):
+        if item.get("id") == comment.get("id"):
+            return {**item, "issue": issue}
+    raise RuntimeError("comment was created but is not among the issue's")
 
 
 async def comment_update(

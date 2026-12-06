@@ -14,8 +14,8 @@
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
+    description_of,
     issue_fields,
-    text_or_stdin,
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
@@ -34,11 +34,7 @@ async def create(
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     team = await resolve_team(accessor, fl.as_str("team", ""))
-    description = None
-    if fl.as_str("description") is not None or ctx.stdin is not None:
-        description = await text_or_stdin(
-            fl.as_str("description"), ctx.stdin, "description is required"
-        )
+    description = await description_of(fl.as_str("description"), ctx.stdin)
     issue = await issue_create(
         accessor,
         team_id=team["id"],

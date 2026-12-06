@@ -21,7 +21,7 @@ import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { stringOf } from '../../../../../utils/records.ts'
-import { issueFields, textOrStdin } from '../util.ts'
+import { descriptionOf, issueFields } from '../util.ts'
 
 export async function create(
   accessor: LinearAccessor,
@@ -31,10 +31,7 @@ export async function create(
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const team = await resolveTeam(accessor.transport, fl.asStr('team', ''))
-  let description: string | null = null
-  if (fl.asStr('description') !== undefined || ctx.stdin !== null) {
-    description = await textOrStdin(fl.asStr('description'), ctx.stdin, 'description is required')
-  }
+  const description = await descriptionOf(fl.asStr('description'), ctx.stdin)
   const teamId = stringOf(team, 'id')
   const issue = await issueCreate(accessor.transport, {
     teamId,

@@ -60,6 +60,18 @@ export const DEFAULT_CALENDAR_TZ = 'Asia/Hong_Kong'
 export const ID_WIDTH = 4
 export const EVENT_ID_WIDTH = 23
 
+// A real Drive file id's length: 44 characters for a Docs, Sheets, Slides or
+// Forms file, 33 for any other file or folder. A minted one is its kind
+// zero-padded to that length, so it reads as the mock's and measures as
+// Google's.
+const DRIVE_ID_LENGTH: Readonly<Record<string, number>> = {
+  doc: 44,
+  sheet: 44,
+  pres: 44,
+  form: 44,
+  f: 33,
+}
+
 // ONE TENANT'S WORLD, in the shapes the handlers and renderers read.
 //
 // This is a working copy, not the store: `loadState` fills it from the tenant's
@@ -151,11 +163,13 @@ export class GwsState {
     return n
   }
 
-  // Zero-padded per kind, which is what every gws truth file already spells;
-  // the kit's own `{kind}_new_{n}` format has no padding, so the width is
-  // applied here rather than through Minter.mint.
+  // Zero-padded per kind, a Drive file's to Drive's id length; the kit's own
+  // `{kind}_new_{n}` format has no padding, so the width is applied here
+  // rather than through Minter.mint.
   nextId(kind: string): string {
-    return `${kind}${String(this.next(kind)).padStart(ID_WIDTH, '0')}`
+    const length = DRIVE_ID_LENGTH[kind]
+    const width = length === undefined ? ID_WIDTH : length - kind.length
+    return `${kind}${String(this.next(kind)).padStart(width, '0')}`
   }
 
   // Real Google event ids are 26 chars of base32hex (0-9a-v); filenames on a

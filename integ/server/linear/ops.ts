@@ -29,7 +29,8 @@ import { all, exec, one } from '../kit/typescript/sql.ts'
 import { stem } from '../kit/typescript/words.ts'
 import type { Ctx } from '../kit/typescript/route.ts'
 import type { JsonValue, Reply } from '../kit/typescript/types.ts'
-import { ISSUE_URL_BASE, WRITE_STAMP } from './config.ts'
+import { URL_KEY, WRITE_STAMP } from './config.ts'
+import { slugOf } from './slug.ts'
 import type { C } from './config.ts'
 import {
   commentNode,
@@ -221,10 +222,12 @@ export const teamCycles: Op = async (ctx, vars) => {
   return dataReply({ team: { cycles: connection(rows.map(cycleNode), vars) } })
 }
 
+// Linear's team.labels: the team's own labels, then the workspace's.
 export const teamLabels: Op = async (ctx, vars) => {
   const rows = all<Label>(
     ctx.sql,
-    `${LABEL} WHERE tenant = ? AND teamId = ? ORDER BY seq ASC`,
+    `${LABEL} WHERE tenant = ? AND (teamId = ? OR teamId IS NULL) ` +
+      'ORDER BY teamId IS NULL, seq ASC',
     ctx.tenant,
     teamIdOf(vars),
   )
@@ -409,6 +412,41 @@ const CREATE_REFS = [
   'parentId',
 ] as const
 
+// The workspace's url key: the fixture's organization, else config's.
+function urlKeyOf(ctx: Ctx<C>): string {
+  const org = one<{ urlKey: string }>(
+    ctx.sql,
+    'SELECT urlKey FROM Organization WHERE tenant = ?',
+    ctx.tenant,
+  )
+  return org?.urlKey ?? URL_KEY
+}
+
+// How Linear links an issue: https://linear.app/<urlKey>/issue/<KEY>/<slug>.
+function issueUrl(ctx: Ctx<C>, identifier: string, title: string): string {
+  const slug = slugOf(title)
+  const base = `https://linear.app/${urlKeyOf(ctx)}/issue/${identifier}`
+  return slug === '' ? base : `${base}/${slug}`
+}
+
+// Where Linear files an issue made with no state: the team's default state,
+// its first backlog state, or its first unstarted one when it keeps no
+// backlog.
+function defaultStateOf(ctx: Ctx<C>, teamId: string): string | null {
+  for (const type of ['backlog', 'unstarted']) {
+    const found = one<{ id: string }>(
+      ctx.sql,
+      'SELECT id FROM WorkflowState WHERE tenant = ? AND teamId = ? AND type = ? ' +
+        'ORDER BY seq ASC LIMIT 1',
+      ctx.tenant,
+      teamId,
+      type,
+    )
+    if (found !== null) return found.id
+  }
+  return null
+}
+
 // A create checks the team and nothing else.
 export const issueCreate: Op = async (ctx, vars) => {
   const input = pyDictOr(pyDictOr(vars).input)
@@ -464,10 +502,10 @@ export const issueCreate: Op = async (ctx, vars) => {
     description as string | null,
     priority as number | null,
     writeRaw(raw),
-    `${ISSUE_URL_BASE}/${identifier}`,
+    issueUrl(ctx, identifier, typeof title === 'string' ? title : ''),
     WRITE_STAMP,
     WRITE_STAMP,
-    refIds.stateId ?? null,
+    (input.stateId ?? null) === null ? defaultStateOf(ctx, team.id) : (refIds.stateId ?? null),
     refIds.projectId ?? null,
     refIds.cycleId ?? null,
     refIds.assigneeId ?? null,
@@ -580,10 +618,7 @@ export const commentCreate: Op = async (ctx, vars) => {
     row.id,
     body as string | null,
     writeRaw(raw),
-    // f-string, so an issue with no identifier spells Python's None here.
-    // No fixture omits one and issueCreate always mints one, but the old
-    // fake's url is the oracle and this is what it wrote.
-    `${ISSUE_URL_BASE}/${identifier ?? 'None'}#${id}`,
+    `${row.url ?? issueUrl(ctx, identifier ?? '', row.title ?? '')}#comment-${id.slice(0, 8)}`,
     WRITE_STAMP,
     WRITE_STAMP,
     seq,
@@ -725,7 +760,7 @@ export const createRelation: Op = async (ctx, vars) => {
     ctx.tenant,
   )
   const seq = (top?.n ?? -1) + 1
-  const id = `relation_${source.id}_${target.id}_${type}`
+  const id = ctx.minter.mint('rel')
   exec(
     ctx.sql,
     'INSERT INTO IssueRelation (tenant, id, issueId, relatedIssueId, type, seq, previousStateId) ' +

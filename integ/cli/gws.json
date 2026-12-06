@@ -136,7 +136,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws docs documents get --params '{\"documentId\": \"doc0001\"}' | jq -r .title",
+      "command": "gws docs documents get --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' | jq -r .title",
       "expect": {
         "exit": 0,
         "stdout": "Q1 Plan\n",
@@ -149,7 +149,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws drive files export --params '{\"fileId\": \"doc0001\", \"mimeType\": \"text/plain\"}'",
+      "command": "gws drive files export --params '{\"fileId\": \"doc00000000000000000000000000000000000000001\", \"mimeType\": \"text/plain\"}'",
       "expect": {
         "exit": 0,
         "stdout": "hello gdoc",
@@ -162,7 +162,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws sheets read --spreadsheet sheet0001 --range 'Sheet1!A1:B2'",
+      "command": "gws sheets read --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A1:B2'",
       "expect": {
         "exit": 0,
         "stdout": "{\"range\":\"Sheet1!A1:B2\",\"majorDimension\":\"ROWS\",\"values\":[[\"region\",\"revenue\"],[\"emea\",\"120\"]]}",
@@ -175,7 +175,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws sheets append --spreadsheet sheet0001 --range Sheet1 --values 'apac,90' | jq -r '.updates.updatedRange'",
+      "command": "gws sheets append --spreadsheet sheet000000000000000000000000000000000000001 --range Sheet1 --values 'apac,90' | jq -r '.updates.updatedRange'",
       "expect": {
         "exit": 0,
         "stdout": "Sheet1!A3:B3\n",
@@ -188,7 +188,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws sheets write --spreadsheet sheet0001 --range 'Sheet1!A2:B2' --values 'amer,150' | jq -r .updatedRange",
+      "command": "gws sheets write --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A2:B2' --values 'amer,150' | jq -r .updatedRange",
       "expect": {
         "exit": 0,
         "stdout": "Sheet1!A2:B2\n",
@@ -201,10 +201,10 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws docs write --document doc0001 --text 'cli facet line' | jq -r .documentId",
+      "command": "gws docs write --document doc00000000000000000000000000000000000000001 --text 'cli facet line' | jq -r .documentId",
       "expect": {
         "exit": 0,
-        "stdout": "doc0001\n",
+        "stdout": "doc00000000000000000000000000000000000000001\n",
         "stderr": ""
       }
     },
@@ -266,10 +266,10 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws slides presentations get --params '{\"presentationId\": \"pres0001\"}' | jq -c '{presentationId, title, slides: (.slides | length)}'",
+      "command": "gws slides presentations get --params '{\"presentationId\": \"pres0000000000000000000000000000000000000001\"}' | jq -c '{presentationId, title, slides: (.slides | length)}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"presentationId\":\"pres0001\",\"title\":\"Launch Deck\",\"slides\":1}\n",
+        "stdout": "{\"presentationId\":\"pres0000000000000000000000000000000000000001\",\"title\":\"Launch Deck\",\"slides\":1}\n",
         "stderr": ""
       }
     },
@@ -397,7 +397,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws sheets spreadsheets batchUpdate --params '{\"spreadsheetId\": \"sheet0001\"}' --json '{\"requests\": [{\"bogusRequest\": {}}]}' 2>&1 | grep 'Cannot find field' | grep -c bogusRequest",
+      "command": "gws sheets spreadsheets batchUpdate --params '{\"spreadsheetId\": \"sheet000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"bogusRequest\": {}}]}' 2>&1 | grep 'Cannot find field' | grep -c bogusRequest",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1007,7 +1007,7 @@
       "command": "gws drive files list --params \"{\\\"q\\\": \\\"fullText contains 'facet'\\\"}\" | jq -r '.files[].id'",
       "expect": {
         "exit": 0,
-        "stdout": "doc0001\n",
+        "stdout": "doc00000000000000000000000000000000000000001\n",
         "stderr": ""
       },
       "seq": 563073,
@@ -1020,7 +1020,7 @@
       "command": "gws drive files list --params \"{\\\"q\\\": \\\"fullText contains 'metrics' and mimeType = 'application/vnd.google-apps.spreadsheet'\\\"}\" | jq -r '.files[].id'",
       "expect": {
         "exit": 0,
-        "stdout": "sheet0001\n",
+        "stdout": "sheet000000000000000000000000000000000000001\n",
         "stderr": ""
       },
       "seq": 563074,
@@ -1620,10 +1620,10 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "gws gmail +send --to lila@example.com --subject Plus --body 'plus send' | jq -r '.labelIds[0]'; gws gmail +read --id msg0005 | jq -r .snippet; gws gmail +reply --message-id msg0001 --body 'plus reply' | jq -r .threadId; gws gmail +reply-all --message-id msg0003 --body 'plus all' | jq -r .threadId; gws gmail forward --message-id msg0005 --to marcus@example.com | jq -r '.labelIds[0]'; gws gmail +forward --message-id msg0005 --to marcus@example.com | jq -r '.labelIds[0]'; gws sheets +read --spreadsheet sheet0001 --range Sheet1 | jq -r .range; gws sheets +append --spreadsheet sheet0001 --range Sheet1 --json-values '[[\"emea\",\"70\"]]' | jq -r .updates.updatedRange; gws docs +write --document doc0001 --text 'plus line' | jq -r .documentId",
+      "command": "gws gmail +send --to lila@example.com --subject Plus --body 'plus send' | jq -r '.labelIds[0]'; gws gmail +read --id msg0005 | jq -r .snippet; gws gmail +reply --message-id msg0001 --body 'plus reply' | jq -r .threadId; gws gmail +reply-all --message-id msg0003 --body 'plus all' | jq -r .threadId; gws gmail forward --message-id msg0005 --to marcus@example.com | jq -r '.labelIds[0]'; gws gmail +forward --message-id msg0005 --to marcus@example.com | jq -r '.labelIds[0]'; gws sheets +read --spreadsheet sheet000000000000000000000000000000000000001 --range Sheet1 | jq -r .range; gws sheets +append --spreadsheet sheet000000000000000000000000000000000000001 --range Sheet1 --json-values '[[\"emea\",\"70\"]]' | jq -r .updates.updatedRange; gws docs +write --document doc00000000000000000000000000000000000000001 --text 'plus line' | jq -r .documentId",
       "expect": {
         "exit": 0,
-        "stdout": "SENT\ninvoice 4471 attached, total 240 usd\nmsg0001\nmsg0003\nSENT\nSENT\nSheet1!A1:Z1000\nSheet1!A4:B4\ndoc0001\n",
+        "stdout": "SENT\ninvoice 4471 attached, total 240 usd\nmsg0001\nmsg0003\nSENT\nSENT\nSheet1!A1:Z1000\nSheet1!A4:B4\ndoc00000000000000000000000000000000000000001\n",
         "stderr": ""
       }
     },

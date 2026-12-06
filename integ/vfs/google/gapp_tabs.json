@@ -10,7 +10,7 @@
       "command": "ls /docs/owned",
       "expect": {
         "exit": 0,
-        "stdout": "2026-01-01_Weekly_Log__doc0001.gdoc.json\n",
+        "stdout": "2026-01-01_Weekly_Log__doc00000000000000000000000000000000000000001.gdoc.json\n",
         "stderr": ""
       }
     },
@@ -161,7 +161,7 @@
         "gapps-tabs"
       ],
       "clear_cache": true,
-      "command": "gws docs documents get --params '{\"documentId\": \"doc0001\"}' | jq -c '{body: (.body.content | length > 0), tabs: .tabs}'",
+      "command": "gws docs documents get --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' | jq -c '{body: (.body.content | length > 0), tabs: .tabs}'",
       "expect": {
         "exit": 0,
         "stdout": "{\"body\":true,\"tabs\":null}\n",
@@ -175,7 +175,7 @@
         "gapps-tabs"
       ],
       "clear_cache": true,
-      "command": "gws docs documents get --params '{\"documentId\": \"doc0001\", \"includeTabsContent\": true}' | jq -c '{body: .body, tabs: (.tabs | length)}'",
+      "command": "gws docs documents get --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\", \"includeTabsContent\": true}' | jq -c '{body: .body, tabs: (.tabs | length)}'",
       "expect": {
         "exit": 0,
         "stdout": "{\"body\":null,\"tabs\":2}\n",
@@ -189,7 +189,7 @@
         "gapps-tabs"
       ],
       "clear_cache": true,
-      "command": "gws docs documents batchUpdate --params '{\"documentId\": \"doc0001\"}' --json '{\"requests\": [{\"insertText\": {\"text\": \" FIRSTREQ\", \"endOfSegmentLocation\": {\"segmentId\": \"\"}}}, {\"insertText\": {\"text\": \" SECONDREQ\", \"endOfSegmentLocation\": {\"tabId\": \"t.99\"}}}]}' 2>&1 >/dev/null | grep -o 'tabId not found in the document'",
+      "command": "gws docs documents batchUpdate --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"insertText\": {\"text\": \" FIRSTREQ\", \"endOfSegmentLocation\": {\"segmentId\": \"\"}}}, {\"insertText\": {\"text\": \" SECONDREQ\", \"endOfSegmentLocation\": {\"tabId\": \"t.99\"}}}]}' 2>&1 >/dev/null | grep -o 'tabId not found in the document'",
       "expect": {
         "exit": 0,
         "stdout": "tabId not found in the document\n",
