@@ -12,11 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { type util } from 'zod'
 import { callerSignal, whilePaused } from '../../context/session_context.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { PolicyDenied } from '../../policy/index.ts'
+import { StreamRefusal } from '../../rs/errors.ts'
 import type { Item, Shell, ShellTask, ShellTreeNode } from '../../rs/shell.ts'
+import { openStreamSync } from '../../rs/stream.ts'
 import {
   ArithError,
   BadSubstitution,
@@ -26,6 +29,7 @@ import {
   UnboundVariable,
 } from '../../shell/errors.ts'
 import type { FilterStream } from '../../types.ts'
+import { concat } from '../../utils/bytes.ts'
 import { systemNow } from '../../utils/clock.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import type { SessionState } from './session.ts'
@@ -177,6 +181,98 @@ export function faultError(fault: readonly Item[]): Error {
 }
 
 /**
+ * How a pipeline stage's filter, the stream `kind` opened from `config`,
+ * comes out over `input`, its standard input, run whole: its status and what
+ * it wrote, null for the host to run the statement. The shell's own module
+ * carries no stream, so the host runs the steps mirage-rs's `run_filter`
+ * runs, which answers the Python binding's: a read of `-` takes the input in
+ * one chunk and its end with the read after; any other request, a word on
+ * stderr, more than 64 KiB written, past 64 bounded steps, or a stop before
+ * the end of the input sends the stage back.
+ */
+function runFilter(
+  kind: string,
+  config: Uint8Array,
+  requests: boolean,
+  input: Uint8Array,
+): readonly [number, Uint8Array] | null {
+  const room = 64 * 1024
+  let engine: ReturnType<typeof openStreamSync>
+  try {
+    engine = openStreamSync(
+      kind,
+      JSON.parse(new TextDecoder().decode(config)) as Record<string, util.JSONType>,
+    )
+  } catch (err) {
+    if (err instanceof StreamRefusal) return null
+    throw err
+  }
+  const wrote: Uint8Array[] = []
+  let size = 0
+  let steps = 0
+  let ended = input.byteLength === 0
+  let opened: util.JSONType | null = null
+  const held = (piece: Uint8Array): boolean => {
+    wrote.push(piece)
+    size += piece.byteLength
+    return engine.takeStderr().byteLength === 0 && size <= room
+  }
+  const drained = (): boolean => {
+    while (engine.busy()) {
+      steps += 1
+      if (steps > 64 || !held(engine.drain())) return false
+    }
+    return true
+  }
+  const plain = (header: Record<string, util.JSONType>, keys: readonly string[]): boolean =>
+    Object.keys(header).every((key) => keys.includes(key))
+  try {
+    if (!requests) {
+      if (!held(engine.feed(input)) || (engine.done() && !ended)) return null
+      ended = true
+    }
+    for (;;) {
+      if (!drained()) return null
+      if (!requests) break
+      const taken = engine.request()
+      if (taken === null) break
+      const [header] = taken
+      let reply: Uint8Array
+      if (header.op === 'close' || header.op === 'unread') {
+        reply = engine.respond({}, [])
+      } else if (
+        header.op === 'read' &&
+        header.path === '-' &&
+        opened === null &&
+        plain(header, ['op', 'fd', 'path', 'least'])
+      ) {
+        opened = header.fd ?? null
+        reply = input.byteLength > 0 ? engine.respond({}, input) : engine.respond({ end: true }, [])
+      } else if (
+        header.op === 'read' &&
+        header.path === undefined &&
+        opened !== null &&
+        header.fd === opened &&
+        plain(header, ['op', 'fd', 'least'])
+      ) {
+        ended = true
+        reply = engine.respond({ end: true }, [])
+      } else {
+        return null
+      }
+      if (!held(reply)) return null
+    }
+    if (!held(engine.finish()) || !drained()) return null
+    return ended ? [engine.status(), concat(wrote)] : null
+  } catch (err) {
+    if (err instanceof StreamRefusal) return null
+    throw err
+  } finally {
+    engine.close()
+  }
+}
+
+/**
  * Run a task to its end, answering what it asks. A failure of the host's
  * stops the task and throws once the shell is back with its owner; so does
  * the task's own stop. Its warnings go to `diagnostics`, in order, whether it
@@ -201,6 +297,10 @@ export async function drive(
   for (let ask = task.step(); ask !== null; ask = task.step()) {
     if (ask[0] === 'read') {
       task.answerRead(host.read())
+      continue
+    }
+    if (ask[0] === 'filter') {
+      task.answerFiltered(runFilter(ask[1], ask[2], ask[3], ask[4]))
       continue
     }
     const held = records.shell

@@ -891,6 +891,15 @@ class MountEntry:
             self._cmd_specs[cmd.name] = cmd.spec
         self._prefix_index = None
 
+    def general_command(self, cmd_name: str) -> Command | None:
+        """The command every mount shares by this name, which
+        resolve_command() falls back to; None for a name it has none of.
+
+        Args:
+            cmd_name (str): command name.
+        """
+        return self._general_cmds.get(cmd_name)
+
     def resolve_command(
         self,
         cmd_name: str,

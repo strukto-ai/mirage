@@ -1319,6 +1319,15 @@ impl ShellTask {
             )
                 .into_pyobject(py)?
                 .into_any(),
+            Ask::Filter { stream, input } => (
+                "filter",
+                stream.kind,
+                PyBytes::new(py, &stream.config),
+                stream.requests,
+                PyBytes::new(py, &input),
+            )
+                .into_pyobject(py)?
+                .into_any(),
             Ask::Read => ("read",).into_pyobject(py)?.into_any(),
             Ask::Land { stdout, view } => (
                 "land",
@@ -1335,13 +1344,25 @@ impl ShellTask {
 
     /// Keep where a run stopped: the request it waits on, or its end,
     /// giving the shell back to its owner.
-    fn land(&mut self, py: Python<'_>, step: Step) -> PyResult<()> {
-        let ended = match step {
-            Step::Asked(ask) => {
-                self.asked = Some(self.ask(py, ask)?.unbind());
-                return Ok(());
+    fn land(&mut self, py: Python<'_>, mut step: Step) -> PyResult<()> {
+        let ended = loop {
+            match step {
+                // The streams are this module's own, so a pipeline stage's
+                // filter runs here and Python is asked nothing.
+                Step::Asked(Ask::Filter { stream, input }) => {
+                    let ran =
+                        streams::run_filter(&stream.kind, &stream.config, stream.requests, input);
+                    step = self
+                        .job
+                        .answer(Answer::Filtered(ran))
+                        .ok_or_else(|| PyRuntimeError::new_err("the task has ended"))?;
+                }
+                Step::Asked(ask) => {
+                    self.asked = Some(self.ask(py, ask)?.unbind());
+                    return Ok(());
+                }
+                Step::Ended(ended) => break ended,
             }
-            Step::Ended(ended) => ended,
         };
         let result = py_of(py, &host::result_out(&ended.result))?;
         let diagnostics = py_of(py, &host::diagnostics_out(&ended.diagnostics))?;

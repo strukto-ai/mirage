@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
+use crate::constants::FLUSH;
 use crate::{Stream, StreamError};
 
 /// How a write lands in its file.
@@ -686,6 +687,93 @@ pub(crate) fn standard_input(header: &[u8]) -> Option<StandardInput> {
         }
         _ => None,
     }
+}
+
+/// The most bounded steps a filter run whole (`run_filter`) takes before it
+/// hands the stage back, so a stream that loops (`sed ':a;ba'`) holds no
+/// host up.
+const FILTER_STEPS: usize = 64;
+
+/// Run the stream `kind`, opened from `config`, over the whole of `input`,
+/// its standard input, holding what it writes: its status and output. It
+/// reads that input through its requests, or is fed it, as `requests`
+/// says; a read of `-` takes the input in one chunk and its end with the
+/// read after, as a host's own reads hand it. None, having shown nothing,
+/// when the host has to run the stage: the stream refused, asked for what
+/// only a host reaching files serves, said something on stderr, wrote more
+/// than a statement run in a loop holds, worked past `FILTER_STEPS`, or
+/// stopped before the end of its input, where what writes to it may die of
+/// SIGPIPE. The Python binding answers the walker's filters with it; the
+/// TypeScript host runs the same steps over its own handle on the stream
+/// (`runFilter`), the shell's Wasm module carrying no stream.
+pub fn run_filter(
+    kind: &str,
+    config: &[u8],
+    requests: bool,
+    input: Vec<u8>,
+) -> Option<(i32, Vec<u8>)> {
+    let mut engine = crate::open(kind, config).ok()?;
+    let mut out = Vec::new();
+    let mut steps = 0;
+    let mut ended = input.is_empty();
+    let mut input = Some(input);
+    let mut opened = None;
+    let held = |engine: &dyn Stream, out: &[u8]| !engine.has_stderr() && out.len() <= FLUSH;
+    let mut drained = |engine: &mut dyn Stream, out: &mut Vec<u8>| {
+        while engine.busy() {
+            steps += 1;
+            if steps > FILTER_STEPS || engine.drain(out).is_err() || !held(engine, out) {
+                return false;
+            }
+        }
+        true
+    };
+    if !requests {
+        let fed = engine.feed(&input.take().unwrap_or_default(), &mut out);
+        if fed.is_err() || !held(engine.as_ref(), &out) || engine.done() && !ended {
+            return None;
+        }
+        ended = true;
+    }
+    loop {
+        if !drained(engine.as_mut(), &mut out) {
+            return None;
+        }
+        if !requests {
+            break;
+        }
+        let mut data = Vec::new();
+        let Some(header) = engine.request(&mut data) else {
+            break;
+        };
+        let replied = match standard_input(&header) {
+            Some(StandardInput::Open(fd)) if opened.is_none() => {
+                opened = Some(fd);
+                match input.take().filter(|input| !input.is_empty()) {
+                    Some(chunk) => engine.respond(b"{}", &chunk, &mut out),
+                    None => engine.respond(b"{\"end\":true}", &[], &mut out),
+                }
+            }
+            Some(StandardInput::Read(fd)) if opened == Some(fd) => {
+                ended = true;
+                engine.respond(b"{\"end\":true}", &[], &mut out)
+            }
+            Some(StandardInput::Close | StandardInput::Unread) => {
+                engine.respond(b"{}", &[], &mut out)
+            }
+            _ => return None,
+        };
+        if replied.is_err() || !held(engine.as_ref(), &out) {
+            return None;
+        }
+    }
+    if engine.finish(&mut out).is_err()
+        || !held(engine.as_ref(), &out)
+        || !drained(engine.as_mut(), &mut out)
+    {
+        return None;
+    }
+    ended.then(|| (engine.status(), out))
 }
 
 /// A reply's text as the bytes it stands for.

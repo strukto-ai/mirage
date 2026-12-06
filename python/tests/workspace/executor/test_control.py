@@ -249,12 +249,13 @@ async def test_a_loop_runs_a_pipeline_of_filters_itself(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("vfs", ["ram", None])
 async def test_a_filter_a_mount_registers_of_its_own_runs_on_the_host(
-    monkeypatch,
+    monkeypatch, vfs
 ):
     # The stream is the generic's, so a backend's own sed takes the stage
-    # back to the host, which runs it.
-    @command("sed", vfs="ram", spec=SPECS["sed"])
+    # back to the host, which runs it, whatever it says of its backend.
+    @command("sed", vfs=vfs, spec=SPECS["sed"])
     async def own_sed(accessor, paths, texts, opts):
         return yield_bytes(b"own\n"), IOResult()
 

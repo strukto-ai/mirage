@@ -8,9 +8,7 @@ use super::declare::{Declaration, Operand, denied, is_name, run_declaration};
 use super::shell::{IFS_DEFAULT, Shell};
 use super::write::{Fault, Writer};
 use super::{Diagnostic, Signal, arith_line, voiced};
-use crate::Stream;
 use crate::constants::FLUSH;
-use crate::request::{StandardInput, standard_input};
 use crate::shell::parse::Tree;
 use crate::workspace::expand::arith;
 use crate::workspace::expand::parameter::scan_parameter;
@@ -224,6 +222,16 @@ pub trait Runs {
         words: &[Vec<u8>],
         node: Option<usize>,
     ) -> impl Future<Output = Result<Option<Rc<FilterStream>>, Fault>>;
+
+    /// How `stream` comes out over `input`, a pipeline stage's standard
+    /// input, run whole (`run_filter`): its status and what it wrote, None
+    /// for the host to run the statement.
+    fn filter(
+        &mut self,
+        shell: &mut Shell,
+        stream: &FilterStream,
+        input: Vec<u8>,
+    ) -> impl Future<Output = Result<Option<(i32, Vec<u8>)>, Fault>>;
 
     /// The next line of the construct's input, read off it, when all of it
     /// has arrived: None for `read` to wait for it on the host.
@@ -580,8 +588,12 @@ fn quick_action(tree: &Tree, node: usize, functions: &[Vec<u8>]) -> Option<Actio
                 let (name, words) = stage(tree, child)?;
                 stages.push((child, name, words));
             }
-            let later = |(_, name, _): &(usize, Vec<u8>, Vec<usize>)| {
-                FILTERS.contains(&name.as_slice()) && !functions.contains(name)
+            // A later stage expands from the `$?` the pipeline found, so a
+            // substitution in it, which sets its own, goes to the host.
+            let later = |(_, name, words): &(usize, Vec<u8>, Vec<usize>)| {
+                FILTERS.contains(&name.as_slice())
+                    && !functions.contains(name)
+                    && !words.iter().any(|&word| substitutes(tree, word))
             };
             let first = stages.first()?;
             (stages.len() > 1
@@ -800,13 +812,6 @@ fn alone(tree: &Tree, statement: &Quick, functions: &[(Vec<u8>, Vec<u8>)]) -> bo
             .collect::<Option<Vec<_>>>()
             .is_none_or(|texts| answer(name, &texts).is_some()),
         Action::Subshell(_) => false,
-        Action::Pipeline(stages) => stages.first().is_some_and(|(_, name, words)| {
-            words
-                .iter()
-                .map(|&word| literal(tree, word))
-                .collect::<Option<Vec<_>>>()
-                .is_none_or(|texts| answer(name, &texts).is_some())
-        }),
         Action::Call(_, name, _) => functions
             .iter()
             .find(|(held, _)| held == name)
@@ -1363,18 +1368,22 @@ impl<H: Host + Runs> Walk<'_, H> {
     /// its first, a command of `WRITERS`, answers its words alone, as a
     /// statement of its own does, and each after runs as the stream the
     /// host names for it on its words. Each stage runs in a shell of its
-    /// own, as bash forks one, so none changes `$_` but the last under
-    /// `lastpipe`, which runs in this one; `PIPESTATUS` takes each one's
-    /// status, and `$?` the last's, or under `pipefail` the last that
+    /// own, as bash forks one: its words start from the `$?` the pipeline
+    /// found, the first's substitutions, which run ahead of the statement,
+    /// setting its own, and none changes `$_` but the last under `lastpipe`
+    /// without `monitor`, which runs in this one. `PIPESTATUS` takes each
+    /// one's status, and `$?` the last's, or under `pipefail` the last that
     /// failed. None changes nothing, for the host to run it.
     async fn pipeline(
         &mut self,
         stages: &[(usize, Vec<u8>, Vec<usize>)],
     ) -> Result<Option<i32>, Fault> {
+        let found = self.shell.status;
         let mut statuses = Vec::with_capacity(stages.len());
         let mut piped = Vec::new();
         let mut last = Vec::new();
         for (at, (node, name, words)) in stages.iter().enumerate() {
+            self.shell.status = found;
             let Some(texts) = self.expanded(words).await else {
                 return Ok(None);
             };
@@ -1387,7 +1396,10 @@ impl<H: Host + Runs> Walk<'_, H> {
                 answered
             } else {
                 match self.host.stream(self.shell, name, &texts, named).await? {
-                    Some(stream) => self.drive(&stream, std::mem::take(&mut piped)).await?,
+                    Some(stream) => {
+                        let input = std::mem::take(&mut piped);
+                        self.host.filter(self.shell, &stream, input).await?
+                    }
                     None => None,
                 }
             };
@@ -1406,89 +1418,12 @@ impl<H: Host + Runs> Walk<'_, H> {
             Some(&failed) if self.shell.option("pipefail") => failed,
             _ => statuses.last().copied().unwrap_or_default(),
         };
-        if self.shell.shopt("lastpipe") {
+        if self.shell.shopt("lastpipe") && !self.shell.option("monitor") {
             self.shell.vars.seed("_", Value::Scalar(last));
         }
         self.output(piped).await?;
         self.piped = Some(statuses);
         Ok(Some(status))
-    }
-
-    /// Run `stream` over `input` here, holding what it writes: its status
-    /// and output. It reads that input through its requests or is fed it,
-    /// as `stream` says, and its long work lets the host run between
-    /// bounded steps. None, having shown nothing, for the host to run the
-    /// stage: the stream refused, asked what only the host serves, said
-    /// something on stderr, wrote more than a statement run here holds, or
-    /// stopped before the end of its input, where what writes to it may
-    /// die of SIGPIPE.
-    async fn drive(
-        &mut self,
-        stream: &FilterStream,
-        input: Vec<u8>,
-    ) -> Result<Option<(i32, Vec<u8>)>, Fault> {
-        let Ok(mut engine) = crate::open(&stream.kind, &stream.config) else {
-            return Ok(None);
-        };
-        let mut out = Vec::new();
-        let mut ended = input.is_empty();
-        let mut input = Some(input);
-        let mut opened = None;
-        let held = |engine: &dyn Stream, out: &[u8]| !engine.has_stderr() && out.len() <= FLUSH;
-        if !stream.requests {
-            let fed = engine.feed(&input.take().unwrap_or_default(), &mut out);
-            if fed.is_err() || !held(engine.as_ref(), &out) || engine.done() && !ended {
-                return Ok(None);
-            }
-            ended = true;
-        }
-        loop {
-            while engine.busy() {
-                if engine.drain(&mut out).is_err() || !held(engine.as_ref(), &out) {
-                    return Ok(None);
-                }
-                self.host.pause(self.shell).await?;
-            }
-            if !stream.requests {
-                break;
-            }
-            let mut data = Vec::new();
-            let Some(header) = engine.request(&mut data) else {
-                break;
-            };
-            // The input comes in one chunk, its end with the read after it,
-            // as the host's own reads hand it.
-            let replied = match standard_input(&header) {
-                Some(StandardInput::Open(fd)) if opened.is_none() => {
-                    opened = Some(fd);
-                    match input.take().filter(|input| !input.is_empty()) {
-                        Some(chunk) => engine.respond(b"{}", &chunk, &mut out),
-                        None => engine.respond(b"{\"end\":true}", &[], &mut out),
-                    }
-                }
-                Some(StandardInput::Read(fd)) if opened == Some(fd) => {
-                    ended = true;
-                    engine.respond(b"{\"end\":true}", &[], &mut out)
-                }
-                Some(StandardInput::Close | StandardInput::Unread) => {
-                    engine.respond(b"{}", &[], &mut out)
-                }
-                _ => return Ok(None),
-            };
-            if replied.is_err() || !held(engine.as_ref(), &out) {
-                return Ok(None);
-            }
-        }
-        if engine.finish(&mut out).is_err() || !held(engine.as_ref(), &out) {
-            return Ok(None);
-        }
-        while engine.busy() {
-            if engine.drain(&mut out).is_err() || !held(engine.as_ref(), &out) {
-                return Ok(None);
-            }
-            self.host.pause(self.shell).await?;
-        }
-        Ok(ended.then(|| (engine.status(), out)))
     }
 
     /// The status `return` ends the body running here with, on its words:
@@ -2327,6 +2262,20 @@ mod tests {
                 .streams
                 .iter()
                 .find_map(|(held, stream)| (held == name).then(|| Rc::new(stream.clone()))))
+        }
+
+        async fn filter(
+            &mut self,
+            _shell: &mut Shell,
+            stream: &FilterStream,
+            input: Vec<u8>,
+        ) -> Result<Option<(i32, Vec<u8>)>, Fault> {
+            Ok(crate::run_filter(
+                &stream.kind,
+                &stream.config,
+                stream.requests,
+                input,
+            ))
         }
 
         async fn read(&mut self) -> Result<Option<Vec<u8>>, Fault> {
@@ -3468,6 +3417,38 @@ mod tests {
         shell.shopts.insert("lastpipe".to_owned(), true);
         drive_streams(&mut shell, line, &[b"a"], streams());
         assert_eq!(shell.vars.scalar("_"), Some(&b"s/b/c/"[..]));
+        // Job control runs the last stage in a shell of its own again.
+        shell.vars.seed("_", Value::Scalar(b"z".to_vec()));
+        shell.options.insert("monitor".to_owned(), true);
+        drive_streams(&mut shell, line, &[b"a"], streams());
+        assert_eq!(shell.vars.scalar("_"), Some(&b"z"[..]));
+    }
+
+    #[test]
+    fn each_stage_expands_from_the_status_the_pipeline_found() {
+        // The first stage's substitution sets `$?` for that stage alone.
+        let line = br#"echo "$(false)$?" | sed "s/^/[$?]/""#;
+        let mut shell = shell();
+        shell.status = 2;
+        let (_, host) = drive_streams(&mut shell, line, &[b"a"], vec![(b"sed", sed("p"))]);
+        assert!(host.ran.is_empty());
+        assert_eq!(
+            host.streamed,
+            [(b"sed".to_vec(), vec![b"s/^/[2]/".to_vec()])]
+        );
+        assert_eq!(wrote(&host), b"1\n1\n");
+        // A later stage's own substitution goes to the host.
+        let line = br#"echo a | sed "s/$(false)/[$?]/""#;
+        let (_, host) = drive_streams(&mut shell, line, &[b"a"], vec![(b"sed", sed("p"))]);
+        assert_eq!(host.ran, [(0, false)]);
+    }
+
+    #[test]
+    fn a_filter_that_works_past_its_steps_sends_the_pipeline_to_the_host() {
+        let line = b"echo $v | sed ':a;ba'";
+        let (_, host) = drive_streams(&mut shell(), line, &[b"a"], vec![(b"sed", sed(":a;ba"))]);
+        assert_eq!(host.ran, [(0, false)]);
+        assert!(wrote(&host).is_empty());
     }
 
     #[test]

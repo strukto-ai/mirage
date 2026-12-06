@@ -943,6 +943,26 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
     })
 }
 
+/// A request about one command the construct runs itself, `tag` naming
+/// which: the shell it lends, the command's name and words, and its
+/// statement.
+fn command_ask(
+    engine: &mut Engine,
+    tag: &str,
+    shell: Inner,
+    name: Vec<u8>,
+    words: Vec<Vec<u8>>,
+    node: Option<usize>,
+) -> Item {
+    Item::list([
+        Item::text(tag),
+        Item::int(engine.adopt(shell)),
+        Item::text(name),
+        Item::list(words.into_iter().map(Item::text)),
+        Item::opt(node, Item::int),
+    ])
+}
+
 /// A request a task waits on, as the host reads it.
 fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
     match ask {
@@ -995,36 +1015,25 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             name,
             words,
             node,
-        } => Item::list([
-            Item::text("admit"),
-            Item::int(engine.adopt(shell)),
-            Item::text(name),
-            Item::list(words.into_iter().map(Item::text)),
-            Item::opt(node, Item::int),
-        ]),
+        } => command_ask(engine, "admit", shell, name, words, node),
         Ask::Call {
             shell,
             name,
             words,
             node,
-        } => Item::list([
-            Item::text("call"),
-            Item::int(engine.adopt(shell)),
-            Item::text(name),
-            Item::list(words.into_iter().map(Item::text)),
-            Item::opt(node, Item::int),
-        ]),
+        } => command_ask(engine, "call", shell, name, words, node),
         Ask::Stream {
             shell,
             name,
             words,
             node,
-        } => Item::list([
-            Item::text("stream"),
-            Item::int(engine.adopt(shell)),
-            Item::text(name),
-            Item::list(words.into_iter().map(Item::text)),
-            Item::opt(node, Item::int),
+        } => command_ask(engine, "stream", shell, name, words, node),
+        Ask::Filter { stream, input } => Item::list([
+            Item::text("filter"),
+            Item::text(stream.kind),
+            Item::Raw(stream.config),
+            Item::Bool(stream.requests),
+            Item::Raw(input),
         ]),
         Ask::Read => Item::list([Item::text("read")]),
         Ask::Land { stdout, view } => Item::list([
@@ -1180,6 +1189,14 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
                 })
                 .transpose()?,
         },
+        "answer_filtered" => Answer::Filtered(
+            args.maybe()?
+                .map(|item| {
+                    let mut ran = spread(item)?;
+                    Ok::<_, String>((status(ran.int()?)?, ran.bytes()?))
+                })
+                .transpose()?,
+        ),
         "answer_read" => Answer::Read(
             args.maybe()?
                 .map(|item| one(item, Args::bytes))

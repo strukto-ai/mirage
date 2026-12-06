@@ -225,23 +225,26 @@ describe('a pipeline the shell runs itself', () => {
     }
   })
 
-  it('runs a filter a mount registers of its own on the host', async () => {
-    // The stream is the generic's, so a backend's own sed takes the stage
-    // back to the host, which runs it.
-    const own = command({
-      name: 'sed',
-      vfs: 'ram',
-      spec: specOf('sed'),
-      fn: () => [new TextEncoder().encode('own\n'), new IOResult()],
-    })
-    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
-    ws.mount('/').registerCommands(own)
-    try {
-      const [out, runs] = await hostRuns(ws, 'for i in 1; do echo $i | sed p; done')
-      expect(out).toBe('own\n')
-      expect(runs).toBe(1)
-    } finally {
-      await ws.close()
-    }
-  })
+  it.each([['ram'], [null]])(
+    'runs a filter a mount registers of its own on the host: %s',
+    async (vfs) => {
+      // The stream is the generic's, so a backend's own sed takes the stage
+      // back to the host, which runs it, whatever it says of its backend.
+      const own = command({
+        name: 'sed',
+        vfs,
+        spec: specOf('sed'),
+        fn: () => [new TextEncoder().encode('own\n'), new IOResult()],
+      })
+      const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
+      ws.mount('/').registerCommands(own)
+      try {
+        const [out, runs] = await hostRuns(ws, 'for i in 1; do echo $i | sed p; done')
+        expect(out).toBe('own\n')
+        expect(runs).toBe(1)
+      } finally {
+        await ws.close()
+      }
+    },
+  )
 })

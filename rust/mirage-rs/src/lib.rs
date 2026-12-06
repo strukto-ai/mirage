@@ -36,6 +36,7 @@ pub(crate) use deserialize::{
     latin1, latin1_list, latin1_opt, parse_config, saturating_u64, saturating_u64_opt,
     saturating_usize, saturating_usize_opt,
 };
+pub use request::run_filter;
 pub(crate) use stream::{Held, byte_text, descriptor, latin1_bytes};
 pub use stream::{Stream, StreamError, drain_steps, release_capacity};
 pub(crate) use utils::quote::{quoted, shell_quoted};

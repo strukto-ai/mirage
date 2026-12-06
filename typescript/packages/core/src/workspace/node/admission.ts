@@ -874,8 +874,9 @@ export async function loopCommandHeld(
 
 /**
  * Whether a run of `name` naming no path reaches the command every mount
- * shares, rather than one a backend or a filetype registers of its own.
- * Mirrors Python's _shared_command.
+ * shares itself, rather than one a backend, a filetype or a caller registers
+ * of its own, whatever that one says of its backend. Mirrors Python's
+ * _shared_command.
  */
 function sharedCommand(name: string, session: SessionState, registry: MountRegistry): boolean {
   let entry: MountEntry | null
@@ -885,8 +886,9 @@ function sharedCommand(name: string, session: SessionState, registry: MountRegis
     if (err instanceof MountCommandAmbiguous) return false
     throw err
   }
-  const command = entry?.resolveCommand(name) ?? null
-  return command !== null && command.vfs === null && command.filetype === null
+  if (entry === null) return false
+  const command = entry.resolveCommand(name)
+  return command !== null && command === entry.generalCommand(name)
 }
 
 /**

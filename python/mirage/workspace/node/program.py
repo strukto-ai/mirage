@@ -31,6 +31,7 @@ from mirage.observe.context import active_records
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import Channel, JobConsole
+from mirage.shell.constants import SIGPIPE_STATUS
 from mirage.shell.descriptors import Recorder, StreamOwner
 from mirage.shell.errors import DiscardSignal, ExitSignal, ReturnSignal
 from mirage.shell.helpers import (
@@ -780,10 +781,25 @@ async def _unwound(
     else:
         code, stderr = sig.exit_code, sig.stderr
     # What the exit wrote, a trap action's output and exit's own
-    # diagnostic, goes out before the EXIT action writes.
-    merged_io = await land(
-        as_written(sig.stdout, stderr), sink, all_stdout, merged_io
-    )
+    # diagnostic, goes out before the EXIT action writes. A write of it
+    # that meets a closed pipe ends the shell with SIGPIPE, which runs
+    # the EXIT action before it dies of it.
+    try:
+        merged_io = await land(
+            as_written(sig.stdout, stderr), sink, all_stdout, merged_io
+        )
+    except PipeClosed:
+        await _exit_shell(
+            execute_fn,
+            context,
+            SIGPIPE_STATUS,
+            stdin,
+            call_stack,
+            sink,
+            all_stdout,
+            merged_io,
+        )
+        raise
     merged_io = await merged_io.merge(IOResult(exit_code=code))
     merged_io = await _exit_shell(
         execute_fn,

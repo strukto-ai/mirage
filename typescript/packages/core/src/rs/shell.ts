@@ -819,6 +819,7 @@ export type Ask =
   | readonly ['admit', Shell, string, readonly string[], ShellTreeNode | null]
   | readonly ['call', Shell, string, readonly string[], ShellTreeNode | null]
   | readonly ['stream', Shell, string, readonly string[], ShellTreeNode | null]
+  | readonly ['filter', string, Uint8Array, boolean, Uint8Array]
   | readonly ['read']
   | readonly ['land', Shell, Uint8Array]
   | readonly ['pause', Shell]
@@ -1647,6 +1648,14 @@ export class ShellTask {
           asked[3] as readonly string[],
           (asked[4] ?? null) === null ? null : this.node(asked[4] ?? null),
         ]
+      case 'filter':
+        return [
+          'filter',
+          asked[1] as string,
+          asked[2] as Uint8Array,
+          asked[3] as boolean,
+          asked[4] as Uint8Array,
+        ]
       case 'read':
         return ['read']
       case 'land':
@@ -1776,6 +1785,15 @@ export class ShellTask {
         hidden === null ? null : [[...hidden[0]], [...hidden[1]]],
       ),
     )
+  }
+
+  /**
+   * How a pipeline stage's filter came out over its standard input, run
+   * whole: its status and what it wrote, null for the host to run the
+   * statement.
+   */
+  answerFiltered(ran: readonly [number, Uint8Array] | null): void {
+    this.land(this.call('answer_filtered', ran === null ? null : [...ran]))
   }
 
   /** The line read off the construct's input, null for its `read` to wait for one. */

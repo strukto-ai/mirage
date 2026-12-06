@@ -24,6 +24,7 @@ import { encodeText } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import { Channel, type JobConsole } from '../../shell/console/index.ts'
 import { Recorder, type StreamOwner } from '../../shell/descriptors.ts'
+import { SIGPIPE_STATUS } from '../../shell/constants.ts'
 import { DiscardSignal, ExitSignal } from '../../shell/errors.ts'
 import { getText, isBackgrounded, sameLine, sourceRow } from '../../shell/helpers.ts'
 import { pipelineTransparent } from '../../shell/node_kind.ts'
@@ -662,8 +663,16 @@ async function unwound(
   const code = looped ? err.io.exitCode : err.exitCode
   const stderr = looped ? await materialize(err.io.stderr) : err.stderr
   // What the exit wrote, a trap action's output and exit's own
-  // diagnostic, goes out before the EXIT action writes.
-  mergedIo = await land(asWritten(err.stdout, stderr), sink, allStdout, mergedIo)
+  // diagnostic, goes out before the EXIT action writes. A write of it that
+  // meets a closed pipe ends the shell with SIGPIPE, which runs the EXIT
+  // action before it dies of it.
+  try {
+    mergedIo = await land(asWritten(err.stdout, stderr), sink, allStdout, mergedIo)
+  } catch (landing) {
+    if (!(landing instanceof PipeClosed)) throw landing
+    await exitShell(executeFn, context, SIGPIPE_STATUS, stdin, callStack, sink, allStdout, mergedIo)
+    throw landing
+  }
   mergedIo = await mergedIo.merge(new IOResult({ exitCode: code }))
   mergedIo = await exitShell(executeFn, context, code, stdin, callStack, sink, allStdout, mergedIo)
   recordStatus(session, mergedIo.exitCode)

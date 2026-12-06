@@ -15,8 +15,15 @@
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
+from mirage.io import IOResult
+from mirage.io.errors import PipeClosed
+from mirage.shell.console import Channel, Terminal
+from mirage.shell.errors import ExitSignal
+from mirage.shell.parse.parse import parse
+from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor import control
-from mirage.workspace.node import execute_node
+from mirage.workspace.node import execute_node, program
+from mirage.workspace.session import SessionState
 
 
 async def _workspace() -> Workspace:
@@ -179,3 +186,41 @@ async def test_an_exit_lands_what_it_wrote_before_the_exit_action_runs(
         assert io.exit_code == status
     finally:
         await ws.close()
+
+
+class _StdoutGone(Terminal):
+    """A screen whose stdout reader left: a write there meets a closed
+    pipe, one to stderr lands."""
+
+    async def emit(self, channel: Channel, data: bytes) -> None:
+        if channel == Channel.STDOUT:
+            raise PipeClosed()
+        await super().emit(channel, data)
+
+
+@pytest.mark.asyncio
+async def test_an_exit_whose_output_meets_a_closed_pipe_runs_the_exit_action():
+    # The write ends the shell with SIGPIPE, which runs the EXIT action
+    # before it dies of it, as bash does.
+    session = SessionState(session_id="s1")
+    session.exit_trap = "echo CLEAN >&2"
+    ran: list[str] = []
+
+    async def run(line: str, **kwargs) -> IOResult:
+        ran.append(line)
+        return IOResult()
+
+    with pytest.raises(PipeClosed):
+        await program._unwound(
+            ExitSignal(7, stdout=b"T\n"),
+            parse("exit 7"),
+            EvaluationContext(session),
+            None,
+            None,
+            _StdoutGone(),
+            False,
+            run,
+            [],
+            IOResult(),
+        )
+    assert ran == ["echo CLEAN >&2"]

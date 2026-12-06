@@ -2534,6 +2534,84 @@
         "stdout": "1\n0 0\n2\n0 0\nxb\nxb\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "loop_pipeline_stages_expand_from_the_status_the_pipeline_found",
+      "seq": 502880,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": ":; for i in 1; do echo $(false) | sed \"s/^/[$?]/\"; done; false; for i in 1; do echo \"$(true)$?\" | sed \"s/^/[$?]/\"; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "[0]\n[1]0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_pipeline_under_lastpipe_and_monitor_leaves_the_last_word",
+      "seq": 502881,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "shopt -s lastpipe; set -m; : z; for i in 1; do echo a | tr a b; done; echo \"[$_]\"; set +m; shopt -u lastpipe",
+      "expect": {
+        "exit": 0,
+        "stdout": "b\n[z]\n",
+        "stderr": ""
+      }
     }
   ]
 }

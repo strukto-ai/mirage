@@ -1197,8 +1197,8 @@ def _shared_command(
     name: str, session: SessionState, registry: MountRegistry
 ) -> bool:
     """Whether a run of ``name`` naming no path reaches the command
-    every mount shares, rather than one a backend or a filetype
-    registers of its own.
+    every mount shares itself, rather than one a backend, a filetype or a
+    caller registers of its own, whatever that one says of its backend.
 
     Args:
         name (str): the command's name.
@@ -1211,12 +1211,10 @@ def _shared_command(
         )
     except MountCommandAmbiguous:
         return False
-    command = None if entry is None else entry.resolve_command(name)
-    return (
-        command is not None
-        and command.vfs is None
-        and command.filetype is None
-    )
+    if entry is None:
+        return False
+    command = entry.resolve_command(name)
+    return command is not None and command is entry.general_command(name)
 
 
 async def commands_held(

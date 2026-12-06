@@ -9,6 +9,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::future::{Future, poll_fn};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -83,6 +84,13 @@ pub enum Ask {
         name: Vec<u8>,
         words: Vec<Vec<u8>>,
         node: Option<usize>,
+    },
+    /// How a pipeline stage's `stream` comes out over `input`, its
+    /// standard input, run whole (`run_filter`), for a host whose shell
+    /// runs no stream of its own. The host runs nothing else to answer.
+    Filter {
+        stream: FilterStream,
+        input: Vec<u8>,
     },
     /// The next line of the construct's input, read off it, when all of it
     /// has arrived. The host runs nothing to answer.
@@ -163,6 +171,9 @@ pub enum Answer {
         stream: Option<Option<FilterStream>>,
         watched: bool,
     },
+    /// A filter's status and what it wrote, None for the host to run the
+    /// statement.
+    Filtered(Option<(i32, Vec<u8>)>),
     /// The line read, None when the construct's `read` waits for it.
     Read(Option<Vec<u8>>),
     /// The host landed what was written.
@@ -206,21 +217,18 @@ struct Slot {
     waiting: bool,
 }
 
-/// A stream the host named for a command's name and words, kept with the
-/// environment it was handed.
-type Kept = (
-    Vec<u8>,
-    Vec<Vec<u8>>,
-    Vec<(String, Vec<u8>)>,
-    Rc<FilterStream>,
-);
+/// A stream the host named for a command's name and words, kept with a
+/// hash of the environment it was handed (`environment`).
+type Kept = (Vec<u8>, Vec<Vec<u8>>, u64, Rc<FilterStream>);
 
 /// Whether the host ran nothing to answer: it read a line off the input,
-/// or let a command, a call or a stream no policy watches run.
+/// ran a filter over a stage's input, or let a command, a call or a stream
+/// no policy watches run.
 fn quiet(answer: &Answer) -> bool {
     matches!(
         answer,
         Answer::Read(_)
+            | Answer::Filtered(_)
             | Answer::Admitted {
                 admitted: Some(true),
                 watched: false,
@@ -239,13 +247,12 @@ fn quiet(answer: &Answer) -> bool {
     )
 }
 
-/// Whether a kept environment is the one `exported` hands a command now.
-fn same_environment(kept: &[(String, Vec<u8>)], exported: &[(&str, &[u8])]) -> bool {
-    kept.len() == exported.len()
-        && kept
-            .iter()
-            .zip(exported)
-            .all(|((name, value), (now, held))| name == now && value == held)
+/// A hash of the environment a command is handed, `exported`, which a kept
+/// stream's configuration reads (a locale).
+fn environment(exported: &[(&str, &[u8])]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    exported.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The operation's side of its host.
@@ -525,17 +532,14 @@ impl Runs for Line {
         words: &[Vec<u8>],
         node: Option<usize>,
     ) -> Result<Option<Rc<FilterStream>>, Fault> {
-        let held = {
-            let exported = shell.vars.exported();
-            self.slot
-                .borrow()
-                .streams
-                .iter()
-                .find(|(held, said, environ, _)| {
-                    held == name && said == words && same_environment(environ, &exported)
-                })
-                .map(|(.., stream)| Rc::clone(stream))
-        };
+        let environ = environment(&shell.vars.exported());
+        let held = self
+            .slot
+            .borrow()
+            .streams
+            .iter()
+            .find(|(held, said, kept, _)| held == name && said == words && *kept == environ)
+            .map(|(.., stream)| Rc::clone(stream));
         if held.is_some() {
             return Ok(held);
         }
@@ -558,12 +562,7 @@ impl Runs for Line {
                     return Ok(None);
                 };
                 if !watched {
-                    let environ = shell
-                        .vars
-                        .exported()
-                        .into_iter()
-                        .map(|(name, value)| (name.to_owned(), value.to_vec()))
-                        .collect();
+                    let environ = environment(&shell.vars.exported());
                     self.slot.borrow_mut().streams.push((
                         name.to_vec(),
                         words.to_vec(),
@@ -575,6 +574,23 @@ impl Runs for Line {
             }
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no stream")),
+        }
+    }
+
+    async fn filter(
+        &mut self,
+        _shell: &mut Shell,
+        stream: &FilterStream,
+        input: Vec<u8>,
+    ) -> Result<Option<(i32, Vec<u8>)>, Fault> {
+        let ask = Ask::Filter {
+            stream: stream.clone(),
+            input,
+        };
+        match self.ask(ask).await {
+            Answer::Filtered(ran) => Ok(ran),
+            Answer::Failed(fault) => Err(fault),
+            _ => Err(Fault::Host("an answer that is no filter")),
         }
     }
 
