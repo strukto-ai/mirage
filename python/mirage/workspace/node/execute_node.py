@@ -123,6 +123,7 @@ from mirage.workspace.executor.control import (
     handle_cfor,
     handle_for,
     handle_if,
+    handle_line,
     handle_select,
     handle_while,
 )
@@ -1219,6 +1220,45 @@ async def _loop_command_admitted(
     return False, True
 
 
+async def _walk_line(
+    deps: ExecuteNodeDeps,
+    context: EvaluationContext,
+    call_stack: CallStack,
+    statements: list[TSNodeLike],
+    stdin: ByteSource | None,
+    sink: JobConsole,
+) -> tuple[ByteSource | None, IOResult, ExecutionNode, int | None]:
+    """Run a line's statements on the session's shell (``handle_line``),
+    writing where the line's loop gives.
+
+    Args:
+        deps (ExecuteNodeDeps): what the line runs against.
+        context (EvaluationContext): the evaluation's session and frame.
+        call_stack (CallStack): shell call stack.
+        statements (list[TSNodeLike]): the line's statements.
+        stdin (ByteSource | None): what they read.
+        sink (JobConsole): where they write.
+    """
+    deps = with_opts(deps, {"sink": sink})
+    run_body = partial(
+        execute_body,
+        deps,
+        partial(execute_node, deps),
+        context=context,
+        stdin=stdin,
+        call_stack=call_stack,
+    )
+    return await handle_line(
+        run_body,
+        statements,
+        context,
+        deps.execute_fn,
+        call_stack,
+        partial(_loop_command_admitted, deps, context, {}),
+        stdin,
+    )
+
+
 async def _run_for(
     deps: ExecuteNodeDeps,
     kind: NodeKind,
@@ -1529,6 +1569,7 @@ async def _execute_node_body(
             stdin,
             cs,
             inline=call_stack is not None,
+            walk=None if pending else partial(_walk_line, deps, context, cs),
         )
 
     if kind == NodeKind.COMMAND and not any(

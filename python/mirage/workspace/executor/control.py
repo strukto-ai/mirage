@@ -457,6 +457,8 @@ class _ConstructHost(ExpandHost):
         admit_command (CommandAdmit): admits a command the shell runs
             itself, bound to the walk.
         stdin (ByteSource | None): what the construct's statements read.
+        line (bool): the construct is a line, whose statements the shell
+            hands back go to the line's own loop (``rest``).
     """
 
     def __init__(
@@ -469,12 +471,17 @@ class _ConstructHost(ExpandHost):
         word: TSNodeLike | None,
         admit_command: CommandAdmit,
         stdin: ByteSource | None,
+        line: bool = False,
     ) -> None:
         super().__init__(context, execute_fn, call_stack, word)
         self.stdin = stdin
         self.body = body
         self.lists = lists
         self.admit_command = admit_command
+        self.line = line
+        # The first of a line's statements the shell handed back, which the
+        # line's loop runs on from; None while it ran them all.
+        self.rest: int | None = None
         # The program the lists' statements belong to, which a command's
         # statement is read under, each read once.
         self.held = next(
@@ -614,13 +621,18 @@ class _ConstructHost(ExpandHost):
                 record_status(session, piped)
             if status != piped:
                 record_status(session, status, transparent=True)
+        self.context.frame.diagnostics.extend(said)
+        if self.line and not nodes:
+            # The shell runs nothing more of the line, so the line's loop
+            # runs the rest as it runs any line, once the shell ended.
+            self.rest = start
+            return session.last_exit_code, "", 0, False
         if nodes:
             statements = [self.statement(node) for node in nodes]
         else:
             statements = self.lists[index]
             if start:
                 statements = statements[start:]
-        self.context.frame.diagnostics.extend(said)
         leading = _take_said(self.context)
         try:
             with ignoring_errexit(session) if test else nullcontext():
@@ -671,6 +683,7 @@ async def _run_construct(
     word: TSNodeLike | None = None,
     framed: bool = True,
     stdin: ByteSource | None = None,
+    line: bool = False,
 ) -> _ConstructHost:
     """Run a compound command on the session's shell, which picks each
     list and hands it here to run.
@@ -687,6 +700,7 @@ async def _run_construct(
             its expansions name.
         framed (bool): the shell reads the session as the construct goes.
         stdin (ByteSource | None): what the construct's statements read.
+        line (bool): the construct is a line (``handle_line``).
 
     Returns:
         The host holding what the lists wrote.
@@ -703,6 +717,7 @@ async def _run_construct(
         word,
         admit_command,
         stdin,
+        line,
     )
     try:
         said, failed, tag, levels, pending, status = await drive(
@@ -765,6 +780,63 @@ def _finished(
     """
     node = host.last_exec or ExecutionNode(command=label, exit_code=0)
     return _chain_streams(host.all_stdout), host.merged_io, node
+
+
+def quick_line(session: SessionState, statements: list[TSNodeLike]) -> bool:
+    """Whether the session's shell runs every one of a line's statements
+    itself (``handle_line``) under the options and the ERR action set.
+
+    Args:
+        session (SessionState): the session.
+        statements (list[TSNodeLike]): the line's statements.
+    """
+    nodes = _nodes(statements)
+    return len(nodes) == len(statements) and Shell.quick(
+        nodes, session.functions, session.shell_options, bool(session.err_trap)
+    )
+
+
+async def handle_line(
+    run: BodyRun,
+    statements: list[TSNodeLike],
+    context: EvaluationContext,
+    execute_fn: Callable[..., Any],
+    call_stack: CallStack | None,
+    admit_command: CommandAdmit,
+    stdin: ByteSource | None = None,
+) -> tuple[ByteSource | None, IOResult, ExecutionNode, int | None]:
+    """Run a line's statements on the session's shell, which runs every
+    one of them itself: ``:``, ``echo``, ``printf``, tests, assignments,
+    calls. It may still hand one back as it goes (one a policy refuses, a
+    call whose body it cannot run), and the line's loop runs the
+    statements from that one on, at the index returned with what the shell
+    wrote, 0 when it ran none; None once all ran.
+
+    Args:
+        run (BodyRun): ``execute_body`` bound to the walk.
+        statements (list[TSNodeLike]): the line's statements, every one
+            ``quick_line``.
+        context (EvaluationContext): the evaluation.
+        execute_fn (Callable[..., Any]): evaluator for nested lines.
+        call_stack (CallStack | None): shell call stack.
+        admit_command (CommandAdmit): admits a command the shell runs itself.
+        stdin (ByteSource | None): what the line's statements read.
+    """
+    session = context.session
+    host = await _run_construct(
+        lambda shell: shell.run_list(_statements(session, [statements])),
+        run,
+        [statements],
+        context,
+        execute_fn,
+        call_stack,
+        admit_command=admit_command,
+        stdin=stdin,
+        line=True,
+    )
+    io = host.merged_io
+    node = ExecutionNode(command="", exit_code=io.exit_code)
+    return _chain_streams(host.all_stdout), io, node, host.rest
 
 
 async def handle_if(

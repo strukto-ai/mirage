@@ -54,6 +54,7 @@ from mirage.workspace.executor.control import (
     LoopSignal,
     Unwinding,
     carried,
+    quick_line,
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.executor.statement import (
@@ -76,10 +77,18 @@ from mirage.workspace.executor.traps import (
     run_signal_traps,
 )
 from mirage.workspace.history.line import LineHistory
+from mirage.workspace.node.admission import commands_held
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
+
+# Runs a line's statements on the session's shell (``handle_line``): the
+# statements, what they read and where they write.
+LineWalk = Callable[
+    [list[TSNodeLike], ByteSource | None, JobConsole],
+    Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode, int | None]],
+]
 
 
 class StatementRecorder(Recorder):
@@ -174,6 +183,7 @@ async def execute_program(
     stdin: ByteSource | None,
     call_stack: CallStack | None,
     inline: bool = False,
+    walk: LineWalk | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Execute program node (root / semicolon-separated).
 
@@ -196,6 +206,9 @@ async def execute_program(
     runs. ``set -v`` echoes each input line once, as the first statement
     on it runs, from the line after the last one echoed, comments and
     blank lines included, so ``set -v; echo a`` echoes nothing.
+    A line whose statements the session's shell runs every one of itself
+    runs there through ``walk``, as one statement, the loop running on
+    from any statement the shell hands back.
 
     Args:
         deps (ExecuteNodeDeps): what the program runs against.
@@ -205,6 +218,7 @@ async def execute_program(
         stdin (ByteSource | None): input stream.
         call_stack (CallStack | None): shell call stack.
         inline (bool): whether the program runs on its caller's frames.
+        walk (LineWalk | None): runs the line on the session's shell.
     """
     session = context.session
     # Every program loop is one parse, which is the unit bash's alias
@@ -239,6 +253,7 @@ async def execute_program(
             call_stack,
             session.terminal if root else None,
             inline,
+            walk,
         )
     finally:
         (
@@ -314,6 +329,7 @@ async def _run_program(
     call_stack: CallStack | None,
     own: StreamOwner | None = None,
     inline: bool = False,
+    walk: LineWalk | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     job_table = deps.job_table
     dispatch = deps.dispatch
@@ -346,6 +362,69 @@ async def _run_program(
     last_row = -1
 
     i = 0
+    statements = (
+        [c for c in children if c.is_named and c.type != NT.COMMENT]
+        if walk is not None and refused is None and reading is None
+        else []
+    )
+    if (
+        walk is not None
+        and statements
+        and quick_line(session, statements)
+        and not await commands_held(
+            session, deps.registry, context.frame.routing
+        )
+    ):
+        recorder = StatementRecorder(session, sink)
+        recorder.output_file = diverted_file(session, sink)
+        leave = record_jobs(session, recorder)
+        try:
+            with recording(recorder):
+                stdout, io, walked, rest = await walk(
+                    statements,
+                    statement_stdin(session, stdin, bound),
+                    recorder,
+                )
+            if rest != 0:
+                last_exec = walked
+                ran.append(walked)
+                if rest is None:
+                    record_status(session, io.exit_code, transparent=True)
+                written = await divert_statement(
+                    dispatch,
+                    session,
+                    await statement_output(recorder, stdout, io, own, sink),
+                    io,
+                    statements[0],
+                    "",
+                )
+                merged_io = await land(written, sink, all_stdout, merged_io)
+                merged_io = await merged_io.merge(io)
+            merged_io = await land_late(
+                recorder, leave, own, sink, all_stdout, merged_io
+            )
+        finally:
+            leave()
+        if rest != 0:
+            merged_io = await land(
+                await run_signal_traps(
+                    execute_fn,
+                    session,
+                    statement_stdin(session, stdin, bound),
+                    call_stack,
+                    sink,
+                ),
+                sink,
+                all_stdout,
+                merged_io,
+            )
+            ended = statements[-1] if rest is None else statements[rest - 1]
+            echoed_row = last_row = ended.end_point[0]
+            i = (
+                len(children)
+                if rest is None
+                else children.index(statements[rest])
+            )
     while i < len(children):
         child = children[i]
 

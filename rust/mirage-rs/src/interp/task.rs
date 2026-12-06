@@ -95,9 +95,12 @@ pub enum Answer {
     /// The host let others run. `now_us` is the time it went on at, in
     /// epoch microseconds (0 for none), and `waiting` whether something
     /// waits for the host to run the next statement (a signal's trap).
+    /// `hidden` holds the names and the patterns a profile the session took
+    /// on meanwhile hides, which the statements after read as unset.
     Resumed {
         now_us: i64,
         waiting: bool,
+        hidden: Option<(Vec<String>, Vec<String>)>,
     },
     /// The subscript's text, None when the host failed, and the shell it
     /// held meanwhile.
@@ -165,6 +168,9 @@ struct Slot {
     /// What the statements run here wrote on stdout that the host has yet
     /// to land.
     wrote: Vec<u8>,
+    /// What a profile the session took on while the host let others run
+    /// hides, for the next statement run here to take on.
+    hidden: Option<(Vec<String>, Vec<String>)>,
 }
 
 /// Whether the host ran nothing to answer: it read a line off the input,
@@ -319,9 +325,21 @@ impl Host for Line {
             })
             .await
         {
-            Answer::Resumed { .. } => Ok(()),
+            Answer::Resumed { hidden, .. } => {
+                self.keep_hidden(hidden);
+                Ok(())
+            }
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no resumption")),
+        }
+    }
+}
+
+impl Line {
+    /// Keep what a profile taken on during a pause hides, for `hide`.
+    fn keep_hidden(&self, hidden: Option<(Vec<String>, Vec<String>)>) {
+        if hidden.is_some() {
+            self.slot.borrow_mut().hidden = hidden;
         }
     }
 }
@@ -460,12 +478,23 @@ impl Runs for Line {
             })
             .await
         {
-            Answer::Resumed { now_us, waiting } => {
+            Answer::Resumed {
+                now_us,
+                waiting,
+                hidden,
+            } => {
                 shell.vars.set_now(now_us);
+                self.keep_hidden(hidden);
                 Ok(waiting)
             }
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no resumption")),
+        }
+    }
+
+    fn hide(&mut self, shell: &mut Shell) {
+        if let Some((names, patterns)) = self.slot.borrow_mut().hidden.take() {
+            shell.vars.hide_vars(&names, &patterns);
         }
     }
 
@@ -1002,6 +1031,7 @@ mod tests {
                     task.answer(Answer::Resumed {
                         now_us: 0,
                         waiting: false,
+                        hidden: None,
                     });
                 }
                 Ask::Run { mut shell, .. } => {
@@ -1084,6 +1114,7 @@ mod tests {
                     task.answer(Answer::Resumed {
                         now_us: 0,
                         waiting: false,
+                        hidden: None,
                     });
                 }
                 Ask::Land { stdout, .. } => {

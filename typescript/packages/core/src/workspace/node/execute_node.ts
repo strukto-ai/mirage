@@ -87,6 +87,7 @@ import {
   handleCfor,
   handleFor,
   handleIf,
+  handleLine,
   handleSelect,
   handleWhile,
   isUnwinding,
@@ -1061,6 +1062,43 @@ async function loopCommandAdmitted(
 }
 
 /** Run a `for` or `select` over its expanded words. Mirrors Python's `_run_for`. */
+/**
+ * Run a line's statements on the session's shell (`handleLine`), writing
+ * where the line's loop gives. Mirrors Python's _walk_line.
+ */
+async function walkLine(
+  deps: ExecuteNodeDeps,
+  context: EvaluationContext,
+  callStack: CallStack,
+  statements: readonly TSNodeLike[],
+  stdin: ByteSource | null,
+  sink: JobConsole,
+): Promise<[ByteSource | null, IOResult, ExecutionNode, number | null]> {
+  const called: ExecuteNodeDeps = { ...deps, sink }
+  const stream = (
+    n: TSNodeLike,
+    s: EvaluationContext,
+    i: ByteSource | null,
+    cs: CallStack | null,
+    opts?: ExecuteNodeOpts,
+  ): Promise<RedirectResult> =>
+    executeNode(
+      withOpts(called, opts),
+      n,
+      s,
+      i,
+      cs,
+      opts?.ownDiagnostics !== false,
+      opts?.endsShell === true,
+    )
+  const run: BodyRun = (nodes, bound, leading, wrote) =>
+    executeBody(called, stream, nodes, context, stdin, callStack, bound, leading, wrote)
+  const claimants = new Map<string, Claimant | null>()
+  const admit: CommandAdmit = (name, words, statement, consumer) =>
+    loopCommandAdmitted(called, context, claimants, name, words, statement, consumer)
+  return handleLine(run, statements, context, called.executeFn, callStack, admit, stdin)
+}
+
 async function runFor(
   deps: ExecuteNodeDeps,
   kind: NodeKind,
@@ -1335,7 +1373,18 @@ async function executeNodeBody(
               options,
             )
         : recurse
-    return executeProgram(called, programRecurse, node, context, stdin, callStack, inline)
+    return executeProgram(
+      called,
+      programRecurse,
+      node,
+      context,
+      stdin,
+      callStack,
+      inline,
+      pending.length > 0
+        ? null
+        : (body, given, to) => walkLine(captured, context, callStack, body, given, to),
+    )
   }
 
   if (kind === NodeKind.COMMAND && !node.children.some((c) => c.type === NT.COMMAND_NAME)) {

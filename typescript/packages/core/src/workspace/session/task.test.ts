@@ -79,6 +79,28 @@ describe('drive', () => {
     }
   })
 
+  it('hides the names of a profile changed mid-loop from what runs next', async () => {
+    // A loop holds its shell for all its statements: the names a profile taken
+    // on while it paused hides are hidden from the next statement.
+    const ws = new Workspace({}, { maxEnv: null })
+    const session = ws.getSession(ws.defaultSessionId)
+    const hidden = { ...DEFAULT_VISIBILITY, vars: { names: ['TOKEN'], patterns: [] } }
+    try {
+      await ws.shell('shopt -s extglob; TOKEN=t')
+      seedVar(session, 'X', 'a'.repeat(50_000))
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const run = YieldBudget.prototype.run
+      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+        session.visibility = hidden
+        return run.call(this)
+      })
+      const result = await ws.shell('for i in 1; do x=${X//+(?)/x}; echo "${TOKEN-unset}"; done')
+      expect(DEC.decode(result.stdout)).toBe('unset\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('lets a policy read the session while a task waits', async () => {
     const ws = new Workspace({}, { maxEnv: null })
     const flagged = {

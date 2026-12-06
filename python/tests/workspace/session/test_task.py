@@ -95,6 +95,32 @@ async def test_a_profile_changed_mid_task_hides_its_names(monkeypatch):
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_a_profile_changed_mid_loop_hides_its_names_from_what_runs_next(
+    monkeypatch,
+):
+    # A loop holds its shell for all its statements: the names a profile
+    # taken on while it paused hides are hidden from the next statement.
+    ws = Workspace({}, max_env=None)
+    session = ws.get_session(ws.default_session_id)
+    hidden = Visibility(vars=HiddenVars(names=("TOKEN",)))
+
+    async def turn() -> None:
+        session.visibility = hidden
+        await asyncio.sleep(0)
+
+    try:
+        await ws.shell("shopt -s extglob; TOKEN=t")
+        seed_var(session, "X", "a" * 50_000)
+        monkeypatch.setattr(task_module, "task_turn", turn)
+        result = await ws.shell(
+            'for i in 1; do x=${X//+(?)/x}; echo "${TOKEN-unset}"; done'
+        )
+        assert await result.stdout_str() == "unset\n"
+    finally:
+        await ws.close()
+
+
 class _FlaggedSessions(Policy, SessionScopedMixin):
     def __init__(self, ws: Workspace) -> None:
         self.ws = ws

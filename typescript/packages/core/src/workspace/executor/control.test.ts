@@ -24,7 +24,17 @@ import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Namespace } from '../mount/namespace/namespace.ts'
 import { MountRegistry } from '../mount/registry.ts'
-import { type BodyRun, carried, executeBody, handleWhile, takeStdout } from './control.ts'
+import { parse } from '../../shell/parse/parse.ts'
+import { NodeType as NT } from '../../shell/types.ts'
+import { Workspace } from '../workspace/workspace.ts'
+import {
+  type BodyRun,
+  carried,
+  executeBody,
+  handleWhile,
+  quickLine,
+  takeStdout,
+} from './control.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
 import type { ExecuteNodeDeps } from './deps.ts'
 
@@ -140,5 +150,44 @@ describe('an exit carries a stream', () => {
     const exit = sig as ExitSignal
     expect(dec(await materialize(exit.stdout))).toBe('before\nprogram\n')
     expect([exit.exitCode, dec(exit.stderr)]).toEqual([3, 'said\n'])
+  })
+})
+
+describe('a line on the shell', () => {
+  const statements = (line: string): TSNodeLike[] =>
+    parse(line).namedChildren.filter((child) => child.type !== NT.COMMENT)
+
+  it('runs only when the shell runs every statement', async () => {
+    // The shell takes a line whose statements it runs itself, the host
+    // running nothing inside them: no `if` or `case`, whose lists the host may
+    // run, no `( )`, which the host forks, no `return` outside a function, no
+    // format printf cannot write, no call whose body runs a program, and
+    // nothing under an option or an ERR action that has the host watch every
+    // statement.
+    const ws = new Workspace({})
+    const session = ws.getSession(ws.defaultSessionId)
+    try {
+      await ws.shell('f() { echo $1; }; g() { cat /x; }')
+      for (const line of ['echo a; x=1; [ $x = 1 ]', 'f a; echo $(f b)']) {
+        expect(quickLine(session, statements(line)), line).toBe(true)
+      }
+      for (const line of [
+        '(true)',
+        'if [ a ]; then echo t; fi',
+        'return 1',
+        "printf '%5s' a",
+        'g',
+        'echo a | cat',
+        'cd /',
+      ]) {
+        expect(quickLine(session, statements(line)), line).toBe(false)
+      }
+      await ws.shell("trap 'echo E' ERR")
+      expect(quickLine(session, statements('echo a'))).toBe(false)
+      await ws.shell('trap - ERR; set -u')
+      expect(quickLine(session, statements('echo a'))).toBe(false)
+    } finally {
+      await ws.close()
+    }
   })
 })

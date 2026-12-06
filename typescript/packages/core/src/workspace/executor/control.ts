@@ -28,7 +28,14 @@ import { Recorder } from '../../shell/descriptors.ts'
 import { ArithError, ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import { traceLine } from '../../shell/xtrace.ts'
-import type { Item, Shell, ShellSlot, ShellTask, ShellTreeNode } from '../../rs/shell.ts'
+import {
+  type Item,
+  quick,
+  type Shell,
+  type ShellSlot,
+  type ShellTask,
+  type ShellTreeNode,
+} from '../../rs/shell.ts'
 import { type ParsedProgram, ProgramNode, shellNode } from '../../shell/parse/program.ts'
 import type { PathSpec } from '../../types.ts'
 import { wordText } from '../../types.ts'
@@ -393,6 +400,9 @@ class ConstructHost extends ExpandHost {
   // is read under, each read once.
   private readonly held: ParsedProgram | null
   private readonly commands = new Map<number, TSNodeLike>()
+  // The first of a line's statements the shell handed back, which the line's
+  // loop runs on from; null while it ran them all.
+  rest: number | null = null
 
   constructor(
     private readonly body: BodyRun,
@@ -403,6 +413,9 @@ class ConstructHost extends ExpandHost {
     word: TSNodeLike | null,
     private readonly admitCommand: CommandAdmit,
     private readonly stdin: ByteSource | null,
+    // The construct is a line, whose statements the shell hands back go to the
+    // line's own loop (`rest`).
+    private readonly line = false,
   ) {
     super(context, executeFn, callStack, word)
     this.bound = fd0Binding(context.session)
@@ -506,13 +519,19 @@ class ConstructHost extends ExpandHost {
       if (piped !== null) recordStatus(session, piped)
       if (status !== piped) recordStatus(session, status, true)
     }
+    this.context.frame.diagnostics.push(...said)
+    if (this.line && nodes.length === 0) {
+      // The shell runs nothing more of the line, so the line's loop runs the
+      // rest as it runs any line, once the shell ended.
+      this.rest = start
+      return [session.lastExitCode, '', 0, false]
+    }
     const statements =
       nodes.length > 0
         ? nodes.map((node) => this.statement(node))
         : start > 0
           ? (this.lists[index] ?? []).slice(start)
           : (this.lists[index] ?? [])
-    this.context.frame.diagnostics.push(...said)
     const leading = takeSaid(this.context)
     const list = (): Promise<RedirectResult> => this.body(statements, this.bound, leading)
     try {
@@ -558,6 +577,7 @@ async function runConstruct(
   word: TSNodeLike | null = null,
   framed = true,
   stdin: ByteSource | null = null,
+  line = false,
 ): Promise<ConstructHost> {
   const session = context.session
   if (framed) frame(session, callStack)
@@ -570,6 +590,7 @@ async function runConstruct(
     word,
     admitCommand,
     stdin,
+    line,
   )
   let outcome: Item
   try {
@@ -623,6 +644,59 @@ function finished(host: ConstructHost, label: string): RedirectResult {
 }
 
 /** Run `if`: each test in turn, then the branch the first passing one opens. */
+/**
+ * Whether the session's shell runs every one of a line's statements itself
+ * (`handleLine`) under the options and the ERR action set.
+ */
+export function quickLine(session: SessionState, body: readonly TSNodeLike[]): boolean {
+  const parsed = nodes(body)
+  return (
+    parsed.length === body.length &&
+    quick(
+      parsed,
+      session.functions,
+      session.shellOptions,
+      session.errTrap !== null && session.errTrap !== '',
+    )
+  )
+}
+
+/**
+ * Run a line's statements on the session's shell, which runs every one of
+ * them itself: `:`, `echo`, `printf`, tests, assignments, calls. It may still
+ * hand one back as it goes (one a policy refuses, a call whose body it cannot
+ * run), and the line's loop runs the statements from that one on, at the
+ * index returned with what the shell wrote, 0 when it ran none; null once all
+ * ran.
+ */
+export async function handleLine(
+  run: BodyRun,
+  body: readonly TSNodeLike[],
+  context: EvaluationContext,
+  executeFn: ExecuteFn,
+  callStack: CallStack | null,
+  admitCommand: CommandAdmit,
+  stdin: ByteSource | null = null,
+): Promise<[ByteSource | null, IOResult, ExecutionNode, number | null]> {
+  const session = context.session
+  const host = await runConstruct(
+    (shell) => shell.runList(statements(session, [body])),
+    run,
+    [body],
+    context,
+    executeFn,
+    callStack,
+    admitCommand,
+    null,
+    true,
+    stdin,
+    true,
+  )
+  const io = host.mergedIo
+  const node = new ExecutionNode({ command: '', exitCode: io.exitCode })
+  return [chainStreams(host.allStdout), io, node, host.rest]
+}
+
 export async function handleIf(
   run: BodyRun,
   branches: readonly [TSNodeLike[], TSNodeLike[]][],

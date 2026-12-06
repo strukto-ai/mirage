@@ -230,7 +230,7 @@ async def drive(
     try:
         failure: BaseException | None = None
         records = host.session.vars
-        shown = host.session.visibility
+        shown = told = host.session.visibility
         while (ask := task.step()) is not None:
             if ask[0] == "read":
                 task.answer_read(host.read())
@@ -336,14 +336,21 @@ async def drive(
                     case ("pause", _):
                         await task_turn()
                         await while_paused()
-                        # The clock it goes on at, and whether a signal's
-                        # trap waits for the next statement to end.
+                        # The clock it goes on at, whether a signal's trap
+                        # waits for the next statement to end, and what a
+                        # profile taken on meanwhile hides, which the copy
+                        # lent took and the next statement takes.
                         session = host.session
+                        hidden = None
+                        if session.visibility is not told:
+                            told = session.visibility
+                            hidden = session.hidden_vars()
                         answer = partial(
                             task.answer_resumed,
                             int(system_now() * MICROS),
                             bool(session.pending_signals)
                             and not session.signal_trap_running,
+                            hidden,
                         )
             except BaseException as exc:
                 failure = exc

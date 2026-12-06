@@ -21,7 +21,11 @@ from typing import Any
 from mirage.commands.cli.types import CLI
 from mirage.commands.cli.walk import leaf_options, walk
 from mirage.commands.spec.types import ValueType
-from mirage.context.session_context import current_caller, session_access
+from mirage.context.session_context import (
+    current_caller,
+    is_program_invocation,
+    session_access,
+)
 from mirage.io.types import ByteSource
 from mirage.io.yield_budget import YieldBudget
 from mirage.policy import (
@@ -1167,10 +1171,6 @@ async def loop_command_held(
         session.return_trap or session.env.get("FUNCNEST") is not None
     ):
         return True
-    if session.aliases or session._alias_view or session._alias_marks:
-        return True
-    if session.exec_stdout is not None:
-        return True
     if session.terminal_output:
         limit = resolve_limit(
             name,
@@ -1181,11 +1181,37 @@ async def loop_command_held(
             limit.max_lines is not None or limit.max_bytes is not None
         ):
             return True
+    if lookup(name, session, registry, routing) is not consumer:
+        return True
+    return await commands_held(session, registry, routing)
+
+
+async def commands_held(
+    session: SessionState,
+    registry: MountRegistry,
+    routing: RouteDecision[RuntimeIdentity] | None,
+) -> bool:
+    """Whether every command the shell runs itself takes the command path,
+    whatever its name (``loop_command_held``): the line runs as a program
+    (``env``, ``xargs``, ``find -exec``), whose head is the program and not
+    the builtin, the session holds an alias, an ``exec`` bound its stdout,
+    the shell ignores PIPE, a machine is named for the line, or a post
+    method watches a command's run.
+
+    Args:
+        session (SessionState): the session running the line.
+        registry (MountRegistry): registry holding the policies.
+        routing (RouteDecision | None): the line's placement.
+    """
+    if is_program_invocation(session):
+        return True
+    if session.aliases or session._alias_view or session._alias_marks:
+        return True
+    if session.exec_stdout is not None:
+        return True
     if SIGPIPE in ignored_signals(session):
         return True
     if routing is not None and routing.machine is not None:
-        return True
-    if lookup(name, session, registry, routing) is not consumer:
         return True
     policies = registry.policies
     sid = session.session_id

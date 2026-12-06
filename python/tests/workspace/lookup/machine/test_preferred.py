@@ -76,12 +76,12 @@ async def test_a_line_asks_who_holds_its_folder_once():
     )
     await ws.shell("cd /tmp/only")
     start = len(first.lines)
-    await ws.shell("echo 1")
-    one_echo = len(first.lines) - start
+    await ws.shell("pwd")
+    one_pwd = len(first.lines) - start
     start = len(first.lines)
-    await ws.shell("echo 1; echo 2; echo 3; echo 4")
-    assert one_echo > 0
-    assert len(first.lines) - start == one_echo
+    await ws.shell("pwd; pwd; pwd; pwd")
+    assert one_pwd > 0
+    assert len(first.lines) - start == one_pwd
     await ws.close()
 
 

@@ -21,6 +21,7 @@ from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.context.session_context import reset_caller, set_program_invocation
 from mirage.io import IOResult
 from mirage.machine.handle import MachineHandle
 from mirage.policy import (
@@ -47,6 +48,7 @@ from mirage.workspace.node.admission import (
     Admitted,
     Refused,
     admit,
+    commands_held,
     loop_command_gate,
     loop_command_held,
 )
@@ -1789,5 +1791,24 @@ async def test_a_profile_rule_on_another_command_leaves_a_test_unread(
             b"rm: Permission denied\n",
             126,
         )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_every_command_of_a_line_run_as_a_program_is_held():
+    # `env`, `xargs` and `find -exec` exec their command: the line's head
+    # is the program, never the builtin the shell would run itself.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        session = ws._session_mgr.get(ws._session_mgr.default_id)
+        assert not await commands_held(session, ws._registry, None)
+        token = set_program_invocation(session)
+        try:
+            assert await commands_held(session, ws._registry, None)
+        finally:
+            reset_caller(token)
+        await ws.shell("alias l=ls")
+        assert await commands_held(session, ws._registry, None)
     finally:
         await ws.close()

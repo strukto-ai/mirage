@@ -37,7 +37,7 @@ import { expandingAliases } from '../executor/builtins/alias/alias.ts'
 import { divertStatement, divertedFile } from '../executor/builtins/exec/index.ts'
 import type { ExecuteNodeFn } from '../executor/command/types.ts'
 import type { ExecuteNodeDeps } from '../executor/deps.ts'
-import { carried, isUnwinding, LoopSignal, type Unwinding } from '../executor/control.ts'
+import { carried, isUnwinding, LoopSignal, quickLine, type Unwinding } from '../executor/control.ts'
 import { handleBackground, runProgram as runForked } from '../executor/background.ts'
 import {
   asWritten,
@@ -57,6 +57,7 @@ import type { ExecuteFn } from '../expand/types.ts'
 import type { LineHistory } from '../history/line.ts'
 import type { SessionState } from '../session/session.ts'
 import { ExecutionNode } from '../types.ts'
+import { commandsHeld } from './admission.ts'
 import { isControlFlowError } from '../workspace/failure.ts'
 
 /** Forward ordinary output while retaining chunks needing descriptor routing. */
@@ -163,6 +164,16 @@ async function drained([source, io, ran]: RedirectResult): Promise<RedirectResul
 }
 
 /**
+ * Runs a line's statements on the session's shell (`handleLine`): the
+ * statements, what they read and where they write.
+ */
+export type LineWalk = (
+  statements: readonly TSNodeLike[],
+  stdin: ByteSource | null,
+  sink: JobConsole,
+) => Promise<[ByteSource | null, IOResult, ExecutionNode, number | null]>
+
+/**
  * Execute program node (root / semicolon-separated).
  *
  * `deps.dispatch` is the dispatcher, threaded so an active `exec` redirect
@@ -182,7 +193,9 @@ async function drained([source, io, ran]: RedirectResult): Promise<RedirectResul
  * input line once, as the first statement on it runs, from the line after
  * the last one echoed, comments and blank lines included, so `set -v; echo
  * a` echoes nothing. An ERROR node, the rest of a line the parser refused,
- * is skipped.
+ * is skipped. A line whose statements the session's shell runs every one of
+ * itself runs there through `walk`, as one statement, the loop running on
+ * from any statement the shell hands back.
  */
 export async function executeProgram(
   deps: ExecuteNodeDeps,
@@ -192,6 +205,7 @@ export async function executeProgram(
   stdin: ByteSource | null,
   callStack: CallStack | null,
   inline = false,
+  walk: LineWalk | null = null,
 ): Promise<RedirectResult> {
   const session = context.session
   // Every program loop is one parse, which is the unit bash's alias rule
@@ -225,6 +239,7 @@ export async function executeProgram(
       callStack,
       root ? session.terminal : null,
       inline,
+      walk,
     )
   } finally {
     ;[session.parseCurrent, session.parseRow, session.lineRow, session.lineRows, session.lineNode] =
@@ -245,6 +260,7 @@ async function runProgram(
   callStack: CallStack | null,
   own: StreamOwner | null = null,
   inline = false,
+  walk: LineWalk | null = null,
 ): Promise<RedirectResult> {
   const session = context.session
   const { dispatch, jobTable, executeFn } = deps
@@ -275,6 +291,64 @@ async function runProgram(
   let lastRow = -1
 
   let i = 0
+  const statements =
+    walk !== null && refused === null && reading === null
+      ? children.filter((child) => child.isNamed === true && child.type !== NT.COMMENT)
+      : []
+  if (
+    walk !== null &&
+    statements.length > 0 &&
+    quickLine(session, statements) &&
+    !(await commandsHeld(session, deps.registry, context.frame.routing))
+  ) {
+    const recorder = new StatementRecorder(session, sink)
+    recorder.outputFile = divertedFile(session, sink)
+    const leave = recordJobs(session, recorder)
+    let rest: number | null
+    try {
+      const [stdout, io, walked, handed] = await recording(recorder, () =>
+        walk(statements, statementStdin(session, stdin, bound), recorder),
+      )
+      rest = handed
+      if (rest !== 0) {
+        lastExec = walked
+        ran.push(walked)
+        if (rest === null) recordStatus(session, io.exitCode, true)
+        const first = statements[0]
+        const written = await divertStatement(
+          dispatch,
+          session,
+          await statementOutput(recorder, stdout, io, own, sink),
+          io,
+          first ?? node,
+          '',
+        )
+        mergedIo = await land(written, sink, allStdout, mergedIo)
+        mergedIo = await mergedIo.merge(io)
+      }
+      mergedIo = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
+    } finally {
+      leave()
+    }
+    if (rest !== 0) {
+      mergedIo = await land(
+        await runSignalTraps(
+          executeFn,
+          session,
+          statementStdin(session, stdin, bound),
+          callStack,
+          sink,
+        ),
+        sink,
+        allStdout,
+        mergedIo,
+      )
+      const ended = rest === null ? statements[statements.length - 1] : statements[rest - 1]
+      echoedRow = lastRow = ended?.endPosition?.row ?? lastRow
+      const next = rest === null ? undefined : statements[rest]
+      i = next === undefined ? children.length : children.indexOf(next)
+    }
+  }
   while (i < children.length) {
     const child = children[i]
     if (child === undefined) break

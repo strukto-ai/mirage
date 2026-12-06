@@ -7,7 +7,7 @@ use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyTuple};
 use streams::arith;
 use streams::interp::builtin::{self, Unsetting};
 use streams::interp::codec::Item;
-use streams::interp::control::{Arm, Construct, Ran, Slot};
+use streams::interp::control::{self, Arm, Construct, Ran, Slot};
 use streams::interp::declare::{Declaration, Marking, Operand};
 use streams::interp::expand::Substitution;
 use streams::interp::host::{self, Held};
@@ -846,6 +846,51 @@ impl Shell {
         )
     }
 
+    /// Whether a construct runs every one of a line's `statements` itself,
+    /// `functions` the session's definitions by name, its `set -o` options
+    /// on in `options`, and `err_trap` whether an ERR action is set.
+    #[staticmethod]
+    fn quick(
+        statements: Vec<PyRef<'_, ShellNode>>,
+        functions: Bound<'_, PyDict>,
+        options: Bound<'_, PyDict>,
+        err_trap: bool,
+    ) -> PyResult<bool> {
+        let Some(first) = statements.first() else {
+            return Ok(false);
+        };
+        let names = functions
+            .iter()
+            .map(|(name, source)| Ok((bytes_of(&name)?, bytes_of(&source)?)))
+            .collect::<PyResult<Vec<_>>>()?;
+        let nodes: Vec<usize> = statements.iter().map(|node| node.index as usize).collect();
+        let option = |name: &str| {
+            options
+                .get_item(name)
+                .ok()
+                .flatten()
+                .is_some_and(|on| on.is_truthy().unwrap_or(false))
+        };
+        Ok(control::quick(
+            &first.tree,
+            &nodes,
+            &names,
+            option,
+            err_trap,
+        ))
+    }
+
+    /// Run a line's statements once, in order.
+    fn run_list(slf: &Bound<'_, Self>, statements: ListNodes<'_>) -> PyResult<ShellTask> {
+        let (tree, statements) = statements_in(&statements);
+        start_construct(
+            slf,
+            tree.unwrap_or_else(no_tree),
+            Construct::List { body: 0 },
+            statements,
+        )
+    }
+
     /// Run a `declare`, `typeset` or `local` statement: `operands` each a
     /// word, or `(name, append, items)` for an array literal.
     #[allow(clippy::too_many_arguments)]
@@ -1444,14 +1489,22 @@ impl ShellTask {
 
     /// The host let others run; `clock` is the time it went on at, in
     /// epoch microseconds (0 for no clock), and `waiting` whether a
-    /// signal's trap waits for it to run the next statement.
-    #[pyo3(signature = (clock=0, waiting=false))]
-    fn answer_resumed(&mut self, py: Python<'_>, clock: i64, waiting: bool) -> PyResult<()> {
+    /// signal's trap waits for it to run the next statement; `hidden` the
+    /// names and patterns a profile the session took on meanwhile hides.
+    #[pyo3(signature = (clock=0, waiting=false, hidden=None))]
+    fn answer_resumed(
+        &mut self,
+        py: Python<'_>,
+        clock: i64,
+        waiting: bool,
+        hidden: Option<(Vec<String>, Vec<String>)>,
+    ) -> PyResult<()> {
         self.answer(
             py,
             Answer::Resumed {
                 now_us: clock,
                 waiting,
+                hidden,
             },
         )
     }

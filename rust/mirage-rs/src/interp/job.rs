@@ -129,7 +129,8 @@ mod tests {
         assert!(
             job.answer(Answer::Resumed {
                 now_us: 0,
-                waiting: false
+                waiting: false,
+                hidden: None,
             })
             .is_none()
         );

@@ -15,6 +15,7 @@
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
+from mirage.workspace.node import execute_node
 
 
 async def _workspace() -> Workspace:
@@ -53,3 +54,44 @@ async def test_eager_error_respells_relative_operand():
     assert (io.stderr or b"").decode() == (
         "cat: sub/missing.txt: No such file or directory\n"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_quick_line_runs_on_the_shell_and_hands_back_what_it_cannot(
+    monkeypatch,
+):
+    # A line of quick statements runs on the shell; `read` with no line
+    # ready goes back mid-line, and the line's own loop runs on from it,
+    # what ran before kept in its place.
+    handed: list[int | None] = []
+    real = execute_node.handle_line
+
+    async def spy(*args, **kwargs):
+        ran = await real(*args, **kwargs)
+        handed.append(ran[3])
+        return ran
+
+    monkeypatch.setattr(execute_node, "handle_line", spy)
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        whole = await ws.shell('x=1; echo "a$x"; [ $x = 1 ]; echo $?')
+        part = await ws.shell("echo b; read r; echo c$? $x")
+        assert handed == [None, 1]
+        assert (whole.stdout, whole.exit_code) == (b"a1\n0\n", 0)
+        assert (part.stdout, part.exit_code) == (b"b\nc1 1\n", 0)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_program_line_runs_its_head_as_the_program():
+    # `env` and `xargs` exec their command, so the line they run is no
+    # shell's: printf there is the program, which warns of what is left.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        for line in ("env printf 'x\\n' a", "echo a | xargs printf 'x\\n'"):
+            io = await ws.shell(line)
+            assert io.stdout == b"x\n", line
+            assert b"excess arguments" in (io.stderr or b""), line
+    finally:
+        await ws.close()

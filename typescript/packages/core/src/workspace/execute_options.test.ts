@@ -899,9 +899,11 @@ describe('execute({ sink }): streaming output to a console', () => {
   })
 
   it('emits each statement of a compound line as its own chunk', async () => {
+    // Each statement the host runs lands as it ends. A line the shell runs
+    // whole (quick statements, none waiting on anything) lands at once.
     const ws = makeWs()
     const console_ = new JobConsole()
-    await ws.shell('echo a; echo b; echo c', { sink: console_ })
+    await ws.shell('echo a >&1; echo b >&1; echo c >&1', { sink: console_ })
     const [chunks] = await console_.readFrom(0)
     const stdout = chunks.filter((c) => c.channel === Channel.STDOUT)
     expect(stdout.length).toBe(3)
