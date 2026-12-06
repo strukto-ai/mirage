@@ -30,6 +30,7 @@ import { TABLES, buildRows, saveState } from './store/save.ts'
 
 import { parseDriveQuery, matchQuery } from './drive/query.ts'
 import { createDriveItem } from './drive/item.ts'
+import { SLIDE_MIME } from './wire/mime.ts'
 import { pdfOf, pdfText } from './drive/pdf.ts'
 import { matchesQ } from './calendar/event.ts'
 import { gmailQuery } from './gmail/query.ts'
@@ -505,13 +506,36 @@ async function compatibilityHttp(at: string): Promise<void> {
     obj((await api(`${presentations}/ab__cd`, 't1')).body).title ?? null,
     'Split',
   )
-  const ahead = await post(presentations, 't1', { title: 'Ahead', presentationId: 'pres0002' })
+  const ahead = await post(presentations, 't1', {
+    title: 'Ahead',
+    presentationId: 'pres0000000000000000000000000000000000000002',
+  })
   check('HTTP Slides pins an id the mint would reach', ahead.status === 200)
   const minted = [
     obj((await post(presentations, 't1', { title: 'M1' })).body).presentationId ?? null,
     obj((await post(presentations, 't1', { title: 'M2' })).body).presentationId ?? null,
   ]
-  eq('HTTP Slides mints past a pinned id', minted, ['pres0001', 'pres0003'])
+  eq('HTTP Slides mints past a pinned id', minted, [
+    'pres0000000000000000000000000000000000000001',
+    'pres0000000000000000000000000000000000000003',
+  ])
+  const fifth = 'pres0000000000000000000000000000000000000005'
+  const pinnedFifth = await post(presentations, 't1', { title: 'Fifth', presentationId: fifth })
+  check('HTTP Slides pins the id a Drive create would reach', pinnedFifth.status === 200)
+  const viaDrive = []
+  for (const name of ['D1', 'D2']) {
+    const made = await post(`${base}/drive/v3/files`, 't1', { name, mimeType: SLIDE_MIME })
+    viaDrive.push(obj(made.body).id ?? null)
+  }
+  eq('HTTP Drive mints a presentation past a pinned id', viaDrive, [
+    'pres0000000000000000000000000000000000000004',
+    'pres0000000000000000000000000000000000000006',
+  ])
+  eq(
+    'HTTP Drive keeps the pinned deck',
+    obj((await api(`${presentations}/${fifth}`, 't1')).body).title ?? null,
+    'Fifth',
+  )
   const written = await api(
     `${base}/v4/spreadsheets/${id}/values/Sheet1!A1?valueInputOption=USER_ENTERED`,
     't1',
@@ -1884,9 +1908,16 @@ async function main(): Promise<void> {
     // ---- extras: the two states no API call can produce
     check('extras seed a form', (await reset(at, seed)) === 200)
     eq('the seeded form is a Drive file', await fileNames(at, 't1'), ['Recall Survey'])
-    const form = await api(`${at}/v1/forms/form0001`, 't1')
-    eq('whose formId is its Drive file id', String(obj(form.body).formId), 'form0001')
-    const responses = await api(`${at}/v1/forms/form0001/responses`, 't1')
+    const form = await api(`${at}/v1/forms/form0000000000000000000000000000000000000001`, 't1')
+    eq(
+      'whose formId is its Drive file id',
+      String(obj(form.body).formId),
+      'form0000000000000000000000000000000000000001',
+    )
+    const responses = await api(
+      `${at}/v1/forms/form0000000000000000000000000000000000000001/responses`,
+      't1',
+    )
     eq('readable through responses.list', field(obj(responses.body).responses, 'responseId'), [
       'resp1',
     ])
@@ -1931,7 +1962,7 @@ async function main(): Promise<void> {
     ])
     check(
       'the document minted from the persisted counter',
-      String(obj(made.body).documentId) === 'doc0001',
+      String(obj(made.body).documentId) === 'doc00000000000000000000000000000000000000001',
       String(obj(made.body).documentId),
     )
 
@@ -1979,10 +2010,10 @@ async function main(): Promise<void> {
     eq('the copy holds the seeded rows', await fileNames(rc, 't1'), ['Recall Survey'])
     const copied = await post(`${rc}/v1/forms`, 't1', { info: { title: 'Fresh' } })
     // The whole reason Counter is a table. An in-memory minter restarts at zero
-    // inside the copy and hands out form0001, which the copied rows already use.
+    // inside the copy and hands out form0000000000000000000000000000000000000001, which the copied rows already use.
     check(
       'a mint counter survives into the copy',
-      String(obj(copied.body).formId) === 'form0002',
+      String(obj(copied.body).formId) === 'form0000000000000000000000000000000000000002',
       String(obj(copied.body).formId),
     )
     const direct = await post(`${ra}/v1/forms`, 't1', { info: { title: 'Fresh' } })

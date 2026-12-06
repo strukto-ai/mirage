@@ -91,6 +91,22 @@ function recordLines(text: string, need: { id: boolean; fields: boolean }): Json
   return rows
 }
 
+/**
+ * The records piped to the line, refused when there are none. Empty input is
+ * no records: a line whose stdin is `/dev/null`, as every command an agent
+ * runs without a terminal has, is refused as a line with no stdin is, never
+ * answered as zero records written.
+ */
+async function stdinRecords(
+  ctx: Context,
+  need: { id: boolean; fields: boolean },
+  missing: string,
+): Promise<JsonObject[]> {
+  const rows = ctx.stdin === null ? [] : recordLines(await stdinText(ctx.stdin), need)
+  if (rows.length === 0) throw new UsageError(missing)
+  return rows
+}
+
 /** The cells with every computed field of the table taken out. */
 async function writable(
   accessor: AirtableAccessor,
@@ -143,12 +159,14 @@ async function recordCreateBody(
   let piped = false
   if (fields !== undefined) {
     cells = [jsonObject('--fields', fields)]
-  } else if (ctx.stdin !== null) {
-    const rows = recordLines(await stdinText(ctx.stdin), { id: false, fields: true })
-    cells = rows.map((row) => row.fields as JsonObject)
-    piped = rows.length > 0
   } else {
-    throw new UsageError('--fields or records on stdin are required')
+    const rows = await stdinRecords(
+      ctx,
+      { id: false, fields: true },
+      '--fields or records on stdin are required',
+    )
+    cells = rows.map((row) => row.fields as JsonObject)
+    piped = true
   }
   const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
   if (piped) cells = await writable(accessor, baseId, table, cells)
@@ -179,13 +197,15 @@ async function recordUpdateBody(
   if (recordId !== null && fields !== undefined) {
     ids = [recordId]
     cells = [jsonObject('--fields', fields)]
-  } else if (ctx.stdin !== null) {
-    const rows = recordLines(await stdinText(ctx.stdin), { id: true, fields: true })
+  } else {
+    const rows = await stdinRecords(
+      ctx,
+      { id: true, fields: true },
+      'RECORD --fields or records on stdin are required',
+    )
     ids = rows.map((row) => String(row.record_id))
     cells = rows.map((row) => row.fields as JsonObject)
-    piped = rows.length > 0
-  } else {
-    throw new UsageError('RECORD --fields or records on stdin are required')
+    piped = true
   }
   const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
   if (piped) cells = await writable(accessor, baseId, table, cells)
@@ -205,11 +225,13 @@ async function recordDeleteBody(
   let recordIds: string[]
   if (texts.length > 0) {
     recordIds = [...texts]
-  } else if (ctx.stdin !== null) {
-    const rows = recordLines(await stdinText(ctx.stdin), { id: true, fields: false })
-    recordIds = rows.map((row) => String(row.record_id))
   } else {
-    throw new UsageError('RECORD or records on stdin are required')
+    const rows = await stdinRecords(
+      ctx,
+      { id: true, fields: false },
+      'RECORD or records on stdin are required',
+    )
+    recordIds = rows.map((row) => String(row.record_id))
   }
   const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
   const batches = deleteRecords(accessor, baseId, fl.asStr('table', ''), recordIds)

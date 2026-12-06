@@ -244,6 +244,12 @@ describe('airtable write verbs', () => {
     [`airtable record update ${AT} --fields '{}'`, 'RECORD is required with --fields'],
     [`airtable record update ${AT}`, 'RECORD --fields or records on stdin are required'],
     [`airtable record delete ${AT}`, 'RECORD or records on stdin are required'],
+    [`printf '' | airtable record create ${AT}`, '--fields or records on stdin are required'],
+    [
+      `printf '' | airtable record update ${AT}`,
+      'RECORD --fields or records on stdin are required',
+    ],
+    [`printf '\\n' | airtable record delete ${AT}`, 'RECORD or records on stdin are required'],
     [`airtable comment add ${AT} ${FIRST}`, '--text or text on stdin is required'],
     [`airtable comment add ${AT} ${FIRST} --text ''`, 'the comment text is empty'],
     [`airtable comment add ${AT} --text hi`, 'the following arguments are required: RECORD'],

@@ -240,6 +240,24 @@ async def resolve_project_id(
     raise enoent(project_name)
 
 
+async def piped_text(stdin: ByteSource | None) -> str | None:
+    """Free text piped to the line, or None when nothing was piped.
+
+    Empty input counts as nothing piped: a line whose stdin is
+    ``/dev/null``, as every command an agent runs without a terminal
+    has, must not set a description or a comment body to "". The
+    pipe's trailing newline (``echo body | ...``) is not part of the
+    text.
+
+    Args:
+        stdin (ByteSource | None): the line's stdin.
+    """
+    if stdin is None:
+        return None
+    text = (await materialize(stdin)).decode(errors="replace").rstrip("\n")
+    return text or None
+
+
 async def text_or_stdin(
     inline_text: str | None,
     stdin: ByteSource | None,
@@ -257,9 +275,24 @@ async def text_or_stdin(
     """
     if inline_text:
         return inline_text
-    if stdin is not None:
-        raw = await materialize(stdin)
-        # Piped text ends with the pipe's newline (echo body | ...);
-        # the API body should not.
-        return raw.decode(errors="replace").rstrip("\n")
-    raise ValueError(error_message)
+    text = await piped_text(stdin)
+    if text is None:
+        raise ValueError(error_message)
+    return text
+
+
+async def description_of(
+    inline_text: str | None, stdin: ByteSource | None
+) -> str | None:
+    """An issue's new description, or None to leave it as it is.
+
+    The flag is the text as given, so ``--description ''`` clears it;
+    stdin is read only when the flag is absent.
+
+    Args:
+        inline_text (str | None): the ``--description`` flag.
+        stdin (ByteSource | None): the line's stdin.
+    """
+    if inline_text is not None:
+        return inline_text
+    return await piped_text(stdin)

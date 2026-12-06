@@ -291,6 +291,18 @@ async def test_comment_add_takes_text_or_stdin(airtable_ws, airtable_account):
             "RECORD or records on stdin are required",
         ),
         (
+            f"printf '' | airtable record create {AT}",
+            "--fields or records on stdin are required",
+        ),
+        (
+            f"printf '' | airtable record update {AT}",
+            "RECORD --fields or records on stdin are required",
+        ),
+        (
+            f"printf '\\n' | airtable record delete {AT}",
+            "RECORD or records on stdin are required",
+        ),
+        (
             f"airtable comment add {AT} {FIRST}",
             "--text or text on stdin is required",
         ),

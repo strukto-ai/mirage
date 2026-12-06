@@ -76,17 +76,30 @@ model WorkflowState {
   @@index([tenant, teamId])
 }
 
+// A label with no team is the workspace's: every team lists it and any
+// issue may carry it, as Linear's team.labels answers a team's own labels
+// and then the workspace's. The fixture gives those at its top level.
 model Label {
   tenant String
   id     String
-  teamId String
+  teamId String?
   name   String?
   color  String?
   seq    Int
-  team   Team    @relation(fields: [tenant, teamId], references: [tenant, id])
+  team   Team?   @relation(fields: [tenant, teamId], references: [tenant, id])
 
   @@id([tenant, id])
   @@index([tenant, teamId])
+}
+
+// The workspace itself, one row a tenant: its url key spells every link
+// the fake mints. A fixture with no organization gets config's URL_KEY.
+model Organization {
+  tenant String
+  urlKey String
+  name   String?
+
+  @@id([tenant])
 }
 
 model User {

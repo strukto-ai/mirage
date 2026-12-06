@@ -189,6 +189,27 @@ async def test_closed_refuses_what_is_no_boolean(trello_account):
 
 
 @pytest.mark.asyncio
+async def test_empty_stdin_is_no_text(trello_account):
+    """An agent's commands read /dev/null: that neither clears a
+    description nor posts an empty comment."""
+    accessor = trello_account.accessor()
+    card = await _write(
+        "card create", accessor, {"list_id": "l1", "name": "kept"}, b"desc"
+    )
+    renamed = await _write(
+        "card update",
+        accessor,
+        {"card_id": card["card_id"], "name": "renamed"},
+        stdin=b"",
+    )
+    assert (renamed["card_name"], renamed["desc"]) == ("renamed", "desc")
+    with pytest.raises(ValueError, match="text is required"):
+        await _write(
+            "card comment", accessor, {"card_id": card["card_id"]}, b""
+        )
+
+
+@pytest.mark.asyncio
 async def test_a_required_flag_and_a_missing_text_are_refused(trello_account):
     accessor = trello_account.accessor()
     with pytest.raises(ValueError, match="--list_id is required"):

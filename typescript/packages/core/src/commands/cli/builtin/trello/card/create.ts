@@ -21,7 +21,7 @@ import type { PathSpec } from '../../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { requireList } from '../scope.ts'
-import { fileOperand, requiredFlag, resolveTextInput } from '../util.ts'
+import { optionalTextInput, requiredFlag } from '../util.ts'
 
 export async function create(
   accessor: TrelloAccessor,
@@ -32,23 +32,12 @@ export async function create(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const listId = requiredFlag(fl, 'list_id')
   const name = requiredFlag(fl, 'name')
-  let desc: string | undefined
-  if (
-    fl.asStr('desc') !== undefined ||
-    fileOperand(fl, 'desc_file') !== null ||
-    ctx.stdin !== null
-  ) {
-    desc = await resolveTextInput(ctx, fl, {
-      value: 'desc',
-      file: 'desc_file',
-      errorMessage: 'desc is required',
-    })
-  }
+  const desc = await optionalTextInput(ctx, fl, { value: 'desc', file: 'desc_file' })
   await requireList(accessor, listId)
   const card = await cardCreate(accessor.transport, {
     listId,
     name,
-    ...(desc !== undefined ? { desc } : {}),
+    ...(desc !== null ? { desc } : {}),
   })
   return [compactJsonBytes(normalizeCard(card)), new IOResult()]
 }

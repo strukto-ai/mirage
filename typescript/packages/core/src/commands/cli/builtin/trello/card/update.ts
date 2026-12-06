@@ -21,7 +21,7 @@ import type { PathSpec } from '../../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { requireCard } from '../scope.ts'
-import { boolFlag, fileOperand, requiredFlag, resolveTextInput } from '../util.ts'
+import { boolFlag, optionalTextInput, requiredFlag } from '../util.ts'
 
 export async function update(
   accessor: TrelloAccessor,
@@ -32,25 +32,14 @@ export async function update(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const cardId = requiredFlag(fl, 'card_id')
   const name = fl.asStr('name') ?? null
-  let desc: string | undefined
-  if (
-    fl.asStr('desc') !== undefined ||
-    fileOperand(fl, 'desc_file') !== null ||
-    ctx.stdin !== null
-  ) {
-    desc = await resolveTextInput(ctx, fl, {
-      value: 'desc',
-      file: 'desc_file',
-      errorMessage: 'desc is required',
-    })
-  }
+  const desc = await optionalTextInput(ctx, fl, { value: 'desc', file: 'desc_file' })
   const closed = boolFlag(fl, 'closed')
   const due = fl.asStr('due') ?? null
   await requireCard(accessor, cardId)
   const card = await cardUpdate(accessor.transport, {
     cardId,
     ...(name !== null ? { name } : {}),
-    ...(desc !== undefined ? { desc } : {}),
+    ...(desc !== null ? { desc } : {}),
     ...(closed !== null ? { closed } : {}),
     ...(due !== null ? { due } : {}),
   })

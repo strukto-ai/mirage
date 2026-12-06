@@ -26,15 +26,17 @@ export type C = PrismaClient
 // that several recorded outputs spell out.
 export const WRITE_STAMP = '2026-06-19T00:00:00.000Z'
 
-export const ISSUE_URL_BASE = 'https://linear.app/strukto/issue'
+// The workspace's url key when the fixture names no organization: Linear
+// links an issue as https://linear.app/<urlKey>/issue/<KEY>/<title slug>.
+export const URL_KEY = 'strukto'
 
-// The single shared counter is linear's own behaviour: creating a comment
-// advances the number the next issue gets (iss_new_1, cmt_new_2, iss_new_3),
-// which is what 'global' means here.
+// Linear's ids are UUIDs. The single shared counter is linear's own
+// behaviour: creating a comment advances the number the next issue's id is
+// drawn from, which is what 'global' means here.
 export const config = parseConfig({
   service: 'linear',
   schema: schemaFor('linear'),
   tenantKind: 'pk-column',
   mintSharing: 'global',
-  mintFormat: '{kind}_new_{n}',
+  mintFormat: '{uuid}',
 })

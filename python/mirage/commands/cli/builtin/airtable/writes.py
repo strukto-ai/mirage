@@ -94,6 +94,33 @@ def record_lines(text: str, *, need_id: bool, need_fields: bool) -> Rows:
     return rows
 
 
+async def stdin_records(
+    ctx: Context, *, need_id: bool, need_fields: bool, missing: str
+) -> Rows:
+    """The records piped to the line, refused when there are none.
+
+    Empty input is no records: a line whose stdin is ``/dev/null``, as
+    every command an agent runs without a terminal has, is refused as a
+    line with no stdin is, never answered as zero records written.
+
+    Args:
+        ctx (Context): the leaf's context.
+        need_id (bool): each line must carry ``record_id``.
+        need_fields (bool): each line must carry ``fields``.
+        missing (str): the usage error when no record is given.
+    """
+    rows: Rows = []
+    if ctx.stdin is not None:
+        rows = record_lines(
+            await stdin_text(ctx.stdin),
+            need_id=need_id,
+            need_fields=need_fields,
+        )
+    if not rows:
+        raise UsageError(missing)
+    return rows
+
+
 async def writable(
     accessor: AirtableAccessor, base_id: str, table: str, cells: Rows
 ) -> Rows:
@@ -154,13 +181,14 @@ async def _record_create_body(
     rows: Rows | None = None
     if fields is not None:
         cells = [json_object("--fields", fields)]
-    elif ctx.stdin is not None:
-        rows = record_lines(
-            await stdin_text(ctx.stdin), need_id=False, need_fields=True
+    else:
+        rows = await stdin_records(
+            ctx,
+            need_id=False,
+            need_fields=True,
+            missing="--fields or records on stdin are required",
         )
         cells = [row["fields"] for row in rows]
-    else:
-        raise UsageError("--fields or records on stdin are required")
     base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     if rows:
         cells = await writable(accessor, base_id, table, cells)
@@ -187,14 +215,15 @@ async def _record_update_body(
     if record_id is not None and fields is not None:
         ids = [record_id]
         cells = [json_object("--fields", fields)]
-    elif ctx.stdin is not None:
-        rows = record_lines(
-            await stdin_text(ctx.stdin), need_id=True, need_fields=True
+    else:
+        rows = await stdin_records(
+            ctx,
+            need_id=True,
+            need_fields=True,
+            missing="RECORD --fields or records on stdin are required",
         )
         ids = [row["record_id"] for row in rows]
         cells = [row["fields"] for row in rows]
-    else:
-        raise UsageError("RECORD --fields or records on stdin are required")
     base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     if rows:
         cells = await writable(accessor, base_id, table, cells)
@@ -216,13 +245,14 @@ async def _record_delete_body(
 ) -> CommandOutput:
     if texts:
         record_ids = list(texts)
-    elif ctx.stdin is not None:
-        rows = record_lines(
-            await stdin_text(ctx.stdin), need_id=True, need_fields=False
+    else:
+        rows = await stdin_records(
+            ctx,
+            need_id=True,
+            need_fields=False,
+            missing="RECORD or records on stdin are required",
         )
         record_ids = [row["record_id"] for row in rows]
-    else:
-        raise UsageError("RECORD or records on stdin are required")
     base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     batches = delete_records(
         accessor, base_id, fl.as_str("table", ""), record_ids

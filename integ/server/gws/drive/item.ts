@@ -30,6 +30,23 @@ function isEditorMime(mime: string): boolean {
   return mime === DOC_MIME || mime === SHEET_MIME || mime === SLIDE_MIME || mime === FORM_MIME
 }
 
+// The id kind a new file is minted under: an editor file's own, whichever
+// API makes or copies it, so it takes Drive's editor-file id length.
+const KIND_OF_MIME: Readonly<Record<string, string>> = {
+  [DOC_MIME]: 'doc',
+  [SHEET_MIME]: 'sheet',
+  [SLIDE_MIME]: 'pres',
+  [FORM_MIME]: 'form',
+}
+
+// A minted id no file holds yet: an editor API may have pinned one of the
+// same kind without advancing its counter.
+function freshId(st: GwsState, kind: string): string {
+  let id = st.nextId(kind)
+  while (st.files.has(id)) id = st.nextId(kind)
+  return id
+}
+
 export function pushRevision(item: DriveItem): void {
   item.revisions.push({
     id: `${item.id}-r${String(item.revisions.length + 1)}`,
@@ -74,7 +91,7 @@ export function createDriveItem(
   const editor = isEditorMime(mimeType)
   const blob = !editor && mimeType !== FOLDER_MIME
   const item: DriveItem = {
-    id: id ?? st.nextId('f'),
+    id: id ?? freshId(st, KIND_OF_MIME[mimeType] ?? 'f'),
     name,
     mimeType,
     parents: parents.length > 0 ? parents : [ROOT],

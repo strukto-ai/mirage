@@ -64,26 +64,25 @@ def bool_flag(fl: FlagView, name: str) -> bool | None:
     raise ValueError(f"--{name} expects true or false, got '{value}'")
 
 
-async def resolve_text_input(
-    ctx: Context,
-    fl: FlagView,
-    *,
-    value: str,
-    file: str,
-    error_message: str,
-) -> str:
-    """A card's text from its flag, its ``--*_file`` operand, or stdin.
+async def optional_text_input(
+    ctx: Context, fl: FlagView, *, value: str, file: str
+) -> str | None:
+    """A card's text from its flag, its ``--*_file`` operand, or stdin,
+    or None when the line gives none.
 
     The operand is a workspace file the line names, read through
     ``ctx.vfs`` as any CLI reads one: it may sit on any mount the
-    session can read, and no mount is the CLI's account.
+    session can read, and no mount is the CLI's account. An empty
+    inline text is the text (``--desc ''`` clears a description), but
+    empty stdin gives none: a line whose stdin is ``/dev/null``, as
+    every command an agent runs without a terminal has, must not clear
+    a description.
 
     Args:
         ctx (Context): the leaf's context.
         fl (FlagView): Flag view constructed with the leaf's spec.
         value (str): the inline text flag, e.g. ``desc``.
         file (str): the file flag, e.g. ``desc_file``.
-        error_message (str): raised when nothing gives the text.
     """
     inline = fl.as_str(value)
     if inline is not None:
@@ -94,6 +93,27 @@ async def resolve_text_input(
             raise ValueError(f"--{file} needs a workspace to read files from")
         return (await ctx.vfs.read(path)).decode(errors="replace")
     raw = await read_stdin_async(ctx.stdin)
-    if raw is not None:
-        return raw.decode(errors="replace")
-    raise ValueError(error_message)
+    return raw.decode(errors="replace") if raw else None
+
+
+async def resolve_text_input(
+    ctx: Context,
+    fl: FlagView,
+    *,
+    value: str,
+    file: str,
+    error_message: str,
+) -> str:
+    """A card's text from its flag, its ``--*_file`` operand, or stdin.
+
+    Args:
+        ctx (Context): the leaf's context.
+        fl (FlagView): Flag view constructed with the leaf's spec.
+        value (str): the inline text flag, e.g. ``desc``.
+        file (str): the file flag, e.g. ``desc_file``.
+        error_message (str): raised when nothing gives the text.
+    """
+    text = await optional_text_input(ctx, fl, value=value, file=file)
+    if text is None:
+        raise ValueError(error_message)
+    return text

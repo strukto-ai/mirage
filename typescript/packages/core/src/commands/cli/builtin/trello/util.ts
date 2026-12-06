@@ -42,21 +42,19 @@ export function boolFlag(fl: FlagView, name: string): boolean | null {
 }
 
 /**
- * A card's text from its flag, its `--*_file` operand, or stdin. The operand
- * is a workspace file the line names, read through `ctx.vfs` as any CLI reads
- * one: it may sit on any mount the session can read, and no mount is the
- * CLI's account. An empty inline text is the text (`--desc ''` clears a
- * description). Mirrors Python's `resolve_text_input`.
+ * A card's text from its flag, its `--*_file` operand, or stdin, or null when
+ * the line gives none. The operand is a workspace file the line names, read
+ * through `ctx.vfs` as any CLI reads one: it may sit on any mount the session
+ * can read, and no mount is the CLI's account. An empty inline text is the
+ * text (`--desc ''` clears a description), but empty stdin gives none: a line
+ * whose stdin is `/dev/null`, as every command an agent runs without a
+ * terminal has, must not clear a description.
  */
-export async function resolveTextInput(
+export async function optionalTextInput(
   ctx: Context,
   fl: FlagView,
-  opts: {
-    value: string
-    file: string
-    errorMessage: string
-  },
-): Promise<string> {
+  opts: { value: string; file: string },
+): Promise<string | null> {
   const inline = fl.asStr(opts.value)
   if (inline !== undefined) return inline
   const path = fileOperand(fl, opts.file)
@@ -67,6 +65,20 @@ export async function resolveTextInput(
     return DEC.decode(await ctx.vfs.read(path))
   }
   const raw = await readStdinAsync(ctx.stdin)
-  if (raw !== null) return DEC.decode(raw)
-  throw new Error(opts.errorMessage)
+  return raw !== null && raw.length > 0 ? DEC.decode(raw) : null
+}
+
+/** A card's text from its flag, its `--*_file` operand, or stdin. */
+export async function resolveTextInput(
+  ctx: Context,
+  fl: FlagView,
+  opts: {
+    value: string
+    file: string
+    errorMessage: string
+  },
+): Promise<string> {
+  const text = await optionalTextInput(ctx, fl, opts)
+  if (text === null) throw new Error(opts.errorMessage)
+  return text
 }

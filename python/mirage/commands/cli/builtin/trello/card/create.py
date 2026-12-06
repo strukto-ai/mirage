@@ -15,9 +15,8 @@
 from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello.scope import require_list
 from mirage.commands.cli.builtin.trello.util import (
-    file_operand,
+    optional_text_input,
     required_flag,
-    resolve_text_input,
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
@@ -37,19 +36,7 @@ async def create(
     fl = FlagView(ctx.flags, ctx.spec)
     list_id = required_flag(fl, "list_id")
     name = required_flag(fl, "name")
-    desc = None
-    if (
-        fl.as_str("desc") is not None
-        or file_operand(fl, "desc_file") is not None
-        or ctx.stdin is not None
-    ):
-        desc = await resolve_text_input(
-            ctx,
-            fl,
-            value="desc",
-            file="desc_file",
-            error_message="desc is required",
-        )
+    desc = await optional_text_input(ctx, fl, value="desc", file="desc_file")
     await require_list(accessor, list_id)
     card = await card_create(accessor, list_id=list_id, name=name, desc=desc)
     return compact_json_bytes(normalize_card(card)), IOResult()

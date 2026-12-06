@@ -12,12 +12,33 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { createHash } from 'node:crypto'
+
 import type { MintSharing } from './types.ts'
+
+// A version 4 UUID's shape, drawn from the kind and the count rather than
+// from chance, so a run mints the same ids every time and a golden can hold
+// them, while a service whose ids are UUIDs (Linear) answers ids that look
+// like its own.
+function uuidOf(kind: string, n: number): string {
+  const hex = createHash('sha1')
+    .update(`${kind}:${String(n)}`)
+    .digest('hex')
+  const variant = ((parseInt(hex.charAt(16), 16) & 0x3) | 0x8).toString(16)
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `4${hex.slice(13, 16)}`,
+    `${variant}${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join('-')
+}
 
 // Every fake reinvented this: 22 nextId(, 22 _seq, 5 postSeq, 4 _counter.
 // Sharing decides whether one counter serves all kinds (linear's single
 // _counter, where a create of one kind still advances the next) or each kind
-// counts alone (gws's per-kind counters).
+// counts alone (gws's per-kind counters). A format spells {kind} and {n}, or
+// is {uuid} for an id shaped as a UUID.
 export class Minter {
   private counters = new Map<string, number>()
   private readonly sharing: MintSharing
@@ -36,7 +57,9 @@ export class Minter {
   }
 
   mint(kind: string): string {
-    return this.format.replace('{kind}', kind).replace('{n}', String(this.next(kind)))
+    const n = this.next(kind)
+    if (this.format === '{uuid}') return uuidOf(kind, n)
+    return this.format.replace('{kind}', kind).replace('{n}', String(n))
   }
 
   reset(): void {
