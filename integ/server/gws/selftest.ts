@@ -823,6 +823,12 @@ async function gridRangesHttp(at: string): Promise<void> {
     method: 'PUT',
     body: JSON.stringify({ values: [['note']] }),
   })
+  const word = await api(`${base}/v4/spreadsheets/${id}/values/Notes`, 't1')
+  eq('ranges: a lone word names a tab', obj(word.body).range, 'Notes!A1:Z1000')
+  const unknown = await api(`${base}/v4/spreadsheets/${id}/values/August`, 't1')
+  eq('ranges: a lone word no tab holds is refused', unknown.status, 400)
+  const columns = await api(`${base}/v4/spreadsheets/${id}/values/A:B`, 't1')
+  eq('ranges: a column span is still cells', columns.status, 200)
   const get = (query: string): ReturnType<typeof api> =>
     api(`${base}/v4/spreadsheets/${id}?${query}`, 't1')
   const sheetsOf = (body: JsonValue): Obj[] => arr(obj(body).sheets).map(obj)

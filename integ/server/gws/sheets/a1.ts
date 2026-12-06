@@ -52,8 +52,9 @@ export function parseCell(ref: string): { row: number | null; col: number | null
 // cells rather than as a tab name. Every A1 form the real API takes with a
 // half open side is here: `A1`, `A1:G9`, a whole column span `A:Z`, and a
 // whole row span `1:5`. gspread asks for `A:Z` to mean "every row of the
-// first sheet", which `^[A-Z]+\d` used to reject for want of a digit.
-const A1_ONLY = /^([A-Z]+\d*|\d+)(:([A-Z]+\d*|\d+))?$/i
+// first sheet", which `^[A-Z]+\d` used to reject for want of a digit. A lone
+// word with no digit and no colon (`August`) is a tab name, as it is there.
+const A1_ONLY = /^(?:[A-Z]+\d+|(?:[A-Z]+\d*|\d+):(?:[A-Z]+\d*|\d+))$/i
 
 // A quoted tab name is quoted whether or not a !cells part follows it, and
 // an apostrophe inside it is doubled: gspread sends 'Jun-Jul_2025' for a
