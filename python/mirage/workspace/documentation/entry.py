@@ -68,7 +68,7 @@ def _entry_argument(argument: Argument) -> bool:
         and not argument.numeric_shorthand
         and argument.short_value
         and not argument.attached_only
-        and not any(re.search(r"[|\s]", c) for c in argument.choices)
+        and all(re.fullmatch(r"[^|\s]+", c) for c in argument.choices)
         and argument.nargs in ((None,) if option else (None, "?", "*"))
     )
 
@@ -90,8 +90,8 @@ def expressible(cli: CLI) -> bool:
     """Whether one line per subcommand states the CLI's whole grammar: it
     parses its arguments through its spec, no group above a subcommand
     takes options, and every option is a plain flag, a boolean or a
-    repeatable flag that takes its value as the next word, with no choice
-    holding a ``|`` or a space.
+    repeatable flag that takes its value as the next word, with every choice
+    a word holding no ``|``.
 
     Args:
         cli (CLI): the registered CLI.

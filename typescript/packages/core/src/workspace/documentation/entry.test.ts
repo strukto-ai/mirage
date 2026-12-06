@@ -269,6 +269,7 @@ describe('expressible', () => {
     leaf([], { ignoreTokens: new Set(['--']) }),
     leaf([new Argument('--mode', { choices: ['a|b', 'c'] })]),
     leaf([new Argument('MODE', { nargs: '?', choices: ['a b', 'c'] })]),
+    leaf([new Argument('MODE', { choices: [''] })]),
   ])('refuses a CLI its lines cannot state exactly (%#)', (spec) => {
     expect(expressible(cli(spec))).toBe(false)
   })
