@@ -185,6 +185,49 @@ describe('SandboxTimeout', () => {
     sent.timeout.stopRefresher()
   })
 
+  it('holds work that comes after the idle timeout until a timeout on its way lands', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    const sent = new Sent()
+    await sent.timeout.becameBusy()
+    await settled()
+    let release = (): void => undefined
+    sent.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    sent.timeout.becameIdle()
+    await settled()
+    now.mockReturnValue(1_000 + IDLE * 1000)
+    let woke = false
+    const waking = sent.timeout.becameBusy().then(() => {
+      woke = true
+    })
+    await settled()
+    expect(woke).toBe(false)
+    release()
+    await waking
+    expect(sent.timeouts.at(-1)).toEqual(['sb-1', IDLE])
+    expect(sent.timeout.stale()).toBe(true)
+    sent.timeout.stopRefresher()
+  })
+
+  it('pushes the busy timeout out again from before work waits for its own to land', async () => {
+    vi.useFakeTimers()
+    const sent = new Sent()
+    await sent.timeout.becameBusy()
+    sent.timeout.becameIdle()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(0)
+    let release = (): void => undefined
+    sent.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    const waking = sent.timeout.becameBusy()
+    expect(vi.getTimerCount()).toBe(1)
+    release()
+    await waking
+    sent.timeout.stopRefresher()
+  })
+
   it('is stale when the busy timeout of work out of idle misses', async () => {
     const sent = new Sent()
     await worked(sent)

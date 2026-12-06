@@ -13,9 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { MachineName } from '../../execution/types.ts'
+import { logger } from '../handle.ts'
 import { BUSY_REFRESH_SECONDS, BUSY_TIMEOUT_SECONDS, IDLE_MARGIN_SECONDS } from './constants.ts'
-
-export const logger: { debug?: (message: string) => void } = {}
 
 /**
  * The E2B timeout of a sandbox Mirage started, which says when it pauses.
@@ -58,33 +57,37 @@ export class SandboxTimeout {
 
   /**
    * Keep the sandbox up while Mirage has work there: its timeout goes to
-   * `BUSY_TIMEOUT_SECONDS`, pushed out again every `BUSY_REFRESH_SECONDS`.
-   * One whose idle timeout has passed has paused, and gets its timeout as
-   * the work's connect resumes it (`stale`). Work that comes while the idle
-   * timeout runs waits for the busy one to land, or the sandbox could pause
-   * under it; when it misses, the sandbox may have paused first, and the
-   * work's connect reaches it anew.
+   * `BUSY_TIMEOUT_SECONDS`, pushed out again every `BUSY_REFRESH_SECONDS`,
+   * from before any wait here. One whose idle timeout has passed has
+   * paused, and gets its timeout as the work's connect resumes it
+   * (`stale`), once a timeout still on its way has landed: one landing
+   * after the connect would replace the connect's. Work that comes while
+   * the idle timeout runs waits for the busy one to land, or the sandbox
+   * could pause under it; when it misses, the sandbox may have paused
+   * first, and the work's connect reaches it anew.
    */
   async becameBusy(): Promise<void> {
-    if (!this.lapsed()) {
-      const waking = this.idleAt !== null
-      this.idleAt = null
-      this.push(BUSY_TIMEOUT_SECONDS)
-      if (waking && this.pushing !== null) {
-        this.landing = true
-        try {
-          await this.pushing
-        } finally {
-          this.landing = false
-        }
-        if (this.missed) this.asleep = true
-      }
-    }
     if (this.refresher === null) {
       this.refresher = setInterval(() => {
         this.push(BUSY_TIMEOUT_SECONDS)
       }, BUSY_REFRESH_SECONDS * 1000)
       ;(this.refresher as { unref?: () => void }).unref?.()
+    }
+    if (this.lapsed()) {
+      if (this.pushing !== null) await this.pushing
+      return
+    }
+    const waking = this.idleAt !== null
+    this.idleAt = null
+    this.push(BUSY_TIMEOUT_SECONDS)
+    if (waking && this.pushing !== null) {
+      this.landing = true
+      try {
+        await this.pushing
+      } finally {
+        this.landing = false
+      }
+      if (this.missed) this.asleep = true
     }
   }
 

@@ -198,3 +198,53 @@ async def test_work_out_of_idle_whose_busy_timeout_misses_is_stale():
     assert sent.timeout.stale()
     assert not sent.timeout.stale()
     sent.timeout.stop_refresher()
+
+
+@pytest.mark.asyncio
+async def test_work_after_the_idle_timeout_waits_for_a_timeout_on_its_way(
+    monkeypatch,
+):
+    clock = [1000.0]
+    monkeypatch.setattr(e2b_timeout, "monotonic", lambda: clock[0])
+    sent = Sent()
+    await sent.timeout.became_busy()
+    await _settled()
+    sent.hold = asyncio.Event()
+    sent.timeout.became_idle()
+    await _settled()
+    clock[0] += IDLE
+    waking = asyncio.create_task(sent.timeout.became_busy())
+    await _settled()
+    assert not waking.done()
+    sent.hold.set()
+    await waking
+    assert sent.timeouts[-1] == ("sb-1", IDLE)
+    assert sent.timeout.stale()
+    sent.timeout.stop_refresher()
+
+
+@pytest.mark.asyncio
+async def test_work_that_stops_waiting_for_its_busy_timeout_is_kept_up(
+    monkeypatch,
+):
+    monkeypatch.setattr(e2b_timeout, "BUSY_REFRESH_SECONDS", 0.001)
+    sent = Sent()
+
+    def busy():
+        return [t for _, t in sent.timeouts if t == BUSY_TIMEOUT_SECONDS]
+
+    await _worked(sent)
+    before = len(busy())
+    sent.hold = asyncio.Event()
+    waking = asyncio.create_task(sent.timeout.became_busy())
+    await _settled()
+    waking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waking
+    sent.hold.set()
+    for _ in range(1000):
+        if len(busy()) >= before + 2:
+            break
+        await asyncio.sleep(0.001)
+    assert len(busy()) >= before + 2
+    sent.timeout.stop_refresher()

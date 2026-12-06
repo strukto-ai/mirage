@@ -80,28 +80,34 @@ class SandboxTimeout:
     async def became_busy(self) -> None:
         """Keep the sandbox up while Mirage has work there: its timeout
         goes to ``BUSY_TIMEOUT_SECONDS``, pushed out again every
-        ``BUSY_REFRESH_SECONDS``. One whose idle timeout has passed has
-        paused, and gets its timeout as the work's connect resumes it
-        (``stale``). Work that comes while the idle timeout runs waits for
-        the busy one to land, or the sandbox could pause under it; when it
-        misses, the sandbox may have paused first, and the work's connect
-        reaches it anew."""
-        if not self.lapsed():
-            waking = self._idle_at is not None
-            self._idle_at = None
-            self.push(BUSY_TIMEOUT_SECONDS)
-            if waking and self._pushing is not None:
-                self._landing = True
-                try:
-                    await asyncio.shield(self._pushing)
-                finally:
-                    self._landing = False
-                if self._missed:
-                    self._asleep = True
+        ``BUSY_REFRESH_SECONDS``, from before any wait here, so work that
+        stops waiting leaves the rest of it kept up. One whose idle timeout
+        has passed has paused, and gets its timeout as the work's connect
+        resumes it (``stale``), once a timeout still on its way has
+        landed: one landing after the connect would replace the connect's.
+        Work that comes while the idle timeout runs waits for the busy one
+        to land, or the sandbox could pause under it; when it misses, the
+        sandbox may have paused first, and the work's connect reaches it
+        anew."""
         if self._refresher is None:
             self._refresher = asyncio.get_running_loop().create_task(
                 self._refresh()
             )
+        if self.lapsed():
+            if self._pushing is not None:
+                await asyncio.shield(self._pushing)
+            return
+        waking = self._idle_at is not None
+        self._idle_at = None
+        self.push(BUSY_TIMEOUT_SECONDS)
+        if waking and self._pushing is not None:
+            self._landing = True
+            try:
+                await asyncio.shield(self._pushing)
+            finally:
+                self._landing = False
+            if self._missed:
+                self._asleep = True
 
     def became_idle(self) -> None:
         """Let the sandbox pause itself ``idle`` seconds after Mirage's

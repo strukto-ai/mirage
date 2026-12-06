@@ -13,8 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
+from typing import Any
 
 
 class MachineIdle:
@@ -27,22 +28,24 @@ class MachineIdle:
     keeps it up from the one and lets it pause from the other.
 
     Args:
-        became_busy (Callable[[], Awaitable[None]]): told as work starts
-            while the machine had none; every piece of that work waits
-            for it, not only the one that started it.
+        became_busy (Callable[[], Coroutine[Any, Any, None]]): told as
+            work starts while the machine had none; every piece of that
+            work waits for it, not only the one that started it.
         became_idle (Callable[[], None]): told as the last of the work
             ends.
     """
 
     def __init__(
         self,
-        became_busy: Callable[[], Awaitable[None]],
+        became_busy: Callable[[], Coroutine[Any, Any, None]],
         became_idle: Callable[[], None],
     ) -> None:
         self._became_busy = became_busy
         self._became_idle = became_idle
         self._working = 0
-        self._waking: asyncio.Event | None = None
+        # The provider's ``became_busy`` for the work under way, run apart
+        # from the piece that started it.
+        self._waking: asyncio.Task[None] | None = None
 
     @property
     def working(self) -> bool:
@@ -51,17 +54,22 @@ class MachineIdle:
 
     @asynccontextmanager
     async def at_work(self) -> AsyncIterator[None]:
-        """Count what runs inside as Mirage's work on the machine."""
+        """Count what runs inside as Mirage's work on the machine. A
+        piece that stops waiting for the provider to be told the machine
+        is busy leaves the telling under way and the other pieces waiting
+        for it."""
         self._working += 1
         try:
             if self._working == 1:
-                waking = self._waking = asyncio.Event()
-                try:
-                    await self._became_busy()
-                finally:
-                    waking.set()
-            elif self._waking is not None:
-                await self._waking.wait()
+                # Eager, so work the provider has nothing to wait for
+                # starts where it stands.
+                self._waking = asyncio.Task(
+                    self._became_busy(),
+                    loop=asyncio.get_running_loop(),
+                    eager_start=True,
+                )
+            if self._waking is not None:
+                await asyncio.shield(self._waking)
             yield
         finally:
             self._working -= 1
