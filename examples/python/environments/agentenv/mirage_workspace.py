@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from agentenv_protocol import ROLE_HEADER
 from clock import GatewayClock
-from constants import GATEWAY
+from constants import GATEWAY, READ_TTL
 from daemon import Daemon
 from services import CLIS, GATEWAY_TOOLS, MOUNTED, NOT_OURS, account
 
@@ -88,12 +88,22 @@ class MirageWorkspace:
 
     def mounts(self, user: str) -> dict:
         """The mounts of the services that have one, read as ``user``.
+        Each keeps what it read for a second at most: the colleagues, the
+        scripted events and the judges write to the same mocks through the
+        gateway, past this workspace, so a file or listing kept longer
+        could be stale. None of the mocks stamps the content token
+        ``read: fresh`` checks against.
 
         Args:
             user (str): the user.
         """
         return {
-            f"/{name}": {"vfs": name, "config": account(name, user)}
+            f"/{name}": {
+                "vfs": name,
+                "config": account(name, user),
+                "read": "bounded",
+                "ttl": READ_TTL,
+            }
             for name in self.services
             if name in MOUNTED
         }

@@ -77,7 +77,12 @@ def test_a_service_on_a_mock_is_a_cli_and_a_mount():
     assert config["clis"]["hubspot"]["config"]["base_url"] == (
         "http://hubspot:8090"
     )
-    assert config["mounts"]["/linear"] == {"vfs": "linear", "config": linear}
+    assert config["mounts"]["/linear"] == {
+        "vfs": "linear",
+        "config": linear,
+        "read": "bounded",
+        "ttl": 1,
+    }
     assert "/hubspot" not in config["mounts"]
     assert config["network"]["allowed_domains"] == [
         "gateway",
