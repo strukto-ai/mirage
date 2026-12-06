@@ -650,14 +650,20 @@ function finished(host: ConstructHost, label: string): RedirectResult {
  */
 export function quickLine(session: SessionState, body: readonly TSNodeLike[]): boolean {
   const parsed = nodes(body)
-  return (
-    parsed.length === body.length &&
-    quick(
-      parsed,
-      session.functions,
-      session.shellOptions,
-      session.errTrap !== null && session.errTrap !== '',
-    )
+  if (parsed.length !== body.length) return false
+  // Only the functions whose names the line spells go to the shell, which
+  // reads the bodies of those it calls.
+  const names = Object.keys(session.functions)
+  const text = names.length > 0 ? body.map((statement) => statement.text).join(' ') : ''
+  const functions: Record<string, string> = {}
+  for (const name of names) {
+    if (text.includes(name)) functions[name] = session.functions[name] ?? ''
+  }
+  return quick(
+    parsed,
+    functions,
+    session.shellOptions,
+    session.errTrap !== null && session.errTrap !== '',
   )
 }
 

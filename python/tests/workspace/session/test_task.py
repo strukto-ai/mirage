@@ -121,6 +121,57 @@ async def test_a_profile_changed_mid_loop_hides_its_names_from_what_runs_next(
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_a_profile_changed_in_a_substitution_hides_its_names_after_it(
+    monkeypatch,
+):
+    # A substitution runs on a copy of the shell: the names a profile taken
+    # on while its body paused hides are hidden from the shell it ran for
+    # too, before that shell's next statement reads them.
+    ws = Workspace({}, max_env=None)
+    session = ws.get_session(ws.default_session_id)
+    hidden = Visibility(vars=HiddenVars(names=("TOKEN",)))
+
+    async def turn() -> None:
+        session.visibility = hidden
+        await asyncio.sleep(0)
+
+    try:
+        await ws.shell("shopt -s extglob; TOKEN=t")
+        seed_var(session, "X", "a" * 50_000)
+        monkeypatch.setattr(task_module, "task_turn", turn)
+        result = await ws.shell(
+            'x=$(y=${X//+(?)/x}; echo r); echo "$x ${TOKEN-unset}"'
+        )
+        assert await result.stdout_str() == "r unset\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_signal_heard_mid_statement_runs_its_trap_before_the_next(
+    monkeypatch,
+):
+    # A signal that arrives while a statement's expansion lets others run
+    # has its trap run once that statement ends, before the next one.
+    ws = Workspace({}, max_env=None)
+    session = ws.get_session(ws.default_session_id)
+
+    async def turn() -> None:
+        if not session.signal_trap_running:
+            session.pending_signals.add(10)
+        await asyncio.sleep(0)
+
+    try:
+        await ws.shell("shopt -s extglob; trap 'flag=set' USR1")
+        seed_var(session, "X", "a" * 50_000)
+        monkeypatch.setattr(task_module, "task_turn", turn)
+        result = await ws.shell('x=${X//+(?)/x}; echo "${flag-unset}"')
+        assert await result.stdout_str() == "set\n"
+    finally:
+        await ws.close()
+
+
 class _FlaggedSessions(Policy, SessionScopedMixin):
     def __init__(self, ws: Workspace) -> None:
         self.ws = ws

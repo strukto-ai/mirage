@@ -171,6 +171,9 @@ struct Slot {
     /// What a profile the session took on while the host let others run
     /// hides, for the next statement run here to take on.
     hidden: Option<(Vec<String>, Vec<String>)>,
+    /// A signal's trap waits for the statement running to end, as a pause
+    /// in its expansion heard: the host runs the next statement.
+    waiting: bool,
 }
 
 /// Whether the host ran nothing to answer: it read a line off the input,
@@ -325,8 +328,11 @@ impl Host for Line {
             })
             .await
         {
-            Answer::Resumed { hidden, .. } => {
+            Answer::Resumed {
+                waiting, hidden, ..
+            } => {
                 self.keep_hidden(hidden);
+                self.slot.borrow_mut().waiting |= waiting;
                 Ok(())
             }
             Answer::Failed(fault) => Err(fault),
@@ -485,6 +491,7 @@ impl Runs for Line {
             } => {
                 shell.vars.set_now(now_us);
                 self.keep_hidden(hidden);
+                self.slot.borrow_mut().waiting = false;
                 Ok(waiting)
             }
             Answer::Failed(fault) => Err(fault),
@@ -496,6 +503,10 @@ impl Runs for Line {
         if let Some((names, patterns)) = self.slot.borrow_mut().hidden.take() {
             shell.vars.hide_vars(&names, &patterns);
         }
+    }
+
+    fn waiting(&mut self) -> bool {
+        std::mem::take(&mut self.slot.borrow_mut().waiting)
     }
 
     async fn write(&mut self, shell: &Shell, bytes: Vec<u8>) -> Result<(), Fault> {

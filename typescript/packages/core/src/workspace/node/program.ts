@@ -295,58 +295,85 @@ async function runProgram(
     walk !== null && refused === null && reading === null
       ? children.filter((child) => child.isNamed === true && child.type !== NT.COMMENT)
       : []
+  // A signal that arrived waits for the next statement to end, so the line
+  // runs statement by statement while one waits.
+  const first = statements[0]
   if (
     walk !== null &&
-    statements.length > 0 &&
+    first !== undefined &&
+    session.pendingSignals.size === 0 &&
+    session.fatalSignal === null &&
     quickLine(session, statements) &&
     !(await commandsHeld(session, deps.registry, context.frame.routing))
   ) {
+    let ended = first
     const recorder = new StatementRecorder(session, sink)
     recorder.outputFile = divertedFile(session, sink)
     const leave = recordJobs(session, recorder)
-    let rest: number | null
     try {
-      const [stdout, io, walked, handed] = await recording(recorder, () =>
+      const [stdout, io, walked, rest] = await recording(recorder, () =>
         walk(statements, statementStdin(session, stdin, bound), recorder),
       )
-      rest = handed
       if (rest !== 0) {
+        ended = (rest === null ? statements[statements.length - 1] : statements[rest - 1]) ?? first
+        echoedRow = lastRow = ended.endPosition?.row ?? lastRow
+        const next = rest === null ? undefined : statements[rest]
+        i = next === undefined ? children.length : children.indexOf(next)
         lastExec = walked
         ran.push(walked)
         if (rest === null) recordStatus(session, io.exitCode, true)
-        const first = statements[0]
         const written = await divertStatement(
           dispatch,
           session,
           await statementOutput(recorder, stdout, io, own, sink),
           io,
-          first ?? node,
+          first,
           '',
         )
         mergedIo = await land(written, sink, allStdout, mergedIo)
         mergedIo = await mergedIo.merge(io)
       }
       mergedIo = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
-    } finally {
-      leave()
-    }
-    if (rest !== 0) {
-      mergedIo = await land(
-        await runSignalTraps(
-          executeFn,
-          session,
-          statementStdin(session, stdin, bound),
-          callStack,
+      if (rest !== 0) {
+        mergedIo = await land(
+          await runSignalTraps(
+            executeFn,
+            session,
+            statementStdin(session, stdin, bound),
+            callStack,
+            sink,
+          ),
           sink,
-        ),
+          allStdout,
+          mergedIo,
+        )
+      }
+    } catch (err) {
+      if (!isUnwinding(err)) throw err
+      mergedIo = await land(
+        await statementOutput(recorder, null, new IOResult(), own, sink),
         sink,
         allStdout,
         mergedIo,
       )
-      const ended = rest === null ? statements[statements.length - 1] : statements[rest - 1]
-      echoedRow = lastRow = ended?.endPosition?.row ?? lastRow
-      const next = rest === null ? undefined : statements[rest]
-      i = next === undefined ? children.length : children.indexOf(next)
+      mergedIo = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
+      let resumes: boolean
+      ;[resumes, mergedIo, lastExec] = await unwound(
+        err,
+        ended,
+        context,
+        stdin,
+        callStack,
+        sink,
+        inline,
+        executeFn,
+        allStdout,
+        mergedIo,
+      )
+      ran.push(lastExec)
+      i = resumes ? nextLine(node, children, children.indexOf(ended)) : children.length
+    } finally {
+      leave()
     }
   }
   while (i < children.length) {

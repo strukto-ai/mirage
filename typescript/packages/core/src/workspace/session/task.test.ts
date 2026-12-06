@@ -101,6 +101,50 @@ describe('drive', () => {
     }
   })
 
+  it('hides the names of a profile changed in a substitution from what runs after it', async () => {
+    // A substitution runs on a copy of the shell: the names a profile taken on
+    // while its body paused hides are hidden from the shell it ran for too,
+    // before that shell's next statement reads them.
+    const ws = new Workspace({}, { maxEnv: null })
+    const session = ws.getSession(ws.defaultSessionId)
+    const hidden = { ...DEFAULT_VISIBILITY, vars: { names: ['TOKEN'], patterns: [] } }
+    try {
+      await ws.shell('shopt -s extglob; TOKEN=t')
+      seedVar(session, 'X', 'a'.repeat(50_000))
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const run = YieldBudget.prototype.run
+      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+        session.visibility = hidden
+        return run.call(this)
+      })
+      const result = await ws.shell('x=$(y=${X//+(?)/x}; echo r); echo "$x ${TOKEN-unset}"')
+      expect(DEC.decode(result.stdout)).toBe('r unset\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('runs the trap of a signal heard mid-statement before the next statement', async () => {
+    // A signal that arrives while a statement's expansion lets others run has
+    // its trap run once that statement ends, before the next one.
+    const ws = new Workspace({}, { maxEnv: null })
+    const session = ws.getSession(ws.defaultSessionId)
+    try {
+      await ws.shell("shopt -s extglob; trap 'flag=set' USR1")
+      seedVar(session, 'X', 'a'.repeat(50_000))
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const run = YieldBudget.prototype.run
+      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+        if (!session.signalTrapRunning) session.pendingSignals.add(10)
+        return run.call(this)
+      })
+      const result = await ws.shell('x=${X//+(?)/x}; echo "${flag-unset}"')
+      expect(DEC.decode(result.stdout)).toBe('set\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('lets a policy read the session while a task waits', async () => {
     const ws = new Workspace({}, { maxEnv: null })
     const flagged = {

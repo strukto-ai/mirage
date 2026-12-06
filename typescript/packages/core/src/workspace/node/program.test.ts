@@ -91,4 +91,40 @@ describe('a line on the shell', () => {
       await ws.close()
     }
   })
+
+  it('runs a line statement by statement while a signal waits', async () => {
+    // A signal that arrived before the line waits for its first statement to
+    // end, so the shell does not take the line: the action's `exit` ends it
+    // there, `b` never runs, and the EXIT action does.
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell("trap 'exit 7' USR1; trap 'echo EXIT' EXIT")
+      ws.getSession(ws.defaultSessionId).pendingSignals.add(10)
+      const io = await ws.shell('echo a; echo b')
+      expect([dec(io.stdout), stderrStr(io), io.exitCode]).toEqual(['a\nEXIT\n', '', 7])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('ends the shell on an exit in a trap after a line on the shell', async () => {
+    // A signal that arrives while the shell runs the line has its action run
+    // once the shell hands the line back; an `exit` there ends the shell as
+    // it does after any statement, the EXIT action included.
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell("trap 'exit 7' USR1; trap 'echo EXIT' EXIT")
+      const session = ws.getSession(ws.defaultSessionId)
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const runList = Shell.prototype.runList
+      vi.spyOn(Shell.prototype, 'runList').mockImplementation(function (this: Shell, statements) {
+        session.pendingSignals.add(10)
+        return runList.call(this, statements)
+      })
+      const io = await ws.shell('echo a; echo b')
+      expect([dec(io.stdout), stderrStr(io), io.exitCode]).toEqual(['a\nb\nEXIT\n', '', 7])
+    } finally {
+      await ws.close()
+    }
+  })
 })

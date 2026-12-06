@@ -34,6 +34,7 @@ from mirage.shell.errors import (
     ExitSignal,
     ReturnSignal,
 )
+from mirage.shell.helpers import get_text
 from mirage.shell.parse.program import ProgramNode, shell_node
 from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike
@@ -785,14 +786,24 @@ def _finished(
 def quick_line(session: SessionState, statements: list[TSNodeLike]) -> bool:
     """Whether the session's shell runs every one of a line's statements
     itself (``handle_line``) under the options and the ERR action set.
+    Only the functions whose names the line spells go to the shell, which
+    reads the bodies of those it calls.
 
     Args:
         session (SessionState): the session.
         statements (list[TSNodeLike]): the line's statements.
     """
     nodes = _nodes(statements)
-    return len(nodes) == len(statements) and Shell.quick(
-        nodes, session.functions, session.shell_options, bool(session.err_trap)
+    if len(nodes) != len(statements):
+        return False
+    functions = session.functions
+    if functions:
+        text = " ".join(get_text(statement) for statement in statements)
+        functions = {
+            name: source for name, source in functions.items() if name in text
+        }
+    return Shell.quick(
+        nodes, functions, session.shell_options, bool(session.err_trap)
     )
 
 

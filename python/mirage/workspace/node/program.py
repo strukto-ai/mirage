@@ -367,14 +367,19 @@ async def _run_program(
         if walk is not None and refused is None and reading is None
         else []
     )
+    # A signal that arrived waits for the next statement to end, so the
+    # line runs statement by statement while one waits.
     if (
         walk is not None
         and statements
+        and not session.pending_signals
+        and session.fatal_signal is None
         and quick_line(session, statements)
         and not await commands_held(
             session, deps.registry, context.frame.routing
         )
     ):
+        ended = statements[0]
         recorder = StatementRecorder(session, sink)
         recorder.output_file = diverted_file(session, sink)
         leave = record_jobs(session, recorder)
@@ -386,6 +391,15 @@ async def _run_program(
                     recorder,
                 )
             if rest != 0:
+                ended = (
+                    statements[-1] if rest is None else statements[rest - 1]
+                )
+                echoed_row = last_row = ended.end_point[0]
+                i = (
+                    len(children)
+                    if rest is None
+                    else children.index(statements[rest])
+                )
                 last_exec = walked
                 ran.append(walked)
                 if rest is None:
@@ -403,28 +417,49 @@ async def _run_program(
             merged_io = await land_late(
                 recorder, leave, own, sink, all_stdout, merged_io
             )
-        finally:
-            leave()
-        if rest != 0:
-            merged_io = await land(
-                await run_signal_traps(
-                    execute_fn,
-                    session,
-                    statement_stdin(session, stdin, bound),
-                    call_stack,
+            if rest != 0:
+                merged_io = await land(
+                    await run_signal_traps(
+                        execute_fn,
+                        session,
+                        statement_stdin(session, stdin, bound),
+                        call_stack,
+                        sink,
+                    ),
                     sink,
-                ),
+                    all_stdout,
+                    merged_io,
+                )
+        except Unwinding as sig:
+            merged_io = await land(
+                await statement_output(recorder, None, IOResult(), own, sink),
                 sink,
                 all_stdout,
                 merged_io,
             )
-            ended = statements[-1] if rest is None else statements[rest - 1]
-            echoed_row = last_row = ended.end_point[0]
-            i = (
-                len(children)
-                if rest is None
-                else children.index(statements[rest])
+            merged_io = await land_late(
+                recorder, leave, own, sink, all_stdout, merged_io
             )
+            resumes, merged_io, last_exec = await _unwound(
+                sig,
+                ended,
+                context,
+                stdin,
+                call_stack,
+                sink,
+                inline,
+                execute_fn,
+                all_stdout,
+                merged_io,
+            )
+            ran.append(last_exec)
+            i = (
+                _next_line(node, children, children.index(ended))
+                if resumes
+                else len(children)
+            )
+        finally:
+            leave()
     while i < len(children):
         child = children[i]
 

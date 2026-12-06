@@ -218,6 +218,13 @@ pub trait Runs {
     /// Hide from `shell` what a profile the session took on while the host
     /// let others run hides, before the next statement runs here.
     fn hide(&mut self, _shell: &mut Shell) {}
+
+    /// Whether a signal's trap waits for the statement that ran last to
+    /// end, which a pause in its expansion heard of: once, for the host to
+    /// run the action before the next statement.
+    fn waiting(&mut self) -> bool {
+        false
+    }
 }
 
 /// A statement that runs inside the loop: it touches no stream, no mount
@@ -949,8 +956,11 @@ impl<H: Host + Runs> Walk<'_, H> {
             let mut child = self.shell.subshell();
             child.status = status;
             let body = self.body;
-            let ran = self.apart(Some(&mut child), tree, statements, body).await?;
-            let Some((ended, stdout)) = ran else {
+            let ran = self.apart(Some(&mut child), tree, statements, body).await;
+            // What a profile taken on while the child ran hides is hidden
+            // here too, before this shell reads anything more.
+            self.shell.vars.hide_as(&child.vars);
+            let Some((ended, stdout)) = ran? else {
                 return Ok(false);
             };
             status = ended;
@@ -1517,6 +1527,12 @@ impl<H: Host + Runs> Walk<'_, H> {
             let mut stopped = None;
             let mut hosted = false;
             for statement in statements.iter() {
+                // A trap waiting since a statement's expansion paused runs
+                // before the next statement: the host takes the rest.
+                if self.host.waiting() {
+                    stopped = Some(statement.at);
+                    break;
+                }
                 // A nested construct may have run a list on the host, which
                 // can turn on an option that watches the rest.
                 if hosted && !self.plain() {
@@ -1954,6 +1970,8 @@ mod tests {
         asked: Asked,
         turns: usize,
         waiting: bool,
+        /// What each `waiting` asked answers, before each statement run here.
+        waits: VecDeque<bool>,
         /// What the statements run here wrote, and the lists the host ran
         /// once each piece was written.
         wrote: Vec<(Vec<u8>, usize)>,
@@ -1983,6 +2001,7 @@ mod tests {
                 asked: Vec::new(),
                 turns: 0,
                 waiting: false,
+                waits: VecDeque::new(),
                 wrote: Vec::new(),
                 nodes: Vec::new(),
                 definitions: Vec::new(),
@@ -2067,6 +2086,10 @@ mod tests {
         async fn turn(&mut self, _shell: &mut Shell) -> Result<bool, Fault> {
             self.turns += 1;
             Ok(self.waiting)
+        }
+
+        fn waiting(&mut self) -> bool {
+            self.waits.pop_front().unwrap_or(false)
         }
 
         async fn write(&mut self, _shell: &Shell, bytes: Vec<u8>) -> Result<(), Fault> {
@@ -2524,6 +2547,32 @@ mod tests {
         assert!(ran.is_ok());
         assert_eq!(host.ran, vec![(0, true)]);
         assert_eq!(shell.vars.scalar("i"), Some(&b"0"[..]));
+    }
+
+    #[test]
+    fn a_trap_a_pause_heard_of_takes_the_rest_of_a_line() {
+        // A signal that arrived while the first statement's expansion paused
+        // has its trap run before the next one: the host runs the rest.
+        let mut shell = shell();
+        let tree = crate::shell::parse(b"x=1; y=2; z=3");
+        let lists = vec![Some(tree.named_children(0).map(|node| (node, 1)).collect())];
+        let mut host = Script::new(Vec::new(), true);
+        host.waits = VecDeque::from([false, true]);
+        let mut diagnostics = Vec::new();
+        {
+            let done = std::pin::pin!(run_construct(
+                &mut shell,
+                &mut host,
+                &tree,
+                &mut diagnostics,
+                Construct::List { body: 0 },
+                lists,
+            ));
+            futures_now(done).unwrap();
+        }
+        assert_eq!(host.starts, vec![1]);
+        assert_eq!(shell.vars.scalar("x"), Some(&b"1"[..]));
+        assert_eq!(shell.vars.scalar("y"), None);
     }
 
     #[test]

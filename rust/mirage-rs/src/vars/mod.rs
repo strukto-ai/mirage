@@ -546,6 +546,19 @@ impl Store {
         self.stamp = fresh_stamp();
     }
 
+    /// Hide what `child`, a subshell of this store, hides, once a profile
+    /// taken on while it ran had it hide other names; the stamp moves only
+    /// then.
+    pub fn hide_as(&mut self, child: &Store) {
+        let same = match (&self.hidden, &child.hidden) {
+            (Some(ours), Some(theirs)) => Arc::ptr_eq(ours, theirs),
+            (ours, theirs) => ours.is_none() && theirs.is_none(),
+        };
+        if !same {
+            self.hide(child.hidden.clone());
+        }
+    }
+
     /// The `dotglob` setting the last write to GLOBIGNORE made, once: a
     /// non-empty value turns it on and `unset` turns it off.
     pub fn take_dotglob(&mut self) -> Option<bool> {

@@ -15,6 +15,7 @@
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
+from mirage.workspace.executor import control
 from mirage.workspace.node import execute_node
 
 
@@ -93,5 +94,47 @@ async def test_a_program_line_runs_its_head_as_the_program():
             io = await ws.shell(line)
             assert io.stdout == b"x\n", line
             assert b"excess arguments" in (io.stderr or b""), line
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_signal_that_waits_runs_the_line_statement_by_statement():
+    # A signal that arrived before the line waits for its first statement
+    # to end, so the shell does not take the line: the action's `exit`
+    # ends it there, `b` never runs, and the EXIT action does.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("trap 'exit 7' USR1; trap 'echo EXIT' EXIT")
+        ws.get_session(ws.default_session_id).pending_signals.add(10)
+        io = await ws.shell("echo a; echo b")
+        assert (io.stdout, io.stderr, io.exit_code) == (b"a\nEXIT\n", None, 7)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_an_exit_in_a_trap_after_a_line_on_the_shell_ends_the_shell(
+    monkeypatch,
+):
+    # A signal that arrives while the shell runs the line has its action
+    # run once the shell hands the line back; an `exit` there ends the
+    # shell as it does after any statement, the EXIT action included.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    statements = control._statements
+
+    def arriving(session, lists):
+        session.pending_signals.add(10)
+        return statements(session, lists)
+
+    try:
+        await ws.shell("trap 'exit 7' USR1; trap 'echo EXIT' EXIT")
+        monkeypatch.setattr(control, "_statements", arriving)
+        io = await ws.shell("echo a; echo b")
+        assert (io.stdout, io.stderr, io.exit_code) == (
+            b"a\nb\nEXIT\n",
+            None,
+            7,
+        )
     finally:
         await ws.close()
