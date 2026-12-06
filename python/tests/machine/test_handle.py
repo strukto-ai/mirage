@@ -498,7 +498,7 @@ async def test_work_that_overlaps_is_one_busy_spell():
     async def line() -> None:
         await MachineHandle.exec_line(box, "true", None, {}, "/")
 
-    async with box._at_work():
+    async with box._idle.at_work():
         await asyncio.gather(line(), line())
     await box.stop("tag", 15)
     assert box.events == ["busy", "idle", "connect", "busy", "idle"]

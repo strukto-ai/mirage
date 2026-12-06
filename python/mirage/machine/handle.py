@@ -15,14 +15,7 @@
 import asyncio
 import logging
 import uuid
-from collections.abc import (
-    AsyncGenerator,
-    AsyncIterator,
-    Callable,
-    Mapping,
-    Sequence,
-)
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from importlib import import_module
 from time import monotonic
 from types import ModuleType
@@ -88,6 +81,7 @@ from mirage.machine.constants import (
 )
 from mirage.machine.doctor import doctor_findings
 from mirage.machine.errors import ConnectionLostError, MachineUnreachableError
+from mirage.machine.idle import MachineIdle
 from mirage.machine.mixin import PipeTransportMixin
 from mirage.machine.mounts import MachineMounts
 from mirage.machine.resources import parse_machine_resources
@@ -412,14 +406,9 @@ class MachineHandle:
         # The runs executing here right now; a scan asks only a machine
         # with one, or with processes an earlier scan found.
         self._executing = 0
-        # The work Mirage has under way here: programs' runs, its own
-        # lines and stops, but not the pipe that serves the workspace
-        # (``_at_work``).
-        self._working = 0
-        # Set once the provider's ``_became_busy`` for the work under way
-        # has run: every piece of it waits for that, not only the one that
-        # started it.
-        self._waking: asyncio.Event | None = None
+        # The work Mirage has under way here, which tells the provider
+        # when the machine is busy and when it is idle.
+        self._idle = MachineIdle(self._became_busy, self._became_idle)
         # Whether the machine has a program, by name, asked once each.
         self._programs: dict[tuple[str, str | None, str | None], bool] = {}
         check_mount_type(self.provider, self.config.mount_type)
@@ -443,7 +432,7 @@ class MachineHandle:
                 self.config.mount_type,
                 self._setup,
                 self.open_pipe,
-                lambda: self._working > 0,
+                lambda: self._idle.working,
                 read_ahead,
                 read_ahead_total,
                 read_ahead_adapts,
@@ -594,7 +583,7 @@ class MachineHandle:
         then connect once, validate the line, run it, and land what sshfs
         acknowledged, failing the run with a landing that failed. The
         machine has work from before it connects until the landing ends
-        (``_at_work``).
+        (``MachineIdle.at_work``).
 
         Args:
             argv (tuple[str, ...]): the program and its arguments.
@@ -607,7 +596,7 @@ class MachineHandle:
         refusal = await self.local_refusal(ctx, binding, errors)
         if refusal is not None:
             return refusal
-        async with self._at_work():
+        async with self._idle.at_work():
             return await self._run_here(argv, ctx, binding, output, errors)
 
     async def local_refusal(
@@ -972,7 +961,7 @@ class MachineHandle:
         try:
             async with asyncio.timeout(MACHINE_STOP_WAIT_SECONDS):
                 await self.ensure_connected()
-                async with self._at_work():
+                async with self._idle.at_work():
                     done = await answer_of(
                         lambda output, errors: self._exec_argv(
                             ("/bin/sh", "-c", stop_line(tag, signum, root)),
@@ -1233,7 +1222,7 @@ class MachineHandle:
             bounded (bool): hold what it keeps to the workspace's memory
                 room, for a line that reads a file's content.
         """
-        async with self._at_work():
+        async with self._idle.at_work():
             return await answer_of(
                 lambda output, errors: self._exec_argv(
                     ("/bin/sh", "-c", line),
@@ -1275,7 +1264,7 @@ class MachineHandle:
 
         async def execute() -> None:
             try:
-                async with self._at_work():
+                async with self._idle.at_work():
                     done = await self._exec_argv(
                         ("/bin/sh", "-c", line),
                         None,
@@ -1309,29 +1298,6 @@ class MachineHandle:
                     raise
             except Exception as exc:
                 logger.debug("%s: streamed line ended: %s", self.machine, exc)
-
-    @asynccontextmanager
-    async def _at_work(self) -> AsyncIterator[None]:
-        """Count what runs inside as Mirage's work on the machine: the
-        first piece to start tells the provider the machine is busy
-        (``_became_busy``), and the last to end that it is idle
-        (``_became_idle``)."""
-        self._working += 1
-        try:
-            if self._working == 1:
-                waking = self._waking = asyncio.Event()
-                try:
-                    await self._became_busy()
-                finally:
-                    waking.set()
-            elif self._waking is not None:
-                await self._waking.wait()
-            yield
-        finally:
-            self._working -= 1
-            if self._working == 0:
-                self._waking = None
-                self._became_idle()
 
     async def _became_busy(self) -> None:
         """Told as Mirage starts work on the machine while it had none: a

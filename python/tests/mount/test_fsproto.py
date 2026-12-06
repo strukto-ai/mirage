@@ -14,6 +14,7 @@
 
 import asyncio
 import json
+import re
 import struct
 
 import pytest
@@ -804,4 +805,34 @@ async def test_a_policy_that_comes_drops_answers_held_for_a_second_too():
     assert end.pushes[0].head == {"push": "watch"}
     end.send({"hid": end.pushes[-1].head["hid"]})
     assert await barrier is True
+    await end.end(serving)
+
+
+@pytest.mark.asyncio
+async def test_what_the_client_asked_is_told_once_with_the_barrier_s_trip():
+    changes = RecentChanges(ManualClock(0), 1)
+    ws, server, end, serving = await served(changes)
+    assert server.asked() is None
+    await end.call({"op": "hello", "proto": FSPROTO_VERSION})
+    await end.call({"op": "getattr", "path": "/notes/plan.txt"})
+    await end.call({"op": "getattr", "path": "/notes/none.txt"})
+    said = server.asked()
+    assert re.fullmatch(
+        r"asked 3 in \d+\.\d{3} s \((getattr 2|hello 1) in \d+\.\d{3} s, "
+        r"(getattr 2|hello 1) in \d+\.\d{3} s\)",
+        said,
+    )
+    assert server.asked() is None
+    barrier = asyncio.create_task(server.begin())
+    await end.until(
+        lambda: any(f.head.get("op") == "begin" for f in end.pushes)
+    )
+    end.send({"hid": end.pushes[-1].head["hid"]})
+    assert await barrier is True
+    await end.call({"op": "list", "path": "/notes"})
+    assert re.fullmatch(
+        r"asked 1 in \d+\.\d{3} s \(list 1 in \d+\.\d{3} s\), "
+        r"a trip \d+\.\d{3} s",
+        server.asked(),
+    )
     await end.end(serving)

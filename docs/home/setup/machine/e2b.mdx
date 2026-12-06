@@ -146,7 +146,7 @@ one that is gone is started anew.
 While Mirage has work there, a program's run or one of its own lines, the
 sandbox's E2B timeout is 10 minutes, pushed out every 5 minutes while the
 work lasts. Once the last of it ends, the timeout is `idle_timeout` seconds,
-10 when unset, after which E2B pauses the sandbox: its disk and memory are
+3 when unset, after which E2B pauses the sandbox: its disk and memory are
 kept and its compute is not billed. Mirage's own commands on the
 workspace's files run while it stays paused. The next program resumes it,
 which takes about a second, and serves the workspace into it again:

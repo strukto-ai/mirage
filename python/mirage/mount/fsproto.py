@@ -22,6 +22,7 @@ import stat
 import struct
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field, replace
+from time import monotonic
 from typing import Any
 
 from mirage.errors.fs import eacces, ebadf, eexist, efbig, enoent
@@ -278,6 +279,12 @@ class FsprotoServer:
         self._reading: dict[asyncio.Task[None], int | None] = {}
         self._answering: set[asyncio.Task[None]] = set()
         self._read_only: set[int] = set()
+        # Each op's requests since ``asked`` last told them, and the
+        # seconds answering them took.
+        self._ops: dict[str, tuple[int, float]] = {}
+        # How long the last ``begin`` took to come back: one trip to the
+        # client and back.
+        self._trip: float | None = None
 
     async def serve(self, reader: ByteReader, writer: PipeWriter) -> None:
         """Answer the client's requests until it closes the pipe.
@@ -336,13 +343,44 @@ class FsprotoServer:
         hid = self._hid
         ack: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self._acks[hid] = ack
+        sent = monotonic()
         self._send({"hid": hid, "op": "begin"})
         try:
-            return await asyncio.wait_for(ack, BEGIN_WAIT_SECONDS)
+            answered = await asyncio.wait_for(ack, BEGIN_WAIT_SECONDS)
         except TimeoutError:
             return False
         finally:
             self._acks.pop(hid, None)
+        if answered:
+            self._trip = monotonic() - sent
+        return answered
+
+    def asked(self) -> str | None:
+        """What the client asked for since this last told it, forgotten
+        once told: the requests and the seconds answering them took, in
+        all and op by op, slowest first, then how long the last ``begin``
+        took to come back, which is one trip to the client and back.
+
+        Returns:
+            str | None: the line for a log; None when it asked for
+            nothing.
+        """
+        ops, self._ops = self._ops, {}
+        if not ops:
+            return None
+        slowest = sorted(ops.items(), key=lambda op: -op[1][1])
+        said = (
+            f"asked {sum(count for count, _ in ops.values())} in "
+            f"{sum(seconds for _, seconds in ops.values()):.3f} s ("
+            + ", ".join(
+                f"{op} {count} in {seconds:.3f} s"
+                for op, (count, seconds) in slowest
+            )
+            + ")"
+        )
+        if self._trip is not None:
+            said += f", a trip {self._trip:.3f} s"
+        return said
 
     async def sync(self) -> list[tuple[str, Exception]]:
         """Land every write the client has been told is done, as SFTP's
@@ -478,6 +516,7 @@ class FsprotoServer:
     async def _answer_after(
         self, frame: Frame, after: set[asyncio.Task[None]], slot: bool
     ) -> None:
+        began = monotonic()
         try:
             if after:
                 await asyncio.wait(after)
@@ -485,6 +524,9 @@ class FsprotoServer:
         finally:
             if slot:
                 self._slots.release()
+            op = str(frame.head.get("op"))
+            count, seconds = self._ops.get(op, (0, 0.0))
+            self._ops[op] = (count + 1, seconds + monotonic() - began)
 
     async def _reply(self, frame: Frame) -> None:
         """Answer one request, the reply waiting for the pipe once the

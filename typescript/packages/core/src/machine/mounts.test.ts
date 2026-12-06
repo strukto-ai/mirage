@@ -72,6 +72,7 @@ import {
   darwinKillLine,
   darwinTableLine,
   killLine,
+  logger,
   unmountLine,
   mirageSource,
   mountTable,
@@ -1814,6 +1815,34 @@ describe('MachineMounts', () => {
       ])
       await ws.close()
     } finally {
+      registerPipeServer('ssh', drain)
+    }
+  })
+
+  it('logs what the machine asked of each prefix as a line ends', async () => {
+    // A served prefix's server counts the requests it answers and the line
+    // that ends takes the count, so each line's log holds only its own.
+    registerPipeServer('ssh', (files, session) => {
+      const lines = ['asked 2 in 0.010 s (getattr 2 in 0.010 s)']
+      return { ...drain(files, session), asked: () => lines.pop() ?? null }
+    })
+    const said: string[] = []
+    logger.debug = (message) => {
+      if (message.includes('asked')) said.push(message)
+    }
+    try {
+      const ws = workspace(new FakeMachine('ssh'))
+      const agent = await ws.session('agent', { profile: 'agent' })
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      expect(said.splice(0).sort()).toEqual([
+        'fake: /data: asked 2 in 0.010 s (getattr 2 in 0.010 s)',
+        'fake: /my notes: asked 2 in 0.010 s (getattr 2 in 0.010 s)',
+      ])
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      expect(said).toEqual([])
+      await ws.close()
+    } finally {
+      delete logger.debug
       registerPipeServer('ssh', drain)
     }
   })

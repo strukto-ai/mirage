@@ -54,6 +54,7 @@ from mirage.machine.constants import (
 )
 from mirage.machine.e2b import E2BConfig, E2BMachine
 from mirage.machine.e2b import handle as e2b_handle
+from mirage.machine.e2b import timeout as e2b_timeout
 from mirage.machine.e2b.constants import (
     BUSY_TIMEOUT_SECONDS,
     IDLE_TIMEOUT_SECONDS,
@@ -787,7 +788,7 @@ async def _settled():
 async def test_work_on_a_started_sandbox_sets_its_busy_then_idle_timeout():
     machine = _startable(MapMemory())
     await machine.connect()
-    async with machine._at_work():
+    async with machine._idle.at_work():
         await _settled()
         assert FakeMachine.timeouts == [("sb-new-1", BUSY_TIMEOUT_SECONDS)]
     await _settled()
@@ -803,10 +804,10 @@ async def test_nested_and_concurrent_work_sets_the_timeouts_once():
     await machine.connect()
 
     async def piece():
-        async with machine._at_work():
+        async with machine._idle.at_work():
             await asyncio.sleep(0.01)
 
-    async with machine._at_work():
+    async with machine._idle.at_work():
         await asyncio.gather(piece(), piece())
     await _settled()
     assert [t for _, t in FakeMachine.timeouts] == [
@@ -820,7 +821,7 @@ async def test_nested_and_concurrent_work_sets_the_timeouts_once():
 async def test_the_idle_timeout_comes_from_the_config(configured, seconds):
     machine = _startable(MapMemory(), idle_timeout=configured)
     await machine.connect()
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     await _settled()
     assert FakeMachine.timeouts[-1] == ("sb-new-1", seconds)
@@ -830,9 +831,9 @@ async def test_the_idle_timeout_comes_from_the_config(configured, seconds):
 async def test_timeouts_asked_while_one_is_sent_collapse_to_the_newest():
     machine = _startable(MapMemory())
     await machine.connect()
-    machine._push(600)
-    machine._push(20)
-    machine._push(30)
+    machine._timeout.push(600)
+    machine._timeout.push(20)
+    machine._timeout.push(30)
     await _settled()
     sent = [seconds for _, seconds in FakeMachine.timeouts]
     assert 20 not in sent
@@ -843,7 +844,7 @@ async def test_timeouts_asked_while_one_is_sent_collapse_to_the_newest():
 async def test_a_sandbox_the_config_names_keeps_its_own_timeout():
     machine = _startable(MapMemory(), sandbox_id="sb-live")
     await machine.connect()
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     await _settled()
     assert FakeMachine.timeouts == []
@@ -851,7 +852,7 @@ async def test_a_sandbox_the_config_names_keeps_its_own_timeout():
 
 @pytest.mark.asyncio
 async def test_long_work_pushes_the_busy_timeout_out_again(monkeypatch):
-    monkeypatch.setattr(e2b_handle, "BUSY_REFRESH_SECONDS", 0.001)
+    monkeypatch.setattr(e2b_timeout, "BUSY_REFRESH_SECONDS", 0.001)
     machine = _startable(MapMemory())
     await machine.connect()
 
@@ -860,7 +861,7 @@ async def test_long_work_pushes_the_busy_timeout_out_again(monkeypatch):
             t for _, t in FakeMachine.timeouts if t == BUSY_TIMEOUT_SECONDS
         ]
 
-    async with machine._at_work():
+    async with machine._idle.at_work():
         for _ in range(1000):
             if len(busy()) >= 3:
                 break
@@ -875,15 +876,15 @@ async def test_long_work_pushes_the_busy_timeout_out_again(monkeypatch):
 @pytest.mark.asyncio
 async def test_work_after_the_idle_timeout_connects_again(monkeypatch):
     clock = [1000.0]
-    monkeypatch.setattr(e2b_handle, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(e2b_timeout, "monotonic", lambda: clock[0])
     machine = _startable(MapMemory())
     await machine.ensure_connected()
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     await _settled()
     clock[0] += IDLE_TIMEOUT_SECONDS
     before = len(FakeMachine.timeouts)
-    async with machine._at_work():
+    async with machine._idle.at_work():
         await machine.ensure_connected()
     await _settled()
     assert FakeMachine.connected == [
@@ -899,10 +900,10 @@ async def test_a_connect_after_the_idle_timeout_resumes_with_no_work(
     monkeypatch,
 ):
     clock = [1000.0]
-    monkeypatch.setattr(e2b_handle, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(e2b_timeout, "monotonic", lambda: clock[0])
     machine = _startable(MapMemory())
     await machine.ensure_connected()
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     clock[0] += IDLE_TIMEOUT_SECONDS
     await machine.ensure_connected()
@@ -910,16 +911,45 @@ async def test_a_connect_after_the_idle_timeout_resumes_with_no_work(
     assert [sid for sid, _ in FakeMachine.connected] == ["sb-new-1"]
 
 
+@pytest.mark.asyncio
+async def test_a_connect_after_the_idle_timeout_waits_for_a_timeout_on_its_way(
+    monkeypatch,
+):
+    clock = [1000.0]
+    monkeypatch.setattr(e2b_timeout, "monotonic", lambda: clock[0])
+    machine = _startable(MapMemory())
+    await machine.ensure_connected()
+    hold = asyncio.Event()
+    sent = FakeMachine.set_timeout
+
+    async def held(sandbox_id, timeout, **params):
+        await hold.wait()
+        await sent(sandbox_id, timeout, **params)
+
+    async with machine._idle.at_work():
+        await _settled()
+        monkeypatch.setattr(FakeMachine, "set_timeout", held)
+    await _settled()
+    clock[0] += IDLE_TIMEOUT_SECONDS
+    connecting = asyncio.create_task(machine.ensure_connected())
+    await _settled()
+    assert FakeMachine.connected == []
+    hold.set()
+    await connecting
+    assert FakeMachine.timeouts[-1] == ("sb-new-1", IDLE_TIMEOUT_SECONDS)
+    assert [sid for sid, _ in FakeMachine.connected] == ["sb-new-1"]
+
+
 async def _idle_pipe(monkeypatch, late=None):
     """A started sandbox that paused with a pipe open, and an input on its
     way there under ``late``."""
     clock = [1000.0]
-    monkeypatch.setattr(e2b_handle, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(e2b_timeout, "monotonic", lambda: clock[0])
     machine = _startable(MapMemory())
     await machine.ensure_connected()
     pty = FakeMachine.last.pty
     pipe = await machine.open_pipe("exec mirage-fuse")
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     await _settled()
     if late is not None:
@@ -1000,7 +1030,7 @@ async def test_a_pipe_outlives_a_pause_that_beats_the_busy_timeout(
     await machine.ensure_connected()
     pty = FakeMachine.last.pty
     pipe = await machine.open_pipe("exec mirage-fuse")
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     await _settled()
 
@@ -1010,7 +1040,7 @@ async def test_a_pipe_outlives_a_pause_that_beats_the_busy_timeout(
         raise SandboxNotFoundException("paused")
 
     monkeypatch.setattr(FakeMachine, "set_timeout", paused_first)
-    async with machine._at_work():
+    async with machine._idle.at_work():
         await machine.ensure_connected()
         pipe.writer.write(b"changed a.txt")
         await _settled()
@@ -1035,13 +1065,13 @@ async def test_a_pipe_whose_program_is_gone_after_a_pause_ends(monkeypatch):
 @pytest.mark.asyncio
 async def test_work_within_the_idle_timeout_keeps_the_connection(monkeypatch):
     clock = [1000.0]
-    monkeypatch.setattr(e2b_handle, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(e2b_timeout, "monotonic", lambda: clock[0])
     machine = _startable(MapMemory())
     await machine.ensure_connected()
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     clock[0] += IDLE_TIMEOUT_SECONDS / 2
-    async with machine._at_work():
+    async with machine._idle.at_work():
         await machine.ensure_connected()
     assert FakeMachine.connected == []
 
@@ -1904,10 +1934,10 @@ async def test_a_started_sandbox_the_workspace_cannot_keep_is_killed():
 @pytest.mark.asyncio
 async def test_a_sandbox_started_inside_work_is_timed_from_that_work_on():
     machine = _startable(MapMemory())
-    async with machine._at_work():
+    async with machine._idle.at_work():
         await machine.ensure_connected()
     await _settled()
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     await _settled()
     assert [seconds for _, seconds in FakeMachine.timeouts] == [
@@ -1920,7 +1950,7 @@ async def test_a_sandbox_started_inside_work_is_timed_from_that_work_on():
 @pytest.mark.asyncio
 async def test_a_fresh_build_times_the_remembered_sandbox_its_first_program_reaches():
     machine = _startable(MapMemory({"box": "sb-old"}))
-    async with machine._at_work():
+    async with machine._idle.at_work():
         await machine.ensure_connected()
     await _settled()
     assert FakeMachine.timeouts == [("sb-old", IDLE_TIMEOUT_SECONDS)]
@@ -1930,11 +1960,11 @@ async def test_a_fresh_build_times_the_remembered_sandbox_its_first_program_reac
 async def test_work_out_of_idle_waits_for_its_busy_timeout():
     machine = _startable(MapMemory())
     await machine.ensure_connected()
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     await _settled()
     sent = len(FakeMachine.timeouts)
-    async with machine._at_work():
+    async with machine._idle.at_work():
         assert FakeMachine.timeouts[sent:] == [
             ("sb-new-1", BUSY_TIMEOUT_SECONDS)
         ]
@@ -1946,14 +1976,14 @@ async def test_work_out_of_idle_waits_for_its_busy_timeout():
 async def test_every_piece_of_work_out_of_idle_waits_for_the_busy_timeout():
     machine = _startable(MapMemory())
     await machine.ensure_connected()
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     await _settled()
     sent = len(FakeMachine.timeouts)
     seen = []
 
     async def piece():
-        async with machine._at_work():
+        async with machine._idle.at_work():
             seen.append(len(FakeMachine.timeouts) - sent)
 
     await asyncio.gather(piece(), piece())
@@ -1964,11 +1994,11 @@ async def test_every_piece_of_work_out_of_idle_waits_for_the_busy_timeout():
 async def test_work_out_of_idle_connects_again_when_its_busy_timeout_misses():
     machine = _startable(MapMemory())
     await machine.ensure_connected()
-    async with machine._at_work():
+    async with machine._idle.at_work():
         pass
     await _settled()
     FakeMachine.timeout_refusal = SandboxNotFoundException("paused")
-    async with machine._at_work():
+    async with machine._idle.at_work():
         await machine.ensure_connected()
     assert FakeMachine.connected == [
         ("sb-new-1", {"timeout": BUSY_TIMEOUT_SECONDS, "api_key": "k"})

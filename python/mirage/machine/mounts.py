@@ -1156,7 +1156,8 @@ class MachineMounts:
         """Land as ``land`` does as the line ends, however it ended. Then
         the line lends its admission to no more requests, and waits out
         the ones it lent it to, so a capture never reads past one still
-        running.
+        running. What the machine asked of each prefix since the last line
+        ended is logged (``FsprotoServer.asked``).
 
         Returns:
             list[str]: one line per write that failed to land, naming
@@ -1172,6 +1173,9 @@ class MachineMounts:
                     if lent:
                         await asyncio.wait(lent)
                     break
+            for prefix, (_, _, server, _) in self._served.items():
+                if hasattr(server, "asked") and (said := server.asked()):
+                    logger.debug("%s: %s: %s", self._provider, prefix, said)
 
     async def _lend(self, op: Coroutine[Any, Any, T]) -> T:
         """Run one served request with the write admission of the latest

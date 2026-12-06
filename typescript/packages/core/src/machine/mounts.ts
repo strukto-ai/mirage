@@ -81,6 +81,8 @@ export interface PipeServer {
   sync(): Promise<[string, unknown][]>
   /** Wait until the client has applied every change noted so far, false when it did not answer in time; sshfs keeps nothing to apply them to. */
   begin?(): Promise<boolean>
+  /** What the client asked for since this last told it, as a line for a log, null for nothing; sshfs's server counts none. */
+  asked?(): string | null
 }
 
 const pipeServers = new Map<Transport, Parameters<typeof registerPipeServer>[1]>()
@@ -1008,7 +1010,9 @@ export class MachineMounts {
   /**
    * Land as `land` does as the line ends, however it ended. Then the line
    * lends its admission to no more requests, and waits out the ones it lent
-   * it to, so a capture never reads past one still running.
+   * it to, so a capture never reads past one still running. What the machine
+   * asked of each prefix since the last line ended is logged
+   * (`FsprotoServer.asked`).
    *
    * @returns one line per write that failed to land, naming its path and
    *   why.
@@ -1021,6 +1025,10 @@ export class MachineMounts {
       const index = this.lines.findIndex((held) => held.stop === stop)
       const [line] = index >= 0 ? this.lines.splice(index, 1) : []
       if (line !== undefined) await Promise.all(line.lent)
+      for (const [prefix, { server }] of this.served) {
+        const said = server.asked?.() ?? null
+        if (said !== null) logger.debug?.(`${this.provider}: ${prefix}: ${said}`)
+      }
     }
   }
 

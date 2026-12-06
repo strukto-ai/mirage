@@ -204,6 +204,12 @@ export class FsprotoServer {
   private hid = 0
   private ended = false
   private keeping = false
+  // Each op's requests since `asked` last told them, and the seconds
+  // answering them took.
+  private ops = new Map<string, [number, number]>()
+  // How long the last `begin` took to come back: one trip to the client and
+  // back.
+  private trip: number | null = null
   private readonly sessionId: string
   private readonly files: Files
 
@@ -285,6 +291,7 @@ export class FsprotoServer {
     this.hid += 1
     const hid = this.hid
     let timer: ReturnType<typeof setTimeout> | undefined
+    const sent = performance.now()
     const confirmed = await new Promise<boolean>((resolve) => {
       this.acks.set(hid, resolve)
       timer = setTimeout(() => {
@@ -293,7 +300,34 @@ export class FsprotoServer {
       this.send({ hid, op: 'begin' })
     })
     clearTimeout(timer)
+    if (confirmed) this.trip = (performance.now() - sent) / 1000
     return confirmed
+  }
+
+  /**
+   * What the client asked for since this last told it, forgotten once told:
+   * the requests and the seconds answering them took, in all and op by op,
+   * slowest first, then how long the last `begin` took to come back, which
+   * is one trip to the client and back. Mirrors Python's `asked`.
+   *
+   * @returns the line for a log; null when it asked for nothing.
+   */
+  asked(): string | null {
+    const ops = this.ops
+    this.ops = new Map()
+    if (ops.size === 0) return null
+    const slowest = [...ops].sort(([, [, a]], [, [, b]]) => b - a)
+    let requests = 0
+    let total = 0
+    for (const [count, seconds] of ops.values()) {
+      requests += count
+      total += seconds
+    }
+    const each = slowest.map(
+      ([op, [count, seconds]]) => `${op} ${String(count)} in ${seconds.toFixed(3)} s`,
+    )
+    const said = `asked ${String(requests)} in ${total.toFixed(3)} s (${each.join(', ')})`
+    return this.trip === null ? said : `${said}, a trip ${this.trip.toFixed(3)} s`
   }
 
   /**
@@ -378,11 +412,15 @@ export class FsprotoServer {
   /** Answer a request once the answers in `after` are given, giving back its read slot if it holds one. */
   private start(frame: Frame, id: number, after: Promise<void>[], slot: boolean): Promise<void> {
     const task = (async () => {
+      const began = performance.now()
       try {
         await Promise.allSettled(after)
         await this.reply(frame, id)
       } finally {
         if (slot) this.freeSlot()
+        const op = String(frame.head.op)
+        const [count, seconds] = this.ops.get(op) ?? [0, 0]
+        this.ops.set(op, [count + 1, seconds + (performance.now() - began) / 1000])
       }
     })()
     this.answering.add(task)

@@ -728,4 +728,27 @@ describe('FsprotoServer', () => {
     end.close()
     await serving
   })
+
+  it("tells what the client asked once, with the barrier's trip", async () => {
+    const changes = new RecentChanges(new ManualClock(0), 1)
+    const { server, end, serving } = await served(changes)
+    expect(server.asked()).toBeNull()
+    await end.call({ op: 'hello', proto: FSPROTO_VERSION })
+    await end.call({ op: 'getattr', path: '/notes/plan.txt' })
+    await end.call({ op: 'getattr', path: '/notes/none.txt' })
+    expect(server.asked()).toMatch(
+      /^asked 3 in \d+\.\d{3} s \((getattr 2|hello 1) in \d+\.\d{3} s, (getattr 2|hello 1) in \d+\.\d{3} s\)$/,
+    )
+    expect(server.asked()).toBeNull()
+    const barrier = server.begin()
+    await end.until(() => end.pushes.some((f) => f.head.op === 'begin'))
+    end.send({ hid: end.pushes.at(-1)?.head.hid })
+    expect(await barrier).toBe(true)
+    await end.call({ op: 'list', path: '/notes' })
+    expect(server.asked()).toMatch(
+      /^asked 1 in \d+\.\d{3} s \(list 1 in \d+\.\d{3} s\), a trip \d+\.\d{3} s$/,
+    )
+    end.close()
+    await serving
+  })
 })

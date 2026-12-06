@@ -44,9 +44,7 @@ import {
   ON_PAUSE,
   PTY_MARK,
   PTY_RAW,
-  BUSY_REFRESH_SECONDS,
   BUSY_TIMEOUT_SECONDS,
-  IDLE_MARGIN_SECONDS,
   IDLE_TIMEOUT_SECONDS,
   MACHINE_KEY,
   NEVER_CONNECTED,
@@ -56,6 +54,7 @@ import {
 } from './constants.ts'
 import { loadOptionalPeer } from '../../utils/optional_peer.ts'
 import type { E2bSdk } from './sdk.ts'
+import { SandboxTimeout } from './timeout.ts'
 import { E2BConfig } from './config.ts'
 import type { CommandHandle, CommandResult, Sandbox } from 'e2b'
 
@@ -185,7 +184,7 @@ class PtyWriter implements PipeWriter {
  * of its own lines) the sandbox's E2B timeout is `BUSY_TIMEOUT_SECONDS`,
  * pushed out every `BUSY_REFRESH_SECONDS`; once the work ends it is
  * `idleTimeout`, after which E2B pauses the sandbox itself, and the next
- * work resumes it. `apiKey` falls back to E2B_API_KEY. E2B's exec reports stdout and stderr
+ * work resumes it (`SandboxTimeout`). `apiKey` falls back to E2B_API_KEY. E2B's exec reports stdout and stderr
  * separately, stdout as it arrives when streamed, each base64-encoded in
  * the machine since the exec decodes output as text (`encodeOutput`: the
  * sandbox needs dd and base64). Piped bytes use native
@@ -213,27 +212,14 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
   private readonly brought: string | null
   // The sandbox this handle reaches: the config's, or the one Mirage started; null before that.
   private sandboxId: string | null
-  // When Mirage's last work here ended, in ms since the epoch; null while it has work or had none.
-  private idleAt: number | null = null
-  // Pushes the busy timeout out again while Mirage's work here lasts.
-  private refresher: ReturnType<typeof setInterval> | null = null
-  // The timeout, in seconds, still to send E2B, and the sending under way.
-  private wanted: number | null = null
-  private pushing: Promise<void> | null = null
-  // Whether the last timeout sent failed to arrive.
-  private missed = false
   // Whether the sandbox Mirage started here is one the workspace failed to
   // remember and that could not be killed either: the next connect saves it.
   private unsaved = false
-  // Whether work that came out of idle found its busy timeout missed: the
-  // sandbox may have paused first, so the next connect reaches it anew.
-  private asleep = false
   // Whether the sandbox paused itself since its last work and is being reached
   // again: the pipes it held are joined again once it answers.
   private resuming = false
-  // Whether work came while the idle timeout ran, its busy timeout not landed
-  // yet: the sandbox may have paused first.
-  private landing = false
+  // The E2B timeout of the sandbox Mirage started, which says when it pauses.
+  private readonly timeout: SandboxTimeout
   // What joins each open pipe again after a pause: its program, frozen with
   // the sandbox's memory, still runs.
   private readonly pipes = new Set<() => Promise<void>>()
@@ -249,6 +235,15 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       throw new Error(`e2b: idleTimeout must be a number of seconds above 0, got ${String(idle)}`)
     this.sandboxId = this.brought
     checkOnPause('e2b', this.config.onPause, ON_PAUSE)
+    this.timeout = new SandboxTimeout(
+      this.machine,
+      idle ?? IDLE_TIMEOUT_SECONDS,
+      () => (this.startedHere ? this.sandboxId : null),
+      async (id, seconds) => {
+        const sdk = await this.ensureSdk()
+        await sdk.Sandbox.setTimeout(id, seconds * 1000, this.apiParams())
+      },
+    )
   }
 
   /** The sandbox's id at E2B; its name before Mirage starts one. */
@@ -279,7 +274,8 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
    * to pause itself on its timeout and stay paused until a connect resumes
    * it (a call that reaches it paused, such as the SDK's own health check,
    * leaves it paused), and remembered. A connect comes with work, so a
-   * started one's timeout is `BUSY_TIMEOUT_SECONDS`. A started one that is
+   * started one's timeout is `BUSY_TIMEOUT_SECONDS`, set once a timeout
+   * still on its way has landed (`SandboxTimeout.landed`). A started one that is
    * gone is forgotten and started anew; the config's fails with how to
    * replace it.
    */
@@ -290,6 +286,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       this.startedHere = this.sandboxId !== null
     }
     if (this.sandboxId !== null) {
+      if (this.startedHere) await this.timeout.landed()
       try {
         this.sandbox = await sdk.Sandbox.connect(this.sandboxId, {
           ...this.apiParams(),
@@ -472,55 +469,27 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
   }
 
   /**
-   * Keep a sandbox Mirage manages up while Mirage has work there: its E2B
-   * timeout goes to `BUSY_TIMEOUT_SECONDS`, pushed out again every
-   * `BUSY_REFRESH_SECONDS`. One whose idle timeout has passed has paused,
-   * and gets its timeout as the work's connect resumes it (`stale`). Work
-   * that comes while the idle timeout runs waits for the busy one to land,
-   * or the sandbox could pause under it; when it misses, the sandbox may
-   * have paused first, and the work's connect reaches it anew.
+   * Keep a sandbox Mirage manages up while Mirage has work there
+   * (`SandboxTimeout.becameBusy`).
    */
   protected override async becameBusy(): Promise<void> {
-    if (this.brought !== null) return
-    if (!this.lapsed()) {
-      const waking = this.idleAt !== null
-      this.idleAt = null
-      this.push(BUSY_TIMEOUT_SECONDS)
-      if (waking && this.pushing !== null) {
-        this.landing = true
-        try {
-          await this.pushing
-        } finally {
-          this.landing = false
-        }
-        if (this.missed) this.asleep = true
-      }
-    }
-    if (this.refresher === null) {
-      this.refresher = setInterval(() => {
-        this.push(BUSY_TIMEOUT_SECONDS)
-      }, BUSY_REFRESH_SECONDS * 1000)
-      ;(this.refresher as { unref?: () => void }).unref?.()
-    }
+    if (this.brought === null) await this.timeout.becameBusy()
   }
 
-  /** Let a sandbox Mirage manages pause itself `idleTimeout` after its work ends. */
+  /**
+   * Let a sandbox Mirage manages pause itself `idleTimeout` after its work
+   * ends (`SandboxTimeout.becameIdle`).
+   */
   protected override becameIdle(): void {
-    if (this.brought !== null) return
-    this.idleAt = Date.now()
-    this.stopRefresher()
-    this.push(this.idleSeconds())
+    if (this.brought === null) this.timeout.becameIdle()
   }
 
   /**
    * A sandbox Mirage manages whose idle timeout has passed has paused: the
-   * next connect resumes it and reads its mounts anew.
+   * next connect resumes it and reads its mounts anew (`SandboxTimeout.stale`).
    */
   protected override stale(): boolean {
-    if (this.brought !== null || (!this.asleep && !this.lapsed())) return false
-    this.asleep = false
-    this.idleAt = null
-    return true
+    return this.brought === null && this.timeout.stale()
   }
 
   /**
@@ -534,10 +503,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
 
   /** Whether the sandbox is paused, or may be, for no work of Mirage's. */
   private sleeps(sdk: E2bSdk, error: unknown): boolean {
-    return (
-      error instanceof sdk.SandboxNotRunningError &&
-      (this.idleAt !== null || this.landing || this.asleep || this.resuming)
-    )
+    return error instanceof sdk.SandboxNotRunningError && (this.timeout.sleeps() || this.resuming)
   }
 
   /**
@@ -555,61 +521,6 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     if (joined.some((end) => end.status === 'rejected')) this.pipesLost()
   }
 
-  /** Whether the idle timeout has passed since Mirage's last work ended. */
-  private lapsed(): boolean {
-    return (
-      this.idleAt !== null &&
-      Date.now() - this.idleAt >= (this.idleSeconds() - IDLE_MARGIN_SECONDS) * 1000
-    )
-  }
-
-  /** Seconds the sandbox stays up once Mirage's work there ends. */
-  private idleSeconds(): number {
-    return this.config.idleTimeout ?? IDLE_TIMEOUT_SECONDS
-  }
-
-  private stopRefresher(): void {
-    if (this.refresher === null) return
-    clearInterval(this.refresher)
-    this.refresher = null
-  }
-
-  /**
-   * Set a started sandbox's E2B timeout to `seconds` from now, without
-   * holding the work up. The timeouts go out one at a time, the newest
-   * asked replacing any not yet sent; a sandbox not started yet gets its
-   * timeout as it starts, and one that fails to arrive leaves the sandbox
-   * on the timeout it had (`missed`).
-   */
-  private push(seconds: number): void {
-    if (this.sandboxId === null || !this.startedHere) return
-    this.wanted = seconds
-    this.pushing ??= this.sendTimeouts()
-  }
-
-  private async sendTimeouts(): Promise<void> {
-    // Yield first: `push` sets `pushing` to this before its end clears it.
-    await Promise.resolve()
-    try {
-      while (this.wanted !== null) {
-        const seconds = this.wanted
-        this.wanted = null
-        const id = this.sandboxId
-        if (id === null || !this.startedHere) continue
-        try {
-          const sdk = await this.ensureSdk()
-          await sdk.Sandbox.setTimeout(id, seconds * 1000, this.apiParams())
-          this.missed = false
-        } catch (error) {
-          this.missed = true
-          logger.debug?.(`${this.machine.toString()}: timeout not set: ${String(error)}`)
-        }
-      }
-    } finally {
-      this.pushing = null
-    }
-  }
-
   /**
    * Kill the sandbox Mirage started for this workspace, as the workspace is
    * deleted, and forget it; one the config names stays, with the mounts the
@@ -622,7 +533,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       await this.releaseMounts()
       return
     }
-    this.stopRefresher()
+    this.timeout.stopRefresher()
     let id = this.sandboxId
     let start: MachineStart | null = null
     if (id === null && this.memory !== null) {
@@ -652,7 +563,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
    * it. A sandbox already gone has nothing to pause.
    */
   protected override async pauseMachine(): Promise<void> {
-    this.stopRefresher()
+    this.timeout.stopRefresher()
     const id = this.sandboxId
     if (id === null) return
     const sdk = await this.ensureSdk()
