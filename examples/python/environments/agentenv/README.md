@@ -33,7 +33,7 @@ The workspaces live on a Mirage daemon that `main.py` runs beside the env, with 
 
 ## Services on Mirage's mocks
 
-`mocks/` serves Linear, Airtable, HubSpot and Google's Drive, Docs and Sheets from Mirage's own mocks, in place of the benchmark's servers of the same names. The mocks answer as the real services do, and the agent reaches them through Mirage's `linear`, `airtable`, `hubspot` and `gws` CLIs and the `/linear`, `/airtable` and `/gdrive` mounts. The scripted events, the colleagues and the judges still call the tools they know, so a service's data is the same for everyone.
+`mocks/` serves Linear, Airtable, HubSpot and Google's Drive, Docs and Sheets from Mirage's own mocks, in place of the benchmark's servers of the same names. The mocks answer as the real services do, and the agent reaches them through Mirage's `linear`, `airtable`, `hubspot` and `gws` CLIs and the `/linear`, `/airtable` and `/gdrive` mounts alone: the workspace refuses the commands of those services' gateway tools (`GATEWAY_TOOLS` in `services.py`). The scripted events, the colleagues and the judges still call the tools they know, so a service's data is the same for everyone.
 
 | File                                                       |                                                                                                         |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -43,7 +43,7 @@ The workspaces live on a Mirage daemon that `main.py` runs beside the env, with 
 | `mocks/service.py`                                         | `Service`, what they all share: the caller each call is made as, the gateway's clock and the data hooks |
 | `mocks/mock.py`                                            | `Mock`, the running mock                                                                                |
 | `mocks/main.py`, `mocks/Dockerfile`                        | serves the service agent-env names the container after                                                  |
-| `services.py`                                              | the account a workspace's CLI and mount use at a mock                                                   |
+| `services.py`                                              | the account a workspace's CLI and mount use at a mock, and the gateway tools they stand in for          |
 
 To use them, copy this folder into the bundle once more for each service, as `envs/mirage-linear`, `envs/mirage-airtable` and so on, each with an `env.toml` of its own:
 
