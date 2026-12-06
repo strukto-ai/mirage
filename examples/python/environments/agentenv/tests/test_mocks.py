@@ -17,13 +17,32 @@ import json
 import zipfile
 
 import pytest
+from agentenv_protocol import EnvironmentTool
 from clock import GatewayClock
 from mirage_workspace import MirageWorkspace
-from mocks.airtable import formula
+from mocks.airtable import Airtable, formula
+from mocks.gdocs import GDocs
 from mocks.gdrive import GDrive
 from mocks.gsheets import GSheets
-from mocks.hubspot import kind_of, properties
+from mocks.hubspot import HubSpot, kind_of, properties
 from mocks.linear import Linear
+from services import GATEWAY_TOOLS
+
+
+def served(*mocks: type) -> set[str]:
+    """The MCP tools the mock classes serve.
+
+    Args:
+        mocks (type): the mock classes.
+    """
+    return {
+        mark.name
+        for mock in mocks
+        for klass in mock.__mro__
+        for member in vars(klass).values()
+        for mark in getattr(member, "__dict__", {}).values()
+        if isinstance(mark, EnvironmentTool)
+    }
 
 
 def test_a_service_on_a_mock_is_a_cli_and_a_mount():
@@ -215,3 +234,28 @@ def test_the_agents_gws_is_kept_to_what_the_mock_holds():
     )
     refused = config["profiles"]["default"]["commands"]["gws"]
     assert refused["gmail"] == "deny" and "drive" not in refused
+
+
+@pytest.mark.parametrize(
+    "service,mocks",
+    [
+        ("linear", (Linear,)),
+        ("airtable", (Airtable,)),
+        ("hubspot", (HubSpot,)),
+        ("gdrive", (GDrive, GDocs, GSheets)),
+    ],
+)
+def test_the_gateway_tools_named_are_the_ones_the_mock_serves(service, mocks):
+    assert set(GATEWAY_TOOLS[service]) == served(*mocks)
+
+
+def test_a_mocked_services_gateway_commands_are_refused_and_others_kept():
+    workspace = MirageWorkspace(
+        "http://gateway:18765/mcp", None, GatewayClock(), ("linear",)
+    )
+    refused = workspace.config("pat@example.com", None)["profiles"]
+    commands = refused["default"]["commands"]
+    assert commands["linear-create-comment"] == "deny"
+    assert len(commands) == len(GATEWAY_TOOLS["linear"])
+    assert "search-records" not in commands
+    assert "slack-send-message" not in commands

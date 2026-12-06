@@ -20,15 +20,25 @@ from agentenv_protocol import ROLE_HEADER
 from clock import GatewayClock
 from constants import GATEWAY
 from daemon import Daemon
-from services import CLIS, MOUNTED, NOT_OURS, account
+from services import CLIS, GATEWAY_TOOLS, MOUNTED, NOT_OURS, account
+
+
+def command_word(tool: str) -> str:
+    """The command a flat MCP CLI installs a tool as, as Mirage names it.
+
+    Args:
+        tool (str): the tool's MCP name.
+    """
+    return tool.replace("_", "-")
 
 
 class MirageWorkspace:
     """One Mirage workspace per user the gateway's tools are called as,
     on the gateway's clock: RAM at ``/`` and each of the gateway's tools
     a command that calls it as that user, reaching its host and nothing
-    else. A service on Mirage's mock is also there as its own CLI and,
-    where Mirage has one, a mount.
+    else. A service on Mirage's mock is there as its own CLI and, where
+    Mirage has one, a mount instead: its gateway tools' commands are
+    refused.
 
     Args:
         gateway_url (str): the env gateway's MCP endpoint.
@@ -108,8 +118,14 @@ class MirageWorkspace:
                 ]
             },
         }
+        refused: dict = {
+            command_word(name): "deny"
+            for service in self.services
+            for name in GATEWAY_TOOLS.get(service, ())
+        }
         if "gdrive" in self.services:
-            refused = {"gws": dict.fromkeys(NOT_OURS, "deny")}
+            refused["gws"] = dict.fromkeys(NOT_OURS, "deny")
+        if refused:
             config["profiles"] = {"default": {"commands": refused}}
         if now is not None:
             config["system_time"] = now

@@ -61,6 +61,12 @@ def greet(message: str, ctx: Context) -> str:
     return f"{role}: {message}"
 
 
+@gateway.tool()
+def linear_get_issue(id: str) -> str:
+    """The issue, as the benchmark's Linear server answers."""
+    return f"issue {id}"
+
+
 @gateway.custom_route("/clock/time", methods=["GET"])
 async def clock_time(request: Request) -> JSONResponse:
     return JSONResponse({"virtual_time": CLOCK_TIME["now"]})
@@ -105,6 +111,14 @@ async def gateway_url() -> str:
 async def env(daemon: Daemon, gateway_url: str) -> str:
     CLOCK_TIME["now"] = "2026-07-01T21:58:17Z"
     vfs = VFSEnvironment(daemon, f"{gateway_url}/mcp")
+    async with served(vfs.create_app().streamable_http_app()) as url:
+        yield url
+        await reset_data(url)
+
+
+@pytest.fixture
+async def linear_env(daemon: Daemon, gateway_url: str) -> str:
+    vfs = VFSEnvironment(daemon, f"{gateway_url}/mcp", ("linear",))
     async with served(vfs.create_app().streamable_http_app()) as url:
         yield url
         await reset_data(url)
@@ -199,6 +213,21 @@ async def test_the_skill_is_the_workspace_skill_md(env: str) -> None:
     assert skill["name"] == "vfs"
     assert "greet" in skill["skill_md"]
     assert "VFS.md" in skill["files"]
+
+
+async def test_a_mocked_services_gateway_tool_is_refused_and_others_kept(
+    linear_env: str,
+) -> None:
+    refused = await shell(linear_env, 'linear-get-issue \'{"id": "OPS-1"}\'')
+    kept = await shell(linear_env, 'greet \'{"message": "hi"}\'')
+    skill = await extension(
+        linear_env, SKILL_EXTENSION_URI, {"name": "vfs"}, method="get"
+    )
+
+    assert "issue OPS-1" not in refused
+    assert kept == "solver: hi"
+    assert "linear-get-issue" not in skill["skill_md"]
+    assert "greet" in skill["skill_md"]
 
 
 async def test_data_reset_starts_a_fresh_workspace(env: str) -> None:
