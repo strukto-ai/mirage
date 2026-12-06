@@ -61,8 +61,16 @@ pub(super) struct Selection {
     pub(super) zero_terminated: bool,
 }
 
-fn refusal(message: impl Into<String>) -> StreamError {
-    StreamError::refusal(message.into().as_bytes(), 1)
+/// cut refuses a line in its words, with its pointer to `--help`.
+fn refusal(message: impl AsRef<str>) -> StreamError {
+    StreamError::refusal(
+        format!(
+            "cut: {}\nTry 'cut --help' for more information.",
+            message.as_ref()
+        )
+        .as_bytes(),
+        1,
+    )
 }
 
 /// The one character `raw` spells: `Some(None)` for a single byte that is
@@ -81,76 +89,106 @@ fn one_character(raw: &[u8]) -> Option<Option<char>> {
     }
 }
 
-/// cut's options, each value the last one typed. A list of more than one
-/// kind is refused, and so are a `--whitespace-delimited` word other than
-/// `trimmed` or a prefix of it, the whitespace extensions outside field
-/// mode and a delimiter of more than one character. `-F` is `-f` with `-w`
-/// and an output delimiter of a space, `-O` outranks `--output-delimiter`
-/// wherever each was typed, and an empty delimiter is NUL.
+/// cut's options. Each is read in the order typed, and the first that
+/// fails refuses the line: a second list, a delimiter of more than one
+/// character, a `--whitespace-delimited` word other than `trimmed` or a
+/// prefix of it. Then come a line with no list, an input delimiter (`-d`,
+/// `-w`) or `-s` outside field mode, and `-d` with `-w`. The last `-d` and
+/// the last `-w` or `--whitespace-delimited` count. `-F` is `-f` with an
+/// output delimiter of a space that reads apart at whitespace unless `-d`
+/// or the whitespace option says otherwise; `-O` outranks
+/// `--output-delimiter` wherever each was typed, and an empty delimiter is
+/// NUL. `-w` and `-F` are newer than debian:stable-slim's cut, so a line
+/// with `-w` is worded as debian:testing-slim words it (`an input
+/// delimiter makes sense`), and `-d` alone outside field mode as stable.
 pub(super) fn read(options: &[Typed]) -> Result<Selection, StreamError> {
     if let Some(Typed(name, _)) = options.iter().find(|Typed(name, text)| {
         !NAMES.contains(&name.as_str()) || (text.is_none() && name != "whitespace_delimited")
     }) {
         return Err(crate::commands::spec::scan_grammar::unknown("cut", name));
     }
+    let mut list = None;
+    let mut delimiter = None;
+    let mut whitespace = None;
+    for Typed(name, text) in options {
+        let text = text.as_deref();
+        let mode = match name.as_str() {
+            "bytes" => Some(Mode::Bytes),
+            "characters" => Some(Mode::Characters),
+            "fields" | "F" => Some(Mode::Fields),
+            _ => None,
+        };
+        match (name.as_str(), mode, text) {
+            (_, Some(_), _) if list.is_some() => {
+                return Err(refusal("only one list may be specified"));
+            }
+            (_, Some(mode), text) => list = Some((mode, text.unwrap_or_default())),
+            ("delimiter", _, Some([])) => delimiter = Some(Some('\0')),
+            ("delimiter", _, Some(raw)) => {
+                let one = one_character(raw)
+                    .ok_or_else(|| refusal("the delimiter must be a single character"))?;
+                delimiter = Some(one);
+            }
+            ("w", ..) | ("whitespace_delimited", _, None) => whitespace = Some(Whitespace::Default),
+            ("whitespace_delimited", _, Some(word)) if b"trimmed".starts_with(word) => {
+                whitespace = Some(Whitespace::Trimmed);
+            }
+            ("whitespace_delimited", _, Some(word)) => {
+                return Err(refusal(format!(
+                    "invalid argument '{}' for '--whitespace-delimited'\n\
+                     Valid arguments are:\n  - 'trimmed'",
+                    quoted(word)
+                )));
+            }
+            _ => {}
+        }
+    }
     let typed = |name: &str| options.iter().any(|Typed(typed, _)| typed == name);
+    let Some((mode, list)) = list else {
+        return Err(refusal(
+            "you must specify a list of bytes, characters, or fields",
+        ));
+    };
+    if mode != Mode::Fields {
+        if whitespace.is_some() {
+            return Err(refusal(
+                "an input delimiter makes sense\n\tonly when operating on fields",
+            ));
+        }
+        if delimiter.is_some() {
+            return Err(refusal(
+                "an input delimiter may be specified only when operating on fields",
+            ));
+        }
+        if typed("only_delimited") {
+            return Err(refusal(
+                "suppressing non-delimited lines makes sense\n\tonly when operating on fields",
+            ));
+        }
+    }
+    if delimiter.is_some() && whitespace.is_some() {
+        return Err(refusal("-d and -w are mutually exclusive"));
+    }
     let last = |name: &str| {
         options
             .iter()
             .rev()
             .find(|Typed(typed, _)| typed == name)
-            .map(|Typed(_, text)| text.as_deref())
+            .and_then(|Typed(_, text)| text.as_deref())
     };
-    let value = |name: &str| last(name).map(Option::unwrap_or_default);
-    let lists = [
-        (Mode::Bytes, value("bytes")),
-        (Mode::Characters, value("characters")),
-        (Mode::Fields, value("F").or_else(|| value("fields"))),
-    ];
-    let mut given = lists
-        .into_iter()
-        .filter_map(|(mode, list)| list.map(|list| (mode, list)));
-    let Some((mode, list)) = given.next() else {
-        return Err(refusal(
-            "cut: you must specify a list of bytes, characters, or fields",
-        ));
-    };
-    if given.next().is_some() {
-        return Err(refusal("cut: only one type of list may be specified"));
-    }
-    let whitespace = match last("whitespace_delimited") {
-        _ if typed("w") || typed("F") => Some(Whitespace::Default),
-        Some(None) => Some(Whitespace::Default),
-        Some(Some(word)) if b"trimmed".starts_with(word) => Some(Whitespace::Trimmed),
-        Some(Some(word)) => {
-            return Err(refusal(format!(
-                "cut: invalid argument '{}' for '--whitespace-delimited'",
-                quoted(word)
-            )));
-        }
-        None => None,
-    };
-    if whitespace.is_some() && mode != Mode::Fields {
-        return Err(refusal("cut: '-w' is only meaningful with fields"));
-    }
-    let output_delimiter = match value("args_O").or_else(|| value("output_delimiter")) {
+    let output_delimiter = match last("args_O").or_else(|| last("output_delimiter")) {
         Some([]) => Some(vec![0]),
         Some(raw) => Some(raw.to_vec()),
         None => typed("F").then(|| b" ".to_vec()),
     };
-    let delimiter = match value("delimiter") {
-        None => Some('\t'),
-        Some([]) => Some('\0'),
-        Some(raw) => one_character(raw)
-            .ok_or_else(|| refusal("cut: the delimiter must be a single character"))?,
-    };
     Ok(Selection {
         list: list.to_vec(),
         mode,
-        delimiter,
+        delimiter: delimiter.unwrap_or(Some('\t')),
         complement: typed("complement"),
         only_delimited: typed("only_delimited"),
-        whitespace,
+        whitespace: whitespace
+            .or((typed("F") && delimiter.is_none()).then_some(Whitespace::Default)),
         no_partial: typed("no_partial"),
         output_delimiter,
         zero_terminated: typed("zero_terminated"),
@@ -185,7 +223,8 @@ mod tests {
 
     #[test]
     fn refuses_in_cut_words_and_order() {
-        let cases: [(Line, &str); 10] = [
+        let w = ("w", Some(b"".as_slice()));
+        let cases: [(Line, &str); 21] = [
             (
                 &[],
                 "you must specify a list of bytes, characters, or fields",
@@ -195,44 +234,104 @@ mod tests {
                 "you must specify a list of bytes, characters, or fields",
             ),
             (
+                &[w, ("delimiter", Some(b","))],
+                "you must specify a list of bytes, characters, or fields",
+            ),
+            (
                 &[F1, ("bytes", Some(b"2"))],
-                "only one type of list may be specified",
+                "only one list may be specified",
+            ),
+            (
+                &[F1, ("fields", Some(b"2"))],
+                "only one list may be specified",
             ),
             (
                 &[("F", Some(b"1")), ("characters", Some(b"2"))],
-                "only one type of list may be specified",
+                "only one list may be specified",
             ),
             (
                 &[F1, ("bytes", Some(b"0")), ("delimiter", Some(b"ab"))],
-                "only one type of list may be specified",
+                "only one list may be specified",
+            ),
+            (
+                &[("delimiter", Some(b"ab")), F1, ("bytes", Some(b"2"))],
+                "the delimiter must be a single character",
+            ),
+            (
+                &[("delimiter", Some(b"ab"))],
+                "the delimiter must be a single character",
+            ),
+            (
+                &[
+                    ("bytes", Some(b"1")),
+                    ("only_delimited", Some(b"")),
+                    ("delimiter", Some(b"ab")),
+                ],
+                "the delimiter must be a single character",
             ),
             (
                 &[F1, ("whitespace_delimited", Some(b"tt"))],
-                "invalid argument 'tt' for '--whitespace-delimited'",
+                "invalid argument 'tt' for '--whitespace-delimited'\nValid arguments are:\n  - 'trimmed'",
             ),
             (
                 &[F1, ("whitespace_delimited", Some(b"x\xc3\xa9"))],
-                "invalid argument 'x\\303\\251' for '--whitespace-delimited'",
+                "invalid argument 'x\\303\\251' for '--whitespace-delimited'\nValid arguments are:\n  - 'trimmed'",
             ),
             (
-                &[("bytes", Some(b"1")), ("w", Some(b""))],
-                "'-w' is only meaningful with fields",
+                &[F1, w, ("whitespace_delimited", Some(b"x"))],
+                "invalid argument 'x' for '--whitespace-delimited'\nValid arguments are:\n  - 'trimmed'",
+            ),
+            (
+                &[
+                    ("bytes", Some(b"1")),
+                    ("only_delimited", Some(b"")),
+                    ("delimiter", Some(b",")),
+                ],
+                "an input delimiter may be specified only when operating on fields",
+            ),
+            (
+                &[("bytes", Some(b"0")), ("delimiter", Some(b""))],
+                "an input delimiter may be specified only when operating on fields",
+            ),
+            (
+                &[("bytes", Some(b"1")), w],
+                "an input delimiter makes sense\n\tonly when operating on fields",
+            ),
+            (
+                &[("bytes", Some(b"1")), ("delimiter", Some(b",")), w],
+                "an input delimiter makes sense\n\tonly when operating on fields",
             ),
             (
                 &[
                     ("characters", Some(b"1")),
                     ("whitespace_delimited", Some(b"t")),
-                    ("delimiter", Some(b"ab")),
+                    ("only_delimited", Some(b"")),
                 ],
-                "'-w' is only meaningful with fields",
+                "an input delimiter makes sense\n\tonly when operating on fields",
             ),
             (
-                &[("bytes", Some(b"0")), ("delimiter", Some(b"ab"))],
-                "the delimiter must be a single character",
+                &[("characters", Some(b"1")), ("only_delimited", Some(b""))],
+                "suppressing non-delimited lines makes sense\n\tonly when operating on fields",
+            ),
+            (
+                &[
+                    F1,
+                    ("delimiter", Some(b",")),
+                    ("whitespace_delimited", None),
+                ],
+                "-d and -w are mutually exclusive",
+            ),
+            (
+                &[w, ("F", Some(b"1")), ("delimiter", Some(b","))],
+                "-d and -w are mutually exclusive",
             ),
         ];
         for (options, expected) in cases {
-            assert_eq!(refusal(options), format!("cut: {expected}"), "{options:?}");
+            assert_eq!(
+                refusal(options),
+                format!("cut: {expected}\nTry 'cut --help' for more information."),
+                "{options:?}"
+            );
         }
         for delimiter in [
             b",,".as_slice(),
@@ -243,7 +342,7 @@ mod tests {
         ] {
             assert_eq!(
                 refusal(&[F1, ("delimiter", Some(delimiter))]),
-                "cut: the delimiter must be a single character"
+                "cut: the delimiter must be a single character\nTry 'cut --help' for more information."
             );
         }
         assert_eq!(
@@ -253,16 +352,36 @@ mod tests {
     }
 
     #[test]
-    fn the_last_list_of_a_kind_counts_and_f_upper_outranks_f() {
-        let selection = select(&[F1, ("fields", Some(b"2"))]).unwrap();
+    fn f_upper_reads_apart_at_whitespace_unless_told_otherwise() {
+        let selection = select(&[("F", Some(b"3"))]).unwrap();
         assert_eq!(
             (selection.mode, selection.list.as_slice()),
-            (Mode::Fields, b"2".as_slice())
+            (Mode::Fields, b"3".as_slice())
         );
-        let selection = select(&[("F", Some(b"3")), ("fields", Some(b"2"))]).unwrap();
-        assert_eq!(selection.list, b"3");
         assert!(selection.whitespace == Some(Whitespace::Default));
         assert_eq!(selection.output_delimiter.as_deref(), Some(b" ".as_slice()));
+        for options in [
+            [("F", Some(b"1".as_slice())), ("delimiter", Some(b","))],
+            [("delimiter", Some(b",")), ("F", Some(b"1"))],
+        ] {
+            let selection = select(&options).unwrap();
+            assert!(selection.whitespace.is_none(), "{options:?}");
+            assert_eq!(selection.delimiter, Some(','));
+            assert_eq!(selection.output_delimiter.as_deref(), Some(b" ".as_slice()));
+        }
+        for options in [
+            [
+                ("F", Some(b"1".as_slice())),
+                ("whitespace_delimited", Some(b"t")),
+            ],
+            [("whitespace_delimited", Some(b"t")), ("F", Some(b"1"))],
+        ] {
+            let selection = select(&options).unwrap();
+            assert!(
+                selection.whitespace == Some(Whitespace::Trimmed),
+                "{options:?}"
+            );
+        }
         let selection = select(&[("characters", Some(b"1-"))]).unwrap();
         assert!(selection.mode == Mode::Characters && selection.whitespace.is_none());
     }
@@ -276,14 +395,13 @@ mod tests {
                 "{word:?}"
             );
         }
-        let cases: [Line; 5] = [
+        let cases: [Line; 4] = [
             &[F1, ("whitespace_delimited", None)],
             &[F1, ("w", Some(b""))],
-            &[F1, ("w", Some(b"")), ("whitespace_delimited", Some(b"x"))],
-            &[F1, ("whitespace_delimited", Some(b"x")), ("w", Some(b""))],
+            &[F1, ("whitespace_delimited", Some(b"t")), ("w", Some(b""))],
             &[
                 F1,
-                ("whitespace_delimited", Some(b"x")),
+                ("whitespace_delimited", Some(b"t")),
                 ("whitespace_delimited", None),
             ],
         ];
@@ -294,13 +412,16 @@ mod tests {
                 "{options:?}"
             );
         }
+        let selection =
+            select(&[F1, ("w", Some(b"")), ("whitespace_delimited", Some(b"t"))]).unwrap();
+        assert!(selection.whitespace == Some(Whitespace::Trimmed));
         assert_eq!(
             refusal(&[
                 F1,
                 ("whitespace_delimited", None),
                 ("whitespace_delimited", Some(b"x"))
             ]),
-            "cut: invalid argument 'x' for '--whitespace-delimited'"
+            "cut: invalid argument 'x' for '--whitespace-delimited'\nValid arguments are:\n  - 'trimmed'\nTry 'cut --help' for more information."
         );
     }
 
@@ -313,6 +434,11 @@ mod tests {
         assert_eq!(delimiter("é".as_bytes()), Ok(Some('é')));
         assert_eq!(delimiter("😀".as_bytes()), Ok(Some('😀')));
         assert_eq!(delimiter(b"\xff"), Ok(None));
+        assert_eq!(
+            select(&[F1, ("delimiter", Some(b",")), ("delimiter", Some(b":"))])
+                .map(|s| s.delimiter),
+            Ok(Some(':'))
+        );
         let output = |options: Line| {
             let mut typed = vec![F1];
             typed.extend_from_slice(options);
@@ -333,7 +459,9 @@ mod tests {
             Some(b"+".to_vec())
         );
         assert_eq!(
-            output(&[("F", Some(b"1")), ("output_delimiter", Some(b"-"))]),
+            select(&[("F", Some(b"1")), ("output_delimiter", Some(b"-"))])
+                .unwrap()
+                .output_delimiter,
             Some(b"-".to_vec())
         );
     }

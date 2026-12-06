@@ -1537,6 +1537,279 @@
       "flags": [
         "f"
       ]
+    },
+    {
+      "id": "cut_no_list_points_at_help",
+      "seq": 17300005,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' | cut -d,",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "d"
+      ]
+    },
+    {
+      "id": "cut_a_second_list_of_one_kind_is_refused",
+      "seq": 17300006,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' | cut -f1 -f2",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cut: only one list may be specified\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "f"
+      ]
+    },
+    {
+      "id": "cut_a_list_of_another_kind_is_refused",
+      "seq": 17300007,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' | cut -f1 -b2",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cut: only one list may be specified\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "f",
+        "b"
+      ]
+    },
+    {
+      "id": "cut_a_bad_delimiter_typed_first_outranks_a_second_list",
+      "seq": 17300008,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' | cut -d ab -f1 -b2",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cut: the delimiter must be a single character\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "d",
+        "f",
+        "b"
+      ]
+    },
+    {
+      "id": "cut_b_with_an_input_delimiter_is_refused",
+      "seq": 17300009,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' | cut -b1 -d,",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cut: an input delimiter may be specified only when operating on fields\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "b",
+        "d"
+      ]
+    },
+    {
+      "id": "cut_c_with_s_is_refused",
+      "seq": 17300010,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' | cut -c1 -s",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cut: suppressing non-delimited lines makes sense\n\tonly when operating on fields\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "c",
+        "s"
+      ]
+    },
+    {
+      "id": "cut_an_input_delimiter_outside_fields_outranks_s",
+      "seq": 17300011,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' | cut -b1 -d, -s",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cut: an input delimiter may be specified only when operating on fields\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "b",
+        "d",
+        "s"
+      ]
     }
   ]
 }

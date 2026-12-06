@@ -113,11 +113,37 @@ it.each([
     { fields: '-' },
     "cut: invalid range with no endpoint: -\nTry 'cut --help' for more information.\n",
   ],
-  [{ fields: '1', bytes: '2' }, 'cut: only one type of list may be specified\n'],
-  [{ fields: '1', delimiter: ',,' }, 'cut: the delimiter must be a single character\n'],
+  [
+    { complement: true },
+    "cut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\n",
+  ],
+  [
+    { fields: '1', bytes: '2' },
+    "cut: only one list may be specified\nTry 'cut --help' for more information.\n",
+  ],
+  [
+    { fields: '1', delimiter: ',,' },
+    "cut: the delimiter must be a single character\nTry 'cut --help' for more information.\n",
+  ],
   [
     { fields: '1', whitespace_delimited: 'tt' },
-    "cut: invalid argument 'tt' for '--whitespace-delimited'\n",
+    "cut: invalid argument 'tt' for '--whitespace-delimited'\nValid arguments are:\n  - 'trimmed'\nTry 'cut --help' for more information.\n",
+  ],
+  [
+    { bytes: '1', delimiter: ',' },
+    "cut: an input delimiter may be specified only when operating on fields\nTry 'cut --help' for more information.\n",
+  ],
+  [
+    { bytes: '1', w: true },
+    "cut: an input delimiter makes sense\n\tonly when operating on fields\nTry 'cut --help' for more information.\n",
+  ],
+  [
+    { characters: '1', only_delimited: true },
+    "cut: suppressing non-delimited lines makes sense\n\tonly when operating on fields\nTry 'cut --help' for more information.\n",
+  ],
+  [
+    { fields: '1', delimiter: ',', w: true },
+    "cut: -d and -w are mutually exclusive\nTry 'cut --help' for more information.\n",
   ],
 ])('refuses %j in its config, before any operand', async (flags, stderr) => {
   const refusal = cutConfig(new FlagView(flags, specOf('cut')))
@@ -170,12 +196,15 @@ it('preserves a BOM in selected fields', async () => {
 it.each(['bytes', 'characters', 'fields'])(
   'keeps raw delimiter sentinels distinct from replacement in %s mode',
   async (mode) => {
+    // cut refuses an input delimiter outside field mode, so bytes and
+    // characters read the raw byte with none.
+    const delimiter = mode === 'fields' ? { delimiter: '\udcff' } : {}
     for (const input of [Uint8Array.of(97, 255, 98, 10), ENC.encode('a\ufffdb\n')]) {
       const result = await cut(
         [],
         {
           stdin: input,
-          flags: { [mode]: '1', delimiter: '\udcff' },
+          flags: { [mode]: '1', ...delimiter },
           cwd: PathSpec.fromStrPath('/'),
         },
         () => {

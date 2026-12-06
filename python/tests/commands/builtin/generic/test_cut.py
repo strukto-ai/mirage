@@ -34,20 +34,45 @@ async def cut(paths, *, read_stream, stdin=None, flags=None):
             b"Try 'cut --help' for more information.\n",
         ),
         (
+            {"complement": True},
+            b"cut: you must specify a list of bytes, characters, or fields\n"
+            b"Try 'cut --help' for more information.\n",
+        ),
+        (
             {"fields": "1", "bytes": "2"},
-            b"cut: only one type of list may be specified\n",
+            b"cut: only one list may be specified\n"
+            b"Try 'cut --help' for more information.\n",
         ),
         (
             {"fields": "1", "delimiter": ",,"},
-            b"cut: the delimiter must be a single character\n",
+            b"cut: the delimiter must be a single character\n"
+            b"Try 'cut --help' for more information.\n",
         ),
         (
             {"fields": "1", "whitespace_delimited": "tt"},
-            b"cut: invalid argument 'tt' for '--whitespace-delimited'\n",
+            b"cut: invalid argument 'tt' for '--whitespace-delimited'\n"
+            b"Valid arguments are:\n  - 'trimmed'\n"
+            b"Try 'cut --help' for more information.\n",
+        ),
+        (
+            {"bytes": "1", "delimiter": ","},
+            b"cut: an input delimiter may be specified only when operating"
+            b" on fields\nTry 'cut --help' for more information.\n",
         ),
         (
             {"bytes": "1", "w": True},
-            b"cut: '-w' is only meaningful with fields\n",
+            b"cut: an input delimiter makes sense\n\tonly when operating on"
+            b" fields\nTry 'cut --help' for more information.\n",
+        ),
+        (
+            {"characters": "1", "only_delimited": True},
+            b"cut: suppressing non-delimited lines makes sense\n\tonly when"
+            b" operating on fields\nTry 'cut --help' for more information.\n",
+        ),
+        (
+            {"fields": "1", "delimiter": ",", "w": True},
+            b"cut: -d and -w are mutually exclusive\n"
+            b"Try 'cut --help' for more information.\n",
         ),
     ],
 )
@@ -220,12 +245,15 @@ async def test_cut_preserves_a_bom_in_selected_fields():
 async def test_cut_keeps_raw_delimiter_sentinels_distinct_from_replacement(
     mode,
 ):
+    # cut refuses an input delimiter outside field mode, so bytes and
+    # characters read the raw byte with none.
+    delimiter = {"delimiter": "\udcff"} if mode == "fields" else {}
     for source in (b"a\xffb\n", b"a\xef\xbf\xbdb\n"):
         output, io = await cut(
             [],
             read_stream=_no_stream,
             stdin=source,
-            flags={mode: "1", "delimiter": "\udcff"},
+            flags={mode: "1", **delimiter},
         )
         assert io.exit_code == 0
         assert await materialize(output) == (

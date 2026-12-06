@@ -204,9 +204,9 @@ fn replacement_decoding_and_no_partial_offsets_survive_every_split() {
     let mut options = config("3", "bytes");
     options.push(switch("no_partial"));
     assert_eq!(execute(&options, b"\xffabc\n", 1), b"\xffab\n");
-    options.push(typed("bytes", b"4"));
+    options[0] = typed("bytes", b"4");
     assert_eq!(execute(&options, b"\xffabc\n", 2), b"c\n");
-    options.push(typed("bytes", b"2,5"));
+    options[0] = typed("bytes", b"2,5");
     options.push(typed("output_delimiter", b":"));
     assert_eq!(execute(&options, "éxé".as_bytes(), 1), "é:é\n".as_bytes());
 }
@@ -222,7 +222,7 @@ fn fields_preserve_raw_passthrough_and_empty_fields() {
     assert_eq!(execute(&options, b"raw\na\tb\n", 1), b"b\n");
     options.push(typed("delimiter", "é".as_bytes()));
     options.push(typed("output_delimiter", b"|"));
-    options.push(typed("fields", b"1,3"));
+    options[0] = typed("fields", b"1,3");
     assert_eq!(execute(&options, "aébéc".as_bytes(), 1), b"a|c\n");
 }
 
@@ -291,11 +291,9 @@ fn raw_delimiter_sentinels_never_match_replacement_decoding() {
     }
     options.push(switch("only_delimited"));
     assert!(execute(&options, b"a\xffb\n", 1).is_empty());
-    options[0] = typed("bytes", b"1");
-    assert_eq!(execute(&options, b"a\xffb\n", 1), b"a\n");
-    options[0] = typed("characters", b"1");
-    assert_eq!(execute(&options, b"a\xffb\n", 1), b"a\n");
-    options[0] = typed("fields", b"1");
+    for mode in ["bytes", "characters"] {
+        assert_eq!(execute(&config("1", mode), b"a\xffb\n", 1), b"a\n");
+    }
     options.push(typed("delimiter", "\u{fffd}".as_bytes()));
     assert_eq!(execute(&options, b"a\xffb\n", 1), b"a\n");
 }
@@ -455,7 +453,7 @@ fn huge_records_and_output_delimiters_drain_in_bounded_steps() {
         assert_eq!(execute(&options, &input, 16384), input);
         if mode == "fields" {
             options.push(typed("delimiter", b"x"));
-            options.push(typed("fields", b"1,3"));
+            options[0] = typed("fields", b"1,3");
             options.push(typed("output_delimiter", "y".repeat(3 * WORK).as_bytes()));
             assert_eq!(
                 execute(&options, b"xxx\n", 1),
