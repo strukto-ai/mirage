@@ -22,6 +22,8 @@ from mocks.service import Service
 # More rows than any list of the company's holds.
 EVERY = 10_000
 SPAN = re.compile(r"-P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?")
+# The workspace's url key, as an issue link spells it.
+URL_KEY = re.compile(r"https://linear\.app/([^/]+)/issue/")
 
 
 def is_named(row: dict, who: str) -> bool:
@@ -57,8 +59,10 @@ class Linear(Service):
 
     @staticmethod
     def fixture(data: dict) -> dict:
-        """Teams, each with what the company keeps under it. The mock
-        files a person and a label under one team and finds both from any.
+        """Teams, each with what the company keeps under it, and the
+        workspace: its labels, which every team lists as Linear's do, and
+        the url key its issue links spell. The mock files a person under
+        one team and finds them from any.
 
         Args:
             data (dict): the data as the benchmark publishes it.
@@ -137,10 +141,6 @@ class Linear(Service):
                 }
             )
         if teams:
-            teams[0]["labels"] = [
-                {"id": label["id"], "name": label["name"]}
-                for label in data["issue_labels"]
-            ]
             teams[0]["members"] = [
                 {
                     "id": u["id"],
@@ -153,7 +153,18 @@ class Linear(Service):
                 }
                 for u in data["users"]
             ]
-        return {"teams": teams}
+        fixture: dict = {
+            "teams": teams,
+            "labels": [
+                {"id": label["id"], "name": label["name"]}
+                for label in data.get("issue_labels", [])
+            ],
+        }
+        keys = {URL_KEY.match(i.get("url") or "") for i in issues}
+        found = sorted({m.group(1) for m in keys if m is not None})
+        if found:
+            fixture["organization"] = {"urlKey": found[0]}
+        return fixture
 
     async def ask(self, operation: str, **variables: Any) -> dict:
         """One operation of Linear's API. The mock answers it by its name
@@ -170,18 +181,20 @@ class Linear(Service):
         return (await self.ask("Teams", first=EVERY))["teams"]["nodes"]
 
     async def under_teams(self, kind: str) -> list[dict]:
-        """Every team's rows of one kind.
+        """Every team's rows of one kind, each once: every team lists the
+        workspace's labels.
 
         Args:
             kind (str): ``issues``, ``members``, ``labels`` or ``projects``.
         """
-        rows: list[dict] = []
+        rows: dict[str, dict] = {}
         for team in await self.teams():
             found = await self.ask(
                 f"Team{kind.capitalize()}", teamId=team["id"], first=EVERY
             )
-            rows += found["team"][kind]["nodes"]
-        return rows
+            for row in found["team"][kind]["nodes"]:
+                rows.setdefault(row["id"], row)
+        return list(rows.values())
 
     async def since(self, value: str) -> datetime:
         """The moment a date or a span back from now, such as ``-P2D``,

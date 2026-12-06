@@ -161,6 +161,49 @@ def test_an_empty_load_names_every_table_a_service_keeps():
     assert not any(GDrive.fixture({}).values())
 
 
+def test_linears_labels_are_the_workspaces_and_links_keep_its_key():
+    data = {
+        "teams": [
+            {
+                "id": "t1",
+                "key": "OPS",
+                "name": "Operations",
+                "description": "",
+                "updated_at": "2026-06-01T00:00:00Z",
+            }
+        ],
+        "workflow_states": [],
+        "projects": [],
+        "users": [],
+        "issue_labels": [{"id": "l1", "name": "turn"}],
+        "issues": [
+            {
+                "id": "OPS-1",
+                "uuid": "u1",
+                "team_id": "t1",
+                "title": "t",
+                "description": "",
+                "priority": 0,
+                "url": "https://linear.app/synthetic/issue/OPS-1",
+                "created_at": "2026-06-01T00:00:00Z",
+                "updated_at": "2026-06-01T00:00:00Z",
+                "state_id": None,
+                "project_id": None,
+                "assignee_id": None,
+                "creator_id": None,
+                "due_date": None,
+                "parent_id": None,
+                "label_ids": ["l1"],
+            }
+        ],
+    }
+    fixture = Linear.fixture(data)
+    assert fixture["labels"] == [{"id": "l1", "name": "turn"}]
+    assert fixture["teams"][0]["labels"] == []
+    assert fixture["organization"] == {"urlKey": "synthetic"}
+    assert "organization" not in Linear.fixture({})
+
+
 def test_the_agents_gws_is_kept_to_what_the_mock_holds():
     workspace = MirageWorkspace(
         "http://gateway:18765/mcp", None, GatewayClock(), ("gdrive",)
