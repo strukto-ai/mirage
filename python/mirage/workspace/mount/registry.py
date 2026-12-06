@@ -352,6 +352,14 @@ class MountRegistry:
             finally:
                 SERVED_BY.reset(token)
 
+    @property
+    def record_clock(self) -> Clock:
+        """The clock a record of what ran is stamped on: the system clock
+        when the workspace has one, so the times history shows are what
+        the agent sees as now, else the workspace clock. Its monotonic
+        time is the workspace clock's either way."""
+        return self.clock if self.system_clock is None else self.system_clock
+
     def network_of(self, setting: NetworkSetting | None) -> NetworkRule | None:
         """The rule a session's lines are held to: the workspace's,
         narrowed by the ``network`` its profile states, its routes over

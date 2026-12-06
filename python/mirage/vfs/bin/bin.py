@@ -24,7 +24,7 @@ from mirage.core.bin.stat import stat as _stat
 from mirage.errors.constants import FS_ERRORS
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec
-from mirage.utils.dates import now_iso
+from mirage.utils.dates import Made
 from mirage.vfs.base import BaseVFS
 
 logger = logging.getLogger(__name__)
@@ -69,7 +69,7 @@ class BinViewVFS(BaseVFS):
         ) = None,
     ) -> None:
         super().__init__()
-        self.accessor = BinAccessor(programs, note, now_iso())
+        self.accessor = BinAccessor(programs, note, Made())
         self._leaves = leaves
         self._beneath = beneath
 

@@ -42,7 +42,7 @@ export function keyStat(store: RAMStore, p: string): FileStat | null {
   if (store.dirs.has(p)) {
     return new FileStat({
       name: gnuBasename(p),
-      modified: store.modified.get(p) ?? store.made,
+      modified: store.modified.get(p) ?? store.made.iso(),
       type: FileType.DIRECTORY,
       mode: attrs.mode ?? null,
       uid: attrs.uid ?? null,

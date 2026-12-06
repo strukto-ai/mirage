@@ -39,7 +39,7 @@ async def stat(
     return FileStat(
         name=".bash_history",
         size=len(render_bash_history(events).encode()),
-        modified=ms_to_rfc3339(max(stamps)) if stamps else accessor.made,
+        modified=ms_to_rfc3339(max(stamps)) if stamps else accessor.made.iso(),
         type=FileType.FILE,
         content=content_type_for_path(".bash_history"),
         nlink=1,

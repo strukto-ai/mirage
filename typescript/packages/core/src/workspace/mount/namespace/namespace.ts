@@ -180,9 +180,12 @@ export class Namespace {
     return out
   }
 
-  /** The workspace clock, which the dispatcher records a call outside a line on. */
+  /**
+   * The clock a file call outside a line records on, as a line's records
+   * are: the workspace's record clock.
+   */
   get clock(): Clock {
-    return this.registry.clock
+    return this.registry.recordClock
   }
 
   // Hydrate the working copy from the store, once. A snapshot restore

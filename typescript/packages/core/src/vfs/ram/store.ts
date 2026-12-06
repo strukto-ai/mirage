@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { nowIso } from '../../utils/dates.ts'
+import { Made } from '../../utils/dates.ts'
 import { sortedPrefix } from '../../utils/key_prefix.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { StorageUsage } from '../capacity.ts'
@@ -173,7 +173,7 @@ export class RAMStore {
   readonly attrs = new Map<string, RAMAttrs>()
   /** When the store was made: the time of a folder no write dated (its
    * root) and of a device it serves. */
-  readonly made = nowIso()
+  readonly made = new Made()
   /** The time the store's last write landed at, in nanoseconds, through
    * any mount on it. */
   stamp = 0n

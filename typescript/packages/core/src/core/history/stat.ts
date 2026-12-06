@@ -28,7 +28,9 @@ export async function stat(accessor: HistoryAccessor, path: PathSpec): Promise<F
     name: '.bash_history',
     size: new TextEncoder().encode(renderBashHistory(events)).byteLength,
     modified:
-      stamps.length > 0 ? msToRfc3339(stamps.reduce((a, b) => Math.max(a, b))) : accessor.made,
+      stamps.length > 0
+        ? msToRfc3339(stamps.reduce((a, b) => Math.max(a, b)))
+        : accessor.made.iso(),
     type: FileType.FILE,
     content: contentTypeForPath('.bash_history'),
     nlink: 1,

@@ -37,7 +37,7 @@ async def stat(accessor: BinAccessor, path: PathSpec) -> FileStat:
             name="bin",
             type=FileType.DIRECTORY,
             mode=PROGRAM_MODE,
-            modified=accessor.made,
+            modified=accessor.made.iso(),
             nlink=2,
         )
     data = await read(accessor, path)
@@ -46,6 +46,6 @@ async def stat(accessor: BinAccessor, path: PathSpec) -> FileStat:
         size=len(data),
         type=FileType.FILE,
         mode=PROGRAM_MODE,
-        modified=accessor.made,
+        modified=accessor.made.iso(),
         nlink=1,
     )

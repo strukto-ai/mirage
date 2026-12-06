@@ -19,7 +19,7 @@ import { stat as historyStat } from '../../core/history/stat.ts'
 import type { Observer } from '../../observe/observer.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
-import { nowIso } from '../../utils/dates.ts'
+import { Made } from '../../utils/dates.ts'
 import { BaseVFS } from '../base.ts'
 import { type VFSStateBase } from '../types.ts'
 
@@ -38,7 +38,7 @@ export class HistoryViewVFS extends BaseVFS {
   override readonly sizesAlwaysKnown = true
   override readonly accessor: HistoryAccessor
 
-  constructor(observer: Observer, session: string | null = null, made: string = nowIso()) {
+  constructor(observer: Observer, session: string | null = null, made: Made = new Made()) {
     super()
     this.accessor = new HistoryAccessor(observer, made, session)
   }

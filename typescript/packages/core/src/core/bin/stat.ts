@@ -29,7 +29,7 @@ export async function stat(accessor: BinAccessor, path: PathSpec): Promise<FileS
       name: 'bin',
       type: FileType.DIRECTORY,
       mode: PROGRAM_MODE,
-      modified: accessor.made,
+      modified: accessor.made.iso(),
       nlink: 2,
     })
   }
@@ -39,7 +39,7 @@ export async function stat(accessor: BinAccessor, path: PathSpec): Promise<FileS
     size: data.byteLength,
     type: FileType.FILE,
     mode: PROGRAM_MODE,
-    modified: accessor.made,
+    modified: accessor.made.iso(),
     nlink: 1,
   })
 }

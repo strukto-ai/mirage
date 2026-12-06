@@ -52,6 +52,24 @@ describe('system_time', () => {
     expect(await out(ws, "echo '{}' | jq -r 'now|todate'")).toBe('2026-03-02T09:01:00Z\n')
   })
 
+  it("dates the workspace's own entries and its history on its clock", async () => {
+    // The mounts are built before the workspace's clock binds, and a write
+    // records its op before the next line does: none of it may carry the
+    // host's time.
+    const ws = started('2026-03-02T09:00:00Z')
+    await ws.shell('touch /data/a')
+    const line = "stat -c '%n %y' / /data /dev /dev/null /usr/bin /.bash_history"
+    for (const row of (await out(ws, line)).trimEnd().split('\n')) {
+      expect(row).toContain(' 2026-03-02 09:00:00.')
+    }
+    expect((await out(ws, 'cat /.bash_history')).split('\n').slice(0, 4)).toEqual([
+      '#1772442000',
+      'touch /data/a',
+      '#1772442000',
+      line,
+    ])
+  })
+
   it('counts find -mtime in whole days on the workspace clock', async () => {
     const clock = new ManualClock(1_000_000)
     const ws = started('2026-03-02T09:00:00Z', clock)

@@ -19,7 +19,7 @@ import type { DevicePipe } from '../../core/dev/pipe.ts'
 import type { DevFileState } from './types.ts'
 import { liveSessions } from '../../context/session_context.ts'
 import { enoent, eacces, einval, fsError } from '../../errors/fs.ts'
-import { nowIso } from '../../utils/dates.ts'
+import { Made } from '../../utils/dates.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { StorageUsage } from '../capacity.ts'
@@ -269,7 +269,7 @@ export class DevStore {
     readonly files = new DevFiles(),
     readonly modified = new Map<string, string>(),
     readonly attrs = new Map<string, RAMAttrs>(),
-    readonly made = nowIso(),
+    readonly made = new Made(),
   ) {
     this.dirs = new DevDirs(files)
   }

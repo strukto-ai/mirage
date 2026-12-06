@@ -657,7 +657,7 @@ class Workspace:
 
         self.observer = Observer(
             store=stores.observe,
-            clock=self._clock,
+            clock=self._registry.record_clock,
             workspace_id=self._workspace_id,
             machine=self.process_table.machine.name,
             processes=self.process_table.records,

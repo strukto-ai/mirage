@@ -147,7 +147,7 @@ from mirage.types import (
 )
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import run_with_system_clock, system_now
-from mirage.utils.dates import now_iso
+from mirage.utils.dates import Made, now_iso
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import (
     hidden_under,
@@ -1138,7 +1138,7 @@ class Dispatcher:
         self._drift = drift
         self._admit_write = admit_write
         self._writers = KeyLock()
-        self._made = now_iso()
+        self._made = Made()
         self._landings: LandingMemory | None = None
 
     def set_landings(self, memory: LandingMemory | None) -> None:
@@ -1198,7 +1198,7 @@ class Dispatcher:
             return namespace_listing(vis, prefixes, self._namespace, virtual)
         if name == "stat":
             return namespace_stat(
-                vis, prefixes, self._namespace, virtual, self._made
+                vis, prefixes, self._namespace, virtual, self._made.iso()
             )
         return None
 
@@ -2240,7 +2240,7 @@ class Dispatcher:
             return batch
         scope = RecordingScope(
             active=not recording_active(),
-            clock=self._namespace.registry.clock,
+            clock=self._namespace.clock,
         )
         token = bind_caller(current_caller().changed({"version_reads": False}))
         try:
@@ -3076,7 +3076,7 @@ class Dispatcher:
         # own for that.
         scope = RecordingScope(
             active=filler is not None and not recording_active(),
-            clock=self._namespace.registry.clock,
+            clock=self._namespace.clock,
         )
         try:
             if call.name == "setattr":
@@ -3475,7 +3475,7 @@ class Dispatcher:
                 kwargs = {**kwargs, "data": payload.chunks()}
             scope = RecordingScope(
                 active=not recording_active(),
-                clock=self._namespace.registry.clock,
+                clock=self._namespace.clock,
             )
             try:
                 with command_records() as mine:
@@ -3574,7 +3574,7 @@ class Dispatcher:
             files (list[tuple[str, bytes]]): each file's virtual path and
                 whole content.
         """
-        own = fresh_recorder(clock=self._namespace.registry.clock)
+        own = fresh_recorder(clock=self._namespace.clock)
         token = bind_caller(
             current_caller().changed({"recorder": own, "command_sink": None})
         )

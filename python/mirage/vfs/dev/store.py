@@ -23,7 +23,7 @@ from mirage.core.dev.mixin import PipeFiles
 from mirage.core.dev.pipe import DevicePipe
 from mirage.errors.fs import eacces, einval, enoent, fs_error
 from mirage.errors.types import FsCondition
-from mirage.utils.dates import now_iso
+from mirage.utils.dates import Made
 from mirage.utils.ranges import slice_window
 from mirage.vfs.dev.types import DevFileState, PipeRow
 from mirage.vfs.ram.store import RAMStore
@@ -325,7 +325,7 @@ class DevStore(RAMStore):
         self.dirs = _DevDirs(self.files)
         self.modified = {}
         self.attrs = {}
-        self.made = now_iso()
+        self.made = Made()
 
     @property
     def stamp(self) -> int:

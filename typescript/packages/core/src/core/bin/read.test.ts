@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { BinAccessor } from '../../accessor/bin.ts'
+import { Made } from '../../utils/dates.ts'
 import { PathSpec } from '../../types.ts'
 import { read } from './read.ts'
 import { renderStub } from './render.ts'
@@ -22,7 +23,7 @@ function accessor(names: string[]): BinAccessor {
   return new BinAccessor(
     () => names,
     (name) => (names.includes(name) ? `${name} is built into mirage.` : null),
-    '2026-11-18T10:00:00Z',
+    new Made('2026-11-18T10:00:00Z'),
   )
 }
 

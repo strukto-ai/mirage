@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { Made } from '../utils/dates.ts'
 import { Accessor } from './base.ts'
 
 /**
@@ -25,9 +26,9 @@ import { Accessor } from './base.ts'
 export class BinAccessor extends Accessor {
   readonly programs: () => string[]
   readonly note: (name: string) => string | null
-  readonly made: string
+  readonly made: Made
 
-  constructor(programs: () => string[], note: (name: string) => string | null, made: string) {
+  constructor(programs: () => string[], note: (name: string) => string | null, made: Made) {
     super()
     this.programs = programs
     this.note = note

@@ -276,6 +276,16 @@ export class MountRegistry {
   }
 
   /**
+   * The clock a record of what ran is stamped on: the system clock when the
+   * workspace has one, so the times history shows are what the agent sees as
+   * now, else the workspace clock. Its monotonic time is the workspace
+   * clock's either way. Mirrors Python's `MountRegistry.record_clock`.
+   */
+  get recordClock(): Clock {
+    return this.systemClock ?? this.clock
+  }
+
+  /**
    * The rule a session's lines are held to: the workspace's, narrowed by the
    * `network` its profile states, its routes over the workspace's, built once
    * per setting. Mirrors Python's `MountRegistry.network_of`.

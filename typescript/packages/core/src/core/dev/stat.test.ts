@@ -37,6 +37,6 @@ it.each([
   const s = await stat(new RAMAccessor(devices as unknown as RAMStore), FD)
   expect([s.name, s.type, s.size]).toEqual(['63', FileType.FIFO, null])
   expect([s.mode, s.uid, s.gid, s.atime, s.modified]).toEqual(
-    expected.map((v) => (v === 'made' ? devices.made : v)),
+    expected.map((v) => (v === 'made' ? devices.made.iso() : v)),
   )
 })
