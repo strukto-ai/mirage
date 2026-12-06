@@ -177,6 +177,13 @@ async def test_an_exit_in_a_trap_after_a_line_on_the_shell_ends_the_shell(
             "",
             2,
         ),
+        (
+            "(trap 'echo T >&2; exit 7' USR1; trap 'echo EXIT >&2' EXIT; "
+            "kill -USR1 $BASHPID) 2>&1",
+            "T\nEXIT\n",
+            "",
+            7,
+        ),
     ],
 )
 async def test_an_exit_lands_what_it_wrote_before_the_exit_action_runs(

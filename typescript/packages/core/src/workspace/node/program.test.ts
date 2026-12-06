@@ -155,6 +155,12 @@ describe('an exit and the EXIT action', () => {
       '',
       2,
     ],
+    [
+      "(trap 'echo T >&2; exit 7' USR1; trap 'echo EXIT >&2' EXIT; kill -USR1 $BASHPID) 2>&1",
+      'T\nEXIT\n',
+      '',
+      7,
+    ],
   ])(
     'lands what the exit wrote before the EXIT action runs: %s',
     async (line, out, err, status) => {
