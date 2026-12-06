@@ -249,6 +249,7 @@ fn stand_in() -> Shell {
 impl Host for Line {
     async fn subscript(&mut self, shell: &mut Shell, text: &[u8]) -> Result<Vec<u8>, Fault> {
         self.landed(shell).await?;
+        self.hide(shell);
         let lent = std::mem::replace(shell, stand_in());
         let ask = Ask::Subscript {
             shell: lent,
@@ -273,6 +274,7 @@ impl Host for Line {
         read: Option<&[Field]>,
     ) -> Result<Substitution, Fault> {
         self.landed(shell).await?;
+        self.hide(shell);
         let ask = Ask::Substitute {
             shell: shell.subshell(),
             body: body.to_vec(),
@@ -296,6 +298,7 @@ impl Host for Line {
         node: usize,
     ) -> Result<Vec<u8>, Fault> {
         self.landed(shell).await?;
+        self.hide(shell);
         match self
             .ask(Ask::ProcessSubstitution {
                 shell: shell.subshell(),
@@ -356,6 +359,7 @@ impl Runs for Line {
             return Err(Fault::Host("the host failed before the list"));
         }
         self.landed(shell).await?;
+        self.hide(shell);
         let lent = std::mem::replace(shell, stand_in());
         match self.ask(Ask::Run { shell: lent, run }).await {
             Answer::Ran { shell: back, ran } => {

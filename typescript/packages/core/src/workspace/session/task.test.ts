@@ -145,6 +145,51 @@ describe('drive', () => {
     }
   })
 
+  it('hides the names of a profile changed as a trap waits from the host', async () => {
+    // One pause can bring a profile and a signal at once: the host runs the
+    // rest of the body after the trap, the profile's names hidden from it.
+    const ws = new Workspace({}, { maxEnv: null })
+    const session = ws.getSession(ws.defaultSessionId)
+    const hidden = { ...DEFAULT_VISIBILITY, vars: { names: ['TOKEN'], patterns: [] } }
+    try {
+      await ws.shell('shopt -s extglob; TOKEN=t; trap : USR1')
+      seedVar(session, 'X', 'a'.repeat(50_000))
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const run = YieldBudget.prototype.run
+      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+        session.visibility = hidden
+        if (!session.signalTrapRunning) session.pendingSignals.add(10)
+        return run.call(this)
+      })
+      const result = await ws.shell('for i in 1; do x=${X//+(?)/x}; echo "${TOKEN-unset}"; done')
+      expect(DEC.decode(result.stdout)).toBe('unset\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('hides the names of a profile changed as a substitution ends from the rest', async () => {
+    // A profile taken on while a substitution's last statement paused hides its
+    // names from the rest of the statement that holds it.
+    const ws = new Workspace({}, { maxEnv: null })
+    const session = ws.getSession(ws.defaultSessionId)
+    const hidden = { ...DEFAULT_VISIBILITY, vars: { names: ['TOKEN'], patterns: [] } }
+    try {
+      await ws.shell('shopt -s extglob; TOKEN=t')
+      seedVar(session, 'X', 'a'.repeat(50_000))
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const run = YieldBudget.prototype.run
+      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+        session.visibility = hidden
+        return run.call(this)
+      })
+      const result = await ws.shell('echo "$(y=${X//+(?)/x})${TOKEN-unset}"')
+      expect(DEC.decode(result.stdout)).toBe('unset\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('lets a policy read the session while a task waits', async () => {
     const ws = new Workspace({}, { maxEnv: null })
     const flagged = {

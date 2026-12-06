@@ -172,6 +172,58 @@ async def test_a_signal_heard_mid_statement_runs_its_trap_before_the_next(
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_a_profile_changed_as_a_trap_waits_hides_its_names_from_the_host(
+    monkeypatch,
+):
+    # One pause can bring a profile and a signal at once: the host runs the
+    # rest of the body after the trap, the profile's names hidden from it.
+    ws = Workspace({}, max_env=None)
+    session = ws.get_session(ws.default_session_id)
+    hidden = Visibility(vars=HiddenVars(names=("TOKEN",)))
+
+    async def turn() -> None:
+        session.visibility = hidden
+        if not session.signal_trap_running:
+            session.pending_signals.add(10)
+        await asyncio.sleep(0)
+
+    try:
+        await ws.shell("shopt -s extglob; TOKEN=t; trap : USR1")
+        seed_var(session, "X", "a" * 50_000)
+        monkeypatch.setattr(task_module, "task_turn", turn)
+        result = await ws.shell(
+            'for i in 1; do x=${X//+(?)/x}; echo "${TOKEN-unset}"; done'
+        )
+        assert await result.stdout_str() == "unset\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_profile_changed_as_a_substitution_ends_hides_its_names_after(
+    monkeypatch,
+):
+    # A profile taken on while a substitution's last statement paused hides
+    # its names from the rest of the statement that holds it.
+    ws = Workspace({}, max_env=None)
+    session = ws.get_session(ws.default_session_id)
+    hidden = Visibility(vars=HiddenVars(names=("TOKEN",)))
+
+    async def turn() -> None:
+        session.visibility = hidden
+        await asyncio.sleep(0)
+
+    try:
+        await ws.shell("shopt -s extglob; TOKEN=t")
+        seed_var(session, "X", "a" * 50_000)
+        monkeypatch.setattr(task_module, "task_turn", turn)
+        result = await ws.shell('echo "$(y=${X//+(?)/x})${TOKEN-unset}"')
+        assert await result.stdout_str() == "unset\n"
+    finally:
+        await ws.close()
+
+
 class _FlaggedSessions(Policy, SessionScopedMixin):
     def __init__(self, ws: Workspace) -> None:
         self.ws = ws

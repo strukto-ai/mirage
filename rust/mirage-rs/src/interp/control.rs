@@ -216,7 +216,8 @@ pub trait Runs {
     fn write(&mut self, shell: &Shell, bytes: Vec<u8>) -> impl Future<Output = Result<(), Fault>>;
 
     /// Hide from `shell` what a profile the session took on while the host
-    /// let others run hides, before the next statement runs here.
+    /// let others run hides, before the next statement runs here or the
+    /// shell goes to the host.
     fn hide(&mut self, _shell: &mut Shell) {}
 
     /// Whether a signal's trap waits for the statement that ran last to
@@ -958,8 +959,10 @@ impl<H: Host + Runs> Walk<'_, H> {
             let body = self.body;
             let ran = self.apart(Some(&mut child), tree, statements, body).await;
             // What a profile taken on while the child ran hides is hidden
-            // here too, before this shell reads anything more.
+            // here too, before this shell reads anything more: what the
+            // child took on, then what it left waiting.
             self.shell.vars.hide_as(&child.vars);
+            self.host.hide(self.shell);
             let Some((ended, stdout)) = ran? else {
                 return Ok(false);
             };
