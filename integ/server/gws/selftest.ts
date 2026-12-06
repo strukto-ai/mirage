@@ -824,7 +824,7 @@ async function gridRangesHttp(at: string): Promise<void> {
     body: JSON.stringify({ values: [['note']] }),
   })
   const word = await api(`${base}/v4/spreadsheets/${id}/values/Notes`, 't1')
-  eq('ranges: a lone word names a tab', obj(word.body).range, 'Notes!A1:Z1000')
+  eq('ranges: a lone word names a tab', obj(word.body).range ?? null, 'Notes!A1:Z1000')
   const unknown = await api(`${base}/v4/spreadsheets/${id}/values/August`, 't1')
   eq('ranges: a lone word no tab holds is refused', unknown.status, 400)
   const columns = await api(`${base}/v4/spreadsheets/${id}/values/A:B`, 't1')

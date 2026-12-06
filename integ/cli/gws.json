@@ -2025,6 +2025,17 @@
         "stdout": "Harbor lease renewal\nHarbor lease renewal\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "gw_sheets_lone_word_no_tab_holds_is_refused",
+      "seq": 110000509,
+      "targets": ["cli-gws"],
+      "command": "gws sheets read --spreadsheet sheet000000000000000000000000000000000000001 --range August 2>&1 | grep -c 'Unable to parse range: August'",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
     }
   ]
 }
