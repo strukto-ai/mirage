@@ -12,18 +12,56 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import type { Action } from '../../policy/index.ts'
 import { SESSION_SCOPED } from '../../policy/mixin.ts'
 import type { PolicyMethod } from '../../policy/types.ts'
-import { type Ask, ShellTask } from '../../rs/shell.ts'
+import { type Ask, Shell, ShellTask } from '../../rs/shell.ts'
 import { DEFAULT_VISIBILITY } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { seedVar } from './state.ts'
 
 const DEC = new TextDecoder()
+
+/**
+ * Run `act` once, at the first pause a line's task takes after its loop or
+ * line went to the shell, not at the checkpoint every node takes as it
+ * starts, and spy on the answers to the pauses.
+ */
+function atPauses(act: () => void): MockInstance<ShellTask['answerResumed']> {
+  let started = false
+  let acted = false
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const runFor = Shell.prototype.runFor
+  vi.spyOn(Shell.prototype, 'runFor').mockImplementation(function (
+    this: Shell,
+    ...args: Parameters<Shell['runFor']>
+  ) {
+    started = true
+    return runFor.apply(this, args)
+  })
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const runList = Shell.prototype.runList
+  vi.spyOn(Shell.prototype, 'runList').mockImplementation(function (
+    this: Shell,
+    ...args: Parameters<Shell['runList']>
+  ) {
+    started = true
+    return runList.apply(this, args)
+  })
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+    if (started && !acted) {
+      acted = true
+      act()
+    }
+    return run.call(this)
+  })
+  return vi.spyOn(ShellTask.prototype, 'answerResumed')
+}
 
 describe('drive', () => {
   afterEach(() => {
@@ -88,14 +126,12 @@ describe('drive', () => {
     try {
       await ws.shell('shopt -s extglob; TOKEN=t')
       seedVar(session, 'X', 'a'.repeat(50_000))
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      const run = YieldBudget.prototype.run
-      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+      const resumed = atPauses(() => {
         session.visibility = hidden
-        return run.call(this)
       })
       const result = await ws.shell('for i in 1; do x=${X//+(?)/x}; echo "${TOKEN-unset}"; done')
       expect(DEC.decode(result.stdout)).toBe('unset\n')
+      expect(resumed.mock.calls.some((call) => call[2] != null)).toBe(true)
     } finally {
       await ws.close()
     }
@@ -111,14 +147,12 @@ describe('drive', () => {
     try {
       await ws.shell('shopt -s extglob; TOKEN=t')
       seedVar(session, 'X', 'a'.repeat(50_000))
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      const run = YieldBudget.prototype.run
-      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+      const resumed = atPauses(() => {
         session.visibility = hidden
-        return run.call(this)
       })
       const result = await ws.shell('x=$(y=${X//+(?)/x}; echo r); echo "$x ${TOKEN-unset}"')
       expect(DEC.decode(result.stdout)).toBe('r unset\n')
+      expect(resumed.mock.calls.some((call) => call[2] != null)).toBe(true)
     } finally {
       await ws.close()
     }
@@ -132,14 +166,12 @@ describe('drive', () => {
     try {
       await ws.shell("shopt -s extglob; trap 'flag=set' USR1")
       seedVar(session, 'X', 'a'.repeat(50_000))
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      const run = YieldBudget.prototype.run
-      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+      const resumed = atPauses(() => {
         if (!session.signalTrapRunning) session.pendingSignals.add(10)
-        return run.call(this)
       })
       const result = await ws.shell('x=${X//+(?)/x}; echo "${flag-unset}"')
       expect(DEC.decode(result.stdout)).toBe('set\n')
+      expect(resumed.mock.calls.some((call) => call[1] === true)).toBe(true)
     } finally {
       await ws.close()
     }
@@ -154,15 +186,13 @@ describe('drive', () => {
     try {
       await ws.shell('shopt -s extglob; TOKEN=t; trap : USR1')
       seedVar(session, 'X', 'a'.repeat(50_000))
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      const run = YieldBudget.prototype.run
-      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+      const resumed = atPauses(() => {
         session.visibility = hidden
         if (!session.signalTrapRunning) session.pendingSignals.add(10)
-        return run.call(this)
       })
       const result = await ws.shell('for i in 1; do x=${X//+(?)/x}; echo "${TOKEN-unset}"; done')
       expect(DEC.decode(result.stdout)).toBe('unset\n')
+      expect(resumed.mock.calls.some((call) => call[1] === true && call[2] != null)).toBe(true)
     } finally {
       await ws.close()
     }
@@ -177,14 +207,12 @@ describe('drive', () => {
     try {
       await ws.shell('shopt -s extglob; TOKEN=t')
       seedVar(session, 'X', 'a'.repeat(50_000))
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      const run = YieldBudget.prototype.run
-      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+      const resumed = atPauses(() => {
         session.visibility = hidden
-        return run.call(this)
       })
       const result = await ws.shell('echo "$(y=${X//+(?)/x})${TOKEN-unset}"')
       expect(DEC.decode(result.stdout)).toBe('unset\n')
+      expect(resumed.mock.calls.some((call) => call[2] != null)).toBe(true)
     } finally {
       await ws.close()
     }
