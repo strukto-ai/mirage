@@ -30,6 +30,15 @@ function isEditorMime(mime: string): boolean {
   return mime === DOC_MIME || mime === SHEET_MIME || mime === SLIDE_MIME || mime === FORM_MIME
 }
 
+// The id kind a new file is minted under: an editor file's own, whichever
+// API makes or copies it, so it takes Drive's editor-file id length.
+const KIND_OF_MIME: Readonly<Record<string, string>> = {
+  [DOC_MIME]: 'doc',
+  [SHEET_MIME]: 'sheet',
+  [SLIDE_MIME]: 'pres',
+  [FORM_MIME]: 'form',
+}
+
 export function pushRevision(item: DriveItem): void {
   item.revisions.push({
     id: `${item.id}-r${String(item.revisions.length + 1)}`,
@@ -74,7 +83,7 @@ export function createDriveItem(
   const editor = isEditorMime(mimeType)
   const blob = !editor && mimeType !== FOLDER_MIME
   const item: DriveItem = {
-    id: id ?? st.nextId('f'),
+    id: id ?? st.nextId(KIND_OF_MIME[mimeType] ?? 'f'),
     name,
     mimeType,
     parents: parents.length > 0 ? parents : [ROOT],

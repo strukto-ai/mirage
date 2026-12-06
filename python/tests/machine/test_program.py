@@ -588,18 +588,20 @@ async def test_a_group_answering_eperm_is_gone(tmp_path, monkeypatch):
 
 
 # The grace is the group's: a descendant still handling the signal after
-# the program it ran under has exited keeps its second.
+# the program it ran under has exited keeps its second. The descendant
+# names itself only once its trap is set, so the signal never lands first.
 @pytest.mark.asyncio
 async def test_a_descendant_keeps_the_grace_after_its_parent_exits(tmp_path):
-    pid_file, said = tmp_path / "pid", tmp_path / "said"
+    pid_file, kid_file = tmp_path / "pid", tmp_path / "kid"
+    said = tmp_path / "said"
     runner = _start_runner(
         ProcessTable(bind=run_as_process),
         f'sh -c \'trap "sleep 0.3; echo bye > {said}; exit 0" TERM; '
-        f"while :; do sleep 0.05; done' >/dev/null 2>&1 & "
-        f"echo $$ > {pid_file}; wait",
+        f"echo $$ > {kid_file}; while :; do sleep 0.05; done' "
+        f">/dev/null 2>&1 & echo $$ > {pid_file}; wait",
     )
     await _wait_for_pid(pid_file)
-    await asyncio.sleep(0.2)
+    await _wait_for_pid(kid_file)
     assert runner.terminate(signal.SIGTERM)
     async with asyncio.timeout(5):
         await runner.join()

@@ -363,16 +363,17 @@ describe('runProgram', () => {
   })
 
   // The grace is the group's: a descendant still handling the signal after
-  // the program it ran under has exited keeps its second.
+  // the program it ran under has exited keeps its second. The descendant
+  // names itself only once its trap is set, so the signal never lands first.
   it('lets a descendant keep the grace after its parent exits', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mirage-program-'))
-    const [pidFile, said] = [join(dir, 'pid'), join(dir, 'said')]
+    const [pidFile, kidFile, said] = [join(dir, 'pid'), join(dir, 'kid'), join(dir, 'said')]
     const runner = shRunner(
-      `sh -c 'trap "sleep 0.3; echo bye > ${said}; exit 0" TERM; ` +
+      `sh -c 'trap "sleep 0.3; echo bye > ${said}; exit 0" TERM; echo $$ > ${kidFile}; ` +
         `while :; do sleep 0.05; done' >/dev/null 2>&1 & echo $$ > ${pidFile}; wait`,
     )
     await escapedPid(pidFile)
-    await delay(200)
+    await escapedPid(kidFile)
     expect(runner.terminate(15)).toBe(true)
     await runner.join()
     expect(readFileSync(said, 'utf8')).toBe('bye\n')

@@ -128,8 +128,9 @@ export function slugOf(title: string): string {
     .trim()
     .replace(/[\s_-]+/g, '-')
     .replace(/^-|-$/g, '')
-  if (slug.length <= SLUG_MAX) return slug
-  const cut = slug.slice(0, SLUG_MAX)
-  if (slug.charAt(SLUG_MAX) === '-' || !cut.includes('-')) return cut
+  const chars = Array.from(slug)
+  if (chars.length <= SLUG_MAX) return slug
+  const cut = chars.slice(0, SLUG_MAX).join('')
+  if (chars[SLUG_MAX] === '-' || !cut.includes('-')) return cut
   return cut.slice(0, cut.lastIndexOf('-'))
 }

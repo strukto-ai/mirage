@@ -202,11 +202,15 @@ export async function textOrStdin(
   return text
 }
 
-/** An issue's new description, or null to leave it as it is. */
+/**
+ * An issue's new description, or null to leave it as it is. The flag is the
+ * text as given, so `--description ''` clears it; stdin is read only when
+ * the flag is absent.
+ */
 export async function descriptionOf(
   inlineText: string | undefined,
   stdin: ByteSource | null,
 ): Promise<string | null> {
-  if (inlineText !== undefined) return textOrStdin(inlineText, stdin, 'description is required')
+  if (inlineText !== undefined) return inlineText
   return pipedText(stdin)
 }

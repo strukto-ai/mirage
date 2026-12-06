@@ -307,9 +307,19 @@ describe('linear verbs', () => {
       ),
     )
     expect(piped.description).toBe('new body')
-    expect((await variablesOf('IssueUpdate')).slice(-2)).toEqual([
+    const cleared = await json(
+      await update(
+        accessor,
+        [],
+        ['ISSUE2'],
+        context({ flags: { description: '' }, stdin: new Uint8Array(0) }),
+      ),
+    )
+    expect(cleared.description).toBe('')
+    expect((await variablesOf('IssueUpdate')).slice(-3)).toEqual([
       { id: 'ISSUE2', input: { title: 'Again' } },
       { id: 'ISSUE2', input: { title: 'Once more' } },
+      { id: 'ISSUE2', input: { description: '' } },
     ])
   })
 

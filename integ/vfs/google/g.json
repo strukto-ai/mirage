@@ -136,7 +136,7 @@
       "command": "du -a /data | grep Plan.gdoc.json; ls -lR /data | grep Plan.gdoc.json | awk '{print $5}'; cat /data/Plan.gdoc.json | wc -c; du -a /data | grep Plan.gdoc.json; ls -lR /data | grep Plan.gdoc.json | awk '{print $5}'",
       "expect": {
         "exit": 0,
-        "stdout": "0\t/data/Plan.gdoc.json\n-\n567\n4\t/data/Plan.gdoc.json\n567\n",
+        "stdout": "0\t/data/Plan.gdoc.json\n-\n578\n4\t/data/Plan.gdoc.json\n578\n",
         "stderr": ""
       }
     },

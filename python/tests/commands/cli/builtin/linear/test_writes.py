@@ -145,12 +145,17 @@ async def test_update_reads_the_description_from_stdin(
         Context(flags={"title": "Once more"}, stdin=b""),
     )
     assert (await _json(out))["description"] == "new body"
+    out, _io = await update(
+        accessor, [], ["ISSUE2"], Context(flags={"description": ""}, stdin=b"")
+    )
+    assert (await _json(out))["description"] == ""
     updates = [
         v for name, v in await linear_account.asked() if name == "IssueUpdate"
     ]
-    assert updates[-2:] == [
+    assert updates[-3:] == [
         {"id": "ISSUE2", "input": {"title": "Again"}},
         {"id": "ISSUE2", "input": {"title": "Once more"}},
+        {"id": "ISSUE2", "input": {"description": ""}},
     ]
 
 

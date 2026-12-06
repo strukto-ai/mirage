@@ -286,12 +286,13 @@ async def description_of(
 ) -> str | None:
     """An issue's new description, or None to leave it as it is.
 
+    The flag is the text as given, so ``--description ''`` clears it;
+    stdin is read only when the flag is absent.
+
     Args:
         inline_text (str | None): the ``--description`` flag.
         stdin (ByteSource | None): the line's stdin.
     """
     if inline_text is not None:
-        return await text_or_stdin(
-            inline_text, stdin, "description is required"
-        )
+        return inline_text
     return await piped_text(stdin)

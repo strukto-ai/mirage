@@ -822,10 +822,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "k=$(linear issue create --team WEB --title 'keeps its words' --description 'the words' | jq -r .issue_key); printf '' | linear issue update $k --priority 1 | jq -r .description; linear issue update $k --priority 2 < /dev/null | jq -r .description",
+      "command": "k=$(linear issue create --team WEB --title 'keeps its words' --description 'the words' | jq -r .issue_key); printf '' | linear issue update $k --priority 1 | jq -r .description; linear issue update $k --priority 2 < /dev/null | jq -r .description; linear issue update $k --description '' < /dev/null | jq -c .description",
       "expect": {
         "exit": 0,
-        "stdout": "the words\nthe words\n",
+        "stdout": "the words\nthe words\n\"\"\n",
         "stderr": ""
       }
     },
@@ -892,6 +892,19 @@
         "exit": 0,
         "stdout": "https://linear.app/strukto/issue/WEB-n/pyts-clean-ssh-paths0 true\nhttps://linear.app/strukto/issue/WEB-n/cafe-delete-me-4a-x-and-50percent true\nhttps://linear.app/strukto/issue/WEB-n/privet-wmega-yen-ss-日本 true\nhttps://linear.app/strukto/issue/WEB-n/a-and-b-and-c-and-d-and-e-and-f-and-g-and-h-and-i-and-j-and-k-and-l true\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cli_comment_update_empty_stdin",
+      "seq": 567983,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "printf '' | linear comment update --comment cmt_web1_1; echo rc=$?; linear comment list WEB-1 | jq -r '.[] | select(.comment_id == \"cmt_web1_1\") | .body'",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nShipped to staging.\n",
+        "stderr": "linear comment update: comment body is required\n"
       }
     }
   ]
