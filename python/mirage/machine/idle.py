@@ -44,7 +44,7 @@ class MachineIdle:
         self._became_idle = became_idle
         self._working = 0
         # The provider's ``became_busy`` for the work under way, run apart
-        # from the piece that started it.
+        # from the piece that started it; None once idle is told.
         self._waking: asyncio.Task[None] | None = None
 
     @property
@@ -57,10 +57,12 @@ class MachineIdle:
         """Count what runs inside as Mirage's work on the machine. A
         piece that stops waiting for the provider to be told the machine
         is busy leaves the telling under way and the other pieces waiting
-        for it."""
+        for it. Idle is told only once that telling has ended, and work
+        that comes before then waits for the same telling, so the
+        provider is never told both at once."""
         self._working += 1
         try:
-            if self._working == 1:
+            if self._waking is None:
                 # Eager, so work the provider has nothing to wait for
                 # starts where it stands.
                 self._waking = asyncio.Task(
@@ -68,11 +70,25 @@ class MachineIdle:
                     loop=asyncio.get_running_loop(),
                     eager_start=True,
                 )
-            if self._waking is not None:
-                await asyncio.shield(self._waking)
+            await asyncio.shield(self._waking)
             yield
         finally:
             self._working -= 1
             if self._working == 0:
-                self._waking = None
-                self._became_idle()
+                waking = self._waking
+                if waking is None or waking.done():
+                    self._rested(waking)
+                else:
+                    waking.add_done_callback(self._rested)
+
+    def _rested(self, waking: asyncio.Task[None] | None) -> None:
+        """Tell the provider the machine is idle, unless work came back
+        since its last piece ended.
+
+        Args:
+            waking (asyncio.Task[None] | None): the telling that the
+                machine is busy, which has ended.
+        """
+        if self._working == 0 and self._waking is waking:
+            self._waking = None
+            self._became_idle()

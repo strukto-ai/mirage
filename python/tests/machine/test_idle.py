@@ -129,3 +129,64 @@ async def test_a_piece_that_stops_waiting_leaves_the_rest_waiting_for_busy():
     await second
     assert started == ["second"]
     assert told == ["busy", "idle"]
+
+
+@pytest.mark.asyncio
+async def test_idle_is_told_only_once_busy_has_been():
+    ready = asyncio.Event()
+    told: list[str] = []
+
+    async def became_busy() -> None:
+        told.append("busy")
+        await ready.wait()
+        told.append("busy told")
+
+    idle = MachineIdle(became_busy, lambda: told.append("idle"))
+
+    async def piece() -> None:
+        async with idle.at_work():
+            pass
+
+    only = asyncio.create_task(piece())
+    for _ in range(5):
+        await asyncio.sleep(0)
+    only.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await only
+    assert told == ["busy"]
+    assert not idle.working
+    ready.set()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert told == ["busy", "busy told", "idle"]
+
+
+@pytest.mark.asyncio
+async def test_work_that_comes_while_busy_is_still_told_waits_for_it():
+    ready = asyncio.Event()
+    told: list[str] = []
+    started: list[str] = []
+
+    async def became_busy() -> None:
+        told.append("busy")
+        await ready.wait()
+
+    idle = MachineIdle(became_busy, lambda: told.append("idle"))
+
+    async def piece(name: str) -> None:
+        async with idle.at_work():
+            started.append(name)
+
+    first = asyncio.create_task(piece("first"))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    second = asyncio.create_task(piece("second"))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert (told, started) == (["busy"], [])
+    ready.set()
+    await second
+    assert (told, started) == (["busy", "idle"], ["second"])
