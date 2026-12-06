@@ -21,7 +21,7 @@ import urllib.request
 from typing import NamedTuple
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-RS_OUT = ROOT / "rust/mirage-rs/src/generated/iconv_data.rs"
+RS_OUT = ROOT / "rust/mirage-rs/src/utils/generated/iconv_data.rs"
 
 # Each charset's table comes from its standard's published mapping: the
 # Unicode Consortium's East Asian tables (GB2312.TXT is withdrawn, so its
@@ -29,7 +29,8 @@ RS_OUT = ROOT / "rust/mirage-rs/src/generated/iconv_data.rs"
 # CP936 as Unicode publishes it, and the WHATWG Encoding Standard's
 # indexes (licenses/third_party/unicode-mappings.txt and
 # whatwg-encoding.txt). The image's iconv is only the test oracle: the
-# digests in rust/mirage-rs/src/iconv/tests.rs were checked against it.
+# digests in rust/mirage-rs/src/commands/builtin/generic/iconv/tests.rs
+# were checked against it.
 UNICODE = "https://www.unicode.org/Public/MAPPINGS"
 WHATWG = (
     "https://encoding.spec.whatwg.org/commit-snapshots/"
@@ -116,8 +117,8 @@ LETTER = ((0x81, 0xFE),)
 class Spec(NamedTuple):
     """One charset: the WHATWG decoder encoding_rs seeds its table with,
     the sequences the table holds as per-byte ranges (the blocks
-    rust/mirage-rs/src/iconv/table.rs walks), and whether its standard
-    maps into the private-use area."""
+    rust/mirage-rs/src/commands/builtin/generic/iconv/table.rs walks), and
+    whether its standard maps into the private-use area."""
 
     name: str
     label: str
@@ -439,7 +440,8 @@ def render(data: dict[str, dict[str, tuple[tuple[int, int], ...]]]) -> str:
         )
     return (
         "\n".join(f"// {line}" for line in NOTE.split("\n"))
-        + "\n\nuse crate::iconv::corrections::Corrections;\n\n"
+        + "\n\nuse crate::commands::builtin::generic::iconv::corrections"
+        + "::Corrections;\n\n"
         + "\n".join(body)
     )
 

@@ -168,14 +168,14 @@ impl Stream {
 /// hands each result back through `complete`.
 #[pyclass(module = "mirage._rs")]
 struct NFSServer {
-    inner: streams::nfs::Server,
+    inner: streams::mount::nfs::Server,
 }
 
 #[pymethods]
 impl NFSServer {
     #[new]
     fn new(config: &[u8]) -> PyResult<Self> {
-        let inner = streams::nfs::Server::new(config)
+        let inner = streams::mount::nfs::Server::new(config)
             .map_err(|err| StreamError::new_err((err.message,)))?;
         Ok(Self { inner })
     }

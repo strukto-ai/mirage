@@ -110,7 +110,7 @@ and gzip 1.13 in `debian:stable-slim`.
 
 The `ast-grep-sql` target compares both registries against ast-grep 0.51.3 goldens on SQLite with a 100 MiB workspace. The shared battery runs this target once on each host. The browser suite exercises parser exhaustion and recovery, and the Cloudflare SQL tests run search, scan, outline and rewrites on Durable Object storage.
 
-The Rust `hexdump` stream (`rust/mirage-rs/src/hexdump/`) and its host
+The Rust `hexdump` stream (`rust/mirage-rs/src/commands/builtin/generic/hexdump/`) and its host
 builders use the same whole-host filters; `unix/hexdump/` and
 `crossmount/hexdump/` pin it against util-linux 2.41.5 in `debian:stable-slim`.
 
@@ -607,10 +607,10 @@ through `integ/browser/suite.ts`, and the cloudflare job through the test
 Worker's imports.
 The agent adapter packages, `openai-agents` among them, and the environment
 adapters under `python/mirage/environments` select no job.
-Rust filename sanitization (`rust/mirage-rs/src/sanitize.rs`), its mirrored
+Rust filename sanitization (`rust/mirage-rs/src/utils/sanitize.rs`), its mirrored
 `utils/sanitize` adapters, `core/generic/types`, and the condition `errors`
 modules stay under the same whole-host Python and TypeScript filters.
-The shared Rust document validator (`rust/mirage-rs/src/document.rs`),
+The shared Rust document validator (`rust/mirage-rs/src/policy/document.rs`),
 mirrored `rs/document` and `utils/records` adapters, and Jaeger config in
 TypeScript core use the same filters. `integ/policy/documents.json` and
 `integ/fixtures/normalized_records.json` pin document validation and backend

@@ -8,7 +8,7 @@ mod streams;
 
 fn open_stream(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     match kind {
-        "gh" => mirage_rs::cli::gh::open(config),
+        "gh" => mirage_rs::commands::cli::builtin::gh::open(config),
         other => Err(StreamError::new(format!("unknown stream {other}"))),
     }
 }

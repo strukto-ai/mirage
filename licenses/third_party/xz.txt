@@ -1,4 +1,4 @@
-The xz, lzma and lzip coders in rust/mirage-rs/src/compress/ (lzma.rs,
+The xz, lzma and lzip coders in rust/mirage-rs/src/utils/compress/ (lzma.rs,
 xz.rs and the lzma/ and xz/ folders beside them) are
 adapted from liblzma and the xz program in XZ Utils 5.8.1
 (https://github.com/tukaani-project/xz), written by Lasse Collin, Igor Pavlov

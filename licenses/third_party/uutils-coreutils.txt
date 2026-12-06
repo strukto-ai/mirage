@@ -1,4 +1,4 @@
-rust/mirage-rs/src/sort/version.rs is adapted from uutils coreutils
+rust/mirage-rs/src/commands/builtin/generic/sort/version.rs is adapted from uutils coreutils
 (https://github.com/uutils/coreutils), uucore 0.12.0, under this license:
 
 Copyright (c) uutils developers

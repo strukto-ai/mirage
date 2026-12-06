@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crate::streams::STATE;
 
 struct Server {
-    server: mirage_rs::nfs::Server,
+    server: mirage_rs::mount::nfs::Server,
     buffer: Vec<u8>,
     out: Vec<u8>,
     error: Vec<u8>,
@@ -27,7 +27,7 @@ fn with_server<T>(handle: u32, empty: T, f: impl FnOnce(&mut Server) -> T) -> T 
 pub extern "C" fn mirage_rs_nfs_open(config_len: usize) -> u32 {
     let args = STATE.with_borrow_mut(|state| std::mem::take(&mut state.args));
     let config = &args[..config_len.min(args.len())];
-    match mirage_rs::nfs::Server::new(config) {
+    match mirage_rs::mount::nfs::Server::new(config) {
         Ok(server) => SERVERS.with_borrow_mut(|servers| {
             let handle = STATE.with_borrow_mut(|state| {
                 state.next = state.next.wrapping_add(1).max(1);

@@ -1,7 +1,7 @@
-rust/mirage-rs/src/generated/unicode_width.rs,
-rust/mirage-rs/src/generated/unicode_classes.rs,
-rust/mirage-rs/src/generated/unicode_case_fold.rs and
-rust/mirage-rs/src/generated/unicode_blocks.rs are generated from the
+rust/mirage-rs/src/utils/generated/unicode_width.rs,
+rust/mirage-rs/src/utils/generated/unicode_classes.rs,
+rust/mirage-rs/src/utils/generated/unicode_case_fold.rs and
+rust/mirage-rs/src/utils/generated/unicode_blocks.rs are generated from the
 Unicode 16.0.0 Character Database (https://www.unicode.org/Public/16.0.0/ucd/)
 by scripts/gen_unicode_width.py, scripts/gen_unicode_classes.py,
 scripts/gen_unicode_case_fold.py and scripts/gen_unicode_blocks.py.

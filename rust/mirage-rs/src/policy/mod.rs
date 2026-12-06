@@ -1,5 +1,6 @@
 mod approvals;
 pub(crate) mod composition;
+pub(crate) mod document;
 pub(crate) mod judge;
 pub(crate) mod profile;
 pub(crate) mod stream;

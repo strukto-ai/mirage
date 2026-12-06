@@ -6,7 +6,7 @@ import urllib.request
 from gen_unicode_width import VERSION
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-RS_OUT = ROOT / "rust/mirage-rs/src/generated/unicode_blocks.rs"
+RS_OUT = ROOT / "rust/mirage-rs/src/utils/generated/unicode_blocks.rs"
 
 # Unicode's blocks, which Oniguruma 6.9.10 (the matcher jq 1.8.2 builds
 # with) names as `\p{In_Basic_Latin}`.

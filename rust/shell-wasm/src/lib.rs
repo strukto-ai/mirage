@@ -2,7 +2,7 @@
 #[cfg(target_arch = "wasm32")]
 mod session;
 
-use mirage_rs::shell::SourceMap;
+use mirage_rs::shell::parse::SourceMap;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -45,7 +45,7 @@ struct Parsed {
 /// tasks to expand nodes of.
 #[derive(Default)]
 struct Trees {
-    kept: HashMap<u32, Arc<mirage_rs::shell::Tree>>,
+    kept: HashMap<u32, Arc<mirage_rs::shell::parse::Tree>>,
     next: u32,
 }
 
@@ -56,7 +56,7 @@ thread_local! {
 
 /// A tree a parse kept, None once the host dropped it.
 #[cfg(target_arch = "wasm32")]
-fn shell_tree(handle: u32) -> Option<Arc<mirage_rs::shell::Tree>> {
+fn shell_tree(handle: u32) -> Option<Arc<mirage_rs::shell::parse::Tree>> {
     TREES.with_borrow(|trees| trees.kept.get(&handle).cloned())
 }
 
@@ -114,7 +114,7 @@ fn utf16_offsets(source: &[u8]) -> SourceMap {
 pub extern "C" fn mirage_rs_shell_parse(len: usize, aliases_len: usize, extglob: u32) -> usize {
     let args = ARGS.with_borrow_mut(std::mem::take);
     let source = &args[..len.min(args.len())];
-    let options = mirage_rs::shell::Options {
+    let options = mirage_rs::shell::parse::Options {
         aliases: args[source.len()..(len + aliases_len).min(args.len())]
             .split(|byte| *byte == 0)
             .filter(|name| !name.is_empty())
@@ -122,7 +122,7 @@ pub extern "C" fn mirage_rs_shell_parse(len: usize, aliases_len: usize, extglob:
             .collect(),
         extglob: extglob != 0,
     };
-    let tree = mirage_rs::shell::parse_with(source, &options);
+    let tree = mirage_rs::shell::parse::parse_with(source, &options);
     let utf16 = utf16_offsets(&tree.source);
     let typed;
     let typed = if tree.offsets.is_identity() {
@@ -226,7 +226,7 @@ fn clear_scratch<T>(buffer: &mut Vec<T>) {
 /// source, each heredoc's word, delimiter and body and each inlined text,
 /// in that order.
 fn extras(
-    tree: &mirage_rs::shell::Tree,
+    tree: &mirage_rs::shell::parse::Tree,
     utf16: &SourceMap,
     typed: &SourceMap,
     parsed: &mut Parsed,
@@ -383,7 +383,7 @@ pub extern "C" fn mirage_rs_shell_words(
 pub extern "C" fn mirage_rs_shell_reread(handle: u32, index: u32) -> usize {
     let lines = TREES
         .with_borrow(|trees| trees.kept.get(&handle).cloned())
-        .map(|tree| mirage_rs::shell::reread_lines(&tree, index as usize))
+        .map(|tree| mirage_rs::shell::parse::reread_lines(&tree, index as usize))
         .unwrap_or_default();
     PARSED.with_borrow_mut(|parsed| {
         parsed.reread_tree = handle;
@@ -417,13 +417,13 @@ pub extern "C" fn mirage_rs_shell_message_len() -> usize {
 pub extern "C" fn mirage_rs_shell_names() -> *const u8 {
     PARSED.with_borrow_mut(|parsed| {
         if parsed.names.is_empty() {
-            for (name, named) in mirage_rs::shell::KINDS {
+            for (name, named) in mirage_rs::shell::parse::KINDS {
                 parsed.names.push(if *named { b'1' } else { b'0' });
                 parsed.names.extend_from_slice(name.as_bytes());
                 parsed.names.push(0);
             }
             parsed.names.push(0);
-            for field in mirage_rs::shell::FIELDS {
+            for field in mirage_rs::shell::parse::FIELDS {
                 parsed.names.extend_from_slice(field.as_bytes());
                 parsed.names.push(0);
             }

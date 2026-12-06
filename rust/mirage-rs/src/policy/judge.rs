@@ -530,12 +530,12 @@ mod tests {
     fn matcher(top: Value, mounts: &[(&str, Value)]) -> AdmissionMatcher {
         let mut trees = vec![ScopedTree {
             mount: None,
-            root: crate::document::tree_of(&top).unwrap(),
+            root: crate::policy::document::tree_of(&top).unwrap(),
         }];
         for (prefix, tree) in mounts {
             trees.push(ScopedTree {
                 mount: Some(text(prefix)),
-                root: crate::document::tree_of(tree).unwrap(),
+                root: crate::policy::document::tree_of(tree).unwrap(),
             });
         }
         AdmissionMatcher::new(Trees { trees })
@@ -577,7 +577,7 @@ mod tests {
                 .iter()
                 .map(|tree| ScopedTree {
                     mount: tree["mount"].as_str().map(text),
-                    root: crate::document::tree_of(&tree["commands"]).unwrap(),
+                    root: crate::policy::document::tree_of(&tree["commands"]).unwrap(),
                 })
                 .collect();
             let m = AdmissionMatcher::new(Trees { trees });

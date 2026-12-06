@@ -5,7 +5,7 @@ import urllib.request
 from gen_unicode_width import VERSION
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-RS_OUT = ROOT / "rust/mirage-rs/src/generated/unicode_case_fold.rs"
+RS_OUT = ROOT / "rust/mirage-rs/src/utils/generated/unicode_case_fold.rs"
 
 # Unicode's case folding at the version Oniguruma 6.9.10 (the matcher jq
 # 1.8.2 builds with) folds by; integ's jq regex cases check the table

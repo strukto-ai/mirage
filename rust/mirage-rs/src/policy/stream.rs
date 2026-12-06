@@ -277,7 +277,8 @@ mod tests {
     }
 
     fn tree(commands: &str) -> String {
-        let root = crate::document::tree_of(&serde_json::from_str(commands).unwrap()).unwrap();
+        let root =
+            crate::policy::document::tree_of(&serde_json::from_str(commands).unwrap()).unwrap();
         serde_json::to_string(
             &serde_json::json!({"rules": {"trees": [{"mount": null, "root": root}]}}),
         )

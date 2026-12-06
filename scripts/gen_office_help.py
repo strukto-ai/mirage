@@ -28,7 +28,8 @@ from pathlib import Path
 
 VERSION = "1.0.161"
 OUT = (
-    Path(__file__).resolve().parents[1] / "rust/mirage-rs/src/cli/office/help"
+    Path(__file__).resolve().parents[1]
+    / "rust/mirage-rs/src/commands/cli/builtin/office/help"
 )
 FORMATS = ("docx", "xlsx", "pptx")
 VERBS = ("add", "set", "get", "query", "remove")
