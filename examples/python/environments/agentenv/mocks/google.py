@@ -12,23 +12,31 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Iterator
 from contextlib import AbstractContextManager, nullcontext
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import quote
 
 import httpx
+from mocks import roster
 from mocks.mock import Mock
-from mocks.service import Service
+from mocks.service import Service, wire_time
 from services import MOCK_PORT, key
 
 DOC = "application/vnd.google-apps.document"
 SHEET = "application/vnd.google-apps.spreadsheet"
 # What the tools answer of a file.
 FILE = (
-    "id,name,mimeType,description,size,webViewLink,createdTime,modifiedTime,"
-    "ownedByMe,shared,owners(emailAddress,displayName),"
+    "id,name,mimeType,description,size,webViewLink,iconLink,createdTime,"
+    "modifiedTime,ownedByMe,shared,trashed,explicitlyTrashed,starred,parents,"
+    "owners(emailAddress,displayName),"
     "permissions(id,type,emailAddress,domain,role)"
 )
+# The most files one page of Drive's API answers.
+ALL_PAGE = 1000
+# A page token as the benchmark's server writes it, before the count of
+# files the pages before it held.
+OFFSET = "offset:"
 
 
 def quoted(text: str) -> str:
@@ -58,6 +66,9 @@ class Google(Service):
     are one mock, which the ``gdrive`` env runs, and each loads its own
     tables of it."""
 
+    # The table of the published data that lists the service's files.
+    table: ClassVar[str]
+
     def __init__(self, mock: Mock) -> None:
         super().__init__(mock)
         self.signed_in: set[str] = set()
@@ -68,12 +79,27 @@ class Google(Service):
         return nullcontext(Mock(f"http://gdrive:{MOCK_PORT}"))
 
     async def load(self, data: dict) -> None:
-        """Replace the company's data of this service.
+        """Replace the company's data of this service, and its accounts
+        on the roster the benchmark's Google servers share.
 
         Args:
             data (dict): the data as the benchmark publishes it.
         """
         await self.mock.replace(self.fixture(data))
+        await roster.record(self.name, self.accounts(data))
+
+    @classmethod
+    def accounts(cls, data: dict) -> Iterator[str]:
+        """The addresses the benchmark's server of this service puts on
+        the roster when it loads ``data``: who owns each of its files and
+        who each is shared with.
+
+        Args:
+            data (dict): the data as the benchmark publishes it.
+        """
+        for file in data.get(cls.table, []):
+            yield file["owner_email"]
+            yield from file["shared_with_emails"] or []
 
     async def request(
         self,
@@ -98,6 +124,26 @@ class Google(Service):
             self.signed_in.add(user)
         return await super().request(method, path, headers, **sent)
 
+    async def ready(self) -> None:
+        """Learn what answering a file needs, before the first answer."""
+
+    def shown(self, file: dict) -> dict:
+        """A file as this service's tools answer it: as Drive's API does,
+        unless the service shapes it as the benchmark's server does.
+
+        Args:
+            file (dict): the file as Drive's API answers it.
+        """
+        return file
+
+    def local(self, value: str | None) -> str | None:
+        """A moment as the benchmark's Google servers write it.
+
+        Args:
+            value (str | None): the moment, in ISO 8601.
+        """
+        return wire_time(value, self.clock.timezone)
+
     async def file(self, file_id: str) -> dict:
         """A Drive file.
 
@@ -105,7 +151,10 @@ class Google(Service):
             file_id (str): its ID.
         """
         path = f"/drive/v3/files/{file_id}"
-        return await self.call("GET", path, params={"fields": FILE})
+        await self.ready()
+        return self.shown(
+            await self.call("GET", path, params={"fields": FILE})
+        )
 
     async def files(
         self,
@@ -114,7 +163,9 @@ class Google(Service):
         token: str | None,
         order: str | None = None,
     ) -> dict:
-        """A page of the Drive files that meet every clause.
+        """A page of the Drive files that meet every clause, with how many
+        meet them all, paged as the benchmark's server pages: the token
+        names how many files came before.
 
         Args:
             clauses (list[str]): the clauses, as a Drive query spells them.
@@ -123,16 +174,51 @@ class Google(Service):
             order (str | None): their order; the last changed first when
                 None.
         """
+        return self.paged(await self.matching(clauses, order), size, token)
+
+    async def matching(
+        self, clauses: list[str], order: str | None = None
+    ) -> list[dict]:
+        """Every Drive file that meets every clause, as Drive's API answers
+        them.
+
+        Args:
+            clauses (list[str]): the clauses, as a Drive query spells them.
+            order (str | None): their order; the last changed first when
+                None.
+        """
         params = {
             "fields": f"nextPageToken,files({FILE})",
             "orderBy": order or "modifiedTime desc",
-            "pageSize": size,
+            "pageSize": ALL_PAGE,
             **({"q": " and ".join(clauses)} if clauses else {}),
-            **({"pageToken": token} if token else {}),
         }
-        page = await self.call("GET", "/drive/v3/files", params=params)
-        following = page.get("nextPageToken")
-        return {"files": page["files"], "nextPageToken": following}
+        await self.ready()
+        found: list[dict] = []
+        while True:
+            page = await self.call("GET", "/drive/v3/files", params=params)
+            found += page["files"]
+            if not page.get("nextPageToken"):
+                return found
+            params["pageToken"] = page["nextPageToken"]
+
+    def paged(self, found: list[dict], size: int, token: str | None) -> dict:
+        """One page of files, with how many there are in all, paged as the
+        benchmark's server pages: the token names how many came before.
+
+        Args:
+            found (list[dict]): every file, in order.
+            size (int): the most files on the page.
+            token (str | None): the page, as the one before it names it.
+        """
+        start = int(token.removeprefix(OFFSET)) if token else 0
+        shown = found[start : start + size]
+        end = start + len(shown)
+        return {
+            "files": [self.shown(f) for f in shown],
+            "nextPageToken": f"{OFFSET}{end}" if end < len(found) else None,
+            "totalCount": len(found),
+        }
 
     def entry(self, file: dict, id_name: str) -> dict:
         """A Drive file as the Docs and Sheets tools answer it.
@@ -145,7 +231,7 @@ class Google(Service):
             id_name: file["id"],
             "title": file["name"],
             "owners": [owner["emailAddress"] for owner in file["owners"]],
-            "createdTime": file["createdTime"],
-            "modifiedTime": file["modifiedTime"],
+            "createdTime": self.local(file["createdTime"]),
+            "modifiedTime": self.local(file["modifiedTime"]),
             "driveFileId": file["id"],
         }

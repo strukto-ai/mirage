@@ -14,25 +14,34 @@
 
 import base64
 import csv
+import hashlib
 import io
 import json
 import zipfile
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
+from datetime import datetime
 
 from agentenv_protocol import environment_card, tool
+from mocks import roster
 from mocks.google import DOC, FILE, SHEET, Google, cells, quoted
 from mocks.mock import Mock
 from pypdf import PdfReader
 
 FOLDER = "application/vnd.google-apps.folder"
 PDF = "application/pdf"
+# What the MIME type of a file of Google's own kinds starts with.
+NATIVE = "application/vnd.google-apps."
 # What a file of Google's own kinds is read as.
 EXPORTS = {DOC: "text/markdown", SHEET: "text/csv"}
+# The most characters of text one read answers.
+TEXT_CAP = 1_000_000
+READ_FOLDER = "Cannot read a folder; use gdrive_list_folder"
 
 
 def text_of(file: bytes, kind: str) -> str | None:
-    """A file's text, None for one that holds none.
+    """A file's text, None for one that holds none: a PDF's pages, each
+    trimmed, a blank line apart, as the benchmark's Drive server reads it.
 
     Args:
         file (bytes): its bytes.
@@ -40,10 +49,70 @@ def text_of(file: bytes, kind: str) -> str | None:
     """
     if kind == PDF:
         pages = PdfReader(io.BytesIO(file)).pages
-        return "\n".join(page.extract_text() for page in pages)
+        texts = ((page.extract_text() or "").strip() for page in pages)
+        return "\n\n".join(text for text in texts if text)
     if kind.startswith("text/") or kind == "application/json":
         return file.decode(errors="replace")
     return None
+
+
+def indexed(file: bytes, kind: str) -> str:
+    """The text a full-text search reads in a file, as the benchmark's
+    Drive server indexes it: its readable text, up to the cap, or none.
+
+    Args:
+        file (bytes): its bytes, or its export for one of Google's kinds.
+        kind (str): its MIME type, or its export's.
+    """
+    if kind.startswith(NATIVE):
+        return file.decode(errors="replace")[:TEXT_CAP]
+    return (text_of(file, kind) or "").replace("\x00", "")[:TEXT_CAP]
+
+
+def instant(value: str) -> datetime:
+    """A moment, comparable whatever zone or precision it is written in.
+
+    Args:
+        value (str): the moment, in ISO 8601.
+    """
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def text_window(text: str, offset: int, length: int | None) -> dict | None:
+    """The paging fields of a part of a file's text, None when none was
+    asked for and the whole fits under the cap.
+
+    Args:
+        text (str): the whole text.
+        offset (int): where the part starts, in characters.
+        length (int | None): its most characters, None for the cap.
+    """
+    start = max(0, int(offset))
+    want = TEXT_CAP if length is None else min(int(length), TEXT_CAP)
+    if not (start or length is not None or len(text) > TEXT_CAP):
+        return None
+    part = text[start : start + want]
+    return {
+        "offset": start,
+        "length": len(part),
+        "totalLength": len(text),
+        "truncated": start + len(part) < len(text),
+        "text": part,
+    }
+
+
+def permission_id(file_id: str, *parts: str) -> str:
+    """A permission's ID as the benchmark's Drive server derives it: from
+    the grant's type and grantee, so a person keeps one ID on every file;
+    a domain or anyone grant names no one, so its file goes in.
+
+    Args:
+        file_id (str): the file.
+        *parts (str): the grant's type, then its grantee's address.
+    """
+    keys = tuple(roster.identity_key(p) or p for p in parts)
+    grant = "|".join(keys if len(parts) > 1 else (file_id, *keys))
+    return hashlib.sha256(grant.encode()).hexdigest()[:12]
 
 
 def permissions(file: dict) -> Iterator[dict]:
@@ -75,6 +144,179 @@ class GDrive(Google):
     """The company's Google Drive."""
 
     name = "gdrive"
+    table = "drive_files"
+
+    def __init__(self, mock: Mock) -> None:
+        super().__init__(mock)
+        self.names: dict[str, str] = {}
+        self.published: dict[str, dict] = {}
+        self.texts: dict[str, tuple[str, str]] = {}
+        self.root: str | None = None
+
+    async def ready(self) -> None:
+        """Learn the ID the mock gives the top of My Drive, which the
+        benchmark's server lists as no parent at all."""
+        if self.root is None:
+            found = await self.call(
+                "GET", "/drive/v3/files/root", params={"fields": "id"}
+            )
+            self.root = found["id"]
+
+    async def load(self, data: dict) -> None:
+        """Replace the company's Drive, keeping what the benchmark's server
+        answers that Drive's API does not hold: each person's name and each
+        file's size, link and icon as the data has them.
+
+        Args:
+            data (dict): the data as the benchmark publishes it.
+        """
+        await super().load(data)
+        self.names = {
+            roster.identity_key(u["email"]): u["display_name"]
+            for u in data.get("drive_users", [])
+            if u.get("email") and u.get("display_name")
+        }
+        self.published = {f["id"]: f for f in data.get("drive_files", [])}
+        contents = data.get("contents", {})
+        self.texts = {
+            f["id"]: (
+                f["modified_time"],
+                indexed(contents[f["content_path"]], f["mime_type"]),
+            )
+            for f in data.get("drive_files", [])
+            if f.get("content_path") in contents
+        }
+
+    async def body(self, file: dict) -> str:
+        """The text a full-text search reads in a file: as the data had it
+        while the file is unchanged, else read from the mock again.
+
+        Args:
+            file (dict): the file as Drive's API answers it.
+        """
+        held = self.texts.get(file["id"])
+        if held is not None and instant(held[0]) == instant(
+            file["modifiedTime"]
+        ):
+            return held[1]
+        kind = file["mimeType"]
+        path = f"/drive/v3/files/{file['id']}"
+        if kind in EXPORTS:
+            asked, path = {"mimeType": EXPORTS[kind]}, f"{path}/export"
+        elif kind == FOLDER:
+            return ""
+        else:
+            asked = {"alt": "media"}
+        content = (await self.request("GET", path, params=asked)).content
+        text = indexed(content, EXPORTS.get(kind, kind))
+        self.texts[file["id"]] = (file["modifiedTime"], text)
+        return text
+
+    def shown(self, file: dict) -> dict:
+        """A file as the benchmark's Drive server answers it: each person
+        by name too, its owner's grant first and a domain or anyone grant
+        last, and only what it holds.
+
+        Args:
+            file (dict): the file as Drive's API answers it.
+        """
+
+        def name(address: str) -> str:
+            return (
+                self.names.get(roster.identity_key(address) or "") or address
+            )
+
+        grants = file.get("permissions") or []
+        ordered = (
+            [p for p in grants if p.get("role") == "owner"]
+            + [
+                p
+                for p in grants
+                if p.get("role") != "owner" and p["type"] in ("user", "group")
+            ]
+            + [p for p in grants if p["type"] in ("domain", "anyone")]
+        )
+        shown = []
+        for grant in ordered:
+            if grant["type"] in ("domain", "anyone"):
+                grant_id = permission_id(file["id"], grant["type"])
+                shown.append(
+                    {
+                        "id": grant_id,
+                        "type": grant["type"],
+                        "role": grant["role"],
+                    }
+                )
+                continue
+            address = grant["emailAddress"]
+            kind = "owner" if grant["role"] == "owner" else grant["type"]
+            shown.append(
+                {
+                    "id": permission_id(file["id"], kind, address),
+                    "type": grant["type"],
+                    "emailAddress": address,
+                    "role": grant["role"],
+                    "displayName": name(address),
+                }
+            )
+        seeded = self.published.get(file["id"])
+        native = file["mimeType"].startswith(NATIVE)
+        size = (
+            seeded.get("size")
+            if seeded
+            else None
+            if native
+            else file.get("size")
+        )
+        top = ("root", self.root)
+        row = {
+            "id": file["id"],
+            "name": file["name"],
+            "mimeType": file["mimeType"],
+            "parents": [p for p in file.get("parents") or [] if p not in top]
+            or None,
+            "owners": [
+                {
+                    "emailAddress": o["emailAddress"],
+                    "displayName": name(o["emailAddress"]),
+                }
+                for o in file.get("owners") or []
+            ]
+            or None,
+            "permissions": shown or None,
+            "shared": any(g.get("role") != "owner" for g in shown),
+            "modifiedTime": self.local(file.get("modifiedTime")),
+            "createdTime": self.local(file.get("createdTime")),
+            "size": None if size is None else str(size),
+            "trashed": True if file.get("trashed") else None,
+            "explicitlyTrashed": True
+            if file.get("explicitlyTrashed")
+            else None,
+            "starred": True if file.get("starred") else None,
+            "ownedByMe": file.get("ownedByMe"),
+            "webViewLink": seeded.get("web_view_link")
+            if seeded
+            else file.get("webViewLink"),
+            "iconLink": seeded.get("icon_link") if seeded else None,
+            "description": (
+                seeded.get("description")
+                if seeded
+                else file.get("description")
+            )
+            or None,
+        }
+        return {k: v for k, v in row.items() if v is not None}
+
+    @classmethod
+    def accounts(cls, data: dict) -> Iterator[str]:
+        """Everyone Drive lists as a user, then who owns each file and who
+        it is shared with, as the benchmark's Drive server rosters them.
+
+        Args:
+            data (dict): the data as the benchmark publishes it.
+        """
+        yield from (user["email"] for user in data.get("drive_users", []))
+        yield from super().accounts(data)
 
     @classmethod
     def running(cls) -> AbstractContextManager[Mock]:
@@ -161,13 +403,12 @@ class GDrive(Google):
         q: str | None = None,
         orderBy: str | None = None,
     ) -> dict:
-        """Find files by the words of their name (query) or their text
-        (fullText), by type, folder, owner or time, or by a Drive query
-        (q). Trashed files are left out unless includeTrashed, or q, asks
-        for them."""
+        """Find files by the words of their name (query), by a text their
+        name, description or content holds (fullText), by type, folder,
+        owner or time, or by a Drive query (q). Trashed files are left out
+        unless includeTrashed, or q, asks for them."""
         asked = {
             "name contains": query,
-            "fullText contains": fullText,
             "mimeType =": mimeType,
             "mimeType !=": mimeTypeNot,
             "modifiedTime >=": modifiedAfter,
@@ -190,7 +431,19 @@ class GDrive(Google):
             clauses.append(f"({q})")
         elif not includeTrashed:
             clauses.append("trashed = false")
-        return await self.files(clauses, pageSize, pageToken, orderBy)
+        found = await self.matching(clauses, orderBy)
+        if fullText:
+            needle = fullText.casefold()
+            kept = []
+            for file in found:
+                named = f"{file['name']}\n{file.get('description') or ''}"
+                if (
+                    needle in named.casefold()
+                    or needle in (await self.body(file)).casefold()
+                ):
+                    kept.append(file)
+            found = kept
+        return self.paged(found, pageSize, pageToken)
 
     @tool()
     async def gdrive_list_folder(
@@ -241,7 +494,10 @@ class GDrive(Google):
         CSV, a PDF's words. offset and length, in characters, read a part
         of it. A file with no text, or one whose own type exportMimeType
         names, is answered in base64."""
-        kind = (await self.file(fileId))["mimeType"]
+        found = await self.file(fileId)
+        stored = kind = found["mimeType"]
+        if kind == FOLDER:
+            return {"error": {"code": 400, "message": READ_FOLDER}}
         path = f"/drive/v3/files/{fileId}"
         if kind in EXPORTS:
             kind = exportMimeType or EXPORTS[kind]
@@ -253,9 +509,23 @@ class GDrive(Google):
         text = None if whole else text_of(file, kind)
         if text is None:
             return {"mimeType": kind, "data": base64.b64encode(file).decode()}
-        end = None if length is None else offset + length
         shown = "text/plain" if kind == PDF else kind
-        return {"mimeType": shown, "text": text[offset:end]}
+        window = text_window(text, offset, length)
+        if window is not None:
+            return {
+                "id": fileId,
+                "name": found["name"],
+                "mimeType": shown,
+                **window,
+                "source_mime": stored,
+            }
+        return {
+            "mimeType": shown,
+            "text": text,
+            "source_mime": stored,
+            "id": fileId,
+            "name": found["name"],
+        }
 
     @tool()
     async def gdrive_list_sheets(self, spreadsheetId: str) -> dict:
@@ -333,7 +603,8 @@ class GDrive(Google):
             params={"uploadType": "media", "fields": FILE},
             content=base64.b64decode(content, validate=True),
         )
-        return answer.json()
+        await self.ready()
+        return self.shown(answer.json())
 
     @tool()
     async def gdrive_copy_file(
@@ -348,7 +619,10 @@ class GDrive(Google):
             **({"parents": [parentId]} if parentId else {}),
         }
         path = f"/drive/v3/files/{fileId}/copy"
-        return await self.call("POST", path, body, {"fields": FILE})
+        await self.ready()
+        return self.shown(
+            await self.call("POST", path, body, {"fields": FILE})
+        )
 
     @tool()
     async def gdrive_update_file_metadata(
@@ -370,12 +644,14 @@ class GDrive(Google):
             "trashed": trashed,
         }
         moved = {"addParents": addParents, "removeParents": removeParents}
-        return await self.call(
+        answer = await self.call(
             "PATCH",
             f"/drive/v3/files/{fileId}",
             {k: v for k, v in body.items() if v is not None},
             {"fields": FILE, **{k: v for k, v in moved.items() if v}},
         )
+        await self.ready()
+        return self.shown(answer)
 
     @tool()
     async def gdrive_move_file(

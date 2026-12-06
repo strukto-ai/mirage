@@ -16,8 +16,57 @@ import json
 from typing import Any
 
 from agentenv_protocol import environment_card, tool
-from mocks.mock import MOCKS
+from mocks import hubspot_pipelines as pipelines
+from mocks.mock import MOCKS, Mock
 from mocks.service import Service
+
+# When the account's own settings were made.
+SETTINGS_STAMP = "2026-01-05T09:00:00.000Z"
+# Each object type's ID, as a record's link in the account spells it.
+TYPE_IDS = {
+    "contacts": "0-1",
+    "companies": "0-2",
+    "deals": "0-3",
+    "tickets": "0-5",
+    "notes": "0-46",
+    "calls": "0-48",
+    "emails": "0-49",
+    "meetings": "0-47",
+    "tasks": "0-27",
+}
+SEARCH_LINK_QUERY = (
+    "utm_source=app_16228553_mcp&utm_medium=ai_agent&utm_campaign=search"
+)
+# An ID no record holds, for a filter that keeps none.
+NO_RECORD = "0"
+# The object types a person reads and writes, and whether they write them.
+OBJECT_ACCESS = {
+    "CONTACT": "AVAILABLE",
+    "COMPANY": "AVAILABLE",
+    "DEAL": "AVAILABLE",
+    "TICKET": "AVAILABLE",
+    "NOTE": "AVAILABLE",
+    "USER": "NOT_AVAILABLE",
+    "TASK": "AVAILABLE",
+    "CALL": "AVAILABLE",
+    "EMAIL": "AVAILABLE",
+    "MEETING_EVENT": "AVAILABLE",
+}
+FETCH_LINK_QUERY = (
+    "utm_source=app_16228553_mcp&utm_medium=ai_agent&utm_campaign=fetch"
+)
+TICKET_CATEGORIES = {
+    "application_review",
+    "billing_dispute",
+    "lease_prep",
+    "locator_request",
+    "move_in_coordination",
+    "move_out_coordination",
+    "owner_request",
+    "renewal_paperwork",
+    "resident_request",
+    "tour_followup",
+}
 
 # The company keeps every activity as a note of some type.
 ACTIVITIES = {
@@ -72,6 +121,52 @@ def kind_of(name: str) -> str:
     return "companies" if plain == "company" else plain
 
 
+class Minter:
+    """The numeric ids the benchmark's HubSpot server gives the records it
+    loads: blake2b of the record's key folded into its kind's range, the
+    key hashed again with ``#n`` while the id is taken, so an id an agent
+    or a judge holds names the same record here."""
+
+    def __init__(self) -> None:
+        self.taken: dict[str, set[int]] = {}
+
+    def mint(self, kind: str, key: str) -> int:
+        """The id of one record.
+
+        Args:
+            kind (str): ``object``, ``owner`` or ``user``.
+            key (str): the record's key, such as ``object:deal_f62``.
+        """
+        taken = self.taken.setdefault(kind, set())
+        suffix, tried = 0, key
+        while True:
+            minted = pipelines.mint(kind, tried)
+            if minted not in taken:
+                taken.add(minted)
+                return minted
+            suffix += 1
+            tried = f"{key}#{suffix}"
+
+
+def minted_ids(data: dict) -> dict[str, str]:
+    """The ID the benchmark's HubSpot server gives each owner, owner's
+    user and record of the company's data, by the key it mints from:
+    ``owner:<slug>``, ``user:<slug>`` and ``object:<slug>``.
+
+    Args:
+        data (dict): the data as the benchmark publishes it.
+    """
+    minter, out = Minter(), {}
+    for owner in data.get("owners", []):
+        for kind in ("owner", "user"):
+            key = f"{kind}:{owner['id']}"
+            out[key] = str(minter.mint(kind, key))
+    for item in data.get("objects", []):
+        key = f"object:{item['id']}"
+        out[key] = str(minter.mint("object", key))
+    return out
+
+
 def moment(value: str) -> str:
     return value if "T" in value else f"{value}T00:00:00.000Z"
 
@@ -102,14 +197,31 @@ def properties(kind: str, given: dict, created: str) -> dict[str, str]:
         first, _, last = held["full_name"].partition(" ")
         out |= {"firstname": first, "lastname": last}
     if kind == "deals":
-        out["pipeline"] = "default"
+        key = held.get("dealstage")
+        pipeline, stage = pipelines.placed("deals", held.get("pipeline"), key)
+        out["pipeline"] = pipeline
+        if stage is not None:
+            out["dealstage"] = stage
+        out |= pipelines.deal_flags(key)
     if kind == "tickets":
-        closed = held.get("status") == "CLOSED"
-        out |= {
-            "hs_pipeline": "0",
-            "hs_pipeline_stage": "4" if closed else "1",
-            "hs_ticket_priority": held.get("priority", "MEDIUM"),
-        }
+        status = str(held.get("status") or "").upper()
+        key = pipelines.TICKET_STATUS.get(status)
+        pipeline, stage = pipelines.placed(
+            "tickets", held.get("pipeline"), key
+        )
+        out["hs_pipeline"] = pipeline
+        if stage is not None or status:
+            out["hs_pipeline_stage"] = stage or status
+        if held.get("priority"):
+            out["hs_ticket_priority"] = str(held["priority"]).upper()
+        category = held.get("category")
+        if category:
+            known = str(category).lower() in TICKET_CATEGORIES
+            out["hs_ticket_category"] = (
+                str(category).upper() if known else str(category)
+            )
+        if held.get("source"):
+            out["source_type"] = str(held["source"]).upper()
     return out
 
 
@@ -118,6 +230,29 @@ class HubSpot(Service):
     """The company's HubSpot."""
 
     name = "hubspot"
+
+    def __init__(self, mock: Mock) -> None:
+        super().__init__(mock)
+        self.ids: dict[str, str] = {}
+        self.portal: int | None = None
+
+    async def load(self, data: dict) -> None:
+        """Replace the company's HubSpot, keeping each owner's and
+        record's ID by its slug: the benchmark's server takes the slug
+        wherever it takes the ID.
+
+        Args:
+            data (dict): the data as the benchmark publishes it.
+        """
+        await super().load(data)
+        self.ids = minted_ids(data)
+        self.portal = data.get("portal_id")
+
+    def owner(self, value: Any) -> Any:
+        return self.ids.get(f"owner:{value}", value)
+
+    def record(self, value: Any) -> Any:
+        return self.ids.get(f"object:{value}", value)
 
     @staticmethod
     def fixture(data: dict) -> dict:
@@ -128,28 +263,35 @@ class HubSpot(Service):
             data (dict): the data as the benchmark publishes it.
         """
         standard = json.loads((MOCKS / "fixtures/hubspot/v1.json").read_text())
-        settings = [s for s in standard["settings"] if s["kind"] != "owners"]
-        ids: dict[str, str] = {}
-        for number, owner in enumerate(data.get("owners", [])):
-            ids[owner["id"]] = str(700 + number)
+        mine = ("owners", "pipelines/deals", "pipelines/tickets")
+        settings = [s for s in standard["settings"] if s["kind"] not in mine]
+        settings += pipelines.settings(SETTINGS_STAMP)
+        minted = minted_ids(data)
+        ids = {
+            key.split(":", 1)[1]: value
+            for key, value in minted.items()
+            if key.startswith(("owner:", "object:"))
+        }
+        for owner in data.get("owners", []):
+            slug = str(owner["id"])
             row = {
-                "id": ids[owner["id"]],
+                "id": minted[f"owner:{slug}"],
                 "email": owner["email"],
                 "type": "PERSON",
                 "firstName": owner["first_name"],
                 "lastName": owner["last_name"],
-                "userId": 1700 + number,
-                "createdAt": "2026-01-05T09:00:00.000Z",
-                "updatedAt": "2026-01-05T09:00:00.000Z",
+                "userId": int(minted[f"user:{slug}"]),
+                "createdAt": SETTINGS_STAMP,
+                "updatedAt": SETTINGS_STAMP,
                 "archived": not owner["is_active"],
             }
             settings.append({"kind": "owners", "id": row["id"], "data": row})
         records, kinds = [], {}
-        for number, item in enumerate(data.get("objects", [])):
+        for item in data.get("objects", []):
             given, kind = item["properties"], item["object_type"]
             if kind == "notes":
                 kind = ACTIVITIES.get(given.get("type"), "notes")
-            ids[item["id"]], kinds[item["id"]] = str(100001 + number), kind
+            kinds[item["id"]] = kind
             created = moment(item["created_at"])
             held = properties(kind, given, created)
             if given.get("hubspot_owner_id") in ids:
@@ -203,19 +345,74 @@ class HubSpot(Service):
         sorts: list[dict] | None = None,
         limit: int = 10,
         offset: int = 0,
+        chatInsights: dict | None = None,
     ) -> dict:
         """Find CRM records by a text, or by filters as HubSpot's search
-        takes them."""
+        takes them; a filter group's associatedWith keeps the records
+        associated with the given ones."""
+        kind = kind_of(objectType)
+        groups = [
+            await self.narrowed(kind, group) for group in filterGroups or []
+        ]
         asked: dict[str, Any] = {
             "query": query,
-            "filterGroups": filterGroups,
+            "filterGroups": groups,
             "properties": properties,
             "sorts": sorts,
         }
         body = {k: v for k, v in asked.items() if v}
         page = {"limit": limit, "after": str(offset)}
-        path = f"/crm/v3/objects/{kind_of(objectType)}/search"
-        return await self.call("POST", path, {**body, **page})
+        path = f"/crm/v3/objects/{kind}/search"
+        answer = await self.call("POST", path, {**body, **page})
+        found = [
+            {
+                "id": int(r["id"]),
+                "properties": r.get("properties", {}),
+                "displayName": self.fetched(kind, r)["displayName"],
+            }
+            for r in answer.get("results", [])
+        ]
+        shown: dict[str, Any] = {
+            "results": found,
+            "total": answer.get("total", 0),
+        }
+        if found:
+            link = f"https://app.hubspot.com/contacts/{self.portal}/record"
+            type_id = TYPE_IDS.get(kind, kind)
+            shown["urlTemplate"] = (
+                f"{link}/{type_id}/{{id}}?{SEARCH_LINK_QUERY}"
+            )
+        shown["offset"] = offset + len(found)
+        return shown
+
+    async def narrowed(self, kind: str, group: dict) -> dict:
+        """A filter group as HubSpot's search takes it: each associatedWith
+        entry becomes the IDs of the records of ``kind`` associated with any
+        of its records.
+
+        Args:
+            kind (str): the type searched, as HubSpot's paths spell it.
+            group (dict): ``{"filters", "associatedWith"}``.
+        """
+        filters = list(group.get("filters") or [])
+        for entry in group.get("associatedWith") or []:
+            other = kind_of(entry["objectType"])
+            linked: set[str] = set()
+            for given in entry.get("objectIdValues") or []:
+                held = f"/crm/v4/objects/{other}/{self.record(given)}"
+                answer = await self.call("GET", f"{held}/associations/{kind}")
+                linked |= {
+                    str(r["toObjectId"]) for r in answer.get("results", [])
+                }
+            values = sorted(linked) or [NO_RECORD]
+            filters.append(
+                {
+                    "propertyName": "hs_object_id",
+                    "operator": "IN",
+                    "values": values,
+                }
+            )
+        return {"filters": filters}
 
     @tool()
     async def get_crm_objects(
@@ -224,12 +421,52 @@ class HubSpot(Service):
         objectIds: list[str | int],
         properties: list[str] | None = None,
     ) -> dict:
-        """Read CRM records by ID."""
-        body: dict[str, Any] = {"inputs": [{"id": str(i)} for i in objectIds]}
+        """Read CRM records by ID: {objects, notFound}."""
+        kind = kind_of(objectType)
+        asked = [str(self.record(i)) for i in objectIds]
+        body: dict[str, Any] = {"inputs": [{"id": i} for i in asked]}
         if properties:
             body["properties"] = properties
-        path = f"/crm/v3/objects/{kind_of(objectType)}/batch/read"
-        return await self.call("POST", path, body)
+        path = f"/crm/v3/objects/{kind}/batch/read"
+        answer = await self.call("POST", path, body)
+        found = {str(r["id"]): r for r in answer.get("results", [])}
+        return {
+            "objects": [
+                self.fetched(kind, found[i]) for i in asked if i in found
+            ],
+            "notFound": [
+                int(i) if i.isdigit() else i for i in asked if i not in found
+            ],
+        }
+
+    def fetched(self, kind: str, record: dict) -> dict:
+        """A record as the benchmark's server answers a fetch of it: its
+        numeric ID, its link in the account, and the name it shows.
+
+        Args:
+            kind (str): its object type, as HubSpot's paths spell it.
+            record (dict): the record as HubSpot's API answers it.
+        """
+        held = record.get("properties", {})
+        names = {
+            "contacts": " ".join(
+                p for p in (held.get("firstname"), held.get("lastname")) if p
+            ),
+            "companies": held.get("name"),
+            "deals": held.get("dealname"),
+            "tickets": held.get("subject"),
+        }
+        type_id = TYPE_IDS.get(kind, kind)
+        link = f"https://app.hubspot.com/contacts/{self.portal}/record/{type_id}/{record['id']}"
+        return {
+            "id": int(record["id"]),
+            "properties": held,
+            "createdAt": record.get("createdAt"),
+            "updatedAt": record.get("updatedAt"),
+            "archived": record.get("archived", False),
+            "url": f"{link}?{FETCH_LINK_QUERY}",
+            "displayName": names.get(kind) or None,
+        }
 
     @tool()
     async def manage_crm_objects(
@@ -246,9 +483,14 @@ class HubSpot(Service):
             ("update", updateRequest),
         ):
             for item in (request or {}).get("objects", []):
-                row = {"properties": item["properties"]}
+                given = dict(item["properties"])
+                if "hubspot_owner_id" in given:
+                    given["hubspot_owner_id"] = self.owner(
+                        given["hubspot_owner_id"]
+                    )
+                row = {"properties": given}
                 if verb == "update":
-                    row["id"] = str(item["objectId"])
+                    row["id"] = str(self.record(item["objectId"]))
                 path = f"/crm/v3/objects/{kind_of(item['objectType'])}"
                 answer = await self.call(
                     "POST", f"{path}/batch/{verb}", {"inputs": [row]}
@@ -276,25 +518,72 @@ class HubSpot(Service):
         }
 
     @tool()
-    async def search_owners(self, searchQuery: str = "") -> dict:
-        """List the people who can own records, or those a text names."""
+    async def search_owners(
+        self,
+        searchQuery: str = "",
+        ownerIds: list[int | str] | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict:
+        """List the people who can own records, those a text names, or
+        those ownerIds names."""
+        rows = await self.owners()
+        words = searchQuery.lower()
+        wanted = {str(i) for i in ownerIds or []}
+        found = [
+            row
+            for row in rows
+            if words
+            in f"{row['firstName']} {row['lastName']} {row['email']}".lower()
+            and (not wanted or str(row["id"]) in wanted)
+        ]
+        page = found[offset : offset + limit]
+        return {
+            "owners": [
+                {
+                    "ownerId": int(row["id"]),
+                    "name": f"{row['firstName']} {row['lastName']}".strip(),
+                    "isActive": not row.get("archived", False),
+                }
+                for row in page
+            ],
+            "hasMore": offset + len(page) < len(found),
+            "offset": offset + len(page),
+        }
+
+    async def owners(self) -> list[dict]:
         page = {"limit": "500"}
-        rows = (await self.call("GET", "/crm/v3/owners", params=page))[
+        return (await self.call("GET", "/crm/v3/owners", params=page))[
             "results"
         ]
-        words = searchQuery.lower()
-        return {
-            "results": [
-                row
-                for row in rows
-                if words
-                in f"{row['firstName']} {row['lastName']} {row['email']}".lower()
-            ]
-        }
 
     @tool()
     async def get_user_details(self) -> dict:
-        """The account, and you as an owner of its records."""
-        account = await self.call("GET", "/account-info/v3/details")
-        owners = (await self.search_owners(self.user()))["results"]
-        return {"account": account, "owner": next(iter(owners), None)}
+        """The account, you as a user and an owner of its records, and the
+        object types you can read and write."""
+        caller = self.user().lower()
+        me = next(
+            (o for o in await self.owners() if o["email"].lower() == caller),
+            None,
+        )
+        user_id = me.get("userId") if me else None
+        about = {
+            "ownerId": int(me["id"]) if me else None,
+            "userId": user_id,
+            "email": me["email"] if me else self.user(),
+            "firstName": me["firstName"] if me else None,
+            "lastName": me["lastName"] if me else None,
+        }
+        return {
+            "accountId": self.portal,
+            "userId": user_id,
+            "userInformation": about,
+            "toolInformation": {
+                "crmObjectTypeAvailability": {
+                    name: {"read": "AVAILABLE", "write": write}
+                    for name, write in OBJECT_ACCESS.items()
+                },
+                "toolAvailability": [],
+                "potentialTools": [],
+            },
+        }
