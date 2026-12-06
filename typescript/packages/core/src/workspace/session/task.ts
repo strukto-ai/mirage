@@ -306,7 +306,15 @@ export async function drive(
       continue
     }
     if (ask[0] === 'filter') {
-      task.answerFiltered(runFilter(ask[1], ask[2], ask[3], ask[4]))
+      // Every filter gets an answer, so the task always finishes: a stream
+      // that fails even as it closes hands the statement to the host.
+      let ran: readonly [number, Uint8Array] | null = null
+      try {
+        ran = runFilter(ask[1], ask[2], ask[3], ask[4])
+      } catch (err) {
+        logger.debug?.(`filter ${ask[1]}: ${String(err)}`)
+      }
+      task.answerFiltered(ran)
       continue
     }
     const held = records.shell

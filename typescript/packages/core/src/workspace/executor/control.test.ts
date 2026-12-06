@@ -229,6 +229,31 @@ describe('a pipeline the shell runs itself', () => {
     }
   })
 
+  it('hands a filter whose stream fails as it closes to the host', async () => {
+    // A stream that throws even from its cleanup still gets the statement
+    // an answer, which the host then runs.
+    const real = stream.openStreamSync
+    const open = vi.spyOn(stream, 'openStreamSync').mockImplementation((kind, config, movable) => {
+      const opened = real(kind, config, movable)
+      if (!('cwd' in config)) return opened
+      const close = opened.close.bind(opened)
+      opened.close = () => {
+        close()
+        throw new Error('close failed')
+      }
+      return opened
+    })
+    const ws = new Workspace({})
+    try {
+      const [out, runs] = await hostRuns(ws, 'for i in a; do echo $i | sed s/a/b/; done')
+      expect(out).toBe('b\n')
+      expect(runs).toBe(1)
+    } finally {
+      open.mockRestore()
+      await ws.close()
+    }
+  })
+
   it('hands a filter its stream cannot run to the host', async () => {
     // Whatever stops the stream, the host runs the statement. Only the
     // walker's filter, opened with sed's whole configuration, fails.
