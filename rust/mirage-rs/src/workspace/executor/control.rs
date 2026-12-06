@@ -1379,12 +1379,20 @@ impl<H: Host + Runs> Walk<'_, H> {
         stages: &[(usize, Vec<u8>, Vec<usize>)],
     ) -> Result<Option<i32>, Fault> {
         let found = self.shell.status;
+        // A stage's own shell draws from a generator of its own, so a word
+        // that reaches `RANDOM` by another name goes to the host.
+        let drawn = |shell: &Shell| {
+            let (state, last, ..) = shell.vars.generator();
+            (state, last)
+        };
+        let generator = drawn(self.shell);
         let mut statuses = Vec::with_capacity(stages.len());
         let mut piped = Vec::new();
         let mut last = Vec::new();
         for (at, (node, name, words)) in stages.iter().enumerate() {
             self.shell.status = found;
-            let Some(texts) = self.expanded(words).await else {
+            let texts = self.expanded(words).await;
+            let Some(texts) = texts.filter(|_| drawn(self.shell) == generator) else {
                 return Ok(None);
             };
             let named = self.captured.is_none().then_some(*node);
@@ -3455,6 +3463,18 @@ mod tests {
         let (_, host) = drive_streams(&mut shell(), line, &[&big], vec![(b"tr", tr("a", "b"))]);
         assert_eq!(host.ran, [(0, false)]);
         assert!(host.streamed.is_empty());
+    }
+
+    #[test]
+    fn a_stage_that_draws_from_random_by_another_name_sends_the_pipeline_to_the_host() {
+        let mut shell = shell();
+        shell.vars.seed("n", Value::Scalar(b"RANDOM".to_vec()));
+        let before = shell.vars.generator();
+        let line = br#": "$((n))" | tr a b"#;
+        let (_, host) = drive_streams(&mut shell, line, &[b"a"], vec![(b"tr", tr("a", "b"))]);
+        assert_eq!(host.ran, [(0, false)]);
+        let after = shell.vars.generator();
+        assert_eq!((before.0, before.1), (after.0, after.1));
     }
 
     #[test]

@@ -632,18 +632,22 @@ async def _subshell_ended(
         all_stdout (list[Any]): what the subshell wrote so far.
         merged_io (IOResult): its result so far.
     """
+    # What the exit wrote, its diagnostic included, goes out before the
+    # EXIT action writes.
     merged_io = await land(
         await statement_output(
-            recorder, sig.stdout or None, IOResult(), session.terminal, sink
+            recorder,
+            sig.stdout or None,
+            IOResult(stderr=sig.stderr or None),
+            session.terminal,
+            sink,
         ),
         sink,
         all_stdout,
         merged_io,
     )
     status = ended(sig).exit_code
-    merged_io = await merged_io.merge(
-        IOResult(exit_code=status, stderr=sig.stderr or None)
-    )
+    merged_io = await merged_io.merge(IOResult(exit_code=status))
     merged_io.exit_code = status
     record_status(session, status)
     return merged_io, ExecutionNode(

@@ -1960,6 +1960,41 @@
         "stdout": "[T\nX] 3\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "shell_trap_subshell_exit_action_runs_after_exits_diagnostic",
+      "seq": 512055,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(trap 'echo E >&2' EXIT; exit foo) 2>&1; echo \"st=$?\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "bash: line 1: exit: foo: numeric argument required\nE\nst=2\n",
+        "stderr": ""
+      }
     }
   ]
 }

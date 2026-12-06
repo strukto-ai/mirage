@@ -171,6 +171,12 @@ async def test_an_exit_in_a_trap_after_a_line_on_the_shell_ends_the_shell(
             "bash: line 1: exit: foo: numeric argument required\nE\n",
             2,
         ),
+        (
+            "(trap 'echo E >&2' EXIT; exit foo) 2>&1",
+            "bash: line 1: exit: foo: numeric argument required\nE\n",
+            "",
+            2,
+        ),
     ],
 )
 async def test_an_exit_lands_what_it_wrote_before_the_exit_action_runs(

@@ -149,6 +149,12 @@ describe('an exit and the EXIT action', () => {
       'bash: line 1: exit: foo: numeric argument required\nE\n',
       2,
     ],
+    [
+      "(trap 'echo E >&2' EXIT; exit foo) 2>&1",
+      'bash: line 1: exit: foo: numeric argument required\nE\n',
+      '',
+      2,
+    ],
   ])(
     'lands what the exit wrote before the EXIT action runs: %s',
     async (line, out, err, status) => {
