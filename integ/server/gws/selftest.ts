@@ -30,6 +30,7 @@ import { TABLES, buildRows, saveState } from './store/save.ts'
 
 import { parseDriveQuery, matchQuery } from './drive/query.ts'
 import { createDriveItem } from './drive/item.ts'
+import { SLIDE_MIME } from './wire/mime.ts'
 import { pdfOf, pdfText } from './drive/pdf.ts'
 import { matchesQ } from './calendar/event.ts'
 import { gmailQuery } from './gmail/query.ts'
@@ -518,6 +519,23 @@ async function compatibilityHttp(at: string): Promise<void> {
     'pres0000000000000000000000000000000000000001',
     'pres0000000000000000000000000000000000000003',
   ])
+  const fifth = 'pres0000000000000000000000000000000000000005'
+  const pinnedFifth = await post(presentations, 't1', { title: 'Fifth', presentationId: fifth })
+  check('HTTP Slides pins the id a Drive create would reach', pinnedFifth.status === 200)
+  const viaDrive = []
+  for (const name of ['D1', 'D2']) {
+    const made = await post(`${base}/drive/v3/files`, 't1', { name, mimeType: SLIDE_MIME })
+    viaDrive.push(obj(made.body).id ?? null)
+  }
+  eq('HTTP Drive mints a presentation past a pinned id', viaDrive, [
+    'pres0000000000000000000000000000000000000004',
+    'pres0000000000000000000000000000000000000006',
+  ])
+  eq(
+    'HTTP Drive keeps the pinned deck',
+    obj((await api(`${presentations}/${fifth}`, 't1')).body).title ?? null,
+    'Fifth',
+  )
   const written = await api(
     `${base}/v4/spreadsheets/${id}/values/Sheet1!A1?valueInputOption=USER_ENTERED`,
     't1',

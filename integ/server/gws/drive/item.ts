@@ -39,6 +39,14 @@ const KIND_OF_MIME: Readonly<Record<string, string>> = {
   [FORM_MIME]: 'form',
 }
 
+// A minted id no file holds yet: an editor API may have pinned one of the
+// same kind without advancing its counter.
+function freshId(st: GwsState, kind: string): string {
+  let id = st.nextId(kind)
+  while (st.files.has(id)) id = st.nextId(kind)
+  return id
+}
+
 export function pushRevision(item: DriveItem): void {
   item.revisions.push({
     id: `${item.id}-r${String(item.revisions.length + 1)}`,
@@ -83,7 +91,7 @@ export function createDriveItem(
   const editor = isEditorMime(mimeType)
   const blob = !editor && mimeType !== FOLDER_MIME
   const item: DriveItem = {
-    id: id ?? st.nextId(KIND_OF_MIME[mimeType] ?? 'f'),
+    id: id ?? freshId(st, KIND_OF_MIME[mimeType] ?? 'f'),
     name,
     mimeType,
     parents: parents.length > 0 ? parents : [ROOT],
