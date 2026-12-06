@@ -513,7 +513,7 @@ function excerpt(markdown: string): string {
     if (entry && line === '') {
       if (hidden > 0)
         lines.push(
-          `… ${String(hidden)} more ${hidden === 1 ? 'subcommand' : 'subcommands'}, one line each`,
+          `… ${String(hidden)} more ${hidden === 1 ? 'subcommand' : 'subcommands'} left out of this excerpt`,
         )
       entry = false
     }
@@ -689,7 +689,7 @@ function selftest(): void {
   assert.equal(
     excerpt(`---\n---\n\n# Commands\n\n## x\n${entries}\n`),
     '---\n---\n\n# Commands\n\n## x\nx v0\n  Do 0.\nx v1\n  Do 1.\nx v2\n  Do 2.\n' +
-      '… 2 more subcommands, one line each\n\n',
+      '… 2 more subcommands left out of this excerpt\n\n',
   )
   assert.equal(
     rendered('---\nname: x\n---\n\n# Commands\n\nx\n\n## x\nx run\n  Run.\n\n## `y`'),

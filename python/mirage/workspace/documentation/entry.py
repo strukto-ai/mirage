@@ -68,6 +68,7 @@ def _entry_argument(argument: Argument) -> bool:
         and not argument.numeric_shorthand
         and argument.short_value
         and not argument.attached_only
+        and not any(re.search(r"[|\s]", c) for c in argument.choices)
         and argument.nargs in ((None,) if option else (None, "?", "*"))
     )
 
@@ -89,7 +90,8 @@ def expressible(cli: CLI) -> bool:
     """Whether one line per subcommand states the CLI's whole grammar: it
     parses its arguments through its spec, no group above a subcommand
     takes options, and every option is a plain flag, a boolean or a
-    repeatable flag that takes its value as the next word.
+    repeatable flag that takes its value as the next word, with no choice
+    holding a ``|`` or a space.
 
     Args:
         cli (CLI): the registered CLI.
@@ -221,13 +223,17 @@ def entry_of(words: tuple[str, ...], spec: CommandSpec) -> str:
         spec (CommandSpec): the subcommand.
     """
     known = frozenset(_words(" ".join(words)))
-    flags = {argument.names[0] for argument in spec.arguments}
+    booleans = {
+        argument.names[0]
+        for argument in spec.arguments
+        if argument.action == "store_true"
+    }
     paired = {
         f"--no-{argument.names[0][2:]}"
         for argument in spec.arguments
         if argument.action == "store_true"
         and argument.names[0].startswith("--")
-    } & flags
+    } & booleans
     schemas = _schemas(spec.epilog)
     slots: list[str] = []
     notes: list[str] = []
@@ -239,11 +245,15 @@ def entry_of(words: tuple[str, ...], spec: CommandSpec) -> str:
         )
         if name in ("--help", "-h") or name in paired:
             continue
-        text, fallback = _split_default(argument.help)
+        help_text = argument.help or ""
+        if argument.default is not None and "(default: " not in help_text:
+            help_text = f"{help_text} (default: {argument.default})"
+        text, fallback = _split_default(help_text)
         own = known | frozenset(_words(name))
         if not name.startswith("-"):
             label = argument.metavar or name.upper()
-            slot = f"{label}..." if argument.nargs == "*" else label
+            word = "|".join(argument.choices) or label
+            slot = f"{word}..." if argument.nargs == "*" else word
             slots.append(f"[{slot}]" if argument.nargs in ("?", "*") else slot)
             note = note_of(text, own) if text else None
             if note is not None:
@@ -264,6 +274,8 @@ def entry_of(words: tuple[str, ...], spec: CommandSpec) -> str:
                 slot += f" (repeat: {name} a {name} b)"
         slots.append(slot if required else f"[{slot}]")
         note = note_of(re.sub(r"\s*\(required: .*\)$", "", text), own)
+        if argument.action == "store_true" and fallback not in (None, "false"):
+            note = " ".join(t for t in (note, f"(default: {fallback})") if t)
         if note is not None:
             notes.append(f"{name}: {note}")
         if argument.metavar == "JSON":

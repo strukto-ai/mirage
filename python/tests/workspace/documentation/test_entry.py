@@ -183,6 +183,55 @@ def test_an_entry_keeps_a_multi_line_description_on_one_line():
     )
 
 
+def test_a_value_taking_no_option_keeps_its_own_slot():
+    spec = CommandSpec(
+        name="run",
+        arguments=(
+            Argument("--cache", action="store_true"),
+            Argument("--no-cache"),
+        ),
+    )
+    assert (
+        entry_of(("tool", "run"), spec)
+        == "tool run [--cache] [--no-cache str]"
+    )
+
+
+def test_a_positional_shows_its_choices():
+    spec = CommandSpec(
+        name="run",
+        arguments=(Argument("mode", nargs="?", choices=("fast", "safe")),),
+    )
+    assert entry_of(("tool", "run"), spec) == "tool run [fast|safe]"
+
+
+def test_a_boolean_default_of_true_stays_in_the_note():
+    schema = {
+        "type": "object",
+        "properties": {
+            "on": {"type": "boolean", "default": True},
+            "off": {"type": "boolean", "default": False},
+        },
+    }
+    spec, _ = flag_leaf("run", "", schema)
+    assert entry_of(("tool", "run"), spec) == (
+        "tool run [--[no-]on] [--[no-]off]\n  --on: (default: true)."
+    )
+
+
+def test_an_argument_default_shows_as_the_help_page_shows_it():
+    spec = CommandSpec(
+        name="read",
+        arguments=(
+            Argument("--limit", type="int", default="5"),
+            Argument("-l", default="the last"),
+        ),
+    )
+    assert entry_of(("pdf", "read"), spec) == (
+        "pdf read [--limit int=5] [-l str]\n  -l: (default: the last)."
+    )
+
+
 def test_a_note_that_only_restates_its_flag_is_dropped():
     assert note_of("The database ID.", frozenset({"database"})) is None
 
@@ -228,6 +277,8 @@ def leaf(*arguments: Argument, **fields) -> CommandSpec:
         leaf(old_option_style=True),
         leaf(Argument("-C", type="path"), operand_base="-C"),
         leaf(ignore_tokens=frozenset({"--"})),
+        leaf(Argument("--mode", choices=("a|b", "c"))),
+        leaf(Argument("MODE", nargs="?", choices=("a b", "c"))),
     ],
 )
 def test_a_cli_its_lines_cannot_state_exactly_is_not_expressible(spec):

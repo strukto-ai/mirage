@@ -160,6 +160,51 @@ describe('entryOf', () => {
   })
 })
 
+describe('entryOf edges', () => {
+  it('keeps a value-taking --no- option in its own slot', () => {
+    const spec = new CommandSpec({
+      name: 'run',
+      arguments: [new Argument('--cache', { action: 'store_true' }), new Argument('--no-cache')],
+    })
+    expect(entryOf(['tool', 'run'], spec)).toBe('tool run [--cache] [--no-cache str]')
+  })
+
+  it('shows the choices of a positional', () => {
+    const spec = new CommandSpec({
+      name: 'run',
+      arguments: [new Argument('mode', { nargs: '?', choices: ['fast', 'safe'] })],
+    })
+    expect(entryOf(['tool', 'run'], spec)).toBe('tool run [fast|safe]')
+  })
+
+  it('keeps a boolean default of true in the note', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        on: { type: 'boolean', default: true },
+        off: { type: 'boolean', default: false },
+      },
+    }
+    const [spec] = flagLeaf('run', '', schema)
+    expect(entryOf(['tool', 'run'], spec)).toBe(
+      'tool run [--[no-]on] [--[no-]off]\n  --on: (default: true).',
+    )
+  })
+
+  it('shows an argument default as the help page shows it', () => {
+    const spec = new CommandSpec({
+      name: 'read',
+      arguments: [
+        new Argument('--limit', { type: 'int', default: '5' }),
+        new Argument('-l', { default: 'the last' }),
+      ],
+    })
+    expect(entryOf(['pdf', 'read'], spec)).toBe(
+      'pdf read [--limit int=5] [-l str]\n  -l: (default: the last).',
+    )
+  })
+})
+
 describe('noteOf', () => {
   it('keeps link text and cuts at a word', () => {
     expect(noteOf('See [the docs](https://x.test/a) here. More.', new Set())).toBe(
@@ -222,6 +267,8 @@ describe('expressible', () => {
     leaf([], { oldOptionStyle: true }),
     leaf([new Argument('-C', { type: 'path' })], { operandBase: '-C' }),
     leaf([], { ignoreTokens: new Set(['--']) }),
+    leaf([new Argument('--mode', { choices: ['a|b', 'c'] })]),
+    leaf([new Argument('MODE', { nargs: '?', choices: ['a b', 'c'] })]),
   ])('refuses a CLI its lines cannot state exactly (%#)', (spec) => {
     expect(expressible(cli(spec))).toBe(false)
   })

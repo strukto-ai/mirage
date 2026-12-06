@@ -686,7 +686,9 @@ def excerpt(markdown: str) -> str:
         if entry and not line:
             if hidden:
                 noun = "subcommand" if hidden == 1 else "subcommands"
-                lines.append(f"… {hidden} more {noun}, one line each")
+                lines.append(
+                    f"… {hidden} more {noun} left out of this excerpt"
+                )
             entry = False
         if entry:
             shown += not line.startswith("  ")
@@ -906,7 +908,7 @@ def selftest() -> None:
     assert excerpt(f"---\n---\n\n# Commands\n\n## x\n{entries}\n") == (
         "---\n---\n\n# Commands\n\n## x\n"
         "x v0\n  Do 0.\nx v1\n  Do 1.\nx v2\n  Do 2.\n"
-        "… 2 more subcommands, one line each\n\n"
+        "… 2 more subcommands left out of this excerpt\n\n"
     )
     skill = (
         "---\nname: x\n---\n\n# Commands\n\nx\n\n## x\nx run\n  Run.\n\n## `y`"
