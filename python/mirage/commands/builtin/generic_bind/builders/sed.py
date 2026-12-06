@@ -13,7 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.base import Accessor
-from mirage.commands.builtin.generic.sed import facts, sed_generic
+from mirage.commands.builtin.generic.sed import (
+    facts,
+    filter_stream,
+    sed_generic,
+)
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.config import Context
@@ -39,5 +43,11 @@ async def sed(
 
 
 BUILDER = GenericCommand(
-    "sed", sed, write=True, read=True, gives_back=True, facts=facts
+    "sed",
+    sed,
+    write=True,
+    read=True,
+    gives_back=True,
+    facts=facts,
+    filter_stream=filter_stream,
 )

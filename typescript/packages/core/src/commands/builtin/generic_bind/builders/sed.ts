@@ -13,7 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { IOResult } from '../../../../io/types.ts'
-import { editsInPlace, facts, sedGeneric, positionalAsPaths } from '../../generic/sed.ts'
+import {
+  editsInPlace,
+  facts,
+  filterStream,
+  sedGeneric,
+  positionalAsPaths,
+} from '../../generic/sed.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { CommandFn } from '../../../config.ts'
@@ -47,6 +53,7 @@ const sed: CommandFn = async (_accessor, paths, texts, ctx) => {
 export const BUILDER: GenericCommand = {
   name: 'sed',
   facts: facts,
+  filterStream: filterStream,
   write: true,
   read: true,
   givesBack: true,

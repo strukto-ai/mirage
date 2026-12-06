@@ -740,6 +740,20 @@ export class LineFacts {
 }
 
 /**
+ * The mirage-rs stream one command line runs as when it reads nothing but
+ * its standard input, which a loop's walker runs without the command path:
+ * `kind` the stream's name, `config` its configuration exactly as the
+ * command's handler opens it, and `requests` whether it reads its input
+ * through requests (`sed`) rather than being fed it (`tr`). Mirrors
+ * Python's `FilterStream`.
+ */
+export interface FilterStream {
+  readonly kind: string
+  readonly config: Readonly<Record<string, JsonValue>>
+  readonly requests: boolean
+}
+
+/**
  * POSIX file type (the st_mode kind) reported by a backend. Every regular
  * file has type FILE and carries its rendering hint in FileStat.content.
  * SSH mounts can also report devices, pipes and sockets from remote stat attributes.

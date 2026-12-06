@@ -19,7 +19,9 @@ use crate::constants::FLUSH;
 use crate::shell::parse::Tree;
 use crate::workspace::executor::Diagnostic;
 use crate::workspace::executor::builtin::{Unset, Unsetting, run_let, run_unset};
-use crate::workspace::executor::control::{Construct, Control, ListRun, Ran, Runs, run_construct};
+use crate::workspace::executor::control::{
+    Construct, Control, FilterStream, ListRun, Ran, Runs, run_construct,
+};
 use crate::workspace::executor::declare::{
     Declaration, Declared, Marking, run_declaration, run_marking,
 };
@@ -66,6 +68,17 @@ pub enum Ask {
     /// with the answer. A call in a substitution run inside the construct
     /// has no node.
     Call {
+        shell: Shell,
+        name: Vec<u8>,
+        words: Vec<Vec<u8>>,
+        node: Option<usize>,
+    },
+    /// The stream the pipeline stage `node` runs as inside its construct,
+    /// the command `name` on its expanded `words`, when it reads nothing
+    /// but its standard input and may run there; `shell` is the
+    /// construct's own, handed back with the answer. A stage in a
+    /// substitution run inside the construct has no node.
+    Stream {
         shell: Shell,
         name: Vec<u8>,
         words: Vec<Vec<u8>>,
@@ -139,6 +152,17 @@ pub enum Answer {
         watched: bool,
         outside: usize,
     },
+    /// The stream a pipeline stage runs as inside its construct, None for
+    /// the host to run the statement, or None outright when the host
+    /// failed to say, which stops the construct; and the shell the host
+    /// held meanwhile. A stream no policy `watched` runs every stage of
+    /// its name and words without asking, while the environment it was
+    /// handed stays, until the host runs something.
+    Streamed {
+        shell: Box<Shell>,
+        stream: Option<Option<FilterStream>>,
+        watched: bool,
+    },
     /// The line read, None when the construct's `read` waits for it.
     Read(Option<Vec<u8>>),
     /// The host landed what was written.
@@ -164,6 +188,10 @@ struct Slot {
     /// The functions no policy watches, each by its name, the definition
     /// a call runs and the host's `outside` for it, as `unwatched`.
     called: Vec<(Vec<u8>, Rc<[u8]>, usize)>,
+    /// The streams no policy watches, as `unwatched`, each by its
+    /// command's name and words and the environment it was handed, which
+    /// its configuration reads (a locale).
+    streams: Vec<Kept>,
     /// The host failed what it was asked and holds the error it raises once
     /// the operation ends (a cancel's, say), so it runs no list after.
     failed: bool,
@@ -178,8 +206,17 @@ struct Slot {
     waiting: bool,
 }
 
+/// A stream the host named for a command's name and words, kept with the
+/// environment it was handed.
+type Kept = (
+    Vec<u8>,
+    Vec<Vec<u8>>,
+    Vec<(String, Vec<u8>)>,
+    Rc<FilterStream>,
+);
+
 /// Whether the host ran nothing to answer: it read a line off the input,
-/// or let a command or a call no policy watches run.
+/// or let a command, a call or a stream no policy watches run.
 fn quiet(answer: &Answer) -> bool {
     matches!(
         answer,
@@ -194,7 +231,21 @@ fn quiet(answer: &Answer) -> bool {
                 watched: false,
                 ..
             }
+            | Answer::Streamed {
+                stream: Some(Some(_)),
+                watched: false,
+                ..
+            }
     )
+}
+
+/// Whether a kept environment is the one `exported` hands a command now.
+fn same_environment(kept: &[(String, Vec<u8>)], exported: &[(&str, &[u8])]) -> bool {
+    kept.len() == exported.len()
+        && kept
+            .iter()
+            .zip(exported)
+            .all(|((name, value), (now, held))| name == now && value == held)
 }
 
 /// The operation's side of its host.
@@ -220,6 +271,7 @@ impl Line {
         if !quiet(&answer) {
             slot.unwatched.clear();
             slot.called.clear();
+            slot.streams.clear();
         }
         drop(slot);
         answer
@@ -464,6 +516,66 @@ impl Runs for Line {
         writer.outside = outside;
         let args = words.iter().map(|word| word.len() + 1).sum();
         Ok(writer.fits(0, args).then_some(source))
+    }
+
+    async fn stream(
+        &mut self,
+        shell: &mut Shell,
+        name: &[u8],
+        words: &[Vec<u8>],
+        node: Option<usize>,
+    ) -> Result<Option<Rc<FilterStream>>, Fault> {
+        let held = {
+            let exported = shell.vars.exported();
+            self.slot
+                .borrow()
+                .streams
+                .iter()
+                .find(|(held, said, environ, _)| {
+                    held == name && said == words && same_environment(environ, &exported)
+                })
+                .map(|(.., stream)| Rc::clone(stream))
+        };
+        if held.is_some() {
+            return Ok(held);
+        }
+        let lent = std::mem::replace(shell, stand_in());
+        let ask = Ask::Stream {
+            shell: lent,
+            name: name.to_vec(),
+            words: words.to_vec(),
+            node,
+        };
+        match self.ask(ask).await {
+            Answer::Streamed {
+                shell: back,
+                stream,
+                watched,
+            } => {
+                *shell = *back;
+                let stream = stream.ok_or(Fault::Host("the host failed a stream"))?;
+                let Some(stream) = stream.map(Rc::new) else {
+                    return Ok(None);
+                };
+                if !watched {
+                    let environ = shell
+                        .vars
+                        .exported()
+                        .into_iter()
+                        .map(|(name, value)| (name.to_owned(), value.to_vec()))
+                        .collect();
+                    self.slot.borrow_mut().streams.push((
+                        name.to_vec(),
+                        words.to_vec(),
+                        environ,
+                        Rc::clone(&stream),
+                    ));
+                }
+                Ok(Some(stream))
+            }
+            Answer::Failed(fault) => Err(fault),
+            _ => Err(Fault::Host("an answer that is no stream")),
+        }
     }
 
     async fn read(&mut self) -> Result<Option<Vec<u8>>, Fault> {

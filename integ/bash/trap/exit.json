@@ -1855,6 +1855,111 @@
         "stdout": "st=127\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "shell_trap_exit_action_runs_after_what_the_trap_wrote",
+      "seq": 512052,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "bash -c \"trap 'echo T; exit 7' USR1; trap 'echo EXIT' EXIT; kill -USR1 \\$\\$; echo a\"; echo \"st=$?\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "T\nEXIT\nst=7\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "shell_trap_exit_action_runs_after_exits_diagnostic",
+      "seq": 512053,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "bash -c \"trap 'echo E >&2' EXIT; exit foo\" 2>&1; echo \"st=$?\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "bash: line 1: exit: foo: numeric argument required\nE\nst=2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "shell_trap_substitution_exit_action_runs_after_what_the_trap_wrote",
+      "seq": 512054,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "x=$(trap 'echo T; exit 3' USR1; trap 'echo X' EXIT; kill -USR1 $BASHPID; echo no); echo \"[$x] $?\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "[T\nX] 3\n",
+        "stderr": ""
+      }
     }
   ]
 }

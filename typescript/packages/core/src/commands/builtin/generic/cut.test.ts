@@ -1,10 +1,14 @@
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { closeQuietly } from '../../../io/stream.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
+import { specOf } from '../../spec/builtins.ts'
+import { FlagView } from '../../spec/flag_view.ts'
 import { cutConfig, cutGeneric } from './cut.ts'
+import { parseFlags } from '../../../workspace/executor/command/flags.ts'
+import { lineStream } from '../../../workspace/lookup/constants.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -15,7 +19,7 @@ async function cut(
   stream: (path: PathSpec) => AsyncIterable<Uint8Array>,
   statFn: (path: PathSpec) => Promise<FileStat>,
 ): Promise<CommandFnResult> {
-  const config = cutConfig(ctx.flags)
+  const config = cutConfig(new FlagView(ctx.flags, specOf('cut')))
   if (config instanceof IOResult) return [null, config]
   return cutGeneric(config, paths, ctx, stream, statFn)
 }
@@ -116,7 +120,7 @@ it.each([
     "cut: invalid argument 'tt' for '--whitespace-delimited'\n",
   ],
 ])('refuses %j in its config, before any operand', async (flags, stderr) => {
-  const refusal = cutConfig(flags)
+  const refusal = cutConfig(new FlagView(flags, specOf('cut')))
   if (!(refusal instanceof IOResult)) throw new Error('cut read a refused line')
   expect(refusal.exitCode).toBe(1)
   expect(DEC.decode(await materialize(refusal.stderr))).toBe(stderr)
@@ -202,4 +206,28 @@ it('writes a raw output delimiter byte as typed', async () => {
   if (result === null) throw new Error('cut returned no result')
   expect(result[1].exitCode).toBe(0)
   expect(await materialize(result[0])).toEqual(Uint8Array.of(97, 255, 99, 10))
+})
+
+describe('the stream a cut line runs as', () => {
+  it.each([[['-d,', '-f2']], [['-c1-3', '--complement']], [['-z', '-b2']]])(
+    'is the config cut runs: %j',
+    (words) => {
+      // A loop's walker runs the stream the handler would open, read off the
+      // same parse, so the two never drift apart.
+      const parsed = parseFlags(words, specOf('cut'), 'cut', '/', {})
+      const filter = lineStream('cut', words, '/', {})
+      expect(filter?.requests).toBe(false)
+      expect([filter?.kind, filter?.config]).toEqual([
+        'cut',
+        cutConfig(new FlagView(parsed.flagKwargs, specOf('cut'))),
+      ])
+    },
+  )
+
+  it.each([[['-f1', 'f']], [['-f']], [[]]])(
+    'is none for a line naming a file or refused: %j',
+    (words) => {
+      expect(lineStream('cut', words, '/', {})).toBeNull()
+    },
+  )
 })

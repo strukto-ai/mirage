@@ -7,7 +7,7 @@ use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyTuple};
 use streams::shell::parse::Tree;
 use streams::workspace::executor::builtin::{self, Unsetting};
 use streams::workspace::executor::codec::Item;
-use streams::workspace::executor::control::{self, Arm, Construct, Ran, Slot};
+use streams::workspace::executor::control::{self, Arm, Construct, FilterStream, Ran, Slot};
 use streams::workspace::executor::declare::{Declaration, Marking, Operand};
 use streams::workspace::executor::host::{self, Held};
 use streams::workspace::executor::job::{Job, Step};
@@ -1302,6 +1302,23 @@ impl ShellTask {
             )
                 .into_pyobject(py)?
                 .into_any(),
+            Ask::Stream {
+                shell,
+                name,
+                words,
+                node,
+            } => (
+                "stream",
+                Shell::wrap(shell),
+                text_of(py, &name)?,
+                words
+                    .iter()
+                    .map(|word| text_of(py, word))
+                    .collect::<PyResult<Vec<_>>>()?,
+                node.map(|node| self.node(node)),
+            )
+                .into_pyobject(py)?
+                .into_any(),
             Ask::Read => ("read",).into_pyobject(py)?.into_any(),
             Ask::Land { stdout, view } => (
                 "land",
@@ -1451,6 +1468,38 @@ impl ShellTask {
             Answer::Admitted {
                 shell: Box::new(inner),
                 admitted,
+                watched,
+            },
+        )
+    }
+
+    /// The stream a pipeline stage runs as inside its construct, its name,
+    /// its JSON configuration and whether it reads its standard input
+    /// through requests, None for the host to run the statement, and the
+    /// shell the task lent; `watched` false when no policy watches the
+    /// command, whose name and words then run that stream without asking
+    /// until the host runs something, and `failed` when the host failed
+    /// to say, which stops the construct.
+    #[pyo3(signature = (shell, stream, watched=true, failed=false))]
+    fn answer_streamed(
+        &mut self,
+        py: Python<'_>,
+        shell: &Bound<'_, Shell>,
+        stream: Option<(String, Vec<u8>, bool)>,
+        watched: bool,
+        failed: bool,
+    ) -> PyResult<()> {
+        let inner = shell.borrow_mut().0.take().ok_or_else(running)?;
+        let stream = stream.map(|(kind, config, requests)| FilterStream {
+            kind,
+            config,
+            requests,
+        });
+        self.answer(
+            py,
+            Answer::Streamed {
+                shell: Box::new(inner),
+                stream: (!failed).then_some(stream),
                 watched,
             },
         )

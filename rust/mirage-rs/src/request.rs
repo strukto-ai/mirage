@@ -650,6 +650,44 @@ impl Io {
     }
 }
 
+/// What a stream asks of a host holding nothing but a standard input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StandardInput {
+    /// Open `-` as input `fd` and read its first chunk.
+    Open(u64),
+    /// Read on from input `fd`.
+    Read(u64),
+    /// Let go of an input.
+    Close,
+    /// Give back what it read and left, which a pipe drops.
+    Unread,
+}
+
+/// What a request, its JSON `header`, asks of a host holding nothing but
+/// a standard input; None for any other request, which only a host
+/// reaching files and commands serves.
+pub(crate) fn standard_input(header: &[u8]) -> Option<StandardInput> {
+    let request: Map<String, Json> = serde_json::from_slice(header).ok()?;
+    let fd = request.get("fd").and_then(Json::as_u64);
+    match request.get("op")?.as_str()? {
+        "close" => Some(StandardInput::Close),
+        "unread" => Some(StandardInput::Unread),
+        "read" if request.get("path").is_none() => {
+            let plain = request
+                .keys()
+                .all(|key| matches!(key.as_str(), "op" | "fd" | "least"));
+            plain.then_some(StandardInput::Read(fd?))
+        }
+        "read" => {
+            let plain = request
+                .keys()
+                .all(|key| matches!(key.as_str(), "op" | "fd" | "path" | "least"));
+            (plain && request.get("path")?.as_str()? == "-").then_some(StandardInput::Open(fd?))
+        }
+        _ => None,
+    }
+}
+
 /// A reply's text as the bytes it stands for.
 pub(crate) fn bytes(text: &str) -> Vec<u8> {
     text.chars().map(|c| c as u8).collect()

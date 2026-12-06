@@ -4,13 +4,17 @@ import pytest
 
 from mirage.commands.builtin.generic.cut import cut_config, cut_generic
 from mirage.commands.config import Context
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 from mirage.io.stream import close_quietly
 from mirage.io.types import IOResult, materialize
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.workspace.executor.command.flags import parse_flags
+from mirage.workspace.lookup.constants import line_stream
 
 
 async def cut(paths, *, read_stream, stdin=None, flags=None):
-    config = cut_config(flags or {})
+    config = cut_config(FlagView(flags or {}, spec=SPECS["cut"]))
     assert not isinstance(config, IOResult), config.stderr
     return await cut_generic(
         config,
@@ -49,7 +53,7 @@ async def cut(paths, *, read_stream, stdin=None, flags=None):
 )
 @pytest.mark.asyncio
 async def test_cut_refuses_in_its_config_before_any_operand(flags, stderr):
-    refusal = cut_config(flags)
+    refusal = cut_config(FlagView(flags, spec=SPECS["cut"]))
     assert isinstance(refusal, IOResult)
     assert refusal.exit_code == 1
     assert await materialize(refusal.stderr) == stderr
@@ -281,3 +285,21 @@ def test_cut_z(env):
     data = b"a:b\x00c:d\x00"
     result = env.run("cut -d: -f1 -z", stdin=data)
     assert result == "a\x00c\x00"
+
+
+@pytest.mark.parametrize(
+    "words", [["-d,", "-f2"], ["-c1-3", "--complement"], ["-z", "-b2"]]
+)
+def test_a_filter_stream_is_the_config_cut_runs(words):
+    # A loop's walker runs the stream the handler would open, read off
+    # the same parse, so the two never drift apart.
+    parsed = parse_flags(list(words), SPECS["cut"], "cut", "/", {})
+    stream = line_stream("cut", words, "/", {})
+    assert stream is not None and not stream.requests
+    expected = cut_config(FlagView(parsed.flag_kwargs, spec=SPECS["cut"]))
+    assert (stream.kind, stream.config) == ("cut", expected)
+
+
+@pytest.mark.parametrize("words", [["-f1", "f"], ["-f"], []])
+def test_a_cut_line_naming_a_file_or_refused_runs_as_no_filter_stream(words):
+    assert line_stream("cut", words, "/", {}) is None

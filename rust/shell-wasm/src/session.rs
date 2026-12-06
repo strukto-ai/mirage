@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use mirage_rs::workspace::executor::builtin::{self, Unsetting};
 use mirage_rs::workspace::executor::codec::{Args, Item, one};
-use mirage_rs::workspace::executor::control::{self, Arm, Construct, Ran, Slot};
+use mirage_rs::workspace::executor::control::{self, Arm, Construct, FilterStream, Ran, Slot};
 use mirage_rs::workspace::executor::declare::{Declaration, Marking, Operand};
 use mirage_rs::workspace::executor::host::{self, Held};
 use mirage_rs::workspace::executor::job::{Job, Step};
@@ -980,7 +980,10 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             Item::Bool(run.whole),
             Item::int(run.start),
             Item::opt(run.pending, |(status, piped)| {
-                Item::list([Item::int(status), Item::opt(piped, Item::int)])
+                Item::list([
+                    Item::int(status),
+                    Item::opt(piped, |piped| Item::list(piped.into_iter().map(Item::int))),
+                ])
             }),
             Item::Bool(run.framed),
             host::diagnostics_out(&run.said),
@@ -1006,6 +1009,18 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             node,
         } => Item::list([
             Item::text("call"),
+            Item::int(engine.adopt(shell)),
+            Item::text(name),
+            Item::list(words.into_iter().map(Item::text)),
+            Item::opt(node, Item::int),
+        ]),
+        Ask::Stream {
+            shell,
+            name,
+            words,
+            node,
+        } => Item::list([
+            Item::text("stream"),
             Item::int(engine.adopt(shell)),
             Item::text(name),
             Item::list(words.into_iter().map(Item::text)),
@@ -1126,6 +1141,32 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
                 source: (!failed).then_some(source),
                 watched,
                 outside,
+            }
+        }
+        "answer_streamed" => {
+            let lent = args.handle()?;
+            let stream = args
+                .maybe()?
+                .map(|item| {
+                    let mut parts = spread(item)?;
+                    Ok::<_, String>(FilterStream {
+                        kind: parts.string()?,
+                        config: parts.bytes()?,
+                        requests: parts.flag()?,
+                    })
+                })
+                .transpose()?;
+            let watched = args.flag()?;
+            let failed = args.flag()?;
+            let mut shell = engine
+                .shells
+                .remove(&lent)
+                .ok_or_else(|| format!("no shell {lent}"))?;
+            let inner = shell.0.take().ok_or_else(running)?;
+            Answer::Streamed {
+                shell: Box::new(inner),
+                stream: (!failed).then_some(stream),
+                watched,
             }
         }
         "answer_resumed" => Answer::Resumed {

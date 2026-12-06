@@ -775,15 +775,16 @@ async def _unwound(
             async_chain(all_stdout) if all_stdout else None,
             merged_io,
         )
-    if sig.stdout:
-        all_stdout.append(sig.stdout)
     if isinstance(sig, LoopSignal):
-        code, stderr = sig.io.exit_code, sig.io.stderr
+        code, stderr = sig.io.exit_code, await materialize(sig.io.stderr)
     else:
         code, stderr = sig.exit_code, sig.stderr
-    merged_io = await merged_io.merge(
-        IOResult(exit_code=code, stderr=stderr or None)
+    # What the exit wrote, a trap action's output and exit's own
+    # diagnostic, goes out before the EXIT action writes.
+    merged_io = await land(
+        as_written(sig.stdout, stderr), sink, all_stdout, merged_io
     )
+    merged_io = await merged_io.merge(IOResult(exit_code=code))
     merged_io = await _exit_shell(
         execute_fn,
         context,

@@ -125,6 +125,13 @@ impl Shell {
         self.vars.stamp_pipe_status(status);
     }
 
+    /// What a finished pipeline leaves: `$?`, and each stage's status in
+    /// `PIPESTATUS`.
+    pub fn record_pipeline(&mut self, status: i32, statuses: Vec<i32>) {
+        self.status = status;
+        self.vars.stamp_pipe_statuses(statuses);
+    }
+
     pub fn new(vars: Store) -> Self {
         Self {
             vars,

@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as stream from '../../../rs/stream.ts'
+import { specOf } from '../../spec/builtins.ts'
+import { parseFlags } from '../../../workspace/executor/command/flags.ts'
+import { lineStream } from '../../../workspace/lookup/constants.ts'
 
 import { ensureStream } from '../../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
@@ -139,5 +143,32 @@ describe('tr byte stream', () => {
       clearTimeout(timer)
     }
     expect(closed).toBe(true)
+  })
+})
+
+describe('the stream a tr line runs as', () => {
+  it.each([[['a-z', 'A-Z']], [['-d', 'x']], [['-cs', 'a', '\\n']], [['-t', 'abc', 'x']]])(
+    'is what tr opens: %j',
+    async (words) => {
+      // A loop's walker runs the stream the handler would open, read off the
+      // same parse, so the two never drift apart.
+      const open = vi.spyOn(stream, 'openStream')
+      try {
+        const parsed = parseFlags(words, specOf('tr'), 'tr', '/', {})
+        const engine = await trEngine(parsed.texts, parsed.flagKwargs)
+        if (!(engine instanceof IOResult)) engine.close()
+        const filter = lineStream('tr', words, '/', {})
+        expect(filter?.requests).toBe(false)
+        expect(open.mock.calls.map(([kind, config]) => [kind, config])).toEqual([
+          [filter?.kind, filter?.config],
+        ])
+      } finally {
+        open.mockRestore()
+      }
+    },
+  )
+
+  it('is none for a line with a third operand', () => {
+    expect(lineStream('tr', ['a', 'b', 'c'], '/', {})).toBeNull()
   })
 })

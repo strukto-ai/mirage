@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 
 from mirage.commands.builtin.utils.operands import (
     in_order,
@@ -13,16 +13,20 @@ from mirage.commands.builtin.utils.stream import (
     stream_output,
 )
 from mirage.commands.config import Context
-from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
-from mirage.commands.spec.types import FlagValue
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused
 from mirage.rs.stream import open_stream
 from mirage.shell.bytes import byte_view
-from mirage.types import JsonValue, PathSpec, PolymorphicReadFn, StatFn
+from mirage.types import (
+    FilterStream,
+    JsonValue,
+    PathSpec,
+    PolymorphicReadFn,
+    StatFn,
+)
 
 OPTIONS = (
     "bytes",
@@ -41,9 +45,7 @@ OPTIONS = (
 )
 
 
-def cut_config(
-    flags: Mapping[str, FlagValue],
-) -> dict[str, JsonValue] | IOResult:
+def cut_config(fl: FlagView) -> dict[str, JsonValue] | IOResult:
     """cut's engine config, refused by the engine before any operand is
     resolved.
 
@@ -52,12 +54,11 @@ def cut_config(
     ``--whitespace-delimited=`` reads as a prefix of ``trimmed``.
 
     Args:
-        flags (Mapping[str, FlagValue]): the parsed flags.
+        fl (FlagView): the line's flags.
 
     Returns:
         dict[str, JsonValue] | IOResult: the config, or cut's refusal.
     """
-    fl = FlagView(flags, spec=SPECS["cut"])
     options: list[JsonValue] = [
         [name, byte_view(value) if isinstance(value, str) else bare]
         for name, value in fl.occurrences(*OPTIONS)
@@ -70,6 +71,29 @@ def cut_config(
     except StreamRefusal as refusal:
         return refused(refusal)
     return config
+
+
+def filter_stream(
+    fl: FlagView,
+    operands: Sequence[str | PathSpec],
+    env: Mapping[str, str],
+    cwd: str,
+) -> FilterStream | None:
+    """The stream a cut line runs as when it names no file and reads its
+    standard input; None for one that names a file, or that cut refuses.
+
+    Args:
+        fl (FlagView): the line's flags.
+        operands (Sequence[str | PathSpec]): its operands, in order.
+        env (Mapping[str, str]): the environment it is handed.
+        cwd (str): its working directory.
+    """
+    if operands:
+        return None
+    config = cut_config(fl)
+    if isinstance(config, IOResult):
+        return None
+    return FilterStream("cut", config, requests=False)
 
 
 async def cut_generic(

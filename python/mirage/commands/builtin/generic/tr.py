@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 
 from mirage.commands.builtin.utils.stream import resolve_source, stream_output
 from mirage.commands.spec import SPECS
@@ -9,7 +9,23 @@ from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused
 from mirage.rs.stream import OpenStream, open_stream
 from mirage.shell.bytes import byte_view
-from mirage.types import PathSpec
+from mirage.types import FilterStream, JsonValue, PathSpec
+
+
+def _tr_config(texts: Sequence[str], fl: FlagView) -> dict[str, JsonValue]:
+    """tr's stream configuration: its operands as typed and its options.
+
+    Args:
+        texts (Sequence[str]): STRING1, STRING2 and any extra operand.
+        fl (FlagView): the line's flags.
+    """
+    return {
+        "operands": [byte_view(text) for text in texts],
+        "delete": fl.as_bool("delete"),
+        "squeeze": fl.as_bool("squeeze_repeats"),
+        "complement": fl.as_bool("C") or fl.as_bool("complement"),
+        "truncate_set1": fl.as_bool("truncate_set1"),
+    }
 
 
 def tr_engine(
@@ -21,20 +37,34 @@ def tr_engine(
         texts (list[str]): STRING1, STRING2 and any extra operand.
         flags (Mapping[str, FlagValue]): the parsed flags.
     """
-    fl = FlagView(flags, spec=SPECS["tr"])
     try:
         return open_stream(
-            "tr",
-            {
-                "operands": [byte_view(text) for text in texts],
-                "delete": fl.as_bool("delete"),
-                "squeeze": fl.as_bool("squeeze_repeats"),
-                "complement": fl.as_bool("C") or fl.as_bool("complement"),
-                "truncate_set1": fl.as_bool("truncate_set1"),
-            },
+            "tr", _tr_config(texts, FlagView(flags, spec=SPECS["tr"]))
         )
     except StreamRefusal as refusal:
         return refused(refusal)
+
+
+def filter_stream(
+    fl: FlagView,
+    operands: Sequence[str | PathSpec],
+    env: Mapping[str, str],
+    cwd: str,
+) -> FilterStream | None:
+    """The stream a tr line runs as: tr reads nothing but its standard
+    input, so any line with its two sets at most; None for one with more,
+    which reads its third operand as a file.
+
+    Args:
+        fl (FlagView): the line's flags.
+        operands (Sequence[str | PathSpec]): its operands, in order.
+        env (Mapping[str, str]): the environment it is handed.
+        cwd (str): its working directory.
+    """
+    texts = [operand for operand in operands if isinstance(operand, str)]
+    if len(texts) != len(operands) or len(texts) > 2:
+        return None
+    return FilterStream("tr", _tr_config(texts, fl), requests=False)
 
 
 def tr_generic(

@@ -32,7 +32,7 @@ import {
 } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { chunks } from '../../../io/cooperative.ts'
-import type { FactsFn, GenericCommand } from './adapter.ts'
+import type { FactsFn, GenericCommand, FilterStreamFn } from './adapter.ts'
 import { BUILDERS } from './builders/index.ts'
 import { type Reading, withReading } from './files.ts'
 import { virtualFlags, virtualKey } from '../utils/paths.ts'
@@ -148,4 +148,14 @@ export function genericReading(
  */
 export function declaredFacts(name: string): LineFacts | FactsFn {
   return BY_NAME.get(name)?.facts ?? new LineFacts()
+}
+
+/**
+ * How a line of the generic command `name` reads off the stream it runs as
+ * when it reads nothing but its standard input; null for a name with no
+ * generic command, or one that declares none. Mirrors Python's
+ * `declared_stream`.
+ */
+export function declaredStream(name: string): FilterStreamFn | null {
+  return BY_NAME.get(name)?.filterStream ?? null
 }

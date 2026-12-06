@@ -122,6 +122,7 @@ from mirage.workspace.lookup.constants import (
 )
 from mirage.workspace.lookup.lookup import lookup, path_program
 from mirage.workspace.mount import MountRegistry
+from mirage.workspace.mount.errors import MountCommandAmbiguous
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.node.inner_lines import (
     Word,
@@ -1156,7 +1157,9 @@ async def loop_command_held(
     than the shell, the name does not resolve to ``consumer`` where the
     line is placed, a machine is named for it, or a post method watches a
     command's run. A call also takes it when a RETURN action would run as
-    it returns or ``FUNCNEST`` limits its nesting.
+    it returns or ``FUNCNEST`` limits its nesting, and a mount command
+    when a run of it naming no path reaches one a backend or a filetype
+    registers of its own rather than the one every mount shares.
 
     Args:
         name (str): the command's name.
@@ -1183,7 +1186,37 @@ async def loop_command_held(
             return True
     if lookup(name, session, registry, routing) is not consumer:
         return True
+    if consumer is Consumer.MOUNT and not _shared_command(
+        name, session, registry
+    ):
+        return True
     return await commands_held(session, registry, routing)
+
+
+def _shared_command(
+    name: str, session: SessionState, registry: MountRegistry
+) -> bool:
+    """Whether a run of ``name`` naming no path reaches the command
+    every mount shares, rather than one a backend or a filetype
+    registers of its own.
+
+    Args:
+        name (str): the command's name.
+        session (SessionState): the session running the line.
+        registry (MountRegistry): registry holding the mounts.
+    """
+    try:
+        entry = registry.execution_mount(
+            name, [], session.cwd, (), session_access(session)
+        )
+    except MountCommandAmbiguous:
+        return False
+    command = None if entry is None else entry.resolve_command(name)
+    return (
+        command is not None
+        and command.vfs is None
+        and command.filetype is None
+    )
 
 
 async def commands_held(

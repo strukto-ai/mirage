@@ -15,7 +15,7 @@
 import { stdinStat, stdinStream } from '../utils/stream.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import { OutputStream } from '../../../io/stream.ts'
-import type { FileStat, JsonValue, PathSpec } from '../../../types.ts'
+import type { FileStat, FilterStream, JsonValue, PathSpec } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { closeStream, openStream, openStreamSync } from '../../../rs/stream.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
@@ -23,9 +23,7 @@ import { refused } from '../../../rs/scan.ts'
 import { byteView } from '../../../shell/bytes.ts'
 import { resolveSource, streamOutput } from '../utils/stream.ts'
 import { inOrder, operandsIo, reportedStream, splitInOrder } from '../utils/operands.ts'
-import { FlagView } from '../../spec/flag_view.ts'
-import { type FlagValue } from '../../spec/types.ts'
-import { specOf } from '../../spec/builtins.ts'
+import type { FlagView } from '../../spec/flag_view.ts'
 
 const ENC = new TextEncoder()
 
@@ -52,8 +50,7 @@ export const OPTIONS: readonly string[] = [
  * `--whitespace-delimited=` reads as a prefix of `trimmed`. Mirrors Python's
  * `cut_config`.
  */
-export function cutConfig(bag: Record<string, FlagValue>): Record<string, JsonValue> | IOResult {
-  const fl = new FlagView(bag, specOf('cut'))
+export function cutConfig(fl: FlagView): Record<string, JsonValue> | IOResult {
   const options: JsonValue[] = fl
     .occurrences(...OPTIONS)
     .filter(([, value]) => value !== false)
@@ -69,6 +66,23 @@ export function cutConfig(bag: Record<string, FlagValue>): Record<string, JsonVa
     return refused(error)
   }
   return config
+}
+
+/**
+ * The stream a cut line runs as when it names no file and reads its standard
+ * input; null for one that names a file, or that cut refuses. Mirrors
+ * Python's `filter_stream`.
+ */
+export function filterStream(
+  fl: FlagView,
+  operands: readonly (string | PathSpec)[],
+  _env: Readonly<Record<string, string>>,
+  _cwd: string,
+): FilterStream | null {
+  if (operands.length > 0) return null
+  const config = cutConfig(fl)
+  if (config instanceof IOResult) return null
+  return { kind: 'cut', config, requests: false }
 }
 
 /** Run cut over resolved operands with `cutConfig`'s config, read before the

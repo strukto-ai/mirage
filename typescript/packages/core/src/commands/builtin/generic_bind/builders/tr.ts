@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { trEngine, trGeneric } from '../../generic/tr.ts'
+import { filterStream, trEngine, trGeneric } from '../../generic/tr.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
@@ -34,5 +34,6 @@ export const BUILDER: GenericCommand = {
   name: 'tr',
   read: true,
   streams: true,
+  filterStream: filterStream,
   fn: tr,
 }

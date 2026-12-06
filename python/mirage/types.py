@@ -176,6 +176,25 @@ class LineFacts:
     move_target: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class FilterStream:
+    """The mirage-rs stream one command line runs as when it reads
+    nothing but its standard input, which a loop's walker runs without
+    the command path.
+
+    Args:
+        kind (str): the stream's name.
+        config (Mapping[str, JsonValue]): its configuration, exactly as
+            the command's handler opens it.
+        requests (bool): it reads its input through requests (``sed``)
+            rather than being fed it (``tr``).
+    """
+
+    kind: str
+    config: "Mapping[str, JsonValue]"
+    requests: bool
+
+
 class FileType(str, Enum):
     """POSIX file type (the `st_mode` kind), the switch behavior branches on.
 

@@ -138,3 +138,44 @@ async def test_an_exit_in_a_trap_after_a_line_on_the_shell_ends_the_shell(
         )
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, out, err, status",
+    [
+        (
+            "trap 'echo T; exit 7' USR1; trap 'echo EXIT' EXIT; "
+            "kill -USR1 $$; echo a",
+            "T\nEXIT\n",
+            "",
+            7,
+        ),
+        (
+            "trap 'echo T >&2; exit 7' USR1; trap 'echo EXIT >&2' EXIT; "
+            "kill -USR1 $$",
+            "",
+            "T\nEXIT\n",
+            7,
+        ),
+        (
+            "trap 'echo E >&2' EXIT; exit foo",
+            "",
+            "bash: line 1: exit: foo: numeric argument required\nE\n",
+            2,
+        ),
+    ],
+)
+async def test_an_exit_lands_what_it_wrote_before_the_exit_action_runs(
+    line, out, err, status
+):
+    # A trap action's output and exit's own diagnostic go out first, then
+    # the EXIT action writes, as bash orders them.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(line)
+        assert await io.stdout_str() == out
+        assert await io.stderr_str() == err
+        assert io.exit_code == status
+    finally:
+        await ws.close()

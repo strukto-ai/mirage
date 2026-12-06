@@ -18,6 +18,7 @@ from dataclasses import replace
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic_bind.adapter import (
     FactsFn,
+    FilterStreamFn,
     GenericCommand,
 )
 from mirage.commands.builtin.generic_bind.builders import BUILDERS
@@ -178,6 +179,18 @@ def declared_facts(name: str) -> LineFacts | FactsFn:
     """
     builder = _BY_NAME.get(name)
     return LineFacts() if builder is None else builder.facts
+
+
+def declared_stream(name: str) -> FilterStreamFn | None:
+    """How a line of the generic command ``name`` reads off the stream it
+    runs as when it reads nothing but its standard input; None for a
+    name with no generic command, or one that declares none.
+
+    Args:
+        name (str): the command name.
+    """
+    builder = _BY_NAME.get(name)
+    return None if builder is None else builder.filter_stream
 
 
 def generic(name: str, *, vfs: str | None = None) -> Command:

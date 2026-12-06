@@ -29,6 +29,7 @@ from mirage.shell.literal import LiteralNode
 from mirage.shell.parse import parse
 from mirage.shell.parse.program import ProgramNode, shell_node
 from mirage.shell.types import TSNodeLike
+from mirage.types import FilterStream
 from mirage.utils.glob_walk import mark_globs
 from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.statement import record_status
@@ -130,7 +131,7 @@ class ExpandHost:
         test: bool,
         whole: bool,
         start: int,
-        pending: tuple[int, int | None] | None,
+        pending: tuple[int, list[int] | None] | None,
         framed: bool,
         said: list[str | bytes],
         nodes: list[ShellNode],
@@ -161,6 +162,18 @@ class ExpandHost:
             node (ShellNode | None): its statement.
         """
         return None, True, 0
+
+    async def stream(
+        self, name: str, words: list[str], node: ShellNode | None
+    ) -> tuple[FilterStream | None, bool]:
+        """No construct runs here, so no pipeline runs inside one.
+
+        Args:
+            name (str): the stage's command name.
+            words (list[str]): its words, expanded.
+            node (ShellNode | None): its statement.
+        """
+        return None, True
 
     def read(self) -> bytes | None:
         """No construct runs here, so none reads a line."""

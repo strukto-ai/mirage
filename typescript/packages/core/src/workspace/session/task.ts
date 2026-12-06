@@ -25,6 +25,7 @@ import {
   ReadonlyVariableError,
   UnboundVariable,
 } from '../../shell/errors.ts'
+import type { FilterStream } from '../../types.ts'
 import { systemNow } from '../../utils/clock.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import type { SessionState } from './session.ts'
@@ -77,7 +78,7 @@ export interface TaskHost {
     test: boolean,
     whole: boolean,
     start: number,
-    pending: readonly [number, number | null] | null,
+    pending: readonly [number, readonly number[] | null] | null,
     framed: boolean,
     said: readonly (string | Uint8Array)[],
     nodes: readonly ShellTreeNode[],
@@ -111,6 +112,20 @@ export interface TaskHost {
     words: readonly string[],
     node: ShellTreeNode | null,
   ): Promise<[string | null, boolean, number]>
+  /**
+   * The stream a pipeline stage the construct runs itself runs as there, on
+   * the shell the task lent: `name` is its command's name, `words` its words
+   * expanded and `node` its statement, null for one in a substitution the
+   * construct runs; null runs the statement on the host. And whether a
+   * policy watches the command: a stream none watches runs every stage of
+   * its name and words unasked, while the environment it was handed stays,
+   * until the host runs something.
+   */
+  stream(
+    name: string,
+    words: readonly string[],
+    node: ShellTreeNode | null,
+  ): Promise<[FilterStream | null, boolean]>
   /**
    * Read the next line of the construct's input when all of it has arrived,
    * running nothing; null for a `read` that waits for it.
@@ -190,7 +205,11 @@ export async function drive(
     }
     const held = records.shell
     const moved =
-      ask[0] === 'subscript' || ask[0] === 'run' || ask[0] === 'admit' || ask[0] === 'call'
+      ask[0] === 'subscript' ||
+      ask[0] === 'run' ||
+      ask[0] === 'admit' ||
+      ask[0] === 'call' ||
+      ask[0] === 'stream'
         ? ask[1]
         : null
     const lent = ask[0] === 'pause' || ask[0] === 'land' || moved !== null ? ask[1] : ask[1].fork()
@@ -202,6 +221,7 @@ export async function drive(
       // with the shell back.
       else if (ask[0] === 'admit') task.answerAdmitted(moved, null)
       else if (ask[0] === 'call') task.answerCalled(moved, null, true, 0, true)
+      else if (ask[0] === 'stream') task.answerStreamed(moved, null, true, true)
       else task.answerSubscript(null, moved)
     }
     let answer = giveUp
@@ -270,6 +290,22 @@ export async function drive(
           const [source, watched, outside] = await host.call(ask[2], ask[3], ask[4])
           answer = () => {
             task.answerCalled(ask[1], source, watched, outside)
+          }
+          break
+        }
+        case 'stream': {
+          const [stream, watched] = await host.stream(ask[2], ask[3], ask[4])
+          const answered =
+            stream === null
+              ? null
+              : ([
+                  stream.kind,
+                  // Encoded as the host's own streams open theirs.
+                  new TextEncoder().encode(JSON.stringify(stream.config)),
+                  stream.requests,
+                ] as const)
+          answer = () => {
+            task.answerStreamed(ask[1], answered, watched)
           }
           break
         }

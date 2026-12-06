@@ -658,12 +658,13 @@ async function unwound(
     const parts = allStdout.filter((part): part is ByteSource => part !== null)
     throw await carried(err, parts.length > 0 ? asyncChain(parts) : null, mergedIo)
   }
-  if (err.stdout !== null) allStdout.push(err.stdout)
   const looped = err instanceof LoopSignal
   const code = looped ? err.io.exitCode : err.exitCode
-  mergedIo = await mergedIo.merge(
-    new IOResult({ exitCode: code, stderr: looped ? err.io.stderr : err.stderr }),
-  )
+  const stderr = looped ? await materialize(err.io.stderr) : err.stderr
+  // What the exit wrote, a trap action's output and exit's own
+  // diagnostic, goes out before the EXIT action writes.
+  mergedIo = await land(asWritten(err.stdout, stderr), sink, allStdout, mergedIo)
+  mergedIo = await mergedIo.merge(new IOResult({ exitCode: code }))
   mergedIo = await exitShell(executeFn, context, code, stdin, callStack, sink, allStdout, mergedIo)
   recordStatus(session, mergedIo.exitCode)
   return [false, mergedIo, new ExecutionNode({ command: 'exit', exitCode: mergedIo.exitCode })]

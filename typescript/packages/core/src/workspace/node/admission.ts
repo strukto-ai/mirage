@@ -64,6 +64,7 @@ import * as globWalk from '../../utils/glob_walk.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { CondRefused } from '../executor/builtins/condition/errors.ts'
+import { MountCommandAmbiguous } from '../mount/errors.ts'
 import { fileOperands, TEST_NAMES } from '../executor/builtins/condition/operands.ts'
 import { followPaths } from '../executor/builtins/links/links.ts'
 import { contextWords, linePaths, readLine } from '../executor/command/reading.ts'
@@ -94,6 +95,7 @@ import {
   wordPolicy,
 } from '../lookup/index.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
+import type { MountEntry } from '../mount/mount.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { envSnapshot } from '../session/state.ts'
@@ -842,8 +844,10 @@ export async function admitTest(
  * the command rather than the shell, the name does not resolve to `consumer`
  * where the line is placed, a machine is named for it, or a post method
  * watches a command's run. A call also takes it when a RETURN action would
- * run as it returns or `FUNCNEST` limits its nesting. Mirrors Python's
- * loop_command_held.
+ * run as it returns or `FUNCNEST` limits its nesting, and a mount command
+ * when a run of it naming no path reaches one a backend or a filetype
+ * registers of its own rather than the one every mount shares. Mirrors
+ * Python's loop_command_held.
  */
 export async function loopCommandHeld(
   name: string,
@@ -864,7 +868,25 @@ export async function loopCommandHeld(
     if (limit !== null && (limit.maxLines !== null || limit.maxBytes !== null)) return true
   }
   if (lookup(name, session, registry, routing) !== consumer) return true
+  if (consumer === Consumer.MOUNT && !sharedCommand(name, session, registry)) return true
   return commandsHeld(session, registry, routing)
+}
+
+/**
+ * Whether a run of `name` naming no path reaches the command every mount
+ * shares, rather than one a backend or a filetype registers of its own.
+ * Mirrors Python's _shared_command.
+ */
+function sharedCommand(name: string, session: SessionState, registry: MountRegistry): boolean {
+  let entry: MountEntry | null
+  try {
+    entry = registry.executionMount(name, [], session.cwd, [], sessionAccess(session))
+  } catch (err) {
+    if (err instanceof MountCommandAmbiguous) return false
+    throw err
+  }
+  const command = entry?.resolveCommand(name) ?? null
+  return command !== null && command.vfs === null && command.filetype === null
 }
 
 /**

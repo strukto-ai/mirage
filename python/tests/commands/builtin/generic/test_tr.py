@@ -2,9 +2,13 @@ import asyncio
 
 import pytest
 
+import mirage.commands.builtin.generic.tr as tr_module
 from mirage.commands.builtin.generic.tr import tr_engine, tr_generic
+from mirage.commands.spec import SPECS
 from mirage.io.stream import materialize
 from mirage.io.types import IOResult
+from mirage.workspace.executor.command.flags import parse_flags
+from mirage.workspace.lookup.constants import line_stream
 
 
 def _unused_read_stream(_path):
@@ -163,3 +167,27 @@ async def test_ready_empty_source_can_be_cancelled_and_is_closed():
     finally:
         timer.cancel()
     assert closed
+
+
+@pytest.mark.parametrize(
+    "words",
+    [["a-z", "A-Z"], ["-d", "x"], ["-cs", "a", "\\n"], ["-t", "abc", "x"]],
+)
+def test_a_filter_stream_is_what_tr_opens(monkeypatch, words):
+    # A loop's walker runs the stream the handler would open, read off
+    # the same parse, so the two never drift apart.
+    opened = []
+    monkeypatch.setattr(
+        tr_module,
+        "open_stream",
+        lambda kind, config: opened.append((kind, config)),
+    )
+    parsed = parse_flags(list(words), SPECS["tr"], "tr", "/", {})
+    tr_engine(parsed.texts, parsed.flag_kwargs)
+    stream = line_stream("tr", words, "/", {})
+    assert stream is not None and not stream.requests
+    assert [(stream.kind, dict(stream.config))] == opened
+
+
+def test_a_tr_line_with_a_third_operand_runs_as_no_filter_stream():
+    assert line_stream("tr", ["a", "b", "c"], "/", {}) is None

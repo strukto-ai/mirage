@@ -23,7 +23,6 @@ from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.compile import compile_spec, expand_long
 from mirage.commands.spec.flag_view import FlagView
-from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
@@ -32,7 +31,13 @@ from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.stream import open_stream
 from mirage.shell.bytes import byte_view, encode_text, utf8_locale
-from mirage.types import JsonValue, LineFacts, PathSpec, PolymorphicReadFn
+from mirage.types import (
+    FilterStream,
+    JsonValue,
+    LineFacts,
+    PathSpec,
+    PolymorphicReadFn,
+)
 
 
 def _failed(stderr: str, exit_code: int) -> tuple[None, IOResult]:
@@ -67,8 +72,7 @@ def edits_in_place(fl: FlagView) -> bool:
     return fl.raw("in_place") not in (None, False)
 
 
-def parse_flags(flags: Mapping[str, FlagValue]) -> SedFlags:
-    fl = FlagView(flags, spec=SPECS["sed"])
+def parse_flags(fl: FlagView) -> SedFlags:
     expressions = iter(fl.as_list("expression"))
     files = iter(fl.as_paths("file"))
     in_place = fl.raw("in_place")
@@ -145,6 +149,85 @@ def _script_writes(
             del _write_checks[next(iter(_write_checks))]
         _write_checks[key] = writes
     return writes
+
+
+def _stream_config(
+    parsed: SedFlags,
+    pieces: list[JsonValue],
+    utf8: bool,
+    names: list[str],
+    paths: list[str],
+    cwd: str,
+) -> dict[str, JsonValue]:
+    """sed's stream configuration: the script's pieces, the options, and
+    its inputs, as ``F`` and its messages name them and as their paths.
+
+    Args:
+        parsed (SedFlags): the line's options.
+        pieces (list[JsonValue]): the script's -e expressions and -f
+            files, in order, each its text and the name it came from.
+        utf8 (bool): the locale reads characters as UTF-8.
+        names (list[str]): each input as sed names it.
+        paths (list[str]): each input's path.
+        cwd (str): the working directory a script's file resolves in.
+    """
+    return {
+        "pieces": pieces,
+        "extended": parsed.extended,
+        "utf8": utf8,
+        "quiet": parsed.suppress,
+        "separate": parsed.separate,
+        "in_place": parsed.in_place,
+        "suffix": (
+            None if parsed.suffix is None else byte_view(parsed.suffix)
+        ),
+        "posix": parsed.posix,
+        "sandbox": parsed.sandbox,
+        "null_data": parsed.null_data,
+        "follow_symlinks": parsed.follow_symlinks,
+        "debug": parsed.debug,
+        "unbuffered": parsed.unbuffered,
+        "line_length": (
+            None
+            if parsed.line_length is None
+            else byte_view(parsed.line_length)
+        ),
+        "inputs": [byte_view(name) for name in names],
+        "paths": [byte_view(path) for path in paths],
+        "cwd": byte_view(cwd),
+    }
+
+
+def filter_stream(
+    fl: FlagView,
+    operands: Sequence[str | PathSpec],
+    env: Mapping[str, str],
+    cwd: str,
+) -> FilterStream | None:
+    """The stream a sed line runs as when it reads nothing but its
+    standard input: its script given by -e expressions or as its one
+    operand, and no file to read or edit; None for any other line.
+
+    Args:
+        fl (FlagView): the line's flags.
+        operands (Sequence[str | PathSpec]): its operands, in order.
+        env (Mapping[str, str]): the environment it is handed.
+        cwd (str): its working directory.
+    """
+    parsed = parse_flags(fl)
+    scripts = list(parsed.scripts) or list(operands[:1])
+    rest = operands if parsed.scripts else operands[1:]
+    if parsed.in_place or rest or not scripts:
+        return None
+    if not all(isinstance(script, str) for script in scripts):
+        return None
+    pieces: list[JsonValue] = [
+        {"text": byte_view(script)}
+        for script in scripts
+        if isinstance(script, str)
+    ]
+    config = _stream_config(parsed, pieces, utf8_locale(env), [], [], cwd)
+    return FilterStream("sed", config, requests=True)
 
 
 def _script_origins(
@@ -281,7 +364,7 @@ async def sed_generic(
         writable (bool): Whether the backend can write, as -i needs.
     """
     read = normalized_read(read_stream)
-    parsed = parse_flags(ctx.flags)
+    parsed = parse_flags(FlagView(ctx.flags, spec=SPECS["sed"]))
     origins = _script_origins(ctx.argv, len(parsed.scripts))
     pieces: list[JsonValue] = []
     for index, part in enumerate(parsed.scripts):
@@ -324,31 +407,14 @@ async def sed_generic(
         "-" if not parsed.in_place and is_stdin(p) else p.raw_path
         for p in operands
     ]
-    config: dict[str, JsonValue] = {
-        "pieces": pieces,
-        "extended": parsed.extended,
-        "utf8": utf8_locale(ctx.env),
-        "quiet": parsed.suppress,
-        "separate": parsed.separate,
-        "in_place": parsed.in_place,
-        "suffix": (
-            None if parsed.suffix is None else byte_view(parsed.suffix)
-        ),
-        "posix": parsed.posix,
-        "sandbox": parsed.sandbox,
-        "null_data": parsed.null_data,
-        "follow_symlinks": parsed.follow_symlinks,
-        "debug": parsed.debug,
-        "unbuffered": parsed.unbuffered,
-        "line_length": (
-            None
-            if parsed.line_length is None
-            else byte_view(parsed.line_length)
-        ),
-        "inputs": [byte_view(name) for name in names],
-        "paths": [byte_view(p.virtual) for p in operands],
-        "cwd": byte_view(ctx.cwd.virtual),
-    }
+    config = _stream_config(
+        parsed,
+        pieces,
+        utf8_locale(ctx.env),
+        names,
+        [p.virtual for p in operands],
+        ctx.cwd.virtual,
+    )
     host = StreamHost(
         operands,
         read,
