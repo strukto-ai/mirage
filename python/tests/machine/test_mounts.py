@@ -17,6 +17,7 @@ import contextlib
 import errno
 import io
 import json
+import logging
 import os
 import re
 import shlex
@@ -1856,6 +1857,39 @@ async def test_a_server_runs_outside_the_line_that_started_it(monkeypatch):
     agent = await ws.session("agent", profile="agent")
     assert (await agent.shell("python3 job.py")).exit_code == 0
     assert bound == [(None, None, False), (None, None, False)]
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_line_s_end_logs_what_the_machine_asked_of_each_prefix(
+    monkeypatch, caplog
+):
+    # A served prefix's server counts the requests it answers and the line
+    # that ends takes the count, so each line's log holds only its own.
+    class Server(Drain):
+        def __init__(self, files, session, run):
+            super().__init__(files, session, run)
+            self.lines = ["asked 2 in 0.010 s (getattr 2 in 0.010 s)"]
+
+        def asked(self):
+            return self.lines.pop() if self.lines else None
+
+    def said():
+        lines = [r.getMessage() for r in caplog.records]
+        caplog.clear()
+        return sorted(line for line in lines if "asked" in line)
+
+    monkeypatch.setattr(mounts, "pipe_server", lambda transport: Server)
+    ws = workspace(FakeMachine("ssh"))
+    agent = await ws.session("agent", profile="agent")
+    with caplog.at_level(logging.DEBUG, logger="mirage.machine.mounts"):
+        assert (await agent.shell("python3 job.py")).exit_code == 0
+        assert said() == [
+            "fake: /data: asked 2 in 0.010 s (getattr 2 in 0.010 s)",
+            "fake: /my notes: asked 2 in 0.010 s (getattr 2 in 0.010 s)",
+        ]
+        assert (await agent.shell("python3 job.py")).exit_code == 0
+        assert said() == []
     await ws.close()
 
 
