@@ -21,6 +21,7 @@ class GDocs(Google):
     """The company's Google Docs."""
 
     name = "gdocs"
+    table = "docs_documents"
 
     @staticmethod
     def fixture(data: dict) -> dict:
@@ -66,7 +67,11 @@ class GDocs(Google):
             [*clauses, "trashed = false"], pageSize, pageToken
         )
         found = [self.entry(file, "documentId") for file in page["files"]]
-        return {"documents": found, "nextPageToken": page["nextPageToken"]}
+        return {
+            "documents": found,
+            "totalResults": page["totalCount"],
+            "nextPageToken": page["nextPageToken"],
+        }
 
     @tool()
     async def gdocs_get_document(
@@ -88,13 +93,20 @@ class GDocs(Google):
     async def gdocs_get_document_text(self, documentId: str) -> dict:
         """Read a document as plain text."""
         file = await self.file(documentId)
+        document = await self.call("GET", f"/v1/documents/{documentId}")
         text = await self.request(
             "GET",
             f"/drive/v3/files/{documentId}/export",
             params={"mimeType": "text/plain"},
         )
+        entry = self.entry(file, "documentId")
         return {
-            **self.entry(file, "documentId"),
+            "documentId": documentId,
+            "title": entry["title"],
+            "name": file["name"],
+            "revisionId": document.get("revisionId"),
+            "createdTime": entry["createdTime"],
+            "modifiedTime": entry["modifiedTime"],
             "text": text.content.decode(),
         }
 

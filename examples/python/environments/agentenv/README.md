@@ -35,11 +35,16 @@ The workspaces live on a Mirage daemon that `main.py` runs beside the env, with 
 
 `mocks/` serves Linear, Airtable, HubSpot and Google's Drive, Docs and Sheets from Mirage's own mocks, in place of the benchmark's servers of the same names. The mocks answer as the real services do, and the agent reaches them through Mirage's `linear`, `airtable`, `hubspot` and `gws` CLIs and the `/linear`, `/airtable` and `/gdrive` mounts alone: the workspace refuses the commands of those services' gateway tools (`GATEWAY_TOOLS` in `services.py`). The scripted events, the colleagues and the judges still call the tools they know, so a service's data is the same for everyone.
 
+Those tools answer as the benchmark's servers do, so a colleague or a judge reads what it would read there: the same rows and envelopes (a Linear issue with its status, labels and history, an Airtable select as its choice, a Drive file with its people's names), the same search and paging, the same IDs (HubSpot's minted from each record's key, Linear's and Drive's permissions derived as they are there), and times in the env's zone. The Google mocks also put their accounts on the roster the benchmark's Google servers share, which Contacts and Gmail check a caller against.
+
 | File                                                       |                                                                                                         |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `mocks/linear.py`, `mocks/airtable.py`, `mocks/hubspot.py` | a service's tools, under the names the tasks use, and its loader of the company's data                  |
+| `mocks/linear_wire.py`                                     | Linear's rows as the benchmark's server shapes them, and an issue's lifecycle                           |
+| `mocks/hubspot_pipelines.py`                               | the deal and ticket pipelines the benchmark's HubSpot server seeds, and its minted IDs                  |
 | `mocks/gdrive.py`, `mocks/gdocs.py`, `mocks/gsheets.py`    | the same for Google's, on one mock that `gdrive` runs                                                   |
 | `mocks/google.py`                                          | `Google`, what those three share                                                                        |
+| `mocks/roster.py`                                          | the Google account roster, in the database the env gives each service                                   |
 | `mocks/service.py`                                         | `Service`, what they all share: the caller each call is made as, the gateway's clock and the data hooks |
 | `mocks/mock.py`                                            | `Mock`, the running mock                                                                                |
 | `mocks/main.py`, `mocks/Dockerfile`                        | serves the service agent-env names the container after                                                  |

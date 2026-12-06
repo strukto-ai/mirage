@@ -21,6 +21,7 @@ class GSheets(Google):
     """The company's Google Sheets."""
 
     name = "gsheets"
+    table = "sheets_spreadsheets"
 
     @staticmethod
     def fixture(data: dict) -> dict:
@@ -85,7 +86,11 @@ class GSheets(Google):
             clauses.append(f"name contains {quoted(query)}")
         page = await self.files(clauses, pageSize, pageToken)
         found = [self.entry(file, "spreadsheetId") for file in page["files"]]
-        return {"spreadsheets": found, "nextPageToken": page["nextPageToken"]}
+        return {
+            "spreadsheets": found,
+            "totalResults": page["totalCount"],
+            "nextPageToken": page["nextPageToken"],
+        }
 
     @tool()
     async def gsheets_get_spreadsheet(
@@ -100,7 +105,37 @@ class GSheets(Google):
             "ranges": ranges or [],
         }
         path = f"/v4/spreadsheets/{spreadsheetId}"
-        return await self.call("GET", path, params=params)
+        book = await self.call("GET", path, params=params)
+        entry = self.entry(await self.file(spreadsheetId), "spreadsheetId")
+        tabs = []
+        for sheet in book.get("sheets", []):
+            held = sheet.get("properties", {})
+            grid = held.get("gridProperties", {})
+            shown = {
+                "sheetId": held.get("sheetId"),
+                "title": held.get("title"),
+                "index": held.get("index"),
+                "sheetType": held.get("sheetType", "GRID"),
+                "gridProperties": {
+                    "rowCount": grid.get("rowCount"),
+                    "columnCount": grid.get("columnCount"),
+                },
+            }
+            tab = {"properties": shown}
+            if "data" in sheet:
+                tab["data"] = sheet["data"]
+            tabs.append(tab)
+        return {
+            "spreadsheetId": spreadsheetId,
+            "title": entry["title"],
+            "properties": {"title": book.get("properties", {}).get("title")},
+            "owners": entry["owners"],
+            "sheets": tabs,
+            "spreadsheetUrl": book.get("spreadsheetUrl"),
+            "driveFileId": spreadsheetId,
+            "createdTime": entry["createdTime"],
+            "modifiedTime": entry["modifiedTime"],
+        }
 
     @tool()
     async def gsheets_values_get(
@@ -144,12 +179,22 @@ class GSheets(Google):
         valueInputOption: str = "USER_ENTERED",
     ) -> dict:
         """Write rows of values from a range's first cell on."""
-        return await self.call(
+        written = await self.call(
             "PUT",
             cells(spreadsheetId, range),
             {"values": values},
             {"valueInputOption": valueInputOption},
         )
+        file = await self.file(spreadsheetId)
+        return {
+            "spreadsheetId": spreadsheetId,
+            "driveFileId": spreadsheetId,
+            "updatedRange": written.get("updatedRange"),
+            "updatedRows": written.get("updatedRows"),
+            "updatedColumns": written.get("updatedColumns"),
+            "updatedCells": written.get("updatedCells"),
+            "modifiedTime": self.local(file.get("modifiedTime")),
+        }
 
     @tool()
     async def gsheets_values_append(
@@ -161,7 +206,7 @@ class GSheets(Google):
         insertDataOption: str = "OVERWRITE",
     ) -> dict:
         """Add rows after the table a range is in."""
-        return await self.call(
+        added = await self.call(
             "POST",
             cells(spreadsheetId, range, ":append"),
             {"values": values},
@@ -170,6 +215,25 @@ class GSheets(Google):
                 "insertDataOption": insertDataOption,
             },
         )
+        title = (
+            str(added.get("tableRange") or range).split("!", 1)[0].strip("'")
+        )
+        book = await self.call("GET", f"/v4/spreadsheets/{spreadsheetId}")
+        tabs = [s.get("properties", {}) for s in book.get("sheets", [])]
+        tab = next(
+            (t for t in tabs if t.get("title") == title),
+            tabs[0] if tabs else {},
+        )
+        file = await self.file(spreadsheetId)
+        return {
+            "spreadsheetId": spreadsheetId,
+            "driveFileId": spreadsheetId,
+            "sheetId": tab.get("sheetId"),
+            "sheetTitle": tab.get("title"),
+            "updates": added.get("updates"),
+            "modifiedTime": self.local(file.get("modifiedTime")),
+            "tableRange": added.get("tableRange"),
+        }
 
     @tool()
     async def gsheets_values_clear(

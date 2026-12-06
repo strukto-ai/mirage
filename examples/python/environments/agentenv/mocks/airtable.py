@@ -12,11 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import base64
 import json
 import re
 from collections.abc import Iterator
+from datetime import UTC, date, datetime, timedelta
 from itertools import batched
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from agentenv_protocol import environment_card, tool
 from mocks.service import Service
@@ -25,6 +28,8 @@ from mocks.service import Service
 MAX_BATCH = 10
 COMPARED = ("=", "!=", "<", "<=", ">", ">=")
 DATES = {
+    "=": "IS_SAME({}, {}, 'day')",
+    "!=": "NOT(IS_SAME({}, {}, 'day'))",
     "<": "IS_BEFORE({}, {})",
     ">": "IS_AFTER({}, {})",
     "<=": "NOT(IS_AFTER({}, {}))",
@@ -32,6 +37,49 @@ DATES = {
 }
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 USER = re.compile(r"usr[A-Za-z0-9]{14}")
+SELECTS = ("singleSelect", "multipleSelects")
+COLLABORATORS = ("singleCollaborator", "multipleCollaborators")
+# What the benchmark's Airtable server searches, and how it reads a search.
+SEARCHABLE = {
+    "singleLineText",
+    "multilineText",
+    "email",
+    "url",
+    "phoneNumber",
+    "richText",
+    "barcode",
+    "singleSelect",
+    "multipleSelects",
+    "number",
+    "percent",
+    "currency",
+    "duration",
+    "singleCollaborator",
+    "multipleCollaborators",
+    "multipleRecordLinks",
+    "formula",
+    "rollup",
+    "lookup",
+    "multipleLookupValues",
+    "count",
+    "autoNumber",
+}
+# The days each fixed isWithin window keeps, counted from today.
+WITHIN = {
+    "pastWeek": (-7, 0),
+    "pastMonth": (-30, 0),
+    "pastYear": (-365, 0),
+    "nextWeek": (0, 6),
+    "nextMonth": (0, 29),
+    "nextYear": (0, 364),
+}
+SEARCH_TOKEN = re.compile(r'"([^"]+)"|(\S+)')
+EDGES = ".,;:!?()[]{}'"
+WORD = re.compile(r"[^\s.,;:!?()\[\]{}]+")
+SEARCH_LIMIT = 100
+PAGE = 100
+# The records one listing answers, unless it asks for another number.
+LIST_PAGE = 1000
 
 
 def literal(value: Any) -> str:
@@ -46,20 +94,29 @@ def literal(value: Any) -> str:
     return f"'{text}'"
 
 
-def formula(node: dict, names: dict[str, str]) -> str:
+def formula(
+    node: dict, names: dict[str, str], today: date | None = None
+) -> str:
     """The formula of a filter.
 
     Args:
         node (dict): ``{"operator", "operands"}``, where an operand of
             ``and`` and ``or`` is a filter and another's are a field ID
-            and a value.
+            and a value; with no operator, ``and``, as the official
+            Airtable MCP takes it.
         names (dict[str, str]): each select option's name by its ID.
+        today (date | None): the world's date in the env's zone, which an
+            ``isWithin`` window counts from.
     """
-    operator, operands = node["operator"], node["operands"]
+    operator, operands = node.get("operator", "and"), node["operands"]
     if operator in ("and", "or"):
-        parts = ", ".join(formula(part, names) for part in operands)
+        parts = ", ".join(formula(part, names, today) for part in operands)
         return f"{operator.upper()}({parts})"
     field, value = "{" + operands[0] + "}", (*operands, "")[1]
+    if operator == "isWithin":
+        start, end = window(value, today or datetime.now(UTC).date())
+        after = f"NOT(IS_BEFORE({field}, '{start}'))"
+        return f"AND({after}, NOT(IS_AFTER({field}, '{end}')))"
     if isinstance(value, dict):
         value = value.get("exactDate", "")
     values = value if isinstance(value, list) else [value]
@@ -76,6 +133,27 @@ def formula(node: dict, names: dict[str, str]) -> str:
         any_of = f"OR({', '.join(f'{field} = {v}' for v in spelled)})"
         return f"NOT({any_of})" if operator == "isNoneOf" else any_of
     raise ValueError(f"Unknown filter operator: {operator}")
+
+
+def window(value: dict, today: date) -> tuple[date, date]:
+    """The days an ``isWithin`` filter keeps, first and last, as the
+    benchmark's Airtable server counts them from today.
+
+    Args:
+        value (dict): ``{"mode", "numberOfDays"}``.
+        today (date): the world's date in the env's zone.
+    """
+    mode = value.get("mode")
+    if mode == "pastNumberOfDays":
+        days = int(value["numberOfDays"])
+        return today - timedelta(days=days), today
+    if mode == "nextNumberOfDays":
+        days = int(value["numberOfDays"])
+        return today, today + timedelta(days=max(days - 1, 0))
+    if mode in WITHIN:
+        back, ahead = WITHIN[mode]
+        return today + timedelta(days=back), today + timedelta(days=ahead)
+    raise ValueError(f"Invalid filter value: {json.dumps(value)}")
 
 
 def cell(field: dict, value: Any) -> Any:
@@ -100,6 +178,8 @@ def cell(field: dict, value: Any) -> Any:
         return True
     if kind == "date":
         return str(value)[:10]
+    if kind == "multipleRecordLinks":
+        return list(value)
     return ", ".join(value) if isinstance(value, list) else str(value)
 
 
@@ -132,6 +212,8 @@ def options(field: dict, values: list[Any]) -> dict:
                 choice_id = f"sel{len(choices):014d}"
                 choices.append({"id": choice_id, "name": name})
         return {"choices": choices}
+    if kind == "multipleRecordLinks":
+        return dict(field["options"])
     fixed = {
         "currency": {"precision": 2, "symbol": "$"},
         "number": {"precision": 0},
@@ -141,9 +223,220 @@ def options(field: dict, values: list[Any]) -> dict:
     return fixed.get(kind, {})
 
 
+def utc(value: str) -> str:
+    """A record's creation time as the benchmark's Airtable server writes
+    it, in UTC to the second, so records of any zone compare as written.
+
+    Args:
+        value (str): the time, in ISO 8601.
+    """
+    moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def choices_of(table: dict) -> dict[str, dict[str, dict]]:
+    """Each select field's choices, by the field's name and the choice's.
+
+    Args:
+        table (dict): the table, as its schema lists it.
+    """
+    return {
+        field["name"]: {
+            choice["name"]: {
+                k: choice[k] for k in ("id", "name", "color") if k in choice
+            }
+            for choice in field.get("options", {}).get("choices", [])
+        }
+        for field in table["fields"]
+        if field["type"] in SELECTS
+    }
+
+
+def rendered(record: dict, choices: dict[str, dict[str, dict]]) -> dict:
+    """A record as the benchmark's Airtable server answers it, a select's
+    value its choice, ``{"id", "name", "color"}``, rather than its name.
+
+    Args:
+        record (dict): the record as Airtable's API answers it.
+        choices (dict[str, dict[str, dict]]): the table's, by
+            ``choices_of``.
+    """
+    fields = {}
+    for name, value in record.get("fields", {}).items():
+        named = choices.get(name)
+        if named is None:
+            fields[name] = value
+        elif isinstance(value, list):
+            fields[name] = [named.get(v, v) for v in value]
+        else:
+            fields[name] = named.get(value, value)
+    made = record.get("createdTime")
+    return {
+        **record,
+        **({"createdTime": utc(made)} if made else {}),
+        "fields": fields,
+    }
+
+
+def search_tokens(query: str) -> list[str]:
+    """A search's terms, as the benchmark's server takes them: a quoted
+    span is one, every other word another, its edge punctuation dropped.
+
+    Args:
+        query (str): the search.
+    """
+    terms = []
+    for phrase, word in SEARCH_TOKEN.findall(query):
+        term = (phrase or word).strip().strip(EDGES).lower()
+        if term:
+            terms.append(term)
+    return terms
+
+
+def flat(value: Any) -> str:
+    """A cell's stored value as one text.
+
+    Args:
+        value (Any): the value.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, list):
+        return " ".join(flat(v) for v in value)
+    if isinstance(value, dict):
+        return " ".join(flat(v) for v in value.values())
+    return str(value)
+
+
+def index_text(field: dict, value: Any, linked: dict[str, str]) -> str:
+    """The text the search index holds for a cell: a person by name and
+    email, a linked record by its primary field, anything else as stored.
+
+    Args:
+        field (dict): the field.
+        value (Any): the cell, as Airtable's API answers it.
+        linked (dict[str, str]): each linked record's primary field, by its
+            ID.
+    """
+    if field["type"] in COLLABORATORS:
+        people = value if isinstance(value, list) else [value]
+        return " ".join(
+            f"{p.get('name') or ''} {p.get('email') or ''}" for p in people
+        )
+    if field["type"] == "multipleRecordLinks":
+        return " ".join(linked.get(i, i) for i in value)
+    return flat(value)
+
+
+def one_edit(a: str, b: str) -> bool:
+    """Whether one insertion, deletion or change turns a into b.
+
+    Args:
+        a (str): a word.
+        b (str): another.
+    """
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    short, long = (a, b) if len(a) < len(b) else (b, a)
+    i = 0
+    while i < len(short) and short[i] == long[i]:
+        i += 1
+    return short[i:] == long[i + 1 :]
+
+
+def ranked(
+    records: list[dict], texts: dict[str, list[str]], terms: list[str]
+) -> list[dict]:
+    """The records every term matches a searched cell of, the most whole
+    word hits first, then the oldest; when none match, the same with one
+    edit allowed a term.
+
+    Args:
+        records (list[dict]): the table's records.
+        texts (dict[str, list[str]]): each record's searched cells, lower
+            cased, by its ID.
+        terms (list[str]): the search's terms.
+    """
+    words = {
+        rid: {w for cell in cells for w in WORD.findall(cell)}
+        for rid, cells in texts.items()
+    }
+
+    def score(rid: str, fuzzy: bool) -> int | None:
+        exact = 0
+        for term in terms:
+            if any(term in cell for cell in texts[rid]):
+                exact += term in words[rid]
+            elif fuzzy and any(one_edit(term, w) for w in words[rid]):
+                continue
+            else:
+                return None
+        return exact
+
+    for fuzzy in (False, True):
+        hits = [(score(r["id"], fuzzy), r) for r in records]
+        found = [(s, r) for s, r in hits if s is not None]
+        if found:
+            found.sort(
+                key=lambda h: (-h[0], utc(h[1]["createdTime"]), h[1]["id"])
+            )
+            return [r for _, r in found]
+    return []
+
+
+def encode_offset(offset: int) -> str:
+    """A page cursor as the benchmark's Airtable server writes it.
+
+    Args:
+        offset (int): how many records the pages before held.
+    """
+    return base64.urlsafe_b64encode(str(offset).encode()).decode().rstrip("=")
+
+
+def decode_offset(cursor: str | None) -> int:
+    """How many records came before the page a cursor names.
+
+    Args:
+        cursor (str | None): the cursor, None for the first page.
+    """
+    if not cursor:
+        return 0
+    padded = cursor + "=" * (-len(cursor) % 4)
+    return int(base64.urlsafe_b64decode(padded).decode())
+
+
+def sort_key(value: Any, order: dict[str, int]) -> tuple:
+    """Where a cell sorts: blank lowest, a select by its choice's place,
+    a person by name, a number as one, anything else as its text.
+
+    Args:
+        value (Any): the cell, as Airtable's API answers it.
+        order (dict[str, int]): each choice's place, for a select.
+    """
+    if value in (None, "", []):
+        return (0,)
+    if order and isinstance(value, str):
+        return (1, order.get(value, len(order)))
+    if isinstance(value, bool):
+        return (1, int(value))
+    if isinstance(value, (int, float)):
+        return (1, value)
+    if isinstance(value, dict):
+        return (
+            1,
+            str(value.get("name") or value.get("email") or "").casefold(),
+        )
+    return (1, flat(value).casefold())
+
+
 def tables(data: dict, base_id: str) -> Iterator[dict]:
-    """A base's tables as the mock loads them. A link to other records is
-    kept as the text the company's records hold.
+    """A base's tables as the mock loads them.
 
     Args:
         data (dict): the data as the benchmark publishes it.
@@ -157,11 +450,10 @@ def tables(data: dict, base_id: str) -> Iterator[dict]:
         for field in sorted(table["fields"], key=lambda f: f["order_idx"]):
             held = {row["id"]: cell(field, stored(row, field)) for row in rows}
             cells[field["name"]] = held
-            linked = field["type"] == "multipleRecordLinks"
             made = {
                 "id": field["id"],
                 "name": field["name"],
-                "type": "multilineText" if linked else field["type"],
+                "type": field["type"],
             }
             settings = options(field, list(held.values()))
             fields.append({**made, "options": settings} if settings else made)
@@ -221,20 +513,46 @@ class Airtable(Service):
         answer = await self.call("GET", f"/v0/meta/bases/{base}/tables")
         return answer["tables"]
 
-    async def records(self, base: str, table: str, **query: Any) -> dict:
-        """A page of a table's records.
+    async def today(self) -> date:
+        """The world's date, in the env's zone."""
+        now = await self.clock.now()
+        moment = datetime.fromisoformat(now) if now else datetime.now(UTC)
+        zone = ZoneInfo(self.clock.timezone) if self.clock.timezone else UTC
+        return moment.astimezone(zone).date()
+
+    async def table(self, base: str, table: str) -> dict:
+        """A table's schema.
+
+        Args:
+            base (str): the base.
+            table (str): the table's ID or name.
+        """
+        for found in await self.schema(base):
+            if table in (found["id"], found["name"]):
+                return found
+        raise ValueError(f"Table {table!r} not found")
+
+    async def every(
+        self, base: str, table: str, matching: str | None = None
+    ) -> list[dict]:
+        """All of a table's records, as Airtable's API answers them.
 
         Args:
             base (str): the base.
             table (str): the table.
-            **query (Any): the parameters, None for one not asked for.
+            matching (str | None): a formula they meet, None for all.
         """
-        body = {k: v for k, v in query.items() if v not in (None, [], "")}
-        page = await self.call("POST", f"/v0/{base}/{table}/listRecords", body)
-        return {
-            "records": page["records"],
-            **({"nextCursor": page["offset"]} if "offset" in page else {}),
-        }
+        found: list[dict] = []
+        body: dict[str, Any] = {"pageSize": PAGE}
+        if matching:
+            body["filterByFormula"] = matching
+        while True:
+            path = f"/v0/{base}/{table}/listRecords"
+            page = await self.call("POST", path, body)
+            found += page["records"]
+            if "offset" not in page:
+                return found
+            body["offset"] = page["offset"]
 
     async def write(
         self, method: str, base: str, table: str, records: list, **more: Any
@@ -265,7 +583,8 @@ class Airtable(Service):
             body = {"records": list(part), **more}
             answer = await self.call(method, f"/v0/{base}/{table}", body)
             written += answer["records"]
-        return {"records": written}
+        choices = choices_of(await self.table(base, table))
+        return {"records": [rendered(r, choices) for r in written]}
 
     @tool()
     async def list_bases(self) -> dict:
@@ -285,6 +604,24 @@ class Airtable(Service):
         return {"tables": await self.schema(baseId)}
 
     @tool()
+    async def get_table_schema(self, baseId: str, tables: list[dict]) -> dict:
+        """Read the fields of the tables named, each {"tableId", "fieldIds"},
+        all of a table's fields when it names none."""
+        out = []
+        for spec in tables:
+            found = await self.table(baseId, spec["tableId"])
+            wanted = spec.get("fieldIds")
+            fields = [
+                f
+                for f in found["fields"]
+                if not wanted or f["id"] in wanted or f["name"] in wanted
+            ]
+            out.append(
+                {"id": found["id"], "name": found["name"], "fields": fields}
+            )
+        return {"tables": out}
+
+    @tool()
     async def list_records_for_table(
         self,
         baseId: str,
@@ -293,33 +630,60 @@ class Airtable(Service):
         recordIds: list[str] | None = None,
         filters: dict | None = None,
         sort: list[dict] | None = None,
-        pageSize: int = 100,
+        pageSize: int = LIST_PAGE,
         cursor: str | None = None,
     ) -> dict:
-        """List a table's records. A filter is {"operator", "operands"},
-        its operands a field ID and a value, or filters under and / or."""
+        """List a table's records, the oldest first unless sorted. A filter
+        is {"operator", "operands"}, its operands a field ID and a value, or
+        filters under and / or."""
+        found = await self.table(baseId, tableId)
         names = {
             choice["id"]: choice["name"]
             for table in await self.schema(baseId)
             for field in table["fields"]
             for choice in field.get("options", {}).get("choices", [])
         }
-        asked = [formula(filters, names)] if filters else []
+        asked = (
+            [formula(filters, names, await self.today())] if filters else []
+        )
         if recordIds:
             ids = ", ".join(f"RECORD_ID() = {literal(r)}" for r in recordIds)
             asked.append(f"OR({ids})")
-        return await self.records(
-            baseId,
-            tableId,
-            fields=fieldIds,
-            filterByFormula=f"AND({', '.join(asked)})" if asked else None,
-            sort=[
-                {"field": s["fieldId"], "direction": s.get("direction", "asc")}
-                for s in sort or []
-            ],
-            pageSize=pageSize,
-            offset=cursor,
+        matching = f"AND({', '.join(asked)})" if asked else None
+        rows = sorted(
+            await self.every(baseId, found["id"], matching),
+            key=lambda r: (utc(r["createdTime"]), r["id"]),
         )
+        by_id = {f["id"]: f for f in found["fields"]}
+        by_name = {f["name"]: f for f in found["fields"]}
+        choices = choices_of(found)
+        for spec in reversed(sort or []):
+            field = by_id.get(spec["fieldId"]) or by_name[spec["fieldId"]]
+            order = {
+                n: i for i, n in enumerate(choices.get(field["name"], {}))
+            }
+            rows.sort(
+                key=lambda r: sort_key(r["fields"].get(field["name"]), order),
+                reverse=spec.get("direction") == "desc",
+            )
+        start = decode_offset(cursor)
+        page = rows[start : start + pageSize]
+        kept = None
+        if fieldIds is not None:
+            kept = {(by_id.get(i) or by_name[i])["name"] for i in fieldIds}
+        shown = []
+        for record in page:
+            record = rendered(record, choices)
+            if kept is not None:
+                fields = {
+                    k: v for k, v in record["fields"].items() if k in kept
+                }
+                record = {**record, "fields": fields}
+            shown.append(record)
+        body: dict[str, Any] = {"records": shown}
+        if start + pageSize < len(rows):
+            body["nextCursor"] = encode_offset(start + pageSize)
+        return body
 
     @tool()
     async def search_records(
@@ -328,23 +692,82 @@ class Airtable(Service):
         table: str,
         query: str,
         fields: list[str] | str = "ALL_SEARCHABLE_FIELDS",
-        limit: int = 100,
+        limit: int = SEARCH_LIMIT,
+        resultFieldIds: list[str] | None = None,
     ) -> dict:
-        """Find records holding a text, in the given fields or in all."""
+        """Find records every word of the query (a quoted phrase is one)
+        is in, in the given fields or in every searchable one, the best
+        matches first; with none, those one typo away. Named fields are
+        the ones a record shows, unless resultFieldIds names others."""
+        terms = search_tokens(query)
+        if not terms:
+            return {"records": []}
+        found = await self.table(baseId, table)
+        by_id = {f["id"]: f for f in found["fields"]}
+        by_name = {f["name"]: f for f in found["fields"]}
+        lowered = {name.lower(): f for name, f in by_name.items()}
+
+        def resolved(refs: list[str]) -> list[dict]:
+            out: list[dict] = []
+            for ref in refs:
+                field = (
+                    by_id.get(ref)
+                    or by_name.get(ref)
+                    or lowered.get(ref.lower())
+                )
+                if field is None:
+                    raise ValueError(f"Unknown field name: {ref!r}")
+                if field not in out:
+                    out.append(field)
+            return out
+
         if isinstance(fields, str):
-            found = next(
-                t
-                for t in await self.schema(baseId)
-                if table in (t["id"], t["name"])
-            )
-            fields = [field["id"] for field in found["fields"]]
-        held = " & ' ' & ".join("{" + field + "}" for field in fields)
-        return await self.records(
-            baseId,
-            table,
-            filterByFormula=f"SEARCH(LOWER({literal(query)}), LOWER({held}))",
-            maxRecords=limit,
-        )
+            searched = [f for f in found["fields"] if f["type"] in SEARCHABLE]
+            shown = None
+        else:
+            searched = resolved(fields)
+            for field in searched:
+                if field["type"] not in SEARCHABLE:
+                    raise ValueError(
+                        f'Field "{field["name"]}" is not searchable'
+                    )
+            shown = {f["name"] for f in searched}
+        if resultFieldIds is not None:
+            shown = {f["name"] for f in resolved(resultFieldIds)}
+        linked: dict[str, str] = {}
+        for field in searched:
+            if field["type"] == "multipleRecordLinks":
+                other = await self.table(
+                    baseId, field["options"]["linkedTableId"]
+                )
+                primary = next(
+                    f["name"]
+                    for f in other["fields"]
+                    if f["id"] == other["primaryFieldId"]
+                )
+                for record in await self.every(baseId, other["id"]):
+                    linked[record["id"]] = flat(record["fields"].get(primary))
+        records = await self.every(baseId, found["id"])
+        texts = {
+            r["id"]: [
+                index_text(f, r["fields"][f["name"]], linked).lower()
+                if f["name"] in r["fields"]
+                else ""
+                for f in searched
+            ]
+            for r in records
+        }
+        choices = choices_of(found)
+        hits = []
+        for record in ranked(records, texts, terms)[:limit]:
+            record = rendered(record, choices)
+            if shown is not None:
+                kept = {
+                    k: v for k, v in record["fields"].items() if k in shown
+                }
+                record = {**record, "fields": kept}
+            hits.append(record)
+        return {"records": hits}
 
     @tool()
     async def create_records_for_table(
@@ -353,11 +776,14 @@ class Airtable(Service):
         tableId: str,
         records: list[dict],
         typecast: bool = False,
+        fieldIds: list[str] | None = None,
     ) -> dict:
-        """Create records, each {"fields": {name or ID: value}}."""
-        return await self.write(
+        """Create records, each {"fields": {name or ID: value}}; fieldIds
+        keeps the answer to those fields."""
+        made = await self.write(
             "POST", baseId, tableId, records, typecast=typecast
         )
+        return await self.projected(baseId, tableId, made, fieldIds)
 
     @tool()
     async def update_records_for_table(
@@ -367,27 +793,86 @@ class Airtable(Service):
         records: list[dict],
         typecast: bool = False,
         performUpsert: dict | None = None,
+        fieldIds: list[str] | None = None,
     ) -> dict:
         """Change records, each {"id", "fields"}. performUpsert finds them
-        by the fields in fieldIdsToMergeOn instead, and creates the rest."""
+        by the fields in fieldIdsToMergeOn instead, and creates the rest;
+        fieldIds keeps the answer to those fields."""
         more: dict[str, Any] = {"typecast": typecast}
         if performUpsert is not None:
             merged = performUpsert["fieldIdsToMergeOn"]
             more["performUpsert"] = {"fieldsToMergeOn": merged}
-        return await self.write("PATCH", baseId, tableId, records, **more)
+        written = await self.write("PATCH", baseId, tableId, records, **more)
+        return await self.projected(baseId, tableId, written, fieldIds)
+
+    async def projected(
+        self, base: str, table: str, answer: dict, field_ids: list[str] | None
+    ) -> dict:
+        """A write's answer with only the fields ``field_ids`` names.
+
+        Args:
+            base (str): the base.
+            table (str): the table.
+            answer (dict): ``{"records"}``.
+            field_ids (list[str] | None): the fields, by ID or name; None
+                keeps them all.
+        """
+        if field_ids is None:
+            return answer
+        found = await self.table(base, table)
+        kept = {
+            f["name"]
+            for f in found["fields"]
+            if f["id"] in field_ids or f["name"] in field_ids
+        }
+        return {
+            "records": [
+                {
+                    **r,
+                    "fields": {
+                        k: v for k, v in r["fields"].items() if k in kept
+                    },
+                }
+                for r in answer["records"]
+            ]
+        }
 
     @tool()
     async def list_record_comments(
-        self, baseId: str, tableId: str, recordId: str
+        self,
+        baseId: str,
+        tableId: str,
+        recordId: str,
+        pageSize: int = 100,
+        offset: str | None = None,
     ) -> dict:
         """List a record's comments, newest first."""
         path = f"/v0/{baseId}/{tableId}/{recordId}/comments"
-        return await self.call("GET", path)
+        params = {
+            "pageSize": pageSize,
+            **({"offset": offset} if offset else {}),
+        }
+        answer = await self.call("GET", path, params=params)
+        return {
+            "comments": answer.get("comments", []),
+            "offset": answer.get("offset"),
+        }
 
     @tool()
     async def create_record_comment(
-        self, baseId: str, tableId: str, recordId: str, text: str
+        self,
+        baseId: str,
+        tableId: str,
+        recordId: str,
+        text: str,
+        parentCommentId: str | None = None,
     ) -> dict:
-        """Comment on a record."""
+        """Comment on a record, or reply to one of its comments."""
         path = f"/v0/{baseId}/{tableId}/{recordId}/comments"
-        return await self.call("POST", path, {"text": text})
+        body = {
+            "text": text,
+            **(
+                {"parentCommentId": parentCommentId} if parentCommentId else {}
+            ),
+        }
+        return await self.call("POST", path, body)

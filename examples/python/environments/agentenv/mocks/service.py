@@ -18,9 +18,11 @@ import json
 import logging
 from abc import abstractmethod
 from contextlib import AbstractContextManager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import httpx
 from agentenv_protocol import (
@@ -59,6 +61,28 @@ async def content(part: FilePart) -> bytes:
         response = await http.get(part.file.uri)
     response.raise_for_status()
     return response.content
+
+
+def wire_time(value: str | None, zone: str | None) -> str | None:
+    """A moment as the server writes it: to the second, in the env's zone
+    with its offset, or with Z in UTC.
+
+    Args:
+        value (str | None): the moment, in ISO 8601.
+        zone (str | None): the env's IANA zone, None for UTC.
+    """
+    if not value:
+        return value
+    moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    shown = moment.astimezone(ZoneInfo(zone) if zone else UTC)
+    text = shown.replace(microsecond=0).isoformat()
+    return (
+        text.replace("+00:00", "Z")
+        if shown.utcoffset().total_seconds() == 0
+        else text
+    )
 
 
 class Service(AgentEnvEnvironment):

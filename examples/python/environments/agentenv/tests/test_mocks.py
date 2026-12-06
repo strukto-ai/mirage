@@ -15,17 +15,33 @@
 import io
 import json
 import zipfile
+from datetime import date
 
 import pytest
 from agentenv_protocol import EnvironmentTool
 from clock import GatewayClock
 from mirage_workspace import MirageWorkspace
-from mocks.airtable import Airtable, formula
+from mocks import hubspot_pipelines, roster
+from mocks import linear_wire as wire
+from mocks.airtable import (
+    Airtable,
+    choices_of,
+    decode_offset,
+    encode_offset,
+    formula,
+    ranked,
+    rendered,
+    search_tokens,
+    sort_key,
+    utc,
+    window,
+)
 from mocks.gdocs import GDocs
-from mocks.gdrive import GDrive
+from mocks.gdrive import GDrive, indexed, permission_id, text_window
 from mocks.gsheets import GSheets
-from mocks.hubspot import HubSpot, kind_of, properties
-from mocks.linear import Linear
+from mocks.hubspot import HubSpot, Minter, kind_of, properties
+from mocks.linear import Linear, matches, patched, search_terms
+from mocks.service import wire_time
 from services import GATEWAY_TOOLS
 
 
@@ -180,7 +196,13 @@ def test_an_empty_load_names_every_table_a_service_keeps():
     assert not any(GDrive.fixture({}).values())
 
 
-def test_linears_labels_are_the_workspaces_and_links_keep_its_key():
+def test_linears_labels_are_the_workspaces_and_its_key_the_peoples_domain():
+    person = {
+        "id": "p1",
+        "name": "Pat Lee",
+        "display_name": "pat",
+        "updated_at": "2026-06-01T00:00:00Z",
+    }
     data = {
         "teams": [
             {
@@ -193,7 +215,10 @@ def test_linears_labels_are_the_workspaces_and_links_keep_its_key():
         ],
         "workflow_states": [],
         "projects": [],
-        "users": [],
+        "users": [
+            {**person, "email": "pat@starpm.com", "is_active": True},
+            {**person, "id": "p2", "email": "x@other.com", "is_active": False},
+        ],
         "issue_labels": [{"id": "l1", "name": "turn"}],
         "issues": [
             {
@@ -219,7 +244,7 @@ def test_linears_labels_are_the_workspaces_and_links_keep_its_key():
     fixture = Linear.fixture(data)
     assert fixture["labels"] == [{"id": "l1", "name": "turn"}]
     assert fixture["teams"][0]["labels"] == []
-    assert fixture["organization"] == {"urlKey": "synthetic"}
+    assert fixture["organization"] == {"urlKey": "starpm"}
     assert "organization" not in Linear.fixture({})
 
 
@@ -259,3 +284,305 @@ def test_a_mocked_services_gateway_commands_are_refused_and_others_kept():
     assert len(commands) == len(GATEWAY_TOOLS["linear"])
     assert "search-records" not in commands
     assert "slack-send-message" not in commands
+
+
+def test_a_linear_issue_link_and_branch_follow_the_benchmarks_server():
+    title = "Mesa Vista 4A balcony guardrail: post rotted at base"
+
+    assert wire.workspace_slug(["a@starpm.com", "b@starpm.com", "c@x.io"]) == (
+        "starpm"
+    )
+    assert wire.issue_url("starpm", "OPS-185", title) == (
+        "https://linear.app/starpm/issue/OPS-185/"
+        "mesa-vista-4a-balcony-guardrail-post-rotted-at-base"
+    )
+    assert wire.branch_name(
+        wire.actor_handle({"display_name": "alicia", "email": "a@x.com"}),
+        "OPS-185",
+        title,
+    ) == ("alicia/ops-185-mesa-vista-4a-balcony-guardrail-post-rotted-at-base")
+    assert wire_time("2026-07-01T21:59:12.126Z", "America/Chicago") == (
+        "2026-07-01T16:59:12-05:00"
+    )
+    assert wire_time("2026-07-01T21:59:12Z", None) == "2026-07-01T21:59:12Z"
+
+
+def test_a_linear_list_row_cuts_a_long_description_and_marks_it():
+    row = wire.capped({"description": "x" * 500}, None, 448)
+
+    assert row["description"] == "x" * 448 + wire.TRUNCATED
+    assert row["descriptionLength"] == 500
+    assert "description" not in wire.capped({"description": "abc"}, 0)
+
+
+def test_a_linear_issue_restamps_and_keeps_history_as_it_moves():
+    types = {"todo": "unstarted", "doing": "started", "done": "completed"}
+    life = wire.Lifecycle.created("todo", "unstarted", "2026-07-01T10:00:00Z")
+
+    life.follow("doing", "2026-07-01T11:00:00Z", types)
+    life.follow("done", "2026-07-01T12:00:00Z", types)
+    life.follow("doing", "2026-07-01T13:00:00Z", types)
+
+    assert [s["state"] for s in life.history] == [
+        "todo",
+        "doing",
+        "done",
+        "doing",
+    ]
+    assert life.history[0]["ended_at"] == "2026-07-01T11:00:00Z"
+    assert life.stamps == {
+        "started": "2026-07-01T11:00:00Z",
+        "completed": None,
+        "canceled": None,
+    }
+    assert (
+        life.minutes("2026-07-01T10:00:00Z", "2026-07-01T13:30:59Z", types)
+        == 30
+    )
+
+
+def test_a_seeded_linear_issue_gets_its_segment_from_its_stamp_when_it_moves():
+    types = {"done": "completed", "todo": "unstarted"}
+    stamps = {
+        "started": None,
+        "completed": "2026-06-19T10:40:00-05:00",
+        "canceled": None,
+    }
+    life = wire.Lifecycle("done", stamps, [])
+
+    life.follow("todo", "2026-07-01T17:00:00-05:00", types)
+
+    assert life.history[0] == {
+        "state": "done",
+        "started_at": "2026-06-19T10:40:00-05:00",
+        "ended_at": "2026-07-01T17:00:00-05:00",
+    }
+    assert life.stamps["completed"] is None
+
+
+def test_a_linear_search_matches_any_word_and_an_identifier_alone():
+    issue = {
+        "identifier": "OPS-12",
+        "title": "Balcony rail",
+        "description": "Rotted post",
+    }
+
+    assert search_terms("rail, OPS-12 post") == ["OPS-12", "rail", "post"]
+    assert matches(issue, "ops-12")
+    assert matches(issue, "POST")
+    assert not matches(issue, "lock")
+
+
+def test_a_linear_patch_edits_in_place_or_refuses_an_unclear_anchor():
+    text = "Hold 4A. Hold until QC."
+
+    edited = patched(
+        text,
+        [{"op": "replace", "old_string": "QC.", "new_string": "QC passes."}],
+    )
+
+    assert edited == "Hold 4A. Hold until QC passes."
+    assert patched(text, [{"op": "append", "text": "!"}]).endswith("!")
+    with pytest.raises(ValueError, match="occurs 2 times"):
+        patched(
+            text,
+            [{"op": "replace", "old_string": "Hold", "new_string": "Keep"}],
+        )
+
+
+def test_a_hubspot_record_is_placed_in_the_benchmarks_pipelines():
+    assert hubspot_pipelines.placed("deals", "Leasing", "qualifiedtobuy") == (
+        "default",
+        "qualifiedtobuy",
+    )
+    renewals, stage = hubspot_pipelines.placed(
+        "deals", "Renewals", "closedwon"
+    )
+    assert renewals == str(
+        hubspot_pipelines.mint("pipeline", "pipeline:deals:Renewals")
+    )
+    assert stage == str(
+        hubspot_pipelines.mint("stage", "stage:deals:Renewals:closedwon")
+    )
+    assert hubspot_pipelines.placed("tickets", None, "closed") == ("0", "4")
+    assert (
+        hubspot_pipelines.deal_flags("closedwon")["hs_is_closed_won"] == "true"
+    )
+
+
+def test_a_drive_permission_has_the_id_the_benchmarks_server_derives():
+    sheet = "1DzwmzdCnpRpwLpiyO7jlDhIdldXScH0jEcVDK1GaYhA"
+
+    owner = permission_id(sheet, "owner", "Teresa.Wood@starpm.com")
+    domain = permission_id(sheet, "domain")
+
+    assert owner == "5229b0688669"
+    assert (
+        permission_id("another-file", "owner", "teresa.wood@starpm.com")
+        == owner
+    )
+    assert domain == "9f842bc156d3"
+
+
+def test_a_drive_read_of_part_of_a_file_carries_its_paging():
+    assert text_window("abcdef", 0, None) is None
+    assert text_window("abcdef", 2, 3) == {
+        "offset": 2,
+        "length": 3,
+        "totalLength": 6,
+        "truncated": True,
+        "text": "cde",
+    }
+    assert indexed(b"Rent\x00 roll", "text/plain") == "Rent roll"
+
+
+def test_an_airtable_cursor_counts_the_records_before_its_page():
+    assert decode_offset(encode_offset(1000)) == 1000
+    assert decode_offset(None) == 0
+    order = {"Open": 0, "Done": 1}
+    keys = sorted(["Done", None, "Open"], key=lambda v: sort_key(v, order))
+    assert keys == [None, "Open", "Done"]
+
+
+def test_an_airtable_record_time_is_utc_to_the_second():
+    assert utc("2026-01-05T09:00:00-06:00") == "2026-01-05T15:00:00.000Z"
+    assert utc("2026-07-01T21:59:19.154Z") == "2026-07-01T21:59:19.000Z"
+
+
+def test_an_airtable_date_window_counts_days_from_the_worlds_today():
+    today = date(2026, 7, 1)
+    tree = {
+        "operator": "isWithin",
+        "operands": ["fldD", {"mode": "pastNumberOfDays", "numberOfDays": 7}],
+    }
+
+    assert window({"mode": "nextNumberOfDays", "numberOfDays": 3}, today) == (
+        date(2026, 7, 1),
+        date(2026, 7, 3),
+    )
+    assert window({"mode": "pastWeek"}, today) == (date(2026, 6, 24), today)
+    exact = {"mode": "exactDate", "exactDate": "2026-07-03"}
+    same = {"operator": "=", "operands": ["fldD", exact]}
+    assert formula(same, {}) == "IS_SAME({fldD}, '2026-07-03', 'day')"
+    assert formula(tree, {}, today) == (
+        "AND(NOT(IS_BEFORE({fldD}, '2026-06-24')), NOT(IS_AFTER({fldD}, '2026-07-01')))"
+    )
+
+
+def test_a_filter_with_no_operator_ands_its_operands():
+    tree = {"operands": [{"operator": "=", "operands": ["fldS", "selOpen"]}]}
+
+    assert formula(tree, {"selOpen": "Open"}) == "AND({fldS} = 'Open')"
+
+
+def test_an_airtable_select_answers_with_its_choice():
+    table = {
+        "fields": [
+            {
+                "name": "Status",
+                "type": "singleSelect",
+                "options": {
+                    "choices": [
+                        {
+                            "id": "selOpen",
+                            "name": "Open",
+                            "color": "blueLight2",
+                        }
+                    ]
+                },
+            },
+            {"name": "Notes", "type": "multilineText"},
+        ]
+    }
+    record = {"id": "rec1", "fields": {"Status": "Open", "Notes": "Open"}}
+
+    shown = rendered(record, choices_of(table))
+
+    assert shown["fields"] == {
+        "Status": {"id": "selOpen", "name": "Open", "color": "blueLight2"},
+        "Notes": "Open",
+    }
+
+
+def test_an_airtable_search_ranks_whole_words_then_age_and_forgives_a_typo():
+    records = [
+        {"id": "recOld", "createdTime": "2026-01-01T00:00:00.000Z"},
+        {"id": "recNew", "createdTime": "2026-02-01T00:00:00.000Z"},
+        {"id": "recWord", "createdTime": "2026-03-01T00:00:00.000Z"},
+    ]
+    texts = {
+        "recOld": ["mesa vistas 4a"],
+        "recNew": ["mesa vistas 12a"],
+        "recWord": ["mesa vista 4a"],
+    }
+
+    assert search_tokens('"Mesa Vista" 4A, unit.') == [
+        "mesa vista",
+        "4a",
+        "unit",
+    ]
+    assert [r["id"] for r in ranked(records, texts, ["vista"])] == [
+        "recWord",
+        "recOld",
+        "recNew",
+    ]
+    assert [r["id"] for r in ranked(records, texts, ["vistx", "4a"])] == [
+        "recWord"
+    ]
+    assert ranked(records, texts, ["palmas"]) == []
+
+
+def test_a_hubspot_record_gets_the_id_the_benchmarks_server_mints():
+    minter = Minter()
+
+    deal = minter.mint("object", "object:deal_f6283b5c04379a67bfd00025")
+    again = Minter().mint("object", "object:deal_f6283b5c04379a67bfd00025")
+
+    assert deal == again == 470988055050
+    assert (
+        minter.mint("object", "object:deal_f6283b5c04379a67bfd00025") != deal
+    )
+
+
+def test_a_google_service_rosters_everyone_its_data_names():
+    drive = {
+        "drive_users": [{"email": "Pat@Example.com"}],
+        "drive_files": [
+            {
+                "owner_email": " pat@example.com",
+                "shared_with_emails": ["sam@example.com", "SAM@example.com"],
+            },
+            {"owner_email": "lee@example.com", "shared_with_emails": None},
+        ],
+    }
+    docs = {
+        "docs_documents": [
+            {"owner_email": "kim@example.com", "shared_with_emails": []}
+        ]
+    }
+
+    assert roster.rows(GDrive.accounts(drive)) == {
+        "pat@example.com": "Pat@Example.com",
+        "sam@example.com": "sam@example.com",
+        "lee@example.com": "lee@example.com",
+    }
+    assert list(GDocs.accounts(docs)) == ["kim@example.com"]
+    assert list(GSheets.accounts({})) == []
+
+
+def test_the_roster_is_kept_in_the_schema_the_env_gives_the_service():
+    url = (
+        "postgresql://u:p@servicedb:5432/agentenv"
+        "?options=-c%20search_path%3D%22gdrive%22,public"
+    )
+
+    assert roster.database(url) == (
+        "postgresql://u:p@servicedb:5432/agentenv",
+        "gdrive",
+    )
+
+
+async def test_a_service_outside_an_env_keeps_no_roster(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    assert await roster.record("gdrive", ["pat@example.com"]) == 0
