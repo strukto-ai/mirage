@@ -1,4 +1,4 @@
-use crate::glob::CompiledGlob;
+use crate::utils::glob::CompiledGlob;
 
 use super::{LinkCandidate, LinkState, LinkStep, Mode, PathScope, Text, VarScope, Visibility};
 

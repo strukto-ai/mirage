@@ -486,7 +486,7 @@ describe('office under max_memory', () => {
 it('hands help the catalog the build wrapped, byte for byte', async () => {
   const built = readFileSync(
     new URL(
-      '../../../../../../../../rust/mirage-rs/src/cli/office/help/catalog.bin',
+      '../../../../../../../../rust/mirage-rs/src/commands/cli/builtin/office/help/catalog.bin',
       import.meta.url,
     ),
   )

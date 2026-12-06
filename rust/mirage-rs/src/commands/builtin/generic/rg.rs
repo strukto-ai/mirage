@@ -1,0 +1,5706 @@
+// Adapted from grep-searcher 0.1.14, grep-printer 0.2.2, and grep-matcher 0.1.7.
+// https://github.com/BurntSushi/ripgrep/tree/14.1.1/crates
+// Licensed under MIT. See licenses/third_party/ripgrep.txt.
+use std::collections::VecDeque;
+use std::ops::{Deref, Range};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::commands::builtin::rg_matcher::{
+    CaptureRequirement, LineFinder, Matches, NextLine, Options, Program, Search, line_start,
+};
+use crate::utils::utf8::Validator as Utf8;
+use crate::{Stream, StreamError, constants::WORK, parse_config};
+
+const INPUT_LIMIT: usize = 96 * 1024;
+
+/// Which regex engine runs the patterns: Rust's, PCRE2's (-P), or Rust's
+/// with PCRE2 taking any pattern it refuses (--engine auto).
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+enum Engine {
+    #[default]
+    Default,
+    Pcre2,
+    Auto,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Config {
+    pattern: String,
+    never_match: bool,
+    engine: Engine,
+    ignore_case: bool,
+    smart_case: bool,
+    whole_word: bool,
+    line_regexp: bool,
+    fixed_string: bool,
+    unicode: bool,
+    ban_nul: bool,
+    multiline: bool,
+    multiline_dotall: bool,
+    crlf: bool,
+    null_data: bool,
+    invert: bool,
+    line_numbers: bool,
+    column: bool,
+    vimgrep: bool,
+    byte_offsets: bool,
+    only_matching: bool,
+    #[serde(deserialize_with = "template_bytes")]
+    replace: Option<Arc<Vec<u8>>>,
+    trim: bool,
+    #[serde(deserialize_with = "crate::saturating_u64_opt")]
+    max_columns: Option<u64>,
+    max_columns_preview: bool,
+    null: bool,
+    quiet: bool,
+    count_only: bool,
+    count_matches: bool,
+    include_zero: bool,
+    files_only: bool,
+    files_without_match: bool,
+    heading: bool,
+    passthru: bool,
+    #[serde(deserialize_with = "crate::saturating_u64_opt")]
+    max_count: Option<u64>,
+    stop_on_nonmatch: bool,
+    stats: bool,
+    json: bool,
+    #[serde(deserialize_with = "crate::saturating_u64")]
+    context_after: u64,
+    #[serde(deserialize_with = "crate::saturating_usize")]
+    context_before: usize,
+    #[serde(deserialize_with = "crate::latin1_opt")]
+    context_separator: Option<Vec<u8>>,
+    #[serde(deserialize_with = "crate::latin1")]
+    field_match_separator: Vec<u8>,
+    #[serde(deserialize_with = "crate::latin1")]
+    field_context_separator: Vec<u8>,
+    #[serde(deserialize_with = "crate::saturating_usize_opt")]
+    regex_size_limit: Option<usize>,
+    #[serde(deserialize_with = "crate::saturating_usize_opt")]
+    dfa_size_limit: Option<usize>,
+    #[serde(skip)]
+    max_capture_name: usize,
+    /// `replace` read once, for a replaced line written whole.
+    #[serde(skip)]
+    template: Option<Template>,
+    #[serde(skip)]
+    record_context: bool,
+    /// PCRE2 searches: -P, or --engine auto past a refusal.
+    #[serde(skip)]
+    pcre: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            pattern: String::new(),
+            never_match: false,
+            engine: Engine::Default,
+            ignore_case: false,
+            smart_case: false,
+            whole_word: false,
+            line_regexp: false,
+            fixed_string: false,
+            unicode: true,
+            ban_nul: true,
+            multiline: false,
+            multiline_dotall: false,
+            crlf: false,
+            null_data: false,
+            invert: false,
+            line_numbers: false,
+            column: false,
+            vimgrep: false,
+            byte_offsets: false,
+            only_matching: false,
+            replace: None,
+            trim: false,
+            max_columns: None,
+            max_columns_preview: false,
+            null: false,
+            quiet: false,
+            count_only: false,
+            count_matches: false,
+            include_zero: false,
+            files_only: false,
+            files_without_match: false,
+            heading: false,
+            passthru: false,
+            max_count: None,
+            stop_on_nonmatch: false,
+            stats: false,
+            json: false,
+            context_after: 0,
+            context_before: 0,
+            context_separator: Some(b"--".to_vec()),
+            field_match_separator: b":".to_vec(),
+            field_context_separator: b"-".to_vec(),
+            regex_size_limit: None,
+            dfa_size_limit: None,
+            max_capture_name: 0,
+            template: None,
+            record_context: false,
+            pcre: false,
+        }
+    }
+}
+
+impl Config {
+    fn terminator(&self) -> u8 {
+        if self.null_data { 0 } else { b'\n' }
+    }
+    fn end(&self) -> &'static [u8] {
+        if self.null_data {
+            b"\0"
+        } else if self.crlf {
+            b"\r\n"
+        } else {
+            b"\n"
+        }
+    }
+    fn context(&self) -> bool {
+        !self.summary() && !self.passthru && (self.context_before > 0 || self.context_after > 0)
+    }
+    fn summary(&self) -> bool {
+        self.quiet
+            || self.count_only
+            || self.count_matches
+            || self.files_only
+            || self.files_without_match
+    }
+    fn counts(&self) -> bool {
+        self.stats || self.json
+    }
+    fn granular(&self) -> bool {
+        self.column || self.vimgrep || self.replace.is_some() || self.only_matching
+    }
+    /// Whether the output reads every match of a selected line rather than
+    /// whether it has one, which decides how far a -P search goes on it:
+    /// -q and the file listings stop at a match unless a count needs more.
+    fn needs_every_match(&self) -> bool {
+        if self.quiet {
+            self.counts()
+        } else if self.files_only || self.files_without_match {
+            self.counts() || self.count_matches
+        } else {
+            self.granular() || self.counts() || self.count_matches
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Begin {
+    #[serde(deserialize_with = "crate::latin1")]
+    name: Vec<u8>,
+    #[serde(deserialize_with = "crate::latin1_opt")]
+    label: Option<Vec<u8>>,
+    binary_mode: String,
+    #[serde(default = "auto_encoding")]
+    encoding: String,
+    pipe: bool,
+    /// The input's size where the host knows it: a multiline search makes
+    /// its haystack that big at the first read.
+    size: Option<u64>,
+}
+
+fn auto_encoding() -> String {
+    "auto".to_owned()
+}
+
+#[derive(Default, Serialize)]
+struct Tally {
+    selected: bool,
+    binary: bool,
+    skipped: bool,
+    matches: u64,
+    matched_lines: u64,
+    searched: u64,
+    nul: Option<u64>,
+    /// What ended the search early, in ripgrep's words: a -P search that
+    /// gave up at the backtracking limit.
+    error: Option<&'static str>,
+}
+
+#[derive(Clone)]
+struct Record<D = Arc<Vec<u8>>, M = Arc<Matches>> {
+    data: D,
+    content: Range<usize>,
+    full_end: usize,
+    number: u64,
+    offset: u64,
+    cr: bool,
+    terminated: bool,
+    matches: M,
+    found: Range<usize>,
+    matched: bool,
+}
+
+type OwnedRecord = Record<Vec<u8>, Matches>;
+
+impl<D, M> Record<D, M> {
+    fn hit(&self, invert: bool) -> bool {
+        self.matched != invert
+    }
+}
+
+impl OwnedRecord {
+    fn share(self) -> Record {
+        Record {
+            data: Arc::new(self.data),
+            content: self.content,
+            full_end: self.full_end,
+            number: self.number,
+            offset: self.offset,
+            cr: self.cr,
+            terminated: self.terminated,
+            matches: Arc::new(self.matches),
+            found: self.found,
+            matched: self.matched,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Line {
+    start: usize,
+    end: usize,
+    full_end: usize,
+    cr: bool,
+}
+
+/// The bit of a line's end in `Lines` that marks a CR before its
+/// terminator under --crlf; no haystack reaches that far.
+const CR_LINE: usize = 1 << (usize::BITS - 1);
+
+/// The lines of a multiline haystack, each held as where it ends past its
+/// terminator, with `CR_LINE` set where a CR comes before that terminator
+/// under --crlf. With `open`, the last one runs to the haystack's end
+/// unterminated.
+#[derive(Default)]
+struct Lines {
+    ends: Vec<usize>,
+    open: bool,
+}
+
+impl Lines {
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+    fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+    fn get(&self, index: usize) -> Line {
+        let start = index
+            .checked_sub(1)
+            .map_or(0, |previous| self.ends[previous] & !CR_LINE);
+        let full_end = self.ends[index] & !CR_LINE;
+        let cr = self.ends[index] & CR_LINE != 0;
+        let end = if self.open && index + 1 == self.ends.len() {
+            full_end
+        } else {
+            full_end - 1 - usize::from(cr)
+        };
+        Line {
+            start,
+            end,
+            full_end,
+            cr,
+        }
+    }
+    /// The line holding byte `at`, the last one past them all.
+    fn containing(&self, at: usize) -> usize {
+        let Some(last) = self.ends.len().checked_sub(1) else {
+            return 0;
+        };
+        self.ends[..last].partition_point(|&end| end & !CR_LINE <= at)
+    }
+}
+
+/// The ends of the lines found so far in a multiline haystack, as `Lines`
+/// holds them, and where the search for the next one stands, so finding
+/// them stops at a budget and goes on as the haystack grows.
+struct LineScan {
+    ends: Buffer<usize>,
+    at: usize,
+    line_start: usize,
+}
+
+impl Default for LineScan {
+    fn default() -> Self {
+        Self {
+            ends: Buffer::new(),
+            at: 0,
+            line_start: 0,
+        }
+    }
+}
+
+impl LineScan {
+    /// Find the lines of `data` past where this scan stands, a budget's
+    /// worth a call; true once it has reached the end of `data`.
+    fn scan(&mut self, data: &[u8], terminator: u8, crlf: bool, budget: &mut usize) -> bool {
+        while self.at < data.len() && *budget > 0 {
+            if !self.ends.reserve(1, budget) || *budget == 0 {
+                return false;
+            }
+            let room = self.ends.values.capacity() - self.ends.values.len();
+            let from = self.at;
+            let reach = data.len().min(from.saturating_add(*budget));
+            let mut end = reach;
+            let mut taken = 0;
+            for offset in memchr::memchr_iter(terminator, &data[from..reach]) {
+                let at = from + offset;
+                let cr = crlf && at > self.line_start && data[at - 1] == b'\r';
+                self.ends
+                    .values
+                    .push((at + 1) | if cr { CR_LINE } else { 0 });
+                self.line_start = at + 1;
+                taken += 1;
+                if taken == room {
+                    end = at + 1;
+                    break;
+                }
+            }
+            *budget -= end - from;
+            self.at = end;
+        }
+        self.at >= data.len()
+    }
+    /// The lines of a haystack `len` bytes long once this scan has reached
+    /// its end, the last unterminated where the haystack does not end in a
+    /// terminator; None when the budget runs out first.
+    fn finish(&mut self, len: usize, budget: &mut usize) -> Option<Lines> {
+        let open = self.line_start < len;
+        if open {
+            if !self.ends.reserve(1, budget) || *budget == 0 {
+                return None;
+            }
+            *budget -= 1;
+            self.ends.values.push(len);
+        }
+        Some(Lines {
+            ends: self.ends.take(),
+            open,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Region {
+    first: usize,
+    last: usize,
+    from: usize,
+    to: usize,
+}
+
+enum Piece {
+    Bytes {
+        data: Arc<Vec<u8>>,
+        range: Range<usize>,
+    },
+    Json {
+        data: Arc<Vec<u8>>,
+        range: Range<usize>,
+        scan: usize,
+        valid: Utf8,
+        stage: u8,
+    },
+}
+
+impl Piece {
+    fn bytes(data: Vec<u8>) -> Self {
+        let end = data.len();
+        Self::Bytes {
+            data: Arc::new(data),
+            range: 0..end,
+        }
+    }
+    fn slice(data: Arc<Vec<u8>>, range: Range<usize>) -> Self {
+        Self::Bytes { data, range }
+    }
+    fn json(data: Arc<Vec<u8>>, range: Range<usize>) -> Self {
+        let scan = range.start;
+        Self::Json {
+            data,
+            range,
+            scan,
+            valid: Utf8::default(),
+            stage: 0,
+        }
+    }
+    fn poll(&mut self, out: &mut Vec<u8>, budget: &mut usize) -> bool {
+        match self {
+            Self::Bytes { data, range } => {
+                let end = range.end.min(range.start.saturating_add(*budget));
+                out.extend_from_slice(&data[range.start..end]);
+                *budget -= end - range.start;
+                range.start = end;
+                range.start == range.end
+            }
+            Self::Json {
+                data,
+                range,
+                scan,
+                valid,
+                stage,
+            } => {
+                if *stage == 0 {
+                    let end = range.end.min(scan.saturating_add(*budget));
+                    for &byte in &data[*scan..end] {
+                        valid.push(byte);
+                    }
+                    *budget -= end - *scan;
+                    *scan = end;
+                    if end < range.end {
+                        return false;
+                    }
+                    let prefix = if valid.invalid || valid.left != 0 {
+                        b"{\"bytes\":\"".as_slice()
+                    } else {
+                        b"{\"text\":\""
+                    };
+                    if *budget < prefix.len() {
+                        return false;
+                    }
+                    out.extend_from_slice(prefix);
+                    *budget -= prefix.len();
+                    *stage = 1;
+                }
+                let binary = valid.invalid || valid.left != 0;
+                while range.start < range.end && *budget >= 8 {
+                    if binary {
+                        let len = (range.end - range.start).min(3);
+                        let group = &data[range.start..range.start + len];
+                        out.extend_from_slice(
+                            &crate::commands::builtin::generic::base64::encode_group(group),
+                        );
+                        range.start += len;
+                        *budget -= 4;
+                    } else {
+                        let byte = data[range.start];
+                        match byte {
+                            b'"' => out.extend_from_slice(b"\\\""),
+                            b'\\' => out.extend_from_slice(b"\\\\"),
+                            8 => out.extend_from_slice(b"\\b"),
+                            9 => out.extend_from_slice(b"\\t"),
+                            10 => out.extend_from_slice(b"\\n"),
+                            12 => out.extend_from_slice(b"\\f"),
+                            13 => out.extend_from_slice(b"\\r"),
+                            0..=31 => {
+                                const HEX: &[u8; 16] = b"0123456789abcdef";
+                                out.extend_from_slice(&[
+                                    b'\\',
+                                    b'u',
+                                    b'0',
+                                    b'0',
+                                    HEX[(byte >> 4) as usize],
+                                    HEX[(byte & 15) as usize],
+                                ]);
+                            }
+                            _ => out.push(byte),
+                        }
+                        range.start += 1;
+                        *budget -= 6;
+                    }
+                }
+                if range.start < range.end || *budget < 2 {
+                    return false;
+                }
+                out.extend_from_slice(b"\"}");
+                *budget -= 2;
+                true
+            }
+        }
+    }
+}
+
+struct Buffer<T: Copy> {
+    values: Vec<T>,
+    previous: Option<Vec<T>>,
+    start: usize,
+}
+
+impl<T: Copy> Buffer<T> {
+    fn new() -> Self {
+        Self {
+            values: Vec::new(),
+            previous: None,
+            start: 0,
+        }
+    }
+
+    fn reserve(&mut self, additional: usize, budget: &mut usize) -> bool {
+        loop {
+            if self.previous.is_none() {
+                if self.values.capacity().saturating_sub(self.values.len()) >= additional {
+                    return true;
+                }
+                let capacity = self
+                    .len()
+                    .saturating_mul(2)
+                    .saturating_add(additional)
+                    .max(64);
+                self.previous = Some(std::mem::replace(
+                    &mut self.values,
+                    Vec::with_capacity(capacity),
+                ));
+            }
+            let previous = self.previous.as_ref().unwrap();
+            let start = self.start + self.values.len();
+            let end = previous.len().min(start.saturating_add(*budget));
+            let copied = end - start;
+            self.values.extend_from_slice(&previous[start..end]);
+            *budget -= copied;
+            if end < previous.len() {
+                return false;
+            }
+            self.previous = None;
+            self.start = 0;
+        }
+    }
+
+    fn append(&mut self, input: &[T], budget: &mut usize) -> usize {
+        if !self.reserve(input.len(), budget) {
+            return 0;
+        }
+        let count = input.len().min(*budget);
+        self.values.extend_from_slice(&input[..count]);
+        *budget -= count;
+        count
+    }
+
+    fn take(&mut self) -> Vec<T> {
+        debug_assert!(self.previous.is_none());
+        debug_assert_eq!(self.start, 0);
+        std::mem::take(&mut self.values)
+    }
+
+    fn consume(&mut self, count: usize) {
+        debug_assert!(self.previous.is_none());
+        debug_assert!(count <= self.len());
+        self.start += count;
+        if self.start == self.values.len() {
+            self.values.clear();
+            self.start = 0;
+        }
+    }
+}
+
+impl<T: Copy> Deref for Buffer<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &Self::Target {
+        &self.previous.as_deref().unwrap_or(&self.values)[self.start..]
+    }
+}
+
+struct Reference {
+    dollar: usize,
+    start: usize,
+    at: usize,
+    brace: bool,
+    number: Option<u32>,
+}
+
+/// Capture-reference grammar follows grep-matcher 0.1.7 interpolate.rs.
+/// Matching and printer selection follow grep-searcher 0.1.14 and grep-printer 0.2.2.
+/// The MIT copyright and license notice accompanies this module.
+struct Replacement {
+    record: Record,
+    range: Range<usize>,
+    found: Range<usize>,
+    template: Arc<Vec<u8>>,
+    index: usize,
+    position: usize,
+    template_at: usize,
+    copied: Option<Range<usize>>,
+    stage: u8,
+    out: Buffer<u8>,
+    spans: Buffer<(usize, usize)>,
+    span_start: usize,
+    reference: Option<Reference>,
+    max_capture_name: usize,
+}
+
+impl Replacement {
+    fn new(
+        record: Record,
+        template: Arc<Vec<u8>>,
+        range: Range<usize>,
+        found: Range<usize>,
+        max_capture_name: usize,
+    ) -> Self {
+        Self {
+            index: found.start,
+            position: range.start,
+            record,
+            range,
+            found,
+            template,
+            template_at: 0,
+            copied: None,
+            stage: 0,
+            out: Buffer::new(),
+            spans: Buffer::new(),
+            span_start: 0,
+            reference: None,
+            max_capture_name,
+        }
+    }
+    fn append(&mut self, range: &mut Range<usize>, budget: &mut usize) {
+        let end = range.end.min(range.start.saturating_add(*budget));
+        range.start += self.out.append(&self.record.data[range.start..end], budget);
+    }
+    fn poll(&mut self, program: &Program, budget: &mut usize) -> bool {
+        while *budget > 0 {
+            if !self.out.reserve(1, budget) || !self.spans.reserve(1, budget) || *budget == 0 {
+                return false;
+            }
+            if let Some(mut range) = self.copied.take() {
+                self.append(&mut range, budget);
+                if !range.is_empty() {
+                    self.copied = Some(range);
+                    return false;
+                }
+                if *budget == 0 {
+                    return false;
+                }
+            }
+            if self.index >= self.found.end {
+                if self.position < self.range.end {
+                    self.copied = Some(self.position..self.range.end);
+                    self.position = self.range.end;
+                    continue;
+                }
+                return true;
+            }
+            let mat = &self.record.matches[self.index];
+            if self.stage == 0 {
+                self.copied = Some(self.position..mat.start);
+                self.position = mat.end;
+                self.stage = 1;
+                self.template_at = 0;
+                self.span_start = self.out.len() + self.copied.as_ref().map_or(0, Range::len);
+                continue;
+            }
+            if let Some(mut reference) = self.reference.take() {
+                while reference.at < self.template.len() && *budget > 0 {
+                    let byte = self.template[reference.at];
+                    if !byte.is_ascii_alphanumeric() && byte != b'_' {
+                        break;
+                    }
+                    reference.number = reference.number.and_then(|n| {
+                        if !byte.is_ascii_digit() {
+                            return None;
+                        }
+                        n.checked_mul(10)?.checked_add((byte - b'0') as u32)
+                    });
+                    reference.at += 1;
+                    *budget -= 1;
+                }
+                if *budget == 0 {
+                    self.reference = Some(reference);
+                    return false;
+                }
+                if reference.at == reference.start
+                    || reference.brace && self.template.get(reference.at) != Some(&b'}')
+                {
+                    self.out.values.push(b'$');
+                    self.template_at = reference.dollar + 1;
+                } else {
+                    let capture = reference.number.map(|n| n as usize).or_else(|| {
+                        if reference.at - reference.start > self.max_capture_name {
+                            return None;
+                        }
+                        std::str::from_utf8(&self.template[reference.start..reference.at])
+                            .ok()
+                            .and_then(|name| program.capture_index(name))
+                    });
+                    self.copied = capture
+                        .and_then(|i| self.record.matches.capture(self.index, i))
+                        .map(|(a, b)| a..b);
+                    self.template_at = reference.at + usize::from(reference.brace);
+                }
+                *budget -= 1;
+                continue;
+            }
+            if self.template_at >= self.template.len() {
+                self.spans.values.push((self.span_start, self.out.len()));
+                self.index += 1;
+                self.stage = 0;
+                *budget -= 1;
+                continue;
+            }
+            let at = self.template_at;
+            let byte = self.template[at];
+            if byte != b'$' {
+                self.out.values.push(byte);
+                self.template_at += 1;
+                *budget -= 1;
+                continue;
+            }
+            if self.template.get(at + 1) == Some(&b'$') {
+                self.out.values.push(b'$');
+                self.template_at += 2;
+                *budget -= 1;
+                continue;
+            }
+            let brace = self.template.get(at + 1) == Some(&b'{');
+            let start = at + if brace { 2 } else { 1 };
+            self.reference = Some(Reference {
+                dollar: at,
+                start,
+                at: start,
+                brace,
+                number: Some(0),
+            });
+            *budget -= 1;
+        }
+        false
+    }
+}
+
+/// A replacement template read once, as `Replacement` reads it a match at
+/// a time: the bytes it copies and the groups it names, each name taken to
+/// its group's number, so a replaced line that fits a step is written whole.
+struct Template {
+    bytes: Arc<Vec<u8>>,
+    parts: Vec<TemplatePart>,
+}
+
+#[derive(Clone, Copy)]
+enum TemplatePart {
+    /// The template's own bytes, `start..end`.
+    Bytes(usize, usize),
+    /// What the group matched, or nothing for a group the pattern lacks or
+    /// the match leaves unset.
+    Group(Option<usize>),
+}
+
+impl Template {
+    fn new(bytes: Arc<Vec<u8>>, program: &Program, max_capture_name: usize) -> Self {
+        let template = bytes.as_slice();
+        let mut parts = Vec::new();
+        let (mut at, mut from) = (0, 0);
+        while at < template.len() {
+            if template[at] != b'$' {
+                at += 1;
+                continue;
+            }
+            if template.get(at + 1) == Some(&b'$') {
+                parts.push(TemplatePart::Bytes(from, at + 1));
+                at += 2;
+                from = at;
+                continue;
+            }
+            let brace = template.get(at + 1) == Some(&b'{');
+            let start = at + if brace { 2 } else { 1 };
+            let mut end = start;
+            let mut number = Some(0u32);
+            while end < template.len()
+                && (template[end].is_ascii_alphanumeric() || template[end] == b'_')
+            {
+                let byte = template[end];
+                number = number.and_then(|n| {
+                    if !byte.is_ascii_digit() {
+                        return None;
+                    }
+                    n.checked_mul(10)?.checked_add(u32::from(byte - b'0'))
+                });
+                end += 1;
+            }
+            if end == start || brace && template.get(end) != Some(&b'}') {
+                at += 1;
+                continue;
+            }
+            if at > from {
+                parts.push(TemplatePart::Bytes(from, at));
+            }
+            let group = number.map(|n| n as usize).or_else(|| {
+                if end - start > max_capture_name {
+                    return None;
+                }
+                std::str::from_utf8(&template[start..end])
+                    .ok()
+                    .and_then(|name| program.capture_index(name))
+            });
+            parts.push(TemplatePart::Group(group));
+            at = end + usize::from(brace);
+            from = at;
+        }
+        if template.len() > from {
+            parts.push(TemplatePart::Bytes(from, template.len()));
+        }
+        Self { bytes, parts }
+    }
+
+    /// The bytes the match at `index` is replaced with, none past `usize`.
+    fn len(&self, matches: &Matches, index: usize) -> Option<usize> {
+        self.parts.iter().try_fold(0usize, |total, part| {
+            total.checked_add(match *part {
+                TemplatePart::Bytes(start, end) => end - start,
+                TemplatePart::Group(group) => group
+                    .and_then(|group| matches.capture(index, group))
+                    .map_or(0, |(start, end)| end - start),
+            })
+        })
+    }
+
+    /// The work replacing `matches` matches takes: a unit for each match,
+    /// and one for each part it reads, whether the part writes bytes or not.
+    fn work(&self, matches: usize) -> Option<usize> {
+        matches.checked_mul(self.parts.len() + 1)
+    }
+
+    /// Write what the match at `index` of `data` is replaced with.
+    fn write(&self, data: &[u8], matches: &Matches, index: usize, out: &mut Vec<u8>) {
+        for part in &self.parts {
+            match *part {
+                TemplatePart::Bytes(start, end) => out.extend_from_slice(&self.bytes[start..end]),
+                TemplatePart::Group(group) => {
+                    if let Some((start, end)) =
+                        group.and_then(|group| matches.capture(index, group))
+                    {
+                        out.extend_from_slice(&data[start..end]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn template_bytes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Arc<Vec<u8>>>, D::Error> {
+    crate::latin1_opt(deserializer).map(|bytes| bytes.map(Arc::new))
+}
+
+enum Spans {
+    None,
+    One(usize, usize),
+    Matches(Arc<Matches>, Range<usize>),
+    Replaced(Arc<Vec<(usize, usize)>>),
+}
+
+impl Spans {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::None => true,
+            Self::One(start, end) => {
+                debug_assert!(end >= start);
+                false
+            }
+            Self::Matches(_, range) => range.is_empty(),
+            Self::Replaced(spans) => spans.is_empty(),
+        }
+    }
+    fn remaining(&self, from: usize, to: usize) -> usize {
+        match self {
+            Self::None => 0,
+            Self::One(start, _) => usize::from(from <= *start && *start < to),
+            Self::Matches(matches, range) => {
+                let spans = &matches[range.clone()];
+                spans.partition_point(|m| m.start < to) - spans.partition_point(|m| m.start < from)
+            }
+            Self::Replaced(spans) => {
+                spans.partition_point(|&(s, _)| s < to) - spans.partition_point(|&(s, _)| s < from)
+            }
+        }
+    }
+}
+
+struct Printed {
+    data: Arc<Vec<u8>>,
+    range: Range<usize>,
+    number: u64,
+    column: Option<u64>,
+    offset: u64,
+    selected: bool,
+    terminated: bool,
+    cr: bool,
+    use_configured_ending: bool,
+    spans: Spans,
+    count: usize,
+    trim_at: usize,
+    omit_empty: bool,
+    preview_at: usize,
+    preview_chars: u64,
+    grapheme: Option<crate::commands::builtin::rg_grapheme::Grapheme>,
+    stage: u8,
+}
+
+impl Printed {
+    fn plain(record: &Record, selected: bool, column: Option<u64>) -> Self {
+        Self {
+            data: record.data.clone(),
+            range: record.content.clone(),
+            number: record.number,
+            column,
+            offset: record.offset,
+            selected,
+            terminated: record.terminated,
+            cr: record.cr,
+            use_configured_ending: false,
+            spans: Spans::None,
+            count: 0,
+            trim_at: record.content.start,
+            omit_empty: false,
+            preview_at: record.content.start,
+            preview_chars: 0,
+            grapheme: None,
+            stage: 0,
+        }
+    }
+    fn poll(
+        &mut self,
+        config: &Config,
+        label: &Option<Vec<u8>>,
+        pieces: &mut VecDeque<Piece>,
+        budget: &mut usize,
+    ) -> bool {
+        if self.stage == 0 {
+            if config.trim {
+                while self.trim_at < self.range.end
+                    && *budget > 0
+                    && matches!(self.data[self.trim_at], b'\t'..=b'\r' | b' ')
+                {
+                    self.trim_at += 1;
+                    *budget -= 1;
+                }
+                if *budget == 0 {
+                    return false;
+                }
+            }
+            // A trim that began ahead of the piece, at the start of its
+            // line, takes only what of the line's own leading whitespace
+            // the piece holds.
+            self.range.start = self.range.start.max(self.trim_at);
+            self.preview_at = self.range.start;
+            self.stage = 1;
+            if self.omit_empty && self.range.is_empty() {
+                return true;
+            }
+        }
+        let exceeded = config.max_columns.is_some_and(|limit| {
+            limit > 0
+                && self.range.len() as u64 + u64::from(self.terminated) + u64::from(self.cr) > limit
+        });
+        if exceeded && config.max_columns_preview {
+            let limit = config.max_columns.unwrap_or(0);
+            while self.preview_at < self.range.end && self.preview_chars < limit && *budget > 0 {
+                if self.grapheme.is_none() {
+                    self.grapheme = Some(crate::commands::builtin::rg_grapheme::Grapheme::new(
+                        &self.data,
+                        self.preview_at,
+                        self.range.end,
+                    ));
+                }
+                let Some(end) = self.grapheme.as_mut().unwrap().step(&self.data, budget) else {
+                    return false;
+                };
+                self.preview_at = end;
+                self.preview_chars += 1;
+                self.grapheme = None;
+            }
+            if self.preview_at < self.range.end && self.preview_chars < limit {
+                return false;
+            }
+        }
+        let sep = if self.selected {
+            &config.field_match_separator
+        } else {
+            &config.field_context_separator
+        };
+        let mut head = Vec::new();
+        if let Some(label) = label {
+            head.extend_from_slice(label);
+            head.extend_from_slice(if config.null { b"\0" } else { sep });
+        }
+        if config.line_numbers {
+            head.extend_from_slice(self.number.to_string().as_bytes());
+            head.extend_from_slice(sep);
+        }
+        if let Some(column) = self.column {
+            head.extend_from_slice(column.to_string().as_bytes());
+            head.extend_from_slice(sep);
+        }
+        if config.byte_offsets {
+            head.extend_from_slice(self.offset.to_string().as_bytes());
+            head.extend_from_slice(sep);
+        }
+        pieces.push_back(Piece::bytes(head));
+        if exceeded {
+            let granular = config.granular() && self.selected && !self.spans.is_empty();
+            if config.max_columns_preview {
+                pieces.push_back(Piece::slice(
+                    self.data.clone(),
+                    self.range.start..self.preview_at,
+                ));
+                if granular {
+                    let remaining = self.spans.remaining(self.preview_at, self.range.end);
+                    pieces.push_back(Piece::bytes(
+                        format!(
+                            " [... {remaining} more {}]",
+                            if remaining == 1 { "match" } else { "matches" }
+                        )
+                        .into_bytes(),
+                    ));
+                } else {
+                    pieces.push_back(Piece::bytes(b" [... omitted end of long line]".to_vec()));
+                }
+            } else {
+                let notice = if !granular || config.only_matching {
+                    if self.selected {
+                        b"[Omitted long matching line]".to_vec()
+                    } else {
+                        b"[Omitted long context line]".to_vec()
+                    }
+                } else {
+                    format!("[Omitted long line with {} matches]", self.count).into_bytes()
+                };
+                pieces.push_back(Piece::bytes(notice));
+            }
+            self.terminated = false;
+        } else {
+            pieces.push_back(Piece::slice(self.data.clone(), self.range.clone()));
+        }
+        pieces.push_back(Piece::bytes(
+            if config.crlf
+                && !config.null_data
+                && self.terminated
+                && !self.cr
+                && !self.use_configured_ending
+            {
+                b"\n".to_vec()
+            } else {
+                config.end().to_vec()
+            },
+        ));
+        true
+    }
+}
+
+struct JsonRecord {
+    record: Record,
+    selected: bool,
+    name: Arc<Vec<u8>>,
+    index: usize,
+    stage: u8,
+    base: usize,
+}
+
+impl JsonRecord {
+    fn poll(&mut self, config: &Config, pieces: &mut VecDeque<Piece>) -> bool {
+        if self.stage == 0 {
+            pieces.push_back(Piece::bytes(if self.selected {
+                b"{\"type\":\"match\",\"data\":{\"path\":".to_vec()
+            } else {
+                b"{\"type\":\"context\",\"data\":{\"path\":".to_vec()
+            }));
+            pieces.push_back(Piece::json(self.name.clone(), 0..self.name.len()));
+            pieces.push_back(Piece::bytes(b",\"lines\":".to_vec()));
+            pieces.push_back(Piece::json(
+                self.record.data.clone(),
+                self.record.content.start..self.record.full_end,
+            ));
+            let line = if config.line_numbers {
+                self.record.number.to_string()
+            } else {
+                "null".to_owned()
+            };
+            pieces.push_back(Piece::bytes(
+                format!(
+                    ",\"line_number\":{line},\"absolute_offset\":{},\"submatches\":[",
+                    self.record.offset
+                )
+                .into_bytes(),
+            ));
+            self.stage = 1;
+            return false;
+        }
+        if (self.selected != config.invert) && self.index < self.record.found.end {
+            let mat = &self.record.matches[self.index];
+            pieces.push_back(Piece::bytes(if self.index == self.record.found.start {
+                b"{\"match\":".to_vec()
+            } else {
+                b",{\"match\":".to_vec()
+            }));
+            pieces.push_back(Piece::json(self.record.data.clone(), mat.start..mat.end));
+            pieces.push_back(Piece::bytes(
+                format!(
+                    ",\"start\":{},\"end\":{}}}",
+                    mat.start - self.base,
+                    mat.end - self.base
+                )
+                .into_bytes(),
+            ));
+            self.index += 1;
+            return false;
+        }
+        pieces.push_back(Piece::bytes(b"]}}\n".to_vec()));
+        true
+    }
+}
+
+enum ContextMatches {
+    Pending,
+    Copy(Vec<u8>),
+    Search(Box<Search>),
+    Ready,
+}
+
+struct LineJob {
+    record: Record,
+    context_matches: ContextMatches,
+    selected: bool,
+    index: usize,
+    replacement: Option<Replacement>,
+    replaced: Option<Arc<Vec<u8>>>,
+    spans: Arc<Vec<(usize, usize)>>,
+    printed: Option<Printed>,
+    json: Option<JsonRecord>,
+    stage: u8,
+}
+
+impl LineJob {
+    fn new(record: Record, selected: bool) -> Self {
+        Self {
+            index: record.found.start,
+            record,
+            context_matches: ContextMatches::Pending,
+            selected,
+            replacement: None,
+            replaced: None,
+            spans: Arc::new(Vec::new()),
+            printed: None,
+            json: None,
+            stage: 0,
+        }
+    }
+    fn poll(
+        &mut self,
+        config: &Config,
+        program: &Program,
+        label: &Option<Vec<u8>>,
+        name: &Arc<Vec<u8>>,
+        pieces: &mut VecDeque<Piece>,
+        budget: &mut usize,
+    ) -> bool {
+        if matches!(self.context_matches, ContextMatches::Pending) {
+            self.context_matches = if config.multiline
+                && config.invert
+                && !self.selected
+                && (config.granular() || config.json)
+            {
+                ContextMatches::Copy(Vec::with_capacity(
+                    self.record.full_end - self.record.content.start,
+                ))
+            } else {
+                ContextMatches::Ready
+            };
+        }
+        if let ContextMatches::Copy(data) = &mut self.context_matches {
+            let from = self.record.content.start + data.len();
+            let end = self.record.full_end.min(from.saturating_add(*budget));
+            data.extend_from_slice(&self.record.data[from..end]);
+            *budget -= end - from;
+            if end < self.record.full_end {
+                return false;
+            }
+            self.context_matches =
+                ContextMatches::Search(Box::new(program.start(std::mem::take(data), true)));
+            return false;
+        }
+        if let ContextMatches::Search(search) = &mut self.context_matches {
+            if !search.step(program, budget) || *budget == 0 {
+                return false;
+            }
+            *budget -= 1;
+            let data = search.take_haystack();
+            let mut matches = search.take_matches();
+            if matches.last().is_some_and(|mat| mat.start >= data.len()) {
+                matches.pop();
+            }
+            self.record.content = 0..self.record.content.len();
+            self.record.full_end = data.len();
+            self.record.data = Arc::new(data);
+            self.record.found = 0..matches.len();
+            self.record.matches = Arc::new(matches);
+            self.index = 0;
+            self.context_matches = ContextMatches::Ready;
+            return false;
+        }
+        if config.json {
+            if self.json.is_none() {
+                self.json = Some(JsonRecord {
+                    record: self.record.clone(),
+                    selected: self.selected,
+                    name: name.clone(),
+                    index: self.record.found.start,
+                    stage: 0,
+                    base: self.record.content.start,
+                });
+            }
+            return self.json.as_mut().unwrap().poll(config, pieces);
+        }
+        if let Some(printed) = self.printed.as_mut() {
+            if !printed.poll(config, label, pieces, budget) {
+                return false;
+            }
+            self.printed = None;
+            return self.stage == 3;
+        }
+        let has_matches = (self.selected != config.invert) && !self.record.found.is_empty();
+        if self.stage == 0 && has_matches && config.replace.is_some() {
+            let end =
+                self.record.content.end + usize::from(self.record.cr && !self.record.terminated);
+            self.replacement = Some(Replacement::new(
+                self.record.clone(),
+                config.replace.clone().unwrap(),
+                self.record.content.start..end,
+                self.record.found.clone(),
+                config.max_capture_name,
+            ));
+            self.stage = 1;
+        }
+        if self.stage == 1 {
+            if !self.replacement.as_mut().unwrap().poll(program, budget) {
+                return false;
+            }
+            let mut result = self.replacement.take().unwrap();
+            self.replaced = Some(Arc::new(result.out.take()));
+            self.spans = Arc::new(result.spans.take());
+            self.stage = 2;
+        }
+        if config.only_matching
+            && (!self.selected || !config.invert)
+            && !self.record.found.is_empty()
+        {
+            if self.index >= self.record.found.end {
+                return true;
+            }
+            let mat = &self.record.matches[self.index];
+            let mut printed = Printed::plain(&self.record, self.selected, None);
+            let (start, end) = if let Some(data) = &self.replaced {
+                printed.data = data.clone();
+                self.spans[self.index - self.record.found.start]
+            } else {
+                (
+                    mat.start.min(self.record.content.end),
+                    mat.end.min(self.record.content.end),
+                )
+            };
+            let relative = if self.replaced.is_some() {
+                start
+            } else {
+                start - self.record.content.start
+            };
+            printed.range = start..end;
+            printed.trim_at = start;
+            printed.terminated = false;
+            printed.cr = false;
+            printed.offset = self.record.offset + relative as u64;
+            if config.column && self.selected {
+                printed.column = Some(relative as u64 + 1);
+            }
+            printed.spans = Spans::One(start, end);
+            printed.count = 1;
+            self.printed = Some(printed);
+            self.index += 1;
+            self.stage = if self.index >= self.record.found.end {
+                3
+            } else {
+                2
+            };
+            return false;
+        }
+        if self.stage == 0 {
+            self.stage = 2;
+        }
+        if self.stage == 2 {
+            let mut printed = Printed::plain(&self.record, self.selected, None);
+            printed.count = if has_matches && config.granular() {
+                self.record.found.len()
+            } else {
+                0
+            };
+            if let Some(data) = &self.replaced {
+                printed.data = data.clone();
+                printed.range = 0..data.len();
+                printed.trim_at = 0;
+                printed.terminated = false;
+                printed.cr = false;
+                printed.spans = Spans::Replaced(self.spans.clone());
+            } else if has_matches && config.granular() {
+                printed.spans =
+                    Spans::Matches(self.record.matches.clone(), self.record.found.clone());
+            }
+            let column_at = if config.vimgrep && has_matches {
+                let index = self.index - self.record.found.start;
+                if self.replaced.is_some() {
+                    self.spans[index].0
+                } else {
+                    self.record.matches[self.index].start - self.record.content.start
+                }
+            } else if has_matches {
+                if self.replaced.is_some() {
+                    self.spans[0].0
+                } else {
+                    self.record.matches[self.record.found.start].start - self.record.content.start
+                }
+            } else {
+                0
+            };
+            if config.column && self.selected && has_matches {
+                printed.column = Some(column_at as u64 + 1);
+            }
+            if config.vimgrep && self.selected && has_matches {
+                printed.offset += column_at as u64;
+            }
+            if config.vimgrep && self.selected && has_matches {
+                self.index += 1;
+                self.stage = if self.index >= self.record.found.end {
+                    3
+                } else {
+                    2
+                };
+            } else {
+                self.stage = 3;
+            }
+            self.printed = Some(printed);
+            return false;
+        }
+        self.stage == 3
+    }
+}
+
+enum Job {
+    Line(LineJob),
+    Region(RegionJob),
+}
+
+impl Job {
+    fn poll(
+        &mut self,
+        config: &Config,
+        program: &Program,
+        label: &Option<Vec<u8>>,
+        name: &Arc<Vec<u8>>,
+        pieces: &mut VecDeque<Piece>,
+        budget: &mut usize,
+    ) -> bool {
+        match self {
+            Self::Line(job) => job.poll(config, program, label, name, pieces, budget),
+            Self::Region(job) => job.poll(config, program, label, name, pieces, budget),
+        }
+    }
+}
+
+/// How far `--trim` has read into one line's leading whitespace, so the -o
+/// pieces of a line read it once between them.
+#[derive(Clone, Copy, Default)]
+struct LineTrim {
+    line: usize,
+    read_to: usize,
+}
+
+impl LineTrim {
+    /// Where the trim of a piece on the line that starts at `line` reads on
+    /// from.
+    fn resume(&mut self, line: usize) -> usize {
+        if self.line != line {
+            *self = Self {
+                line,
+                read_to: line,
+            };
+        }
+        self.read_to
+    }
+}
+
+struct RegionJob {
+    data: Arc<Vec<u8>>,
+    matches: Arc<Matches>,
+    lines: Arc<Lines>,
+    region: Region,
+    match_at: usize,
+    line_at: usize,
+    printed: Option<Printed>,
+    json: Option<JsonRecord>,
+    replacement: Option<Replacement>,
+    replaced: Option<Arc<Vec<u8>>>,
+    spans: Arc<Vec<(usize, usize)>>,
+    replacement_at: usize,
+    replacement_end: usize,
+    replacement_number: usize,
+    per_match_initialized: bool,
+    rendered_prefix_at: usize,
+    rendered_prefix_lines: usize,
+    rendered_line_at: usize,
+    trim: LineTrim,
+    /// The piece in hand trims on from `trim`, and moves it on when done.
+    trimming: bool,
+    stage: u8,
+}
+
+impl RegionJob {
+    fn new(multi: &Multi, mut region: Region) -> Self {
+        if multi
+            .matches
+            .get(region.to.saturating_sub(1))
+            .is_some_and(|m| m.start == multi.data.len() && m.end == m.start)
+        {
+            region.to -= 1;
+        }
+        Self {
+            data: multi.data.clone(),
+            matches: multi.matches.clone(),
+            lines: multi.lines.clone(),
+            region,
+            match_at: region.from,
+            line_at: region.first,
+            printed: None,
+            json: None,
+            replacement: None,
+            replaced: None,
+            spans: Arc::new(Vec::new()),
+            replacement_at: 0,
+            replacement_end: 0,
+            replacement_number: 0,
+            per_match_initialized: false,
+            rendered_prefix_at: 0,
+            rendered_prefix_lines: 0,
+            rendered_line_at: 0,
+            trim: LineTrim::default(),
+            trimming: false,
+            stage: 0,
+        }
+    }
+    fn record(&self, index: usize) -> Record {
+        let line = self.lines.get(index);
+        Record {
+            data: self.data.clone(),
+            content: line.start..line.end,
+            full_end: line.full_end,
+            number: index as u64 + 1,
+            offset: line.start as u64,
+            cr: line.cr,
+            terminated: line.full_end > line.end + usize::from(line.cr),
+            matches: self.matches.clone(),
+            found: 0..0,
+            matched: false,
+        }
+    }
+    fn containing_line(&self, at: usize) -> usize {
+        self.lines.containing(at)
+    }
+    fn poll(
+        &mut self,
+        config: &Config,
+        program: &Program,
+        label: &Option<Vec<u8>>,
+        name: &Arc<Vec<u8>>,
+        pieces: &mut VecDeque<Piece>,
+        budget: &mut usize,
+    ) -> bool {
+        if let Some(printed) = self.printed.as_mut() {
+            if !printed.poll(config, label, pieces, budget) {
+                return false;
+            }
+            if std::mem::take(&mut self.trimming) {
+                self.trim.read_to = printed.trim_at;
+            }
+            self.printed = None;
+            return false;
+        }
+        let first = self.lines.get(self.region.first);
+        let last = self.lines.get(self.region.last);
+        let first_column = self
+            .matches
+            .get(self.region.from)
+            .filter(|_| self.region.from < self.region.to)
+            .map_or(1, |mat| mat.start - first.start + 1);
+        if config.json {
+            if self.json.is_none() {
+                let record = Record {
+                    data: self.data.clone(),
+                    content: first.start..last.end,
+                    full_end: last.full_end,
+                    number: self.region.first as u64 + 1,
+                    offset: first.start as u64,
+                    cr: last.cr,
+                    terminated: last.full_end > last.end + usize::from(last.cr),
+                    matches: self.matches.clone(),
+                    found: self.region.from..self.region.to,
+                    matched: true,
+                };
+                self.json = Some(JsonRecord {
+                    record,
+                    selected: true,
+                    name: name.clone(),
+                    index: self.region.from,
+                    stage: 0,
+                    base: first.start,
+                });
+            }
+            return self.json.as_mut().unwrap().poll(config, pieces);
+        }
+        if self.region.from == self.region.to {
+            if self.line_at > self.region.last {
+                return true;
+            }
+            self.printed = Some(Printed::plain(&self.record(self.line_at), true, None));
+            self.line_at += 1;
+            return false;
+        }
+        if self.stage == 0 && config.replace.is_some() {
+            let record = Record {
+                data: self.data.clone(),
+                content: first.start..last.end,
+                full_end: last.full_end,
+                number: self.region.first as u64 + 1,
+                offset: first.start as u64,
+                cr: last.cr,
+                terminated: last.full_end > last.end + usize::from(last.cr),
+                matches: self.matches.clone(),
+                found: self.region.from..self.region.to,
+                matched: true,
+            };
+            self.replacement = Some(Replacement::new(
+                record,
+                config.replace.clone().unwrap(),
+                first.start..last.full_end,
+                self.region.from..self.region.to,
+                config.max_capture_name,
+            ));
+            self.stage = 1;
+        }
+        if self.stage == 1 {
+            if !self.replacement.as_mut().unwrap().poll(program, budget) {
+                return false;
+            }
+            let mut replacement = self.replacement.take().unwrap();
+            self.replaced = Some(Arc::new(replacement.out.take()));
+            self.spans = Arc::new(replacement.spans.take());
+            self.stage = 2;
+        }
+        if config.vimgrep && !config.only_matching {
+            if self.match_at >= self.region.to {
+                return true;
+            }
+            let (data, base, end, begin, finish) = if let Some(data) = &self.replaced {
+                let (begin, finish) = self.spans[self.match_at - self.region.from];
+                (data.clone(), first.start, data.len(), begin, finish)
+            } else {
+                let mat = &self.matches[self.match_at];
+                (self.data.clone(), 0, last.full_end, mat.start, mat.end)
+            };
+            if !self.per_match_initialized {
+                self.replacement_at = if self.replaced.is_some() {
+                    0
+                } else {
+                    first.start
+                };
+                self.replacement_end = self.replacement_at;
+                self.replacement_number = 0;
+                self.per_match_initialized = true;
+            }
+            if self.replacement_at >= end || self.replacement_at >= finish {
+                self.match_at += 1;
+                self.per_match_initialized = false;
+                return false;
+            }
+            while self.replacement_end < end
+                && *budget > 0
+                && data[self.replacement_end] != config.terminator()
+            {
+                self.replacement_end += 1;
+                *budget -= 1;
+            }
+            if self.replacement_end < end && *budget == 0 {
+                return false;
+            }
+            let full_end = self.replacement_end + usize::from(self.replacement_end < end);
+            if full_end <= begin {
+                self.replacement_at = full_end;
+                self.replacement_end = full_end;
+                self.replacement_number += 1;
+                return false;
+            }
+            let replaced = self.replaced.is_some();
+            let terminated = self.replacement_end < end;
+            let cr = config.crlf
+                && !config.null_data
+                && (!replaced || terminated)
+                && self.replacement_end > self.replacement_at
+                && data[self.replacement_end - 1] == b'\r';
+            let content_end = self.replacement_end - usize::from(cr);
+            let mut printed = Printed::plain(
+                &self.record(self.region.first),
+                true,
+                if config.column {
+                    Some(begin.saturating_sub(self.replacement_at) as u64 + 1)
+                } else {
+                    None
+                },
+            );
+            printed.data = data;
+            printed.range = self.replacement_at..content_end;
+            printed.trim_at = self.replacement_at;
+            printed.number = self.region.first as u64 + self.replacement_number as u64 + 1;
+            printed.offset = (base + self.replacement_at) as u64;
+            printed.cr = cr && !replaced;
+            printed.terminated = terminated && !replaced;
+            printed.count = 1;
+            printed.spans = Spans::One(begin, finish);
+            self.printed = Some(printed);
+            self.match_at += 1;
+            self.per_match_initialized = false;
+            return false;
+        }
+        if config.only_matching {
+            if self.match_at >= self.region.to {
+                return true;
+            }
+            let mat = &self.matches[self.match_at];
+            if let Some(data) = &self.replaced {
+                let (start, end) = self.spans[self.match_at - self.region.from];
+                if start == end {
+                    self.match_at += 1;
+                    return false;
+                }
+                if self.replacement_end == 0 {
+                    while self.rendered_prefix_at < start && *budget > 0 {
+                        if data[self.rendered_prefix_at] == config.terminator() {
+                            self.rendered_prefix_lines += 1;
+                            self.rendered_line_at = self.rendered_prefix_at + 1;
+                        }
+                        self.rendered_prefix_at += 1;
+                        *budget -= 1;
+                    }
+                    if self.rendered_prefix_at < start {
+                        return false;
+                    }
+                    self.replacement_at = start;
+                    self.replacement_end = start;
+                }
+                while self.replacement_end < end
+                    && *budget > 0
+                    && data[self.replacement_end] != config.terminator()
+                {
+                    self.replacement_end += 1;
+                    *budget -= 1;
+                }
+                if self.replacement_end < end && *budget == 0 {
+                    return false;
+                }
+                let source_line = self.containing_line(mat.start);
+                let record = self.record(source_line);
+                let mut printed = Printed::plain(
+                    &record,
+                    true,
+                    if config.column {
+                        Some((start + 1) as u64)
+                    } else {
+                        None
+                    },
+                );
+                printed.data = data.clone();
+                let cr = config.crlf
+                    && !config.null_data
+                    && self.replacement_end > self.replacement_at
+                    && data.get(self.replacement_end) == Some(&config.terminator())
+                    && data[self.replacement_end - 1] == b'\r';
+                printed.range = self.replacement_at..self.replacement_end - usize::from(cr);
+                // A trim takes a line's leading whitespace, so one starts
+                // where the replacement's first line does in the text
+                // around it, and a piece that begins further in keeps its
+                // own. The pieces of one line read its whitespace once.
+                printed.trim_at = if !config.trim {
+                    self.replacement_at
+                } else if self.replacement_at == start {
+                    self.trim.resume(self.rendered_line_at)
+                } else {
+                    self.trim.resume(self.replacement_at)
+                };
+                printed.omit_empty = true;
+                printed.terminated = false;
+                printed.cr = false;
+                printed.offset = first.start as u64 + start as u64;
+                printed.number = self.region.first as u64
+                    + self.rendered_prefix_lines as u64
+                    + self.replacement_number as u64
+                    + 1;
+                printed.spans = Spans::One(start, end);
+                printed.count = 1;
+                // A line of the replacement that holds nothing prints no
+                // piece.
+                if !printed.range.is_empty() {
+                    self.trimming = config.trim;
+                    self.printed = Some(printed);
+                }
+                if self.replacement_end >= end {
+                    self.match_at += 1;
+                    self.replacement_end = 0;
+                    self.replacement_number = 0;
+                } else {
+                    self.replacement_end += 1;
+                    self.replacement_at = self.replacement_end;
+                    self.replacement_number += 1;
+                }
+                return false;
+            }
+            if mat.start == mat.end {
+                self.match_at += 1;
+                return false;
+            }
+            let first_line = self.containing_line(mat.start);
+            let last_line = self.containing_line(mat.end.max(mat.start + 1).saturating_sub(1));
+            if self.line_at < first_line {
+                self.line_at = first_line;
+            }
+            let index = self.line_at;
+            let record = self.record(index);
+            let begin = mat.start.max(record.content.start).min(record.content.end);
+            let end = mat.end.min(record.content.end).max(begin);
+            let column = if config.column {
+                Some((mat.start - first.start + 1) as u64)
+            } else {
+                None
+            };
+            let mut printed = Printed::plain(&record, true, column);
+            printed.range = begin..end;
+            // A trim takes the line's leading whitespace, not the piece's:
+            // a piece that begins past it keeps its own, and one that lies
+            // within it prints nothing. The pieces of one line read its
+            // whitespace once.
+            printed.trim_at = if config.trim {
+                self.trim.resume(record.content.start)
+            } else {
+                begin
+            };
+            printed.omit_empty = true;
+            printed.terminated = false;
+            printed.cr = false;
+            printed.offset = mat.start as u64;
+            printed.spans = Spans::One(begin, end);
+            printed.count = 1;
+            // A line the match holds nothing of but its terminator prints
+            // no piece.
+            if begin < end {
+                self.trimming = config.trim;
+                self.printed = Some(printed);
+            }
+            if index >= last_line {
+                self.match_at += 1;
+                self.line_at = 0;
+            } else {
+                self.line_at += 1;
+            }
+            return false;
+        }
+        if let Some(data) = &self.replaced {
+            if self.replacement_at >= data.len() {
+                return true;
+            }
+            while self.replacement_end < data.len()
+                && *budget > 0
+                && data[self.replacement_end] != config.terminator()
+            {
+                self.replacement_end += 1;
+                *budget -= 1;
+            }
+            if self.replacement_end < data.len() && *budget == 0 {
+                return false;
+            }
+            let index = self.region.first + self.replacement_number;
+            let record = self.record(index.min(self.lines.len() - 1));
+            let mut printed = Printed::plain(
+                &record,
+                true,
+                if config.column {
+                    Some(first_column as u64)
+                } else {
+                    None
+                },
+            );
+            printed.data = data.clone();
+            let terminated = self.replacement_end < data.len();
+            let cr = config.crlf
+                && !config.null_data
+                && terminated
+                && self.replacement_end > self.replacement_at
+                && data[self.replacement_end - 1] == b'\r';
+            printed.range = self.replacement_at..self.replacement_end - usize::from(cr);
+            printed.trim_at = self.replacement_at;
+            printed.number = index as u64 + 1;
+            printed.terminated = terminated;
+            printed.cr = cr;
+            printed.use_configured_ending = true;
+            printed.spans = Spans::Replaced(self.spans.clone());
+            printed.count = self.spans.len();
+            self.printed = Some(printed);
+            self.replacement_number += 1;
+            self.replacement_at = self.replacement_end.saturating_add(1);
+            self.replacement_end = self.replacement_at;
+            return false;
+        }
+        if self.line_at > self.region.last {
+            return true;
+        }
+        let record = self.record(self.line_at);
+        self.printed = Some(Printed::plain(
+            &record,
+            true,
+            if config.column {
+                Some(first_column as u64)
+            } else {
+                None
+            },
+        ));
+        self.line_at += 1;
+        false
+    }
+}
+
+struct Multi {
+    data: Arc<Vec<u8>>,
+    matches: Arc<Matches>,
+    lines: Arc<Lines>,
+    scan: LineScan,
+    regions: Buffer<Region>,
+    match_at: usize,
+    plan_at: usize,
+    region_at: usize,
+    kept: usize,
+    last_selected: Option<usize>,
+    remaining: usize,
+    summary_at: usize,
+    covered: usize,
+    stop_at: Option<usize>,
+    stop_region: Option<usize>,
+    stage: u8,
+}
+
+impl Multi {
+    fn new(data: Vec<u8>, matches: Matches, scan: LineScan) -> Self {
+        Self {
+            data: Arc::new(data),
+            matches: Arc::new(matches),
+            lines: Arc::new(Lines::default()),
+            scan,
+            regions: Buffer::new(),
+            match_at: 0,
+            plan_at: 0,
+            region_at: 0,
+            kept: 0,
+            last_selected: None,
+            remaining: 0,
+            summary_at: 0,
+            covered: 0,
+            stop_at: None,
+            stop_region: None,
+            stage: 0,
+        }
+    }
+    fn line_at(&self, at: usize) -> usize {
+        self.lines.containing(at)
+    }
+    /// The next line the plan has to visit after an unselected one, when
+    /// nothing is printed on the way: past the region holding it under
+    /// --invert-match, else the next region's first line, back by the
+    /// before-context kept ahead of it; the end where no later line can be
+    /// selected.
+    #[inline(never)]
+    fn next_wanted(&self, config: &Config, region: Option<Region>) -> usize {
+        let next = match region {
+            Some(region) if config.invert => region.last + 1,
+            None if !config.invert => self
+                .regions
+                .get(self.region_at)
+                .map_or(self.lines.len(), |region| region.first),
+            _ => self.lines.len(),
+        };
+        if config.context() {
+            next.saturating_sub(config.context_before)
+        } else {
+            next
+        }
+    }
+    /// The plan is past every line it can still print: past the last
+    /// selected line once --max-count is reached with no after-context
+    /// pending, or past the line --stop-on-nonmatch stops at.
+    #[inline(never)]
+    fn planned_all(&self, config: &Config, selected: u64, after: u64) -> bool {
+        if config.max_count.is_some_and(|limit| selected >= limit) {
+            let last = if config.invert {
+                self.last_selected
+            } else {
+                self.regions.get(self.kept - 1).map(|region| region.last)
+            };
+            if last.is_some_and(|last| self.plan_at > last) && (after == 0 || config.passthru) {
+                return true;
+            }
+        }
+        self.stop_at.is_some_and(|stop| self.plan_at > stop)
+    }
+    fn prepare(&mut self, config: &Config, budget: &mut usize) -> bool {
+        if self.stage >= 2 {
+            return true;
+        }
+        if self.stage == 0 {
+            let crlf = config.crlf && !config.null_data;
+            if !self
+                .scan
+                .scan(&self.data, config.terminator(), crlf, budget)
+            {
+                return false;
+            }
+            let Some(lines) = self.scan.finish(self.data.len(), budget) else {
+                return false;
+            };
+            self.lines = Arc::new(lines);
+            self.stage = 1;
+        }
+        while self.match_at < self.matches.len() && *budget > 0 {
+            if !self.regions.reserve(1, budget) || *budget == 0 {
+                return false;
+            }
+            let mat = &self.matches[self.match_at];
+            if self.lines.is_empty()
+                || mat.start >= self.data.len() && self.data.last() == Some(&config.terminator())
+            {
+                self.match_at = self.matches.len();
+                break;
+            }
+            let first = self.line_at(mat.start);
+            let last = self.line_at(mat.end.max(mat.start + 1).saturating_sub(1));
+            if config.stop_on_nonmatch && !config.invert && self.stop_at.is_none() {
+                if let Some(previous) = self.regions.last().filter(|region| region.last + 1 < first)
+                {
+                    self.stop_at = Some(previous.last + 1);
+                    self.stop_region = Some(self.regions.len());
+                }
+            }
+            if self.regions.last().is_some_and(|region| {
+                region.last >= first
+                    || !config.record_context && region.last.saturating_add(1) == first
+            }) {
+                let region = self.regions.values.last_mut().unwrap();
+                region.last = region.last.max(last);
+                region.to = self.match_at + 1;
+            } else {
+                self.regions.values.push(Region {
+                    first,
+                    last,
+                    from: self.match_at,
+                    to: self.match_at + 1,
+                });
+            }
+            self.match_at += 1;
+            *budget -= 1;
+        }
+        if self.match_at < self.matches.len() {
+            return false;
+        }
+        self.stage = 2;
+        true
+    }
+    fn count(
+        &mut self,
+        config: &Config,
+        tally: &mut Tally,
+        count: &mut u64,
+        budget: &mut usize,
+    ) -> bool {
+        if self.summary_at == 0 {
+            if let Some(end) = self.stop_region {
+                self.regions.values.truncate(end);
+            }
+        }
+        let limit = config
+            .max_count
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(usize::MAX);
+        while self.summary_at < self.regions.len() && *budget > 0 {
+            let region = self.regions[self.summary_at];
+            self.covered += region.last - region.first + 1;
+            if !config.invert
+                && (if config.summary() && !config.record_context {
+                    tally.matches < limit as u64
+                } else {
+                    self.summary_at < limit
+                })
+            {
+                self.kept += 1;
+                tally.matched_lines += (region.last - region.first + 1) as u64;
+                let omitted = self
+                    .matches
+                    .get(region.to.saturating_sub(1))
+                    .is_some_and(|m| m.start == self.data.len() && m.end == m.start);
+                tally.matches += (region.to - region.from - usize::from(omitted)) as u64;
+            }
+            self.summary_at += 1;
+            *budget -= 1;
+        }
+        if self.summary_at < self.regions.len() {
+            return false;
+        }
+        let units = if config.invert {
+            self.lines.len().saturating_sub(self.covered)
+        } else {
+            self.regions.len()
+        };
+        if config.invert {
+            self.kept = units.min(limit);
+        }
+        self.remaining = self.kept;
+        tally.selected = self.kept > 0
+            && (config.record_context || !config.summary() || config.invert || tally.matches > 0);
+        if config.invert {
+            tally.matched_lines = self.kept as u64;
+        }
+        *count = if config.record_context {
+            if config.invert {
+                if config.only_matching && config.count_only {
+                    0
+                } else {
+                    self.kept as u64
+                }
+            } else if config.count_matches || config.only_matching {
+                tally.matches
+            } else {
+                tally.matched_lines
+            }
+        } else if config.invert {
+            0
+        } else {
+            tally.matches
+        };
+        self.stage = 3;
+        true
+    }
+    fn record(&self, index: usize, found: Range<usize>) -> Record {
+        let line = self.lines.get(index);
+        Record {
+            data: self.data.clone(),
+            content: line.start..line.end,
+            full_end: line.full_end,
+            number: index as u64 + 1,
+            offset: line.start as u64,
+            cr: line.cr,
+            terminated: line.full_end > line.end + usize::from(line.cr),
+            matches: self.matches.clone(),
+            matched: !found.is_empty(),
+            found,
+        }
+    }
+}
+
+struct Input {
+    name: Arc<Vec<u8>>,
+    label: Option<Vec<u8>>,
+    notice_label: Option<Vec<u8>>,
+    binary_converted: bool,
+    tally: Tally,
+    pending: Buffer<u8>,
+    queued: VecDeque<u8>,
+    record: Vec<u8>,
+    scan: usize,
+    record_end: Option<usize>,
+    search: Option<Box<Search>>,
+    scratch: Option<Box<Search>>,
+    /// A line searched again to settle whether it is selected: its length
+    /// and the matches it prints.
+    selecting: Option<(usize, Matches)>,
+    /// Whether that search has the line's terminator in view, as
+    /// `Program::selects_with_terminator` asks of a matched line, rather
+    /// than its CRLF, as `Program::cr_selects` asks of an unmatched one.
+    selecting_with_terminator: bool,
+    searching_number: u64,
+    searching_offset: u64,
+    searching_cr: bool,
+    searching_terminated: bool,
+    number: u64,
+    offset: u64,
+    count: u64,
+    selected: u64,
+    before: VecDeque<Record>,
+    flush_before: VecDeque<Record>,
+    ready: Option<Job>,
+    trailing: Option<Job>,
+    jobs: VecDeque<Job>,
+    pieces: VecDeque<Piece>,
+    after: u64,
+    last_printed: Option<u64>,
+    stop_seen: bool,
+    stop_armed: bool,
+    finishing: bool,
+    finalized: bool,
+    done: bool,
+    multi: Option<Multi>,
+    /// The bytes at the front of `pending` whose lines are searched one by
+    /// one before the next search of many lines: the one `next_line`
+    /// stopped on, and those kept for before-context.
+    line_by_line: usize,
+    /// Under --invert-match, the bytes at the front of `line_by_line`
+    /// whose lines `next_line` found hold no match: the lines it selects,
+    /// each taken as unmatched with no search of its own.
+    clear: usize,
+    /// The last line of `line_by_line` holds a match `next_line` found,
+    /// and the output needs no more than that it does, so the line is
+    /// taken as selected with no search of its own.
+    known_match: bool,
+    /// A multiline search's reads, kept as they came until `gather` copies
+    /// them into one haystack, so the input is never held in a buffer that
+    /// grows by copying itself.
+    reads: VecDeque<Vec<u8>>,
+    /// The haystack `gather` is making, and how far into the first read it
+    /// has copied.
+    gathered: Vec<u8>,
+    gathered_at: usize,
+    /// The input's size from `begin`, until `gather` makes the haystack
+    /// that big.
+    size: Option<usize>,
+    /// The lines found so far in `gathered`.
+    lines: LineScan,
+}
+
+/// What a pass over the lines ahead did.
+enum Passed {
+    /// It passed lines that hold no match, the ones it read before the
+    /// budget ran out among them, or found the next that may.
+    Lines,
+    /// No whole line is in reach; the next line is searched alone.
+    Short,
+}
+
+impl Input {
+    fn new(begin: Begin, config: &Config) -> Self {
+        Self {
+            name: Arc::new(begin.name),
+            notice_label: begin.label.clone(),
+            label: if config.heading && !config.summary() {
+                None
+            } else {
+                begin.label
+            },
+            binary_converted: false,
+            tally: Tally::default(),
+            pending: Buffer::new(),
+            queued: VecDeque::new(),
+            record: Vec::new(),
+            scan: 0,
+            record_end: None,
+            search: None,
+            scratch: None,
+            selecting: None,
+            selecting_with_terminator: false,
+            searching_number: 0,
+            searching_offset: 0,
+            searching_cr: false,
+            searching_terminated: false,
+            number: 0,
+            offset: 0,
+            count: 0,
+            selected: 0,
+            before: VecDeque::new(),
+            flush_before: VecDeque::new(),
+            ready: None,
+            trailing: None,
+            jobs: VecDeque::new(),
+            pieces: VecDeque::new(),
+            after: 0,
+            last_printed: None,
+            stop_seen: false,
+            stop_armed: false,
+            finishing: false,
+            finalized: false,
+            done: config.max_count == Some(0),
+            multi: None,
+            line_by_line: 0,
+            clear: 0,
+            known_match: false,
+            reads: VecDeque::new(),
+            gathered: Vec::new(),
+            gathered_at: 0,
+            size: begin.size.and_then(|size| usize::try_from(size).ok()),
+            lines: LineScan::default(),
+        }
+    }
+
+    /// Make one haystack of a multiline search's reads, a budget's worth a
+    /// call, each read freed once it is copied and the lines of what is
+    /// copied found while it is fresh. With the size `begin` gave, the
+    /// haystack is made that big at the first read and takes each read as
+    /// it comes; a read past that size hands what it holds back to the
+    /// front of the reads. Otherwise the reads wait for the end of the
+    /// input, where one haystack is made for them all, or a lone read is
+    /// the haystack as it stands. True once no read is left that can be
+    /// copied yet.
+    #[inline(never)]
+    fn gather(&mut self, config: &Config, budget: &mut usize) -> bool {
+        let terminator = config.terminator();
+        let crlf = config.crlf && !config.null_data;
+        loop {
+            if !self.lines.scan(&self.gathered, terminator, crlf, budget) {
+                return false;
+            }
+            let Some(read) = self.reads.front() else {
+                return true;
+            };
+            if self.gathered_at == 0 && read.len() > self.gathered.capacity() - self.gathered.len()
+            {
+                if !self.gathered.is_empty() {
+                    self.reads.push_front(std::mem::take(&mut self.gathered));
+                    continue;
+                }
+                if self.size.is_none() && !self.finishing {
+                    return true;
+                }
+                let total = self.reads.iter().map(Vec::len).sum::<usize>();
+                if let Some(size) = self.size.take() {
+                    if self.gathered.try_reserve_exact(size.max(total)).is_ok() {
+                        continue;
+                    }
+                }
+                if !self.finishing {
+                    return true;
+                }
+                if self.reads.len() == 1 {
+                    self.gathered = self.reads.pop_front().expect("one read is held");
+                } else {
+                    self.gathered = Vec::with_capacity(total);
+                }
+                continue;
+            }
+            if *budget == 0 {
+                return false;
+            }
+            let end = read.len().min(self.gathered_at.saturating_add(*budget));
+            self.gathered
+                .extend_from_slice(&read[self.gathered_at..end]);
+            *budget -= end - self.gathered_at;
+            self.gathered_at = end;
+            if end == read.len() {
+                self.reads.pop_front();
+                self.gathered_at = 0;
+            }
+        }
+    }
+
+    /// Reads wait to be copied into a haystack made at the size `begin`
+    /// gave, or lines of what it holds wait to be found, before the input
+    /// ends.
+    fn gathering(&self) -> bool {
+        (self.gathered.capacity() > 0 || self.size.is_some()) && !self.reads.is_empty()
+            || self.lines.at < self.gathered.len()
+    }
+
+    /// Pass the lines ahead that hold no match, as grep-searcher's fast
+    /// line search passes them: `next_line` reads as many whole lines as
+    /// half the budget reaches at once, every line before the one it stops
+    /// on counts as searched and unselected, and that one, with the
+    /// `context_before` lines ahead of it, is left to be searched alone.
+    /// Under --invert-match those lines are selected, so each is left to
+    /// be taken alone, as unmatched with no search, as grep-searcher sinks
+    /// the lines before the next match as inverted matches.
+    /// A line it found a match on is taken as it stands when the output
+    /// needs no more than that, as grep-searcher sinks a confirmed line.
+    /// Where it stops on the first line it reached and that line needs a
+    /// search of its own, every whole line held is searched alone, as each
+    /// line was before, so lines that match one after another are not each
+    /// read twice. Where the budget runs out first, the lines it read clear
+    /// count as searched, and where it could not clear the first line, that
+    /// line is searched alone, so every pass moves on.
+    #[inline(never)]
+    fn pass_lines(
+        &mut self,
+        config: &Config,
+        program: &Program,
+        finder: &mut LineFinder,
+        budget: &mut usize,
+    ) -> Passed {
+        let terminator = config.terminator();
+        let pending: &[u8] = &self.pending;
+        let reach = pending.len().min(*budget / 2);
+        let window = if self.finishing && reach == pending.len() {
+            reach
+        } else {
+            match memchr::memrchr(terminator, &pending[..reach]) {
+                Some(at) => at + 1,
+                None => return Passed::Short,
+            }
+        };
+        if window == 0 {
+            return Passed::Short;
+        }
+        let found = program.next_line(finder, &pending[..window], terminator, budget);
+        let (clear, alone, known) = match found {
+            NextLine::Paused(at) => match line_start(pending, at.min(window - 1), terminator) {
+                0 => (
+                    0,
+                    memchr::memchr(terminator, pending).map_or(pending.len(), |i| i + 1),
+                    false,
+                ),
+                start => (start, start, false),
+            },
+            NextLine::None => (window, window, false),
+            NextLine::Match(at) | NextLine::Candidate(at) => {
+                let start = line_start(pending, at, terminator);
+                let end = memchr::memchr(terminator, &pending[at..])
+                    .map_or(pending.len(), |i| at + i + 1);
+                let known = matches!(found, NextLine::Match(_)) && !config.needs_every_match();
+                if start == 0 && !known {
+                    let held = if self.finishing {
+                        pending.len()
+                    } else {
+                        memchr::memrchr(terminator, pending).map_or(window, |at| at + 1)
+                    };
+                    (0, held.max(end), false)
+                } else {
+                    (start, end, known)
+                }
+            }
+        };
+        let mut skip = if config.invert { 0 } else { clear };
+        if config.context() {
+            for _ in 0..config.context_before {
+                if skip == 0 {
+                    break;
+                }
+                skip = line_start(pending, skip - 1, terminator);
+            }
+        }
+        if skip > 0 {
+            self.number += memchr::memchr_iter(terminator, &pending[..skip]).count() as u64;
+            self.offset += skip as u64;
+            self.tally.searched = self.offset;
+            self.pending.consume(skip);
+        }
+        self.line_by_line = alone - skip;
+        self.clear = if config.invert { clear } else { 0 };
+        self.known_match = known;
+        Passed::Lines
+    }
+
+    /// Take the line just searched, as `accept` takes it, and keep its
+    /// bytes for the next line. With the matches `accept` leaves unused.
+    #[inline(always)]
+    fn take_line(
+        &mut self,
+        mut data: Vec<u8>,
+        mut matches: Matches,
+        matched: bool,
+        config: &Config,
+        out: &mut Vec<u8>,
+        budget: &mut usize,
+    ) -> Option<Matches> {
+        let content = data.len();
+        if self.searching_cr {
+            data.push(b'\r');
+        }
+        if self.searching_terminated {
+            data.push(config.terminator());
+        }
+        if !self.searching_terminated
+            && !self.searching_cr
+            && matches
+                .last()
+                .is_some_and(|m| m.start == content && m.end == content)
+        {
+            matches.pop();
+        }
+        let count = matches.len();
+        let full_end = data.len();
+        let record = OwnedRecord {
+            data,
+            content: 0..content,
+            full_end,
+            number: self.searching_number,
+            offset: self.searching_offset,
+            cr: self.searching_cr,
+            terminated: self.searching_terminated,
+            matches,
+            found: 0..count,
+            matched,
+        };
+        let Record {
+            mut data, matches, ..
+        } = self.accept(record, config, out, budget)?;
+        debug_assert!(self.record.is_empty());
+        data.clear();
+        if data.capacity() <= INPUT_LIMIT && data.capacity() > self.record.capacity() {
+            self.record = data;
+        }
+        Some(matches)
+    }
+    /// A search of `data` on the last finished search's automata and
+    /// tables, when one is held, so a tree of small files builds them once.
+    fn search_of(&mut self, program: &Program, data: Vec<u8>, all: bool) -> Box<Search> {
+        match self.scratch.take() {
+            Some(mut scratch) => {
+                scratch.reset(data, all);
+                scratch
+            }
+            None => Box::new(program.start(data, all)),
+        }
+    }
+    /// Whether nothing is pending or queued, so a read can become the
+    /// pending bytes as it is.
+    fn fresh(&self) -> bool {
+        self.pending.values.capacity() == 0
+            && self.pending.previous.is_none()
+            && self.queued.is_empty()
+    }
+
+    /// Take a whole read as the pending bytes when nothing is held, so a
+    /// file the haystack held whole to its first newline is not held twice.
+    fn adopt(&mut self, data: &mut Vec<u8>) -> bool {
+        let fresh = self.fresh();
+        if fresh {
+            self.pending.values = std::mem::take(data);
+        }
+        fresh
+    }
+
+    fn append(&mut self, input: &[u8]) {
+        if self.fresh() {
+            self.pending.values = input.to_vec();
+            return;
+        }
+        if self.pending.previous.is_none()
+            && self.queued.is_empty()
+            && self
+                .pending
+                .values
+                .capacity()
+                .saturating_sub(self.pending.values.len())
+                >= input.len()
+        {
+            self.pending.values.extend_from_slice(input);
+            return;
+        }
+        if self.pending.previous.is_none() && self.queued.is_empty() {
+            // A feed can precede drain. The copy below retires the old
+            // allocation at twice what each feed brings, so what arrives
+            // while it runs is under half the bytes held, and the queue
+            // holds it without a per-chunk allocation.
+            let capacity = (self.pending.len() / 2).saturating_add(INPUT_LIMIT);
+            if self.queued.capacity() < capacity {
+                self.queued = VecDeque::with_capacity(capacity);
+            }
+            self.pending.reserve(INPUT_LIMIT, &mut 0);
+        }
+        debug_assert!(self.queued.capacity() - self.queued.len() >= input.len());
+        self.queued.extend(input);
+        self.collect(&mut (input.len() * 2 + WORK));
+    }
+
+    fn collect(&mut self, budget: &mut usize) -> bool {
+        if !self.pending.reserve(0, budget) {
+            return false;
+        }
+        while !self.queued.is_empty() && *budget > 0 {
+            let bytes = self.queued.as_slices().0;
+            let copied = self.pending.append(bytes, budget);
+            self.queued.drain(..copied);
+        }
+        let collected = self.pending.previous.is_none() && self.queued.is_empty();
+        if collected && self.queued.capacity() > INPUT_LIMIT {
+            self.queued = VecDeque::new();
+        }
+        collected
+    }
+
+    fn notice(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        if let Some(label) = &self.notice_label {
+            out.extend_from_slice(label);
+            out.extend_from_slice(b": ");
+        }
+        out.extend_from_slice(
+            format!(
+                "binary file matches (found \"\\0\" byte around offset {})\n",
+                self.tally.nul.unwrap_or(0)
+            )
+            .as_bytes(),
+        );
+        out
+    }
+    fn listed(&mut self, config: &Config) {
+        if !config.quiet && self.tally.selected == config.files_only {
+            self.pieces
+                .push_back(Piece::slice(self.name.clone(), 0..self.name.len()));
+            self.pieces.push_back(Piece::bytes(if config.null {
+                b"\0".to_vec()
+            } else {
+                config.end().to_vec()
+            }));
+        }
+    }
+    fn finalize(&mut self, config: &Config) {
+        if self.finalized {
+            return;
+        }
+        self.finalized = true;
+        if let Some(offset) = self.tally.nul {
+            self.tally.searched = offset;
+        }
+        if config.max_count == Some(0) || self.tally.skipped || self.tally.error.is_some() {
+            return;
+        }
+        if config.files_only || config.files_without_match || config.quiet {
+            self.listed(config);
+        } else if config.count_only || config.count_matches {
+            if config.multiline && !config.record_context && config.invert {
+                self.tally.selected = false;
+                return;
+            }
+            if self.tally.selected || config.include_zero {
+                let mut head = Vec::new();
+                if let Some(label) = &self.label {
+                    head.extend_from_slice(label);
+                    head.push(if config.null { 0 } else { b':' });
+                }
+                head.extend_from_slice(self.count.to_string().as_bytes());
+                head.extend_from_slice(config.end());
+                self.pieces.push_back(Piece::bytes(head));
+            }
+        }
+    }
+    /// Whether every -o piece of `record`, each with the most its head and
+    /// ending can take, fits in `budget`, so the pieces are written whole.
+    fn pieces_fit(&self, record: &OwnedRecord, config: &Config, budget: usize) -> bool {
+        let head = self
+            .label
+            .as_ref()
+            .map_or(0, Vec::len)
+            .saturating_add(config.field_match_separator.len().saturating_mul(4))
+            .saturating_add(64);
+        record.matches[record.found.clone()]
+            .iter()
+            .try_fold(0usize, |total, mat| {
+                let piece = mat.end.min(record.content.end) - mat.start.min(record.content.end);
+                total
+                    .checked_add(piece)?
+                    .checked_add(head)
+                    .filter(|&total| total <= budget)
+            })
+            .is_some()
+    }
+
+    /// Write each -o piece of `record` with its head and ending, as
+    /// `LineJob` prints them through `Printed`, for pieces `pieces_fit`
+    /// found fit.
+    #[inline(never)]
+    fn write_pieces(
+        &mut self,
+        record: &OwnedRecord,
+        config: &Config,
+        out: &mut Vec<u8>,
+        budget: &mut usize,
+    ) {
+        let before = out.len();
+        for mat in &record.matches[record.found.clone()] {
+            let start = mat.start.min(record.content.end);
+            let end = mat.end.min(record.content.end);
+            let relative = (start - record.content.start) as u64;
+            self.head(config, record, Some(relative + 1), relative, out);
+            out.extend_from_slice(&record.data[start..end]);
+            out.extend_from_slice(config.end());
+        }
+        *budget -= out.len() - before;
+        self.last_printed = Some(record.number);
+    }
+
+    /// Write `record` replaced as `template` replaces it, the line or each
+    /// -o piece with its head and ending, as `LineJob` prints them through
+    /// `Replacement` and `Printed`, for a record `replaced_fits` found fit.
+    #[inline(never)]
+    fn write_replaced(
+        &mut self,
+        template: &Template,
+        record: &OwnedRecord,
+        config: &Config,
+        out: &mut Vec<u8>,
+        budget: &mut usize,
+    ) {
+        let before = out.len();
+        let content = record.content.clone();
+        let mut position = content.start;
+        if config.only_matching {
+            let mut replaced = 0;
+            for index in record.found.clone() {
+                let mat = record.matches[index];
+                replaced += mat.start - position;
+                position = mat.end;
+                let relative = replaced as u64;
+                self.head(config, record, Some(relative + 1), relative, out);
+                let start = out.len();
+                template.write(&record.data, &record.matches, index, out);
+                replaced += out.len() - start;
+                out.extend_from_slice(config.end());
+            }
+        } else {
+            let first = record.matches[record.found.start].start - content.start;
+            self.head(config, record, Some(first as u64 + 1), 0, out);
+            for index in record.found.clone() {
+                let mat = record.matches[index];
+                out.extend_from_slice(&record.data[position..mat.start]);
+                template.write(&record.data, &record.matches, index, out);
+                position = mat.end;
+            }
+            out.extend_from_slice(&record.data[position..content.end]);
+            out.extend_from_slice(config.end());
+        }
+        let work = template.work(record.found.len()).unwrap_or(0);
+        *budget -= (out.len() - before).max(work);
+        self.last_printed = Some(record.number);
+    }
+
+    /// Whether `record` replaced as `template` replaces it, with the most
+    /// its heads and endings can take, fits in `budget`, so it is written
+    /// whole: the line, or each -o piece. The template's `work` for every
+    /// match must fit too, as the writer charges it.
+    fn replaced_fits(
+        &self,
+        template: &Template,
+        record: &OwnedRecord,
+        config: &Config,
+        budget: usize,
+    ) -> bool {
+        if template
+            .work(record.found.len())
+            .is_none_or(|work| work > budget)
+        {
+            return false;
+        }
+        let head = self
+            .label
+            .as_ref()
+            .map_or(0, Vec::len)
+            .saturating_add(config.field_match_separator.len().saturating_mul(4))
+            .saturating_add(64);
+        let heads = if config.only_matching {
+            record.found.len()
+        } else {
+            1
+        };
+        record
+            .found
+            .clone()
+            .try_fold(record.content.len(), |total, index| {
+                let mat = record.matches[index];
+                total
+                    .checked_sub(mat.end - mat.start)?
+                    .checked_add(template.len(&record.matches, index)?)
+            })
+            .and_then(|total| total.checked_add(heads.checked_mul(head)?))
+            .is_some_and(|total| total <= budget)
+    }
+
+    /// What a printed piece of `record` starts with, as `Printed` writes it
+    /// for a selected one: its label, line number, column and byte offset,
+    /// as the configuration asks, the offset `relative` past the record's.
+    fn head(
+        &self,
+        config: &Config,
+        record: &OwnedRecord,
+        column: Option<u64>,
+        relative: u64,
+        out: &mut Vec<u8>,
+    ) {
+        let sep = &config.field_match_separator;
+        if let Some(label) = &self.label {
+            out.extend_from_slice(label);
+            out.extend_from_slice(if config.null { b"\0" } else { sep });
+        }
+        if config.line_numbers {
+            crate::commands::builtin::utils::integer::decimal(record.number, false, 0, out);
+            out.extend_from_slice(sep);
+        }
+        if let Some(column) = column.filter(|_| config.column) {
+            crate::commands::builtin::utils::integer::decimal(column, false, 0, out);
+            out.extend_from_slice(sep);
+        }
+        if config.byte_offsets {
+            crate::commands::builtin::utils::integer::decimal(
+                record.offset + relative,
+                false,
+                0,
+                out,
+            );
+            out.extend_from_slice(sep);
+        }
+    }
+
+    fn hold(&mut self, record: OwnedRecord, config: &Config) -> Option<OwnedRecord> {
+        if config.context() && config.context_before > 0 {
+            if self.before.len() == config.context_before {
+                self.before.pop_front();
+            }
+            self.before.push_back(record.share());
+            None
+        } else {
+            Some(record)
+        }
+    }
+    fn schedule(&mut self, record: Record, selected: bool, config: &Config) {
+        self.last_printed = Some(record.number);
+        self.jobs
+            .push_back(Job::Line(LineJob::new(record, selected)));
+        if self.jobs.len() > 1 {
+            debug_assert!(self.jobs.len() <= 2);
+        }
+        let _ = config;
+    }
+    fn accept(
+        &mut self,
+        record: OwnedRecord,
+        config: &Config,
+        out: &mut Vec<u8>,
+        budget: &mut usize,
+    ) -> Option<OwnedRecord> {
+        let hit = record.hit(config.invert);
+        if config.quiet || config.files_only || config.files_without_match {
+            if hit {
+                self.tally.selected = true;
+                if config.counts() {
+                    self.tally.matched_lines += 1;
+                    if !config.invert {
+                        self.tally.matches += record.found.len() as u64;
+                    }
+                    self.selected += 1;
+                    if config.max_count.is_some_and(|n| self.selected >= n) {
+                        self.done = true;
+                    }
+                } else if config.quiet || !(config.pcre && config.files_without_match) {
+                    self.done = true;
+                }
+            }
+            return Some(record);
+        }
+        if self.binary_converted && !hit && !config.count_only && !config.count_matches {
+            return Some(record);
+        }
+        if !hit && self.stop_armed {
+            let unused = if !config.count_only
+                && !config.count_matches
+                && (config.passthru || self.after > 0)
+            {
+                self.schedule(record.share(), false, config);
+                None
+            } else {
+                Some(record)
+            };
+            self.done = true;
+            return unused;
+        }
+        if !hit
+            && config.stop_on_nonmatch
+            && config.invert
+            && !config.passthru
+            && self.stop_seen
+            && !self.stop_armed
+        {
+            self.stop_armed = true;
+            return self.hold(record, config);
+        }
+        let selecting = config.max_count.is_none_or(|n| self.selected < n);
+        let unused = if hit && selecting {
+            self.stop_seen = true;
+            if config.stop_on_nonmatch && (!config.invert || config.passthru) {
+                self.stop_armed = true;
+            }
+            self.selected += 1;
+            self.tally.selected = true;
+            if config.counts() {
+                self.tally.matched_lines += 1;
+                if !config.invert {
+                    self.tally.matches += record.found.len() as u64;
+                }
+            }
+            if config.count_only || config.count_matches {
+                self.count += if !config.invert && (config.count_matches || config.only_matching) {
+                    record.found.len() as u64
+                } else if config.invert && config.only_matching && config.count_only {
+                    0
+                } else {
+                    1
+                };
+                Some(record)
+            } else if self.binary_converted {
+                self.tally.binary = true;
+                self.pieces.push_back(Piece::bytes(self.notice()));
+                self.done = true;
+                Some(record)
+            } else if !config.context()
+                && !config.granular()
+                && !config.json
+                && !config.trim
+                && config.max_columns.is_none()
+                && !config.crlf
+                && record
+                    .data
+                    .len()
+                    .saturating_add(self.label.as_ref().map_or(0, Vec::len))
+                    .saturating_add(config.field_match_separator.len().saturating_mul(3))
+                    .saturating_add(64)
+                    <= *budget
+            {
+                let before = out.len();
+                let sep = &config.field_match_separator;
+                if let Some(label) = &self.label {
+                    out.extend_from_slice(label);
+                    out.extend_from_slice(if config.null { b"\0" } else { sep });
+                }
+                if config.line_numbers {
+                    crate::commands::builtin::utils::integer::decimal(record.number, false, 0, out);
+                    out.extend_from_slice(sep);
+                }
+                if config.byte_offsets {
+                    crate::commands::builtin::utils::integer::decimal(record.offset, false, 0, out);
+                    out.extend_from_slice(sep);
+                }
+                out.extend_from_slice(&record.data);
+                if !record.terminated {
+                    out.extend_from_slice(config.end());
+                }
+                *budget -= out.len() - before;
+                self.last_printed = Some(record.number);
+                Some(record)
+            } else if config.only_matching
+                && !config.context()
+                && !config.json
+                && !config.trim
+                && config.max_columns.is_none()
+                && !config.crlf
+                && !config.vimgrep
+                && !config.invert
+                && config.replace.is_none()
+                && !record.found.is_empty()
+                && self.pieces_fit(&record, config, *budget)
+            {
+                self.write_pieces(&record, config, out, budget);
+                Some(record)
+            } else if let Some(template) = config.template.as_ref().filter(|template| {
+                !config.context()
+                    && !config.json
+                    && !config.trim
+                    && config.max_columns.is_none()
+                    && !config.crlf
+                    && !config.vimgrep
+                    && !config.invert
+                    && !record.found.is_empty()
+                    && self.replaced_fits(template, &record, config, *budget)
+            }) {
+                self.write_replaced(template, &record, config, out, budget);
+                Some(record)
+            } else if config.context() {
+                let first = self.before.front().map_or(record.number, |r| r.number);
+                if self.last_printed.is_some_and(|last| first > last + 1) {
+                    if let Some(separator) = &config.context_separator {
+                        let mut out = separator.clone();
+                        out.extend_from_slice(config.end());
+                        self.pieces.push_back(Piece::bytes(out));
+                    }
+                }
+                self.flush_before = std::mem::take(&mut self.before);
+                self.ready = Some(Job::Line(LineJob::new(record.share(), true)));
+                self.after = config.context_after;
+                None
+            } else {
+                self.schedule(record.share(), true, config);
+                None
+            }
+        } else if config.passthru {
+            if !selecting {
+                self.done = true;
+                return Some(record);
+            }
+            self.schedule(record.share(), false, config);
+            None
+        } else if self.after > 0 {
+            self.after -= 1;
+            self.schedule(record.share(), hit, config);
+            None
+        } else {
+            self.hold(record, config)
+        };
+        if config.max_count.is_some_and(|n| self.selected >= n) && self.after == 0 {
+            self.done = true;
+        }
+        unused
+    }
+}
+
+struct Rg {
+    haystack: Option<crate::commands::builtin::rg_input::Haystack>,
+    ending: bool,
+    config: Config,
+    program: Program,
+    input: Option<Input>,
+    /// What passes the lines that hold no match many at a time, kept from
+    /// one input to the next; None where every line is searched alone, as
+    /// grep-searcher searches them for an inverted, passthru or
+    /// stop-on-nonmatch search, or a pattern that `searches_many_lines`
+    /// does not hold for.
+    finder: Option<LineFinder>,
+}
+
+pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
+    Ok(Box::new(Rg::new(config)?))
+}
+
+impl Rg {
+    fn new(config: &[u8]) -> Result<Self, StreamError> {
+        let mut config: Config = parse_config(config)?;
+        let patterns = if config.never_match {
+            Vec::new()
+        } else {
+            config.pattern.split('\n').map(str::to_owned).collect()
+        };
+        let options = Options {
+            capture_requirement: if !config.summary()
+                && !config.json
+                && config
+                    .replace
+                    .as_ref()
+                    .is_some_and(|template| template.contains(&b'$'))
+            {
+                CaptureRequirement::All
+            } else {
+                CaptureRequirement::WholeMatch
+            },
+            ignore_case: config.ignore_case,
+            smart_case: config.smart_case,
+            unicode: config.unicode,
+            multiline: config.multiline,
+            dotall: config.multiline && config.multiline_dotall,
+            crlf: config.crlf,
+            whole_word: config.whole_word,
+            line_regexp: config.line_regexp,
+            fixed: config.fixed_string,
+            null_data: config.null_data,
+            ban_nul: config.ban_nul,
+            regex_size_limit: config.regex_size_limit,
+            dfa_size_limit: config.dfa_size_limit,
+        };
+        let program = match config.engine {
+            _ if patterns.is_empty() => Program::with_options(&patterns, options)?,
+            Engine::Default => Program::with_options(&patterns, options)?,
+            Engine::Pcre2 => Program::pcre(&pcre_patterns(&patterns, options.fixed), options)?,
+            Engine::Auto => match Program::with_options(&patterns, options) {
+                Ok(program) => program,
+                Err(refused) => Program::pcre(&pcre_patterns(&patterns, options.fixed), options)
+                    .map_err(|_| refused)?,
+            },
+        };
+        config.multiline = program.is_multiline();
+        config.record_context = program.uses_record_context();
+        config.pcre = program.runs_pcre();
+        if config.json {
+            config.context_separator = None;
+        }
+        config.max_capture_name = program
+            .capture_names()
+            .map(|(name, _)| name.len())
+            .max()
+            .unwrap_or(0);
+        config.template = config
+            .replace
+            .clone()
+            .map(|bytes| Template::new(bytes, &program, config.max_capture_name));
+        let finder =
+            (program.searches_many_lines() && !config.passthru && !config.stop_on_nonmatch)
+                .then(|| program.line_finder());
+        Ok(Rg {
+            haystack: None,
+            ending: false,
+            config,
+            program,
+            input: None,
+            finder,
+        })
+    }
+}
+
+/// The patterns PCRE2 is handed: under -F each literal escaped, every
+/// ASCII character but a letter or digit behind a backslash.
+fn pcre_patterns(patterns: &[String], fixed: bool) -> Vec<String> {
+    if !fixed {
+        return patterns.to_vec();
+    }
+    patterns
+        .iter()
+        .map(|pattern| {
+            let mut out = String::with_capacity(pattern.len());
+            for ch in pattern.chars() {
+                if ch.is_ascii() && !ch.is_ascii_alphanumeric() {
+                    out.push('\\');
+                }
+                out.push(ch);
+            }
+            out
+        })
+        .collect()
+}
+
+impl Rg {
+    fn search_busy(&self) -> bool {
+        self.input.as_ref().is_some_and(|state| {
+            state.pending.previous.is_some()
+                || !state.queued.is_empty()
+                || !state.pieces.is_empty()
+                || !state.jobs.is_empty()
+                || !state.flush_before.is_empty()
+                || state.ready.is_some()
+                || state.trailing.is_some()
+                || state.search.is_some()
+                || state.multi.is_some() && !state.done
+                || self.config.multiline && !state.done && state.gathering()
+                || !state.done
+                    && (!self.config.multiline
+                        && (state.scan < state.pending.len() || state.record_end.is_some())
+                        || state.finishing)
+                || state.finishing && !state.finalized
+        })
+    }
+    fn drive(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        if !self.search_busy() {
+            let source = self
+                .haystack
+                .as_mut()
+                .ok_or_else(|| StreamError::new("rg stream fed before begin"))?;
+            let state = self.input.as_mut().expect("haystack has an input");
+            if !state.done {
+                if let Some(read) = source.ready.front_mut() {
+                    state.tally.nul = read.nul;
+                    state.tally.skipped = read.skipped;
+                    state.binary_converted = read.converted;
+                    state.done = read.skipped;
+                    if self.config.multiline {
+                        let data = if read.position == 0 {
+                            std::mem::take(&mut read.data)
+                        } else {
+                            read.data[read.position..].to_vec()
+                        };
+                        source.ready.pop_front();
+                        if !data.is_empty() {
+                            state.reads.push_back(data);
+                        }
+                    } else if read.position == 0 && state.adopt(&mut read.data) {
+                        source.ready.pop_front();
+                    } else {
+                        let end = read.data.len().min(read.position + 64 * 1024);
+                        state.append(&read.data[read.position..end]);
+                        read.position = end;
+                        if end == read.data.len() {
+                            source.ready.pop_front();
+                        }
+                    }
+                } else if source.stopped {
+                    self.ending = true;
+                }
+            }
+            if self.ending && (state.done || source.ready.is_empty()) {
+                state.finishing = true;
+            }
+        }
+        self.step(out)
+    }
+    fn input(&mut self) -> Result<&mut Input, StreamError> {
+        self.input
+            .as_mut()
+            .ok_or_else(|| StreamError::new("rg stream fed before begin"))
+    }
+    fn step(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        let config = &self.config;
+        let program = &self.program;
+        let finder = &mut self.finder;
+        let input = self
+            .input
+            .as_mut()
+            .ok_or_else(|| StreamError::new("rg stream fed before begin"))?;
+        let mut budget = WORK;
+        while budget > 0 {
+            if !input.collect(&mut budget) || budget == 0 {
+                break;
+            }
+            if let Some(piece) = input.pieces.front_mut() {
+                if !piece.poll(out, &mut budget) {
+                    break;
+                }
+                input.pieces.pop_front();
+                continue;
+            }
+            if let Some(job) = input.jobs.front_mut() {
+                if job.poll(
+                    config,
+                    program,
+                    &input.label,
+                    &input.name,
+                    &mut input.pieces,
+                    &mut budget,
+                ) {
+                    input.jobs.pop_front();
+                }
+                budget = budget.saturating_sub(1);
+                continue;
+            }
+            if let Some(record) = input.flush_before.pop_front() {
+                input.schedule(record, false, config);
+                budget -= 1;
+                continue;
+            }
+            if let Some(job) = input.ready.take() {
+                input.last_printed = Some(match &job {
+                    Job::Line(line) => line.record.number,
+                    Job::Region(region) => region.region.last as u64 + 1,
+                });
+                input.jobs.push_back(job);
+                budget -= 1;
+                continue;
+            }
+            if let Some(job) = input.trailing.take() {
+                input.jobs.push_back(job);
+                budget -= 1;
+                continue;
+            }
+            if input.done {
+                if input.finishing {
+                    input.finalize(config);
+                }
+                break;
+            }
+            if let Some(search) = input.search.as_mut() {
+                if !search.step(program, &mut budget) || budget == 0 {
+                    break;
+                }
+                budget -= 1;
+                let mut search = input.search.take().unwrap();
+                if search.exceeded() {
+                    input.tally.error = Some("PCRE2: error matching: match limit exceeded");
+                    input.done = true;
+                    continue;
+                }
+                let mut matches = search.take_matches();
+                let mut data = search.take_haystack();
+                let mut cr_selected = false;
+                if let Some((content, rendered)) = input.selecting.take() {
+                    if input.selecting_with_terminator {
+                        let selected = matches.first().is_some_and(|mat| mat.start <= content);
+                        search.recycle_matches(matches, INPUT_LIMIT);
+                        matches = if selected {
+                            rendered
+                        } else {
+                            program.no_matches()
+                        };
+                    } else {
+                        cr_selected = !matches.is_empty();
+                        matches = rendered;
+                    }
+                    data.truncate(content);
+                } else if !config.multiline
+                    && matches.is_empty()
+                    && input.searching_cr
+                    && input.searching_terminated
+                    && program.cr_selects()
+                    && !config.passthru
+                {
+                    input.selecting = Some((data.len(), matches));
+                    input.selecting_with_terminator = false;
+                    data.extend_from_slice(b"\r\n");
+                    search.reset(data, false);
+                    input.search = Some(search);
+                    continue;
+                } else if program.selects_with_terminator()
+                    && !matches.is_empty()
+                    && input.searching_terminated
+                    && data.last() == Some(&b'\r')
+                    && !config.passthru
+                    && !(config.stop_on_nonmatch && input.stop_seen)
+                {
+                    input.selecting = Some((data.len(), matches));
+                    input.selecting_with_terminator = true;
+                    data.push(config.terminator());
+                    search.reset(data, false);
+                    input.search = Some(search);
+                    continue;
+                }
+                if config.multiline {
+                    input.multi = Some(Multi::new(data, matches, std::mem::take(&mut input.lines)));
+                } else {
+                    let matched = cr_selected || !matches.is_empty();
+                    if let Some(matches) =
+                        input.take_line(data, matches, matched, config, out, &mut budget)
+                    {
+                        search.recycle_matches(matches, INPUT_LIMIT);
+                    }
+                }
+                input.scratch = Some(search);
+                continue;
+            }
+            if let Some(multi) = input.multi.as_mut() {
+                if !multi.prepare(config, &mut budget) {
+                    break;
+                }
+                if multi.stage == 2 {
+                    if !multi.count(config, &mut input.tally, &mut input.count, &mut budget) {
+                        break;
+                    }
+                    if config.summary() {
+                        input.done = true;
+                        continue;
+                    }
+                    if input.binary_converted {
+                        if input.tally.selected {
+                            input.tally.binary = true;
+                            input.pieces.push_back(Piece::bytes(input.notice()));
+                        }
+                        input.done = true;
+                        continue;
+                    }
+                }
+                if multi.plan_at >= multi.lines.len() {
+                    input.done = true;
+                    continue;
+                }
+                let index = multi.plan_at;
+                while multi.region_at < multi.regions.len()
+                    && multi.regions[multi.region_at].last < index
+                {
+                    multi.region_at += 1;
+                }
+                let region = multi
+                    .regions
+                    .get(multi.region_at)
+                    .copied()
+                    .filter(|r| r.first <= index && index <= r.last);
+                let selected = if config.invert {
+                    region.is_none() && (multi.remaining > 0 || input.after > 0)
+                } else {
+                    region.is_some() && (multi.region_at < multi.kept || input.after > 0)
+                };
+                if config.invert && selected {
+                    multi.remaining = multi.remaining.saturating_sub(1);
+                }
+                if let Some(next) = (!selected && !config.passthru && input.after == 0)
+                    .then(|| multi.next_wanted(config, region))
+                    .filter(|&next| next > index + 1)
+                {
+                    multi.plan_at = next;
+                    if multi.planned_all(config, input.selected, input.after) {
+                        input.done = true;
+                    }
+                    budget = budget.saturating_sub(1);
+                    continue;
+                }
+                let line = multi.lines.get(index);
+                let from = multi.matches.partition_point(|m| m.start < line.start);
+                let to = multi
+                    .matches
+                    .partition_point(|m| m.end <= line.full_end)
+                    .max(from);
+                let mut record = multi.record(index, from..to);
+                if config.record_context {
+                    record.matched = region.is_some();
+                    record.found = region.map_or(0..0, |region| region.from..region.to);
+                    if !record.terminated
+                        && !record.cr
+                        && record.found.end > record.found.start
+                        && multi.matches[record.found.end - 1].start == multi.data.len()
+                    {
+                        record.found.end -= 1;
+                    }
+                }
+                multi.plan_at += 1;
+                if selected {
+                    input.selected += 1;
+                    if config.counts()
+                        && config.max_count.is_some_and(|limit| input.selected > limit)
+                    {
+                        if let Some(region) = region.filter(|_| !config.invert) {
+                            input.tally.matched_lines += (region.last - region.first + 1) as u64;
+                            let omitted = multi
+                                .matches
+                                .get(region.to.saturating_sub(1))
+                                .is_some_and(|mat| {
+                                    mat.start == multi.data.len() && mat.end == mat.start
+                                });
+                            input.tally.matches +=
+                                (region.to - region.from - usize::from(omitted)) as u64;
+                        } else {
+                            input.tally.matched_lines += 1;
+                        }
+                    }
+                    if config.context() {
+                        let first = input.before.front().map_or(record.number, |r| r.number);
+                        if input.last_printed.is_some_and(|last| first > last + 1) {
+                            if let Some(separator) = &config.context_separator {
+                                let mut bytes = separator.clone();
+                                bytes.extend_from_slice(config.end());
+                                input.pieces.push_back(Piece::bytes(bytes));
+                            }
+                        }
+                        input.flush_before = std::mem::take(&mut input.before);
+                        input.after =
+                            if config.max_count.is_some_and(|limit| input.selected > limit) {
+                                input.after.saturating_sub(1)
+                            } else {
+                                config.context_after
+                            };
+                    }
+                    if let Some(region) =
+                        region.filter(|_| !config.invert && !config.record_context)
+                    {
+                        multi.plan_at = region.last + 1;
+                        input.ready = Some(Job::Region(RegionJob::new(multi, region)));
+                        if multi.region_at + 1 == multi.regions.len()
+                            && input.after == 0
+                            && (config.passthru || config.context_after > 0)
+                            && config
+                                .max_count
+                                .is_some_and(|limit| input.selected >= limit)
+                        {
+                            input.trailing = Some(Job::Line(LineJob::new(
+                                multi.record(region.first, 0..0),
+                                false,
+                            )));
+                        }
+                    } else {
+                        input.ready = Some(Job::Line(LineJob::new(record, true)));
+                    }
+                } else if config.passthru || input.after > 0 {
+                    input.after = input.after.saturating_sub(1);
+                    if !config.invert
+                        && !config.record_context
+                        && input.after == 0
+                        && !config.passthru
+                        && config
+                            .max_count
+                            .is_some_and(|limit| input.selected >= limit)
+                        && multi.region_at + 1 == multi.regions.len()
+                    {
+                        input.trailing = Some(Job::Line(LineJob::new(record.clone(), false)));
+                    }
+                    input.ready = Some(Job::Line(LineJob::new(record, false)));
+                } else if config.context() && config.context_before > 0 {
+                    if input.before.len() == config.context_before {
+                        input.before.pop_front();
+                    }
+                    input.before.push_back(record);
+                }
+                if selected {
+                    multi.last_selected = Some(multi.plan_at - 1);
+                }
+                if multi.planned_all(config, input.selected, input.after) {
+                    input.done = true;
+                }
+                budget = budget.saturating_sub(1);
+                continue;
+            }
+            if config.multiline {
+                if !input.gather(config, &mut budget) {
+                    break;
+                }
+                if input.finishing {
+                    let data = std::mem::take(&mut input.gathered);
+                    input.tally.searched = data.len() as u64;
+                    input.search = Some(input.search_of(program, data, true));
+                    continue;
+                }
+                break;
+            }
+            if let Some(finder) = finder.as_mut().filter(|_| {
+                input.record_end.is_none()
+                    && input.scan == 0
+                    && input.line_by_line == 0
+                    && input.after == 0
+            }) {
+                match input.pass_lines(config, program, finder, &mut budget) {
+                    Passed::Lines => continue,
+                    Passed::Short => {}
+                }
+            }
+            if input.record_end.is_none() {
+                let end = input.pending.len().min(input.scan.saturating_add(budget));
+                let scanned = if let Some(at) =
+                    memchr::memchr(config.terminator(), &input.pending[input.scan..end])
+                {
+                    input.record_end = Some(input.scan + at);
+                    at + 1
+                } else {
+                    end - input.scan
+                };
+                input.scan += scanned;
+                budget -= scanned;
+            }
+            let terminated = input.record_end.is_some();
+            if !terminated
+                && !(input.finishing
+                    && input.scan == input.pending.len()
+                    && !input.pending.is_empty())
+            {
+                if input.finishing && input.pending.is_empty() {
+                    input.done = true;
+                    input.finalize(config);
+                }
+                break;
+            }
+            let end = input.record_end.unwrap_or(input.pending.len());
+            let next = end + usize::from(terminated);
+            let last = next == input.pending.len();
+            let mut data = if input.pending.start == 0 && last {
+                let mut data = input.pending.take();
+                data.truncate(end);
+                data
+            } else {
+                if input.record.capacity() == 0 {
+                    input.record = Vec::with_capacity(next);
+                }
+                let start = input.record.len();
+                let copied = (end - start).min(budget);
+                input
+                    .record
+                    .extend_from_slice(&input.pending[start..start + copied]);
+                budget -= copied;
+                if start + copied < end {
+                    break;
+                }
+                input.pending.consume(next);
+                std::mem::take(&mut input.record)
+            };
+            let raw_len = data.len();
+            let known = input.known_match && next == input.line_by_line;
+            let clear = next <= input.clear;
+            input.clear = input.clear.saturating_sub(next);
+            input.line_by_line = input.line_by_line.saturating_sub(next);
+            input.known_match &= input.line_by_line > 0;
+            let cr = config.crlf && !config.null_data && data.last() == Some(&b'\r') && terminated;
+            if cr {
+                data.pop();
+            }
+            input.number += 1;
+            input.searching_number = input.number;
+            input.searching_offset = input.offset;
+            input.searching_cr = cr;
+            input.searching_terminated = terminated;
+            input.offset += raw_len as u64 + u64::from(terminated);
+            input.tally.searched = input.offset;
+            input.scan = 0;
+            input.record_end = None;
+            if known || clear {
+                input.take_line(data, program.no_matches(), known, config, out, &mut budget);
+                continue;
+            }
+            let all = config.needs_every_match();
+            input.search = Some(input.search_of(program, data, all));
+        }
+        Ok(())
+    }
+}
+
+impl Stream for Rg {
+    fn begin(&mut self, config: &[u8]) -> Result<(), StreamError> {
+        let begin: Begin = parse_config(config)?;
+        self.haystack = Some(crate::commands::builtin::rg_input::Haystack::new(
+            &begin.binary_mode,
+            &begin.encoding,
+            begin.pipe,
+        )?);
+        self.ending = false;
+        // The last input's finished search carries its automata's states
+        // and its tables over, so a tree of small files builds them once.
+        let scratch = self.input.take().and_then(|input| input.scratch);
+        let mut input = Input::new(begin, &self.config);
+        input.scratch = scratch;
+        self.input = Some(input);
+        Ok(())
+    }
+    fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
+        if input.len() > INPUT_LIMIT {
+            return Err(StreamError::new("rg input chunk exceeds 96 KiB"));
+        }
+        let state = self.input()?;
+        if state.finishing {
+            return Err(StreamError::new("rg stream fed after finish"));
+        }
+        if state.done {
+            return Ok(());
+        }
+        self.haystack
+            .as_mut()
+            .expect("input has a haystack")
+            .feed(input, false);
+        self.drive(out)
+    }
+    fn feed_input(
+        &mut self,
+        index: usize,
+        input: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), StreamError> {
+        if index == 0 {
+            return self.feed(input, out);
+        }
+        if index == 2 {
+            return crate::commands::builtin::rg_format::format(input, out);
+        }
+        Err(StreamError::new("unknown rg input"))
+    }
+    fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        self.input()?;
+        if !self.ending {
+            self.haystack
+                .as_mut()
+                .expect("input has a haystack")
+                .feed(b"", true);
+            self.ending = true;
+        }
+        self.drive(out)
+    }
+    fn busy(&self) -> bool {
+        self.search_busy()
+            || self.input.as_ref().is_some_and(|state| {
+                !state.done
+                    && self.haystack.as_ref().is_some_and(|source| {
+                        !source.ready.is_empty() || source.stopped && !state.finalized
+                    })
+                    || self.ending && !state.finalized
+            })
+    }
+    fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        self.drive(out)
+    }
+    fn done(&self) -> bool {
+        self.input.as_ref().is_some_and(|state| state.done)
+    }
+    fn status(&self) -> i32 {
+        if self
+            .input
+            .as_ref()
+            .is_some_and(|state| state.tally.selected)
+        {
+            0
+        } else {
+            1
+        }
+    }
+    fn metadata(&self, out: &mut Vec<u8>) {
+        if let Some(state) = &self.input {
+            serde_json::to_writer(out, &state.tally).expect("rg tally serializes");
+        } else {
+            #[derive(Serialize)]
+            struct Compiled<'a> {
+                terms: &'a Option<crate::commands::builtin::rg_matcher::SearchHints>,
+                pcre: bool,
+            }
+            serde_json::to_writer(
+                out,
+                &Compiled {
+                    terms: &self.program.required_terms,
+                    pcre: self.program.runs_pcre(),
+                },
+            )
+            .expect("rg prefixes serialize");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WORK, open};
+    use crate::Stream;
+    use serde_json::{Value, json};
+
+    /// What `data` prints and tallies fed `width` bytes at a time, as
+    /// `run` searches it but labelled `f`, with the lines that hold no match
+    /// passed many at a time or each searched alone.
+    fn run_lines(data: &[u8], config: &Value, width: usize, many: bool) -> (Vec<u8>, Value) {
+        let mut stream = super::Rg::new(&serde_json::to_vec(config).unwrap()).unwrap();
+        if !many {
+            stream.finder = None;
+        }
+        stream
+            .begin(br#"{"name":"f","label":"f","binary_mode":"text"}"#)
+            .unwrap();
+        let mut out = Vec::new();
+        for chunk in data.chunks(width) {
+            stream.feed(chunk, &mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+            if stream.done() {
+                break;
+            }
+        }
+        stream.finish(&mut out).unwrap();
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        let mut metadata = Vec::new();
+        stream.metadata(&mut metadata);
+        (out, serde_json::from_slice(&metadata).unwrap())
+    }
+
+    #[test]
+    fn a_pass_of_lines_that_outlasts_the_budget_moves_on_from_the_lines_it_read() {
+        let mut short = b"a\n".repeat(40_000);
+        short.extend_from_slice(b"az\n");
+        short.extend_from_slice(&b"a\n".repeat(40_000));
+        for (pattern, config, printed) in [
+            ("a.*z", json!({"count_only": true}), "f:1\n"),
+            ("a.*z", json!({"line_numbers": true}), "f:40001:az\n"),
+            (
+                "a.*z",
+                json!({"context_before": 2, "line_numbers": true}),
+                "f-39999-a\nf-40000-a\nf:40001:az\n",
+            ),
+            ("a\\w*z", json!({"only_matching": true}), "f:az\n"),
+        ] {
+            let mut config = config;
+            config["pattern"] = json!(pattern);
+            let mut stream = super::Rg::new(&serde_json::to_vec(&config).unwrap()).unwrap();
+            stream
+                .begin(br#"{"name":"f","label":"f","binary_mode":"text"}"#)
+                .unwrap();
+            let mut out = Vec::new();
+            let mut steps = 0;
+            for chunk in short.chunks(64 * 1024).map(Some).chain([None]) {
+                match chunk {
+                    Some(chunk) => stream.feed(chunk, &mut out).unwrap(),
+                    None => stream.finish(&mut out).unwrap(),
+                }
+                while stream.busy() {
+                    stream.drain(&mut out).unwrap();
+                    steps += 1;
+                    assert!(steps < 10_000, "{config} never finished");
+                }
+            }
+            assert_eq!(String::from_utf8_lossy(&out), printed, "{config}");
+        }
+    }
+
+    #[test]
+    fn a_template_too_long_to_count_or_read_in_a_step_leaves_the_line_to_its_job() {
+        let program =
+            super::Program::with_options(&["a".into()], super::Options::default()).unwrap();
+        let matches = program.no_matches();
+        let template = super::Template {
+            bytes: std::sync::Arc::new(Vec::new()),
+            parts: vec![
+                super::TemplatePart::Bytes(0, usize::MAX),
+                super::TemplatePart::Bytes(0, 1),
+            ],
+        };
+        assert_eq!(template.len(&matches, 0), None);
+        let absent = "$9".repeat(40);
+        let template = super::Template::new(
+            std::sync::Arc::new(absent.clone().into_bytes()),
+            &program,
+            0,
+        );
+        assert_eq!(template.len(&matches, 0), Some(0));
+        assert_eq!(template.work(3000), Some(123_000));
+        assert_eq!(template.work(usize::MAX), None);
+        let empty = super::Template::new(std::sync::Arc::new(Vec::new()), &program, 0);
+        assert_eq!(empty.work(100_000), Some(100_000));
+        let data = [b"a".repeat(3000), b"\n".to_vec()].concat();
+        let config = json!({"pattern": "a", "replace": format!("b{absent}")});
+        let printed = [b"f:".to_vec(), b"b".repeat(3000), b"\n".to_vec()].concat();
+        assert!(run_lines(&data, &config, 4096, true).0 == printed);
+        let mut jobs = config.clone();
+        jobs["max_columns"] = json!(1u64 << 40);
+        assert!(run_lines(&data, &jobs, 4096, true).0 == printed);
+        let data = [b"a".repeat(100_000), b"\n".to_vec()].concat();
+        let config = json!({"pattern": "a", "replace": ""});
+        assert_eq!(run_lines(&data, &config, 4096, true).0, b"f:\n");
+    }
+
+    #[test]
+    fn a_crlf_line_anchor_selects_the_lines_ripgrep_selects_and_prints_their_trimmed_matches() {
+        let data = b"ax\r\nb\n\r\nc\r\r\nfoo\r\nfoo\n";
+        let every = "f:1:ax\r\nf-2-b\nf:3:\r\nf:4:c\r\r\nf:5:foo\r\nf-6-foo\n";
+        let cases = [
+            (
+                r"(?mR:[^a-z\n]$)",
+                json!({"line_numbers": true}),
+                "f:4:c\r\r\n",
+            ),
+            (r"(?mR:[^a-z\n]$)", json!({"count_only": true}), "f:1\n"),
+            (
+                r"(?mR:[^a-z\n]$)",
+                json!({"invert": true, "line_numbers": true}),
+                "f:1:ax\r\nf:2:b\nf:3:\r\nf:5:foo\r\nf:6:foo\n",
+            ),
+            (
+                r"(?mR:[^a-z\n]$)",
+                json!({"only_matching": true, "line_numbers": true}),
+                "f:4:\r\nf:4:\r\n",
+            ),
+            (
+                r"(?mR:[^a-z\n]$)",
+                json!({"passthru": true, "line_numbers": true}),
+                every,
+            ),
+            (r"(?mR)\r$", json!({"line_numbers": true}), "f:4:c\r\r\n"),
+            (r"(?mR)\r$", json!({"count_only": true}), "f:1\n"),
+            (
+                r"(?mR)\r$",
+                json!({"invert": true, "line_numbers": true}),
+                "f:1:ax\r\nf:2:b\nf:3:\r\nf:5:foo\r\nf:6:foo\n",
+            ),
+            (
+                r"(?mR)\r$",
+                json!({"only_matching": true, "line_numbers": true}),
+                "f:4:\r\nf:4:\r\n",
+            ),
+            (
+                r"(?mR)\r$",
+                json!({"passthru": true, "line_numbers": true}),
+                every,
+            ),
+            (
+                r"(?mR)a|\r$",
+                json!({"line_numbers": true}),
+                "f:1:ax\r\nf:4:c\r\r\n",
+            ),
+            (r"(?mR)a|\r$", json!({"count_only": true}), "f:2\n"),
+            (
+                r"(?mR)a|\r$",
+                json!({"invert": true, "line_numbers": true}),
+                "f:2:b\nf:3:\r\nf:5:foo\r\nf:6:foo\n",
+            ),
+            (
+                r"(?mR)a|\r$",
+                json!({"only_matching": true, "line_numbers": true}),
+                "f:1:a\nf:1:\r\nf:4:\r\nf:4:\r\n",
+            ),
+            (
+                r"(?mR)a|\r$",
+                json!({"passthru": true, "line_numbers": true}),
+                every,
+            ),
+            (r"(?mR)\r^", json!({"line_numbers": true}), "f:4:c\r\r\n"),
+            (
+                r"(?mR)\r^",
+                json!({"only_matching": true, "line_numbers": true}),
+                "f:4:\r\nf:4:\r\n",
+            ),
+            (
+                r"(?mR)\r^",
+                json!({"invert": true, "line_numbers": true}),
+                "f:1:ax\r\nf:2:b\nf:3:\r\nf:5:foo\r\nf:6:foo\n",
+            ),
+            (
+                r"(?mR)\bfoo\r$",
+                json!({"line_numbers": true}),
+                "f:5:foo\r\n",
+            ),
+            (r"(?mR)\bfoo\r$", json!({"count_only": true}), "f:1\n"),
+            (
+                r"(?mR)\bfoo\r$",
+                json!({"invert": true, "line_numbers": true}),
+                "f:1:ax\r\nf:2:b\nf:3:\r\nf:4:c\r\r\nf:6:foo\n",
+            ),
+            (
+                r"(?mR)\bfoo\r$",
+                json!({"only_matching": true, "line_numbers": true}),
+                "f:5:foo\r\n",
+            ),
+            (
+                r"(?mR)\bfoo\r$",
+                json!({"passthru": true, "line_numbers": true}),
+                "f-1-ax\r\nf-2-b\nf-3-\r\nf-4-c\r\r\nf:5:foo\r\nf-6-foo\n",
+            ),
+        ];
+        for (pattern, mut config, printed) in cases {
+            config["pattern"] = json!(pattern);
+            for width in [1, 5, 4096] {
+                for many in [true, false] {
+                    let (out, _) = run_lines(data, &config, width, many);
+                    assert_eq!(
+                        String::from_utf8_lossy(&out),
+                        printed,
+                        "{config} fed {width} at a time, many lines {many}",
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lines_passed_many_at_a_time_print_what_each_line_searched_alone_prints() {
+        let words = [
+            "alpha",
+            "ERROR",
+            "WARN",
+            "user=alice",
+            "user=bob",
+            "worker-3",
+            "omega",
+            "café",
+            "Ünïcode",
+            "x",
+            "\t",
+        ];
+        let mut data = Vec::new();
+        let mut seed = 7u64;
+        for n in 0..400u64 {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let mut line = format!("2026-11-{:02} ", n % 28 + 1);
+            for k in 0..(seed >> 33) % 9 {
+                line.push_str(words[((seed >> (k * 3 + 5)) % words.len() as u64) as usize]);
+                line.push(' ');
+            }
+            if n % 97 == 0 {
+                line.clear();
+            }
+            if n % 199 == 0 {
+                line.push_str(&"y".repeat(WORK / 2 + 64));
+            }
+            data.extend_from_slice(line.as_bytes());
+            data.push(b'\n');
+        }
+        let unterminated = [data.clone(), b"last ERROR omega".to_vec()].concat();
+        let patterns = [
+            "ERROR",
+            "ERROR|WARN",
+            r"worker-\d+",
+            r"\w+ user=alice",
+            "^2026-11-0[1-3]",
+            "omega $",
+            "^$",
+            "x*",
+            r"\bcafé\b",
+            "(?i)error",
+            r"user=(\w+)",
+            r"user=(?P<who>\w+)( worker)?",
+            "yyy",
+            "[0-9]{2} omega",
+            "[0-9]{2} (omega|alpha)",
+            "[a-z]+-[0-9] ",
+            "[A-Z]{3}N",
+            "(?i)[a-z]{2}rn",
+            r"[a-z]{3}ha\b",
+        ];
+        let configs = [
+            json!({}),
+            json!({"line_numbers": true, "byte_offsets": true}),
+            json!({"count_only": true, "include_zero": true}),
+            json!({"count_matches": true}),
+            json!({"files_only": true}),
+            json!({"quiet": true, "stats": true}),
+            json!({"only_matching": true, "line_numbers": true, "column": true}),
+            json!({"replace": "<$1>", "line_numbers": true}),
+            json!({"replace": "[$who|${who}|$2|$$|$9|$1a|${1|${}|$", "column": true}),
+            json!({"replace": "<$0>", "only_matching": true, "column": true, "byte_offsets": true}),
+            json!({"json": true, "line_numbers": true}),
+            json!({"context_before": 2, "line_numbers": true}),
+            json!({"context_after": 1, "context_before": 3, "line_numbers": true}),
+            json!({"max_count": 5, "context_after": 2}),
+            json!({"vimgrep": true, "line_numbers": true, "column": true}),
+            json!({"stats": true, "max_columns": 30, "whole_word": true}),
+            json!({"line_regexp": true, "line_numbers": true}),
+            json!({"invert": true, "line_numbers": true, "byte_offsets": true}),
+            json!({"invert": true, "context_before": 2, "context_after": 1, "line_numbers": true}),
+            json!({"invert": true, "count_only": true}),
+            json!({"invert": true, "max_count": 7, "json": true}),
+        ];
+        for pattern in patterns {
+            for config in &configs {
+                let mut config = config.clone();
+                config["pattern"] = json!(pattern);
+                for (haystack, width) in [(&data, 16 * 1024), (&unterminated, 333)] {
+                    let alone = run_lines(haystack, &config, width, false);
+                    let many = run_lines(haystack, &config, width, true);
+                    assert!(
+                        many == alone,
+                        "{config} fed {width} at a time: {:?} against {:?}",
+                        String::from_utf8_lossy(&many.0[..many.0.len().min(400)]),
+                        String::from_utf8_lossy(&alone.0[..alone.0.len().min(400)]),
+                    );
+                    if config.get("max_columns").is_none() {
+                        let mut jobs = config.clone();
+                        jobs["max_columns"] = json!(1u64 << 40);
+                        let printed = run_lines(haystack, &jobs, width, true);
+                        assert!(
+                            printed == many,
+                            "{config} printed by its jobs fed {width} at a time: {:?} against {:?}",
+                            String::from_utf8_lossy(&printed.0[..printed.0.len().min(400)]),
+                            String::from_utf8_lossy(&many.0[..many.0.len().min(400)]),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_json_piece_whose_opening_outgrows_a_steps_last_units_waits_for_the_next_step() {
+        let mut stream = super::Rg::new(br#"{"pattern":"x","json":true}"#).unwrap();
+        stream
+            .begin(br#"{"name":"f","label":null,"binary_mode":"text"}"#)
+            .unwrap();
+        for left in 0..12 {
+            let input = stream.input.as_mut().unwrap();
+            input
+                .pieces
+                .push_back(super::Piece::bytes(vec![b'.'; WORK - left]));
+            input
+                .pieces
+                .push_back(super::Piece::json(std::sync::Arc::new(b"x".to_vec()), 0..0));
+            let mut out = Vec::new();
+            let mut steps = 0;
+            while !stream.input.as_ref().unwrap().pieces.is_empty() {
+                stream.step(&mut out).unwrap();
+                steps += 1;
+                assert!(steps < 4, "{left} units left");
+            }
+            let mut expected = vec![b'.'; WORK - left];
+            expected.extend_from_slice(br#"{"text":""}"#);
+            assert_eq!(out, expected, "{left} units left");
+        }
+    }
+
+    #[test]
+    fn a_search_of_many_lines_holds_only_for_line_bound_patterns() {
+        for (pattern, config, many) in [
+            ("ERROR", json!({}), true),
+            ("^a|b$", json!({}), true),
+            (r"\Aa", json!({}), false),
+            (r"a\z", json!({}), false),
+            ("(?-m:^)a", json!({}), false),
+            ("a", json!({"invert": true}), true),
+            ("a", json!({"passthru": true}), false),
+            ("a", json!({"stop_on_nonmatch": true}), false),
+            ("a", json!({"crlf": true}), false),
+            ("a", json!({"null_data": true}), false),
+            ("a", json!({"multiline": true}), false),
+            ("a", json!({"engine": "pcre2"}), false),
+        ] {
+            let mut config = config;
+            config["pattern"] = json!(pattern);
+            let stream = super::Rg::new(&serde_json::to_vec(&config).unwrap()).unwrap();
+            assert_eq!(stream.finder.is_some(), many, "{config}");
+        }
+    }
+
+    fn run(data: &[u8], config: Value) -> (Vec<u8>, Value, usize) {
+        let mut stream = open(&serde_json::to_vec(&config).unwrap()).unwrap();
+        stream
+            .begin(br#"{"name":"<stdin>","label":null,"binary_mode":"text"}"#)
+            .unwrap();
+        let mut out = Vec::new();
+        let mut calls = 0;
+        for chunk in data.chunks(16 * 1024) {
+            let before = out.len();
+            stream.feed(chunk, &mut out).unwrap();
+            assert!(out.len() - before <= WORK);
+            while stream.busy() {
+                let before = out.len();
+                stream.drain(&mut out).unwrap();
+                assert!(out.len() - before <= WORK);
+                calls += 1;
+                assert!(calls < 1_000_000);
+            }
+            if stream.done() {
+                break;
+            }
+        }
+        stream.finish(&mut out).unwrap();
+        while stream.busy() {
+            let before = out.len();
+            stream.drain(&mut out).unwrap();
+            assert!(out.len() - before <= WORK);
+            calls += 1;
+            assert!(calls < 1_000_000);
+        }
+        let mut metadata = Vec::new();
+        stream.metadata(&mut metadata);
+        (out, serde_json::from_slice(&metadata).unwrap(), calls)
+    }
+
+    #[test]
+    fn long_field_separators_use_the_bounded_renderer() {
+        let separator = ":".repeat(3 * WORK);
+        let (out, _, _) = run(
+            b"hit\n",
+            json!({"pattern":"hit", "line_numbers":true, "field_match_separator":separator}),
+        );
+        let mut expected = b"1".to_vec();
+        expected.extend_from_slice(separator.as_bytes());
+        expected.extend_from_slice(b"hit\n");
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn pcre2_prints_keep_trimmed_matches_and_groups() {
+        let (out, metadata, _) = run(
+            b"id=42 id=7\nnone\n",
+            json!({"pattern":"id=\\K(?<n>\\d)(\\d)?","engine":"pcre2","only_matching":true,
+                   "replace":"[$n|$2]"}),
+        );
+        assert_eq!(out, b"[4|2]\n[7|]\n");
+        assert_eq!(metadata["selected"], true);
+    }
+
+    #[test]
+    fn pcre2_wraps_the_list_for_word_and_line() {
+        let word = json!({"pattern":"ab\nx","engine":"pcre2","whole_word":true});
+        assert_eq!(run(b"ab\nabc\nx y\n", word).0, b"ab\nx y\n");
+        let line = json!({"pattern":"a|ab","engine":"pcre2","line_regexp":true});
+        assert_eq!(run(b"ab\nabc\n", line).0, b"ab\n");
+        let fixed = json!({"pattern":"a.b","engine":"pcre2","fixed_string":true});
+        assert_eq!(run(b"axb\na.b\n", fixed).0, b"a.b\n");
+    }
+
+    #[test]
+    fn pcre2_refusals_count_into_the_joined_pattern() {
+        let err = open(br#"{"pattern":"a(","engine":"pcre2"}"#).err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            "PCRE2: error compiling pattern at offset 6: missing closing parenthesis"
+        );
+        let err = open("{\"pattern\":\"Ā(\",\"engine\":\"pcre2\"}".as_bytes())
+            .err()
+            .unwrap();
+        assert_eq!(
+            err.to_string(),
+            "PCRE2: error compiling pattern at offset 7: missing closing parenthesis"
+        );
+    }
+
+    #[test]
+    fn pcre2_without_unicode_reads_the_pattern_as_bytes() {
+        let config = json!({"pattern":"[Ā]","engine":"pcre2","unicode":false});
+        assert_eq!(run(b"\xc4\x80\nx\n\xc4z\n", config).0, b"\xc4\x80\n\xc4z\n");
+    }
+
+    #[test]
+    fn auto_takes_pcre2_only_for_what_the_default_engine_refuses() {
+        let behind = json!({"pattern":"(?<=a)b","engine":"auto","only_matching":true});
+        assert_eq!(run(b"ab cb\n", behind).0, b"b\n");
+        let plain = json!({"pattern":"a+","engine":"auto","only_matching":true});
+        assert_eq!(run(b"caab\n", plain).0, b"aa\n");
+        assert!(open(br#"{"pattern":"(","engine":"auto"}"#).is_err());
+    }
+
+    #[test]
+    fn pcre2_ends_the_input_where_a_search_gives_up() {
+        let mut data = vec![b'a'; 40];
+        data.extend_from_slice(b"xc\nok\n");
+        let (out, metadata, _) = run(&data, json!({"pattern":"^(a|a)+\\1c|^ok","engine":"pcre2"}));
+        assert_eq!(out, b"");
+        assert_eq!(
+            metadata["error"],
+            "PCRE2: error matching: match limit exceeded"
+        );
+    }
+
+    #[test]
+    fn pcre2_reads_a_lines_first_match_unless_the_output_needs_every_one() {
+        let mut data = b"ok".to_vec();
+        data.extend_from_slice(&[b'a'; 40]);
+        data.extend_from_slice(b"xc\nok2\n");
+        let pattern = "^ok|(a|a)+\\1c";
+        let (out, metadata, _) = run(
+            &data,
+            json!({"pattern":pattern,"engine":"pcre2","count_only":true}),
+        );
+        assert_eq!(
+            (out.as_slice(), &metadata["error"]),
+            (b"2\n".as_slice(), &Value::Null)
+        );
+        let (out, metadata, _) = run(
+            &data,
+            json!({"pattern":pattern,"engine":"pcre2","only_matching":true}),
+        );
+        assert_eq!(out, b"");
+        assert_eq!(
+            metadata["error"],
+            "PCRE2: error matching: match limit exceeded"
+        );
+    }
+
+    #[test]
+    fn pcre2_quiet_and_listings_stop_at_a_match() {
+        let mut data = b"ok".to_vec();
+        data.extend_from_slice(&[b'a'; 40]);
+        data.extend_from_slice(b"xc\nok2\n");
+        let pattern = "^ok|(a|a)+\\1c";
+        for flag in ["quiet", "files_only"] {
+            let config = json!({"pattern":pattern,"engine":"pcre2","only_matching":true,flag:true});
+            let (_, metadata, _) = run(&data, config);
+            assert_eq!(metadata["selected"], true, "{flag}");
+            assert_eq!(metadata["error"], Value::Null, "{flag}");
+        }
+        let mut later = b"ok\n".to_vec();
+        later.extend_from_slice(&[b'a'; 40]);
+        later.extend_from_slice(b"xc\n");
+        let quiet = json!({"pattern":"^ok|^(a|a)+\\1c","engine":"pcre2","quiet":true,
+                           "files_without_match":true});
+        let (_, metadata, _) = run(&later, quiet);
+        assert_eq!(metadata["selected"], true);
+        assert_eq!(metadata["error"], Value::Null);
+    }
+
+    #[test]
+    fn pcre2_a_failed_search_prints_no_count_or_listing() {
+        let mut data = b"ok\n".to_vec();
+        data.extend_from_slice(&[b'a'; 40]);
+        data.extend_from_slice(b"xc\nok2\n");
+        let pattern = "^ok|^(a|a)+\\1c";
+        for flag in ["count_only", "count_matches", "files_without_match"] {
+            let config = json!({"pattern":pattern,"engine":"pcre2",flag:true,"include_zero":true});
+            let (out, metadata, _) = run(&data, config);
+            assert_eq!(out, b"", "{flag}");
+            assert_eq!(
+                metadata["error"], "PCRE2: error matching: match limit exceeded",
+                "{flag}"
+            );
+        }
+    }
+
+    #[test]
+    fn pcre2_searches_charge_their_backtracking_between_steps() {
+        let data = format!("{}x\n", "a".repeat(16)).repeat(64);
+        let config = json!({"pattern":"^(a|a)+\\1c|x$","engine":"pcre2","count_only":true});
+        let (out, _, calls) = run(data.as_bytes(), config);
+        assert_eq!(out, b"64\n");
+        assert!(calls > 8, "64 costly lines took {calls} calls");
+    }
+
+    #[test]
+    fn pcre2_null_data_matches_across_records_as_one() {
+        let replace = json!({"pattern":"a\\x00b","engine":"pcre2","multiline":true,
+                             "null_data":true,"replace":"X"});
+        assert_eq!(run(b"a\0b\0", replace).0, b"X\0");
+        let only = json!({"pattern":"a\\x00b","engine":"pcre2","multiline":true,
+                          "null_data":true,"only_matching":true});
+        assert_eq!(run(b"a\0b\0", only).0, b"a\0b\0");
+    }
+
+    #[test]
+    fn pcre2_multiline_spans_lines() {
+        let config =
+            json!({"pattern":"a\\nb","engine":"pcre2","multiline":true,"only_matching":true});
+        assert_eq!(run(b"xa\nb\n", config).0, b"a\nb\n");
+    }
+
+    #[test]
+    fn flat_buffer_growth_copies_at_most_its_budget() {
+        let mut buffer = super::Buffer::new();
+        let mut expected = Vec::new();
+        let mut pauses = 0;
+        for value in 0..4097 {
+            loop {
+                let before = buffer.values.len();
+                let previous = buffer.previous.as_ref().map(Vec::len);
+                let mut budget = 1;
+                let count = buffer.append(&[value], &mut budget);
+                assert_eq!(budget, 0);
+                if count == 1 {
+                    expected.push(value);
+                    break;
+                }
+                pauses += 1;
+                if previous.is_some() {
+                    assert!(buffer.values.len() <= before + 1);
+                } else {
+                    assert!(buffer.values.len() <= 1);
+                }
+                assert_eq!(&*buffer, expected);
+            }
+        }
+        assert!(pauses > 2048);
+        assert_eq!(buffer.take(), expected);
+    }
+
+    #[test]
+    fn buffer_growth_copies_only_unconsumed_values_within_its_budget() {
+        let mut buffer = super::Buffer::new();
+        let values = (0..4096).collect::<Vec<_>>();
+        assert_eq!(buffer.append(&values, &mut 4096), 4096);
+        buffer.consume(2048);
+        let mut calls = 0;
+        loop {
+            let mut budget = 1;
+            let complete = buffer.reserve(4096, &mut budget);
+            assert_eq!(&*buffer, &values[2048..]);
+            calls += 1;
+            if complete {
+                break;
+            }
+            assert_eq!(budget, 0);
+            assert!(calls < 2048);
+        }
+        assert_eq!(calls, 2048);
+        assert_eq!(buffer.take(), values[2048..]);
+    }
+
+    #[test]
+    fn input_growth_accepts_repeated_feeds_before_drain() {
+        let mut input = super::Input::new(super::Begin::default(), &super::Config::default());
+        let mut expected = Vec::new();
+        let mut growths = 0;
+        for at in 0..257 {
+            let len = [1, super::INPUT_LIMIT, 19, 64 * 1024, 0][at % 5];
+            let bytes = vec![(at % 251) as u8; len];
+            input.append(&bytes);
+            expected.extend_from_slice(&bytes);
+            growths += usize::from(input.pending.previous.is_some());
+            assert_eq!(input.pending.len() + input.queued.len(), expected.len());
+        }
+        assert!(growths > 0);
+        while !input.collect(&mut 1) {}
+        assert_eq!(input.pending.take(), expected);
+        assert!(input.queued.is_empty());
+    }
+
+    #[test]
+    fn a_multiline_haystack_is_gathered_from_its_reads_a_budget_at_a_time() {
+        let config = super::Config::default();
+        let mut input = super::Input::new(super::Begin::default(), &config);
+        let mut expected = Vec::new();
+        for at in 0..40u8 {
+            let read = vec![at; [1, 5000, 3, 64 * 1024][usize::from(at % 4)]];
+            expected.extend_from_slice(&read);
+            input.reads.push_back(read);
+        }
+        assert!(input.gather(&config, &mut 7));
+        assert_eq!(input.reads.len(), 40);
+        input.finishing = true;
+        let mut calls = 0;
+        while !input.gather(&config, &mut 7) {
+            calls += 1;
+            assert!(input.reads.len() <= 40);
+        }
+        assert!(calls > expected.len() / 7 - 1);
+        assert!(input.reads.is_empty());
+        assert_eq!(input.gathered, expected);
+        let read = vec![b'a'; 1000];
+        let held = read.as_ptr();
+        let mut input = super::Input::new(super::Begin::default(), &config);
+        input.reads.push_back(read);
+        input.finishing = true;
+        while !input.gather(&config, &mut 1) {}
+        assert_eq!(input.gathered.as_ptr(), held);
+    }
+
+    #[test]
+    fn a_multiline_search_given_its_size_copies_each_read_into_one_haystack_as_it_comes() {
+        let mut data = Vec::new();
+        for n in 0..20_000 {
+            let word = if n % 7 == 0 { "ERROR" } else { "ok" };
+            data.extend_from_slice(format!("line {n} {word}\r\n").as_bytes());
+        }
+        data.extend_from_slice(b"last ERROR");
+        let config = json!({"pattern": r"ERROR\r\nline", "multiline": true, "crlf": true,
+                            "line_numbers": true});
+        let search = |size: Option<u64>| {
+            let mut stream = super::Rg::new(&serde_json::to_vec(&config).unwrap()).unwrap();
+            let begin = json!({"name": "f", "label": null, "binary_mode": "text", "size": size});
+            stream.begin(&serde_json::to_vec(&begin).unwrap()).unwrap();
+            let mut out = Vec::new();
+            let mut held = 0;
+            let mut haystacks = std::collections::HashSet::new();
+            for chunk in data.chunks(64 * 1024) {
+                stream.feed(chunk, &mut out).unwrap();
+                while stream.busy() {
+                    stream.drain(&mut out).unwrap();
+                }
+                let input = stream.input.as_ref().unwrap();
+                held = held.max(input.reads.len());
+                if !input.gathered.is_empty() {
+                    haystacks.insert(input.gathered.as_ptr());
+                }
+            }
+            stream.finish(&mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+            (out, held, haystacks.len())
+        };
+        let (alone, held, haystacks) = search(None);
+        assert!(held > 3);
+        assert_eq!(haystacks, 0);
+        assert!(alone.windows(5).filter(|w| w == b"ERROR").count() > 2000);
+        let (exact, held, haystacks) = search(Some(data.len() as u64));
+        assert_eq!(exact, alone);
+        assert_eq!(held, 0);
+        assert_eq!(haystacks, 1);
+        let (over, held, haystacks) = search(Some(data.len() as u64 * 2));
+        assert_eq!(over, alone);
+        assert_eq!(held, 0);
+        assert_eq!(haystacks, 1);
+        let (short, held, _) = search(Some(data.len() as u64 / 3));
+        assert_eq!(short, alone);
+        assert!(held > 1);
+        let (huge, _, _) = search(Some(u64::MAX / 2));
+        assert_eq!(huge, alone);
+    }
+
+    #[test]
+    fn the_input_queue_holds_under_half_the_bytes_held_and_goes_once_drained() {
+        let mut input = super::Input::new(super::Begin::default(), &super::Config::default());
+        let mut held = 0;
+        for at in 0..400 {
+            let bytes = vec![b'a'; [super::INPUT_LIMIT, 64 * 1024, 7][at % 3]];
+            input.append(&bytes);
+            held += bytes.len();
+            assert!(
+                input.queued.capacity() <= held / 2 + super::INPUT_LIMIT,
+                "feed {at}: a queue of {} for {held} bytes",
+                input.queued.capacity()
+            );
+        }
+        while !input.collect(&mut { WORK }) {}
+        assert_eq!(input.pending.len(), held);
+        assert_eq!(input.queued.capacity(), 0);
+    }
+
+    #[test]
+    fn ordinary_records_preserve_offsets_across_feeds_while_busy() {
+        let data = [
+            b"x\r\n".to_vec(),
+            b"a".repeat(70_000),
+            b"needle\r\nneedle\r\n".to_vec(),
+            b"b".repeat(1_000),
+            b"needle\r".to_vec(),
+        ]
+        .concat();
+        let config = serde_json::to_vec(&json!({
+            "pattern":"(needle)", "replace":"<$1>", "only_matching":true,
+            "crlf":true, "line_numbers":true, "byte_offsets":true, "column":true, "stats":true,
+        }))
+        .unwrap();
+        for chunk_size in [7, 16_381, 64 * 1024, super::INPUT_LIMIT] {
+            for drain_feeds in [false, true] {
+                let mut stream = open(&config).unwrap();
+                stream.begin(b"{}").unwrap();
+                let mut out = Vec::new();
+                for chunk in data.chunks(chunk_size) {
+                    let before = out.len();
+                    stream.feed(chunk, &mut out).unwrap();
+                    assert!(out.len() - before <= WORK);
+                    while drain_feeds && stream.busy() {
+                        let before = out.len();
+                        stream.drain(&mut out).unwrap();
+                        assert!(out.len() - before <= WORK);
+                    }
+                }
+                stream.finish(&mut out).unwrap();
+                while stream.busy() {
+                    let before = out.len();
+                    stream.drain(&mut out).unwrap();
+                    assert!(out.len() - before <= WORK);
+                }
+                assert_eq!(
+                    out,
+                    b"2:70001:70003:<needle>\r\n3:1:70011:<needle>\r\n4:1001:71019:<needle>\r\n",
+                    "chunk_size={chunk_size}, drain_feeds={drain_feeds}",
+                );
+                let mut metadata = Vec::new();
+                stream.metadata(&mut metadata);
+                let tally: Value = serde_json::from_slice(&metadata).unwrap();
+                assert_eq!(tally["searched"], data.len());
+                assert_eq!(tally["matched_lines"], 3);
+                assert_eq!(tally["matches"], 3);
+            }
+        }
+    }
+
+    #[test]
+    fn many_short_records_do_not_lose_the_last_record() {
+        let data = [b"a\r\n".repeat(32_768), b"needle\r\n".to_vec()].concat();
+        let (out, tally, _) = run(
+            &data,
+            json!({"pattern":"needle", "crlf":true, "line_numbers":true, "byte_offsets":true, "stats":true}),
+        );
+        assert_eq!(out, b"32769:98304:needle\r\n");
+        assert_eq!(tally["searched"], data.len());
+        assert_eq!(tally["matches"], 1);
+    }
+
+    #[test]
+    fn record_delimiters_preserve_offsets_at_work_boundaries() {
+        for terminator in [b'\n', 0] {
+            for len in [
+                WORK - 1,
+                WORK,
+                WORK + 1,
+                WORK * 2 - 1,
+                WORK * 2,
+                WORK * 2 + 1,
+            ] {
+                let data = [
+                    vec![b'x'; len],
+                    vec![terminator, terminator],
+                    b"needle".to_vec(),
+                    vec![terminator],
+                    b"needle\r".to_vec(),
+                ]
+                .concat();
+                let (out, tally, _) = run(
+                    &data,
+                    json!({
+                        "pattern":"needle", "fixed_string":true, "line_numbers":true,
+                        "byte_offsets":true, "stats":true, "null_data":terminator == 0,
+                        "ban_nul":false,
+                    }),
+                );
+                let expected = [
+                    format!("3:{}:needle", len + 2).into_bytes(),
+                    vec![terminator],
+                    format!("4:{}:needle\r", len + 9).into_bytes(),
+                    vec![terminator],
+                ]
+                .concat();
+                assert_eq!(out, expected, "terminator={terminator}, len={len}");
+                assert_eq!(tally["searched"], data.len());
+                assert_eq!(tally["matched_lines"], 2);
+                assert_eq!(tally["matches"], 2);
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_record_retention_preserves_acceptance_modes_and_tallies() {
+        let data = b"z\naa\nz\na\nz\nz\na\nz\n";
+        for (mut config, expected, lines, matches) in [
+            (json!({}), b"aa\na\na\n".as_slice(), 3, 4),
+            (json!({"quiet":true}), b"".as_slice(), 3, 4),
+            (json!({"files_only":true}), b"<stdin>\n".as_slice(), 3, 4),
+            (json!({"files_without_match":true}), b"".as_slice(), 3, 4),
+            (json!({"count_only":true}), b"3\n".as_slice(), 3, 4),
+            (json!({"count_matches":true}), b"4\n".as_slice(), 3, 4),
+            (
+                json!({"count_only":true,"invert":true}),
+                b"5\n".as_slice(),
+                5,
+                0,
+            ),
+            (json!({"passthru":true}), data.as_slice(), 3, 4),
+            (
+                json!({"context_before":1,"context_after":1}),
+                data.as_slice(),
+                3,
+                4,
+            ),
+            (
+                json!({"context_after":2,"max_count":1}),
+                b"aa\nz\na\n".as_slice(),
+                1,
+                2,
+            ),
+            (
+                json!({"count_only":true,"max_count":1}),
+                b"1\n".as_slice(),
+                1,
+                2,
+            ),
+            (json!({"max_count":1}), b"aa\n".as_slice(), 1, 2),
+            (json!({"quiet":true,"max_count":1}), b"".as_slice(), 1, 2),
+            (json!({"stop_on_nonmatch":true}), b"aa\n".as_slice(), 1, 2),
+            (
+                json!({"stop_on_nonmatch":true,"passthru":true}),
+                b"z\naa\nz\n".as_slice(),
+                1,
+                2,
+            ),
+            (
+                json!({"stop_on_nonmatch":true,"invert":true}),
+                b"z\nz\n".as_slice(),
+                2,
+                0,
+            ),
+        ] {
+            config["pattern"] = json!("a");
+            config["stats"] = json!(true);
+            let (out, tally, _) = run(data, config.clone());
+            assert_eq!(out, expected, "{config}");
+            assert_eq!(tally["selected"], true, "{config}");
+            assert_eq!(tally["matched_lines"], lines, "{config}");
+            assert_eq!(tally["matches"], matches, "{config}");
+        }
+    }
+
+    #[test]
+    fn retained_context_keeps_bytes_and_captures_while_unused_records_recycle() {
+        let data = b"before\na1\nunused\nunused\nunused\na2\ntail\n".repeat(100);
+        let (out, tally, _) = run(
+            &data,
+            json!({"pattern":"a([12])$","replace":"<$1>","context_before":1,"context_after":1,"stats":true}),
+        );
+        let group = b"before\n<1>\nunused\n--\nunused\n<2>\ntail\n";
+        let expected = (0..100)
+            .flat_map(|_| group.iter().copied())
+            .collect::<Vec<_>>();
+        assert_eq!(out, expected);
+        assert_eq!(tally["matched_lines"], 200);
+        assert_eq!(tally["matches"], 200);
+        assert_eq!(tally["searched"], data.len());
+    }
+
+    #[test]
+    fn record_completion_reuses_remaining_poll_allowance() {
+        let data = b"event=42 status=ok\n".repeat(10_000);
+        let (out, tally, calls) = run(
+            &data,
+            json!({"pattern":"event=[0-9]+.*status=fail", "count_only":true, "stats":true}),
+        );
+        assert!(out.is_empty());
+        assert_eq!(tally["searched"], data.len());
+        assert_eq!(tally["matched_lines"], 0);
+        assert!(calls < 100, "short negative records needed {calls} drains");
+    }
+
+    #[test]
+    fn dense_literal_matches_share_poll_allowance() {
+        let data = [vec![b'a'; 64 * 1024], b"\n".to_vec()].concat();
+        for pattern in ["a", "abcdef|a"] {
+            let (out, tally, calls) = run(
+                &data,
+                json!({"pattern":pattern,"count_matches":true,"stats":true}),
+            );
+            assert_eq!(out, b"65536\n", "{pattern}");
+            assert_eq!(tally["matched_lines"], 1, "{pattern}");
+            assert_eq!(tally["matches"], 65_536, "{pattern}");
+            assert_eq!(tally["searched"], data.len(), "{pattern}");
+            assert!(calls < 2_000, "{pattern} needed {calls} drains");
+        }
+    }
+
+    #[test]
+    fn ready_output_does_not_start_an_unrelated_record_search() {
+        use crate::Stream;
+        let mut stream = super::Rg {
+            haystack: None,
+            ending: false,
+            config: super::Config::default(),
+            program: super::Program::with_options(
+                &["needle".to_owned()],
+                crate::commands::builtin::rg_matcher::Options::default(),
+            )
+            .unwrap(),
+            input: None,
+            finder: None,
+        };
+        stream.begin(b"{}").unwrap();
+        let data = [b"needle\n".to_vec(), vec![b'x'; 64 * 1024], b"\n".to_vec()].concat();
+        let mut out = Vec::new();
+        stream.feed(&data, &mut out).unwrap();
+        while out.is_empty() {
+            stream.drain(&mut out).unwrap();
+        }
+        assert_eq!(out, b"needle\n");
+        let input = stream.input.as_ref().unwrap();
+        assert!(input.search.is_none());
+        assert!(input.searching_number <= 1);
+        assert!(stream.busy());
+        stream.finish(&mut out).unwrap();
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        assert_eq!(out, b"needle\n");
+    }
+
+    fn matched_record(data: Vec<u8>, program: &super::Program) -> super::Record {
+        let mut search = program.start(data, true);
+        while !search.step(program, &mut 17) {}
+        let matches = std::sync::Arc::new(search.take_matches());
+        let data = std::sync::Arc::new(search.take_haystack());
+        super::Record {
+            content: 0..data.len(),
+            full_end: data.len(),
+            data,
+            number: 1,
+            offset: 0,
+            cr: false,
+            terminated: false,
+            found: 0..matches.len(),
+            matched: !matches.is_empty(),
+            matches,
+        }
+    }
+
+    #[test]
+    fn replacement_bytes_and_spans_resume_with_one_work_unit() {
+        let program =
+            super::Program::with_options(&["(?<x>a)".into()], super::Options::default()).unwrap();
+        let record = matched_record(vec![b'a'; 8192], &program);
+        let mut replacement = super::Replacement::new(
+            record,
+            std::sync::Arc::new(b"<$x>".to_vec()),
+            0..8192,
+            0..8192,
+            1,
+        );
+        let mut calls = 0;
+        while !replacement.poll(&program, &mut 1) {
+            calls += 1;
+            assert!(calls < 1_000_000);
+        }
+        assert!(calls > 8192 * 4);
+        assert_eq!(replacement.out.take(), b"<a>".repeat(8192));
+        assert_eq!(
+            replacement.spans.take(),
+            (0..8192).map(|at| (at * 3, at * 3 + 3)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn multiline_arrays_resume_with_one_work_unit() {
+        let program = super::Program::with_options(
+            &["a\\n".into()],
+            super::Options {
+                multiline: true,
+                ..super::Options::default()
+            },
+        )
+        .unwrap();
+        let record = matched_record(b"a\nx\n".repeat(8192), &program);
+        let matches = std::sync::Arc::try_unwrap(record.matches).ok().unwrap();
+        let data = std::sync::Arc::try_unwrap(record.data).ok().unwrap();
+        let mut multi = super::Multi::new(data, matches, super::LineScan::default());
+        let config = super::Config {
+            multiline: true,
+            ..super::Config::default()
+        };
+        let mut calls = 0;
+        while !multi.prepare(&config, &mut 1) {
+            calls += 1;
+            assert!(calls < 1_000_000);
+        }
+        assert!(calls > 8192 * 5);
+        assert_eq!(multi.lines.len(), 16384);
+        assert_eq!(multi.regions.len(), 8192);
+        for (at, region) in multi.regions.iter().enumerate() {
+            assert_eq!(
+                (region.first, region.last, region.from, region.to),
+                (at * 2, at * 2, at, at + 1)
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_line_search_by_inner_literals_selects_the_lines_that_match() {
+        let lines: [&[u8]; 5] = [
+            b"ERROR user=alice",
+            b"ERROR user=bob",
+            b"user=alice ERROR",
+            b"INFO no literal at all",
+            b"x ERROR y user=alice z",
+        ];
+        let data: Vec<u8> = (0..400)
+            .flat_map(|n| [lines[n % 5], b"\n"].concat())
+            .collect();
+        let config = json!({
+            "pattern": ".*ERROR.*user=alice.*",
+            "line_regexp": true,
+            "line_numbers": true,
+        });
+        let expected: Vec<u8> = (0..400)
+            .filter(|n| n % 5 == 0 || n % 5 == 4)
+            .flat_map(|n| [format!("{}:", n + 1).as_bytes(), lines[n % 5], b"\n"].concat())
+            .collect();
+        assert_eq!(run(&data, config).0, expected);
+    }
+
+    #[test]
+    fn multiline_lines_are_the_same_whatever_the_budget() {
+        let program = super::Program::with_options(
+            &["b\\r?\\n".into()],
+            super::Options {
+                multiline: true,
+                crlf: true,
+                ..super::Options::default()
+            },
+        )
+        .unwrap();
+        let data = b"ab\r\n\n\r\nlonger line b\nb\r\ntail".repeat(64);
+        let config = super::Config {
+            multiline: true,
+            crlf: true,
+            ..super::Config::default()
+        };
+        let table = |budget: usize| {
+            let record = matched_record(data.clone(), &program);
+            let matches = std::sync::Arc::try_unwrap(record.matches).ok().unwrap();
+            let data = std::sync::Arc::try_unwrap(record.data).ok().unwrap();
+            let mut multi = super::Multi::new(data, matches, super::LineScan::default());
+            while !multi.prepare(&config, &mut budget.clone()) {}
+            let lines: Vec<_> = (0..multi.lines.len())
+                .map(|index| multi.lines.get(index))
+                .map(|line| (line.start, line.end, line.full_end, line.cr))
+                .collect();
+            let regions: Vec<_> = multi
+                .regions
+                .iter()
+                .map(|region| (region.first, region.last, region.from, region.to))
+                .collect();
+            (lines, regions)
+        };
+        let whole = table(usize::MAX / 2);
+        assert_eq!(whole.0.len(), 64 * 5 + 1);
+        assert_eq!(whole.0[0], (0, 2, 4, true));
+        assert_eq!(
+            *whole.0.last().unwrap(),
+            (data.len() - 4, data.len(), data.len(), false)
+        );
+        for budget in [1, 2, 3, 7, 64] {
+            assert_eq!(table(budget), whole, "budget {budget}");
+        }
+    }
+
+    #[test]
+    fn multiline_stream_keeps_every_feed_while_busy() {
+        let mut stream = open(br#"{"pattern":"a\\n","multiline":true,"count_only":true}"#).unwrap();
+        stream.begin(b"{}").unwrap();
+        let data = b"a\nx\n".repeat(32768);
+        let mut out = Vec::new();
+        for chunk in data.chunks(1024) {
+            stream.feed(chunk, &mut out).unwrap();
+        }
+        stream.finish(&mut out).unwrap();
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        assert_eq!(out, b"32768\n");
+    }
+
+    #[test]
+    fn growing_input_can_be_discarded_and_replaced() {
+        let mut input = super::Input::new(super::Begin::default(), &super::Config::default());
+        for _ in 0..100 {
+            input.append(&vec![b'a'; 64 * 1024]);
+            if input.pending.len() > 1024 * 1024 && input.pending.previous.is_some() {
+                break;
+            }
+        }
+        assert!(input.pending.previous.is_some());
+        assert!(!std::mem::needs_drop::<super::Line>());
+        assert!(!std::mem::needs_drop::<super::Region>());
+        drop(input);
+        let (out, _, _) = run(b"fresh\n", json!({"pattern":"fresh"}));
+        assert_eq!(out, b"fresh\n");
+    }
+
+    #[test]
+    fn unterminated_cr_counts_toward_the_column_limit() {
+        for (preview, expected) in [
+            (false, b"[Omitted long matching line]\r\n".as_slice()),
+            (true, b"abc [... omitted end of long line]\r\n".as_slice()),
+        ] {
+            let (out, _, _) = run(
+                b"abc\r",
+                json!({"pattern":"a","crlf":true,"max_columns":3,"max_columns_preview":preview}),
+            );
+            assert_eq!(out, expected);
+        }
+    }
+
+    #[test]
+    fn crlf_terminator_cr_selects_a_line_it_does_not_render() {
+        for (config, expected) in [
+            (
+                json!({"pattern":"\\r","crlf":true,"multiline":true,"line_numbers":true,"column":true}),
+                b"1:a\r\n2:b\r\n4:1:\rd\r\n".as_slice(),
+            ),
+            (
+                json!({"pattern":"\\r","crlf":true,"multiline":true,"only_matching":true}),
+                b"a\r\nb\r\n\r\r\n".as_slice(),
+            ),
+            (
+                json!({"pattern":"\\r","crlf":true,"multiline":true,"line_numbers":true,"replace":"X"}),
+                b"1:a\r\n2:b\r\n4:Xd\r\n".as_slice(),
+            ),
+            (
+                json!({"pattern":"\\r","crlf":true,"multiline":true,"count_only":true}),
+                b"3\r\n".as_slice(),
+            ),
+            (
+                json!({"pattern":"\\r","crlf":true,"multiline":true,"invert":true,"line_numbers":true}),
+                b"3:c\n".as_slice(),
+            ),
+            (
+                json!({"pattern":"\\r","crlf":true,"multiline":true,"invert":true,"passthru":true,"line_numbers":true}),
+                b"1:a\r\n2:b\r\n3:c\n4-\rd\r\n".as_slice(),
+            ),
+        ] {
+            assert_eq!(run(b"a\r\nb\r\nc\n\rd\r\n", config).0, expected);
+        }
+    }
+
+    #[test]
+    fn crlf_keeps_an_unterminated_final_cr_as_content() {
+        for (config, expected) in [
+            (
+                json!({"pattern":"a","crlf":true,"line_numbers":true}),
+                b"2:a\r\r\n".as_slice(),
+            ),
+            (
+                json!({"pattern":"a$","crlf":true,"multiline":true,"line_numbers":true}),
+                b"2:a\r\r\n".as_slice(),
+            ),
+            (
+                json!({"pattern":"\\r","crlf":true,"multiline":true,"only_matching":true}),
+                b"x\r\n\r\r\n".as_slice(),
+            ),
+            (
+                json!({"pattern":"\\r","crlf":true,"multiline":true,"line_numbers":true,"column":true}),
+                b"1:x\r\n2:2:a\r\r\n".as_slice(),
+            ),
+        ] {
+            assert_eq!(run(b"x\r\na\r", config).0, expected);
+        }
+    }
+
+    #[test]
+    fn adjacent_selected_lines_keep_one_context_group() {
+        let (out, _, _) = run(
+            b"x\na\na\n",
+            json!({"pattern":"a","line_numbers":true,"context_before":1,"context_after":1}),
+        );
+        assert_eq!(out, b"1-x\n2:a\n3:a\n");
+    }
+
+    #[test]
+    fn multiline_before_context_keeps_adjacent_regions_in_one_group() {
+        let (out, _, _) = run(
+            b"x\na\nb\na\nb\n",
+            json!({"pattern":"a\\nb","multiline":true,"line_numbers":true,"context_before":1,"context_after":1}),
+        );
+        assert_eq!(out, b"1-x\n2:a\n3:b\n4:a\n5:b\n");
+    }
+
+    #[test]
+    fn multiline_inverted_selected_lines_keep_one_context_group() {
+        let (out, _, _) = run(
+            b"x\na\na\n",
+            json!({"pattern":"x\\n","multiline":true,"invert":true,"line_numbers":true,"context_before":1,"context_after":1}),
+        );
+        assert_eq!(out, b"1-x\n2:a\n3:a\n");
+    }
+
+    #[test]
+    fn multiline_match_limit_prints_final_after_context_once() {
+        let (out, _, _) = run(
+            b"a\na\nb\nb\n",
+            json!({"pattern":"a\\nb","multiline":true,"line_numbers":true,"max_count":1,"context_before":1,"context_after":1}),
+        );
+        assert_eq!(out, b"1-a\n2:a\n3:b\n4-b\n");
+    }
+
+    #[test]
+    fn inverted_multiline_match_limit_stops_before_passthru_context() {
+        let (out, _, _) = run(
+            b"x\na\nb\n",
+            json!({"pattern":"a\\nb","multiline":true,"invert":true,"passthru":true,"max_count":1}),
+        );
+        assert_eq!(out, b"x\n");
+    }
+
+    #[test]
+    fn inverted_multiline_match_limit_counts_all_selected_lines() {
+        let (out, _, _) = run(
+            b"x\ny\nz\na\nb\n",
+            json!({"pattern":"a\\nb","multiline":true,"invert":true,"passthru":true,"max_count":2}),
+        );
+        assert_eq!(out, b"x\ny\n");
+    }
+
+    #[test]
+    fn inverted_multiline_context_searches_each_line_for_submatches() {
+        let (out, _, _) = run(
+            b"a\nb\nx\na\nb\n",
+            json!({"pattern":"(?:a\\nb)|","multiline":true,"invert":true,"only_matching":true,"passthru":true}),
+        );
+        assert_eq!(out, b"\n\n\n\n\n\n\n\n\n\n");
+    }
+
+    #[test]
+    fn inverted_multiline_context_does_not_print_a_matched_terminator_twice() {
+        let (out, _, _) = run(
+            b"aa\nx\n",
+            json!({"pattern":"a\\n?","multiline":true,"invert":true,"only_matching":true,"passthru":true,"line_numbers":true}),
+        );
+        assert_eq!(out, b"1-a\n1-a\n2:x\n");
+    }
+
+    #[test]
+    fn multiline_match_limit_preserves_final_pending_region_context_replay() {
+        let (out, _, _) = run(
+            b"a\nb\nx\na\nb\n",
+            json!({"pattern":"a\\nb","multiline":true,"line_numbers":true,"max_count":1,"context_after":1}),
+        );
+        assert_eq!(out, b"1:a\n2:b\n3-x\n3-x\n");
+        let (out, _, _) = run(
+            b"a\nb\nx\na\nb\nx\na\nb\n",
+            json!({"pattern":"a\\nb","multiline":true,"line_numbers":true,"max_count":1,"context_after":1}),
+        );
+        assert_eq!(out, b"1:a\n2:b\n3-x\n");
+    }
+
+    #[test]
+    fn multiline_after_context_keeps_later_selected_regions_whole() {
+        let (out, metadata, _) = run(
+            b"a\nb\nx\na\nb\n",
+            json!({"pattern":"a\\nb","multiline":true,"line_numbers":true,"max_count":1,"context_after":2,"stats":true}),
+        );
+        assert_eq!(out, b"1:a\n2:b\n3-x\n4:a\n5:b\n4-a\n");
+        assert_eq!(metadata["matches"], 2);
+        assert_eq!(metadata["matched_lines"], 4);
+    }
+
+    #[test]
+    fn a_multiline_jump_over_unselected_lines_keeps_the_before_context() {
+        let data: String = (1..=40)
+            .map(|n| match n {
+                12 | 30 => "open\n".to_owned(),
+                13 | 31 => "shut\n".to_owned(),
+                _ => format!("line {n}\n"),
+            })
+            .collect();
+        let lines = |from: usize, to: usize| -> String {
+            (from..=to).map(|n| format!("{n}:line {n}\n")).collect()
+        };
+        for (config, expected) in [
+            (
+                json!({"pattern":"open\\nshut","context_before":2}),
+                "10-line 10\n11-line 11\n12:open\n13:shut\n--\n\
+                 28-line 28\n29-line 29\n30:open\n31:shut\n"
+                    .to_owned(),
+            ),
+            (
+                json!({"pattern":"open(?s:.*)shut","invert":true,"context_before":2}),
+                lines(1, 11) + "--\n30-open\n31-shut\n" + &lines(32, 40),
+            ),
+            (
+                json!({"pattern":"open(?s:.*)shut","invert":true,"context_before":3,
+                       "context_after":1}),
+                lines(1, 11) + "12-open\n--\n29-line 29\n30-open\n31-shut\n" + &lines(32, 40),
+            ),
+        ] {
+            let mut config = config;
+            config["multiline"] = json!(true);
+            config["line_numbers"] = json!(true);
+            let (out, _, _) = run(data.as_bytes(), config.clone());
+            assert_eq!(String::from_utf8(out).unwrap(), expected, "{config}");
+        }
+    }
+
+    #[test]
+    fn multiline_passthru_searches_to_the_end_when_limit_exceeds_matches() {
+        let (out, _, _) = run(
+            b"a\nb\nx\n",
+            json!({"pattern":"a\\nb","multiline":true,"passthru":true,"line_numbers":true,"max_count":2}),
+        );
+        assert_eq!(out, b"1:a\n2:b\n3-x\n");
+    }
+
+    #[test]
+    fn inverted_multiline_context_search_yields_for_a_long_line() {
+        let data = [b"a".repeat(100_000), b"\nx\n".to_vec()].concat();
+        let (out, _, calls) = run(
+            &data,
+            json!({"pattern":"a+\\n","multiline":true,"invert":true,"only_matching":true,"passthru":true}),
+        );
+        assert_eq!(out, data);
+        assert!(calls > 10);
+    }
+
+    #[test]
+    fn replacement_locations_are_positions_in_the_replaced_bytes() {
+        let (out, _, _) = run(
+            "éx xx\n".as_bytes(),
+            json!({"pattern":"(?<letter>x)","replace":"<${letter}>","only_matching":true,"byte_offsets":true,"column":true,"line_numbers":true}),
+        );
+        assert_eq!(out, b"1:3:2:<x>\n1:7:6:<x>\n1:10:9:<x>\n");
+    }
+
+    #[test]
+    fn ten_thousand_groups_search_without_unused_captures() {
+        let pattern = "(a)".repeat(10_000);
+        let data = [vec![b'a'; 10_000], vec![b'\n']].concat();
+        for quiet in [false, true] {
+            let (out, tally, _) = run(
+                &data,
+                json!({"pattern":pattern, "quiet":quiet, "line_regexp":true}),
+            );
+            assert_eq!(out, if quiet { Vec::new() } else { data.clone() });
+            assert_eq!(tally["selected"], true);
+        }
+        let (out, _, _) = run(
+            &data,
+            json!({"pattern":pattern, "replace":"literal", "line_regexp":true}),
+        );
+        assert_eq!(out, b"literal\n");
+        for mode in [
+            "quiet",
+            "files_only",
+            "files_without_match",
+            "count_only",
+            "count_matches",
+            "json",
+        ] {
+            let mut config = json!({"pattern":pattern, "replace":"$1"});
+            config[mode] = json!(true);
+            assert!(
+                open(&serde_json::to_vec(&config).unwrap()).is_ok(),
+                "{mode}"
+            );
+        }
+    }
+
+    #[test]
+    fn capture_replacement_reports_scratch_refusal_before_searching() {
+        let config = serde_json::to_vec(&json!({
+            "pattern":"(a)".repeat(10_000), "replace":"$1",
+        }))
+        .unwrap();
+        let error = open(&config).err().unwrap();
+        assert_eq!(
+            error.message,
+            "regex search working memory exceeds the 67108864 byte limit"
+        );
+    }
+
+    #[test]
+    fn replacement_preserves_whole_named_and_unmatched_capture_priority() {
+        let (out, _, _) = run(
+            b"a ab\n",
+            json!({
+                "pattern":"(?<first>a|ab)(?<optional>b)?",
+                "replace":"<$0|${first}|$2|${optional}>",
+                "only_matching":true,
+            }),
+        );
+        assert_eq!(out, b"<a|a||>\n<ab|a|b|b>\n");
+    }
+
+    #[test]
+    fn unterminated_final_empty_matches_select_without_a_submatch() {
+        let (out, metadata, _) = run(b"x", json!({"pattern":"$","only_matching":true}));
+        assert_eq!(out, b"x\n");
+        assert_eq!(metadata["selected"], true);
+    }
+
+    #[test]
+    fn empty_matches_use_byte_positions_and_skip_a_nonempty_matches_end() {
+        let (out, _, _) = run(
+            "ébx\n".as_bytes(),
+            json!({"pattern":"b*","only_matching":true,"byte_offsets":true}),
+        );
+        assert_eq!(out, b"0:\n1:\n2:b\n4:\n");
+    }
+
+    #[test]
+    fn multiline_adjacent_matches_share_a_json_region() {
+        let (out, _, _) = run(
+            b"a\na\nb\na\n",
+            json!({"pattern":"a\\n?","multiline":true,"json":true,"line_numbers":true}),
+        );
+        let records: Vec<Value> = out
+            .split(|&byte| byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_slice(line).unwrap())
+            .collect();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["data"]["lines"]["text"], "a\na\n");
+        assert_eq!(
+            records[0]["data"]["submatches"].as_array().unwrap().len(),
+            2
+        );
+    }
+
+    #[test]
+    fn multiline_counts_matches_inside_merged_regions() {
+        let (out, _, _) = run(
+            b"a\na\nb\na\n",
+            json!({"pattern":"a\\n?","multiline":true,"count_only":true}),
+        );
+        assert_eq!(out, b"3\n");
+    }
+
+    #[test]
+    fn inverted_json_context_reports_real_regex_submatches() {
+        let (out, _, _) = run(
+            b"x\ny\n",
+            json!({"pattern":"x","json":true,"invert":true,"context_before":1,"line_numbers":true}),
+        );
+        let first: Value =
+            serde_json::from_slice(out.split(|&b| b == b'\n').next().unwrap()).unwrap();
+        assert_eq!(first["type"], "context");
+        assert_eq!(first["data"]["submatches"][0]["match"]["text"], "x");
+    }
+
+    #[test]
+    fn json_preserves_malformed_bytes() {
+        let (out, _, _) = run(
+            b"\xffx\n",
+            json!({"pattern":"x","json":true,"line_numbers":true,"ban_nul":false}),
+        );
+        let record: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(record["data"]["lines"]["bytes"], "/3gK");
+        assert_eq!(record["data"]["submatches"][0]["start"], 1);
+    }
+
+    #[test]
+    fn converted_binary_suppresses_passthru_nonmatching_lines() {
+        for (data, expected) in [
+            (
+                b"before\nneedle\0tail\n".as_slice(),
+                b"binary file matches (found \"\\0\" byte around offset 13)\n".as_slice(),
+            ),
+            (b"before\nafter\0".as_slice(), b"".as_slice()),
+        ] {
+            let mut stream = open(br#"{"pattern":"needle","passthru":true}"#).unwrap();
+            stream
+                .begin(br#"{"name":"file","binary_mode":"convert"}"#)
+                .unwrap();
+            let mut out = Vec::new();
+            stream.feed(data, &mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+            stream.finish(&mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+            assert_eq!(out, expected);
+        }
+    }
+
+    #[test]
+    fn crlf_replacement_column_limit_counts_replaced_bytes() {
+        for preview in [false, true] {
+            for data in [b"a\r\n".as_slice(), b"a\n".as_slice(), b"a\r".as_slice()] {
+                for maximum in [0, 1, 2] {
+                    let (out, _, _) = run(
+                        data,
+                        json!({"pattern":"a","replace":"X","crlf":true,"max_columns":maximum,"max_columns_preview":preview}),
+                    );
+                    let expected = if data == b"a\r" {
+                        if maximum == 1 {
+                            if preview {
+                                b"X [... 0 more matches]\r\n".as_slice()
+                            } else {
+                                b"[Omitted long line with 1 matches]\r\n".as_slice()
+                            }
+                        } else {
+                            b"X\r\r\n".as_slice()
+                        }
+                    } else {
+                        b"X\r\n".as_slice()
+                    };
+                    assert_eq!(out, expected, "{data:?}, M={maximum}, preview={preview}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn crlf_anchors_and_replacements_use_original_line_offsets() {
+        let (out, _, _) = run(
+            b"ax\r\nbx\n",
+            json!({"pattern":"x$","replace":"long","crlf":true,"line_numbers":true,"byte_offsets":true,"column":true}),
+        );
+        assert_eq!(out, b"1:2:0:along\r\n2:2:4:blong\r\n");
+    }
+
+    #[test]
+    fn multiline_crlf_match_slices_measure_only_rendered_content() {
+        for preview in [false, true] {
+            for vimgrep in [false, true] {
+                let (out, _, _) = run(
+                    b"a\r\nb\r\n",
+                    json!({"pattern":"a\\r?\\nb","crlf":true,"multiline":true,"only_matching":true,"vimgrep":vimgrep,"max_columns":1,"max_columns_preview":preview}),
+                );
+                assert_eq!(out, b"a\r\nb\r\n", "preview={preview}, vimgrep={vimgrep}");
+            }
+        }
+    }
+
+    #[test]
+    fn multiline_crlf_match_slices_preserve_offsets_and_record_content() {
+        let (out, _, _) = run(
+            b"xxa\r\nbb\r\n",
+            json!({"pattern":"a\\r?\\nb","crlf":true,"multiline":true,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true,"max_columns":1}),
+        );
+        assert_eq!(out, b"1:3:2:a\r\n2:3:2:b\r\n");
+        let (out, _, _) = run(
+            b"a\r\nb\rc\r\n",
+            json!({"pattern":"a\\r?\\nb\\r","crlf":true,"multiline":true,"only_matching":true}),
+        );
+        assert_eq!(out, b"a\r\nb\r\r\n");
+        let (out, _, _) = run(
+            b"a\r\nb\r\0",
+            json!({"pattern":"a\\r?\\nb\\r","crlf":true,"multiline":true,"only_matching":true,"null_data":true,"ban_nul":false}),
+        );
+        assert_eq!(out, b"a\r\nb\r\0");
+    }
+
+    #[test]
+    fn trim_removes_vertical_tab_from_selected_and_context_records() {
+        let data = b"\x0bbefore\n\t\x0balpha\n\x0c\x0bafter\n";
+        let (out, _, _) = run(
+            data,
+            json!({"pattern":"alpha","trim":true,"line_numbers":true,"column":true,"byte_offsets":true,"context_before":1,"context_after":1}),
+        );
+        assert_eq!(out, b"1-0-before\n2:3:8:alpha\n3-16-after\n");
+        let (out, _, _) = run(b"\x0balpha\n", json!({"pattern":"alpha"}));
+        assert_eq!(out, b"\x0balpha\n");
+        let (out, _, _) = run(
+            b"\x0balpha\0",
+            json!({"pattern":"alpha","trim":true,"null_data":true,"ban_nul":false}),
+        );
+        assert_eq!(out, b"alpha\0");
+    }
+
+    #[test]
+    fn trim_removes_vertical_tab_from_matches_and_captures_without_moving_offsets() {
+        for replace in [None, Some("$1")] {
+            let (out, _, _) = run(
+                b"\x0balpha\n",
+                json!({"pattern":"(\\valpha)","replace":replace,"trim":true,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}),
+            );
+            assert_eq!(out, b"1:1:0:alpha\n", "replace={replace:?}");
+        }
+    }
+
+    #[test]
+    fn multiline_crlf_replacements_frame_the_rendered_records() {
+        for (data, replacement, expected) in [
+            (b"a\r\nb\r\n".as_slice(), "X", b"X\r\n".as_slice()),
+            (b"a\nb\n".as_slice(), "X", b"X\r\n".as_slice()),
+            (b"a\r\nb".as_slice(), "X", b"X\r\n".as_slice()),
+            (b"a\r\nb\r".as_slice(), "X", b"X\r\r\n".as_slice()),
+            (b"a\r\nb\r\n".as_slice(), "X\r\nY", b"X\r\nY\r\n".as_slice()),
+            (b"a\r\nb\r\n".as_slice(), "$0", b"a\r\nb\r\n".as_slice()),
+        ] {
+            let (out, _, _) = run(
+                data,
+                json!({"pattern":"a\\r?\\nb","replace":replacement,"crlf":true,"multiline":true}),
+            );
+            assert_eq!(out, expected, "{data:?}, replace={replacement:?}");
+        }
+    }
+
+    #[test]
+    fn multiline_crlf_match_replacements_keep_only_literal_final_crs() {
+        for vimgrep in [false, true] {
+            for (data, replacement, expected) in [
+                (b"a\nb\n".as_slice(), "X\r", b"X\r\n".as_slice()),
+                (b"a\nb".as_slice(), "X\r", b"X\r\r\n".as_slice()),
+                (b"a\r\nb\r\n".as_slice(), "X\r\nY", b"X\r\nY\r\n".as_slice()),
+                (b"a\r\nb\r\n".as_slice(), "$0", b"a\r\nb\r\n".as_slice()),
+            ] {
+                let (out, _, _) = run(
+                    data,
+                    json!({"pattern":"a\\r?\\nb","replace":replacement,"crlf":true,"multiline":true,"only_matching":true,"vimgrep":vimgrep}),
+                );
+                assert_eq!(
+                    out, expected,
+                    "{data:?}, replace={replacement:?}, vimgrep={vimgrep}"
+                );
+            }
+        }
+        for (data, replacement, expected) in [
+            (b"a\nb\n".as_slice(), "X", b"X\r\n".as_slice()),
+            (b"a\nb".as_slice(), "X\r", b"X\r\r\n".as_slice()),
+            (b"a\r\nb\r".as_slice(), "X", b"X\r\r\n".as_slice()),
+        ] {
+            let (out, _, _) = run(
+                data,
+                json!({"pattern":"a\\r?\\nb","replace":replacement,"crlf":true,"multiline":true,"vimgrep":true}),
+            );
+            assert_eq!(out, expected, "{data:?}, replace={replacement:?}");
+        }
+    }
+
+    #[test]
+    fn multiline_crlf_replacement_limits_measure_rendered_records() {
+        for preview in [false, true] {
+            for (data, maximum) in [(b"a\r\nb\r\n".as_slice(), 3), (b"a\nb\n".as_slice(), 2)] {
+                let config = json!({"pattern":"a\\r?\\nb","replace":"X","crlf":true,"multiline":true,"max_columns":maximum,"max_columns_preview":preview});
+                let (out, _, _) = run(data, config.clone());
+                assert_eq!(out, b"X\r\n", "{data:?}, M={maximum}, preview={preview}");
+                let mut limited = config;
+                limited["max_columns"] = json!(maximum - 1);
+                let (out, _, _) = run(data, limited);
+                assert_ne!(
+                    out,
+                    b"X\r\n",
+                    "{data:?}, M={}, preview={preview}",
+                    maximum - 1
+                );
+                assert!(out.ends_with(b"\r\n"));
+            }
+        }
+    }
+
+    #[test]
+    fn multiline_replacement_limits_count_all_matches_in_the_region() {
+        for (maximum, preview, expected) in [(3, false, b"2"), (1, true, b"1")] {
+            let (out, _, _) = run(
+                b"a\r\nba\r\nb\r\n",
+                json!({"pattern":"a\\r?\\nb","replace":"X","crlf":true,"multiline":true,"max_columns":maximum,"max_columns_preview":preview}),
+            );
+            let counts = out
+                .iter()
+                .copied()
+                .filter(|byte| byte.is_ascii_digit())
+                .collect::<Vec<_>>();
+            assert_eq!(counts, expected);
+            assert!(out.ends_with(b"\r\n"));
+        }
+    }
+
+    #[test]
+    fn multiline_null_replacements_preserve_cr_as_record_content() {
+        for only_matching in [false, true] {
+            for replacement in ["X\r", "X\r\nY"] {
+                let (out, _, _) = run(
+                    b"a\r\nb\0",
+                    json!({"pattern":"a\\r?\\nb","replace":replacement,"crlf":true,"multiline":true,"null_data":true,"ban_nul":false,"only_matching":only_matching}),
+                );
+                assert_eq!(out, [replacement.as_bytes(), b"\0"].concat());
+            }
+        }
+        for multiline in [false, true] {
+            let pattern = if multiline { "a\\r?\\nb" } else { "b" };
+            for vimgrep in [false, true] {
+                for replace in [None, Some("X")] {
+                    let data = b"a\r\nb\r\0";
+                    let (out, _, _) = run(
+                        data,
+                        json!({"pattern":pattern,"replace":replace,"crlf":true,"multiline":multiline,"null_data":true,"ban_nul":false,"vimgrep":vimgrep}),
+                    );
+                    let expected = if replace.is_none() {
+                        data.as_slice()
+                    } else if multiline {
+                        b"X\r\0".as_slice()
+                    } else {
+                        b"a\r\nX\r\0".as_slice()
+                    };
+                    assert_eq!(
+                        out, expected,
+                        "multiline={multiline}, vimgrep={vimgrep}, replace={replace:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn capture_references_follow_the_upstream_ascii_grammar() {
+        let (out, _, _) = run(
+            b"a\n",
+            json!({"pattern":"(?<x>a)","replace":"${x}-$x-$1x-${x-y}-${4294967296}-$$"}),
+        );
+        assert_eq!(out, b"a-a--${x-y}--$\n");
+    }
+
+    #[test]
+    fn preview_counts_graphemes_and_preserves_original_bytes() {
+        let (out, _, _) = run(
+            "e\u{301}xyz\n".as_bytes(),
+            json!({"pattern":".","max_columns":1,"max_columns_preview":true}),
+        );
+        assert_eq!(out, "e\u{301} [... omitted end of long line]\n".as_bytes());
+    }
+
+    #[test]
+    fn long_capture_expansion_and_json_each_need_several_drains() {
+        let data = [b"a".repeat(100_000), b"\n".to_vec()].concat();
+        let (out, _, calls) = run(&data, json!({"pattern":"(a+)","replace":"$1$1"}));
+        assert_eq!(out.len(), 200_001);
+        assert!(calls > 10);
+        let (out, _, calls) = run(&data, json!({"pattern":"a+","json":true}));
+        let record: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            record["data"]["lines"]["text"].as_str().unwrap().len(),
+            100_001
+        );
+        assert!(calls > 10);
+    }
+
+    #[test]
+    fn multiline_replacement_line_numbers_follow_the_rendered_prefix() {
+        let (out, _, _) = run(
+            b"a\na\n",
+            json!({"pattern":"a\\n?","replace":"Q\nR\nS","multiline":true,"only_matching":true,"column":true,"line_numbers":true,"byte_offsets":true}),
+        );
+        assert_eq!(
+            out,
+            b"1:1:0:Q\n2:1:0:R\n3:1:0:S\n3:6:5:Q\n4:6:5:R\n5:6:5:S\n"
+        );
+    }
+
+    #[test]
+    fn only_matching_prints_no_piece_for_a_line_a_match_holds_only_the_terminator_of() {
+        let lines = b"bar\n\nfoo\n2026\n".as_slice();
+        let numbered = json!({"line_numbers":true,"column":true,"byte_offsets":true});
+        for (data, pattern, extra, expected) in [
+            (lines, "\\n\\d{4}", json!({}), b"2026\n".as_slice()),
+            (lines, "bar\\n+foo", json!({}), b"bar\nfoo\n"),
+            (lines, "\\n", json!({}), b""),
+            (lines, "\\n\\d{4}", numbered.clone(), b"4:4:8:2026\n"),
+            (lines, "bar\\n+foo", numbered, b"1:1:0:bar\n3:1:0:foo\n"),
+            (
+                lines,
+                "bar\\n+foo",
+                json!({"replace":"$0","line_numbers":true}),
+                b"1:bar\n3:foo\n",
+            ),
+            (
+                b"axb\naxb\n",
+                "xb\\n",
+                json!({"replace":"Q\n\nR","line_numbers":true}),
+                b"1:Q\n3:R\n3:Q\n5:R\n",
+            ),
+            (b"axb\naxb\n", "xb\\n", json!({"replace":"\n"}), b""),
+        ] {
+            let mut config = json!({"pattern":pattern,"multiline":true,"only_matching":true});
+            let more = extra.as_object().unwrap().clone();
+            config.as_object_mut().unwrap().extend(more);
+            let (out, metadata, _) = run(data, config);
+            assert_eq!(out, expected, "{pattern} {extra}");
+            assert_eq!(metadata["selected"], true);
+        }
+    }
+
+    #[test]
+    fn a_multiline_trim_takes_a_lines_leading_whitespace_not_a_pieces() {
+        let lines = b"  foo  bar\n   baz  qux\n\tend\n".as_slice();
+        let numbered = json!({"line_numbers":true});
+        for (pattern, extra, expected) in [
+            ("o  bar\\n +baz", json!({}), b"o  bar\nbaz\n".as_slice()),
+            (" +bar\\n +baz", json!({}), b"  bar\nbaz\n"),
+            ("\\s+", json!({}), b"  \n  \n"),
+            (
+                "\\s+\\w+",
+                numbered.clone(),
+                b"1:foo\n1:  bar\n2:baz\n2:  qux\n3:end\n",
+            ),
+            (
+                "\\s+\\w+",
+                json!({"line_numbers":true,"column":true}),
+                b"1:1:foo\n1:6:  bar\n2:11:baz\n2:18:  qux\n3:23:end\n",
+            ),
+            (
+                "\\s+\\w+",
+                json!({"byte_offsets":true}),
+                b"0:foo\n5:  bar\n10:baz\n17:  qux\n22:end\n",
+            ),
+            (
+                "\\s+\\w+",
+                json!({"replace":"<$0>","line_numbers":true}),
+                b"1:<  foo>\n1:<  bar>\n1:<\n2:baz>\n2:<  qux>\n2:<\n3:end>\n",
+            ),
+            (
+                "\\s+\\w+",
+                json!({"replace":" <$0>","line_numbers":true}),
+                b"1:<  foo>\n1: <  bar>\n1: <\n2:baz>\n2: <  qux>\n2: <\n3:end>\n",
+            ),
+            ("^\\s+foo", json!({"replace":"  $0"}), b"foo\n"),
+            ("qux\\n", json!({"replace":"\t$0"}), b"\tqux\n"),
+            (
+                " +bar\\n +baz",
+                json!({"replace":"[$0]"}),
+                b"[  bar\nbaz]\n",
+            ),
+            (
+                "bar\\n +baz",
+                json!({"replace":"  <$0>"}),
+                b"  <bar\nbaz>\n",
+            ),
+            (" +bar", json!({}), b"bar\n"),
+            (" +", numbered, b"1:\n1:\n2:\n2:\n"),
+        ] {
+            let mut config = json!({
+                "pattern":pattern,"multiline":true,"only_matching":true,"trim":true
+            });
+            let more = extra.as_object().unwrap().clone();
+            config.as_object_mut().unwrap().extend(more);
+            let (out, metadata, _) = run(lines, config);
+            assert_eq!(
+                String::from_utf8_lossy(&out),
+                String::from_utf8_lossy(expected),
+                "{pattern} {extra}"
+            );
+            assert_eq!(metadata["selected"], true);
+        }
+        let (out, _, _) = run(
+            lines,
+            json!({"pattern":"\\s+","only_matching":true,"trim":true}),
+        );
+        assert_eq!(out, b"\n\n\n\n\n");
+    }
+
+    #[test]
+    fn the_pieces_of_a_line_read_its_leading_whitespace_once_between_them() {
+        // Each piece inside the indent would read it again from the line's
+        // start: 20,000 one-space pieces, 200 million bytes.
+        let data = [b" ".repeat(20_000), b"x  y\n\t\t\tz\n".to_vec()].concat();
+        for (extra, expected) in [
+            (json!({}), b" \n \n".as_slice()),
+            (json!({"line_numbers":true}), b"1: \n1: \n"),
+            (json!({"replace":" "}), b" \n \n \n \n \n \n \n"),
+        ] {
+            let mut config = json!({
+                "pattern":"\\s","multiline":true,"only_matching":true,"trim":true
+            });
+            let more = extra.as_object().unwrap().clone();
+            config.as_object_mut().unwrap().extend(more);
+            let (out, _, calls) = run(&data, config);
+            assert_eq!(out, expected, "{extra}");
+            assert!(calls < 100, "{extra}: {calls} calls");
+        }
+    }
+
+    #[test]
+    fn a_multiline_search_kept_across_inputs_finds_each_ones_own_matches() {
+        let config = json!({"pattern":"a\\nb","multiline":true,"line_numbers":true});
+        let mut stream = open(&serde_json::to_vec(&config).unwrap()).unwrap();
+        let mut out = Vec::new();
+        for data in [
+            b"a\nb\nc\n".as_slice(),
+            b"x\na\nb\n",
+            b"none\n",
+            b"ab\na\nb a\nb\n",
+        ] {
+            stream
+                .begin(br#"{"name":"<stdin>","label":null,"binary_mode":"text"}"#)
+                .unwrap();
+            stream.feed(data, &mut out).unwrap();
+            stream.finish(&mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+        }
+        assert_eq!(out, b"1:a\n2:b\n2:a\n3:b\n2:a\n3:b a\n4:b\n");
+    }
+
+    #[test]
+    fn null_multiline_assertions_keep_nul_in_the_matching_context() {
+        for (pattern, data, expected, selected) in [
+            ("a$", b"a\0".as_slice(), b"".as_slice(), false),
+            ("^a", b"\0a\0".as_slice(), b"".as_slice(), false),
+            ("a$", b"a\n\0".as_slice(), b"a\n\0".as_slice(), true),
+            ("^a", b"\na\0".as_slice(), b"\na\0".as_slice(), true),
+        ] {
+            let (out, tally, _) = run(
+                data,
+                json!({"pattern":pattern,"multiline":true,"null_data":true,"ban_nul":false}),
+            );
+            assert_eq!(out, expected, "{pattern:?} on {data:?}");
+            assert_eq!(tally["selected"], selected, "{pattern:?} on {data:?}");
+        }
+    }
+
+    #[test]
+    fn null_multiline_record_counts_are_distinct_from_match_counts() {
+        for (pattern, data, count, matches) in [
+            (
+                "a",
+                b"a a\0".as_slice(),
+                b"1\0".as_slice(),
+                b"2\0".as_slice(),
+            ),
+            (
+                "^a",
+                b"a\na\0".as_slice(),
+                b"1\0".as_slice(),
+                b"2\0".as_slice(),
+            ),
+            (
+                "a$",
+                b"a\na\0".as_slice(),
+                b"1\0".as_slice(),
+                b"1\0".as_slice(),
+            ),
+            (
+                "^a",
+                b"\na\0\na\0".as_slice(),
+                b"2\0".as_slice(),
+                b"2\0".as_slice(),
+            ),
+            (
+                "a$",
+                b"a\n\0a\n\0".as_slice(),
+                b"2\0".as_slice(),
+                b"2\0".as_slice(),
+            ),
+        ] {
+            for (counts_matches, expected) in [(false, count), (true, matches)] {
+                let (out, tally, _) = run(
+                    data,
+                    json!({"pattern":pattern,"multiline":true,"null_data":true,"ban_nul":false,
+                        "count_only":!counts_matches,"count_matches":counts_matches}),
+                );
+                assert_eq!(
+                    out, expected,
+                    "{pattern:?} on {data:?}, matches={counts_matches}"
+                );
+                assert_eq!(tally["selected"], true);
+            }
+        }
+    }
+
+    #[test]
+    fn null_multiline_inverted_record_counts_remain_selected() {
+        for counts_matches in [false, true] {
+            let (out, tally, _) = run(
+                b"b\0x\0",
+                json!({"pattern":"a$","multiline":true,"null_data":true,"ban_nul":false,
+                    "invert":true,"count_only":!counts_matches,"count_matches":counts_matches}),
+            );
+            assert_eq!(out, b"2\0");
+            assert_eq!(tally["selected"], true);
+        }
+    }
+
+    #[test]
+    fn null_record_empty_matches_use_ordinary_rendering_and_selection() {
+        for (data, config, expected, selected) in [
+            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true}"#).unwrap(), vec![0, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}"#).unwrap(), vec![49, 58, 49, 58, 48, 58, 0, 49, 58, 50, 58, 49, 58, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"vimgrep":true,"line_numbers":true,"column":true}"#).unwrap(), vec![49, 58, 49, 58, 97, 10, 0, 49, 58, 50, 58, 97, 10, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"count_only":true}"#).unwrap(), vec![49, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"count_matches":true}"#).unwrap(), vec![50, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false}"#).unwrap(), vec![97, 10, 0], true),
+            (vec![97, 10], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"quiet":true}"#).unwrap(), vec![], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true}"#).unwrap(), vec![0, 0, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}"#).unwrap(), vec![49, 58, 49, 58, 48, 58, 0, 49, 58, 50, 58, 49, 58, 0, 49, 58, 51, 58, 50, 58, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"vimgrep":true,"line_numbers":true,"column":true}"#).unwrap(), vec![49, 58, 49, 58, 97, 10, 0, 49, 58, 50, 58, 97, 10, 0, 49, 58, 51, 58, 97, 10, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"count_only":true}"#).unwrap(), vec![49, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"count_matches":true}"#).unwrap(), vec![51, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false}"#).unwrap(), vec![97, 10, 0], true),
+            (vec![97, 10, 0], serde_json::from_str(r#"{"pattern":"^|$","multiline":true,"null_data":true,"ban_nul":false,"quiet":true}"#).unwrap(), vec![], true),
+            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true}"#).unwrap(), vec![97, 0], true),
+            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"only_matching":true,"line_numbers":true,"column":true,"byte_offsets":true}"#).unwrap(), vec![49, 58, 48, 58, 97, 0], true),
+            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"vimgrep":true,"line_numbers":true,"column":true}"#).unwrap(), vec![49, 58, 97, 0], true),
+            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"count_only":true}"#).unwrap(), vec![49, 0], true),
+            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"count_matches":true}"#).unwrap(), vec![48, 0], true),
+            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false}"#).unwrap(), vec![97, 0], true),
+            (vec![97], serde_json::from_str(r#"{"pattern":"$","multiline":true,"null_data":true,"ban_nul":false,"quiet":true}"#).unwrap(), vec![], true),
+        ] {
+            let (out, tally, _) = run(&data, config);
+            assert_eq!(out, expected);
+            assert_eq!(tally["selected"], selected);
+        }
+    }
+}

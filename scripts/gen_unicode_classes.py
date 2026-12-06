@@ -20,7 +20,7 @@ import urllib.request
 from gen_unicode_width import VERSION, categories, entries, ranges, rows
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-RS_OUT = ROOT / "rust/mirage-rs/src/generated/unicode_classes.rs"
+RS_OUT = ROOT / "rust/mirage-rs/src/utils/generated/unicode_classes.rs"
 
 # The data files the POSIX classes of a UTF-8 locale are drawn from, at
 # the Unicode version gen_unicode_width.py reads; integ's grep and sed

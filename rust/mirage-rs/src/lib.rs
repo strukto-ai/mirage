@@ -1,113 +1,44 @@
-pub mod arith;
-mod awk;
-mod base32;
-mod base64;
-mod bc;
-mod block_size;
-mod calendar;
-mod cat;
-pub mod cli;
-mod cmp;
-mod colrm;
-mod column;
-mod comm;
-mod compress;
+pub mod commands;
 mod constants;
-#[cfg(feature = "gh")]
 mod core;
-mod cut;
-mod date;
 mod deserialize;
-mod diff;
-mod digest;
-mod document;
-mod du;
-mod envsubst;
-mod expand;
-mod expr;
-mod file;
-mod find;
-mod find_printf;
-mod fold;
-mod generated;
-mod glob;
-mod grep;
-mod head;
-mod hexdump;
 #[cfg(test)]
 mod host;
-mod iconv;
-mod integer;
-pub mod interp;
-mod join;
-mod jq;
-mod json_validate;
-mod lance_query;
-mod look;
-mod ls;
-mod mime;
-mod network;
-pub mod nfs;
-mod nl;
-mod number;
-mod numfmt;
-mod od;
-mod paste;
-mod patch;
-mod pcre;
+mod io;
+pub mod mount;
 mod policy;
-mod printf;
-mod quote;
-mod records;
-mod reflow;
-mod regex;
 mod request;
-mod rev;
-mod rg;
-mod rg_format;
-mod rg_grapheme;
-mod rg_input;
-mod rg_matcher;
-mod rg_options;
-mod sanitize;
-mod scan;
-mod scan_grammar;
-mod sed;
-mod select;
-mod seq;
 pub mod shell;
-mod shuf;
-mod shuf_options;
-mod sort;
-mod split;
 mod stream;
-mod strftime;
-mod strings;
-mod tac;
-mod tail;
-mod tar;
 mod task;
-mod tr;
-mod tree;
-mod truncate;
-mod tsort;
-mod uniq;
-mod utf8;
-pub mod vars;
-mod wc;
-mod width;
-mod word;
-mod xxd;
-mod zip;
+mod utils;
+pub mod workspace;
+
+use commands::builtin::general::{bc, colrm, date, envsubst, expr, seq};
+use commands::builtin::generic::{
+    awk, base32, base64, cat, cmp, column, comm, cut, diff, digest, expand, file, fold, grep,
+    hexdump, iconv, join, jq, look, ls, nl, numfmt, od, paste, patch, reflow, rev, rg, sed, select,
+    shuf, sort, split, strings, tac, tar, tr, tsort, uniq, wc, xxd, zip,
+};
+use commands::builtin::utils::strftime;
+use commands::builtin::{find_printf, rg_format};
+use commands::cli::builtin::ntn::json_validate;
+use commands::spec::scan;
+use core::email::mime;
+use core::lancedb::lance_query;
+use io::network;
+use policy::document;
+use utils::{compress, glob, quote, regex, sanitize, width};
+use workspace::executor::builtins::printf;
 
 pub use constants::{PIECE, STEPS};
 pub(crate) use deserialize::{
     latin1, latin1_list, latin1_opt, parse_config, saturating_u64, saturating_u64_opt,
     saturating_usize, saturating_usize_opt,
 };
-pub(crate) use quote::{quoted, shell_quoted};
 pub(crate) use stream::{Held, byte_text, descriptor, latin1_bytes};
 pub use stream::{Stream, StreamError, drain_steps, release_capacity};
+pub(crate) use utils::quote::{quoted, shell_quoted};
 
 /// Open the stream `kind` from its JSON configuration.
 pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
@@ -185,15 +116,15 @@ pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         "unzip" => zip::open_unzip(config),
         "wc" => wc::open(config),
         #[cfg(feature = "gh")]
-        "gh" => cli::gh::open(config),
-        "git_diff" => cli::git::diff::open(config),
-        "git_pack" => cli::git::pack::open(config),
-        "office-help" => cli::office::help::open(config),
-        "office" => cli::office::stream::open(config),
+        "gh" => commands::cli::builtin::gh::open(config),
+        "git_diff" => commands::cli::builtin::git::diff::open(config),
+        "git_pack" => commands::cli::builtin::git::pack::open(config),
+        "office-help" => commands::cli::builtin::office::help::open(config),
+        "office" => commands::cli::builtin::office::stream::open(config),
         #[cfg(feature = "pdf")]
-        "pdfinfo" => cli::pdf::open_info(config),
+        "pdfinfo" => commands::cli::builtin::pdf::open_info(config),
         #[cfg(feature = "pdf")]
-        "pdftotext" => cli::pdf::open_text(config),
+        "pdftotext" => commands::cli::builtin::pdf::open_text(config),
         "xxd" => xxd::open(config),
         "zip" => zip::open_zip(config),
         _ => Err(StreamError::new(format!("unknown stream: {kind}"))),

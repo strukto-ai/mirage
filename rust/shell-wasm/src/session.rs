@@ -2,25 +2,25 @@
 //! is for Python: shells and the tasks running on them, each held here under
 //! a handle, expanding the trees `mirage_rs_shell_parse` keeps. Every call is
 //! one request, a list naming its target and operation then the arguments,
-//! and one reply, in `mirage_rs::interp::codec`'s layout.
+//! and one reply, in `mirage_rs::workspace::executor::codec`'s layout.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use mirage_rs::arith;
-use mirage_rs::interp::builtin::{self, Unsetting};
-use mirage_rs::interp::codec::{Args, Item, one};
-use mirage_rs::interp::control::{self, Arm, Construct, Ran, Slot};
-use mirage_rs::interp::declare::{Declaration, Marking, Operand};
-use mirage_rs::interp::expand::Substitution;
-use mirage_rs::interp::host::{self, Held};
-use mirage_rs::interp::job::{Job, Step};
-use mirage_rs::interp::shell::{Frame, Shell as Inner};
-use mirage_rs::interp::task::{self, Answer, Ask, Ended, Expanded, Mode, Task, Write};
-use mirage_rs::interp::write::Fault;
-use mirage_rs::interp::{listing, quote};
-use mirage_rs::vars::{self, Assigned, Indexed, Kind, Managed, Store, Value, Var};
+use mirage_rs::workspace::executor::builtin::{self, Unsetting};
+use mirage_rs::workspace::executor::codec::{Args, Item, one};
+use mirage_rs::workspace::executor::control::{self, Arm, Construct, Ran, Slot};
+use mirage_rs::workspace::executor::declare::{Declaration, Marking, Operand};
+use mirage_rs::workspace::executor::host::{self, Held};
+use mirage_rs::workspace::executor::job::{Job, Step};
+use mirage_rs::workspace::executor::shell::{Frame, Shell as Inner};
+use mirage_rs::workspace::executor::write::Fault;
+use mirage_rs::workspace::executor::{listing, quote};
+use mirage_rs::workspace::expand::Substitution;
+use mirage_rs::workspace::expand::arith;
+use mirage_rs::workspace::session::task::{self, Answer, Ask, Ended, Expanded, Mode, Task, Write};
+use mirage_rs::workspace::session::{self, Assigned, Indexed, Kind, Managed, Store, Value, Var};
 
 use crate::{ARGS, shell_tree};
 
@@ -81,7 +81,7 @@ impl Drop for Source {
     }
 }
 
-fn ids(source: u32) -> vars::Ids {
+fn ids(source: u32) -> session::Ids {
     let source = Source(source);
     Arc::new(move || {
         // The whole guard, not just its number: a closure capturing
@@ -248,7 +248,7 @@ fn record_in(item: Item) -> Result<Var, String> {
         .transpose()?;
     Ok(Var {
         value,
-        attrs: vars::attrs_of(&cluster),
+        attrs: session::attrs_of(&cluster),
         managed,
     })
 }
@@ -299,7 +299,7 @@ fn letter(item: Option<Item>) -> Result<Option<u8>, String> {
     Ok(item
         .map(|item| one(item, Args::string))
         .transpose()?
-        .map(|letter| vars::attrs_of(&letter)))
+        .map(|letter| session::attrs_of(&letter)))
 }
 
 /// One operation on a shell, the handle its first argument.
@@ -347,7 +347,7 @@ fn start_control(
 ) -> Reply {
     let tree = match tree {
         Some(tree) => shell_tree(tree).ok_or_else(|| format!("no tree {tree}"))?,
-        None => Arc::new(mirage_rs::shell::parse(b"")),
+        None => Arc::new(mirage_rs::shell::parse::parse(b"")),
     };
     engine.start(handle, |inner| {
         task::control(inner, tree, construct, statements)
@@ -572,7 +572,7 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
         }
         "mark_names" => {
             let cmd = args.string()?;
-            let attr = vars::attrs_of(&args.string()?);
+            let attr = session::attrs_of(&args.string()?);
             let on = args.flag()?;
             let flags = args.bytes()?;
             let operands = operands_in(args.list()?)?;
@@ -799,14 +799,14 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
             let name = args.string()?;
             shell
                 .store_mut()?
-                .set_attr(&name, Some(vars::UNASSIGNED), true);
+                .set_attr(&name, Some(session::UNASSIGNED), true);
             Item::Nil
         }
         "is_unassigned" => Item::Bool(
             shell
                 .store()?
                 .record(&args.string()?)
-                .is_some_and(|var| var.has(vars::UNASSIGNED)),
+                .is_some_and(|var| var.has(session::UNASSIGNED)),
         ),
         "declaration" => Item::opt(
             listing::declaration(shell.store_mut()?, &args.string()?),

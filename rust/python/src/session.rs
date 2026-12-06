@@ -4,20 +4,20 @@ use std::sync::Arc;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyTuple};
-use streams::arith;
-use streams::interp::builtin::{self, Unsetting};
-use streams::interp::codec::Item;
-use streams::interp::control::{self, Arm, Construct, Ran, Slot};
-use streams::interp::declare::{Declaration, Marking, Operand};
-use streams::interp::expand::Substitution;
-use streams::interp::host::{self, Held};
-use streams::interp::job::{Job, Step};
-use streams::interp::shell::{Frame, Shell as Inner};
-use streams::interp::task::{self, Answer, Ask, Ended, Expanded, Mode, Task, Write};
-use streams::interp::write::Fault;
-use streams::interp::{listing, quote};
-use streams::shell::Tree;
-use streams::vars::{self, Assigned, Indexed, Kind, Managed, Store, Value, Var};
+use streams::shell::parse::Tree;
+use streams::workspace::executor::builtin::{self, Unsetting};
+use streams::workspace::executor::codec::Item;
+use streams::workspace::executor::control::{self, Arm, Construct, Ran, Slot};
+use streams::workspace::executor::declare::{Declaration, Marking, Operand};
+use streams::workspace::executor::host::{self, Held};
+use streams::workspace::executor::job::{Job, Step};
+use streams::workspace::executor::shell::{Frame, Shell as Inner};
+use streams::workspace::executor::write::Fault;
+use streams::workspace::executor::{listing, quote};
+use streams::workspace::expand::Substitution;
+use streams::workspace::expand::arith;
+use streams::workspace::session::task::{self, Answer, Ask, Ended, Expanded, Mode, Task, Write};
+use streams::workspace::session::{self, Assigned, Indexed, Kind, Managed, Store, Value, Var};
 
 use crate::shell::ShellNode;
 use crate::text::{bytes_of, text_of};
@@ -38,7 +38,7 @@ fn running() -> PyErr {
 
 /// The ids a session draws `$RANDOM`'s first seed from: the host's source,
 /// a raise reported as unraisable and read as 0.
-fn ids(source: Py<PyAny>) -> vars::Ids {
+fn ids(source: Py<PyAny>) -> session::Ids {
     Arc::new(move || {
         Python::attach(
             |py| match source.call0(py).and_then(|id| id.extract::<u32>(py)) {
@@ -110,7 +110,7 @@ fn record_in(
         .transpose()?;
     Ok(Var {
         value,
-        attrs: vars::attrs_of(cluster),
+        attrs: session::attrs_of(cluster),
         managed: managed.map(|(source, reference, key, eager)| {
             Box::new(Managed {
                 source,
@@ -128,7 +128,7 @@ fn record_in(
 /// raises until the task finishes.
 /// The tree of a task that names no node of one.
 fn no_tree() -> (Arc<Tree>, u64) {
-    (Arc::new(streams::shell::parse(b"")), 0)
+    (Arc::new(streams::shell::parse::parse(b"")), 0)
 }
 
 /// Start a compound command on the shell.
@@ -434,7 +434,7 @@ impl Shell {
     /// checks.
     #[pyo3(signature = (name, letter, on))]
     fn set_attr(&mut self, name: &str, letter: Option<&str>, on: bool) -> PyResult<()> {
-        let attr = letter.map(vars::attrs_of);
+        let attr = letter.map(session::attrs_of);
         self.store_mut()?.set_attr(name, attr, on);
         Ok(())
     }
@@ -443,7 +443,7 @@ impl Shell {
     /// which its first write clears: bookkeeping, not a write.
     fn unassigned(&mut self, name: &str) -> PyResult<()> {
         self.store_mut()?
-            .set_attr(name, Some(vars::UNASSIGNED), true);
+            .set_attr(name, Some(session::UNASSIGNED), true);
         Ok(())
     }
 
@@ -453,7 +453,7 @@ impl Shell {
         Ok(self
             .store()?
             .record(name)
-            .is_some_and(|var| var.has(vars::UNASSIGNED)))
+            .is_some_and(|var| var.has(session::UNASSIGNED)))
     }
 
     /// The line `declare -p` prints for a name, `RANDOM` drawing; None
@@ -929,7 +929,7 @@ impl Shell {
     ) -> PyResult<ShellTask> {
         let marking = Marking {
             cmd,
-            attr: vars::attrs_of(attr),
+            attr: session::attrs_of(attr),
             on,
             flags: flags.as_bytes().to_vec(),
             operands: operands_in(&operands)?,
@@ -995,7 +995,7 @@ impl Shell {
         on: bool,
         follow_ref: bool,
     ) -> PyResult<Outcome> {
-        let attr = letter.map(vars::attrs_of);
+        let attr = letter.map(session::attrs_of);
         let write = Write::Mark {
             name,
             attr,

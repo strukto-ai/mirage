@@ -1,4 +1,4 @@
-The bzip2 coder in rust/mirage-rs/src/compress/bz2/ (crc.rs, decode.rs,
+The bzip2 coder in rust/mirage-rs/src/utils/compress/bz2/ (crc.rs, decode.rs,
 encode.rs, huffman.rs and sort.rs) is adapted from libbz2-rs-sys 0.2.5
 (https://github.com/trifectatechfoundation/libbzip2-rs), a Rust translation of
 bzip2 and libbzip2 1.0.8, under the bzip2 and libbzip2 License v1.0.6:

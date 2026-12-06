@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::{FlagFact, Matched, Outcome, Text};
-use crate::glob::CompiledGlob;
+use crate::utils::glob::CompiledGlob;
 
 const STAR: u32 = 42;
 
@@ -728,7 +728,7 @@ mod tests {
         tool: bool,
     ) -> (Verdict, Vec<Placed>) {
         let mut table = Vec::new();
-        let tree = CompiledTree::new(&crate::document::tree_of(tree).unwrap(), &mut table);
+        let tree = CompiledTree::new(&crate::policy::document::tree_of(tree).unwrap(), &mut table);
         let (path, flags, operands) = read(path, flags, operands);
         let line = Line {
             path: &path,
@@ -1043,7 +1043,7 @@ mod tests {
     fn may_run_scopes_and_reads_answer_by_the_command_node() {
         let mut table = Vec::new();
         let tree = CompiledTree::new(
-            &crate::document::tree_of(&json!({
+            &crate::policy::document::tree_of(&json!({
                 "*": "deny",
                 "gh": {"pr": {"view": "allow"}},
                 "ls": "allow",
@@ -1067,7 +1067,10 @@ mod tests {
     fn watches_a_command_only_where_a_leaf_could_refuse_it() {
         let watches = |tree: serde_json::Value, name: &str| {
             let mut table = Vec::new();
-            let tree = CompiledTree::new(&crate::document::tree_of(&tree).unwrap(), &mut table);
+            let tree = CompiledTree::new(
+                &crate::policy::document::tree_of(&tree).unwrap(),
+                &mut table,
+            );
             tree.watches(&text(name), &table)
         };
         let named = json!({"*": "allow", "rm": {"--force": "deny"}, "cp": "allow"});

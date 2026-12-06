@@ -426,7 +426,7 @@ pub(crate) fn decode_base64(text: &str) -> Vec<u8> {
             (bits, held) = (0, 0);
             continue;
         }
-        let Some(digit) = crate::base64::digit_of(byte) else {
+        let Some(digit) = crate::commands::builtin::generic::base64::digit_of(byte) else {
             continue;
         };
         bits = (bits << 6) | digit;

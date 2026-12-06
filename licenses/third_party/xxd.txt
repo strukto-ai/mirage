@@ -1,4 +1,4 @@
-The reverse (-r) hexdump reader in rust/mirage-rs/src/xxd.rs follows xxd
+The reverse (-r) hexdump reader in rust/mirage-rs/src/commands/builtin/generic/xxd.rs follows xxd
 2024-12-07 (src/xxd/xxd.c of vim 9.1.1230, https://github.com/vim/vim).
 xxd.c carries this notice:
 

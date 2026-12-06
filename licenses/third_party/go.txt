@@ -1,4 +1,4 @@
-In rust/mirage-rs/src/cli/gh/, http_reason in constants.rs gives the reason
+In rust/mirage-rs/src/commands/cli/builtin/gh/, http_reason in constants.rs gives the reason
 phrases of net/http's StatusText in the Go 1.25.5 standard library
 (https://github.com/golang/go), the toolchain gh 2.85.0 builds with, and
 template.rs runs a template as its text/template does; shape.rs, fields.rs and

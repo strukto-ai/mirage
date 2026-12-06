@@ -4,7 +4,7 @@ import pathlib
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OUT = ROOT / "rust/mirage-rs/src/jq/corpus.json"
+OUT = ROOT / "rust/mirage-rs/src/commands/builtin/generic/jq/corpus.json"
 
 # The exit status of a case jq could not run at all, which the corpus
 # leaves out.

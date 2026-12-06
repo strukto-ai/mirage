@@ -1,4 +1,4 @@
-The --template and --jq handling in rust/mirage-rs/src/cli/gh/ follows go-gh
+The --template and --jq handling in rust/mirage-rs/src/commands/cli/builtin/gh/ follows go-gh
 v2.13.0 (https://github.com/cli/go-gh), the version gh 2.85.0 builds with:
 template.rs reads a template's actions and runs its functions as its template
 package does, gojq_raised in constants.rs holds the errors its jq package

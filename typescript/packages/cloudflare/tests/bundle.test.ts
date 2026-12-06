@@ -126,7 +126,9 @@ it('ships no engine a Worker did not import through its clis/ entry', () => {
 
 // The shared module every Worker loads leaves officecli's help catalog to its own.
 it('keeps the officecli help catalog out of mirage_rs.wasm', () => {
-  const catalog = readFileSync(path('../../../../rust/mirage-rs/src/cli/office/help/catalog.bin'))
+  const catalog = readFileSync(
+    path('../../../../rust/mirage-rs/src/commands/cli/builtin/office/help/catalog.bin'),
+  )
   const shared = [...files.keys()].find((name) => name.endsWith('mirage_rs.wasm')) ?? ''
   expect(shared).not.toBe('')
   const bytes = readFileSync(join(outdir, shared))

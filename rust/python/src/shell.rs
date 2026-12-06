@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
-use streams::shell::{
+use streams::shell::parse::{
     FIELDS, Heredoc, KINDS, Node, Options, SourceMap, Tree, field_id, reread_lines,
 };
 
@@ -30,7 +30,7 @@ impl ShellTree {
             aliases: aliases.into_iter().map(String::into_bytes).collect(),
             extglob,
         };
-        let tree = py.detach(|| streams::shell::parse_with(&source, &options));
+        let tree = py.detach(|| streams::shell::parse::parse_with(&source, &options));
         Self {
             tree: Arc::new(tree),
             serial: TREES.fetch_add(1, Ordering::Relaxed),

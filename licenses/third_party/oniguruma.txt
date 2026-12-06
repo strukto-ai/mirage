@@ -1,4 +1,4 @@
-The regex engine in rust/mirage-rs/src/jq/onig/ follows Oniguruma 6.9.10
+The regex engine in rust/mirage-rs/src/commands/builtin/generic/jq/onig/ follows Oniguruma 6.9.10
 (https://github.com/kkos/oniguruma), the library jq 1.8.2 matches with:
 its ONIG_SYNTAX_PERL_NG pattern syntax and error texts follow
 src/regparse.c, src/regsyntax.c and src/regerror.c, its lookbehind checks

@@ -4,7 +4,7 @@ import sys
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-RS_OUT = ROOT / "rust/mirage-rs/src/generated/unicode_width.rs"
+RS_OUT = ROOT / "rust/mirage-rs/src/utils/generated/unicode_width.rs"
 
 # The Unicode version GNU coreutils 9.7 on glibc 2.41 (the image the integ
 # pins were taken against) measures text by. Only Unicode's own data files

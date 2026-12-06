@@ -1,4 +1,4 @@
-The bash parser in rust/mirage-rs/src/shell builds the trees of tree-sitter-bash
+The bash parser in rust/mirage-rs/src/shell/parse builds the trees of tree-sitter-bash
 0.25.1 (https://github.com/tree-sitter/tree-sitter-bash): its node kinds and
 field names follow src/node-types.json, and its token rules (extglob patterns,
 regexes, test operators, heredocs, concatenation) follow the external scanner

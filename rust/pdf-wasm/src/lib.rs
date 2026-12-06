@@ -8,8 +8,8 @@ mod streams;
 
 fn open_stream(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     match kind {
-        "pdftotext" => mirage_rs::cli::pdf::open_text(config),
-        "pdfinfo" => mirage_rs::cli::pdf::open_info(config),
+        "pdftotext" => mirage_rs::commands::cli::builtin::pdf::open_text(config),
+        "pdfinfo" => mirage_rs::commands::cli::builtin::pdf::open_info(config),
         other => Err(StreamError::new(format!("unknown stream {other}"))),
     }
 }

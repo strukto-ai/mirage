@@ -25,8 +25,11 @@ semantics.
   import them.
 - Rust lives in `rust/`, one Cargo workspace plus the separate
   `rust/ast-grep` crate: `mirage-rs` holds the command streams both hosts
-  run, `rust/python` is its PyO3 module (`mirage._rs`, which maturin builds
-  into mirage-ai: `uv sync` builds it and rebuilds it after a Rust change)
+  run, laid out like `python/mirage/` (each module where its Python twin
+  sits: `commands/builtin/generic/sed`, `workspace/executor`,
+  `shell/parse`), `rust/python` is its PyO3 module (`mirage._rs`, which
+  maturin builds into mirage-ai: `uv sync` builds it and rebuilds it after
+  a Rust change)
   and `rust/wasm` the module the TypeScript core embeds
   (`typescript/packages/core/scripts/embed-rs.mjs`, run by `prepare`,
   `build`, `test` and `typecheck`). Both need cargo on `PATH`;
@@ -301,8 +304,8 @@ and refuses it as a source of `tar -c`, `zip`, `cp`.
 ### Shell
 
 `shell/parse/` reads a line with mirage-rs's bash parser
-(`rust/mirage-rs/src/shell/`) into the node tree `workspace/node/` runs;
-`workspace/expand/` expands and classifies words; `workspace/lookup/` holds
+(`rust/mirage-rs/src/shell/parse/`) into the node tree `workspace/node/`
+runs; `workspace/expand/` expands and classifies words; `workspace/lookup/` holds
 the one precedence list (`_layers` in `lookup.py`): function, builtin
 (a capturable builtin a native or refusing runtime claims goes to that
 runtime instead), namespace command, CLI, a named process capture, mount,

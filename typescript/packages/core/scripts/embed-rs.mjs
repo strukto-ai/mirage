@@ -251,7 +251,9 @@ function dataModule(bytes) {
 // officecli's help catalog, which only that CLI loads and hands to its help stream.
 writeModule(
   'mirage_office_catalog',
-  dataModule(readFileSync(join(workspace, 'mirage-rs/src/cli/office/help/catalog.bin'))),
+  dataModule(
+    readFileSync(join(workspace, 'mirage-rs/src/commands/cli/builtin/office/help/catalog.bin')),
+  ),
 )
 
 writeModule(

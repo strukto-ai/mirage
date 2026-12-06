@@ -1,4 +1,4 @@
-The JSON parser and UTF-8 decoder in rust/mirage-rs/src/jq/ follow
+The JSON parser and UTF-8 decoder in rust/mirage-rs/src/commands/builtin/generic/jq/ follow
 src/jv_parse.c, src/jv.c, src/jv_unicode.c and src/jv_utf8_tables.h of jq
 1.8.2 (https://github.com/jqlang/jq); its evaluator (syntax.rs, check.rs,
 compile.rs, vm.rs, builtin.rs, host.rs, time.rs, regex.rs, value.rs and
