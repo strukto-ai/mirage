@@ -48,7 +48,7 @@ BUSY_REFRESH_SECONDS = 5 * 60
 
 # How long a sandbox Mirage started stays up once Mirage's work there ends,
 # before E2B pauses it itself, when the config sets no ``idle_timeout``.
-IDLE_TIMEOUT_SECONDS = 10
+IDLE_TIMEOUT_SECONDS = 3
 
 # How much sooner than its idle timeout a sandbox may have paused already:
 # the time the timeout took to reach E2B.
