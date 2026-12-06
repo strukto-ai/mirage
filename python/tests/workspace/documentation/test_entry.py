@@ -279,6 +279,7 @@ def leaf(*arguments: Argument, **fields) -> CommandSpec:
         leaf(ignore_tokens=frozenset({"--"})),
         leaf(Argument("--mode", choices=("a|b", "c"))),
         leaf(Argument("MODE", nargs="?", choices=("a b", "c"))),
+        leaf(Argument("MODE", choices=("",))),
     ],
 )
 def test_a_cli_its_lines_cannot_state_exactly_is_not_expressible(spec):

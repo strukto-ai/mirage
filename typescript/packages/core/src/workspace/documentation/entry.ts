@@ -60,7 +60,7 @@ function entryArgument(argument: Argument): boolean {
     !argument.numericShorthand &&
     argument.shortValue &&
     !argument.attachedOnly &&
-    !argument.choices.some((c) => /[|\s]/.test(c)) &&
+    argument.choices.every((c) => /^[^|\s]+$/.test(c)) &&
     nargs.includes(argument.nargs)
   )
 }
@@ -80,7 +80,7 @@ function entryNode(node: CommandSpec): boolean {
  * Whether one line per subcommand states the CLI's whole grammar: it parses
  * its arguments through its spec, no group above a subcommand takes options,
  * and every option is a plain flag, a boolean or a repeatable flag that
- * takes its value as the next word, with no choice holding a `|` or a space.
+ * takes its value as the next word, with every choice a word holding no `|`.
  * Mirrors Python's `expressible`.
  */
 export function expressible(cli: CLI): boolean {
