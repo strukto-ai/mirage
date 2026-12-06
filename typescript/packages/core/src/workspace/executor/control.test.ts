@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { command } from '../../commands/config.ts'
 import { specOf } from '../../commands/spec/builtins.ts'
 import { type Ask, ShellTask } from '../../rs/shell.ts'
+import * as stream from '../../rs/stream.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { ExitSignal } from '../../shell/errors.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
@@ -208,6 +209,45 @@ async function hostRuns(ws: Workspace, line: string): Promise<[string, number]> 
 }
 
 describe('a pipeline the shell runs itself', () => {
+  it('runs a filter a mount reads with a grammar of its own on the host', async () => {
+    // A filetype's own sed brings the grammar the line is read with, which
+    // may make a word a path, so the host reads the line.
+    const own = command({
+      name: 'sed',
+      vfs: 'ram',
+      filetype: '.txt',
+      spec: specOf('cat'),
+      fn: () => [new TextEncoder().encode('own\n'), new IOResult()],
+    })
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
+    ws.mount('/').registerCommands(own)
+    try {
+      const [, runs] = await hostRuns(ws, 'for i in 1; do echo $i | sed p; done')
+      expect(runs).toBe(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('hands a filter its stream cannot run to the host', async () => {
+    // Whatever stops the stream, the host runs the statement. Only the
+    // walker's filter, opened with sed's whole configuration, fails.
+    const real = stream.openStreamSync
+    const open = vi.spyOn(stream, 'openStreamSync').mockImplementation((kind, config, movable) => {
+      if ('cwd' in config) throw new Error('no streams module')
+      return real(kind, config, movable)
+    })
+    const ws = new Workspace({})
+    try {
+      const [out, runs] = await hostRuns(ws, 'for i in a; do echo $i | sed s/a/b/; done')
+      expect(out).toBe('b\n')
+      expect(runs).toBe(1)
+    } finally {
+      open.mockRestore()
+      await ws.close()
+    }
+  })
+
   it('runs a pipeline of filters itself', async () => {
     // Each stage after the first runs as the stream its filter names, and
     // the loop leaves the last pipeline's statuses in PIPESTATUS.

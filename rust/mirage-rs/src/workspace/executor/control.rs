@@ -1395,7 +1395,12 @@ impl<H: Host + Runs> Walk<'_, H> {
                 }
                 answered
             } else {
-                match self.host.stream(self.shell, name, &texts, named).await? {
+                // A stage takes no more than a statement run here holds.
+                let stream = match piped.len() <= FLUSH {
+                    true => self.host.stream(self.shell, name, &texts, named).await?,
+                    false => None,
+                };
+                match stream {
                     Some(stream) => {
                         let input = std::mem::take(&mut piped);
                         self.host.filter(self.shell, &stream, input).await?
@@ -3441,6 +3446,15 @@ mod tests {
         let line = br#"echo a | sed "s/$(false)/[$?]/""#;
         let (_, host) = drive_streams(&mut shell, line, &[b"a"], vec![(b"sed", sed("p"))]);
         assert_eq!(host.ran, [(0, false)]);
+    }
+
+    #[test]
+    fn a_stage_given_more_than_a_statement_holds_sends_the_pipeline_to_the_host() {
+        let big = vec![b'a'; FLUSH + 1];
+        let line = b"echo $v | tr a b";
+        let (_, host) = drive_streams(&mut shell(), line, &[&big], vec![(b"tr", tr("a", "b"))]);
+        assert_eq!(host.ran, [(0, false)]);
+        assert!(host.streamed.is_empty());
     }
 
     #[test]

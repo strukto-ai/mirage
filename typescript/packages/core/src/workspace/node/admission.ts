@@ -874,8 +874,9 @@ export async function loopCommandHeld(
 
 /**
  * Whether a run of `name` naming no path reaches the command every mount
- * shares itself, rather than one a backend, a filetype or a caller registers
- * of its own, whatever that one says of its backend. Mirrors Python's
+ * shares itself, read with its own grammar: no backend, filetype or caller
+ * registers one of its own, whatever that one says of its backend, nor a
+ * grammar the line would be read with instead. Mirrors Python's
  * _shared_command.
  */
 function sharedCommand(name: string, session: SessionState, registry: MountRegistry): boolean {
@@ -887,8 +888,10 @@ function sharedCommand(name: string, session: SessionState, registry: MountRegis
     throw err
   }
   if (entry === null) return false
-  const command = entry.resolveCommand(name)
-  return command !== null && command === entry.generalCommand(name)
+  const shared = entry.generalCommand(name)
+  return (
+    shared !== null && entry.resolveCommand(name) === shared && entry.specFor(name) === shared.spec
+  )
 }
 
 /**

@@ -269,3 +269,24 @@ async def test_a_filter_a_mount_registers_of_its_own_runs_on_the_host(
         assert runs == [0]
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_filter_a_mount_reads_with_a_grammar_of_its_own_runs_on_the_host(
+    monkeypatch,
+):
+    # A filetype's own sed brings the grammar the line is read with, which
+    # may make a word a path, so the host reads the line.
+    @command("sed", vfs="ram", filetype=".txt", spec=SPECS["cat"])
+    async def own_sed(accessor, paths, texts, opts):
+        return yield_bytes(b"own\n"), IOResult()
+
+    ws = Workspace({"/": RAMVFS()}, mode="exec")
+    ws.mount("/").register_commands([own_sed])
+    try:
+        _, runs = await _host_runs(
+            monkeypatch, ws, "for i in 1; do echo $i | sed p; done"
+        )
+        assert runs == [0]
+    finally:
+        await ws.close()

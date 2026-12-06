@@ -1197,8 +1197,9 @@ def _shared_command(
     name: str, session: SessionState, registry: MountRegistry
 ) -> bool:
     """Whether a run of ``name`` naming no path reaches the command
-    every mount shares itself, rather than one a backend, a filetype or a
-    caller registers of its own, whatever that one says of its backend.
+    every mount shares itself, read with its own grammar: no backend,
+    filetype or caller registers one of its own, whatever that one says of
+    its backend, nor a grammar the line would be read with instead.
 
     Args:
         name (str): the command's name.
@@ -1213,8 +1214,12 @@ def _shared_command(
         return False
     if entry is None:
         return False
-    command = entry.resolve_command(name)
-    return command is not None and command is entry.general_command(name)
+    shared = entry.general_command(name)
+    return (
+        shared is not None
+        and entry.resolve_command(name) is shared
+        and entry.spec_for(name) is shared.spec
+    )
 
 
 async def commands_held(

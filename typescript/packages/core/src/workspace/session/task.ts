@@ -34,6 +34,8 @@ import { systemNow } from '../../utils/clock.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import type { SessionState } from './session.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 // Microseconds in a second, the unit of the clock the shell reads.
 const MICROS = 1_000_000
 
@@ -197,6 +199,12 @@ function runFilter(
   input: Uint8Array,
 ): readonly [number, Uint8Array] | null {
   const room = 64 * 1024
+  // Whatever stops the stream, the stage goes to the host, which runs it as
+  // it runs any statement and reports what it finds.
+  const handBack = (err: unknown): null => {
+    if (!(err instanceof StreamRefusal)) logger.debug?.(`filter ${kind}: ${String(err)}`)
+    return null
+  }
   let engine: ReturnType<typeof openStreamSync>
   try {
     engine = openStreamSync(
@@ -204,8 +212,7 @@ function runFilter(
       JSON.parse(new TextDecoder().decode(config)) as Record<string, util.JSONType>,
     )
   } catch (err) {
-    if (err instanceof StreamRefusal) return null
-    throw err
+    return handBack(err)
   }
   const wrote: Uint8Array[] = []
   let size = 0
@@ -265,8 +272,7 @@ function runFilter(
     if (!held(engine.finish()) || !drained()) return null
     return ended ? [engine.status(), concat(wrote)] : null
   } catch (err) {
-    if (err instanceof StreamRefusal) return null
-    throw err
+    return handBack(err)
   } finally {
     engine.close()
   }
