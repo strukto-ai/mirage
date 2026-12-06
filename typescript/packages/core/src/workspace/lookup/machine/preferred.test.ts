@@ -91,12 +91,12 @@ describe('preferredMachine', () => {
     )
     await ws.shell('cd /tmp/only')
     let start = first.lines.length
-    await ws.shell('echo 1')
-    const oneEcho = first.lines.length - start
+    await ws.shell('pwd')
+    const onePwd = first.lines.length - start
     start = first.lines.length
-    await ws.shell('echo 1; echo 2; echo 3; echo 4')
-    expect(oneEcho).toBeGreaterThan(0)
-    expect(first.lines.length - start).toBe(oneEcho)
+    await ws.shell('pwd; pwd; pwd; pwd')
+    expect(onePwd).toBeGreaterThan(0)
+    expect(first.lines.length - start).toBe(onePwd)
     await ws.close()
   })
 

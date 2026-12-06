@@ -447,6 +447,28 @@ export function readFields(text: string, ifs: string, slots: number, raw: boolea
   return texts(engine('shell', 'read_fields', [text, ifs, slots, raw]))
 }
 
+/**
+ * Whether a construct runs every one of a line's `statements` itself,
+ * `functions` the session's definitions by name, its `set -o` options on in
+ * `options`, and `errTrap` whether an ERR action is set.
+ */
+export function quick(
+  statements: readonly ShellTreeNode[],
+  functions: Readonly<Record<string, string>>,
+  options: Readonly<Record<string, boolean>>,
+  errTrap: boolean,
+): boolean {
+  const first = statements[0]
+  if (first === undefined) return false
+  return engine('shell', 'quick', [
+    first.tree.handle,
+    statements.map((node) => node.index),
+    Object.entries(functions),
+    new Map(Object.entries(options)) as ReadonlyMap<Item, Item>,
+    errTrap,
+  ]) as boolean
+}
+
 /** A line as `read` takes it, backslashes processed unless `raw`. */
 export function readText(text: string, raw: boolean): string {
   return engine('shell', 'read_text', [text, raw]) as string
@@ -1351,6 +1373,19 @@ export class Shell {
     return new ShellTask(handle, step, tree)
   }
 
+  /** Run a line's statements once, in order. */
+  runList(
+    statements: readonly (readonly (readonly [ShellTreeNode, number])[] | null)[],
+  ): ShellTask {
+    const tree = statements.flatMap((list) => list ?? [])[0]?.[0].tree ?? null
+    const [handle, step] = this.call(
+      'run_list',
+      tree?.handle ?? null,
+      Shell.statementItems(statements),
+    ) as readonly [number, Item]
+    return new ShellTask(handle, step, tree)
+  }
+
   /** Run `let`: each word one expression. */
   letWords(words: readonly string[]): ShellTask {
     const [handle, step] = this.call('let_words', [...words]) as readonly [number, Item]
@@ -1687,11 +1722,23 @@ export class ShellTask {
 
   /**
    * The host has let others run; the operation goes on. `clock` is the time
-   * it went on at, in epoch microseconds (0 for no clock), and `waiting`
-   * whether a signal's trap waits for it to run the next statement.
+   * it went on at, in epoch microseconds (0 for no clock), `waiting` whether
+   * a signal's trap waits for it to run the next statement, and `hidden` the
+   * names and patterns a profile the session took on meanwhile hides.
    */
-  answerResumed(clock = 0, waiting = false): void {
-    this.land(this.call('answer_resumed', clock, waiting))
+  answerResumed(
+    clock = 0,
+    waiting = false,
+    hidden: readonly [readonly string[], readonly string[]] | null = null,
+  ): void {
+    this.land(
+      this.call(
+        'answer_resumed',
+        clock,
+        waiting,
+        hidden === null ? null : [[...hidden[0]], [...hidden[1]]],
+      ),
+    )
   }
 
   /** The line read off the construct's input, null for its `read` to wait for one. */

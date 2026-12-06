@@ -23,6 +23,9 @@ from mirage.execution.job import JobTable
 from mirage.io import IOResult
 from mirage.io.types import materialize
 from mirage.shell.errors import ExitSignal
+from mirage.shell.parse.parse import parse
+from mirage.shell.types import NodeType as NT
+from mirage.workspace import Workspace
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.control import (
     ContinueSignal,
@@ -30,6 +33,7 @@ from mirage.workspace.executor.control import (
     carried,
     execute_body,
     handle_while,
+    quick_line,
     take_stdout,
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps
@@ -167,3 +171,39 @@ async def test_carried_chains_an_exit_after_the_output_before_it() -> None:
     assert isinstance(left, ExitSignal)
     assert await materialize(left.stdout) == b"before\nprogram\n"
     assert (left.exit_code, left.stderr) == (3, b"said\n")
+
+
+def statements(line: str) -> list:
+    return [c for c in parse(line).named_children if c.type != NT.COMMENT]
+
+
+@pytest.mark.asyncio
+async def test_a_line_runs_on_the_shell_only_when_it_runs_every_statement():
+    # The shell takes a line whose statements it runs itself, the host
+    # running nothing inside them: no `if` or `case`, whose lists the host
+    # may run, no `( )`, which the host forks, no `return` outside a
+    # function, no format printf cannot write, no call whose body runs a
+    # program, and nothing under an option or an ERR action that has the
+    # host watch every statement.
+    ws = Workspace({})
+    session = ws.get_session(ws.default_session_id)
+    try:
+        await ws.shell("f() { echo $1; }; g() { cat /x; }")
+        for line in ("echo a; x=1; [ $x = 1 ]", "f a; echo $(f b)"):
+            assert quick_line(session, statements(line)), line
+        for line in (
+            "(true)",
+            "if [ a ]; then echo t; fi",
+            "return 1",
+            "printf '%5s' a",
+            "g",
+            "echo a | cat",
+            "cd /",
+        ):
+            assert not quick_line(session, statements(line)), line
+        await ws.shell("trap 'echo E' ERR")
+        assert not quick_line(session, statements("echo a"))
+        await ws.shell("trap - ERR; set -u")
+        assert not quick_line(session, statements("echo a"))
+    finally:
+        await ws.close()

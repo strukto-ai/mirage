@@ -12,18 +12,56 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import type { Action } from '../../policy/index.ts'
 import { SESSION_SCOPED } from '../../policy/mixin.ts'
 import type { PolicyMethod } from '../../policy/types.ts'
-import { type Ask, ShellTask } from '../../rs/shell.ts'
+import { type Ask, Shell, ShellTask } from '../../rs/shell.ts'
 import { DEFAULT_VISIBILITY } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { seedVar } from './state.ts'
 
 const DEC = new TextDecoder()
+
+/**
+ * Run `act` once, at the first pause a line's task takes after its loop or
+ * line went to the shell, not at the checkpoint every node takes as it
+ * starts, and spy on the answers to the pauses.
+ */
+function atPauses(act: () => void): MockInstance<ShellTask['answerResumed']> {
+  let started = false
+  let acted = false
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const runFor = Shell.prototype.runFor
+  vi.spyOn(Shell.prototype, 'runFor').mockImplementation(function (
+    this: Shell,
+    ...args: Parameters<Shell['runFor']>
+  ) {
+    started = true
+    return runFor.apply(this, args)
+  })
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const runList = Shell.prototype.runList
+  vi.spyOn(Shell.prototype, 'runList').mockImplementation(function (
+    this: Shell,
+    ...args: Parameters<Shell['runList']>
+  ) {
+    started = true
+    return runList.apply(this, args)
+  })
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+    if (started && !acted) {
+      acted = true
+      act()
+    }
+    return run.call(this)
+  })
+  return vi.spyOn(ShellTask.prototype, 'answerResumed')
+}
 
 describe('drive', () => {
   afterEach(() => {
@@ -74,6 +112,107 @@ describe('drive', () => {
       const result = await ws.shell('x=${X//+(?)/x}; echo "${TOKEN-unset}"')
       expect(session.visibility).toBe(hidden)
       expect(DEC.decode(result.stdout)).toBe('unset\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('hides the names of a profile changed mid-loop from what runs next', async () => {
+    // A loop holds its shell for all its statements: the names a profile taken
+    // on while it paused hides are hidden from the next statement.
+    const ws = new Workspace({}, { maxEnv: null })
+    const session = ws.getSession(ws.defaultSessionId)
+    const hidden = { ...DEFAULT_VISIBILITY, vars: { names: ['TOKEN'], patterns: [] } }
+    try {
+      await ws.shell('shopt -s extglob; TOKEN=t')
+      seedVar(session, 'X', 'a'.repeat(50_000))
+      const resumed = atPauses(() => {
+        session.visibility = hidden
+      })
+      const result = await ws.shell('for i in 1; do x=${X//+(?)/x}; echo "${TOKEN-unset}"; done')
+      expect(DEC.decode(result.stdout)).toBe('unset\n')
+      expect(resumed.mock.calls.some((call) => call[2] != null)).toBe(true)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('hides the names of a profile changed in a substitution from what runs after it', async () => {
+    // A substitution runs on a copy of the shell: the names a profile taken on
+    // while its body paused hides are hidden from the shell it ran for too,
+    // before that shell's next statement reads them.
+    const ws = new Workspace({}, { maxEnv: null })
+    const session = ws.getSession(ws.defaultSessionId)
+    const hidden = { ...DEFAULT_VISIBILITY, vars: { names: ['TOKEN'], patterns: [] } }
+    try {
+      await ws.shell('shopt -s extglob; TOKEN=t')
+      seedVar(session, 'X', 'a'.repeat(50_000))
+      const resumed = atPauses(() => {
+        session.visibility = hidden
+      })
+      const result = await ws.shell('x=$(y=${X//+(?)/x}; echo r); echo "$x ${TOKEN-unset}"')
+      expect(DEC.decode(result.stdout)).toBe('r unset\n')
+      expect(resumed.mock.calls.some((call) => call[2] != null)).toBe(true)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('runs the trap of a signal heard mid-statement before the next statement', async () => {
+    // A signal that arrives while a statement's expansion lets others run has
+    // its trap run once that statement ends, before the next one.
+    const ws = new Workspace({}, { maxEnv: null })
+    const session = ws.getSession(ws.defaultSessionId)
+    try {
+      await ws.shell("shopt -s extglob; trap 'flag=set' USR1")
+      seedVar(session, 'X', 'a'.repeat(50_000))
+      const resumed = atPauses(() => {
+        if (!session.signalTrapRunning) session.pendingSignals.add(10)
+      })
+      const result = await ws.shell('x=${X//+(?)/x}; echo "${flag-unset}"')
+      expect(DEC.decode(result.stdout)).toBe('set\n')
+      expect(resumed.mock.calls.some((call) => call[1] === true)).toBe(true)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('hides the names of a profile changed as a trap waits from the host', async () => {
+    // One pause can bring a profile and a signal at once: the host runs the
+    // rest of the body after the trap, the profile's names hidden from it.
+    const ws = new Workspace({}, { maxEnv: null })
+    const session = ws.getSession(ws.defaultSessionId)
+    const hidden = { ...DEFAULT_VISIBILITY, vars: { names: ['TOKEN'], patterns: [] } }
+    try {
+      await ws.shell('shopt -s extglob; TOKEN=t; trap : USR1')
+      seedVar(session, 'X', 'a'.repeat(50_000))
+      const resumed = atPauses(() => {
+        session.visibility = hidden
+        if (!session.signalTrapRunning) session.pendingSignals.add(10)
+      })
+      const result = await ws.shell('for i in 1; do x=${X//+(?)/x}; echo "${TOKEN-unset}"; done')
+      expect(DEC.decode(result.stdout)).toBe('unset\n')
+      expect(resumed.mock.calls.some((call) => call[1] === true && call[2] != null)).toBe(true)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('hides the names of a profile changed as a substitution ends from the rest', async () => {
+    // A profile taken on while a substitution's last statement paused hides its
+    // names from the rest of the statement that holds it.
+    const ws = new Workspace({}, { maxEnv: null })
+    const session = ws.getSession(ws.defaultSessionId)
+    const hidden = { ...DEFAULT_VISIBILITY, vars: { names: ['TOKEN'], patterns: [] } }
+    try {
+      await ws.shell('shopt -s extglob; TOKEN=t')
+      seedVar(session, 'X', 'a'.repeat(50_000))
+      const resumed = atPauses(() => {
+        session.visibility = hidden
+      })
+      const result = await ws.shell('echo "$(y=${X//+(?)/x})${TOKEN-unset}"')
+      expect(DEC.decode(result.stdout)).toBe('unset\n')
+      expect(resumed.mock.calls.some((call) => call[2] != null)).toBe(true)
     } finally {
       await ws.close()
     }

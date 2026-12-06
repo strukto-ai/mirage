@@ -1471,8 +1471,12 @@ class SessionState:
 
     def hide_vars(self) -> None:
         """Hand the shell the names the session's visibility hides."""
+        self.vars.shell.hide(*self.hidden_vars())
+
+    def hidden_vars(self) -> tuple[list[str], list[str]]:
+        """The names and the patterns the session's visibility hides."""
         hidden = self.visibility.vars
-        self.vars.shell.hide(
+        return (
             [] if hidden is None else list(hidden.names),
             [] if hidden is None else list(hidden.patterns),
         )

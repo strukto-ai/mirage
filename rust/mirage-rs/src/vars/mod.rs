@@ -546,6 +546,25 @@ impl Store {
         self.stamp = fresh_stamp();
     }
 
+    /// Hide what `child`, a subshell of this store, hides, once a profile
+    /// taken on while it ran had it hide other names; the stamp moves only
+    /// then.
+    pub fn hide_as(&mut self, child: &Store) {
+        self.hide_if_new(child.hidden.clone());
+    }
+
+    /// Hide what `matcher` hides unless this store hides just that already,
+    /// so the stamp moves only for a change.
+    fn hide_if_new(&mut self, matcher: Option<Arc<VisibilityMatcher>>) {
+        let same = match (&self.hidden, &matcher) {
+            (Some(ours), Some(theirs)) => Arc::ptr_eq(ours, theirs),
+            (ours, theirs) => ours.is_none() && theirs.is_none(),
+        };
+        if !same {
+            self.hide(matcher);
+        }
+    }
+
     /// The `dotglob` setting the last write to GLOBIGNORE made, once: a
     /// non-empty value turns it on and `unset` turns it off.
     pub fn take_dotglob(&mut self) -> Option<bool> {
@@ -708,10 +727,12 @@ impl Store {
         self.replaced = None;
     }
 
-    /// Put the store back as `attempt` found it.
+    /// Put the store back as `attempt` found it, but for what a profile
+    /// taken on since hides, which stays hidden.
     pub fn undo(&mut self, before: Self) {
         let replaced = self.replaced.take().unwrap_or_default();
         let first_seed = self.first_seed;
+        let hidden = self.hidden.clone();
         let mut records = std::mem::replace(self, before).vars;
         let vars = Arc::make_mut(&mut records);
         for replaced in replaced.into_iter().rev() {
@@ -732,6 +753,7 @@ impl Store {
         }
         self.vars = records;
         self.first_seed = first_seed;
+        self.hide_if_new(hidden);
     }
 
     /// The name a `declare -n` reference points at; None for one not yet
@@ -1521,6 +1543,18 @@ mod tests {
         drop(before);
         assert!(store.replaced.is_none());
         assert_eq!(store.scalar("x"), Some(&b"kept"[..]));
+    }
+
+    #[test]
+    fn a_profile_taken_on_during_an_attempt_stays_through_its_undo() {
+        let mut store = store();
+        store.seed("TOKEN", Value::Scalar(b"t".to_vec()));
+        let before = store.attempt();
+        store.hide_vars(&["TOKEN".to_owned()], &[]);
+        store.seed("x", Value::Scalar(b"1".to_vec()));
+        store.undo(before);
+        assert_eq!(scalar(&store, "x"), None);
+        assert_eq!(scalar(&store, "TOKEN"), None);
     }
 
     #[test]

@@ -34,7 +34,8 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { classifyParts } from '../expand/classify/parts.ts'
 import { Consumer } from '../lookup/types.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { admit, Admitted, loopCommandGate, loopCommandHeld } from './admission.ts'
+import { setProgramInvocation } from '../../context/session_context.ts'
+import { admit, Admitted, commandsHeld, loopCommandGate, loopCommandHeld } from './admission.ts'
 import { admitLine } from './explain.ts'
 
 const DEC = new TextDecoder()
@@ -1485,5 +1486,24 @@ describe("a loop's test", () => {
       'rm: Permission denied\n',
       126,
     ])
+  })
+})
+
+describe('a line run as a program', () => {
+  it('holds every command it runs for the command path', async () => {
+    // `env`, `xargs` and `find -exec` exec their command: the line's head is
+    // the program, never the builtin the shell would run itself.
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const session = w.sessionManager.get(w.sessionManager.defaultId)
+      expect(await commandsHeld(session, w.registry, undefined)).toBe(false)
+      expect(
+        await setProgramInvocation(session, () => commandsHeld(session, w.registry, undefined)),
+      ).toBe(true)
+      await w.shell('alias l=ls')
+      expect(await commandsHeld(session, w.registry, undefined)).toBe(true)
+    } finally {
+      await w.close()
+    }
   })
 })

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use mirage_rs::arith;
 use mirage_rs::interp::builtin::{self, Unsetting};
 use mirage_rs::interp::codec::{Args, Item, one};
-use mirage_rs::interp::control::{Arm, Construct, Ran, Slot};
+use mirage_rs::interp::control::{self, Arm, Construct, Ran, Slot};
 use mirage_rs::interp::declare::{Declaration, Marking, Operand};
 use mirage_rs::interp::expand::Substitution;
 use mirage_rs::interp::host::{self, Held};
@@ -394,6 +394,25 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
         let (count, escaped) = builtin::read_counted(&piece, args.flag()?);
         return Ok(Item::tuple([Item::int(count as i64), Item::Bool(escaped)]));
     }
+    if op == "quick" {
+        let tree = args.handle()?;
+        let nodes = sizes(args.list()?)?;
+        let functions = args
+            .list()?
+            .into_iter()
+            .map(|item| {
+                let mut pair = spread(item)?;
+                Ok((pair.bytes()?, pair.bytes()?))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let options = flags_in(args.item()?)?;
+        let err_trap = args.flag()?;
+        let tree = shell_tree(tree).ok_or_else(|| format!("no tree {tree}"))?;
+        let option = |name: &str| options.get(name).copied().unwrap_or(false);
+        return Ok(Item::Bool(control::quick(
+            &tree, &nodes, &functions, option, err_trap,
+        )));
+    }
     if op == "new" {
         let source = args.handle()?;
         return Ok(Item::int(engine.adopt(Inner::new(Store::new(ids(source))))));
@@ -498,6 +517,17 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
                 handle,
                 tree,
                 Construct::CFor { slots, body },
+                statements,
+            );
+        }
+        "run_list" => {
+            let tree = maybe_tree(args)?;
+            let statements = statements_in(args.list()?)?;
+            return start_control(
+                engine,
+                handle,
+                tree,
+                Construct::List { body: 0 },
                 statements,
             );
         }
@@ -1101,6 +1131,13 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
         "answer_resumed" => Answer::Resumed {
             now_us: args.int()?,
             waiting: args.flag()?,
+            hidden: args
+                .maybe()?
+                .map(|item| {
+                    let mut pair = spread(item)?;
+                    Ok::<_, String>((strings(pair.list()?)?, strings(pair.list()?)?))
+                })
+                .transpose()?,
         },
         "answer_read" => Answer::Read(
             args.maybe()?

@@ -848,11 +848,16 @@ export class SessionState {
    */
   hideVars(): void {
     if (this.vis === undefined) return
-    const hidden = this.vis.vars
-    this.records.shell.hide(
+    this.records.shell.hide(...this.hiddenVars())
+  }
+
+  /** The names and the patterns the session's visibility hides. Mirrors Python's hidden_vars. */
+  hiddenVars(): [string[], string[]] {
+    const hidden = this.vis?.vars ?? null
+    return [
       hidden === null ? [] : [...(hidden.names ?? [])],
       hidden === null ? [] : [...(hidden.patterns ?? [])],
-    )
+    ]
   }
 
   /**

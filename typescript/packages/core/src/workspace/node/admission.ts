@@ -15,7 +15,12 @@
 import { leafOptions, walk } from '../../commands/cli/walk.ts'
 import type { CLI } from '../../commands/cli/types.ts'
 import type { ValueType } from '../../commands/spec/types.ts'
-import { callerSignal, currentCaller, sessionAccess } from '../../context/session_context.ts'
+import {
+  callerSignal,
+  currentCaller,
+  isProgramInvocation,
+  sessionAccess,
+} from '../../context/session_context.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import type {
@@ -854,16 +859,33 @@ export async function loopCommandHeld(
   ) {
     return true
   }
-  if (Object.keys(session.aliasView ?? session.aliases).length > 0 || session.aliasMarks.size > 0)
-    return true
-  if (session.execStdout !== null) return true
   if (session.terminalOutput) {
     const limit = resolveLimit(name, [], null, null, registry.commandLimits, session.commandLimits)
     if (limit !== null && (limit.maxLines !== null || limit.maxBytes !== null)) return true
   }
+  if (lookup(name, session, registry, routing) !== consumer) return true
+  return commandsHeld(session, registry, routing)
+}
+
+/**
+ * Whether every command the shell runs itself takes the command path,
+ * whatever its name (`loopCommandHeld`): the line runs as a program (`env`,
+ * `xargs`, `find -exec`), whose head is the program and not the builtin, the
+ * session holds an alias, an `exec` bound its stdout, the shell ignores PIPE,
+ * a machine is named for the line, or a post method watches a command's run.
+ * Mirrors Python's commands_held.
+ */
+export async function commandsHeld(
+  session: SessionState,
+  registry: MountRegistry,
+  routing: RouteDecision<Runtime> | undefined,
+): Promise<boolean> {
+  if (isProgramInvocation(session)) return true
+  if (Object.keys(session.aliasView ?? session.aliases).length > 0 || session.aliasMarks.size > 0)
+    return true
+  if (session.execStdout !== null) return true
   if (ignoredSignals(session).has(SIGPIPE)) return true
   if ((routing?.machine ?? null) !== null) return true
-  if (lookup(name, session, registry, routing) !== consumer) return true
   const policies = registry.policies
   const sessionId = session.sessionId
   return (

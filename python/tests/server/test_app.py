@@ -248,11 +248,34 @@ async def test_without_a_graceful_timeout_the_servers_handlers_stay(
 
 @pytest.mark.asyncio
 async def test_the_lifespan_puts_the_servers_handlers_back():
-    before = signal.getsignal(signal.SIGINT)
-    app = build_app(idle_grace_seconds=10.0, graceful_timeout=5)
-    async with app.router.lifespan_context(app):
-        assert signal.getsignal(signal.SIGINT) is not before
-    assert signal.getsignal(signal.SIGINT) is before
+    # The run may have started with SIGINT ignored (a background job of a
+    # non-interactive shell), which the lifespan leaves alone: start from
+    # Python's own handler, which it wraps.
+    inherited = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        app = build_app(idle_grace_seconds=10.0, graceful_timeout=5)
+        async with app.router.lifespan_context(app):
+            assert (
+                signal.getsignal(signal.SIGINT)
+                is not signal.default_int_handler
+            )
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        signal.signal(signal.SIGINT, inherited)
+
+
+@pytest.mark.asyncio
+async def test_the_lifespan_leaves_an_ignored_sigint_ignored():
+    # A server started as a background job of a non-interactive shell
+    # starts with SIGINT ignored, and the lifespan keeps it so.
+    inherited = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        app = build_app(idle_grace_seconds=10.0, graceful_timeout=5)
+        async with app.router.lifespan_context(app):
+            assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+        assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGINT, inherited)
 
 
 @pytest.mark.asyncio

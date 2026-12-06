@@ -182,6 +182,7 @@ export async function drive(
   let budget: YieldBudget | undefined
   const records = host.session.vars
   const shown = host.session.visibility
+  let told = shown
   for (let ask = task.step(); ask !== null; ask = task.step()) {
     if (ask[0] === 'read') {
       task.answerRead(host.read())
@@ -284,13 +285,19 @@ export async function drive(
           await budget.run()
           await (whilePaused() ?? undefined)
           {
-            // The clock it goes on at, and whether a signal's trap waits for
-            // the next statement to end.
+            // The clock it goes on at, whether a signal's trap waits for the
+            // next statement to end, and what a profile taken on meanwhile
+            // hides, which the copy lent took and the next statement takes.
             const clock = Math.trunc(systemNow() * MICROS)
             const session = host.session
             const waiting = session.pendingSignals.size > 0 && !session.signalTrapRunning
+            let hidden: [string[], string[]] | null = null
+            if (session.visibility !== told) {
+              told = session.visibility
+              hidden = session.hiddenVars()
+            }
             answer = () => {
-              task.answerResumed(clock, waiting)
+              task.answerResumed(clock, waiting, hidden)
             }
           }
       }

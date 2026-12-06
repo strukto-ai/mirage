@@ -105,6 +105,10 @@ pub enum Construct {
         word: Vec<u8>,
         arms: Vec<Arm>,
     },
+    /// A line's statements, run once in order.
+    List {
+        body: usize,
+    },
 }
 
 /// What a construct came to: the line that refused it and its status 1
@@ -210,6 +214,18 @@ pub trait Runs {
     /// lands where the construct's output goes before it runs anything
     /// else or lets others run.
     fn write(&mut self, shell: &Shell, bytes: Vec<u8>) -> impl Future<Output = Result<(), Fault>>;
+
+    /// Hide from `shell` what a profile the session took on while the host
+    /// let others run hides, before the next statement runs here or the
+    /// shell goes to the host.
+    fn hide(&mut self, _shell: &mut Shell) {}
+
+    /// Whether a signal's trap waits for the statement that ran last to
+    /// end, which a pause in its expansion heard of: once, for the host to
+    /// run the action before the next statement.
+    fn waiting(&mut self) -> bool {
+        false
+    }
 }
 
 /// A statement that runs inside the loop: it touches no stream, no mount
@@ -655,6 +671,80 @@ fn quick_list(
     (!statements.is_empty()).then(|| Rc::from(statements))
 }
 
+/// The options that watch every statement, or let one refuse once its
+/// words expanded, so the host runs it.
+const WATCHING: [&str; 5] = ["xtrace", "verbose", "errexit", "nounset", "noexec"];
+
+/// Whether the host watches every statement: a `WATCHING` option is on, as
+/// `option` reads it, or an ERR action is set.
+fn watched(option: impl Fn(&str) -> bool, err_trap: bool) -> bool {
+    err_trap || WATCHING.iter().any(|&name| option(name))
+}
+
+/// Whether a construct runs every one of a line's statements itself under
+/// the options `option` reads and with an ERR action set or not,
+/// `functions` the session's, each its name and its definition: none is
+/// one it hands back wherever it stands at the top of a line (`alone`).
+pub fn quick(
+    tree: &Tree,
+    nodes: &[usize],
+    functions: &[(Vec<u8>, Vec<u8>)],
+    option: impl Fn(&str) -> bool,
+    err_trap: bool,
+) -> bool {
+    if watched(option, err_trap) {
+        return false;
+    }
+    let names: Vec<Vec<u8>> = functions.iter().map(|(name, _)| name.clone()).collect();
+    let nodes: Vec<(usize, usize)> = nodes.iter().map(|&node| (node, 0)).collect();
+    quick_list(tree, &nodes, false, &names).is_some_and(|statements| {
+        statements
+            .iter()
+            .all(|statement| alone(tree, statement, functions))
+    })
+}
+
+/// Whether a statement at the top of a line may run here, the host running
+/// nothing inside it: not an `if` or a `case`, whose lists the host may run
+/// and leave by `exit` or `return`, `return`, which runs only in a
+/// function's body, a `( )`, which the host forks as a process of its own,
+/// a call of a function whose body cannot run here, or a command whose
+/// words, all literal, it cannot answer.
+fn alone(tree: &Tree, statement: &Quick, functions: &[(Vec<u8>, Vec<u8>)]) -> bool {
+    match &statement.action {
+        Action::Construct(_) => false,
+        Action::Command(_, name, _) if name == b"return" => false,
+        Action::Command(_, name, words) => words
+            .iter()
+            .map(|&word| literal(tree, word))
+            .collect::<Option<Vec<_>>>()
+            .is_none_or(|texts| answer(name, &texts).is_some()),
+        Action::Subshell(_) => false,
+        Action::Call(_, name, _) => functions
+            .iter()
+            .find(|(held, _)| held == name)
+            .is_some_and(|(_, source)| function_body(source, 0).is_some()),
+        _ => true,
+    }
+}
+
+/// What a word expands to when it reads nothing and matches no file: a
+/// quoted literal, or a bare word of plain characters.
+fn literal(tree: &Tree, node: usize) -> Option<Vec<u8>> {
+    let text = tree.text(node);
+    match tree.kind(node) {
+        "raw_string" => Some(text.get(1..text.len().checked_sub(1)?)?.to_vec()),
+        "word" | "number"
+            if text
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"%-_.,:/=+@".contains(byte)) =>
+        {
+            Some(text.to_vec())
+        }
+        _ => None,
+    }
+}
+
 /// A function's body as a walk runs it: its tree and its statements.
 type Body = (Tree, Rc<[Quick]>);
 
@@ -794,14 +884,13 @@ impl<H: Host + Runs> Walk<'_, H> {
     /// nothing it does can refuse once its expansion went through. What runs
     /// in a substitution or a function changes none of that.
     fn plain(&self) -> bool {
-        const WATCHING: [&str; 5] = ["xtrace", "verbose", "errexit", "nounset", "noexec"];
-        self.captured.is_some()
-            || !self.shell.err_trap && !WATCHING.iter().any(|option| self.shell.option(option))
+        self.captured.is_some() || !watched(|name| self.shell.option(name), self.shell.err_trap)
     }
 
     /// Run a statement here. None leaves the shell as it was, for the host
     /// to run it and report what it finds; a fault stops the construct.
     async fn quick(&mut self, statement: &Quick) -> Result<Option<Ran>, Fault> {
+        self.host.hide(self.shell);
         self.shell.vars.set_line(statement.line);
         self.shell.vars.set_frame_read(false);
         let status = self.shell.status;
@@ -868,8 +957,13 @@ impl<H: Host + Runs> Walk<'_, H> {
             let mut child = self.shell.subshell();
             child.status = status;
             let body = self.body;
-            let ran = self.apart(Some(&mut child), tree, statements, body).await?;
-            let Some((ended, stdout)) = ran else {
+            let ran = self.apart(Some(&mut child), tree, statements, body).await;
+            // What a profile taken on while the child ran hides is hidden
+            // here too, before this shell reads anything more: what the
+            // child took on, then what it left waiting.
+            self.shell.vars.hide_as(&child.vars);
+            self.host.hide(self.shell);
+            let Some((ended, stdout)) = ran? else {
                 return Ok(false);
             };
             status = ended;
@@ -1436,6 +1530,12 @@ impl<H: Host + Runs> Walk<'_, H> {
             let mut stopped = None;
             let mut hosted = false;
             for statement in statements.iter() {
+                // A trap waiting since a statement's expansion paused runs
+                // before the next statement: the host takes the rest.
+                if self.host.waiting() {
+                    stopped = Some(statement.at);
+                    break;
+                }
                 // A nested construct may have run a list on the host, which
                 // can turn on an option that watches the rest.
                 if hosted && !self.plain() {
@@ -1764,7 +1864,9 @@ pub async fn run_construct<H: Host + Runs>(
             .chain([*otherwise])
             .max(),
         Construct::While { test, body, .. } => Some((*test).max(*body)),
-        Construct::For { body, .. } | Construct::CFor { body, .. } => Some(*body),
+        Construct::For { body, .. } | Construct::CFor { body, .. } | Construct::List { body } => {
+            Some(*body)
+        }
         Construct::Case { arms, .. } => arms.iter().map(|arm| arm.body).max(),
     };
     let held = last.map_or(0, |last| last + 1).max(statements.len());
@@ -1827,6 +1929,7 @@ pub async fn run_construct<H: Host + Runs>(
             .case(word, &arms)
             .await
             .map(|ran| Control::left(ran.unwound)),
+        Construct::List { body } => walk.list(body).await.map(|ran| Control::left(ran.unwound)),
     }?;
     Ok(Control {
         pending: walk.pending.and_then(|(_, piped)| piped),
@@ -1870,6 +1973,8 @@ mod tests {
         asked: Asked,
         turns: usize,
         waiting: bool,
+        /// What each `waiting` asked answers, before each statement run here.
+        waits: VecDeque<bool>,
         /// What the statements run here wrote, and the lists the host ran
         /// once each piece was written.
         wrote: Vec<(Vec<u8>, usize)>,
@@ -1899,6 +2004,7 @@ mod tests {
                 asked: Vec::new(),
                 turns: 0,
                 waiting: false,
+                waits: VecDeque::new(),
                 wrote: Vec::new(),
                 nodes: Vec::new(),
                 definitions: Vec::new(),
@@ -1983,6 +2089,10 @@ mod tests {
         async fn turn(&mut self, _shell: &mut Shell) -> Result<bool, Fault> {
             self.turns += 1;
             Ok(self.waiting)
+        }
+
+        fn waiting(&mut self) -> bool {
+            self.waits.pop_front().unwrap_or(false)
         }
 
         async fn write(&mut self, _shell: &Shell, bytes: Vec<u8>) -> Result<(), Fault> {
@@ -2263,6 +2373,58 @@ mod tests {
     }
 
     #[test]
+    fn a_line_runs_its_statements_once_and_hands_back_what_it_cannot() {
+        // `read` waits for a line the script host never has, so the line
+        // goes back to the host from it, the statement before it run here.
+        let mut shell = shell();
+        let construct = Construct::List { body: 0 };
+        let (control, starts) = drive_line(&mut shell, b"x=1; y=$x", &[(0, 2)], construct.clone());
+        assert_eq!((control.status, starts), (Some(0), Vec::new()));
+        assert_eq!(shell.vars.scalar("y"), Some(&b"1"[..]));
+        let (_, starts) = drive_line(&mut shell, b"x=2; read r; x=3", &[(0, 3)], construct);
+        assert_eq!(starts, vec![1]);
+        assert_eq!(shell.vars.scalar("x"), Some(&b"2"[..]));
+    }
+
+    #[test]
+    fn a_line_runs_here_when_no_statement_would_go_back_wherever_it_stands() {
+        let quick = |line: &[u8], functions: &[(&str, &str)], option: &str| {
+            let tree = crate::shell::parse(line);
+            let nodes: Vec<usize> = tree.named_children(0).collect();
+            let functions: Vec<(Vec<u8>, Vec<u8>)> = functions
+                .iter()
+                .map(|(name, source)| (name.as_bytes().to_vec(), source.as_bytes().to_vec()))
+                .collect();
+            super::quick(&tree, &nodes, &functions, |name| name == option, false)
+        };
+        let f = [("f", "f() { echo $1; }")];
+        assert!(quick(b"echo a; x=1; [ $x = 1 ]; printf '%s|' a", &[], ""));
+        assert!(quick(b"f a; echo $(f b)", &f, ""));
+        assert!(!quick(b"echo a", &[], "nounset"));
+        assert!(!quick(b"x=1", &[], "errexit"));
+        for line in [
+            &b"(true)"[..],
+            b"if [ $x ]; then echo t; fi",
+            b"case a in a) echo a;; esac",
+            b"return 1",
+            b"printf '%5s' a",
+            b"echo -e 'a\\tb'",
+            b"g",
+            b"echo a | cat",
+            b"cd /",
+        ] {
+            assert!(
+                !quick(line, &[("g", "g() { cat /x; }")], ""),
+                "{}",
+                String::from_utf8_lossy(line)
+            );
+        }
+        let tree = crate::shell::parse(b"echo a");
+        let nodes: Vec<usize> = tree.named_children(0).collect();
+        assert!(!super::quick(&tree, &nodes, &[], |_| false, true));
+    }
+
+    #[test]
     fn a_traced_shell_runs_every_list_on_the_host() {
         let mut shell = shell();
         shell.options.insert("xtrace".to_owned(), true);
@@ -2388,6 +2550,32 @@ mod tests {
         assert!(ran.is_ok());
         assert_eq!(host.ran, vec![(0, true)]);
         assert_eq!(shell.vars.scalar("i"), Some(&b"0"[..]));
+    }
+
+    #[test]
+    fn a_trap_a_pause_heard_of_takes_the_rest_of_a_line() {
+        // A signal that arrived while the first statement's expansion paused
+        // has its trap run before the next one: the host runs the rest.
+        let mut shell = shell();
+        let tree = crate::shell::parse(b"x=1; y=2; z=3");
+        let lists = vec![Some(tree.named_children(0).map(|node| (node, 1)).collect())];
+        let mut host = Script::new(Vec::new(), true);
+        host.waits = VecDeque::from([false, true]);
+        let mut diagnostics = Vec::new();
+        {
+            let done = std::pin::pin!(run_construct(
+                &mut shell,
+                &mut host,
+                &tree,
+                &mut diagnostics,
+                Construct::List { body: 0 },
+                lists,
+            ));
+            futures_now(done).unwrap();
+        }
+        assert_eq!(host.starts, vec![1]);
+        assert_eq!(shell.vars.scalar("x"), Some(&b"1"[..]));
+        assert_eq!(shell.vars.scalar("y"), None);
     }
 
     #[test]

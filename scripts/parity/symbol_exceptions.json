@@ -277,6 +277,7 @@
   },
   "rs/shell": {
    "typescript_only": {
+    "quick": "Reaches the wasm engine with no shell handle; Python calls the same function as a static method of the PyO3 class Shell.",
     "readCounted": "Reaches the wasm engine with no shell handle; Python calls the same function as a static method of the PyO3 class Shell.",
     "readFields": "Reaches the wasm engine with no shell handle; Python calls the same function as a static method of the PyO3 class Shell.",
     "readText": "Reaches the wasm engine with no shell handle; Python calls the same function as a static method of the PyO3 class Shell.",

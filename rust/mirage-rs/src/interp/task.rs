@@ -95,9 +95,12 @@ pub enum Answer {
     /// The host let others run. `now_us` is the time it went on at, in
     /// epoch microseconds (0 for none), and `waiting` whether something
     /// waits for the host to run the next statement (a signal's trap).
+    /// `hidden` holds the names and the patterns a profile the session took
+    /// on meanwhile hides, which the statements after read as unset.
     Resumed {
         now_us: i64,
         waiting: bool,
+        hidden: Option<(Vec<String>, Vec<String>)>,
     },
     /// The subscript's text, None when the host failed, and the shell it
     /// held meanwhile.
@@ -165,6 +168,12 @@ struct Slot {
     /// What the statements run here wrote on stdout that the host has yet
     /// to land.
     wrote: Vec<u8>,
+    /// What a profile the session took on while the host let others run
+    /// hides, for the next statement run here to take on.
+    hidden: Option<(Vec<String>, Vec<String>)>,
+    /// A signal's trap waits for the statement running to end, as a pause
+    /// in its expansion heard: the host runs the next statement.
+    waiting: bool,
 }
 
 /// Whether the host ran nothing to answer: it read a line off the input,
@@ -240,6 +249,7 @@ fn stand_in() -> Shell {
 impl Host for Line {
     async fn subscript(&mut self, shell: &mut Shell, text: &[u8]) -> Result<Vec<u8>, Fault> {
         self.landed(shell).await?;
+        self.hide(shell);
         let lent = std::mem::replace(shell, stand_in());
         let ask = Ask::Subscript {
             shell: lent,
@@ -264,6 +274,7 @@ impl Host for Line {
         read: Option<&[Field]>,
     ) -> Result<Substitution, Fault> {
         self.landed(shell).await?;
+        self.hide(shell);
         let ask = Ask::Substitute {
             shell: shell.subshell(),
             body: body.to_vec(),
@@ -287,6 +298,7 @@ impl Host for Line {
         node: usize,
     ) -> Result<Vec<u8>, Fault> {
         self.landed(shell).await?;
+        self.hide(shell);
         match self
             .ask(Ask::ProcessSubstitution {
                 shell: shell.subshell(),
@@ -319,9 +331,24 @@ impl Host for Line {
             })
             .await
         {
-            Answer::Resumed { .. } => Ok(()),
+            Answer::Resumed {
+                waiting, hidden, ..
+            } => {
+                self.keep_hidden(hidden);
+                self.slot.borrow_mut().waiting |= waiting;
+                Ok(())
+            }
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no resumption")),
+        }
+    }
+}
+
+impl Line {
+    /// Keep what a profile taken on during a pause hides, for `hide`.
+    fn keep_hidden(&self, hidden: Option<(Vec<String>, Vec<String>)>) {
+        if hidden.is_some() {
+            self.slot.borrow_mut().hidden = hidden;
         }
     }
 }
@@ -332,6 +359,7 @@ impl Runs for Line {
             return Err(Fault::Host("the host failed before the list"));
         }
         self.landed(shell).await?;
+        self.hide(shell);
         let lent = std::mem::replace(shell, stand_in());
         match self.ask(Ask::Run { shell: lent, run }).await {
             Answer::Ran { shell: back, ran } => {
@@ -460,13 +488,29 @@ impl Runs for Line {
             })
             .await
         {
-            Answer::Resumed { now_us, waiting } => {
+            Answer::Resumed {
+                now_us,
+                waiting,
+                hidden,
+            } => {
                 shell.vars.set_now(now_us);
+                self.keep_hidden(hidden);
+                self.slot.borrow_mut().waiting = false;
                 Ok(waiting)
             }
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no resumption")),
         }
+    }
+
+    fn hide(&mut self, shell: &mut Shell) {
+        if let Some((names, patterns)) = self.slot.borrow_mut().hidden.take() {
+            shell.vars.hide_vars(&names, &patterns);
+        }
+    }
+
+    fn waiting(&mut self) -> bool {
+        std::mem::take(&mut self.slot.borrow_mut().waiting)
     }
 
     async fn write(&mut self, shell: &Shell, bytes: Vec<u8>) -> Result<(), Fault> {
@@ -1002,6 +1046,7 @@ mod tests {
                     task.answer(Answer::Resumed {
                         now_us: 0,
                         waiting: false,
+                        hidden: None,
                     });
                 }
                 Ask::Run { mut shell, .. } => {
@@ -1084,6 +1129,7 @@ mod tests {
                     task.answer(Answer::Resumed {
                         now_us: 0,
                         waiting: false,
+                        hidden: None,
                     });
                 }
                 Ask::Land { stdout, .. } => {
