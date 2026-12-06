@@ -20,6 +20,7 @@ import { Workspace } from '../../workspace.ts'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Limit, MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { E2BMachine } from '@struktoai/mirage-core/machine/e2b/handle'
+import type { MachineIdle } from '@struktoai/mirage-core/machine/idle'
 import type { E2BConfig } from '@struktoai/mirage-core/machine/e2b/config'
 import { ProcessTable } from '@struktoai/mirage-core/execution/process/table'
 import { runAsProcess } from '@struktoai/mirage-core/context/session_context'
@@ -861,7 +862,7 @@ describe('E2BMachine started by Mirage', () => {
     const machine = startable(new MapMemory())
     await machine.connect()
     const push = (seconds: number) => {
-      ;(machine as unknown as { push(s: number): void }).push(seconds)
+      ;(machine as unknown as { timeout: { push(s: number): void } }).timeout.push(seconds)
     }
     push(600)
     push(20)
@@ -1054,9 +1055,9 @@ describe('E2BMachine started by Mirage', () => {
   })
 })
 
-/** Run `work` as Mirage's work on `machine` (its base class's private `busyWith`). */
+/** Run `work` as Mirage's work on `machine` (its base class's private `idle`). */
 function busyWith<T>(machine: E2BMachine, work: () => Promise<T>): Promise<T> {
-  return (machine as unknown as { busyWith(w: () => Promise<T>): Promise<T> }).busyWith(work)
+  return (machine as unknown as { idle: MachineIdle }).idle.busyWith(work)
 }
 
 /** Let the timeouts under way reach the fake. */

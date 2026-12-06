@@ -74,6 +74,7 @@ import {
 import { doctorFindings } from './doctor.ts'
 import { parseMachineResources } from './resources.ts'
 import { ConnectionLostError, MachineUnreachableError } from './errors.ts'
+import { MachineIdle } from './idle.ts'
 import { isPipeTransport } from './mixin.ts'
 import { MachineMounts } from './mounts.ts'
 
@@ -349,12 +350,14 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   // The runs executing here right now; a scan asks only a machine with
   // one, or with processes an earlier scan found.
   private runs = 0
-  // The work Mirage has under way here: programs' runs, its own lines and
-  // stops, but not the pipe that serves the workspace (`busyWith`).
-  private working = 0
-  // The provider's `becameBusy` for the work under way: every piece of it
-  // waits for that, not only the one that started it.
-  private waking: Promise<void> | null = null
+  // The work Mirage has under way here, which tells the provider when the
+  // machine is busy and when it is idle.
+  private readonly idle = new MachineIdle(
+    () => this.becameBusy(),
+    () => {
+      this.becameIdle()
+    },
+  )
   // Whether the machine has a program, by name, asked once each.
   private readonly programs = new Map<string, Map<string, Promise<boolean>>>()
 
@@ -502,7 +505,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * Refuse what needs nothing from the machine (`localRefusal`), then connect
    * once, validate the line, run it, and land what sshfs acknowledged,
    * failing the run with a landing that failed. The machine has work from
-   * before it connects until the landing ends (`busyWith`).
+   * before it connects until the landing ends (`MachineIdle.busyWith`).
    *
    * @param argv the program and its arguments.
    * @param ctx the run's stdin, environment, cwd and signal.
@@ -519,7 +522,8 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     errors: OutputFn,
   ): Promise<RunResult> {
     return this.localRefusal(ctx, binding, errors).then(
-      (refusal) => refusal ?? this.busyWith(() => this.runHere(argv, ctx, binding, output, errors)),
+      (refusal) =>
+        refusal ?? this.idle.busyWith(() => this.runHere(argv, ctx, binding, output, errors)),
     )
   }
 
@@ -831,7 +835,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     try {
       await this.ensureConnected(signal)
       const done = await abortable(
-        this.busyWith(() =>
+        this.idle.busyWith(() =>
           answerOf((output, errors) =>
             this.execArgv(
               ['/bin/sh', '-c', stopLine(tag, signum, root)],
@@ -869,7 +873,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
       mountType,
       this.setup.bind(this),
       this.openPipe.bind(this),
-      () => this.working > 0,
+      () => this.idle.working,
       readAheadBytes(this.provider, this.config.readAhead, 'readAhead'),
       readAheadBytes(this.provider, this.config.readAheadTotal, 'readAheadTotal'),
       boolOf(this.provider, 'readAheadAdapts', this.config.readAheadAdapts),
@@ -1120,7 +1124,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     signal?: AbortSignal,
     bounded = false,
   ): Promise<RunAnswer> {
-    return this.busyWith(() =>
+    return this.idle.busyWith(() =>
       answerOf(
         (output, errors) =>
           this.execArgv(
@@ -1166,28 +1170,32 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     }
     if (signal?.aborted === true) cancel()
     else signal?.addEventListener('abort', cancel, { once: true })
-    const ran = this.busyWith(() =>
-      this.execArgv(
-        ['/bin/sh', '-c', line],
-        null,
-        env,
-        cwd,
-        (chunk) => pipe.write(chunk, stop.signal),
-        (chunk) => {
-          said.push(chunk)
-          return Promise.resolve()
+    const ran = this.idle
+      .busyWith(() =>
+        this.execArgv(
+          ['/bin/sh', '-c', line],
+          null,
+          env,
+          cwd,
+          (chunk) => pipe.write(chunk, stop.signal),
+          (chunk) => {
+            said.push(chunk)
+            return Promise.resolve()
+          },
+          stop.signal,
+        ),
+      )
+      .then(
+        (done) => {
+          const err = concat(said)
+          pipe.end(
+            done.exitCode !== 0 || err.byteLength > 0 ? failed(done.exitCode, err) : undefined,
+          )
         },
-        stop.signal,
-      ),
-    ).then(
-      (done) => {
-        const err = concat(said)
-        pipe.end(done.exitCode !== 0 || err.byteLength > 0 ? failed(done.exitCode, err) : undefined)
-      },
-      (error: unknown) => {
-        pipe.end(error)
-      },
-    )
+        (error: unknown) => {
+          pipe.end(error)
+        },
+      )
     try {
       yield* pipe.stream()
     } finally {
@@ -1195,29 +1203,6 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
       pipe.closeReader()
       stop.abort()
       await ran
-    }
-  }
-
-  /**
-   * Count `work` as Mirage's work on the machine while it runs: the first
-   * piece to start tells the provider the machine is busy (`becameBusy`),
-   * and the last to end that it is idle (`becameIdle`). Mirrors Python's
-   * `MachineHandle._at_work`.
-   *
-   * @param work what runs on the machine.
-   */
-  private async busyWith<T>(work: () => Promise<T>): Promise<T> {
-    this.working += 1
-    try {
-      if (this.working === 1) this.waking = this.becameBusy()
-      await this.waking
-      return await work()
-    } finally {
-      this.working -= 1
-      if (this.working === 0) {
-        this.waking = null
-        this.becameIdle()
-      }
     }
   }
 

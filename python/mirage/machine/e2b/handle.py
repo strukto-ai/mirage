@@ -18,8 +18,6 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from functools import cached_property
-from math import ceil
-from time import monotonic
 from typing import Any, cast
 
 import httpx
@@ -42,11 +40,9 @@ from mirage.machine.constants import (
 )
 from mirage.machine.e2b.config import E2BConfig
 from mirage.machine.e2b.constants import (
-    BUSY_REFRESH_SECONDS,
     BUSY_TIMEOUT_SECONDS,
     CLOSED_INPUT,
     DEFAULT_TEMPLATE,
-    IDLE_MARGIN_SECONDS,
     IDLE_TIMEOUT_SECONDS,
     MACHINE_KEY,
     PTY_MARK,
@@ -56,6 +52,7 @@ from mirage.machine.e2b.constants import (
     WORKSPACE_KEY,
 )
 from mirage.machine.e2b.sdk import E2bSdk
+from mirage.machine.e2b.timeout import SandboxTimeout
 from mirage.machine.errors import ConnectionLostError
 from mirage.machine.handle import MachineHandle
 from mirage.machine.mixin import PipeTransportMixin
@@ -169,7 +166,7 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
     timeout is ``BUSY_TIMEOUT_SECONDS``, pushed out every
     ``BUSY_REFRESH_SECONDS``; once the work ends it is ``idle_timeout``,
     after which E2B pauses the sandbox itself, and the next work resumes
-    it. ``api_key`` falls back to E2B_API_KEY.
+    it (``SandboxTimeout``). ``api_key`` falls back to E2B_API_KEY.
     E2B's exec reports stdout and stderr separately, stdout as it arrives
     when streamed, each base64-encoded in the sandbox since the exec
     decodes output as text (``encode_output``: the sandbox needs dd and
@@ -211,34 +208,27 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         # The sandbox this handle reaches: the config's, or the one Mirage
         # started; None before that.
         self._sandbox_id: str | None = self.config.sandbox_id
-        # When Mirage's last work here ended, monotonic; None while it has
-        # work or had none.
-        self._idle_at: float | None = None
         # Whether the sandbox paused itself since its last work and is being
         # reached again: the pipes it held are joined again once it answers.
         self._resuming = False
-        # Whether work came while the idle timeout ran, its busy timeout not
-        # landed yet: the sandbox may have paused first.
-        self._landing = False
         # What joins each open pipe again after a pause: its program, frozen
         # with the sandbox's memory, still runs.
         self._pipes: set[Callable[[], Awaitable[None]]] = set()
-        # Pushes the busy timeout out again while Mirage's work here lasts.
-        self._refresher: asyncio.Task[None] | None = None
-        # The timeout, in seconds, still to send E2B, and the sending under
-        # way.
-        self._wanted: float | None = None
-        self._pushing: asyncio.Task[None] | None = None
-        # Whether the last timeout sent failed to arrive.
-        self._missed = False
         # Whether the sandbox Mirage started here is one the workspace
         # failed to remember and that could not be killed either: the next
         # connect saves it.
         self._unsaved = False
-        # Whether work that came out of idle found its busy timeout missed:
-        # the sandbox may have paused first, so the next connect reaches it
-        # anew.
-        self._asleep = False
+        # The E2B timeout of the sandbox Mirage started, which says when it
+        # pauses.
+        idle = self.config.idle_timeout
+        self._timeout = SandboxTimeout(
+            self.machine,
+            IDLE_TIMEOUT_SECONDS if idle is None else idle,
+            lambda: self._sandbox_id if self._started_here else None,
+            lambda sandbox_id, seconds: self._sdk.AsyncSandbox.set_timeout(
+                sandbox_id, seconds, **self._api_params()
+            ),
+        )
 
     @property
     def instance(self) -> str:
@@ -511,52 +501,22 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         return True
 
     async def _became_busy(self) -> None:
-        """Keep a sandbox Mirage manages up while Mirage has work there:
-        its E2B timeout goes to ``BUSY_TIMEOUT_SECONDS``, pushed out again
-        every ``BUSY_REFRESH_SECONDS``. One whose idle timeout has passed
-        has paused, and gets its timeout as the work's connect resumes it
-        (``_stale``). Work that comes while the idle timeout runs waits for
-        the busy one to land, or the sandbox could pause under it; when it
-        misses, the sandbox may have paused first, and the work's connect
-        reaches it anew."""
-        if self.config.sandbox_id is not None:
-            return
-        if not self._lapsed():
-            waking = self._idle_at is not None
-            self._idle_at = None
-            self._push(BUSY_TIMEOUT_SECONDS)
-            if waking and self._pushing is not None:
-                self._landing = True
-                try:
-                    await asyncio.shield(self._pushing)
-                finally:
-                    self._landing = False
-                if self._missed:
-                    self._asleep = True
-        if self._refresher is None:
-            self._refresher = asyncio.get_running_loop().create_task(
-                self._refresh()
-            )
+        """Keep a sandbox Mirage manages up while Mirage has work there
+        (``SandboxTimeout.became_busy``)."""
+        if self.config.sandbox_id is None:
+            await self._timeout.became_busy()
 
     def _became_idle(self) -> None:
         """Let a sandbox Mirage manages pause itself ``idle_timeout``
-        after its work ends."""
-        if self.config.sandbox_id is not None:
-            return
-        self._idle_at = monotonic()
-        self._stop_refresher()
-        self._push(self._idle_seconds())
+        after its work ends (``SandboxTimeout.became_idle``)."""
+        if self.config.sandbox_id is None:
+            self._timeout.became_idle()
 
     def _stale(self) -> bool:
         """A sandbox Mirage manages whose idle timeout has passed has
-        paused: the next connect resumes it and reads its mounts anew."""
-        if self.config.sandbox_id is not None or (
-            not self._asleep and not self._lapsed()
-        ):
-            return False
-        self._asleep = False
-        self._idle_at = None
-        return True
+        paused: the next connect resumes it and reads its mounts anew
+        (``SandboxTimeout.stale``)."""
+        return self.config.sandbox_id is None and self._timeout.stale()
 
     def _slept(self) -> None:
         """The sandbox paused itself: its memory, with each pipe's program,
@@ -573,10 +533,7 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             exc (BaseException): what an SDK call raised.
         """
         return isinstance(exc, self._sdk.SandboxNotRunningException) and (
-            self._idle_at is not None
-            or self._landing
-            or self._asleep
-            or self._resuming
+            self._timeout.sleeps() or self._resuming
         )
 
     async def _rejoin(self) -> None:
@@ -594,71 +551,6 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         if failures:
             self._pipes_lost()
 
-    def _lapsed(self) -> bool:
-        """Whether the idle timeout has passed since Mirage's last work
-        ended."""
-        return (
-            self._idle_at is not None
-            and monotonic() - self._idle_at
-            >= self._idle_seconds() - IDLE_MARGIN_SECONDS
-        )
-
-    def _idle_seconds(self) -> float:
-        """Seconds the sandbox stays up once Mirage's work there ends."""
-        idle = self.config.idle_timeout
-        return idle if idle is not None else IDLE_TIMEOUT_SECONDS
-
-    async def _refresh(self) -> None:
-        """Push the busy timeout out every ``BUSY_REFRESH_SECONDS`` until
-        the work ends."""
-        while True:
-            await asyncio.sleep(BUSY_REFRESH_SECONDS)
-            self._push(BUSY_TIMEOUT_SECONDS)
-
-    def _stop_refresher(self) -> None:
-        if self._refresher is None:
-            return
-        self._refresher.cancel()
-        self._refresher = None
-
-    def _push(self, seconds: float) -> None:
-        """Set a started sandbox's E2B timeout to ``seconds`` from now,
-        without holding the work up. The timeouts go out one at a time,
-        the newest asked replacing any not yet sent; a sandbox not started
-        yet gets its timeout as it starts, and one that fails to arrive
-        leaves the sandbox on the timeout it had (``_missed``).
-
-        Args:
-            seconds (float): the timeout from now.
-        """
-        if self._sandbox_id is None or not self._started_here:
-            return
-        self._wanted = seconds
-        if self._pushing is None:
-            self._pushing = asyncio.get_running_loop().create_task(
-                self._send_timeouts()
-            )
-
-    async def _send_timeouts(self) -> None:
-        try:
-            while self._wanted is not None:
-                seconds, self._wanted = self._wanted, None
-                sandbox_id = self._sandbox_id
-                if sandbox_id is None or not self._started_here:
-                    continue
-                try:
-                    await self._sdk.AsyncSandbox.set_timeout(
-                        sandbox_id, ceil(seconds), **self._api_params()
-                    )
-                    self._missed = False
-                except Exception:
-                    self._missed = True
-                    logger.debug(
-                        "%s: timeout not set", self.machine, exc_info=True
-                    )
-        finally:
-            self._pushing = None
-
     async def destroy(self) -> None:
         """Kill the sandbox Mirage started for this workspace, as the
         workspace is deleted, and forget it; one the config names stays,
@@ -668,7 +560,7 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         if self.config.sandbox_id is not None:
             await self._release_mounts()
             return
-        self._stop_refresher()
+        self._timeout.stop_refresher()
         sandbox_id = self._sandbox_id
         if sandbox_id is None and self._memory is not None:
             sandbox_id = await self._memory.recall(self.name)
@@ -693,7 +585,7 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
     async def _pause_machine(self) -> None:
         """Pause the sandbox, keeping its disk and memory; the next connect
         resumes it. A sandbox already gone has nothing to pause."""
-        self._stop_refresher()
+        self._timeout.stop_refresher()
         if self._sandbox_id is None:
             return
         try:
