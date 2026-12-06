@@ -60,6 +60,7 @@ function entryArgument(argument: Argument): boolean {
     !argument.numericShorthand &&
     argument.shortValue &&
     !argument.attachedOnly &&
+    !argument.choices.some((c) => /[|\s]/.test(c)) &&
     nargs.includes(argument.nargs)
   )
 }
@@ -79,7 +80,8 @@ function entryNode(node: CommandSpec): boolean {
  * Whether one line per subcommand states the CLI's whole grammar: it parses
  * its arguments through its spec, no group above a subcommand takes options,
  * and every option is a plain flag, a boolean or a repeatable flag that
- * takes its value as the next word. Mirrors Python's `expressible`.
+ * takes its value as the next word, with no choice holding a `|` or a space.
+ * Mirrors Python's `expressible`.
  */
 export function expressible(cli: CLI): boolean {
   return !ownsArgv(cli) && entryNode(cli.spec)
@@ -192,12 +194,14 @@ function schemas(epilog: string | null): Readonly<Record<string, JsonValue>> {
  */
 export function entryOf(path: readonly string[], spec: CommandSpec): string {
   const known = new Set(words(path.join(' ')))
-  const flags = new Set(spec.arguments.map((a) => a.names[0] ?? ''))
+  const booleans = new Set(
+    spec.arguments.filter((a) => a.action === 'store_true').map((a) => a.names[0] ?? ''),
+  )
   const paired = new Set(
     spec.arguments
       .filter((a) => a.action === 'store_true' && (a.names[0] ?? '').startsWith('--'))
       .map((a) => `--no-${(a.names[0] ?? '').slice(2)}`)
-      .filter((name) => flags.has(name)),
+      .filter((name) => booleans.has(name)),
   )
   const shown = schemas(spec.epilog)
   const slots: string[] = []
@@ -206,12 +210,16 @@ export function entryOf(path: readonly string[], spec: CommandSpec): string {
   for (const argument of spec.arguments) {
     const name = argument.names.find((n) => n.startsWith('--')) ?? argument.names[0] ?? ''
     if (name === '--help' || name === '-h' || paired.has(name)) continue
-    const [text, fallback] = splitDefault(argument.help)
+    let helpText = argument.help ?? ''
+    if (argument.default !== null && !helpText.includes('(default: '))
+      helpText = `${helpText} (default: ${argument.default})`
+    const [text, fallback] = splitDefault(helpText)
     const own = new Set([...known, ...words(name)])
     if (!name.startsWith('-')) {
       const label =
         argument.metavar !== null && argument.metavar !== '' ? argument.metavar : name.toUpperCase()
-      const slot = argument.nargs === '*' ? `${label}...` : label
+      const word = argument.choices.length > 0 ? argument.choices.join('|') : label
+      const slot = argument.nargs === '*' ? `${word}...` : word
       slots.push(argument.nargs === '?' || argument.nargs === '*' ? `[${slot}]` : slot)
       const note = text === '' ? null : noteOf(text, own)
       if (note !== null) notes.push(`${label}: ${note}`)
@@ -230,7 +238,9 @@ export function entryOf(path: readonly string[], spec: CommandSpec): string {
         slot += ` (repeat: ${name} a ${name} b)`
     }
     slots.push(required ? slot : `[${slot}]`)
-    const note = noteOf(text.replace(/\s*\(required: .*\)$/, ''), own)
+    let note = noteOf(text.replace(/\s*\(required: .*\)$/, ''), own)
+    if (argument.action === 'store_true' && fallback !== null && fallback !== 'false')
+      note = note === null ? `(default: ${fallback})` : `${note} (default: ${fallback})`
     if (note !== null) notes.push(`${name}: ${note}`)
     if (argument.metavar === 'JSON') {
       const shape = keysOf(shown[name])
