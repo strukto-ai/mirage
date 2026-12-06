@@ -21,7 +21,7 @@ import { openapiCli } from './commands/cli/openapi/build.ts'
 import { OpenAPISpecError } from './core/openapi/errors.ts'
 import { loadDocument } from './core/openapi/spec.ts'
 import { cliSpecFor } from './commands/cli/specs.ts'
-import { CLI, placementError } from './commands/cli/types.ts'
+import { CLI, type CLIInit, placementError } from './commands/cli/types.ts'
 import { CommandSpec } from './commands/spec/types.ts'
 import { IOConfig } from './io/config.ts'
 import {
@@ -626,6 +626,8 @@ export interface StoreBlock {
  * language. `config` validates through the spec's configModel at
  * install time (fail loud). A CLI never takes a mode and never shares
  * a mount's credentials: a binary has no mode, the credential does.
+ * `flat` installs each of the CLI's subcommands as a command of its own,
+ * the key then naming the entry.
  */
 interface CLIBlock {
   cli?: string
@@ -633,6 +635,7 @@ interface CLIBlock {
   machine: string
   runtime?: string | null
   config?: Record<string, unknown>
+  flat?: boolean
 }
 
 /**
@@ -1058,7 +1061,7 @@ async function buildCliEntries(
       throw new Error(`clis entry '${name}' must be a mapping`)
     }
     const unknown = Object.keys(block).filter(
-      (k) => !['cli', 'script', 'machine', 'runtime', 'config'].includes(k),
+      (k) => !['cli', 'script', 'machine', 'runtime', 'config', 'flat'].includes(k),
     )
     if (unknown.length > 0) {
       throw new Error(
@@ -1083,12 +1086,24 @@ async function buildCliEntries(
     if (block.config !== undefined && !isPlainObject(block.config)) {
       throw new Error(`clis entry '${name}': config must be a mapping`)
     }
+    if (block.flat !== undefined && typeof block.flat !== 'boolean') {
+      throw new Error(`clis entry '${name}': flat must be a boolean`)
+    }
+    if (block.flat === true && hasScript) {
+      throw new Error(`clis entry '${name}': a script entry cannot be flat`)
+    }
     const entry = await cliEntry(name, block, host)
     // A CLI credential reads a pointer the way a mount's does: the
     // account CLI's `config_model` is the same model a VFS
     // parses, so it must receive the credential, not the pointer.
     const config = await resolveConfigSecrets(block.config ?? {}, sources, `clis.${name}.config`)
-    out[name] = [entry ?? (await sourceCli(block.cli as string, config, host)), config]
+    const built = entry ?? (await sourceCli(block.cli as string, config, host))
+    if (block.flat === true) {
+      const tree: CLIInit = typeof built === 'string' ? cliSpecFor(built) : built
+      out[name] = [new CLI({ ...tree, flat: true }), config]
+    } else {
+      out[name] = [built, config]
+    }
   }
   return out
 }

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Accessor } from '../../accessor/base.ts'
-import type { CLI } from '../../commands/cli/types.ts'
+import { flatCommands, type CLI } from '../../commands/cli/types.ts'
 import { BUILTIN_SPECS } from '../../commands/spec/builtins.ts'
 import { errorSummary } from '../../secrets/summary.ts'
 import { snakeToCamel } from '../../utils/normalize.ts'
@@ -47,6 +47,8 @@ import { compareCodePoints } from '../../utils/sort.ts'
  */
 export class CLIRegistry {
   private readonly installs = new Map<string, CLIInstall>()
+  /** Each command of a flat CLI, by its own head word. */
+  private heads = new Map<string, CLIInstall>()
   private readonly retiring = new Map<CLIInstall, Promise<void>>()
   private shutdown = new AbortController()
   private clocksBound = false
@@ -90,10 +92,20 @@ export class CLIRegistry {
    * policy steers per line).
    */
   install(name: string, spec: CLI, config: Record<string, unknown> | null = null): CLIInstall {
-    if (this.installs.has(name)) {
-      throw new Error(`CLI name '${name}' is already installed`)
+    const commands = spec.flat ? flatCommands(spec) : new Map<string, CLI>()
+    for (const word of commands.size > 0 ? [...commands.keys(), name] : [name]) {
+      if (this.installs.has(word) || this.heads.has(word)) {
+        throw new Error(`CLI name '${word}' is already installed`)
+      }
     }
-    this.checkName(name)
+    if (commands.size > 0) {
+      if (name === '' || /\s/.test(name)) {
+        throw new Error(`CLI name '${name}' must be a single word`)
+      }
+      for (const word of commands.keys()) this.checkName(word)
+    } else {
+      this.checkName(name)
+    }
     const validated = this.validateConfig(name, spec, config)
     const accessor = spec.accessor(validated)
     accessor.join?.([...this.peers(), ...[...this.installs.values()].map((i) => i.accessor)])
@@ -106,6 +118,9 @@ export class CLIRegistry {
     }
     if (this.clocksBound) accessor.bindClock?.(this.clock, install)
     this.installs.set(name, install)
+    for (const [word, command] of commands) {
+      this.heads.set(word, { ...install, name: word, cli: command })
+    }
     return install
   }
 
@@ -235,6 +250,7 @@ export class CLIRegistry {
       throw new Error(`CLI name '${name}' is not installed`)
     }
     this.installs.delete(name)
+    this.heads = new Map([...this.heads].filter(([, head]) => head.activity !== install.activity))
     await this.track(install, retire(install, this.shutdown.signal))
   }
 
@@ -255,6 +271,7 @@ export class CLIRegistry {
     shutdown.abort()
     const installs = [...this.installs.values()]
     this.installs.clear()
+    this.heads.clear()
     for (const install of installs) void this.track(install, closeAfterGrace(install))
     const results = await Promise.allSettled([...this.retiring.values()])
     const failures = results.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []))
@@ -271,19 +288,36 @@ export class CLIRegistry {
     return tracked
   }
 
-  /** Look up an installation by head word. */
+  /**
+   * Look up the installation a head word runs: a CLI's, or one command of a
+   * flat CLI, whose own name runs nothing.
+   */
   get(name: string): CLIInstall | null {
-    return this.installs.get(name) ?? null
+    const head = this.heads.get(name)
+    if (head !== undefined) return head
+    const install = this.installs.get(name)
+    return install === undefined || install.cli.flat ? null : install
   }
 
-  /** Snapshot of the installed CLIs keyed by head word. */
+  /** Snapshot of the installed CLIs keyed by installed name. */
   items(): Map<string, CLIInstall> {
     return new Map(this.installs)
   }
 
+  /**
+   * The installation each head word runs: every CLI under its name, and each
+   * command of a flat CLI under its own.
+   */
+  commands(): Map<string, CLIInstall> {
+    const commands = new Map<string, CLIInstall>()
+    for (const [name, install] of this.installs) if (!install.cli.flat) commands.set(name, install)
+    for (const [word, head] of this.heads) commands.set(word, head)
+    return commands
+  }
+
   /** The installed head words. */
   names(): ReadonlySet<string> {
-    return new Set(this.installs.keys())
+    return new Set(this.commands().keys())
   }
 }
 

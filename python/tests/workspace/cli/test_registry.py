@@ -380,3 +380,46 @@ async def test_each_install_holds_its_client_on_its_own():
     with pytest.raises(ValueError, match="another clock"):
         shared.bind_clock(ManualClock(), "later")
     await registry.close()
+
+
+def flat_tree() -> CLI:
+    return dataclasses.replace(tree(), flat=True)
+
+
+def test_a_flat_install_runs_each_subcommand_and_not_its_name():
+    reg = CLIRegistry()
+    install = reg.install("prog", flat_tree())
+    head = reg.get("run")
+    assert head is not None and head.cli.spec.name == "run"
+    assert head.accessor is install.accessor
+    assert reg.get("prog") is None
+    assert reg.items() == {"prog": install}
+    assert reg.names() == frozenset({"run"})
+
+
+def test_a_flat_command_taken_by_another_install_is_refused():
+    reg = CLIRegistry()
+    reg.install("run", tree())
+    with pytest.raises(ValueError, match="'run' is already installed"):
+        reg.install("prog", flat_tree())
+    assert reg.items().keys() == {"run"}
+
+
+def test_a_flat_command_is_checked_as_a_head_word():
+    reg = CLIRegistry()
+    spec = dataclasses.replace(
+        flat_tree(),
+        spec=CommandSpec(name="prog", subcommands=(CommandSpec(name="cd"),)),
+        handlers={"cd": CLIHandler(fn=noop)},
+    )
+    with pytest.raises(ValueError, match="shell builtin"):
+        reg.install("prog", spec)
+
+
+@pytest.mark.asyncio
+async def test_uninstalling_a_flat_install_removes_its_commands():
+    reg = CLIRegistry()
+    reg.install("prog", flat_tree())
+    await reg.uninstall("prog")
+    assert reg.get("run") is None
+    assert reg.names() == frozenset()

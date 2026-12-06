@@ -16,12 +16,14 @@ import type { DatabaseSync } from 'node:sqlite'
 import { clearTenants } from './clear.ts'
 import { ResetBodyError } from './errors.ts'
 import { DEFAULT_FIXTURE, DEFAULT_FIXTURE_ROOT, loadFixture } from './fixture.ts'
-import { seedFixture } from './seed.ts'
+import { rootModel, seedFixture } from './seed.ts'
 import { checkName, DEFAULT_RUN, DEFAULT_TENANT } from './tenant.ts'
 import type { MinimalClient } from './db.ts'
 import type { Fake, RunState } from './base.ts'
 import type { ClientPool } from './db.ts'
 import type { JsonValue, ResetRequest, ResetResponse, SeedReport } from './types.ts'
+
+export const ROWS_PATH = '/_kit/rows'
 
 const KNOWN = new Set(['run', 'epoch', 'tenants', 'fixture', 'extras'])
 
@@ -187,6 +189,32 @@ export async function applyReset<C extends MinimalClient>(
       const message = err instanceof Error ? err.message : String(err)
       process.stderr.write(`${fake.config.service} fake: afterReset: ${message}\n`)
     }
+  }
+}
+
+// A tenant's rows of the tables `rows` names, spelled as a fixture spells them,
+// in place of what those tables held. Every other table keeps its own, so
+// callers that each hold a part of one world load it in any order.
+export async function replaceRows<C extends MinimalClient>(
+  fake: Fake<C>,
+  pool: ClientPool<C>,
+  run: string,
+  tenant: string,
+  rows: Record<string, JsonValue>,
+): Promise<Record<string, number>> {
+  const { dmmf, seedRoots: roots = {} } = fake
+  const db = pool.client(run)
+  const models = Object.keys(rows).map((key) => rootModel(dmmf, key, roots).name)
+  try {
+    await clearTenants(db, dmmf, [tenant], models)
+    return await seedFixture(db, rows, {
+      dmmf,
+      tenant,
+      tenantKind: fake.config.tenantKind,
+      roots,
+    })
+  } finally {
+    fake.afterReset?.(db, [tenant], pool.sql(run))
   }
 }
 

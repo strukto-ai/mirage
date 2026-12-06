@@ -1,0 +1,135 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import json
+import os
+import subprocess
+import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+import httpx
+from constants import STARTUP_SECONDS
+from services import GOOGLE_KEY, MOCK_PORT
+
+# Where the image keeps the mocks: integ/ of the Mirage repo.
+MOCKS = Path(os.environ.get("MIRAGE_MOCKS", "/mocks"))
+
+
+class Mock:
+    """Mirage's mock of one service, with the company's data in it.
+
+    Args:
+        url (str): the mock's address.
+        fixtures (Path | None): the folder it loads its data from, None
+            for a mock another env runs.
+    """
+
+    def __init__(self, url: str, fixtures: Path | None = None) -> None:
+        self.fixtures = fixtures
+        self.http = httpx.AsyncClient(base_url=url, timeout=None)
+
+    @classmethod
+    @contextmanager
+    def spawn(
+        cls, service: str, empty: dict, port: int = MOCK_PORT
+    ) -> Iterator["Mock"]:
+        """Run the mock while the context lasts, open to the other
+        containers, so an agent's own CLI and mount reach it too.
+
+        Args:
+            service (str): the service, as its folder in
+                ``integ/server``.
+            empty (dict): its data before any is loaded.
+            port (int): the port it listens on.
+        """
+        url = f"http://127.0.0.1:{port}"
+        with tempfile.TemporaryDirectory(prefix="mock-") as root:
+            fixtures = Path(root) / service
+            fixtures.mkdir()
+            (fixtures / "v1.json").write_text(json.dumps(empty))
+            process = subprocess.Popen(
+                [
+                    "node_modules/.bin/tsx",
+                    f"server/{service}/main.ts",
+                    "--port",
+                    str(port),
+                    "--fixture-root",
+                    root,
+                ],
+                cwd=MOCKS,
+                env={
+                    **os.environ,
+                    "MIRAGE_BIND_HOST": "0.0.0.0",
+                    "MIRAGE_RUN_TOKEN_PATTERN": GOOGLE_KEY,
+                },
+            )
+            try:
+                deadline = time.monotonic() + STARTUP_SECONDS
+                while not cls.healthy(url):
+                    if (
+                        process.poll() is not None
+                        or time.monotonic() > deadline
+                    ):
+                        raise RuntimeError(f"no {service} mock at {url}")
+                    time.sleep(0.2)
+                yield cls(url, fixtures)
+            finally:
+                process.terminate()
+                process.wait()
+
+    @staticmethod
+    def healthy(url: str) -> bool:
+        """Whether the mock at ``url`` answers.
+
+        Args:
+            url (str): the mock's address.
+        """
+        try:
+            return httpx.get(f"{url}/_kit/health").is_success
+        except httpx.TransportError:
+            return False
+
+    async def load(self, fixture: dict) -> None:
+        """Replace the mock's data.
+
+        Args:
+            fixture (dict): the data, in the mock's own shape.
+        """
+        if self.fixtures is None:
+            raise ValueError("another env runs this mock and loads its data")
+        (self.fixtures / "company.json").write_text(json.dumps(fixture))
+        response = await self.http.post("/reset", json={"fixture": "company"})
+        response.raise_for_status()
+
+    async def replace(self, rows: dict) -> None:
+        """Replace the mock's rows of the tables ``rows`` names, and no
+        others.
+
+        Args:
+            rows (dict): each table's rows.
+        """
+        response = await self.http.put("/_kit/rows", json=rows)
+        response.raise_for_status()
+
+    async def run_clock(self, now: str) -> None:
+        """Set the mock's clock running from ``now``.
+
+        Args:
+            now (str): the time, with its offset.
+        """
+        response = await self.http.post("/_kit/clock", json={"now": now})
+        response.raise_for_status()

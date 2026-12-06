@@ -140,6 +140,9 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): KitRoute<C>[
 //     Locale-aware date/currency input and array formulas are not modeled.
 //   - files.list paginates on pageSize/pageToken; the token is the next
 //     item's index, so pages are stable for a fixed query
+//   - a file open to a domain, or to anyone, is found by all its searches, as
+//     `allowFileDiscovery` lets it be; and everyone's My Drive has every top
+//     folder they may see
 //   - Gmail search matches whole words, not their stems, and knows no AROUND,
 //     size or list operators
 //

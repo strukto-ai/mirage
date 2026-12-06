@@ -116,7 +116,15 @@ env:
 The clock starts at that time and runs forward. `date`, file times, `find
 -mtime`, git commits and the Monty, WASI, Pyodide and QuickJS runtimes see it. Programs on a `host`
 machine see it only through [libfaketime](/home/setup/machine/host). `TZ` picks the zone,
-UTC by default. Without `system_time`, the workspace uses the server's clock.
+UTC by default, for `date` and for the times `ls -l` and `find -ls` print. Without
+`system_time`, the workspace uses the server's clock.
+
+A clone or a load starts at the `system_time` its source recorded. Its
+`override` can name another, to start the new workspace's clock there:
+
+```json
+{"override": {"system_time": "2026-07-01T21:58:17Z"}}
+```
 
 ## CLI entries
 
@@ -146,6 +154,7 @@ machines:
 | `machine` | Required. `in_process`, or `host` for a script. A script needs a `machines` entry that runs its language. |
 | `runtime` | The runtime for a script on `in_process`, such as `monty`. |
 | `config` | The CLI's fields. A script's `config` takes no credential pointer. |
+| `flat` | `true` installs each subcommand as a command of its own, and the key then names the entry, not a command. A `script` entry can't be flat. |
 
 ## State and caches
 

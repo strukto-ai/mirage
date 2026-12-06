@@ -20,7 +20,11 @@ from pydantic import BaseModel
 from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli import CLI, CLIHandler
 from mirage.commands.cli.mcp.types import MCPSource
-from mirage.commands.cli.types import GroupedCommand, OptionalCommandRoot
+from mirage.commands.cli.types import (
+    GroupedCommand,
+    OptionalCommandRoot,
+    flat_commands,
+)
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.runtime.types import ScriptSource
 
@@ -303,3 +307,46 @@ def test_a_flag_can_make_a_read_only_leaf_write():
     assert not handler.writes(("--page",))
     assert handler.writes(("--page", "--seen"))
     assert CLIHandler(write=True).writes(())
+
+
+def test_a_flat_cli_roots_a_command_at_each_subcommand_and_alias():
+    cli = CLI(
+        CommandSpec(
+            name="tool",
+            subcommands=(
+                CommandSpec(name="run", aliases=("r",)),
+                CommandSpec(name="db", subcommands=(CommandSpec(name="up"),)),
+            ),
+        ),
+        handlers={"run": CLIHandler(_verb), "db up": CLIHandler(_verb)},
+        flat=True,
+    )
+    commands = flat_commands(cli)
+    assert sorted(commands) == ["db", "r", "run"]
+    assert commands["r"] is commands["run"]
+    assert commands["run"].spec.name == "run"
+    assert set(commands["run"].handlers) == {""}
+    assert set(commands["db"].handlers) == {"up"}
+    assert not commands["run"].flat
+
+
+def test_only_subcommands_can_be_flat():
+    with pytest.raises(ValueError, match="only subcommands can be flat"):
+        CLI(
+            CommandSpec(name="tool"),
+            handlers={"": CLIHandler(_verb)},
+            flat=True,
+        )
+
+
+def test_a_flat_cli_cannot_take_arguments_of_its_own():
+    with pytest.raises(ValueError, match="would be unreachable"):
+        CLI(
+            CommandSpec(
+                name="tool",
+                arguments=(Argument("target"),),
+                subcommands=(CommandSpec(name="run"),),
+            ),
+            handlers={"run": CLIHandler(_verb)},
+            flat=True,
+        )

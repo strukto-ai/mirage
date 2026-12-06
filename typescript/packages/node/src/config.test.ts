@@ -1234,6 +1234,25 @@ describe('clis section', () => {
     await expect(configToWorkspaceArgs(neither)).rejects.toThrow(/exactly one of cli or script/)
   })
 
+  it('a flat clis entry installs each subcommand as a command', async () => {
+    const cfg = loadWorkspaceConfig({
+      mounts: { '/data': { vfs: 'ram' } },
+      clis: { sl: { cli: 'slack', flat: true, machine: 'in_process', config: { token: 'x' } } },
+    })
+    const args = await configToWorkspaceArgs(cfg)
+    const [spec] = args.options.clis?.sl ?? []
+    expect((spec as CLI).flat).toBe(true)
+    expect((spec as CLI).spec.name).toBe('slack')
+  })
+
+  it('a script clis entry cannot be flat', async () => {
+    const cfg = loadWorkspaceConfig({
+      mounts: { '/data': { vfs: 'ram' } },
+      clis: { pager: { script: 'pager.py', flat: true, machine: 'in_process' } },
+    })
+    await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/a script entry cannot be flat/)
+  })
+
   it('a cli entry refuses a cli on another machine', async () => {
     registerCliSpec(
       new CLI({

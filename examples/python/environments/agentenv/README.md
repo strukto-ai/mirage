@@ -1,0 +1,101 @@
+# agent-env
+
+An [agent-env](https://github.com/scaleapi/agentenv-framework) env, `vfs`, that serves the env gateway's MCP tools to an agent as commands in a Mirage workspace. The agent's one tool is `shell`, and `<tool> '<JSON arguments>'` calls a gateway tool; `<tool> --help` shows its description and the JSON schema of its arguments. The gateway still sees the tool calls an agent holding those tools would make, so its tool access, triggers and judges keep working.
+
+## What it transforms
+
+| agent-env                                           | Mirage                                                                                                                                                |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the gateway's MCP tools                             | a flat MCP CLI (`cli: mcp`, `flat: true`) in the workspace's `clis`, each tool a command                                                              |
+| the caller's role (`AgentEnv-Role`)                 | the CLI's auth header, one workspace per user the CLI calls as                                                                                        |
+| `urn:agentenv:set-acting-user/v1`                   | the user the CLI calls as, and whose workspace the data plane works on                                                                                |
+| `urn:agentenv:clock/v1` (`sync_time`)               | `system_time` and `env.TZ`, read from the gateway on each call; a workspace the gateway's clock moved away from is cloned with `override.system_time` |
+| `urn:agentenv:skill/v1` (`@agent_skill`)            | the workspace's `/SKILL.md`, with its `/VFS.md` beside it                                                                                             |
+| `data/add`, `data/get` with `data-objects/v1` paths | the workspace's files                                                                                                                                 |
+| `data/add`, `data/get` with no paths                | a Mirage snapshot of the workspace, loaded with `override.system_time` and `override.clis`                                                            |
+| `data/reset`                                        | the workspaces deleted                                                                                                                                |
+| the gateway's host                                  | `network.allowed_domains`                                                                                                                             |
+
+## Files
+
+| File                                       |                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------- |
+| `vfs_environment.py`                       | `VFSEnvironment`, the agent-env env: `shell`, the extensions and the data hooks |
+| `mirage_workspace.py`                      | `MirageWorkspace`, one workspace per user, on the gateway's clock               |
+| `clock.py`                                 | `GatewayClock`, the gateway's clock                                             |
+| `daemon.py`                                | `Daemon`, the Mirage daemon's HTTP API, and `Daemon.spawn`, which runs one      |
+| `settings.py`                              | `Settings`, from `VFS_` environment variables or a `.env` file                  |
+| `main.py`                                  | spawns the daemon and serves the env                                            |
+| `tests/test_vfs_environment.py`            | the env against a stand-in gateway, through agent-env's clients                 |
+| `pyproject.toml`, `Dockerfile`, `env.toml` | the env's dependencies and image                                                |
+
+The workspaces live on a Mirage daemon that `main.py` runs beside the env, with its own home and token. agent-env serves envs on `mcp<2`, and Mirage builds MCP CLIs on `mcp>=2.3`, so the two can't share a process.
+
+## Services on Mirage's mocks
+
+`mocks/` serves Linear, Airtable, HubSpot and Google's Drive, Docs and Sheets from Mirage's own mocks, in place of the benchmark's servers of the same names. The mocks answer as the real services do, and the agent reaches them through Mirage's `linear`, `airtable`, `hubspot` and `gws` CLIs and the `/linear`, `/airtable` and `/gdrive` mounts. The scripted events, the colleagues and the judges still call the tools they know, so a service's data is the same for everyone.
+
+| File                                                       |                                                                                                         |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `mocks/linear.py`, `mocks/airtable.py`, `mocks/hubspot.py` | a service's tools, under the names the tasks use, and its loader of the company's data                  |
+| `mocks/gdrive.py`, `mocks/gdocs.py`, `mocks/gsheets.py`    | the same for Google's, on one mock that `gdrive` runs                                                   |
+| `mocks/google.py`                                          | `Google`, what those three share                                                                        |
+| `mocks/service.py`                                         | `Service`, what they all share: the caller each call is made as, the gateway's clock and the data hooks |
+| `mocks/mock.py`                                            | `Mock`, the running mock                                                                                |
+| `mocks/main.py`, `mocks/Dockerfile`                        | serves the service agent-env names the container after                                                  |
+| `services.py`                                              | the account a workspace's CLI and mount use at a mock                                                   |
+
+To use them, copy this folder into the bundle once more for each service, as `envs/mirage-linear`, `envs/mirage-airtable` and so on, each with an `env.toml` of its own:
+
+```toml
+environment_name = "linear"
+image = { dockerfile = "mocks/Dockerfile" }
+```
+
+Then name them in the multi env below in place of the benchmark's own, and add `ENV VFS_SERVICES='["linear", "airtable", "hubspot", "gdrive"]'` to the `vfs` env's `Dockerfile`. `gdrive`, `gdocs` and `gsheets` go together, and `gdrive` is the one `VFS_SERVICES` names. The tasks need no change: a server gets its data by its `environment_name`.
+
+The benchmark's other servers stay. Slack and Gmail have to for now, as the tasks' triggers fire on the messages an agent sends through the gateway. Since Gmail stays, sharing a file on the mock emails no one, and the agent's `gws` refuses `gmail`, `calendar` and `people`. Scores on this setup don't compare with the public leaderboard's.
+
+## Settings
+
+| Variable            | Default                              |                                                  |
+| ------------------- | ------------------------------------ | ------------------------------------------------ |
+| `VFS_MIRAGE_PYTHON` | the image's `/opt/mirage/bin/python` | a Python with `mirage-ai`, which runs the daemon |
+| `VFS_GATEWAY_URL`   | `http://gateway:18765/mcp`           | the gateway's MCP endpoint                       |
+| `VFS_SERVICES`      | `[]`                                 | the services on Mirage's mocks, a JSON list      |
+
+## Deploy
+
+Put this folder in a bundle as `envs/vfs`, and deploy it behind the upstream MCP servers it converts with a multi env that names them. For [Cooperation Bench](https://huggingface.co/datasets/ScaleAI/cooperation-bench):
+
+```toml
+type = "multi"
+mcp_server_envs = [
+  "coopbench-star-pm-v1-contacts-server",
+  "coopbench-star-pm-v1-slack-server",
+  "coopbench-star-pm-v1-linear-server",
+  "coopbench-star-pm-v1-gmail-server",
+  "coopbench-star-pm-v1-gcalendar-server",
+  "coopbench-star-pm-v2-gdrive-server",
+  "coopbench-star-pm-v2-gdocs-server",
+  "coopbench-star-pm-v2-gsheets-server",
+  "coopbench-star-pm-v2-airtable-server",
+  "coopbench-star-pm-v2-hubspot-server",
+  "coopbench-star-pm-v2-quickbooks-server",
+  "vfs",
+]
+```
+
+A task deploys that env with `gateway_mode = "performance"`. `shell` is a tool call that makes tool calls behind the same gateway, and a consistent gateway, which runs one call at a time, would wait on itself. The task also deploys the solver as a role of its own, and gives it `shell` and nothing else, with three `modify_env_tool_access` steps:
+
+1. disable `shell` for `*`;
+1. disable `*` for the solver;
+1. enable `shell` for the solver.
+
+## Test
+
+```bash
+uv run pytest
+```
+
+The test runs the daemon with the repo's `python/.venv`; `VFS_MIRAGE_PYTHON` points it at another. The clock and snapshot hooks rely on `override.system_time` and `override.clis` on clone and load, which need a `mirage-ai` release newer than 0.1.0.
