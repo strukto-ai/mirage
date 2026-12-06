@@ -921,6 +921,31 @@ describe('E2BMachine started by Mirage', () => {
     await machine.ensureConnected()
     expect(FakeMachine.connected.map(([id]) => id)).toEqual(['sb-new-1'])
   })
+  it('waits at a connect after the idle timeout for a timeout still on its way', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    const machine = startable(new MapMemory())
+    await machine.ensureConnected()
+    let release = (): void => undefined
+    const hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await busyWith(machine, async () => {
+      await settled()
+      vi.spyOn(FakeMachine, 'setTimeout').mockImplementation(async (id, ms) => {
+        await hold
+        FakeMachine.timeouts.push([id, ms])
+      })
+    })
+    await settled()
+    now.mockReturnValue(1_000 + IDLE_TIMEOUT_SECONDS * 1000)
+    const connecting = machine.ensureConnected()
+    await settled()
+    expect(FakeMachine.connected).toEqual([])
+    release()
+    await connecting
+    expect(FakeMachine.timeouts.at(-1)).toEqual(['sb-new-1', IDLE_TIMEOUT_SECONDS * 1000])
+    expect(FakeMachine.connected.map(([id]) => id)).toEqual(['sb-new-1'])
+  })
   it('keeps a pipe through a pause and sends what it was written meanwhile', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
     const machine = startable(new MapMemory())

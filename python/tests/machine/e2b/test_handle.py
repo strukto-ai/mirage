@@ -911,6 +911,35 @@ async def test_a_connect_after_the_idle_timeout_resumes_with_no_work(
     assert [sid for sid, _ in FakeMachine.connected] == ["sb-new-1"]
 
 
+@pytest.mark.asyncio
+async def test_a_connect_after_the_idle_timeout_waits_for_a_timeout_on_its_way(
+    monkeypatch,
+):
+    clock = [1000.0]
+    monkeypatch.setattr(e2b_timeout, "monotonic", lambda: clock[0])
+    machine = _startable(MapMemory())
+    await machine.ensure_connected()
+    hold = asyncio.Event()
+    sent = FakeMachine.set_timeout
+
+    async def held(sandbox_id, timeout, **params):
+        await hold.wait()
+        await sent(sandbox_id, timeout, **params)
+
+    async with machine._idle.at_work():
+        await _settled()
+        monkeypatch.setattr(FakeMachine, "set_timeout", held)
+    await _settled()
+    clock[0] += IDLE_TIMEOUT_SECONDS
+    connecting = asyncio.create_task(machine.ensure_connected())
+    await _settled()
+    assert FakeMachine.connected == []
+    hold.set()
+    await connecting
+    assert FakeMachine.timeouts[-1] == ("sb-new-1", IDLE_TIMEOUT_SECONDS)
+    assert [sid for sid, _ in FakeMachine.connected] == ["sb-new-1"]
+
+
 async def _idle_pipe(monkeypatch, late=None):
     """A started sandbox that paused with a pipe open, and an input on its
     way there under ``late``."""

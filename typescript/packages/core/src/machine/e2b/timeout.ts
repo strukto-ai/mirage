@@ -60,11 +60,10 @@ export class SandboxTimeout {
    * `BUSY_TIMEOUT_SECONDS`, pushed out again every `BUSY_REFRESH_SECONDS`,
    * from before any wait here. One whose idle timeout has passed has
    * paused, and gets its timeout as the work's connect resumes it
-   * (`stale`), once a timeout still on its way has landed: one landing
-   * after the connect would replace the connect's. Work that comes while
-   * the idle timeout runs waits for the busy one to land, or the sandbox
-   * could pause under it; when it misses, the sandbox may have paused
-   * first, and the work's connect reaches it anew.
+   * (`stale`). Work that comes while the idle timeout runs waits for the
+   * busy one to land, or the sandbox could pause under it; when it misses,
+   * the sandbox may have paused first, and the work's connect reaches it
+   * anew.
    */
   async becameBusy(): Promise<void> {
     if (this.refresher === null) {
@@ -73,10 +72,7 @@ export class SandboxTimeout {
       }, BUSY_REFRESH_SECONDS * 1000)
       ;(this.refresher as { unref?: () => void }).unref?.()
     }
-    if (this.lapsed()) {
-      if (this.pushing !== null) await this.pushing
-      return
-    }
+    if (this.lapsed()) return
     const waking = this.idleAt !== null
     this.idleAt = null
     this.push(BUSY_TIMEOUT_SECONDS)
@@ -120,6 +116,15 @@ export class SandboxTimeout {
     return (
       this.idleAt !== null && Date.now() - this.idleAt >= (this.idle - IDLE_MARGIN_SECONDS) * 1000
     )
+  }
+
+  /**
+   * Wait out a timeout still on its way to E2B, so that what is set next is
+   * the last to apply: a connect sets the sandbox's timeout, and an idle one
+   * landing after it would replace it.
+   */
+  async landed(): Promise<void> {
+    if (this.pushing !== null) await this.pushing
   }
 
   /** Push the busy timeout out no more. */

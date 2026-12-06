@@ -83,19 +83,15 @@ class SandboxTimeout:
         ``BUSY_REFRESH_SECONDS``, from before any wait here, so work that
         stops waiting leaves the rest of it kept up. One whose idle timeout
         has passed has paused, and gets its timeout as the work's connect
-        resumes it (``stale``), once a timeout still on its way has
-        landed: one landing after the connect would replace the connect's.
-        Work that comes while the idle timeout runs waits for the busy one
-        to land, or the sandbox could pause under it; when it misses, the
-        sandbox may have paused first, and the work's connect reaches it
-        anew."""
+        resumes it (``stale``). Work that comes while the idle timeout
+        runs waits for the busy one to land, or the sandbox could pause
+        under it; when it misses, the sandbox may have paused first, and
+        the work's connect reaches it anew."""
         if self._refresher is None:
             self._refresher = asyncio.get_running_loop().create_task(
                 self._refresh()
             )
         if self.lapsed():
-            if self._pushing is not None:
-                await asyncio.shield(self._pushing)
             return
         waking = self._idle_at is not None
         self._idle_at = None
@@ -138,6 +134,13 @@ class SandboxTimeout:
             self._idle_at is not None
             and monotonic() - self._idle_at >= self._idle - IDLE_MARGIN_SECONDS
         )
+
+    async def landed(self) -> None:
+        """Wait out a timeout still on its way to E2B, so that what is set
+        next is the last to apply: a connect sets the sandbox's timeout,
+        and an idle one landing after it would replace it."""
+        if self._pushing is not None:
+            await asyncio.shield(self._pushing)
 
     def stop_refresher(self) -> None:
         """Push the busy timeout out no more."""

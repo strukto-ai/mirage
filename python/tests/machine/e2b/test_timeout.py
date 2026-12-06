@@ -201,26 +201,20 @@ async def test_work_out_of_idle_whose_busy_timeout_misses_is_stale():
 
 
 @pytest.mark.asyncio
-async def test_work_after_the_idle_timeout_waits_for_a_timeout_on_its_way(
-    monkeypatch,
-):
-    clock = [1000.0]
-    monkeypatch.setattr(e2b_timeout, "monotonic", lambda: clock[0])
+async def test_landed_waits_out_a_timeout_on_its_way():
     sent = Sent()
+    await sent.timeout.landed()
     await sent.timeout.became_busy()
     await _settled()
     sent.hold = asyncio.Event()
     sent.timeout.became_idle()
     await _settled()
-    clock[0] += IDLE
-    waking = asyncio.create_task(sent.timeout.became_busy())
+    waiting = asyncio.create_task(sent.timeout.landed())
     await _settled()
-    assert not waking.done()
+    assert not waiting.done()
     sent.hold.set()
-    await waking
+    await waiting
     assert sent.timeouts[-1] == ("sb-1", IDLE)
-    assert sent.timeout.stale()
-    sent.timeout.stop_refresher()
 
 
 @pytest.mark.asyncio

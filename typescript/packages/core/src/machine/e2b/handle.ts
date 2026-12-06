@@ -274,7 +274,8 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
    * to pause itself on its timeout and stay paused until a connect resumes
    * it (a call that reaches it paused, such as the SDK's own health check,
    * leaves it paused), and remembered. A connect comes with work, so a
-   * started one's timeout is `BUSY_TIMEOUT_SECONDS`. A started one that is
+   * started one's timeout is `BUSY_TIMEOUT_SECONDS`, set once a timeout
+   * still on its way has landed (`SandboxTimeout.landed`). A started one that is
    * gone is forgotten and started anew; the config's fails with how to
    * replace it.
    */
@@ -285,6 +286,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       this.startedHere = this.sandboxId !== null
     }
     if (this.sandboxId !== null) {
+      if (this.startedHere) await this.timeout.landed()
       try {
         this.sandbox = await sdk.Sandbox.connect(this.sandboxId, {
           ...this.apiParams(),

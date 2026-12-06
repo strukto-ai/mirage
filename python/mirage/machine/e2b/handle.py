@@ -246,7 +246,8 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         until a connect resumes it (a call that reaches it paused, such as
         the SDK's own health check, leaves it paused), and remembered. A
         connect comes with work, so a started one's timeout is
-        ``BUSY_TIMEOUT_SECONDS``. A started one that is
+        ``BUSY_TIMEOUT_SECONDS``, set once a timeout still on its way has
+        landed (``SandboxTimeout.landed``). A started one that is
         gone is forgotten and started anew; the config's fails with how to
         replace it."""
         sandbox = self._sdk.AsyncSandbox
@@ -258,6 +259,7 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             params = self._api_params()
             if self._started_here:
                 params["timeout"] = BUSY_TIMEOUT_SECONDS
+                await self._timeout.landed()
             try:
                 self._sandbox = await sandbox.connect(
                     self._sandbox_id, **params
