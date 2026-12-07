@@ -946,62 +946,65 @@ describe('servedPrefixes', () => {
   it.each([
     ['mirage', 'lifecycle'],
     ['both', 'command'],
-  ] as const)('keeps synced mounts local under mount_type %s (%s)', async (mountType, mode) => {
-    const dir = mkdtempSync(join(tmpdir(), 'mirage-sync-'))
-    let ws: Workspace | undefined
-    try {
-      const db = join(dir, 'files.db')
-      const config = loadWorkspaceConfig(
-        {
-          mounts: {
-            '/workspace': { vfs: 'sql', config: { path: db }, sync: mode },
-            '/gdrive': { vfs: 'gdrive' },
-            '/data': { vfs: 's3' },
+    ['mirage', 'never'],
+  ] as const)(
+    'routes mount_type %s with sync %s and refuses machine execution',
+    async (mountType, mode) => {
+      const dir = mkdtempSync(join(tmpdir(), 'mirage-sync-'))
+      let ws: Workspace | undefined
+      try {
+        const db = join(dir, 'files.db')
+        const config = loadWorkspaceConfig(
+          {
+            mounts: {
+              '/workspace': { vfs: 'sql', config: { path: db }, sync: mode },
+              '/gdrive': { vfs: 'gdrive' },
+              '/data': { vfs: 's3' },
+            },
+            machines: { e2b: { provider: 'e2b', mount_type: mountType } },
           },
-          machines: { e2b: { provider: 'e2b', mount_type: mountType } },
-        },
-        null,
-      )
-      delete config.machines
-      const { mounts, options } = await configToWorkspaceArgs(config, {
-        buildVfs: (name) =>
-          Promise.resolve(
-            name === 'sql' ? new SqlVFS(fileDriver(db), { ownsDriver: true }) : new RAMVFS(),
-          ),
-        buildStateStore: () => undefined,
-        readScript: vi.fn(),
-        loadRef: vi.fn(),
-        watchNetwork: vi.fn(),
-        releaseNetwork: vi.fn(),
-      })
-      const sandbox = new FakeMachine(mountType, [], true, true, 'e2b')
-      const admission = vi.spyOn(sandbox, 'localRefusal')
-      ws = new Workspace(mounts, { ...options, ...on(sandbox) })
-      expect(ws.mount('/workspace').sync?.mode).toBe(mode)
-      expect((await ws.shell('echo host')).exitCode).toBe(0)
-      const blocked = ws.shell('python3 remote.py', { machine: 'e2b' })
-      await expect(blocked).rejects.toBeInstanceOf(SyncModeNotImplementedError)
-      await expect(blocked).rejects.toMatchObject({
-        code: 'sync_mode_not_implemented',
-        mode,
-        prefix: '/workspace',
-      })
-      const binding = admission.mock.calls[0]?.[1]
-      if (binding == null) throw new Error('Expected the machine to receive a workspace binding')
-      expect(servedPrefixes(binding.resolver.prefixes(), binding.machinePrefixes('e2b'))).toEqual([
-        '/data',
-        '/gdrive',
-      ])
-      expect(sandbox.commands).toEqual([])
-      expect(sandbox.pipes).toEqual([])
-      const overrides = Object.fromEntries(ws.mounts().map(({ prefix, vfs }) => [prefix, vfs]))
-      const restored = buildMountArgs(await toStateDict(ws), overrides)
-      expect(restored.mountArgs['/workspace/']?.options.sync).toEqual(ws.mount('/workspace').sync)
-    } finally {
-      await ws?.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
+          null,
+        )
+        delete config.machines
+        const { mounts, options } = await configToWorkspaceArgs(config, {
+          buildVfs: (name) =>
+            Promise.resolve(
+              name === 'sql' ? new SqlVFS(fileDriver(db), { ownsDriver: true }) : new RAMVFS(),
+            ),
+          buildStateStore: () => undefined,
+          readScript: vi.fn(),
+          loadRef: vi.fn(),
+          watchNetwork: vi.fn(),
+          releaseNetwork: vi.fn(),
+        })
+        const sandbox = new FakeMachine(mountType, [], true, true, 'e2b')
+        const admission = vi.spyOn(sandbox, 'localRefusal')
+        ws = new Workspace(mounts, { ...options, ...on(sandbox) })
+        expect(ws.mount('/workspace').sync?.mode).toBe(mode)
+        expect((await ws.shell('echo host')).exitCode).toBe(0)
+        const blocked = ws.shell('python3 remote.py', { machine: 'e2b' })
+        await expect(blocked).rejects.toBeInstanceOf(SyncModeNotImplementedError)
+        await expect(blocked).rejects.toMatchObject({
+          code: 'sync_mode_not_implemented',
+          mode,
+          prefix: '/workspace',
+        })
+        const binding = admission.mock.calls[0]?.[1]
+        if (binding == null) throw new Error('Expected the machine to receive a workspace binding')
+        expect(servedPrefixes(binding.resolver.prefixes(), binding.machinePrefixes('e2b'))).toEqual(
+          ['/data', '/gdrive', ...(mode === 'never' ? ['/workspace'] : [])],
+        )
+        expect(sandbox.commands).toEqual([])
+        expect(sandbox.pipes).toEqual([])
+        const overrides = Object.fromEntries(ws.mounts().map(({ prefix, vfs }) => [prefix, vfs]))
+        const restored = buildMountArgs(await toStateDict(ws), overrides)
+        expect(restored.mountArgs['/workspace/']?.options.sync).toEqual(ws.mount('/workspace').sync)
+      } finally {
+        await ws?.close()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
 })
 
 function lost(prefix: string): string {

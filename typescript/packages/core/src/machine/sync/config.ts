@@ -26,9 +26,16 @@ const SCHEMA = z.strictObject({
 }) satisfies z.ZodType<MountSyncConfig>
 
 export function checkMountSync(value: unknown, where = 'sync'): MountSyncConfig {
+  if (value === false) throw new Error(`${where}: false is invalid; use sync: never`)
   const block = typeof value === 'string' ? { mode: value } : value
   if (!isPlainObject(block)) {
-    throw new Error(`${where} must be lifecycle, command, or a mapping`)
+    throw new Error(`${where} must be lifecycle, command, never, or a mapping`)
+  }
+  if (
+    block.mode === 'never' &&
+    (Object.hasOwn(block, 'ignore') || Object.hasOwn(block, 'include'))
+  ) {
+    throw new Error(`${where}: never does not accept ignore or include`)
   }
   const parsed = SCHEMA.safeParse(block)
   if (!parsed.success) {

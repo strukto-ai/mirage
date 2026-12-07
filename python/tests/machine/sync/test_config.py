@@ -15,12 +15,15 @@ from typing import Any
 
 import pytest
 
+from mirage import Workspace
 from mirage.config import load_config, resolve_secrets
 from mirage.machine.sync import (
     MountSyncConfig,
     check_mount_sync,
 )
-from mirage.vfs.sql import SqliteDriver
+from mirage.vfs.ram.ram import RAMVFS
+from mirage.vfs.sql import SqliteDriver, SqlVFS
+from mirage.workspace.mount.spec import Mount
 
 
 def _synced_mount(
@@ -55,6 +58,9 @@ def test_mount_sync_normalizes_shorthand_and_mapping(mode):
     ("sync", "error"),
     [
         (None, "mode string or mapping"),
+        (False, "use sync: never"),
+        ({"mode": "never", "ignore": []}, "never does not accept"),
+        ({"mode": "never", "include": []}, "never does not accept"),
         (True, "mode string or mapping"),
         ([], "mode string or mapping"),
         ({}, r"sync\.mode"),
@@ -104,7 +110,6 @@ def test_config_refuses_sync_on_non_sql_mount(vfs):
 @pytest.mark.parametrize(
     "config",
     [
-        {},
         {"path": None},
         {"path": False},
         {"path": ""},
@@ -261,3 +266,98 @@ def test_config_refuses_profile_restrictions_on_synced_mount(profile, refusal):
                 "profiles": {"guarded": profile},
             }
         )
+
+
+def test_omitted_sql_storage_is_validated_after_assembly():
+    cfg = load_config({"mounts": {"/work": {"vfs": "sql", "sync": "command"}}})
+    with pytest.raises(
+        ValueError, match="sync requires persistent SQL storage"
+    ):
+        cfg.to_workspace_kwargs()
+
+
+@pytest.mark.parametrize("mount_type", ["mirage", "both", "ssh", "own", None])
+def test_config_never_requires_mirage_fuse(mount_type):
+    source = {
+        "mounts": {
+            "/": "@e2b",
+            "/work": {**_synced_mount(), "sync": {"mode": "never"}},
+        },
+        "machines": {"e2b": {"provider": "e2b", "mount_type": mount_type}},
+    }
+    if mount_type in ("mirage", "both"):
+        cfg = load_config(source)
+        assert cfg.mounts["/work"].sync == check_mount_sync("never")
+        assert (
+            load_config(cfg.model_dump(mode="json")).mounts["/work"].sync
+            == cfg.mounts["/work"].sync
+        )
+    else:
+        with pytest.raises(
+            ValueError, match="sync: never requires mount_type mirage or both"
+        ):
+            load_config(source)
+
+
+@pytest.mark.parametrize("prefix", ["/work/child", "work//child", "/parent"])
+@pytest.mark.parametrize("native", [False, True])
+def test_refuses_live_mounts_nested_around_sync(prefix, native):
+    root = "/parent/work" if prefix == "/parent" else "/work"
+    mounts = {
+        root: _synced_mount(),
+        prefix: "@e2b" if native else {"vfs": "ram"},
+    }
+    with pytest.raises(
+        ValueError, match="live mount .* overlaps synced mount"
+    ):
+        load_config(
+            {"mounts": mounts, "machines": {"e2b": {"provider": "e2b"}}}
+        )
+
+
+@pytest.mark.asyncio
+async def test_workspace_constructor_and_profile_update_validate_sync(
+    tmp_path,
+):
+    sync = check_mount_sync("never")
+    private = {"paths": {"hide": ["/work/private"]}}
+    with pytest.raises(ValueError, match="sync requires vfs: sql"):
+        Workspace({"/work": Mount(RAMVFS(), sync=sync)})
+    with pytest.raises(
+        ValueError, match="sync requires persistent SQL storage"
+    ):
+        Workspace({"/work": Mount(SqlVFS(), sync=sync)})
+    mount = Mount(SqlVFS(path=str(tmp_path / "files.db")), sync=sync)
+    try:
+        with pytest.raises(
+            ValueError, match="live mount .* overlaps synced mount"
+        ):
+            Workspace({"/work": mount, "/work/child": RAMVFS()})
+        with pytest.raises(
+            ValueError, match="sync: never requires mount_type mirage or both"
+        ):
+            Workspace(
+                {"/work": mount},
+                machines={
+                    "box": {
+                        "provider": "ssh",
+                        "host": "remote",
+                        "mount_type": "ssh",
+                    }
+                },
+            )
+        with pytest.raises(
+            ValueError, match="hide is incompatible with synced mount"
+        ):
+            Workspace({"/work": mount}, profiles={"guard": private})
+        ws = Workspace({"/work": mount}, profiles={"guard": {}})
+        try:
+            with pytest.raises(
+                ValueError, match="hide is incompatible with synced mount"
+            ):
+                ws.set_profile("guard", private)
+            assert ws.profiles["guard"].paths is None
+        finally:
+            await ws.close()
+    finally:
+        await mount.vfs.close()

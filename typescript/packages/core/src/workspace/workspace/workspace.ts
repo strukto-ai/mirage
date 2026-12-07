@@ -107,6 +107,12 @@ import type { Machine, MachineFinding } from '../../execution/machine/types.ts'
 import type { MachineOwner } from '../../machine/types.ts'
 import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
 import {
+  validateMountedSync,
+  validateSyncMachine,
+  validateSyncPrefixes,
+  validateSyncProfile,
+} from '../../machine/sync/validation.ts'
+import {
   programMachine,
   splitMachines,
   wholeLineRuntime,
@@ -486,6 +492,16 @@ export class Workspace {
         caching: this.cache.cacheLimit > 0,
       },
     )
+    const synced = new Map(Object.entries(normalized.sync))
+    validateSyncPrefixes(Object.keys(normalized.bare), synced)
+    for (const [prefix, vfs] of Object.entries(normalized.bare)) {
+      const sync = synced.get(prefix)
+      if (sync !== undefined) normalized.sync[prefix] = validateMountedSync(prefix, vfs, sync)
+    }
+    const declarations = [...synced.values()]
+    for (const [name, handle] of Object.entries(handles)) {
+      validateSyncMachine(name, handle.config.mountType, declarations)
+    }
     this.indexConfig = index
     this.registry = new MountRegistry(
       normalized.bare,
@@ -1015,7 +1031,8 @@ export class Workspace {
       .allMounts()
       .filter(
         (entry) =>
-          entry.sync !== null ||
+          entry.sync?.mode === 'lifecycle' ||
+          entry.sync?.mode === 'command' ||
           (entry.vfs instanceof MachineVFS && entry.vfs.showsOwn(machine, entry.prefix)),
       )
       .map((entry) => entry.prefix)
@@ -1811,6 +1828,13 @@ export class Workspace {
       }
     }
     if (held) this.checkProfileMounts(`profile ${name}`, profile)
+    validateSyncProfile(
+      name,
+      profile,
+      this.registry
+        .allMounts()
+        .flatMap(({ prefix, sync }) => (sync === null ? [] : [rstripSlash(prefix) || '/'])),
+    )
     this.compile(profile, name)
     this.profilesInternal[name] = profile
   }

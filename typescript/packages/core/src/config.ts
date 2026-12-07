@@ -45,17 +45,23 @@ import { BIN_PREFIX } from './shell/constants.ts'
 import type { MachineHandle } from './machine/handle.ts'
 import { checkMountSync } from './machine/sync/config.ts'
 import type { MountSyncConfig } from './machine/sync/types.ts'
+import {
+  validateMountedSync,
+  validateSyncMachine,
+  validateSyncPrefixes,
+  validateSyncProfile,
+  validateSyncStorage,
+} from './machine/sync/validation.ts'
 import { validateDocument } from './rs/document.ts'
 import { Runtime } from './runtime/base.ts'
 import type { RuntimeOptions } from './runtime/config.ts'
-import { IN_PROCESS } from './runtime/constants.ts'
+import { HOST, IN_PROCESS, REMOTE } from './runtime/constants.ts'
 import { buildEntry } from './runtime/table.ts'
 import { ScriptSource } from './runtime/types.ts'
 import { EnvVar, SecretSource, type EnvEntries, type SecretEntries } from './secrets/config.ts'
 import {
   configHoldsPointer,
   fetchedValues,
-  isConfigPointer,
   resolveConfigSecrets,
   resolveSourcesFor,
 } from './secrets/sources.ts'
@@ -71,23 +77,19 @@ import {
   VFSName,
 } from './types.ts'
 import { parseSystemTime } from './utils/clock.ts'
-import { hiddenUnder, showHead } from './utils/hidden.ts'
-import { underPath } from './utils/key_prefix.ts'
 import { snakeToCamel } from './utils/normalize.ts'
 import { norm } from './utils/path.ts'
-import { isPlainObject, isRecord } from './utils/records.ts'
+import { isPlainObject } from './utils/records.ts'
 import { parseLimit } from './utils/size.ts'
 import { compareCodePoints } from './utils/sort.ts'
 import { coerceReadPolicy, resolveReadSpec } from './workspace/mount/read_policy.ts'
 import { Mount } from './workspace/mount/spec.ts'
 import { coerceWritePolicy } from './workspace/mount/write_policy.ts'
-import { compileProfile } from './workspace/session/resolve.ts'
 import type { WorkspaceStateStore } from './workspace/store/base.ts'
 import type { WorkspaceOptions } from './workspace/workspace/workspace.ts'
 import type { BaseVFS } from './vfs/base.ts'
 import { HISTORY_PREFIX } from './vfs/history/history.ts'
 import { MACHINE_MARK } from './vfs/machine/constants.ts'
-import { SqlVFS } from './vfs/sql/sql.ts'
 import { DEV_PREFIX, logger as mountLogger } from './workspace/mount/registry.ts'
 
 function coerceMountMode(value: string | undefined, fallback: MountMode): MountMode {
@@ -146,20 +148,17 @@ async function loadRuntimeClass(
  * @param machines each entry by name: its `provider`, what it captures and how to reach it.
  * @param sources the sources a pointer in an entry reads from.
  * @param host the config loader's runtime.
- * @param hasSyncedMounts whether a resolved mount type of `own` must be refused.
+ * @param synced the SQL mount sync declarations.
  */
 async function buildMachines(
   machines: Record<string, Record<string, unknown>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   host: ConfigHost,
-  hasSyncedMounts: boolean,
+  synced: readonly MountSyncConfig[],
 ): Promise<Record<string, MachineHandle | Runtime>> {
   const out = Object.create(null) as Record<string, MachineHandle | Runtime>
   for (const [name, entry] of Object.entries(machines)) {
     const read = await resolveConfigSecrets(entry, sources, `machines.${name}`)
-    if (hasSyncedMounts && read.mountType === 'own') {
-      throw new Error(`machine '${name}': mount_type own is incompatible with synced mounts`)
-    }
     try {
       const ref = read.runtime
       const spec =
@@ -167,6 +166,7 @@ async function buildMachines(
           ? { ...read, runtime: await loadRuntimeClass(ref, host) }
           : read
       const [handle, runtime] = buildEntry(name, spec)
+      if (handle !== null) validateSyncMachine(name, handle.config.mountType, synced)
       out[name] = handle ?? runtime
     } catch (err) {
       // A check that quotes the value it refused would hand back a secret
@@ -239,64 +239,6 @@ function validateReadBlock(prefix: string, block: Record<string, unknown>): void
   }
 }
 
-function isMemorySqlite(location: string): boolean {
-  if (location === '' || location === ':memory:') return true
-  if (!location.startsWith('file:')) return false
-  const uri = location.split('#')[0] ?? ''
-  const [path, query] = uri.split('?')
-  return path === 'file::memory:' || new URLSearchParams(query).getAll('mode').includes('memory')
-}
-
-function validateSyncStorage(prefix: string, config: unknown): void {
-  const { path, driver } = isPlainObject(config) ? config : {}
-  if (isRecord(driver)) {
-    const location = driver.location
-    if (
-      typeof location === 'string' &&
-      !location.startsWith(':memory:#') &&
-      !isMemorySqlite(location) &&
-      !(typeof driver.path === 'string' && isMemorySqlite(driver.path))
-    ) {
-      return
-    }
-  } else if (
-    driver == null &&
-    ((typeof path === 'string' && !isMemorySqlite(path)) || isConfigPointer(path))
-  ) {
-    return
-  }
-  throw new Error(`mount '${prefix}': sync requires persistent SQL storage`)
-}
-
-function validateSyncProfile(
-  name: string,
-  profile: SessionProfile,
-  prefixes: readonly string[],
-): void {
-  const first = prefixes[0]
-  if (first === undefined) return
-  const message = `is incompatible with synced mount '${first}'`
-  if (profile.policy?.preVfs?.length) throw new Error(`profile '${name}': pre_vfs ${message}`)
-  if (profile.policy?.postVfs?.length) throw new Error(`profile '${name}': post_vfs ${message}`)
-  const { visibility, policies } = compileProfile({
-    mounts: profile.mounts ?? null,
-    paths: profile.paths ?? null,
-  })
-  const modeHeads = (visibility.shown?.entries ?? [])
-    .filter((entry) => entry.mode !== null)
-    .map((entry) => showHead(entry.path))
-  for (const prefix of prefixes) {
-    const message = `is incompatible with synced mount '${prefix}'`
-    if (hiddenUnder(visibility, prefix)) throw new Error(`profile '${name}': hide ${message}`)
-    if (
-      policies.mountModes?.has(prefix) ||
-      modeHeads.some((head) => underPath(head, prefix) || underPath(prefix, head))
-    ) {
-      throw new Error(`profile '${name}': mode cap ${message}`)
-    }
-  }
-}
-
 /**
  * Reject any key no Python config model declares, before normalization
  * folds snake_case into camelCase and the distinction is gone.
@@ -329,7 +271,7 @@ function validateConfigKeys(raw: Record<string, unknown>): void {
   // refuses a bad value before it POSTs the document to the daemon.
   if (raw.read !== undefined && raw.read !== null) resolveReadSpec(raw.read, undefined)
   if (raw.write !== undefined && raw.write !== null) coerceWritePolicy(raw.write)
-  const synced: string[] = []
+  const synced = new Map<string, MountSyncConfig>()
   if (isPlainObject(raw.mounts)) {
     for (const [prefix, block] of Object.entries(raw.mounts)) {
       if (!isPlainObject(block)) throw new Error(`mount \`${prefix}\` must be a mapping`)
@@ -341,17 +283,17 @@ function validateConfigKeys(raw: Record<string, unknown>): void {
       if (block.write !== undefined && block.write !== null) coerceWritePolicy(block.write)
       parseCommandLimits(block.command_limits)
       if (block.sync !== undefined) {
-        checkMountSync(block.sync, `mount '${prefix}': sync`)
+        const sync = checkMountSync(block.sync, `mount '${prefix}': sync`)
         if (block.vfs !== VFSName.SQL) throw new Error(`mount '${prefix}': sync requires vfs: sql`)
         validateSyncStorage(prefix, block.config)
-        const root = norm(prefix)
-        const overlap = synced.find((other) => underPath(root, other) || underPath(other, root))
-        if (overlap !== undefined)
-          throw new Error(`synced mounts '${overlap}' and '${root}' overlap`)
-        synced.push(root)
+        synced.set(prefix, sync)
       }
     }
   }
+  const roots = validateSyncPrefixes(
+    isPlainObject(raw.mounts) ? Object.keys(raw.mounts) : [],
+    synced,
+  )
   if (isPlainObject(raw.clis)) {
     for (const [name, block] of Object.entries(raw.clis)) {
       if (!isPlainObject(block)) throw new Error(`cli \`${name}\` must be a mapping`)
@@ -396,15 +338,16 @@ function validateConfigKeys(raw: Record<string, unknown>): void {
     for (const [name, doc] of Object.entries(parseProfiles(raw.profiles))) {
       const key = folderMountKey(doc, mounts)
       if (key !== null) throw new Error(`profile ${name}: mounts key ${key} is not a mount`)
-      validateSyncProfile(name, doc, synced)
+      validateSyncProfile(name, doc, roots)
     }
   }
   if (raw.machines !== undefined && raw.machines !== null) {
     if (!isPlainObject(raw.machines)) throw new Error('config `machines` must be a mapping')
+    const declarations = [...synced.values()]
     for (const [name, entry] of Object.entries(raw.machines)) {
       if (!isPlainObject(entry)) throw new Error(`machine \`${name}\` must be a mapping`)
-      if (synced.length > 0 && (entry.mount_type === 'own' || entry.mountType === 'own')) {
-        throw new Error(`machine '${name}': mount_type own is incompatible with synced mounts`)
+      if (entry.provider !== HOST && entry.provider !== IN_PROCESS && entry.provider !== REMOTE) {
+        validateSyncMachine(name, entry.mount_type ?? entry.mountType, declarations)
       }
     }
   }
@@ -930,7 +873,7 @@ export async function configToWorkspaceArgs(
   const defaultWrite = coerceWritePolicy(cfg.write)
   const mounts: Record<string, Mount> = {}
   const kernelMounts: Record<string, [MountBackend, string | undefined]> = {}
-  const hasSyncedMounts = Object.values(cfg.mounts).some(({ sync }) => sync !== undefined)
+  const synced = Object.values(cfg.mounts).flatMap(({ sync }) => (sync === undefined ? [] : [sync]))
   const closeMounts = async (unplaced?: BaseVFS): Promise<void> => {
     const backends = Object.values(mounts).map(({ vfs }) => vfs)
     if (unplaced !== undefined) backends.push(unplaced)
@@ -952,7 +895,7 @@ export async function configToWorkspaceArgs(
     const r = await host.buildVfs(block.vfs, block.config ?? {}, sources)
     if (block.sync !== undefined) {
       try {
-        validateSyncStorage(prefix, r instanceof SqlVFS ? { driver: r.accessor.driver } : undefined)
+        validateMountedSync(prefix, r, block.sync)
       } catch (error) {
         await closeMounts(r)
         throw error
@@ -1004,9 +947,9 @@ export async function configToWorkspaceArgs(
   let machines: Awaited<ReturnType<typeof buildMachines>> | undefined
   if (cfg.machines != null) {
     try {
-      machines = await buildMachines(cfg.machines, sources, host, hasSyncedMounts)
+      machines = await buildMachines(cfg.machines, sources, host, synced)
     } catch (error) {
-      if (hasSyncedMounts) await closeMounts()
+      if (synced.length > 0) await closeMounts()
       throw error
     }
   }

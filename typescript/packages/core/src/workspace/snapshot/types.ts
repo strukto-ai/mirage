@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { NetworkSetting } from '../../io/network.ts'
-import type { MountSyncConfig } from '../../machine/sync/types.ts'
+import type { MountSyncInput } from '../../machine/sync/types.ts'
 import type { ProcessPermissions } from '../../execution/process/config.ts'
 import type { JsonObject, JsonValue, MountMode } from '../../types.ts'
 import type { RAMVFSState } from '../../vfs/ram/ram.ts'
@@ -36,7 +36,7 @@ export interface MountSnapshot {
   // Absent from a v3 snapshot written before the key existed (the format
   // version did not move), as from a mount constructed in code.
   vfs_ref?: string | null
-  sync?: MountSyncConfig
+  sync?: MountSyncInput
   index_config?: IndexConfigSnapshot | null
   vfs_state: VFSState
   // Set on the scratch root: one the workspace added because no mount claims `/`, or restored.

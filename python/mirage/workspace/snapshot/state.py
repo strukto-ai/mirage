@@ -423,9 +423,11 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
         if m.sync is not None:
             row[MountKey.SYNC] = {
                 "mode": m.sync.mode,
-                "ignore": list(m.sync.ignore),
-                "include": list(m.sync.include),
             }
+            if m.sync.mode != "never":
+                row[MountKey.SYNC].update(
+                    ignore=list(m.sync.ignore), include=list(m.sync.include)
+                )
         # The scratch root nobody mounted keeps its files across the
         # round trip, and a load marks it the scratch root again.
         if ws._implicit_root and m.prefix == "/":

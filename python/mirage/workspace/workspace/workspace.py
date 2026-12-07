@@ -108,6 +108,12 @@ from mirage.machine.program import (
     stop_host_run,
 )
 from mirage.machine.sync.errors import SyncModeNotImplementedError
+from mirage.machine.sync.validation import (
+    validate_mounted_sync,
+    validate_sync_machine,
+    validate_sync_prefixes,
+    validate_sync_profile,
+)
 from mirage.observe.log_entry import EVENT_COMMAND, EVENT_RESULT, EVENT_VFS
 from mirage.observe.observer import Observer
 from mirage.observe.record import OpLog
@@ -555,10 +561,6 @@ class Workspace:
         )
         self._profiles: dict[str, SessionProfile] = {}
         self._default_profile_name: str | None = None
-        # Mounts keys wait for the built-in mounts (``_mount_views``):
-        # checked once every mount is in place, below.
-        for name, doc in (profiles or {}).items():
-            self._take_profile(name, doc, held=False)
         self._session_mgr = SessionManager(
             session_id,
             store=stores.sessions,
@@ -652,6 +654,22 @@ class Workspace:
             default_write=self._write_default,
             caching=self._cache.cache_limit > 0,
         )
+        synced = {
+            spec.prefix: spec.sync for spec in specs if spec.sync is not None
+        }
+        validate_sync_prefixes((spec.prefix for spec in specs), synced)
+        specs = [
+            replace(
+                spec,
+                sync=validate_mounted_sync(spec.prefix, spec.vfs, spec.sync),
+            )
+            if spec.sync is not None
+            else spec
+            for spec in specs
+        ]
+        declarations = list(synced.values())
+        for name, handle in handles.items():
+            validate_sync_machine(name, handle.config.mount_type, declarations)
         self._implicit_root = install_mounts(
             self._registry, specs, index, mode
         )
@@ -670,8 +688,8 @@ class Workspace:
         # clears these, not only what the state store would hand out.
         self._planes = (stores.namespace, stores.observe, stores.sessions)
         self._mount_views()
-        for name, doc in self._profiles.items():
-            self._check_profile_mounts(f"profile {name}", doc)
+        for name, doc in (profiles or {}).items():
+            self._take_profile(name, doc, held=True)
         self._use_default_profile(profile)
         # The facade delegates every op to the dispatcher, so FUSE and
         # programmatic ws.vfs walk the same pipeline as a shell command
@@ -1608,7 +1626,10 @@ class Workspace:
         return [
             entry.prefix
             for entry in self._registry.mounts()
-            if entry.sync is not None
+            if (
+                entry.sync is not None
+                and entry.sync.mode in ("lifecycle", "command")
+            )
             or (
                 isinstance(entry.vfs, MachineVFS)
                 and entry.vfs.shows_own(machine, entry.prefix)
@@ -3078,6 +3099,15 @@ class Workspace:
                 source_for(var.managed.source)
         if held:
             self._check_profile_mounts(f"profile {name}", doc)
+        validate_sync_profile(
+            name,
+            doc,
+            [
+                entry.prefix.rstrip("/") or "/"
+                for entry in self._registry.mounts()
+                if entry.sync is not None
+            ],
+        )
         self._compile(doc, name)
         self._profiles[name] = doc
 

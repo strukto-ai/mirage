@@ -174,7 +174,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
       write: m.write,
       vfs_class: m.vfs.name,
       vfs_ref: m.vfsRef,
-      ...(m.sync === null ? {} : { sync: m.sync }),
+      ...(m.sync === null ? {} : { sync: m.sync.mode === 'never' ? { mode: 'never' } : m.sync }),
       // A scratch root saves only an index of its own, as Python's does.
       index_config: ws.syntheticRoot && m.prefix === '/' && m.inheritsIndex ? null : dumped,
       vfs_state: state,

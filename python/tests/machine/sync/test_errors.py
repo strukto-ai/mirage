@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from mirage.machine.sync import SyncConflictError, SyncModeNotImplementedError
+from mirage.machine.sync import SyncModeNotImplementedError
 
 
 def test_unsupported_mode_keeps_mode_and_mount():
@@ -20,16 +20,4 @@ def test_unsupported_mode_keeps_mode_and_mount():
         "sync_mode_not_implemented",
         "command",
         "/workspace",
-    )
-
-
-def test_conflict_error_keeps_revision_and_paths():
-    paths = ["/workspace/one", "/workspace/two"]
-    error = SyncConflictError("/workspace", 7, paths)
-    paths.clear()
-    assert (error.code, error.prefix, error.base_rev, error.paths) == (
-        "sync_conflict",
-        "/workspace",
-        7,
-        ("/workspace/one", "/workspace/two"),
     )

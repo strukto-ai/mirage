@@ -17,59 +17,31 @@ from mirage.utils.loader import lazy_exports
 
 if TYPE_CHECKING:
     from mirage.machine.sync.config import check_mount_sync
-    from mirage.machine.sync.errors import (
-        SyncConflictError,
-        SyncModeNotImplementedError,
-    )
+    from mirage.machine.sync.errors import SyncModeNotImplementedError
     from mirage.machine.sync.types import (
-        CapturedDelta,
-        DurableSqlDriver,
-        GuestChangeTracker,
-        GuestHelperRequest,
-        GuestHelperResponse,
-        GuestSyncTransport,
         MountSyncConfig,
         MountSyncInput,
         MountSyncMode,
         ScratchPolicy,
-        SyncScheduler,
     )
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.machine.sync.config": ("check_mount_sync",),
-    "mirage.machine.sync.errors": (
-        "SyncConflictError",
-        "SyncModeNotImplementedError",
-    ),
+    "mirage.machine.sync.errors": ("SyncModeNotImplementedError",),
     "mirage.machine.sync.types": (
-        "CapturedDelta",
-        "DurableSqlDriver",
-        "GuestChangeTracker",
-        "GuestHelperRequest",
-        "GuestHelperResponse",
-        "GuestSyncTransport",
         "MountSyncConfig",
         "MountSyncInput",
         "MountSyncMode",
         "ScratchPolicy",
-        "SyncScheduler",
     ),
 }
 
 __all__ = [
-    "CapturedDelta",
-    "DurableSqlDriver",
-    "GuestChangeTracker",
-    "GuestHelperRequest",
-    "GuestHelperResponse",
-    "GuestSyncTransport",
     "MountSyncConfig",
     "MountSyncInput",
     "MountSyncMode",
     "ScratchPolicy",
-    "SyncConflictError",
     "SyncModeNotImplementedError",
-    "SyncScheduler",
     "check_mount_sync",
 ]
 

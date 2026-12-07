@@ -25,18 +25,3 @@ export class SyncModeNotImplementedError extends Error {
     this.name = 'SyncModeNotImplementedError'
   }
 }
-
-export class SyncConflictError extends Error {
-  readonly code = 'sync_conflict'
-  readonly paths: readonly string[]
-
-  constructor(
-    readonly prefix: string,
-    readonly baseRev: number,
-    paths: readonly string[],
-  ) {
-    super(`sync conflict for mount '${prefix}' at base revision ${String(baseRev)}`)
-    this.name = 'SyncConflictError'
-    this.paths = Object.freeze([...paths])
-  }
-}

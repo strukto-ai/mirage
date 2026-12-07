@@ -29,6 +29,8 @@ def check_mount_sync(value: Any) -> MountSyncConfig:
     Raises:
         ValueError: the declaration does not match the sync schema.
     """
+    if value is False:
+        raise ValueError("sync: false is invalid; use sync: never")
     if isinstance(value, str):
         value = {"mode": value}
     if not isinstance(value, Mapping):
@@ -41,6 +43,9 @@ def check_mount_sync(value: Any) -> MountSyncConfig:
         raise ValueError(
             f"sync.mode must be one of {', '.join(MOUNT_SYNC_MODES)}"
         )
+
+    if mode == "never" and ("ignore" in value or "include" in value):
+        raise ValueError("sync: never does not accept ignore or include")
 
     def globs(field: str) -> tuple[str, ...]:
         patterns = value.get(field, ())

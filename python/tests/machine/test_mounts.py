@@ -721,9 +721,10 @@ def test_served_prefixes_leave_out_what_the_machine_holds_itself():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("mount_type", "mode"), [("mirage", "lifecycle"), ("both", "command")]
+    ("mount_type", "mode"),
+    [("mirage", "lifecycle"), ("both", "command"), ("mirage", "never")],
 )
-async def test_synced_mounts_stay_local_and_guard_machine_execution(
+async def test_sync_modes_route_prefixes_and_guard_machine_execution(
     tmp_path, mount_type, mode
 ):
     sandbox = FakeMachine(mount_type, name="e2b")
@@ -753,6 +754,7 @@ async def test_synced_mounts_stay_local_and_guard_machine_execution(
         ) == [
             "/data",
             "/gdrive",
+            *(["/workspace"] if mode == "never" else []),
         ]
         sync = ws.mount("/workspace").sync
         assert sync is not None and sync.mode == mode

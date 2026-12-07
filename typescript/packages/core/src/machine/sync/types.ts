@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../types.ts'
 import type { MOUNT_SYNC_MODES } from './constants.ts'
 
 export type MountSyncMode = (typeof MOUNT_SYNC_MODES)[number]
@@ -30,45 +29,4 @@ export interface ScratchPolicy {
 
 export interface MountSyncConfig extends ScratchPolicy {
   readonly mode: MountSyncMode
-}
-
-/** Optional durability barriers a SQL driver can provide. */
-export interface DurableSqlDriver {
-  flush?(): Promise<void>
-  sync?(): Promise<void>
-}
-
-/** A host timer or alarm for flushing before a provider pauses. */
-export interface SyncScheduler {
-  scheduleFlushAt(epochMs: number): Promise<void>
-  cancelFlush(): Promise<void>
-}
-
-export type GuestHelperRequest = Readonly<Record<string, JsonValue>>
-
-export type GuestHelperResponse = Readonly<Record<string, JsonValue>>
-
-/** The guest helper's control channel and byte streams, independent of the provider. */
-export interface GuestSyncTransport {
-  readonly providerId: string
-  execHelper(request: GuestHelperRequest): Promise<GuestHelperResponse>
-  streamToGuest(remotePath: string, body: ReadableStream<Uint8Array>): Promise<void>
-  streamFromGuest(remotePath: string): Promise<ReadableStream<Uint8Array>>
-  supportsPause(): boolean
-  pauseSandbox(): Promise<void>
-}
-
-export interface CapturedDelta {
-  readonly archive: ReadableStream<Uint8Array>
-  readonly paths: readonly string[]
-}
-
-/** A change tracker installed inside a guest. */
-export interface GuestChangeTracker {
-  readonly kind: 'scan' | 'overlayfs'
-  probe(): Promise<boolean>
-  hydrate(baseArchive: ReadableStream<Uint8Array>, baseRev: number): Promise<void>
-  applyHostDelta(delta: ReadableStream<Uint8Array>, newRev: number): Promise<void>
-  captureDiff(sinceRev: number, scratchPolicy: ScratchPolicy): Promise<CapturedDelta>
-  ackPublished(newRev: number): Promise<void>
 }

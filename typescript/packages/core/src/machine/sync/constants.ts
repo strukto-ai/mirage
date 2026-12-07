@@ -12,4 +12,4 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-export const MOUNT_SYNC_MODES = ['lifecycle', 'command'] as const
+export const MOUNT_SYNC_MODES = ['lifecycle', 'command', 'never'] as const

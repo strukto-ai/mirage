@@ -12,27 +12,20 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { checkMountSync } from './config.ts'
-import { SyncConflictError, SyncModeNotImplementedError } from './errors.ts'
-import type {
-  CapturedDelta,
-  DurableSqlDriver,
-  GuestChangeTracker,
-  GuestHelperRequest,
-  GuestHelperResponse,
-  GuestSyncTransport,
-  ScratchPolicy,
-  SyncScheduler,
-} from './types.ts'
+import { SyncModeNotImplementedError } from './errors.ts'
 
 describe('checkMountSync', () => {
-  it.each(['lifecycle', 'command'])('fills the glob defaults for %s', (mode) => {
+  it.each(['lifecycle', 'command', 'never'])('fills the glob defaults for %s', (mode) => {
     expect(checkMountSync(mode)).toEqual({ mode, ignore: [], include: [] })
   })
 
   it.each([
     [null, /must be lifecycle/],
+    [false, /use sync: never/],
+    [{ mode: 'never', ignore: [] }, /never does not accept/],
+    [{ mode: 'never', include: [] }, /never does not accept/],
     ['live', /mode/],
     [{}, /mode/],
     [{ mode: 'command', unknown: true }, /unknown/],
@@ -68,32 +61,4 @@ it('keeps machine sync refusals identifiable and preserves their details', () =>
     mode: 'lifecycle',
     prefix: '/workspace',
   })
-  const paths = ['src/index.ts']
-  const conflict = new SyncConflictError('/workspace', 3, paths)
-  paths.push('README.md')
-  expect(conflict).toMatchObject({
-    name: 'SyncConflictError',
-    code: 'sync_conflict',
-    prefix: '/workspace',
-    baseRev: 3,
-    paths: ['src/index.ts'],
-  })
-})
-
-it('types host scheduling, durable barriers, and guest I/O independently', () => {
-  expectTypeOf<DurableSqlDriver['flush']>().toEqualTypeOf<(() => Promise<void>) | undefined>()
-  expectTypeOf<DurableSqlDriver['sync']>().toEqualTypeOf<(() => Promise<void>) | undefined>()
-  expectTypeOf<SyncScheduler['scheduleFlushAt']>().toEqualTypeOf<
-    (epochMs: number) => Promise<void>
-  >()
-  expectTypeOf<SyncScheduler['cancelFlush']>().toEqualTypeOf<() => Promise<void>>()
-  expectTypeOf<GuestSyncTransport['execHelper']>().toEqualTypeOf<
-    (request: GuestHelperRequest) => Promise<GuestHelperResponse>
-  >()
-  expectTypeOf<GuestSyncTransport['streamFromGuest']>().toEqualTypeOf<
-    (remotePath: string) => Promise<ReadableStream<Uint8Array>>
-  >()
-  expectTypeOf<GuestChangeTracker['captureDiff']>().toEqualTypeOf<
-    (sinceRev: number, scratchPolicy: ScratchPolicy) => Promise<CapturedDelta>
-  >()
 })

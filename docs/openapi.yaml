@@ -7184,6 +7184,36 @@ components:
                   redis: '#/components/schemas/RedisIndexBlock'
             - type: 'null'
           title: Index
+        sync:
+          description: Per-mount sync for persistent SQL storage. This release validates
+            declarations and refuses machine execution with a configured sync mode.
+            The never mode uses a lazy read-only store base through mirage-fuse, keeps
+            writes local to the machine, and routes dirty prefixes to the machine.
+          oneOf:
+            - type: string
+              enum: [lifecycle, command, never]
+            - type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  enum: [lifecycle, command]
+                ignore:
+                  type: array
+                  items:
+                    type: string
+                include:
+                  type: array
+                  items:
+                    type: string
+                    pattern: '^[^!]|^$'
+            - type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode:
+                  const: never
       additionalProperties: false
       type: object
       required:

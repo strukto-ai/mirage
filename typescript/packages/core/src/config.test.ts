@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { strictObject } from 'zod'
 import { checkWorkspaceConfig, configToWorkspaceArgs, loadWorkspaceConfig } from './config.ts'
 import type { ConfigHost } from './config.ts'
+import { E2BMachine } from './machine/e2b/handle.ts'
+import { checkMountSync } from './machine/sync/config.ts'
 import type { MountSyncInput } from './machine/sync/types.ts'
 import { registerSecrets } from './secrets/registry.ts'
 import type { MachineVFS } from './vfs/machine/machine.ts'
 import { buildVfs } from './vfs/registry.ts'
+import { RAMVFS } from './vfs/ram/ram.ts'
+import { Mount } from './workspace/mount/spec.ts'
 import { SqlVFS } from './vfs/sql/sql.ts'
 import { Workspace } from './workspace/workspace/workspace.ts'
 
@@ -169,7 +173,7 @@ describe('mount sync', () => {
     await mount?.vfs.close()
   })
 
-  it.each([null, {}, { path: '' }, { path: ':memory:' }, { path: 'file:store?mode=memory' }])(
+  it.each([null, { path: '' }, { path: ':memory:' }, { path: 'file:store?mode=memory' }])(
     'refuses SQLite storage without a durable path or driver (%j)',
     (config) => {
       expect(() => loadWorkspaceConfig({ mounts: { '/workspace': { ...sql, config } } })).toThrow(
@@ -179,7 +183,9 @@ describe('mount sync', () => {
   )
 
   it('validates the selected SQL driver before returning the mount', async () => {
-    const config = loadWorkspaceConfig({ mounts: { '/workspace': sql } })
+    const config = loadWorkspaceConfig({
+      mounts: { '/workspace': { vfs: 'sql', sync: 'command' } },
+    })
     let closed = false
     const host = hostFor(':memory:#1', () => {
       closed = true
@@ -219,12 +225,12 @@ describe('mount sync', () => {
     const config = loadWorkspaceConfig({
       mounts: { '/workspace': sql },
       machines: {
-        box: { provider: 'ssh', host: 'remote', mount_type: { from: 'sync-test', key: 'mode' } },
+        box: { provider: 'e2b', mount_type: { from: 'sync-test', key: 'mode' } },
       },
     })
     const host = hostFor('workspace.db', () => Promise.resolve())
     await expect(configToWorkspaceArgs(config, host)).rejects.toThrow(
-      "machine 'box': mount_type own is incompatible with synced mounts",
+      "machine 'box': mount_type *** is incompatible with synced mounts",
     )
   })
 
@@ -233,7 +239,7 @@ describe('mount sync', () => {
     [{ paths: { hide: ['/parent'] } }, 'hide'],
     [{ paths: { hide: ['/parent/workspace/private'] } }, 'hide'],
     [{ paths: { hide: ['*.pem'] } }, 'hide'],
-    [{ mounts: { '/parent': { paths: { hide: ['*.pem'] } } } }, 'hide'],
+    [{ mounts: { '/parent/workspace': { paths: { hide: ['*.pem'] } } } }, 'hide'],
     [{ mounts: { '/parent/workspace/': 'read' } }, 'mode cap'],
     [{ paths: { show: { '/parent/workspace/private': 'read' } } }, 'mode cap'],
     [{ policy: { pre_vfs: hook } }, 'pre_vfs'],
@@ -241,7 +247,7 @@ describe('mount sync', () => {
   ])('refuses profiles that restrict paths on a sync mount (%j)', (agent, effect) => {
     expect(() =>
       loadWorkspaceConfig({
-        mounts: { '/parent': { vfs: 'ram' }, '/parent/workspace': sql },
+        mounts: { '/parent/workspace': sql },
         profiles: { agent },
       }),
     ).toThrow(`profile 'agent': ${effect} is incompatible with synced mount '/parent/workspace'`)
@@ -259,5 +265,76 @@ describe('mount sync', () => {
         profiles: { agent },
       }),
     ).not.toThrow()
+  })
+  it.each(['mirage', 'both', 'ssh', 'own', undefined])(
+    'validates mount_type %s for never with a covering machine root',
+    (mount_type) => {
+      const load = () =>
+        loadWorkspaceConfig({
+          mounts: { '/': '@e2b', '/work': { ...sql, sync: { mode: 'never' } } },
+          machines: { e2b: { provider: 'e2b', mount_type } },
+        })
+      if (mount_type === 'mirage' || mount_type === 'both') {
+        expect(load().mounts['/work']?.sync).toEqual(checkMountSync('never'))
+      } else {
+        expect(load).toThrow('sync: never requires mount_type mirage or both')
+      }
+    },
+  )
+
+  it.each(['/work/child', 'work//child', '/parent'])(
+    'refuses live mounts nested at %s',
+    (prefix) => {
+      const root = prefix === '/parent' ? '/parent/work' : '/work'
+      for (const live of [{ vfs: 'ram' }, '@e2b']) {
+        expect(() =>
+          loadWorkspaceConfig({
+            mounts: { [root]: sql, [prefix]: live },
+            machines: { e2b: { provider: 'e2b' } },
+          }),
+        ).toThrow(/live mount .* overlaps synced mount/)
+      }
+    },
+  )
+
+  it('validates programmatic mounts and named profiles', async () => {
+    const sync = checkMountSync('never')
+    const profile = { paths: { hide: ['/work/private'] } }
+    const [persistent, memory] = await Promise.all(
+      ['workspace.db', ':memory:#1'].map((location) =>
+        hostFor(location, () => Promise.resolve()).buildVfs('sql', {}),
+      ),
+    )
+    if (persistent === undefined || memory === undefined) throw new Error('Expected SQL VFSs')
+    const mounts = { '/work': new Mount(persistent, { sync }) }
+    try {
+      expect(() => new Workspace({ '/work': new Mount(new RAMVFS(), { sync }) })).toThrow(
+        'sync requires vfs: sql',
+      )
+      expect(() => new Workspace({ '/work': new Mount(memory, { sync }) })).toThrow(
+        'sync requires persistent SQL storage',
+      )
+      expect(() => new Workspace({ ...mounts, '/work/child': new RAMVFS() })).toThrow(/overlaps/)
+      expect(
+        () =>
+          new Workspace(mounts, {
+            machines: { box: new E2BMachine('box', { mountType: 'ssh' }) },
+          }),
+      ).toThrow('sync: never requires mount_type mirage or both')
+      expect(() => new Workspace(mounts, { profiles: { guard: profile } })).toThrow(
+        'hide is incompatible with synced mount',
+      )
+      const ws = new Workspace(mounts, { profiles: { guard: {} } })
+      try {
+        expect(() => {
+          ws.setProfile('guard', profile)
+        }).toThrow('hide is incompatible with synced mount')
+        expect(ws.profiles.guard).toEqual({})
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await memory.close()
+    }
   })
 })
