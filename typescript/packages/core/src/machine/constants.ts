@@ -615,10 +615,11 @@ export const CGROUP_PROBE_SECONDS = 10
 // or through `sudo -n` for a user who made the group but may not move a
 // process into it. A program that could not join runs anyway, in no group.
 // Mirrors Python's `CGROUP_JOIN`.
-export const CGROUP_JOIN =
+const CGROUP_JOIN_EXPRESSION =
   `[ -z "$1" ] || { PATH=${TOOLS_PATH}; ` +
   'mkdir -p "$1" && { echo $PPID >"$1/cgroup.procs" || ' +
-  'echo $PPID | sudo -n tee "$1/cgroup.procs" >/dev/null; }; }; '
+  'echo $PPID | sudo -n tee "$1/cgroup.procs" >/dev/null; }; }'
+export const CGROUP_JOIN = CGROUP_JOIN_EXPRESSION + '; '
 
 /**
  * The folder of the groups a tag's runs join (`CGROUP_HOME`): the tag, any
@@ -641,17 +642,13 @@ export function runCgroup(tag: string, nonce: string): string {
   return `${tagCgroup(tag)}/${nonce}`
 }
 
-// Where a synced machine keeps its sync helper and that helper's records,
-// under the managed user's home and outside every replica: the helper's file
-// named by its digest, its private `state/`, the admission file the strict
-// wrapper reads (one line, `open <gen>` or `closed <gen>`, replaced whole),
-// and each bulk transfer as numbered parts no bigger than `SYNC_PART_BYTES`,
-// so a dropped stream resends one part. Mirrors Python's `SYNC_HOME`.
+// The sync home sits under the managed user's home, outside every replica root.
 export const SYNC_HOME = '.mirage/sync'
 export const SYNC_ADMISSION = 'state/admission'
 export const SYNC_TRANSFERS = 'transfers'
 export const SYNC_PART_BYTES = 4 * 1024 * 1024
-export const SYNC_FENCED_MARK = '\x1emirage-fenced'
+const SYNC_FENCED_NAME = 'mirage-fenced'
+export const SYNC_FENCED_MARK = `\x1e${SYNC_FENCED_NAME}`
 
 // Every program runs as a child of this wrapper, which outlives it to say
 // how it ended, since an exec holds on while anything the program started
@@ -679,31 +676,39 @@ export const SYNC_FENCED_MARK = '\x1emirage-fenced'
 // reports a child a signal ended on its stderr, so the wrapper's goes nowhere
 // and the program gets the real one back. It needs only a POSIX shell at
 // `/bin/sh`. Mirrors Python's `RUN_WRAPPER`.
-export const RUN_WRAPPER =
-  '[ -z "$1" ] || umask "$1"; shift; ' +
-  'exec 6>&2 2>/dev/null; ' +
-  "( /bin/sh -c '" +
-  CGROUP_JOIN +
-  'if read -r s </proc/$PPID/stat; then ' +
-  'set -- ${s##*)}; t=${20}; else t=$(' +
-  darwinStart('$PPID') +
-  '); fi; ' +
-  'printf "\\036mirage-pid %s %s\\n" "$PPID" "$t" >&6\' sh "$1" || exit $?; ' +
-  'export "$6"; exec 2>&6 6>&-; ' +
-  '( set -- "$3" "$4" "$5" "$7"; ' +
-  PROGRAM_CHECK +
-  ' ) || exit $?; ' +
-  'shift 6; exec "$@" ); ' +
-  `s=$?; [ -z "$1" ] || PATH=${TOOLS_PATH} rmdir "$1" "\${1%/*}"; ` +
-  '[ "$s" -gt 128 ] || printf "\\036mirage-done %s %s\\n" "$2" "$s"; ' +
-  'printf "\\036mirage-exit %s %s\\n" "$2" "$s" >&6; exit "$s"'
+function renderRunWrappers({
+  enrollment,
+  enrollmentArgs,
+  fixedWords,
+}: {
+  enrollment: string
+  enrollmentArgs: string
+  fixedWords: number
+}): readonly [string, string] {
+  const render = (stderrFd: number): string =>
+    '[ -z "$1" ] || umask "$1"; shift; ' +
+    'exec 6>&2 2>/dev/null; ' +
+    `( /bin/sh -c '${enrollment}if read -r s </proc/$PPID/stat; then ` +
+    'set -- ${s##*)}; t=${20}; else t=$(' +
+    `${darwinStart('$PPID')}); fi; ` +
+    'printf "\\036mirage-pid %s %s\\n" "$PPID" "$t" >&6\' ' +
+    `sh ${enrollmentArgs} || exit $?; ` +
+    `export "$6"; exec 2>&${String(stderrFd)} 6>&-; ` +
+    `( set -- "$3" "$4" "$5" "$${String(fixedWords + 1)}"; ${PROGRAM_CHECK} ) || exit $?; ` +
+    `shift ${String(fixedWords)}; exec "$@" ); ` +
+    `s=$?; [ -z "$1" ] || PATH=${TOOLS_PATH} rmdir "$1" "\${1%/*}"; ` +
+    '[ "$s" -gt 128 ] || printf "\\036mirage-done %s %s\\n" "$2" "$s"; ' +
+    'printf "\\036mirage-exit %s %s\\n" "$2" "$s" >&6; exit "$s"'
+  return [render(6), render(1)]
+}
 
-// `RUN_WRAPPER` for a program whose stderr goes where its stdout goes
-// (`2>&1`): the program, and the check that reports one the machine cannot
-// run, write stderr into stdout, as bash's redirect makes them, so the two
-// keep the order the program wrote them in. Mirrors Python's
-// `RUN_WRAPPER_JOINED`.
-export const RUN_WRAPPER_JOINED = RUN_WRAPPER.replace('exec 2>&6 6>&-; ', 'exec 2>&1 6>&-; ')
+// The joined wrapper sends the program's stderr and the program check's
+// diagnostics to stdout in the order they were written.
+export const [RUN_WRAPPER, RUN_WRAPPER_JOINED] = renderRunWrappers({
+  enrollment: CGROUP_JOIN,
+  enrollmentArgs: '"$1"',
+  fixedWords: 6,
+})
 
 // Where a run's program starts in what `runArgv` builds: past
 // `/bin/sh -c RUN_WRAPPER sh`, the session's umask, the run's group, the
@@ -715,22 +720,17 @@ export const RUN_PROGRAM_AT = 11
 // admission. Once admission closes, a delayed run is either already in the
 // group or cannot execute user code.
 const STRICT_CGROUP_JOIN =
-  'fence() { printf "\\036mirage-fenced %s\\n" "$2" >&6; exit 125; }; ' +
+  `fence() { printf "\\036${SYNC_FENCED_NAME} %s\\n" "$2" >&6; exit 125; }; ` +
   'case "$1" in /sys/fs/cgroup/*) ;; *) fence "$@";; esac; ' +
-  CGROUP_JOIN.trimEnd().slice(0, -1) +
-  ' || fence "$@"; ' +
+  `${CGROUP_JOIN_EXPRESSION} || fence "$@"; ` +
   'grep -Fxq "0::${1#/sys/fs/cgroup}" "/proc/$PPID/cgroup" || fence "$@"; ' +
   'printf "open %s\\n" "$4" | cmp -s - "$3" || fence "$@"; '
 
-export const STRICT_RUN_WRAPPER = RUN_WRAPPER.replace(CGROUP_JOIN, () => STRICT_CGROUP_JOIN)
-  .replace('sh "$1" || exit $?; ', 'sh "$1" "$2" "$7" "$8" || exit $?; ')
-  .replace('"$5" "$7"; ', '"$5" "$9"; ')
-  .replace('shift 6; exec "$@"', 'shift 8; exec "$@"')
-
-export const STRICT_RUN_WRAPPER_JOINED = STRICT_RUN_WRAPPER.replace(
-  'exec 2>&6 6>&-; ',
-  'exec 2>&1 6>&-; ',
-)
+export const [STRICT_RUN_WRAPPER, STRICT_RUN_WRAPPER_JOINED] = renderRunWrappers({
+  enrollment: STRICT_CGROUP_JOIN,
+  enrollmentArgs: '"$1" "$2" "$7" "$8"',
+  fixedWords: 8,
+})
 export const STRICT_RUN_PROGRAM_AT = RUN_PROGRAM_AT + 2
 
 // The marks ahead of the pid line and the exit line the wrapper writes on
@@ -990,6 +990,37 @@ export function fifoLine(name: string, prefixes: readonly string[]): string {
   )
 }
 
+function buildRunArgv({
+  wrapper,
+  tag,
+  nonce,
+  words,
+  missing,
+  umask,
+  cgroup,
+}: {
+  wrapper: string
+  tag: string
+  nonce: string
+  words: readonly string[]
+  missing: readonly [string, string, string]
+  umask: number | null
+  cgroup: string
+}): string[] {
+  return [
+    '/bin/sh',
+    '-c',
+    wrapper,
+    'sh',
+    umask === null ? '' : umask.toString(8).padStart(4, '0'),
+    cgroup,
+    nonce,
+    ...missing,
+    `${PROCESS}=${tag}`,
+    ...words,
+  ]
+}
+
 /**
  * `argv` under the wrapper every program runs in (`RUN_WRAPPER`). Mirrors
  * Python's `run_argv`.
@@ -1015,18 +1046,15 @@ export function runArgv(
   umask: number | null = null,
   cgroup = '',
 ): string[] {
-  return [
-    '/bin/sh',
-    '-c',
-    joined ? RUN_WRAPPER_JOINED : RUN_WRAPPER,
-    'sh',
-    umask === null ? '' : umask.toString(8).padStart(4, '0'),
-    cgroup,
+  return buildRunArgv({
+    wrapper: joined ? RUN_WRAPPER_JOINED : RUN_WRAPPER,
+    tag,
     nonce,
-    ...missing,
-    `${PROCESS}=${tag}`,
-    ...argv,
-  ]
+    words: argv,
+    missing,
+    umask,
+    cgroup,
+  })
 }
 
 /**
@@ -1042,9 +1070,15 @@ export function strictRunArgv(
   joined = false,
   umask: number | null = null,
 ): string[] {
-  const prefix = runArgv(tag, nonce, [], missing, joined, umask, runCgroup(tag, nonce))
-  prefix[2] = joined ? STRICT_RUN_WRAPPER_JOINED : STRICT_RUN_WRAPPER
-  return [...prefix, admission, String(generation), ...argv]
+  return buildRunArgv({
+    wrapper: joined ? STRICT_RUN_WRAPPER_JOINED : STRICT_RUN_WRAPPER,
+    tag,
+    nonce,
+    words: [admission, String(generation), ...argv],
+    missing,
+    umask,
+    cgroup: runCgroup(tag, nonce),
+  })
 }
 
 /**
