@@ -309,6 +309,12 @@ def test_packaged_helper_and_real_probe(helper: Helper) -> None:
     )
 
 
+def test_archive_nonempty_truncated_magic(tmp_path: Path) -> None:
+    with pytest.raises(CODEC["Failure"]) as error:
+        CODEC["decode"](io.BytesIO(b"MSYNC1"), tmp_path)
+    assert error.value.error["reason"] == "truncated"
+
+
 def test_archive_aggregate_header_limit(tmp_path: Path) -> None:
     def frame(header: dict) -> bytes:
         raw = json.dumps(header).encode()
@@ -768,3 +774,262 @@ def test_control_frames_once_and_partial_eof(helper: Helper) -> None:
         timeout=10,
     )
     assert json.loads(done.stdout)["ok"] is True
+
+
+@pytest.mark.parametrize("replace_original", [False, True])
+def test_capture_finds_displaced_inode_in_traversed_scratch(
+    helper: Helper, replace_original: bool
+) -> None:
+    helper.hydrate([(regular("durable.bin", b"old"), b"old")])
+    scratch = helper.replica / "node_modules"
+    scratch.mkdir()
+    original = helper.replica / "durable.bin"
+    original.rename(scratch / "carried.bin")
+    if replace_original:
+        original.write_bytes(b"replacement")
+    captured = helper.captured(
+        helper.capture(scratch={"include": ["*.txt"], "ignore": []})
+    )
+    assert (
+        captured["node_modules/carried.bin"]["sha256"]
+        == hashlib.sha256(b"old").hexdigest()
+    )
+    if replace_original:
+        assert (
+            captured["durable.bin"]["sha256"]
+            == hashlib.sha256(b"replacement").hexdigest()
+        )
+    else:
+        assert captured["durable.bin"]["type"] == "remove"
+
+
+@pytest.mark.parametrize("mode", [0o555, 0o000])
+def test_apply_recovers_after_final_directory_chmod(
+    helper: Helper, mode: int
+) -> None:
+    helper.hydrate(
+        [
+            (directory("parent", mode), b""),
+            (directory("parent/nested", mode), b""),
+            (regular("parent/nested/file", b"old"), b"old"),
+        ]
+    )
+    archive = helper.archive(
+        "apply", [(regular("parent/nested/file", b"new"), b"new")], base=1
+    )
+    request = dict(
+        root="main",
+        incarnation=INCARNATION,
+        base=1,
+        revision=2,
+        archive=archive,
+    )
+    argv = helper.argv("once")
+    crash_after_chmod = """
+import os
+import runpy
+import signal
+import sys
+
+sys.argv = sys.argv[1:]
+guest = runpy.run_path(sys.argv[0])
+write_root = guest["Guest"].write_root
+
+def crash(self, root):
+    if root["cursor"] == 2 and root["pending"] is None:
+        os.kill(os.getpid(), signal.SIGKILL)
+    return write_root(self, root)
+
+guest["Guest"].write_root = crash
+guest["main"]()
+"""
+    parent = helper.replica / "parent"
+    nested = parent / "nested"
+    try:
+        crash = subprocess.run(
+            [*argv[:2], "-c", crash_after_chmod, *argv[2:]],
+            input=json.dumps(
+                dict(v=1, id="crash", op="apply", **request)
+            ).encode()
+            + b"\n",
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        assert crash.returncode == -9, crash.stdout
+        assert stat.S_IMODE(parent.stat().st_mode) == mode
+        assert parent.stat().st_mtime_ns == MTIME
+        state = helper.call("state")["roots"][0]
+        assert state["cursor"] == 1 and state["pending"] == 2
+        shutil.rmtree(helper.home / SYNC_TRANSFERS / archive["id"])
+        assert helper.call("apply", **request)["cursor"] == 2
+        assert stat.S_IMODE(parent.stat().st_mode) == mode
+        assert parent.stat().st_mtime_ns == MTIME
+        parent.chmod(0o700)
+        assert stat.S_IMODE(nested.stat().st_mode) == mode
+        assert nested.stat().st_mtime_ns == MTIME
+        nested.chmod(0o700)
+        assert (nested / "file").read_bytes() == b"new"
+        nested.chmod(mode)
+        parent.chmod(mode)
+        removal = helper.archive(
+            "apply", [(dict(type="remove", path="parent"), b"")], base=2
+        )
+        assert (
+            helper.call(
+                "apply",
+                **(request | dict(base=2, revision=3, archive=removal)),
+            )["cursor"]
+            == 3
+        )
+        assert not parent.exists()
+    finally:
+        if parent.exists():
+            parent.chmod(0o700)
+            if nested.exists():
+                nested.chmod(0o700)
+
+
+@pytest.mark.parametrize(
+    ("entry", "reason"),
+    [
+        (directory("new/" + "é" * 128), "path"),
+        (dict(type="symlink", path="new/link", target=""), "field"),
+        (dict(type="symlink", path="new/link", target="x" * 8192), "field"),
+    ],
+)
+def test_apply_rejects_unmaterializable_entries_before_pending(
+    helper: Helper, entry: dict, reason: str
+) -> None:
+    entries = [(directory("new"), b""), (entry, b"")]
+    assert helper.hydrate(entries, error="archive")["reason"] == reason
+    assert not helper.replica.exists()
+    helper.hydrate()
+    archive = helper.archive("apply", entries, base=1)
+    reply = helper.call(
+        "apply",
+        root="main",
+        incarnation=INCARNATION,
+        base=1,
+        revision=2,
+        archive=archive,
+        error="archive",
+    )
+    assert reply["reason"] == reason
+    assert helper.call("state")["roots"][0]["pending"] is None
+    assert not (helper.replica / "new").exists()
+
+
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="requires ordinary directory permissions"
+)
+def test_thaw_requires_cgroup_enumeration(helper: Helper) -> None:
+    tag = helper.cgroup / "tag"
+    tag.mkdir()
+    (tag / "cgroup.freeze").write_text("1")
+    helper.events(True, True, tag)
+    helper.events(True, False)
+    helper.cgroup.chmod(0o111)
+    try:
+        helper.call("thaw", error="thaw_uncertain")
+        assert (tag / "cgroup.freeze").read_text() == "1"
+    finally:
+        helper.cgroup.chmod(0o700)
+
+
+@pytest.mark.parametrize("vanishes", [True, False])
+def test_freeze_handles_tag_cleanup_race(
+    helper: Helper, monkeypatch: pytest.MonkeyPatch, vanishes: bool
+) -> None:
+    (helper.cgroup / "cgroup.freeze").unlink()
+    helper.events(True, False)
+    tag = helper.cgroup / "first"
+    tag.mkdir()
+    groups = CODEC["Cgroups"](helper.cgroup, helper.cgroup_root)
+    hold = groups.hold
+    observed = []
+
+    def race(path: Path, changed: set) -> None:
+        observed.append(path.name)
+        if path == tag and vanishes:
+            tag.rmdir()
+            later = helper.cgroup / "later"
+            later.mkdir()
+            (later / "cgroup.freeze").write_text("0")
+            helper.events(True, False, later)
+        hold(path, changed)
+        if path.name == "later":
+            helper.events(True, True, path)
+
+    monkeypatch.setattr(groups, "hold", race)
+    if vanishes:
+        assert groups.freeze(0.1)["frozen"] is True
+        assert observed == ["mirage", "first", "later"]
+    else:
+        with pytest.raises(CODEC["Failure"]) as error:
+            groups.freeze(0.1)
+        assert error.value.error["code"] == "freezer_unavailable"
+
+
+def test_error_reply_respects_frame_limit(helper: Helper) -> None:
+    archive = helper.archive("hydrate", [])
+    helper.send(
+        "hydrate",
+        root="main",
+        incarnation=INCARNATION,
+        revision=1,
+        archive=archive,
+        path=str(helper.work / ("\\" * 30_000)),
+    )
+    assert helper.child.stdout is not None
+    line = helper.child.stdout.readline()
+    assert len(line) <= 65_536
+    assert json.loads(line)["error"]["code"] == "limit"
+    assert helper.call("state")["roots"] == []
+
+
+def test_replay_reclaims_orphans_and_keeps_referenced_stage_and_tokens(
+    helper: Helper,
+) -> None:
+    archive = helper.archive("hydrate", [])
+    helper.number += 1
+    tokens = helper.transfer(b"keep these tokens")
+    request = dict(
+        root="main",
+        path=str(helper.replica),
+        incarnation=INCARNATION,
+        revision=1,
+        archive=archive,
+        tokens=tokens,
+    )
+    helper.call("hydrate", **request)
+    state = helper.home / "state"
+    journal = state / "roots/main.json"
+    record = json.loads(journal.read_bytes())
+    committed_token = state / record["tokens"]["file"]
+    orphan = state / "patch-orphan"
+    orphan.mkdir()
+    (orphan / "archive").write_bytes(b"abandoned stage")
+    obsolete_token = state / "patch-obsolete-tokens"
+    obsolete_token.write_bytes(b"obsolete token")
+
+    # Model the durable record left when an apply is interrupted after staging.
+    pending = state / "patch-recover"
+    pending.mkdir()
+    pending_file = pending / "0"
+    pending_file.write_bytes(b"pending patch body")
+    record["pending"] = dict(
+        control=CODEC["control"](
+            "apply", "main", INCARNATION, base=1, target=2
+        ),
+        stage=pending.name,
+        revision=2,
+        tokens=None,
+        digest="0" * 64,
+    )
+    journal.write_text(json.dumps(record))
+    helper.call("hydrate", error="pending_apply", **request)
+    assert not orphan.exists()
+    assert not obsolete_token.exists()
+    assert pending_file.read_bytes() == b"pending patch body"
+    assert committed_token.read_bytes() == b"keep these tokens"

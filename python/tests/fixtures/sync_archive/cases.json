@@ -362,5 +362,88 @@
   {
     "name": "entry_limit",
     "reason": "limit"
+  },
+  {
+    "name": "component_utf8_order",
+    "control": {
+      "type": "control",
+      "purpose": "hydrate",
+      "root": "main",
+      "incarnation": "00000000000000000000000000000000",
+      "epoch": null,
+      "attempt": null,
+      "base": null,
+      "target": 42
+    },
+    "entries": [
+      {
+        "header": {
+          "type": "directory",
+          "path": "a",
+          "mode": 493,
+          "mtimeNs": "0"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "directory",
+          "path": "a/b",
+          "mode": 493,
+          "mtimeNs": "0"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "directory",
+          "path": "a-b",
+          "mode": 493,
+          "mtimeNs": "0"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "directory",
+          "path": "a.b",
+          "mode": 493,
+          "mtimeNs": "0"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "directory",
+          "path": "Ａ",
+          "mode": 493,
+          "mtimeNs": "0"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "directory",
+          "path": "𐀀",
+          "mode": 493,
+          "mtimeNs": "0"
+        },
+        "body_sha256": null
+      }
+    ],
+    "end": {
+      "type": "end",
+      "count": 6,
+      "bytes": 0,
+      "sha256": "39cfad95594530abb26b082d846497976fd906260c73df73d70762553d562d22"
+    }
+  },
+  {
+    "name": "raw_string_order",
+    "reason": "order"
+  },
+  {
+    "name": "utf16_code_unit_order",
+    "reason": "order"
   }
 ]

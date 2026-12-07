@@ -362,6 +362,7 @@ class Tree:
     def __init__(self, path, expected=None):
         self.path = path
         self.expected = expected
+        self.prepare = None
 
     def __enter__(self):
         try:
@@ -401,7 +402,11 @@ class Tree:
         fd = os.dup(self.fd)
         try:
             if path:
+                prefix = ""
                 for part in path.split("/"):
+                    if self.prepare is not None:
+                        prefix = f"{prefix}/{part}" if prefix else part
+                        self.prepare(fd, part, prefix)
                     child = os.open(part, DIR_FLAGS, dir_fd=fd)
                     os.close(fd)
                     fd = child
@@ -441,7 +446,31 @@ def metadata_header(kind, path, info):
     )
 
 
-def plan_patch(tree, entries):
+def preflight_patch(path, stage, entries):
+    try:
+        name_max = os.pathconf(path, "PC_NAME_MAX")
+    except (OSError, ValueError):
+        name_max = 255
+    if name_max <= 0:
+        name_max = 255
+    for entry in entries:
+        if any(len(os.fsencode(part)) > name_max for part in entry["path"].split("/")):
+            archive_error("path")
+        if entry["type"] == "symlink":
+            target = entry["target"]
+            if not target:
+                archive_error("field")
+            probe = stage / "link-probe"
+            try:
+                probe.symlink_to(target)
+            except OSError as error:
+                if error.errno in (errno.EINVAL, errno.ENAMETOOLONG):
+                    archive_error("field")
+                raise
+            probe.unlink()
+
+
+def plan_patch(tree, entries, access):
     entries_by_path = {entry["path"]: entry for entry in entries}
     removals = {}
     directories = {}
@@ -453,7 +482,9 @@ def plan_patch(tree, entries):
             if intended is None:
                 info = tree.info(parent)
                 if info is not None and stat.S_ISDIR(info.st_mode):
-                    directories[parent] = metadata_header("directory", parent, info)
+                    directories[parent] = access.get(parent) or metadata_header(
+                        "directory", parent, info
+                    )
                 elif kind != "remove":
                     archive_error("contradiction")
             elif intended["type"] != "directory":
@@ -473,6 +504,16 @@ def plan_patch(tree, entries):
             directories.values(), key=lambda item: (item["path"].count("/"), item["path"])
         ),
     }
+
+
+def restore_directories(tree, directories):
+    for path in sorted(directories, key=lambda path: path.count("/") + bool(path), reverse=True):
+        entry = directories[path]
+        with tree.directory(path) as fd:
+            os.fchmod(fd, entry["mode"])
+            mtime = int(entry["mtimeNs"])
+            os.utime(fd, ns=(mtime, mtime))
+            os.fsync(fd)
 
 
 def install_entry(tree, stage, index, entry):
@@ -533,13 +574,6 @@ def apply_plan(tree, stage, entries, plan):
         for entry in entries
         if entry["type"] != "remove"
     }
-    for entry in reversed(plan["directories"]):
-        with tree.directory(entry["path"]) as fd:
-            os.fchmod(fd, entry["mode"])
-            mtime = int(entry["mtimeNs"])
-            os.utime(fd, ns=(mtime, mtime))
-            os.fsync(fd)
-    tree.verify()
     return identities
 
 
@@ -567,13 +601,24 @@ def pids(path):
         return None
 
 
+def gone(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    return False
+
+
 def groups(path):
     try:
-        return sorted(
-            child for child in path.iterdir() if child.is_dir() and not child.is_symlink()
-        )
-    except OSError:
-        return []
+        with os.scandir(path) as children:
+            return sorted(
+                path / child.name for child in children if child.is_dir(follow_symlinks=False)
+            )
+    except FileNotFoundError:
+        if gone(path):
+            return []
+        raise
 
 
 class Cgroups:
@@ -584,6 +629,8 @@ class Cgroups:
     def state(self):
         populated, frozen = read_events(self.home)
         blocking = []
+        if populated is False:
+            return dict(populated=populated, frozen=frozen, blocking=blocking)
         tags = groups(self.home)
         blocking_bytes = 0
         for tag in tags:
@@ -626,7 +673,11 @@ class Cgroups:
             while True:
                 if not at_home:
                     for tag in groups(self.home):
-                        self.hold(tag, changed)
+                        try:
+                            self.hold(tag, changed)
+                        except FileNotFoundError:
+                            if not gone(tag):
+                                raise
                 group = self.state()
                 if group["populated"] is None:
                     raise Failure("group_unknown", "Cannot read cgroup population")
@@ -647,7 +698,7 @@ class Cgroups:
 
     @staticmethod
     def hold(group, changed):
-        if group in changed or (group / "cgroup.freeze").read_text().strip() == "1":
+        if (group / "cgroup.freeze").read_text().strip() == "1":
             return
         write_freezer(group, True)
         changed.add(group)
@@ -664,7 +715,7 @@ class Cgroups:
                     uncertain = True
                 released.append(path)
             except FileNotFoundError:
-                uncertain |= path.exists() and read_events(path)[1] is not False
+                uncertain |= not gone(path) and read_events(path)[1] is not False
             except OSError:
                 uncertain = True
         if wait:
@@ -674,14 +725,20 @@ class Cgroups:
                     uncertain = True
                     break
                 time.sleep(0.01)
-            uncertain |= any(path.exists() and read_events(path)[1] is None for path in released)
+            uncertain |= any(read_events(path)[1] is None and not gone(path) for path in released)
         if uncertain:
             raise Failure("thaw_uncertain", "Cannot confirm that the cgroup freezer was released")
 
     def thaw(self):
-        self.release([self.home, *groups(self.home)], wait=True)
-        group = self.state()
-        if group["populated"] is None or group["frozen"] is not False:
+        try:
+            self.release([self.home, *groups(self.home)], wait=True)
+            group = self.state()
+            tags_thawed = all(
+                read_events(tag)[1] is False or gone(tag) for tag in groups(self.home)
+            )
+        except OSError as error:
+            raise Failure("thaw_uncertain", "Cannot enumerate the run groups") from error
+        if not tags_thawed or group["populated"] is None or group["frozen"] is not False:
             raise Failure("thaw_uncertain", "Cannot confirm that the run groups thawed")
         return group
 
@@ -767,6 +824,8 @@ class Capture:
             path[:index] for path in baseline for index, char in enumerate(path) if char == "/"
         }
         self.visible = {}
+        self.durable_inodes = {tuple(old["inode"]) for old in baseline.values()}
+        self.excluded = defaultdict(list)
         self.structural = set()
         self.pruned = []
         self.seen = 0
@@ -819,6 +878,10 @@ class Capture:
                             exclude = auto_scratch(name, directory)
                     if include or not exclude or old:
                         self.add(path, info, structural=exclude and not include and structural)
+                    else:
+                        inode = tuple(identity(info))
+                        if inode in self.durable_inodes:
+                            self.excluded[inode].append((path, info))
                     if kind != "directory":
                         continue
                     if (
@@ -866,22 +929,23 @@ class Capture:
             raise Failure("limit", "Capture entry limit exceeded")
 
     def find_moves(self):
-        missing = {path: old for path, old in self.baseline.items() if path not in self.visible}
-        if not missing:
+        displaced = {
+            path: old
+            for path, old in self.baseline.items()
+            if path not in self.visible or identity(self.visible[path]) != old["inode"]
+        }
+        if not displaced:
             return
         wanted = defaultdict(list)
-        for path, old in missing.items():
+        for path, old in displaced.items():
             wanted[tuple(old["inode"])].append(path)
-        candidates = defaultdict(list)
+        candidates = defaultdict(list, self.excluded)
         for path, info in self.visible.items():
             old = self.baseline.get(path)
             if tuple(identity(info)) in wanted and (old is None or old["inode"] != identity(info)):
                 candidates[tuple(identity(info))].append((path, info))
         try:
             for branch in self.pruned:
-                info = self.tree.info(branch)
-                if info is not None and tuple(identity(info)) in wanted:
-                    candidates[tuple(identity(info))].append((branch, info))
                 for path, child in descendants(self.tree, branch):
                     self.charge(path)
                     if tuple(identity(child)) in wanted:
@@ -892,17 +956,19 @@ class Capture:
             raise Failure(
                 "capture_ambiguous",
                 "Cannot establish where a durable entry moved",
-                path=min(missing),
+                path=min(displaced),
             ) from error
         for inode, paths in wanted.items():
-            kinds = {missing[path]["header"]["type"] for path in paths}
+            kinds = {displaced[path]["header"]["type"] for path in paths}
             moves = [(path, info) for path, info in candidates[inode] if kind_of(info) in kinds]
             if len(moves) > 1 or (moves and len(paths) > 1):
                 raise Failure(
                     "capture_ambiguous", "Durable inode has several possible paths", path=min(paths)
                 )
             if moves:
-                self.add(*moves[0], structural=True)
+                path, info = moves[0]
+                if path not in self.visible:
+                    self.add(path, info, structural=True)
 
     def read_entry(self, path, info, output):
         kind = kind_of(info)
@@ -1062,6 +1128,8 @@ class Guest:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             if not self.admission_file.exists():
                 atomic_write(self.admission_file, b"closed 1\n")
+            if request["op"] in ("hydrate", "apply", "capture"):
+                self.reclaim_staging()
             return getattr(self, request["op"])(**fields)
 
     def admission(self):
@@ -1106,6 +1174,29 @@ class Guest:
     def roots(self):
         for path in sorted(self.roots_dir.glob("*.json")):
             yield load(path)
+
+    def reclaim_staging(self):
+        staging = [
+            path
+            for path in self.state_dir.iterdir()
+            if path.name.startswith(("patch-", "capture-"))
+        ]
+        if not staging:
+            return
+        keep = set()
+        for root in self.roots():
+            if pending := root["pending"]:
+                keep.add(pending["stage"])
+                if pending["tokens"] is not None:
+                    keep.add(f"{pending['stage']}-tokens")
+            if tokens := root["tokens"]:
+                keep.add(tokens["file"])
+        for path in staging:
+            if path.name not in keep:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
 
     def get_root(self, root, incarnation):
         record = load(self.roots_dir / f"{root}.json")
@@ -1180,7 +1271,7 @@ class Guest:
             for other in self.roots()
         ):
             raise Failure("fence", "Replica overlaps another replica")
-        stage, entries = self.stage_input(first, archive, tokens)
+        stage, entries = self.stage_input(first, archive, tokens, path)
         try:
             try:
                 path.mkdir(mode=0o700, parents=True)
@@ -1239,7 +1330,7 @@ class Guest:
                 return root_record(record)
             if record["cursor"] != base or revision < base:
                 raise Failure("fence", "Apply base does not match the replica cursor")
-            stage, entries = self.stage_input(first, archive, tokens)
+            stage, entries = self.stage_input(first, archive, tokens, tree.fd)
             try:
                 self.record_pending(record, tree, stage, first, entries, archive, tokens)
             finally:
@@ -1247,7 +1338,7 @@ class Guest:
                     shutil.rmtree(stage)
         return self.resume(record, first, archive, tokens)
 
-    def stage_input(self, first, archive, tokens):
+    def stage_input(self, first, archive, tokens, path):
         stage = Path(tempfile.mkdtemp(prefix="patch-", dir=self.state_dir))
         try:
             self.read_transfer(archive, stage / "archive")
@@ -1257,6 +1348,7 @@ class Guest:
                 actual, entries, _ = decode(stream, stage)
             if actual != first:
                 raise Failure("fence", "Archive control does not match the operation")
+            preflight_patch(path, stage, entries)
             (stage / "archive").unlink()
             sync_dir(stage)
             sync_dir(self.state_dir)
@@ -1266,7 +1358,11 @@ class Guest:
             raise
 
     def record_pending(self, root, tree, stage, first, entries, archive, tokens):
-        plan = plan_patch(tree, entries)
+        try:
+            plan = plan_patch(tree, entries, {})
+        except PermissionError:
+            # Opening a mode-0000 directory requires a journal before granting access.
+            plan = None
         tree.verify()
         root["pending"] = dict(
             control=first,
@@ -1275,6 +1371,7 @@ class Guest:
             stage=stage.name,
             entries=entries,
             plan=plan,
+            access={},
             tokens=tokens and tokens["sha256"],
         )
         self.write_root(root)
@@ -1290,7 +1387,45 @@ class Guest:
         stage = self.state_dir / pending["stage"]
         entries = pending["entries"]
         with Tree(root["path"], root["identity"]) as tree:
-            identities = apply_plan(tree, stage, entries, pending["plan"])
+            access = pending.setdefault("access", {})
+
+            def prepare(fd, name, path):
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False) if name else os.fstat(fd)
+                if not stat.S_ISDIR(info.st_mode):
+                    return
+                tree.check_device(info)
+                mode = stat.S_IMODE(info.st_mode)
+                if mode & 0o700 == 0o700:
+                    return
+                if path not in access:
+                    access[path] = metadata_header("directory", path, info)
+                    self.write_root(root)
+                if name:
+                    os.chmod(name, mode | 0o700, dir_fd=fd, follow_symlinks=False)
+                else:
+                    os.fchmod(fd, mode | 0o700)
+
+            tree.prepare = prepare
+            prepare(tree.fd, "", "")
+            plan = pending["plan"]
+            if plan is None:
+                try:
+                    plan = plan_patch(tree, entries, access)
+                except Failure:
+                    restore_directories(tree, access)
+                    root["pending"] = None
+                    self.write_root(root)
+                    shutil.rmtree(stage)
+                    raise
+                pending["plan"] = plan
+                self.write_root(root)
+            identities = apply_plan(tree, stage, entries, plan)
+            final = access.copy()
+            for path, _ in plan["remove"]:
+                final.pop(path, None)
+            final.update((entry["path"], entry) for entry in plan["directories"])
+            restore_directories(tree, final)
+            tree.verify()
             baseline = root["baseline"]
             excluded = set()
             for entry in entries:
@@ -1499,13 +1634,19 @@ def response(guest, frame):
         if request["v"] != 1:
             raise Failure("version", "Unsupported control version")
         reply = {"v": 1, "id": request_id, "ok": True, **guest.dispatch(request)}
-        if len(json_bytes(reply)) >= FRAME_BYTES:
-            raise Failure("limit", "Reply exceeds the control frame")
-        return reply
     except Failure as error:
-        details = error.error
+        reply = error_reply(request_id, error.error)
     except (OSError, ValueError) as error:
-        details = dict(code="io", message=str(error))
+        reply = error_reply(request_id, dict(code="io", message=str(error)))
+    encoded = json_bytes(reply)
+    if len(encoded) >= FRAME_BYTES:
+        encoded = json_bytes(
+            error_reply(request_id, dict(code="limit", message="Reply exceeds the control frame"))
+        )
+    return encoded + b"\n"
+
+
+def error_reply(request_id, details):
     return {"v": 1, "id": request_id, "ok": False, "error": details}
 
 
@@ -1524,7 +1665,7 @@ def main():
             while rest := sys.stdin.buffer.readline(FRAME_BYTES + 1):
                 if rest.endswith(b"\n"):
                     break
-        sys.stdout.buffer.write(json_bytes(response(guest, frame)) + b"\n")
+        sys.stdout.buffer.write(response(guest, frame))
         sys.stdout.buffer.flush()
         if args.mode == "once":
             break
