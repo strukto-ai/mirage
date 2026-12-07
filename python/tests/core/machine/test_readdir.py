@@ -290,3 +290,17 @@ async def test_a_kernel_s_view_lists_as_the_command_s_machine_has_it():
         assert sorted(found) == ["proc", "proc/only-b", "proc/uptime"]
     finally:
         reset_caller(token)
+
+
+@pytest.mark.asyncio
+async def test_a_permission_denial_on_a_not_found_path_stays_permission_error():
+    a = ScriptedMachine(
+        "a",
+        lambda line, data: RunAnswer(
+            1,
+            b"d 755 4096 0 0 0 0 2 8 \0",
+            b"find: '/tmp/not found': Permission denied\n",
+        ),
+    )
+    with pytest.raises(PermissionError):
+        await readdir(bound(a), ["a"], spec("/not found"))

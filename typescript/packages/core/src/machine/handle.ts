@@ -760,8 +760,8 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     return this.checkLine()
   }
 
-  protected async checkLine(connect = true): Promise<boolean> {
-    const ran = await this.connectedLine(CHECK_LINE, CHECK_WAIT_SECONDS, connect)
+  protected async checkLine(connect = true, signal?: AbortSignal): Promise<boolean> {
+    const ran = await this.connectedLine(CHECK_LINE, CHECK_WAIT_SECONDS, connect, signal)
     if (!new TextDecoder().decode(ran.stdout).includes(CHECK_MARK))
       throw new Error(`${this.machine.toString()}: check did not run: exit ${String(ran.exitCode)}`)
     return ran.exitCode === 0
@@ -895,8 +895,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /** Connect, then run one of Mirage's own lines, within `seconds` in all. */
-  private async connectedLine(line: string, seconds: number, connect = true): Promise<RunAnswer> {
-    const deadline = AbortSignal.timeout(seconds * 1000)
+  private async connectedLine(
+    line: string,
+    seconds: number,
+    connect = true,
+    signal?: AbortSignal,
+  ): Promise<RunAnswer> {
+    const deadline = signal ?? AbortSignal.timeout(seconds * 1000)
     if (connect) await this.ensureConnected(deadline)
     return abortable(this.setup(line, deadline), deadline)
   }
@@ -1004,11 +1009,11 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /** `doctor` on a machine it may reach: the doctor's line, and what it says. */
-  protected async doctorLine(connect = true): Promise<MachineFinding[]> {
+  protected async doctorLine(connect = true, signal?: AbortSignal): Promise<MachineFinding[]> {
     const started = performance.now()
     let done: RunAnswer
     try {
-      done = await this.connectedLine(DOCTOR_LINE, DOCTOR_WAIT_SECONDS, connect)
+      done = await this.connectedLine(DOCTOR_LINE, DOCTOR_WAIT_SECONDS, connect, signal)
     } catch (error) {
       logger.debug?.(`${this.machine.toString()}: doctor: not reached: ${String(error)}`)
       const detail = error instanceof Error ? error.message || error.name : String(error) || 'Error'

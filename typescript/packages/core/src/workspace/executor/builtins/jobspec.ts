@@ -15,12 +15,8 @@
 import type { RedirectResult } from '../../../context/session_context.ts'
 import { IOResult } from '../../../io/types.ts'
 import { FIRST_PID } from '../../../execution/process/constants.ts'
-import {
-  namesMachine,
-  shownMachine,
-  shownPid,
-  type Process,
-} from '../../../execution/process/types.ts'
+import { shownMachine, shownPid, type Process } from '../../../execution/process/types.ts'
+import { namesMachine } from '../../../execution/process/utils.ts'
 import { RUN_WATCH_SECONDS } from '../../../machine/constants.ts'
 import { settledWithin } from '../../../utils/abort.ts'
 import {

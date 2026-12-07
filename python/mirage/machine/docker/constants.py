@@ -25,6 +25,12 @@ DOCKER_HINT = (
 RUNNING_STATE = "running"
 PAUSED_STATE = "paused"
 
+# What the doctor says of a paused container, which it leaves paused.
+PAUSED_DETAIL = (
+    "paused; reaching it would resume it, so it is checked when a program "
+    "first runs"
+)
+
 # What ``on_pause`` takes for a container: freeze its processes, which
 # frees its CPU and keeps its memory.
 ON_PAUSE: tuple[PauseAction, ...] = ("pause",)

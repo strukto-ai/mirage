@@ -212,4 +212,15 @@ describe('tree', () => {
       expect([...(from?.keys() ?? [])].sort()).toEqual(['proc', 'proc/only-b', 'proc/uptime'])
     })
   })
+
+  it('preserves EACCES on a directory named /not found', async () => {
+    const a = new ScriptedMachine('a', () => ({
+      exitCode: 1,
+      stdout: DIR,
+      stderr: new TextEncoder().encode("find: '/tmp/not found': Permission denied\n"),
+    }))
+    await expect(readdir(bound([a]), ['a'], spec('/not found'))).rejects.toMatchObject({
+      code: 'EACCES',
+    })
+  })
 })

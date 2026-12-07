@@ -145,14 +145,3 @@ class SpawnRequest:
     env: dict[str, str] | None = None
     replace_env: bool = False
     merge_stderr: bool = False
-
-
-def names_machine(shown: str, name: str | None = None) -> bool:
-    """Whether ``-m`` picks a machine: ``name`` as ``ps`` shows it, or
-    without the provider.
-
-    Args:
-        shown (str): the machine as ``ps`` shows it.
-        name (str | None): the option's value, None for no ``-m``.
-    """
-    return name is None or name in (shown, shown.rpartition(":")[2])

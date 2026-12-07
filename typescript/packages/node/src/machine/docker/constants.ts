@@ -25,6 +25,10 @@ export const DOCKER_HINT =
 export const RUNNING_STATE = 'running'
 export const PAUSED_STATE = 'paused'
 
+/** What the doctor says of a paused container, which it leaves paused. */
+export const PAUSED_DETAIL =
+  'paused; reaching it would resume it, so it is checked when a program first runs'
+
 /** What `onPause` takes for a container: freeze its processes, which frees its CPU and keeps its memory. */
 export const ON_PAUSE: readonly PauseAction[] = ['pause']
 

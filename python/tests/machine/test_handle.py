@@ -260,6 +260,38 @@ async def test_a_connection_in_progress_does_not_need_to_wake_the_machine():
     await task
 
 
+@pytest.mark.asyncio
+async def test_cancelling_the_last_connect_waiter_unblocks_close():
+    connecting, cancelled = asyncio.Event(), asyncio.Event()
+
+    class HungMachine(RecordingMachine):
+        pauses = True
+
+        async def connect(self):
+            connecting.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+    box = HungMachine()
+    first = asyncio.create_task(box.ensure_connected())
+    await connecting.wait()
+    second = asyncio.create_task(box.ensure_connected())
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert not cancelled.is_set()
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    async with asyncio.timeout(1):
+        await cancelled.wait()
+        await box.close()
+
+
 # Whatever answers a connect after a disconnect may be another machine,
 # a sandbox started anew, so its cgroups are asked again.
 @pytest.mark.asyncio

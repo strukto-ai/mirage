@@ -19,7 +19,8 @@ import { MAX_PROCESSES, WORKSPACE_MACHINE } from '../process/constants.ts'
 import { CONTINUE_SIGNALS, STOP_SIGNALS } from '../../shell/constants.ts'
 import type { ProcessHandle } from '../process/handle.ts'
 import type { ProcessTable } from '../process/table.ts'
-import { namesMachine, type Process } from '../process/types.ts'
+import type { Process } from '../process/types.ts'
+import { namesMachine } from '../process/utils.ts'
 import { ProcessId, type MachineName, type MachinePid, type MachineResources } from '../types.ts'
 import type { RecordFields } from '../../workspace/record/types.ts'
 import type { Machine, MachineFinding, MachineProcess, MachineState } from './types.ts'
@@ -225,7 +226,11 @@ export class MachineTable {
    * @param machine only the machine to scan, if named.
    */
   scan(processes: ProcessTable, workspace: string, machine?: string): Promise<void> {
-    if (machine === WORKSPACE_MACHINE) return Promise.resolve()
+    if (
+      machine === WORKSPACE_MACHINE &&
+      !this.handles().some((handle) => namesMachine(handle.machine.toString(), machine))
+    )
+      return Promise.resolve()
     const run = this.scanning.then(() => this.scanMachines(processes, workspace, machine))
     this.scanning = run.catch((error: unknown) => {
       console.debug('scan failed:', error)

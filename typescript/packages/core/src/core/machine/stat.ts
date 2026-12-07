@@ -31,6 +31,7 @@ import { currentCaller } from '../../context/session_context.ts'
 import { hiddenUnder, pathVisible } from '../../utils/hidden.ts'
 import { norm } from '../../utils/path.ts'
 import { singleQuote } from '../../utils/quote.ts'
+import { rstripSlash } from '../../utils/slash.ts'
 
 /**
  * A machine's entry as `stat` renders it: its kind, mode, times and owners
@@ -72,10 +73,29 @@ export function holderStat(name: string, one: Holder): FileStat {
   return entryStat(name, one.entry, one.machine)
 }
 
-const LOOP_PATH = new RegExp(
-  `^(?:${FIND_LOOP} '(.+)' is part of the same file system loop as '.+'[.]|` +
-    `find: '(.+)': ${POSIX.ELOOP.phrase})$`,
-)
+const GNU_LOOP_PREFIX = `${FIND_LOOP} '`
+const GNU_LOOP_MID = "' is part of the same file system loop as '"
+const GNU_LOOP_SUFFIX = "'."
+const ELOOP_PREFIX = "find: '"
+const ELOOP_SUFFIX = `': ${POSIX.ELOOP.phrase}`
+
+/**
+ * The path named by a `find` filesystem-loop complaint, or `''`. Mirrors
+ * Python's `_loop_child`.
+ *
+ * @param line one diagnostic line from `find`.
+ */
+function loopChild(line: string): string {
+  if (line.startsWith(GNU_LOOP_PREFIX) && line.endsWith(GNU_LOOP_SUFFIX)) {
+    const body = line.slice(GNU_LOOP_PREFIX.length, -GNU_LOOP_SUFFIX.length)
+    const cut = body.lastIndexOf(GNU_LOOP_MID)
+    if (cut > 0 && cut + GNU_LOOP_MID.length < body.length) return body.slice(0, cut)
+  }
+  if (line.startsWith(ELOOP_PREFIX) && line.endsWith(ELOOP_SUFFIX)) {
+    return line.slice(ELOOP_PREFIX.length, -ELOOP_SUFFIX.length)
+  }
+  return ''
+}
 
 /**
  * What find on a machine prints for a path and what is below it, the
@@ -115,12 +135,12 @@ export async function entries(
     const complaints = new TextDecoder().decode(err).trim()
     const directory = found?.[0]?.rel === '' && found[0].kind === 'd'
     const skipLoops = depth !== 0 && directory && (status === 0 || status === 1)
-    const prefix = scope.replace(/\/+$/, '') + '/'
+    const prefix = `${rstripSlash(scope)}/`
     let missed: FsError | undefined
-    for (const line of complaints.split(/\r?\n/)) {
+    for (const raw of complaints.split('\n')) {
+      const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
       if (line.trim() === '') continue
-      const loop = skipLoops ? LOOP_PATH.exec(line) : null
-      const child = loop?.[1] ?? loop?.[2] ?? ''
+      const child = skipLoops ? loopChild(line) : ''
       if (child.length > prefix.length && child.startsWith(prefix)) continue
       const error = refusal(path, new TextEncoder().encode(line))
       if (!isMissError(error)) throw error
@@ -215,7 +235,7 @@ async function realPath(
     const [status, out] = await accessor.run(machine, `readlink -f -- ${singleQuote(at)}`)
     if (status === 0) {
       const found = new TextDecoder().decode(out).replace(/\n$/, '')
-      return missing === '' ? found : found.replace(/\/+$/, '') + missing
+      return missing === '' ? found : `${rstripSlash(found)}${missing}`
     }
     if (at === '' || at === '/') return null
     const cut = at.lastIndexOf('/')

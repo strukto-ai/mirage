@@ -583,6 +583,21 @@ async def test_a_scoped_scan_leaves_an_excluded_ended_run_for_the_next_scan():
 
 
 @pytest.mark.asyncio
+async def test_a_mirage_selector_still_scans_a_guest_named_mirage():
+    guest, other = _Leaver("mirage"), _Leaver("other", 512)
+    ws = _sleepers(mirage=guest, other=other)
+    try:
+        assert (await ws.shell("train 1", machine="mirage")).exit_code == 0
+        assert (await ws.shell("train 2", machine="other")).exit_code == 0
+        before = other.scans
+        scoped = await ws.shell("ps --machine mirage -o pid=,args=")
+        assert "413 daemon" in (await scoped.stdout_str()).strip()
+        assert other.scans == before
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_session_reusing_a_closed_ones_id_finds_none_of_its_own():
     box = _Leaver("a")
     ws = _sleepers(a=box)

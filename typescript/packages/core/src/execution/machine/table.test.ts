@@ -780,6 +780,26 @@ describe('MachineTable scans', () => {
     }
   })
 
+  it('scans a guest named mirage under --machine mirage without scanning others', async () => {
+    const guest = new Sleeper('mirage')
+    const other = new Sleeper('other')
+    const ws = sleepers({ mirage: guest, other })
+    try {
+      await ws.shell('train 1 &', { machine: 'mirage' })
+      await started(guest)
+      const before = other.scans
+      expect(DEC.decode((await ws.shell('ps --machine mirage -o pid')).stdout)).toContain('413')
+      expect(guest.scans).toBeGreaterThan(0)
+      expect(other.scans).toBe(before)
+      guest.rows = guest.rows.slice(0, 1)
+      expect(DEC.decode((await ws.shell('ps --machine mirage -o pid')).stdout)).not.toContain('413')
+    } finally {
+      guest.finish()
+      other.finish()
+      await ws.close()
+    }
+  })
+
   it("reaches a shell's program with a group signal as sent", async () => {
     const box = new Sleeper('a')
     const ws = sleepers({ a: box })

@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-import re
 
 from mirage.accessor.machine import MachineAccessor
 from mirage.context.session_context import current_caller
@@ -81,10 +80,27 @@ def holder_stat(name: str, one: Holder) -> FileStat:
     return entry_stat(name, one.entry, one.machine)
 
 
-_LOOP_PATH = re.compile(
-    rf"(?:{FIND_LOOP} '(.+)' is part of the same file system loop as '.+'\."
-    rf"|find: '(.+)': {POSIX[FsCondition.ELOOP].phrase})"
-)
+_GNU_LOOP_PREFIX = f"{FIND_LOOP} '"
+_GNU_LOOP_MID = "' is part of the same file system loop as '"
+_GNU_LOOP_SUFFIX = "'."
+_ELOOP_PREFIX = "find: '"
+_ELOOP_SUFFIX = f"': {POSIX[FsCondition.ELOOP].phrase}"
+
+
+def _loop_child(line: str) -> str:
+    """The path named by a ``find`` filesystem-loop complaint, or ``""``.
+
+    Args:
+        line (str): one diagnostic line from ``find``.
+    """
+    if line.startswith(_GNU_LOOP_PREFIX) and line.endswith(_GNU_LOOP_SUFFIX):
+        body = line[len(_GNU_LOOP_PREFIX) : -len(_GNU_LOOP_SUFFIX)]
+        child, sep, ancestor = body.rpartition(_GNU_LOOP_MID)
+        if sep and child and ancestor:
+            return child
+    if line.startswith(_ELOOP_PREFIX) and line.endswith(_ELOOP_SUFFIX):
+        return line[len(_ELOOP_PREFIX) : -len(_ELOOP_SUFFIX)]
+    return ""
 
 
 async def entries(
@@ -127,8 +143,7 @@ async def entries(
             line = line.rstrip("\r")
             if not line.strip():
                 continue
-            loop = _LOOP_PATH.fullmatch(line) if skip_loops else None
-            child = "" if loop is None else loop[1] or loop[2]
+            child = _loop_child(line) if skip_loops else ""
             if len(child) > len(prefix) and child.startswith(prefix):
                 continue
             error = refusal(path, line.encode())

@@ -820,7 +820,11 @@ async function operandRow(
     return asOperand(found, path)
   } catch (err) {
     if (!isLsError(err)) throw err
-    if (!isDotWalkError(err) && (childMounts?.(path.virtual) ?? []).length > 0) {
+    if (
+      isWalkError(err) &&
+      !isDotWalkError(err) &&
+      (childMounts?.(path.virtual) ?? []).length > 0
+    ) {
       // No backend serves it, but the namespace owes it children,
       // so the dispatcher stats it as a directory and -d must print the
       // same row.

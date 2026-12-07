@@ -28,7 +28,8 @@ from mirage.execution.machine.types import (
 from mirage.execution.process.constants import MAX_PROCESSES, WORKSPACE_MACHINE
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
-from mirage.execution.process.types import Process, ProcessState, names_machine
+from mirage.execution.process.types import Process, ProcessState
+from mirage.execution.process.utils import names_machine
 from mirage.execution.types import (
     MachineName,
     MachinePid,
@@ -291,7 +292,10 @@ class MachineTable:
                 starts with.
             machine (str | None): only the machine to scan, if named.
         """
-        if machine == WORKSPACE_MACHINE:
+        if machine == WORKSPACE_MACHINE and not any(
+            names_machine(str(handle.machine), machine)
+            for handle in self._handles.values()
+        ):
             return
         async with self._scanning:
             live = {

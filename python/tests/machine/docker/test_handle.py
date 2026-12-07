@@ -93,8 +93,8 @@ async def test_inspection_leaves_a_paused_container_paused():
         ].state.value == "unreachable"
         finding = (await ws.doctor(runtime.machine))[0]
         assert finding.check == "reachable"
-        assert finding.state is FindingState.FAILED
-        assert "container c-1 is paused" in finding.detail
+        assert finding.state is FindingState.NOT_CHECKED
+        assert "paused; reaching it would resume it" in finding.detail
         assert [args[0] for args, _ in runtime.calls] == ["inspect", "inspect"]
         await runtime.ensure_connected()
         assert runtime.calls[-1] == (["unpause", "c-1"], None)

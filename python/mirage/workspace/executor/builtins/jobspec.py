@@ -24,7 +24,8 @@ from mirage.execution.process.config import (
 )
 from mirage.execution.process.constants import FIRST_PID
 from mirage.execution.process.table import ProcessTable
-from mirage.execution.process.types import Process, names_machine
+from mirage.execution.process.types import Process
+from mirage.execution.process.utils import names_machine
 from mirage.execution.types import MachinePid
 from mirage.io import IOResult
 from mirage.io.types import ByteSource

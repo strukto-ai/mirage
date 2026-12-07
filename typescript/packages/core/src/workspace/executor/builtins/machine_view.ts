@@ -22,7 +22,7 @@ import {
   type RedirectResult,
 } from '../../../context/session_context.ts'
 import { WORKSPACE_MACHINE } from '../../../execution/process/constants.ts'
-import { namesMachine } from '../../../execution/process/types.ts'
+import { namesMachine } from '../../../execution/process/utils.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
 import type { MachineName, MachineResources } from '../../../execution/types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'

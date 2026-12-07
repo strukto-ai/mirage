@@ -309,6 +309,7 @@ export function isNoMount(err: unknown): boolean {
 export function isMissError(exc: unknown): boolean {
   const code = (exc as { code?: string } | null | undefined)?.code
   if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') return true
+  if (typeof code === 'string') return false
   const msg = exc instanceof Error ? exc.message : String(exc)
   return /not found|no such file|not a directory|is a directory/i.test(msg)
 }

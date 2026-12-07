@@ -27,7 +27,7 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.context import current_caller, get_current_evaluation
 from mirage.execution.process.constants import WORKSPACE_MACHINE
 from mirage.execution.process.table import ProcessTable
-from mirage.execution.process.types import names_machine
+from mirage.execution.process.utils import names_machine
 from mirage.execution.types import MachineResources
 from mirage.io import IOResult
 from mirage.io.types import ByteSource, materialize

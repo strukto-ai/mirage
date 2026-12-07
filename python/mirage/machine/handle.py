@@ -379,6 +379,7 @@ class MachineHandle:
         self._connected = False
         self._connect_lock = asyncio.Lock()
         self._connecting: asyncio.Task[None] | None = None
+        self._connect_waiters = 0
         # Set by a provider's connect that reached the machine; close hands
         # it to ``_pausable`` for the pause after.
         self._reached = False
@@ -493,11 +494,14 @@ class MachineHandle:
         once it ends. A machine that never pauses waits for nothing."""
         if self.pauses:
             task = self._connecting
-            if task is not None:
+            if (
+                task is not None
+                and task.get_loop() is asyncio.get_running_loop()
+            ):
                 await asyncio.gather(
                     asyncio.shield(task), return_exceptions=True
                 )
-            else:
+            elif task is None:
                 async with self._connect_lock:
                     pass
 
@@ -1221,7 +1225,13 @@ class MachineHandle:
             task = asyncio.create_task(self._connect_once())
             self._connecting = task
             task.add_done_callback(self._clear_connecting)
-        await asyncio.shield(task)
+        self._connect_waiters += 1
+        try:
+            await asyncio.shield(task)
+        finally:
+            self._connect_waiters -= 1
+            if self._connect_waiters == 0 and not task.done():
+                task.cancel()
 
     async def _connect_once(self) -> None:
         async with self._connect_lock:
