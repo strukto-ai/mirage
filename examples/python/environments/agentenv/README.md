@@ -29,7 +29,7 @@ An [agent-env](https://github.com/scaleapi/agentenv-framework) env, `vfs`, that 
 | `tests/test_vfs_environment.py`            | the env against a stand-in gateway, through agent-env's clients                 |
 | `pyproject.toml`, `Dockerfile`, `env.toml` | the env's dependencies and image                                                |
 
-The workspaces live on a Mirage daemon that `main.py` runs beside the env, with its own home and token. agent-env serves envs on `mcp<2`, and Mirage builds MCP CLIs on `mcp>=2.3`, so the two can't share a process.
+The workspaces live on a Mirage daemon that `main.py` runs beside the env, with its own home and token. agent-env serves envs on `mcp<2`, and Mirage builds MCP CLIs on `mcp>=2.3`, so the two can't share a process. The image builds that Mirage from GitHub at `MIRAGE_REF` (`main` unless the `Dockerfile` says otherwise), a branch or a commit.
 
 ## Services on Mirage's mocks
 
@@ -57,17 +57,19 @@ environment_name = "linear"
 image = { dockerfile = "mocks/Dockerfile" }
 ```
 
-Then name them in the multi env below in place of the benchmark's own, and add `ENV VFS_SERVICES='["linear", "airtable", "hubspot", "gdrive"]'` to the `vfs` env's `Dockerfile`. `gdrive`, `gdocs` and `gsheets` go together, and `gdrive` is the one `VFS_SERVICES` names. The tasks need no change: a server gets its data by its `environment_name`.
+Then name them in the multi env below in place of the benchmark's own, and add `ENV VFS_SERVICES='["linear", "airtable", "hubspot", "gdrive"]'` to the `vfs` env's `Dockerfile`. `gdrive`, `gdocs` and `gsheets` go together, and `gdrive` is the one `VFS_SERVICES` names. The tasks need no change: a server gets its data by its `environment_name`. `coopbench/bundle.py` does all of this (below).
 
 The benchmark's other servers stay. Slack and Gmail have to for now, as the tasks' triggers fire on the messages an agent sends through the gateway. Since Gmail stays, sharing a file on the mock emails no one, and the agent's `gws` refuses `gmail`, `calendar` and `people`. Scores on this setup don't compare with the public leaderboard's.
 
 ## Settings
 
-| Variable            | Default                              |                                                  |
-| ------------------- | ------------------------------------ | ------------------------------------------------ |
-| `VFS_MIRAGE_PYTHON` | the image's `/opt/mirage/bin/python` | a Python with `mirage-ai`, which runs the daemon |
-| `VFS_GATEWAY_URL`   | `http://gateway:18765/mcp`           | the gateway's MCP endpoint                       |
-| `VFS_SERVICES`      | `[]`                                 | the services on Mirage's mocks, a JSON list      |
+| Variable                  | Default                              |                                                                                                                                                  |
+| ------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `VFS_MIRAGE_PYTHON`       | the image's `/opt/mirage/bin/python` | a Python with `mirage-ai`, which runs the daemon                                                                                                 |
+| `VFS_GATEWAY_URL`         | `http://gateway:18765/mcp`           | the gateway's MCP endpoint                                                                                                                       |
+| `VFS_SERVICES`            | `[]`                                 | the services on Mirage's mocks, a JSON list                                                                                                      |
+| `VFS_SSH_PORT`            | unset: no SSH                        | where the daemon serves SSH, a workspace's id as the login name, and the env answers `GET /mirage/login` with the acting user's workspace and it |
+| `VFS_SSH_AUTHORIZED_KEYS` | unset                                | the public keys that SSH server takes, a file; needed with `VFS_SSH_PORT`                                                                        |
 
 ## Deploy
 
@@ -97,10 +99,29 @@ A task deploys that env with `gateway_mode = "performance"`. `shell` is a tool c
 1. disable `*` for the solver;
 1. enable `shell` for the solver.
 
+## Cooperation Bench with Codex
+
+`coopbench/` runs the benchmark's published tasks with its Codex agent working in Mirage: the same Codex the leaderboard ran, with its commands running in the acting user's workspace over the daemon's SSH server instead of on the env gateway's MCP tools. Only the solver changes. The colleagues, the scripted events and the judges call the benchmark's tools as published, Linear, Airtable, HubSpot and Google's Drive, Docs and Sheets on Mirage's mocks.
+
+| File                     |                                                                                                                                                                              |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `coopbench/codex/`       | the `codex-mirage` agent: the benchmark's Codex image, with `mirage-ssh` as its exec environment and only the `peer_agents` MCP server                                       |
+| `coopbench/variants.py`  | each task's variant: `shell` hidden from every role, and the solver's prompt naming the commands that do what the gateway tools it names did, plus `/SKILL.md` and `/VFS.md` |
+| `coopbench/bundle.py`    | lays the vfs env (with SSH), the mocks' envs, the multi env, the agent and the variants into a copy of the benchmark's bundle                                                |
+| `tests/test_variants.py` | a variant against a stand-in task                                                                                                                                            |
+
+```bash
+python coopbench/bundle.py path/to/cooperation-bench --ref <branch or commit>
+cd path/to/cooperation-bench
+agent-env run . --task rz-h02-vfs --agent codex-mirage --model gpt-6.2-sol
+```
+
+`--ref` is the Mirage the images build, on GitHub; it defaults to this checkout's commit, which has to be pushed. The agent gets a key pair of its own on the first run, kept in `agents/codex-mirage`. A variant refuses a published prompt that no longer names a tool it renames.
+
 ## Test
 
 ```bash
 uv run pytest
 ```
 
-The test runs the daemon with the repo's `python/.venv`; `VFS_MIRAGE_PYTHON` points it at another. The clock and snapshot hooks rely on `override.system_time` and `override.clis` on clone and load, which need a `mirage-ai` release newer than 0.1.0.
+The test runs the daemon with the repo's `python/.venv`; `VFS_MIRAGE_PYTHON` points it at another.

@@ -44,7 +44,13 @@ class Daemon:
 
     @classmethod
     @contextmanager
-    def spawn(cls, python: str, port: int = DAEMON_PORT) -> Iterator["Daemon"]:
+    def spawn(
+        cls,
+        python: str,
+        port: int = DAEMON_PORT,
+        ssh_port: int | None = None,
+        authorized_keys: str | None = None,
+    ) -> Iterator["Daemon"]:
         """Run a Mirage daemon on a loopback ``port`` while the context
         lasts, in a home and with a token of its own. It never exits
         idle: ``data/reset`` deletes every workspace, and the next task
@@ -53,9 +59,23 @@ class Daemon:
         Args:
             python (str): a Python with ``mirage-ai``.
             port (int): the port it listens on.
+            ssh_port (int | None): where it also serves SSH, on every
+                interface, a workspace's id as the login name; unset,
+                it serves none.
+            authorized_keys (str | None): the file of public keys its
+                SSH server takes.
         """
         token = secrets.token_hex(16)
         url = f"http://127.0.0.1:{port}"
+        ssh = (
+            {}
+            if ssh_port is None
+            else {
+                "MIRAGE_SSH_PORT": str(ssh_port),
+                "MIRAGE_SSH_HOST": "0.0.0.0",
+                "MIRAGE_SSH_AUTHORIZED_KEYS": authorized_keys or "",
+            }
+        )
         with tempfile.TemporaryDirectory(prefix="mirage-") as home:
             process = subprocess.Popen(
                 [
@@ -75,6 +95,7 @@ class Daemon:
                     "MIRAGE_HOME": home,
                     "MIRAGE_AUTH_TOKEN": token,
                     "MIRAGE_IDLE_GRACE_SECONDS": "inf",
+                    **ssh,
                 },
             )
             try:

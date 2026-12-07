@@ -21,6 +21,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 import pytest
 import uvicorn
 from agentenv_protocol import (
@@ -38,7 +39,7 @@ from agentenv_protocol.client import (
     reset_data,
 )
 from agentenv_protocol.types import FileWithBytes
-from constants import ACTING_USER, CLOCK, SNAPSHOT
+from constants import ACTING_USER, CLOCK, LOGIN, SNAPSHOT
 from daemon import Daemon
 from mcp.server.fastmcp import Context, FastMCP
 from starlette.requests import Request
@@ -236,3 +237,20 @@ async def test_data_reset_starts_a_fresh_workspace(env: str) -> None:
     await reset_data(env)
 
     assert "No such file" in await shell(env, "cat /notes.txt")
+
+
+async def test_login_names_the_acting_users_workspace(
+    daemon: Daemon, gateway_url: str
+) -> None:
+    vfs = VFSEnvironment(daemon, f"{gateway_url}/mcp")
+    vfs.serve_login(2222)
+    async with served(vfs.mcp.streamable_http_app()) as url:
+        await extension(url, ACTING_USER, {"user_email": USER})
+        await shell(url, "echo kept > /notes.txt")
+        async with httpx.AsyncClient() as client:
+            login = (await client.get(f"{url}{LOGIN}")).json()
+        kept = await daemon.shell(login["workspace"], "cat /notes.txt")
+        await reset_data(url)
+
+    assert (login["user"], login["ssh_port"]) == (USER, 2222)
+    assert kept["stdout"] == "kept\n"

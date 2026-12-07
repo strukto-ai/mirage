@@ -22,4 +22,5 @@ DAEMON_PORT = 8765
 STARTUP_SECONDS = 60.0
 DRIFT_SECONDS = 1.0
 READ_TTL = 1
+LOGIN = "/mirage/login"
 SKILL_LEAD = "Run these commands through this env's `shell` tool.\n\n"

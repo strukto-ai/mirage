@@ -15,6 +15,7 @@
 
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,6 +30,12 @@ class Settings(BaseSettings):
             (``VFS_GATEWAY_URL``).
         services (list[str]): the services that run on Mirage's mocks
             (``VFS_SERVICES``, a JSON list).
+        ssh_port (int | None): where the daemon serves SSH to an agent
+            that runs its commands in the acting user's workspace
+            (``VFS_SSH_PORT``); unset, it serves none.
+        ssh_authorized_keys (str | None): the file of public keys that
+            SSH server takes (``VFS_SSH_AUTHORIZED_KEYS``), needed with
+            ``ssh_port``.
     """
 
     model_config = SettingsConfigDict(
@@ -38,3 +45,13 @@ class Settings(BaseSettings):
     mirage_python: str
     gateway_url: str = "http://gateway:18765/mcp"
     services: list[Literal["linear", "airtable", "hubspot", "gdrive"]] = []
+    ssh_port: int | None = None
+    ssh_authorized_keys: str | None = None
+
+    @model_validator(mode="after")
+    def _keys_with_port(self) -> "Settings":
+        if (self.ssh_port is None) != (self.ssh_authorized_keys is None):
+            raise ValueError(
+                "VFS_SSH_PORT and VFS_SSH_AUTHORIZED_KEYS go together"
+            )
+        return self

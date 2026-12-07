@@ -20,8 +20,15 @@ from vfs_environment import VFSEnvironment
 
 def main() -> None:
     settings = Settings()
-    with Daemon.spawn(settings.mirage_python) as daemon:
-        VFSEnvironment(daemon, settings.gateway_url, settings.services).serve()
+    with Daemon.spawn(
+        settings.mirage_python,
+        ssh_port=settings.ssh_port,
+        authorized_keys=settings.ssh_authorized_keys,
+    ) as daemon:
+        env = VFSEnvironment(daemon, settings.gateway_url, settings.services)
+        if settings.ssh_port is not None:
+            env.serve_login(settings.ssh_port)
+        env.serve()
 
 
 if __name__ == "__main__":

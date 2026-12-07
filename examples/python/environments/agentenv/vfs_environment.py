@@ -34,10 +34,12 @@ from agentenv_protocol import (
 )
 from agentenv_protocol.types import FileWithBytes
 from clock import GatewayClock
-from constants import ACTING_USER, CLOCK, SKILL_LEAD, SNAPSHOT
+from constants import ACTING_USER, CLOCK, LOGIN, SKILL_LEAD, SNAPSHOT
 from daemon import Daemon
 from mcp.types import CallToolResult, TextContent
 from mirage_workspace import MirageWorkspace
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 
 def file_part(path: str, data: bytes) -> FilePart:
@@ -87,6 +89,27 @@ class VFSEnvironment(AgentEnvEnvironment):
             role (str | None): the caller's agent-env role.
         """
         return self.acting_user or role or DEFAULT_ROLE
+
+    def serve_login(self, ssh_port: int) -> None:
+        """Answer ``GET /mirage/login`` with what an agent that runs its
+        commands in the acting user's workspace over the daemon's SSH
+        server logs in with: that workspace's id, brought onto the
+        gateway's clock first, and the SSH port.
+
+        Args:
+            ssh_port (int): the daemon's SSH port.
+        """
+
+        async def login(request: Request) -> JSONResponse:
+            user = self.user()
+            workspace_id = await self.workspace.get(user)
+            return JSONResponse(
+                {"workspace": workspace_id, "ssh_port": ssh_port, "user": user}
+            )
+
+        if self.mcp is None:
+            self.create_app()
+        self.mcp.custom_route(LOGIN, methods=["GET"])(login)
 
     @extension(
         uri=ACTING_USER, description="Set the user the tools are called as."
