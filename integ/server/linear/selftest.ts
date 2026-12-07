@@ -83,7 +83,12 @@ async function launch(): Promise<Fake> {
       bad(new Error(`fake exited ${String(code)} before announcing\n${err}`))
     })
   })
-  check('the fake announces its endpoint', ANNOUNCE_RE.test(first), first)
+  try {
+    check('the fake announces its endpoint', ANNOUNCE_RE.test(first), first)
+  } catch (error) {
+    child.kill()
+    throw error
+  }
   return { child, endpoint: first.split('=').slice(1).join('=') }
 }
 
@@ -213,6 +218,24 @@ async function history(at: string): Promise<void> {
     'an issue id that names nothing has no history',
     data(await ask(at, 'IssueHistory', { issueId: 'iss_none' })).issue,
     null,
+  )
+  const kept = await ask(at, 'IssueUpdate', { id: 'iss_plat_1', input: { stateId: [] } })
+  const repaired = await ask(at, 'IssueUpdate', { id: 'iss_plat_1', input: { stateId: 'st_done' } })
+  await ask(at, 'IssueUpdate', { id: 'iss_plat_1', input: { stateId: null } })
+  eq(
+    'a state that is no id, its repair and a cleared state each move the issue',
+    [errorOf(kept), errorOf(repaired), ...(await moves(at, 'iss_plat_1')).slice(2)],
+    ['', '', ['Todo', null], [null, 'Done'], ['Done', null]],
+  )
+  await ask(at, 'IssueUpdate', { id: 'iss_plat_1', input: { stateId: 'st_prog' } })
+  await ask(at, 'IssueUpdate', { id: 'iss_plat_1', input: { stateId: [] } })
+  const duplicate = await ask(at, 'CreateIssueRelation', {
+    input: { issueId: 'iss_plat_1', relatedIssueId: 'iss_plat_2', type: 'duplicate' },
+  })
+  eq(
+    'an issue whose state is no id is marked a duplicate, and the move is kept',
+    [errorOf(duplicate), (await moves(at, 'iss_plat_1')).at(-1) ?? null],
+    ['', [null, 'Duplicate']],
   )
 }
 

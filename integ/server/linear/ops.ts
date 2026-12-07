@@ -49,7 +49,7 @@ import {
   userNode,
 } from './nodes.ts'
 import { pyDictOr, pyGe, pyInt, pyJoinPart, pyKey, pyList, pyStrOr, pyTruthy } from './pyval.ts'
-import { isNaturalInt, isNaturalString, readRaw, refValue, stage, writeRaw } from './raw.ts'
+import { isNaturalInt, isNaturalString, readRaw, stage, writeRaw } from './raw.ts'
 import type { RawMap } from './raw.ts'
 import {
   COMMENT,
@@ -371,9 +371,13 @@ async function holderOf(ctx: Parameters<Op>[0]): Promise<User | undefined> {
 const stampOf = (ctx: Parameters<Op>[0]): string =>
   ctx.clock.running ? ctx.clock.nowIso() : WRITE_STAMP
 
-// The state an issue is in, as a read renders it.
+// The state an issue is in, for its history: the id a read renders, and
+// none for a stored value that is no id. Unlike refValue it never raises on
+// a list or dict the inbox kept, so recording a move cannot fail the write
+// that repairs one, nor a duplicate relation after its rows are written.
 function stateOf(issue: Issue): string | null {
-  const state = refValue(readRaw(issue.raw), 'stateId', issue.stateId)
+  const map = readRaw(issue.raw)
+  const state = 'stateId' in map ? map.stateId : issue.stateId
   return typeof state === 'string' ? state : null
 }
 
@@ -681,7 +685,10 @@ export const issueUpdate: Op = async (ctx, vars) => {
     ctx.tenant,
     row.id,
   )
-  if (typeof input.stateId === 'string') await recordMove(ctx, row.id, before, input.stateId)
+  if ('stateId' in input) {
+    const after = await issueById(ctx, row.id)
+    await recordMove(ctx, row.id, before, after === null ? null : stateOf(after))
+  }
   return dataReply({
     issueUpdate: { success: true, issue: { id: row.id, identifier: row.identifier } },
   })
