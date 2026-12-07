@@ -627,6 +627,10 @@ async def _vfs_md(name: str, config: dict[str, JsonValue]) -> str:
         mode=MountMode.WRITE,
         machines=machines,
     )
+    for program in vfs.cli_md:
+        ws.register_cli(
+            program, cli_spec_for(program), CLI_SAMPLES.get(program)
+        )
     # The scratch root, /dev and the machines' own folders a workspace
     # adds are no part of this VFS, and the agent's opening paragraph is
     # no part of a docs page.

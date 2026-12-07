@@ -82,6 +82,8 @@ const ws = new Workspace({ '/linear': linear }, { mode: MountMode.READ })
 ## VFS.md
 
 The [VFS.md](/home/setup/vfs-md) an agent reads with Linear mounted at `/<path>`.
+The layout's last bullet, on the [`linear`](/typescript/cli/linear) CLI, appears
+only if `linear` is installed.
 
 {/* generated: vfs-md linear start */}
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
@@ -123,6 +125,8 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Linear mounted at `/<path>`
       shape. `comments.jsonl` holds one comment per line.
     - `team.json` lists the team's workflow states; a project file lists its
       issues with their state.
+    - To create, update, assign, transition or comment on issues, use the
+      `linear` CLI (`linear --help`).
 
     **Supported Unix Commands for VFS**
 
@@ -185,6 +189,8 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Linear mounted at `/<path>`
       shape. `comments.jsonl` holds one comment per line.
     - `team.json` lists the team's workflow states; a project file lists its
       issues with their state.
+    - To create, update, assign, transition or comment on issues, use the
+      `linear` CLI (`linear --help`).
 
     ## Supported Unix Commands for VFS
 

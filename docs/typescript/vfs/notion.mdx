@@ -119,6 +119,8 @@ Fields marked secret are redacted in snapshots.
 ## VFS.md
 
 The [VFS.md](/home/setup/vfs-md) an agent reads with Notion mounted at `/<path>`.
+The layout's last bullet, on the [`ntn`](/typescript/cli/ntn) CLI, appears only
+if `ntn` is installed.
 
 {/* generated: vfs-md notion start */}
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
@@ -157,6 +159,9 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Notion mounted at `/<path>`
       listed; open one by that `path`.
     - Titles are sanitized: `ls` the parent or take a row's `path` instead of
       building paths.
+    - `ntn` takes ids as positional operands: `ntn pages get <page-id>`,
+      `ntn datasources query <data-source-id>`,
+      `ntn datasources resolve <database-id>`.
 
     **Supported Unix Commands for VFS**
 
@@ -216,6 +221,9 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Notion mounted at `/<path>`
       listed; open one by that `path`.
     - Titles are sanitized: `ls` the parent or take a row's `path` instead of
       building paths.
+    - `ntn` takes ids as positional operands: `ntn pages get <page-id>`,
+      `ntn datasources query <data-source-id>`,
+      `ntn datasources resolve <database-id>`.
 
     ## Supported Unix Commands for VFS
 

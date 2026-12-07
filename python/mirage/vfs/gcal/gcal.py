@@ -53,8 +53,8 @@ VFS_MD = """\
 - On a `write` path, `rm` an event file deletes it for every attendee."""
 
 GWS_VFS_MD = """\
-- Changes other than `rm` go through the `{cli} calendar` CLI, with
-  explicit offsets or a `timeZone`."""
+- Event changes other than deleting one with `rm` go through the
+  `{cli} calendar` CLI, with explicit offsets or a `timeZone`."""
 
 DAY_VFS_MD = """\
 - A bucket is one local day. A file is
