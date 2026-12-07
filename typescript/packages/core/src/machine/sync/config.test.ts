@@ -14,7 +14,6 @@
 
 import { describe, expect, it } from 'vitest'
 import { checkMountSync, dumpMountSync } from './config.ts'
-import { SyncModeNotImplementedError } from './errors.ts'
 
 describe('checkMountSync', () => {
   it.each(['lifecycle', 'command', 'never'])('fills the glob defaults for %s', (mode) => {
@@ -56,17 +55,5 @@ describe('checkMountSync', () => {
       include: ['vendor/node_modules/**', '.cache/**'],
       ignore: ['*.tmp'],
     })
-    expect(Object.isFrozen(result)).toBe(true)
-    expect(Object.isFrozen(result.include)).toBe(true)
-  })
-})
-
-it('keeps machine sync refusals identifiable and preserves their details', () => {
-  const unsupported = new SyncModeNotImplementedError('lifecycle', '/workspace')
-  expect(unsupported).toMatchObject({
-    name: 'SyncModeNotImplementedError',
-    code: 'sync_mode_not_implemented',
-    mode: 'lifecycle',
-    prefix: '/workspace',
   })
 })

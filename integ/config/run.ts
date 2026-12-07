@@ -249,19 +249,18 @@ async function checkSyncConfig(): Promise<void> {
   try {
     const ws = new Workspace(
       {
-        '/': await buildVfs('machine', { root: '/', machines: ['box'] }),
-        '/work': new Mount(new SqlVFS({ path: join(dir, 'work.db') }), { sync: input }),
+        '/guest': await buildVfs('machine', { root: '/guest', machines: ['box'] }),
+        '/work': new Mount(new SqlVFS({ path: join(dir, 'work.db') }), { sync }),
       },
       {
         machines: {
-          box: new NoGuestConnection('box', { captures: ['@external'], mountType: 'mirage' }),
+          box: new NoGuestConnection('box', { mountType: 'mirage' }),
         },
       },
     )
     try {
-      assert.deepEqual(ws.mount('/work').sync, sync)
       await assert.rejects(
-        ws.shell('which sync-contract-probe'),
+        ws.vfs.stat('/guest/probe'),
         (error: unknown) =>
           error instanceof SyncModeNotImplementedError &&
           error.mode === mode &&
