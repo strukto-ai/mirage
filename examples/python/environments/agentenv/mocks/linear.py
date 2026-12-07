@@ -213,6 +213,7 @@ class Linear(Service):
         self.published: dict[str, dict] = {}
         self.workspace = wire.DEFAULT_WORKSPACE_SLUG
         self.lifecycles: dict[str, wire.Lifecycle] = {}
+        self.followed: dict[str, tuple[str, int]] = {}
 
     @staticmethod
     def fixture(data: dict) -> dict:
@@ -237,6 +238,7 @@ class Linear(Service):
                     "userId": row["author_id"],
                     "createdAt": row["created_at"],
                     "updatedAt": row["updated_at"],
+                    "parentId": row.get("parent_id"),
                 }
             )
         teams = []
@@ -358,6 +360,7 @@ class Linear(Service):
         active = [u["email"] for u in users if u["is_active"]]
         self.workspace = wire.workspace_slug(active)
         self.lifecycles = {}
+        self.followed = {}
 
     async def ask(self, operation: str, **variables: Any) -> dict:
         """One operation of Linear's API. The mock answers it by its name
@@ -447,16 +450,32 @@ class Linear(Service):
             return seeded["id"], seeded["uuid"]
         return "issue_" + issue_id.replace("-", ""), None
 
-    def lifecycle(self, issue: dict, view: View) -> wire.Lifecycle:
-        """The issue's lifecycle, moved on to the state it holds now: a
-        write that went past these tools, through Mirage's CLI, changed it
-        when the issue last changed.
+    async def moves(self, issue: dict) -> list[dict]:
+        """Every move of the issue's state the mock recorded, in order,
+        whoever made it: these tools, or Mirage's CLI writing past them.
+
+        Args:
+            issue (dict): the issue as Linear's API answers it.
+        """
+        found = await self.ask(
+            "IssueHistory", issueId=issue["id"], first=EVERY
+        )
+        return ((found.get("issue") or {}).get("history") or {}).get(
+            "nodes"
+        ) or []
+
+    async def lifecycle(self, issue: dict, view: View) -> wire.Lifecycle:
+        """The issue's lifecycle, moved through each state it was moved to
+        since it was last read, at the time it moved. Every move changes
+        the issue, so one that has not changed since is not read again.
 
         Args:
             issue (dict): the issue as Linear's API answers it.
             view (View): the answer's view.
         """
         state = (issue.get("state") or {}).get("id") or ""
+        seen, applied = self.followed.get(issue["id"], ("", 0))
+        moves = [] if issue["updatedAt"] == seen else await self.moves(issue)
         life = self.lifecycles.get(issue["id"])
         if life is None:
             seeded = self.published.get("issues", {}).get(issue["id"])
@@ -468,14 +487,25 @@ class Linear(Service):
                 }
                 life = wire.Lifecycle(seeded["state"], stamps, [])
             else:
+                began = (moves[0].get("fromState") or {}) if moves else {}
+                start = began.get("id") or state
                 life = wire.Lifecycle.created(
-                    state, view.types.get(state), issue["createdAt"]
+                    start, view.types.get(start), issue["createdAt"]
                 )
             self.lifecycles[issue["id"]] = life
+        for move in moves[applied:]:
+            to = (move.get("toState") or {}).get("id")
+            if to:
+                life.follow(to, move["createdAt"], view.types)
+        if issue["updatedAt"] != seen:
+            self.followed[issue["id"]] = (
+                issue["updatedAt"],
+                max(applied, len(moves)),
+            )
         life.follow(state, issue["updatedAt"], view.types)
         return life
 
-    def row(self, issue: dict, view: View, detail: bool) -> dict:
+    async def row(self, issue: dict, view: View, detail: bool) -> dict:
         """An issue as the benchmark's server answers it. A seeded issue
         keeps the identifier and labels its data names it by, as that
         server echoes them, until its labels change.
@@ -489,7 +519,7 @@ class Linear(Service):
         issue_id, uuid = self.wire_ids(issue["id"])
         seeded = self.published.get("issues", {}).get(issue["id"]) or {}
         identifier, title = issue["identifier"], issue["title"]
-        life = self.lifecycle(issue, view)
+        life = await self.lifecycle(issue, view)
         state = issue.get("state") or {}
         held = issue["labels"]["nodes"]
         labels = [label["name"] for label in held]
@@ -903,7 +933,7 @@ class Linear(Service):
         rows = [
             self.kept(
                 wire.capped(
-                    self.row(
+                    await self.row(
                         i,
                         view,
                         detail=bool(fields and "stateHistory" in fields),
@@ -932,7 +962,7 @@ class Linear(Service):
                 "error": "issue_not_found",
                 "message": f"Issue '{id}' not found",
             }
-        row = self.row(issue, await self.view(), detail=True)
+        row = await self.row(issue, await self.view(), detail=True)
         shaped: dict[str, Any] = {}
         for key, value in row.items():
             shaped[key] = value
@@ -1049,13 +1079,22 @@ class Linear(Service):
         parentId: str | None = None,
     ) -> dict:
         """Comment on an issue, by its ID or identifier, such as OPS-12; a
-        reply names the comment it answers as parentId."""
-        if issueId is None:
-            raise ValueError("issueId is required")
-        issue = await self.found(issueId)
-        made = await self.ask(
-            "CommentCreate", input={"issueId": issue["id"], "body": body}
-        )
+        reply names the comment it answers as parentId and may leave issueId
+        out: it joins that comment's thread, on its issue, and a reply to a
+        reply joins the thread's first comment."""
+        if parentId:
+            parent = (await self.ask("Comment", id=parentId))["comment"]
+            if parent is None:
+                raise ValueError(f"Parent comment '{parentId}' not found")
+            root = (parent.get("parent") or {}).get("id") or parent["id"]
+            issue = await self.found(parent["issue"]["id"])
+            sent = {"issueId": issue["id"], "parentId": root, "body": body}
+        elif issueId is None:
+            raise ValueError("issueId is required when parentId is absent")
+        else:
+            issue = await self.found(issueId)
+            sent = {"issueId": issue["id"], "body": body}
+        made = await self.ask("CommentCreate", input=sent)
         comment = await self.comment(
             issue, made["commentCreate"]["comment"]["id"]
         )
@@ -1105,7 +1144,7 @@ class Linear(Service):
             "IssueCreate", input={"teamId": found["id"], **fields}
         )
         issue = await self.found(made["issueCreate"]["issue"]["id"])
-        return self.row(issue, await self.view(), detail=True)
+        return await self.row(issue, await self.view(), detail=True)
 
     @tool()
     async def linear_update_issue(
@@ -1155,6 +1194,6 @@ class Linear(Service):
         team = named(await self.teams(), issue["team"]["id"])
         fields = await self.fields(team, given)
         await self.ask("IssueUpdate", id=issue["id"], input=fields)
-        return self.row(
+        return await self.row(
             await self.found(issue["id"]), await self.view(), detail=True
         )

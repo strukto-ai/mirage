@@ -43,7 +43,7 @@ from mocks.gdocs import GDocs
 from mocks.gdrive import GDrive, indexed, permission_id, text_window
 from mocks.gsheets import GSheets
 from mocks.hubspot import HubSpot, Minter, kind_of, properties
-from mocks.linear import Linear, matches, patched, search_terms
+from mocks.linear import Linear, View, matches, patched, search_terms
 from mocks.service import wire_time
 from services import GATEWAY_TOOLS
 
@@ -154,8 +154,28 @@ def leaf(operator: str, field: str, value: list) -> dict:
     return {"operator": operator, "operands": [field, value]}
 
 
-def stub_row(issue: dict, view: None, detail: bool) -> dict:
+async def stub_row(issue: dict, view: None, detail: bool) -> dict:
     return {"id": issue["id"], "description": ""}
+
+
+def move(source: str, target: str, at: str) -> dict:
+    return {
+        "fromState": {"id": source},
+        "toState": {"id": target},
+        "createdAt": at,
+    }
+
+
+async def as_found(ref: str) -> dict:
+    return {"id": ref}
+
+
+async def as_read(issue: dict, comment_id: str) -> dict:
+    return {"id": comment_id}
+
+
+async def as_row(comment: dict, issue: dict) -> dict:
+    return {"id": comment["id"], "issue": issue["id"]}
 
 
 def published(**file):
@@ -262,6 +282,112 @@ def test_linears_labels_are_the_workspaces_and_its_key_the_peoples_domain():
     assert fixture["teams"][0]["labels"] == []
     assert fixture["organization"] == {"urlKey": "starpm"}
     assert "organization" not in Linear.fixture({})
+    reply = {
+        "id": "c2",
+        "issue_id": "OPS-1",
+        "body": "me too",
+        "author_id": "p1",
+        "created_at": "2026-06-02T00:00:00Z",
+        "updated_at": "2026-06-02T00:00:00Z",
+        "parent_id": "c1",
+    }
+    threaded = Linear.fixture({**data, "comments": [reply]})
+    [comment] = threaded["teams"][0]["issues"][0]["comments"]
+    assert comment["parentId"] == "c1"
+
+
+async def test_a_linear_issue_moves_through_every_state_the_mock_recorded(
+    monkeypatch,
+):
+    linear = Linear(mock=None)
+    recorded = [
+        move("todo", "prog", "2026-07-01T11:00:00Z"),
+        move("prog", "done", "2026-07-01T12:00:00Z"),
+    ]
+    asked = []
+
+    async def ask(operation, **variables):
+        asked.append((operation, variables["issueId"]))
+        return {"issue": {"history": {"nodes": list(recorded)}}}
+
+    monkeypatch.setattr(linear, "ask", ask)
+    types = {"todo": "unstarted", "prog": "started", "done": "completed"}
+    view = View(types, {}, {}, None, None, "2026-07-01T13:00:00Z")
+    issue = {
+        "id": "u1",
+        "createdAt": "2026-07-01T10:00:00Z",
+        "updatedAt": "2026-07-01T12:00:00Z",
+        "state": {"id": "done"},
+    }
+
+    life = await linear.lifecycle(issue, view)
+    again = await linear.lifecycle(issue, view)
+
+    assert [
+        (s["state"], s["started_at"], s["ended_at"]) for s in life.history
+    ] == [
+        ("todo", "2026-07-01T10:00:00Z", "2026-07-01T11:00:00Z"),
+        ("prog", "2026-07-01T11:00:00Z", "2026-07-01T12:00:00Z"),
+        ("done", "2026-07-01T12:00:00Z", None),
+    ]
+    assert life.stamps["started"] == "2026-07-01T11:00:00Z"
+    assert life.stamps["completed"] == "2026-07-01T12:00:00Z"
+    assert again is life
+    assert asked == [("IssueHistory", "u1")]
+
+    recorded.append(move("done", "todo", "2026-07-01T13:00:00Z"))
+    reopened = {**issue, "updatedAt": "2026-07-01T13:00:00Z"}
+    moved = await linear.lifecycle({**reopened, "state": {"id": "todo"}}, view)
+
+    assert [s["state"] for s in moved.history] == [
+        "todo",
+        "prog",
+        "done",
+        "todo",
+    ]
+    assert moved.stamps["completed"] is None
+    assert moved.stamps["started"] is None
+    assert len(asked) == 2
+
+
+async def test_a_linear_reply_joins_the_thread_of_the_comment_it_answers(
+    monkeypatch,
+):
+    linear = Linear(mock=None)
+    known = {
+        "c1": {"id": "c1", "parent": None, "issue": {"id": "u1"}},
+        "c2": {"id": "c2", "parent": {"id": "c1"}, "issue": {"id": "u1"}},
+    }
+    sent = []
+
+    async def ask(operation, **variables):
+        sent.append((operation, variables))
+        if operation == "Comment":
+            return {"comment": known.get(variables["id"])}
+        return {"commentCreate": {"comment": {"id": "c3"}}}
+
+    monkeypatch.setattr(linear, "ask", ask)
+    monkeypatch.setattr(linear, "found", as_found)
+    monkeypatch.setattr(linear, "comment", as_read)
+    monkeypatch.setattr(linear, "comment_row", as_row)
+
+    answered = await linear.linear_create_comment(body="me too", parentId="c2")
+    created = sent[-1]
+    await linear.linear_create_comment(body="top", issueId="u9")
+
+    assert answered == {"id": "c3", "issue": "u1"}
+    assert created == (
+        "CommentCreate",
+        {"input": {"issueId": "u1", "parentId": "c1", "body": "me too"}},
+    )
+    assert sent[-1] == (
+        "CommentCreate",
+        {"input": {"issueId": "u9", "body": "top"}},
+    )
+    with pytest.raises(ValueError, match="Parent comment 'c9' not found"):
+        await linear.linear_create_comment(body="x", parentId="c9")
+    with pytest.raises(ValueError, match="issueId is required"):
+        await linear.linear_create_comment(body="x")
 
 
 def test_the_agents_gws_is_kept_to_what_the_mock_holds():
