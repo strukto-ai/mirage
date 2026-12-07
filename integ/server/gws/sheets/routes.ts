@@ -25,7 +25,7 @@ import type { Ctx } from '../../kit/typescript/index.ts'
 import { parseA1, rangeLabel, spanLabel } from './a1.ts'
 import type { A1Range } from './a1.ts'
 import { copySheetTo, sheetsBatchUpdate } from './batch.ts'
-import { clearRange, rangeLabelFor, rangeValues, tabExtent, writeValues } from './grid.ts'
+import { clearRange, newTab, rangeLabelFor, rangeValues, tabExtent, writeValues } from './grid.ts'
 import { badField, parseMask, pickMask } from './mask.ts'
 import { SPREADSHEET } from './fields.ts'
 import { fmtSpreadsheet } from './spreadsheet.ts'
@@ -187,8 +187,8 @@ export function sheetsRoutes(): KitRoute<C>[] {
       'POST',
       '/v4/spreadsheets',
       (ctx) => {
-        const properties = asObj(asObj(ctx.json()).properties)
-        const title = String(properties.title ?? 'Untitled spreadsheet')
+        const body = asObj(ctx.json())
+        const title = String(asObj(body.properties).title ?? 'Untitled spreadsheet')
         const item = createDriveItem(
           ctx.db,
           title,
@@ -199,6 +199,11 @@ export function sheetsRoutes(): KitRoute<C>[] {
         )
         const sheet = ctx.db.sheets.get(item.id)
         if (sheet === undefined) return NOT_FOUND
+        const named = asObjArr(body.sheets).map((s) => asStr(asObj(s.properties).title))
+        if (named.length > 0) {
+          sheet.tabs = named.map((name, i) => newTab(i, name ?? `Sheet${String(i + 1)}`))
+          sheet.nextSheetId = named.length
+        }
         return ok(fmtSpreadsheet(sheet, item.id))
       },
       { write: true },

@@ -91,7 +91,13 @@ export function deleteOrder(dmmf: Dmmf): string[] {
 
 // Driven by the DMMF, not by a per-fake list, for the same reason the seeder
 // is: a model added to a schema is cleared without anyone remembering to say so.
-export async function clearTenants(db: unknown, dmmf: Dmmf, tenants: string[]): Promise<number> {
+// `only` keeps the delete to the models it names.
+export async function clearTenants(
+  db: unknown,
+  dmmf: Dmmf,
+  tenants: string[],
+  only?: readonly string[],
+): Promise<number> {
   const missing = untenanted(dmmf)
   if (missing.length > 0) {
     throw new SeedError(
@@ -104,6 +110,7 @@ export async function clearTenants(db: unknown, dmmf: Dmmf, tenants: string[]): 
   const client = db as DeleteClient
   let removed = 0
   for (const name of deleteOrder(dmmf)) {
+    if (only !== undefined && !only.includes(name)) continue
     const model = dmmf.datamodel.models.find((m) => m.name === name)!
     const field = model.fields.find((f) => f.name === TENANT_FIELD)!
     for (const tenant of tenants) {

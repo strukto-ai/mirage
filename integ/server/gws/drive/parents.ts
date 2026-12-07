@@ -17,6 +17,7 @@ import type { GwsState } from '../store/state.ts'
 import type { DriveItem } from '../store/types.ts'
 import { FOLDER_MIME } from '../wire/mime.ts'
 import { driveError, fileNotFound } from '../wire/reply.ts'
+import { may, notAllowed } from './access.ts'
 
 // My Drive's root under the alias every client spells. The fake keeps the
 // alias itself as the parent id instead of minting a root folder, and names
@@ -46,7 +47,8 @@ export function refuseParents(st: GwsState, ids: readonly string[]): Reply | nul
   for (const id of ids) {
     if (id === ROOT) continue
     const parent = st.files.get(id)
-    if (parent === undefined) return fileNotFound(id)
+    if (parent === undefined || !may(st, parent, 'reader')) return fileNotFound(id)
+    if (!may(st, parent, 'writer')) return notAllowed(id)
     if (parent.mimeType !== FOLDER_MIME) {
       return driveError(403, 'The specified parent is not a folder.', 'parentNotAFolder')
     }
@@ -86,11 +88,7 @@ export function movedParents(
   const refused = refuseParents(st, add)
   if (refused !== null) return refused
   if (st.drives.has(item.id)) {
-    return driveError(
-      403,
-      `The user does not have sufficient permissions for file ${item.id}.`,
-      'insufficientFilePermissions',
-    )
+    return notAllowed(item.id)
   }
   const target = add.find((id) => !remove.includes(id))
   if (target === undefined) {
