@@ -21,6 +21,7 @@ import { tokenOrNull } from '../../cache/file/utils.ts'
 import { buildCli as buildMcpCli } from '../../commands/cli/mcp/build.ts'
 import { buildCli as buildOpenapiCli } from '../../commands/cli/openapi/build.ts'
 import type { Location } from '../../core/openapi/types.ts'
+import { cliSpecFor } from '../../commands/cli/specs.ts'
 import { CLI } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOConfig } from '../../io/config.ts'
@@ -73,6 +74,7 @@ import {
   type WritePolicy,
 } from '../../types.ts'
 import { normDir } from '../../utils/path.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import { VERSION } from '../../version.ts'
 import { BaseVFS } from '../../vfs/base.ts'
 import { HISTORY_PREFIX } from '../../vfs/history/history.ts'
@@ -460,27 +462,40 @@ function requiresVfsOverride(mount: MountSnapshot): boolean {
  * config's `clis` are: against the declarations the restored workspace runs
  * with, which are built only when a config names a pointer.
  *
- * A script CLI's config is opaque and written into every snapshot as it is,
- * so a pointer in one is refused, as the config loader refuses it. Whether a
- * CLI is a script is read from its live spec where the override carries one,
- * else from the snapshot's entry. Mirrors Python's `resolve_cli_overrides`.
+ * An override names a CLI the snapshot holds; any other name would be
+ * dropped by the restore, which installs the snapshot's CLIs only. A config
+ * no object model declares (a script's, a CLI's with no `configModel`, or
+ * one a function model returns) is opaque and written into every snapshot as
+ * it is, so a pointer in one is refused, as the config loader refuses it.
+ * The model is read from the live spec where the override carries one, else
+ * from the spec the snapshot's entry restores. Mirrors Python's
+ * `resolve_cli_overrides`.
  */
 export async function resolveCliOverrides(
   state: WorkspaceStateDict,
   clis: CLIOverrides,
   declared: unknown,
 ): Promise<CLIOverrides> {
-  const scripts = new Set(
-    (state.clis ?? []).filter((entry) => entry.script !== undefined).map((entry) => entry.name),
-  )
+  const entries = new Map((state.clis ?? []).map((entry) => [entry.name, entry]))
+  const unknown = Object.keys(clis)
+    .filter((name) => !entries.has(name))
+    .sort(compareCodePoints)
+  if (unknown.length > 0) {
+    throw new Error(
+      `Workspace.load: clis= names CLIs the snapshot does not hold: ${unknown.join(', ')}`,
+    )
+  }
   const holding: [string, Record<string, unknown>][] = []
   for (const [name, override] of Object.entries(clis)) {
     const [spec, config] = Array.isArray(override) ? override : [null, override]
     if (config === null || !configHoldsPointer(config)) continue
-    const script = spec !== null ? spec.script !== null : scripts.has(name)
-    if (script) {
+    const entry = entries.get(name)
+    const restored = spec ?? (entry === undefined ? name : cliSpecFromEntry(entry))
+    const cli = typeof restored === 'string' ? cliSpecFor(restored) : restored
+    if (!(cli.configModel instanceof z.ZodObject)) {
+      const opaque = cli.script !== null ? "a script's config" : 'a config no model declares'
       throw new Error(
-        `clis entry '${name}': a script's config is opaque and a pointer in it would be ` +
+        `clis entry '${name}': ${opaque} is opaque and a pointer in it would be ` +
           'written into every snapshot; read the credential from a managed env var instead',
       )
     }

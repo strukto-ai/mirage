@@ -212,6 +212,7 @@ import { makeStagingDir, removeDir } from '../snapshot/fs.ts'
 import {
   applyStateDict,
   buildMountArgs,
+  checkFormatVersion,
   checkRestoredSync,
   type CLIOverrides,
   resolveCliOverrides,
@@ -3235,6 +3236,7 @@ export class Workspace {
     cliOverrides: CLIOverrides = {},
     shared: ReadonlySet<string> = new Set(),
   ): Promise<InstanceType<T>> {
+    checkFormatVersion(state)
     const rebuilt = await withRebuiltMounts(state, overrides, (m) => this.buildSavedVfs(m))
     // The caller's own overrides, named before the rebuilds are merged
     // in: past this point the two are one map, and only these are a

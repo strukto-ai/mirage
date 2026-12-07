@@ -17,6 +17,7 @@ import { reusableClis, toStateDict } from '@struktoai/mirage-core/workspace/snap
 import type { CLIOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapshot/types'
 import { normDir } from '@struktoai/mirage-core/utils/path'
+import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { parseSystemTime } from '@struktoai/mirage-core/utils/clock'
 import type { Workspace as CoreWorkspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
@@ -57,11 +58,9 @@ export interface OverrideShape {
 export function overrideClis(override: OverrideShape | null | undefined): CLIOverrides {
   const value: unknown = override?.clis
   if (value === undefined || value === null) return {}
-  const isMap = (v: unknown): v is Record<string, unknown> =>
-    typeof v === 'object' && v !== null && !Array.isArray(v)
   if (
-    !isMap(value) ||
-    !Object.values(value).every((entry) => isMap(entry) && isMap(entry.config))
+    !isPlainObject(value) ||
+    !Object.values(value).every((entry) => isPlainObject(entry) && isPlainObject(entry.config))
   ) {
     throw new Error("override clis entries need a config, as a config's clis do")
   }

@@ -276,6 +276,7 @@ from mirage.workspace.snapshot.config import index_config_dump
 from mirage.workspace.snapshot.keys import StateKey
 from mirage.workspace.snapshot.state import (
     CLIOverrides,
+    check_format_version,
     check_restored_sync,
     resolve_cli_overrides,
     reusable_clis,
@@ -2712,6 +2713,7 @@ class Workspace:
         ids: IdSource | None = None,
         system_time: str | None = None,
     ) -> "Workspace":
+        check_format_version(state)
         args = build_mount_args(
             state, mounts, await resolve_cli_overrides(state, clis, secrets)
         )

@@ -30,6 +30,7 @@ from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.file.utils import token_or_none
 from mirage.commands.cli import mcp, openapi
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
+from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import run_blocking
@@ -605,10 +606,13 @@ async def resolve_cli_overrides(
     config's ``clis`` are: against the declarations the restored workspace
     runs with, which are built only when a config names a pointer.
 
-    A script CLI's config is opaque and written into every snapshot as it
+    An override names a CLI the snapshot holds; any other name would be
+    dropped by the restore, which installs the snapshot's CLIs only. A
+    config no model declares (a script's, or a CLI's with no
+    ``config_model``) is opaque and written into every snapshot as it
     is, so a pointer in one is refused, as the config loader refuses it.
-    Whether a CLI is a script is read from its live spec where the
-    override carries one, else from the snapshot's entry.
+    The model is read from the live spec where the override carries one,
+    else from the spec the snapshot's entry restores.
 
     Args:
         state (dict[str, Any]): the snapshot being restored.
@@ -617,15 +621,20 @@ async def resolve_cli_overrides(
             the `secrets:` block the restored workspace runs with.
 
     Raises:
-        ValueError: a script CLI's override config holds a pointer.
+        ValueError: an override names a CLI the snapshot does not hold,
+            or holds a pointer in a config no model declares.
     """
     if not clis:
         return clis
-    scripts = {
-        entry[CLIKey.NAME]
-        for entry in state.get(StateKey.CLIS) or []
-        if isinstance(entry.get(CLIKey.SCRIPT), dict)
+    entries = {
+        entry[CLIKey.NAME]: entry for entry in state.get(StateKey.CLIS) or []
     }
+    unknown = sorted(set(clis) - set(entries))
+    if unknown:
+        raise ValueError(
+            "Workspace.load: clis= names CLIs the snapshot does not hold: "
+            f"{unknown}"
+        )
     holding: dict[str, dict[str, Any]] = {}
     for name, override in clis.items():
         spec, config = (
@@ -633,16 +642,19 @@ async def resolve_cli_overrides(
         )
         if config is None or not config_holds_pointer(config):
             continue
-        script = (
-            spec.script is not None
-            if isinstance(spec, CLI)
-            else name in scripts
-        )
-        if script:
+        cli = spec if spec is not None else cli_spec_from_entry(entries[name])
+        if isinstance(cli, str):
+            cli = cli_spec_for(cli)
+        if cli.config_model is None:
+            opaque = (
+                "a script's config"
+                if cli.script is not None
+                else "a config no model declares"
+            )
             raise ValueError(
-                f"clis entry {name!r}: a script's config is opaque and a "
-                "pointer in it would be written into every snapshot; read "
-                "the credential from a managed env var instead"
+                f"clis entry {name!r}: {opaque} is opaque and a pointer in "
+                "it would be written into every snapshot; read the "
+                "credential from a managed env var instead"
             )
         holding[name] = config
     if not holding:
