@@ -16,9 +16,11 @@ import asyncio
 import json
 import posixpath
 import shlex
+from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
+import httpx
 import pytest
 
 from mirage.machine.constants import SYNC_HOME, SYNC_PART_BYTES
@@ -30,11 +32,17 @@ from mirage.machine.sync.guest_helper import (
     GuestChannelLost,
     GuestHelper,
     GuestReach,
+    GuestTransfer,
 )
 
 ID = "recorded-sandbox"
 USER_HOME = "/home/sandbox's space"
 HOME = f"{USER_HOME}/{SYNC_HOME}"
+FILE_URL = "https://envd.invalid/files"
+
+
+def download_url(path):
+    return str(httpx.URL(FILE_URL, params={"path": path, "signature": "test"}))
 
 
 class SandboxNotFoundError(Exception):
@@ -136,7 +144,6 @@ class FakeFiles:
         self.write = AsyncMock(side_effect=self._write)
         self.rename = AsyncMock(side_effect=self._rename)
         self.remove = AsyncMock(side_effect=self._remove)
-        self.read = AsyncMock(side_effect=self._read)
 
     async def _exists(self, path):
         return path in self.stored
@@ -158,14 +165,8 @@ class FakeFiles:
         self.directories.add(path)
         return True
 
-    async def _read(self, path, *, format, **_options):
-        if format == "bytes":
-            return bytearray(self.stored[path])
-        assert format == "stream"
-        return FakeFileStream(iter([self.stored[path]]))
 
-
-class FakeFileStream:
+class FakeFileStream(httpx.AsyncByteStream):
     def __init__(self, chunks):
         self.chunks = chunks
         self.aclose = AsyncMock()
@@ -182,6 +183,7 @@ class FakeProvider:
         self.state = "running"
         self.commands = FakeCommands()
         self.files = FakeFiles()
+        self.download_url = Mock(side_effect=download_url)
         self.get_info = AsyncMock(side_effect=self._get_info)
         self.connect = AsyncMock(side_effect=self._connect)
         self.pause = AsyncMock(side_effect=self._pause)
@@ -197,7 +199,10 @@ class FakeProvider:
             raise SandboxNotFoundError()
         self.state = "running"
         return SimpleNamespace(
-            sandbox_id=sandbox_id, commands=self.commands, files=self.files
+            sandbox_id=sandbox_id,
+            commands=self.commands,
+            files=self.files,
+            download_url=self.download_url,
         )
 
     async def _pause(self, _sandbox_id):
@@ -399,7 +404,9 @@ async def test_incomplete_helper_install_is_not_published():
 
 
 @pytest.mark.asyncio
-async def test_publishes_only_completed_parts_even_if_an_abandoned_write_arrives_late():
+async def test_publishes_only_completed_parts_even_if_an_abandoned_write_arrives_late(
+    httpx_mock,
+):
     provider = FakeProvider()
     transport = E2BSyncTransport(ID, provider)
     data = bytes([0, 255])
@@ -425,7 +432,6 @@ async def test_publishes_only_completed_parts_even_if_an_abandoned_write_arrives
     assert raised.value is failure
     provider.files.write.side_effect = provider.files._write
     await transport.upload("attempt_01", 4, data)
-    assert await transport.download("attempt_01", 4) == data
 
     first, second = (
         written.args[0] for written in provider.files.write.await_args_list
@@ -438,9 +444,18 @@ async def test_publishes_only_completed_parts_even_if_an_abandoned_write_arrives
     path = f"{HOME}/transfers/attempt_01/4"
     assert provider.files.rename.await_args.args == (second, path)
     provider.files.stored[first] = b"a late partial write"
+
+    def serve_part(request):
+        return httpx.Response(
+            200,
+            stream=FakeFileStream(
+                [provider.files.stored[request.url.params["path"]]]
+            ),
+        )
+
+    httpx_mock.add_callback(serve_part, method="GET", url=download_url(path))
     assert await transport.download("attempt_01", 4) == data
-    assert provider.files.read.await_args.args == (path,)
-    assert provider.files.read.await_args.kwargs["format"] == "stream"
+    provider.download_url.assert_called_once_with(path)
     assert provider.connect.await_args_list == [call(ID)] * 2
     provider.commands.home.assert_called_once()
     provider.files.exists.assert_not_called()
@@ -489,7 +504,7 @@ async def test_replays_identical_frame_in_once_after_two_lost_serve_streams():
 
 
 @pytest.mark.asyncio
-async def test_oversized_download_stops_reading_and_closes_stream():
+async def test_oversized_download_stops_reading_and_closes_stream(httpx_mock):
     provider = FakeProvider()
     transport = E2BSyncTransport(ID, provider)
 
@@ -499,15 +514,20 @@ async def test_oversized_download_stops_reading_and_closes_stream():
         pytest.fail("Read beyond the overflow")
 
     stream = FakeFileStream(chunks())
-    provider.files.read.side_effect = None
-    provider.files.read.return_value = stream
+    httpx_mock.add_response(
+        method="GET",
+        url=download_url(f"{HOME}/transfers/test/0"),
+        stream=stream,
+    )
     with pytest.raises(ValueError, match="Invalid sync transfer part size"):
         await transport.download("test", 0)
     stream.aclose.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_cancelled_download_closes_its_body_and_releases_the_lock():
+async def test_cancelled_download_closes_its_body_and_releases_the_lock(
+    httpx_mock,
+):
     provider = FakeProvider()
     transport = E2BSyncTransport(ID, provider)
     reading = asyncio.Event()
@@ -519,8 +539,11 @@ async def test_cancelled_download_closes_its_body_and_releases_the_lock():
             await asyncio.Future()
 
     stream = StalledBody(iter(()))
-    provider.files.read.side_effect = None
-    provider.files.read.return_value = stream
+    httpx_mock.add_response(
+        method="GET",
+        url=download_url(f"{HOME}/transfers/test/0"),
+        stream=stream,
+    )
     download = asyncio.create_task(transport.download("test", 0))
     async with asyncio.timeout(1):
         await reading.wait()
@@ -530,6 +553,46 @@ async def test_cancelled_download_closes_its_body_and_releases_the_lock():
     stream.aclose.assert_awaited_once()
     await transport.pause()
     provider.pause.assert_awaited_once_with(ID)
+
+
+@pytest.mark.asyncio
+async def test_interrupted_http_body_replays_the_same_part(
+    httpx_mock, monkeypatch
+):
+    provider = FakeProvider()
+    helper = GuestHelper(E2BSyncTransport(ID, provider))
+    payload = b"part contents"
+    part = f"{HOME}/transfers/test/0"
+    url = download_url(part)
+    client = httpx.AsyncClient
+    protocols = []
+
+    def open_client(**options):
+        protocols.append(options["http2"])
+        return client(**options)
+
+    monkeypatch.setattr(
+        sync_transport, "httpx", SimpleNamespace(AsyncClient=open_client)
+    )
+
+    def interrupted():
+        yield payload[:4]
+        raise httpx.ReadError("mid-part drop")
+
+    dropped = FakeFileStream(interrupted())
+    complete = FakeFileStream([payload[:4], payload[4:]])
+    httpx_mock.add_response(method="GET", url=url, stream=dropped)
+    httpx_mock.add_response(method="GET", url=url, stream=complete)
+    ref = GuestTransfer("test", 1, len(payload), sha256(payload).hexdigest())
+    assert [data async for data in helper.download(ref)] == [payload]
+    assert protocols == [False, False]
+    assert provider.download_url.call_args_list == [call(part), call(part)]
+    assert [str(request.url) for request in httpx_mock.get_requests()] == [
+        url,
+        url,
+    ]
+    dropped.aclose.assert_awaited_once()
+    complete.aclose.assert_awaited_once()
 
 
 @pytest.mark.asyncio

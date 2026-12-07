@@ -17,15 +17,17 @@ import io
 import os
 import runpy
 import tracemalloc
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal
+from time import perf_counter
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from e2b import AsyncSandbox, CommandExitException, SandboxNotFoundException
 from e2b.sandbox.commands.command_handle import CommandResult
-from e2b.sandbox.filesystem.filesystem import AsyncFileStreamReader, WriteInfo
+from e2b.sandbox.filesystem.filesystem import WriteInfo
 from e2b.sandbox.sandbox_api import SandboxInfo
 from e2b.sandbox_async.commands.command_handle import AsyncCommandHandle
 
@@ -42,8 +44,9 @@ from mirage.machine.constants import (
     run_cgroup,
     strict_run_argv,
 )
+from mirage.machine.e2b import sync_transport
 from mirage.machine.e2b.sync_transport import E2BSyncTransport
-from mirage.machine.sync.guest_helper import GuestHelper
+from mirage.machine.sync.guest_helper import GuestHelper, GuestHelperError
 from mirage.machine.sync.types import ScratchPolicy
 from mirage.utils.quote import single_quote
 
@@ -53,6 +56,27 @@ ARCHIVE_CASE = "component_utf8_order.msync"
 INCARNATION = "0" * 32
 REPLICA = "/tmp/mirage-sync-live/replica"
 BULK_PARTS = 8
+
+CAPABILITIES = f"""
+printf 'uid=%s ' "$(id -u)"
+if sudo -n true 2>/dev/null; then printf 'sudo=yes '; else printf 'sudo=no '; fi
+if test -w {CGROUP_HOME}/cgroup.freeze; then
+    printf 'home_freezer_writable=yes '
+else
+    printf 'home_freezer_writable=no '
+fi
+group={CGROUP_HOME}/sync-live-migration
+mkdir "$group"
+if /bin/sh -c '
+    printf "%s\n" "$$" >"$1/cgroup.procs" &&
+        grep -Fxq "0::${{1#/sys/fs/cgroup}}" /proc/$$/cgroup
+' sh "$group" 2>/dev/null; then
+    printf 'direct_migration=yes\n'
+else
+    printf 'direct_migration=no\n'
+fi
+rmdir "$group"
+"""
 
 WRITER = r"""
 import os
@@ -106,11 +130,18 @@ class LiveProvider:
         self.reads: list[str] = []
         self.upload_prefix = 0
         self.download_prefix = 0
+        self.write_ms: list[float] = []
+        self.read_ms: list[float] = []
         self.cancel_read: asyncio.Event | None = None
         self.cancelled_read_closed = False
         self.lose_control = False
         self.requests: list[str] = []
         self.replies: list[str] = []
+        monkeypatch.setattr(
+            sync_transport,
+            "httpx",
+            SimpleNamespace(AsyncClient=self.http_client),
+        )
 
     async def connect(self, sandbox_id: str, /) -> AsyncSandbox:
         assert sandbox_id == self.sandbox_id
@@ -142,7 +173,7 @@ class LiveProvider:
         raise InjectedDrop("lost stop acknowledgment")
 
     def wrap_files(self, sandbox: AsyncSandbox) -> None:
-        read_file, write_file = sandbox.files.read, sandbox.files.write
+        write_file = sandbox.files.write
 
         async def write(
             path: str, data: bytes, *, request_timeout: float | None = None
@@ -162,57 +193,64 @@ class LiveProvider:
                         interrupted_body(),
                         request_timeout=request_timeout,
                     )
-            return await write_file(
+            start = perf_counter()
+            result = await write_file(
                 path, data, request_timeout=request_timeout
             )
-
-        async def read(
-            path: str,
-            *,
-            format: Literal["stream"],
-            request_timeout: float | None = None,
-            stream_idle_timeout: float | None = None,
-        ) -> AsyncFileStreamReader | AsyncGenerator[bytes, None]:
-            stream = await read_file(
-                path,
-                format=format,
-                request_timeout=request_timeout,
-                stream_idle_timeout=stream_idle_timeout,
-            )
-            cancel_read = self.cancel_read
-            if cancel_read is not None:
-
-                async def cancelled_stream() -> AsyncGenerator[bytes, None]:
-                    try:
-                        yield await anext(stream)
-                        cancel_read.set()
-                        await asyncio.Event().wait()
-                    finally:
-                        await stream.aclose()
-                        self.cancelled_read_closed = True
-
-                return cancelled_stream()
-
             if self.lose_bulk:
-                self.reads.append(path)
-                if len(self.reads) == 1:
+                self.write_ms.append((perf_counter() - start) * 1000)
+            return result
 
-                    async def interrupted_stream() -> AsyncGenerator[
-                        bytes, None
-                    ]:
-                        try:
-                            prefix = await anext(stream)
-                            self.download_prefix = len(prefix)
-                            yield prefix
-                            raise InjectedDrop("download stream interrupted")
-                        finally:
-                            await stream.aclose()
-
-                    return interrupted_stream()
-            return stream
-
-        self.monkeypatch.setattr(sandbox.files, "read", read)
         self.monkeypatch.setattr(sandbox.files, "write", write)
+
+    def http_client(self, *, http2: bool, timeout: float) -> httpx.AsyncClient:
+        assert not http2
+        provider = self
+
+        class ReadTransport(httpx.AsyncHTTPTransport):
+            async def handle_async_request(
+                self, request: httpx.Request
+            ) -> httpx.Response:
+                started = perf_counter()
+                assert "signature" in request.url.params
+                response = await super().handle_async_request(request)
+                assert response.http_version == "HTTP/1.1"
+                cancel_read = provider.cancel_read
+                if not provider.lose_bulk and cancel_read is None:
+                    return response
+                if provider.lose_bulk:
+                    provider.reads.append(request.url.params["path"])
+                interrupt = provider.lose_bulk and len(provider.reads) == 1
+                body = response.stream
+                assert isinstance(body, httpx.AsyncByteStream)
+
+                class ReadBody(httpx.AsyncByteStream):
+                    async def __aiter__(self) -> AsyncIterator[bytes]:
+                        async for chunk in body:
+                            yield chunk
+                            if interrupt:
+                                provider.download_prefix = len(chunk)
+                                raise InjectedDrop(
+                                    "download stream interrupted"
+                                )
+                            if cancel_read is not None:
+                                cancel_read.set()
+                                await asyncio.Event().wait()
+                        provider.read_ms.append(
+                            (perf_counter() - started) * 1000
+                        )
+
+                    async def aclose(self) -> None:
+                        await body.aclose()
+                        if cancel_read is not None:
+                            provider.cancelled_read_closed = True
+
+                response.stream = ReadBody()
+                return response
+
+        return httpx.AsyncClient(
+            transport=ReadTransport(http2=False), timeout=timeout
+        )
 
     def wrap_commands(self, sandbox: AsyncSandbox) -> None:
         run_command = sandbox.commands.run
@@ -364,18 +402,16 @@ async def exercise_bulk(
     provider.lose_bulk = True
     tracemalloc.start()
     try:
-        baseline = tracemalloc.get_traced_memory()[0]
-        tracemalloc.reset_peak()
         transfer = await helper.upload(source())
-        upload_peak = tracemalloc.get_traced_memory()[1] - baseline
+        upload_peak = tracemalloc.get_traced_memory()[1]
         assert transfer.parts == BULK_PARTS
         assert transfer.sha256 == expected.hexdigest()
-        baseline = tracemalloc.get_traced_memory()[0]
-        tracemalloc.reset_peak()
+        tracemalloc.stop()
+        tracemalloc.start()
         digest = sha256()
         async for part in helper.download(transfer):
             digest.update(part)
-        download_peak = tracemalloc.get_traced_memory()[1] - baseline
+        download_peak = tracemalloc.get_traced_memory()[1]
         assert digest.hexdigest() == transfer.sha256
     finally:
         tracemalloc.stop()
@@ -414,7 +450,13 @@ async def wait_for(sandbox: AsyncSandbox, predicate: str) -> None:
     )
 
 
-async def exercise_strict(sandbox: AsyncSandbox, helper: GuestHelper) -> None:
+async def exercise_strict(
+    sandbox: AsyncSandbox,
+    helper: GuestHelper,
+    freezer: bool,
+    *,
+    home_freezer: bool,
+) -> None:
     group = run_cgroup("sync-live", "writer")
     membership = f"0::{group.removeprefix('/sys/fs/cgroup')}"
     home = await run(sandbox, 'printf "%s" "$HOME"')
@@ -450,12 +492,37 @@ async def exercise_strict(sandbox: AsyncSandbox, helper: GuestHelper) -> None:
         assert [
             (row.tag, row.run, row.pids) for row in populated.blocking
         ] == [("sync-live", "writer", (int(pid),))]
+        if freezer and not home_freezer:
+            tag_freezer = f"{group.rsplit('/', 1)[0]}/cgroup.freeze"
+            mode = (await run(sandbox, f"stat -c %a {tag_freezer}")).strip()
+            deny = f"chmod a-w {tag_freezer}"
+            await run(sandbox, f"{deny} || sudo -n {deny}")
+            try:
+                with pytest.raises(GuestHelperError) as failure:
+                    await helper.freeze()
+                assert failure.value.code == "freezer_unavailable"
+                assert (await helper.state()).group.frozen is False
+                print("E2B Python denied tag freezer: freezer_unavailable")
+            finally:
+                restore = f"chmod {int(mode)} {tag_freezer}"
+                await run(sandbox, f"{restore} || sudo -n {restore}")
+        if not freezer:
+            with pytest.raises(GuestHelperError) as failure:
+                await helper.freeze()
+            assert failure.value.code == "freezer_unavailable"
+            assert (await helper.state()).group.frozen is False
+            await run(sandbox, f"kill {int(pid)}")
+            await wait_for(
+                sandbox, f"grep -qx 'populated 0' {CGROUP_HOME}/cgroup.events"
+            )
+            return
         assert (await helper.freeze()).frozen is True
         size = int(await run(sandbox, f"stat -c %s {heartbeat}"))
         assert (await helper.state()).group.frozen is True
         assert int(await run(sandbox, f"stat -c %s {heartbeat}")) == size
     finally:
-        assert (await helper.thaw()).frozen is False
+        if freezer:
+            assert (await helper.thaw()).frozen is False
     await wait_for(sandbox, f'test "$(stat -c %s {heartbeat})" -gt {size}')
     await run(sandbox, f"kill {int(pid)}")
     await wait_for(
@@ -469,9 +536,17 @@ async def test_live_e2b_sync_transport(
 ) -> None:
     fixture = encode_fixture(tmp_path)
     sandbox = await AsyncSandbox.create(
-        timeout=LEASE_SECONDS, request_timeout=REQUEST_SECONDS
+        timeout=LEASE_SECONDS,
+        request_timeout=REQUEST_SECONDS,
+        secure=True,
+        metadata={
+            "mirage_sync_gate": os.environ.get(
+                "MIRAGE_SYNC_GATE_RUN", "transport-python"
+            )
+        },
     )
     try:
+        print(f"E2B Python sandbox {sandbox.sandbox_id}", flush=True)
         async with asyncio.timeout(220):
             info = await sandbox.get_info()
             assert (await run(sandbox, CGROUP_LINE)).strip() == CGROUP_MARK
@@ -480,7 +555,10 @@ async def test_live_e2b_sync_transport(
             helper = GuestHelper(transport)
             assert (await transport.reach()).state == "running"
             probe = await helper.probe()
-            assert probe.cgroup.v2 and probe.cgroup.freezer, probe.cgroup
+            print(f"E2B Python cgroup probe {probe.cgroup}", flush=True)
+            assert probe.cgroup.v2
+            capabilities = await run(sandbox, CAPABILITIES)
+            print(capabilities, end="", flush=True)
             assert (await helper.open_admission(1)).state == "open"
             assert (await helper.close_admission(1)).state == "closed"
 
@@ -494,7 +572,23 @@ async def test_live_e2b_sync_transport(
                 f"peak traced allocation upload {upload_peak}, "
                 f"download {download_peak} bytes"
             )
-            await exercise_strict(sandbox, helper)
+            print(
+                "E2B Python successful 4 MiB SDK write ms:",
+                [round(ms, 1) for ms in provider.write_ms],
+            )
+            print(
+                "E2B Python successful 4 MiB HTTP/1.1 read ms:",
+                [round(ms, 1) for ms in provider.read_ms],
+            )
+            assert (
+                len(provider.write_ms) == len(provider.read_ms) == BULK_PARTS
+            )
+            await exercise_strict(
+                sandbox,
+                helper,
+                probe.cgroup.freezer,
+                home_freezer="home_freezer_writable=yes" in capabilities,
+            )
 
             with pytest.raises(InjectedDrop, match="pause acknowledgment"):
                 await transport.pause()
@@ -508,3 +602,7 @@ async def test_live_e2b_sync_transport(
             assert (await transport.reach()).state == "destroyed"
     finally:
         await sandbox.kill(request_timeout=REQUEST_SECONDS)
+        print(
+            f"E2B Python sandbox {sandbox.sandbox_id} cleanup complete",
+            flush=True,
+        )

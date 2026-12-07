@@ -38,7 +38,7 @@ import {
   runCgroup,
   strictRunArgv,
 } from '../constants.ts'
-import { GuestHelper } from '../sync/guest_helper.ts'
+import { GuestHelper, GuestHelperError } from '../sync/guest_helper.ts'
 import { E2BSyncTransport, type E2BSyncProvider } from './sync_transport.ts'
 
 const LEASE_MS = 240_000
@@ -46,6 +46,20 @@ const REQUEST_MS = 15_000
 const INCARNATION = '0'.repeat(32)
 const REPLICA = '/tmp/mirage-sync-live/replica'
 const BULK_PARTS = 8
+
+const CAPABILITIES = `
+printf 'uid=%s ' "$(id -u)"
+if sudo -n true 2>/dev/null; then printf 'sudo=yes '; else printf 'sudo=no '; fi
+if test -w ${CGROUP_HOME}/cgroup.freeze; then printf 'home_freezer_writable=yes '; else printf 'home_freezer_writable=no '; fi
+group=${CGROUP_HOME}/sync-live-migration
+mkdir "$group"
+if /bin/sh -c 'printf "%s\n" "$$" >"$1/cgroup.procs" && grep -Fxq "0::\${1#/sys/fs/cgroup}" /proc/$$/cgroup' sh "$group" 2>/dev/null; then
+    printf 'direct_migration=yes\n'
+else
+    printf 'direct_migration=no\n'
+fi
+rmdir "$group"
+`
 
 const WRITER = String.raw`
 import os
@@ -106,6 +120,8 @@ class LiveProvider implements E2BSyncProvider {
   readonly SandboxNotFoundError = SandboxNotFoundError
   readonly writes: string[] = []
   readonly reads: string[] = []
+  readonly writeMs: number[] = []
+  readonly readMs: number[] = []
   readonly requests: string[] = []
   readonly replies: string[] = []
   loseBulk = false
@@ -151,7 +167,7 @@ class LiveProvider implements E2BSyncProvider {
       rename: files.rename.bind(files),
       makeDir: files.makeDir.bind(files),
       remove: files.remove.bind(files),
-      write: (path, bytes, options) => {
+      write: async (path, bytes, options) => {
         if (this.loseBulk && bytes.byteLength === SYNC_PART_BYTES) {
           this.sample()
           this.writes.push(createHash('sha256').update(new Uint8Array(bytes)).digest('hex'))
@@ -165,9 +181,13 @@ class LiveProvider implements E2BSyncProvider {
             return files.write(path, interruptedBody(this), sdkOptions(options))
           }
         }
-        return files.write(path, bytes, sdkOptions(options))
+        const started = performance.now()
+        const result = await files.write(path, bytes, sdkOptions(options))
+        if (this.loseBulk) this.writeMs.push(performance.now() - started)
+        return result
       },
       read: async (path, options) => {
+        const started = performance.now()
         const stream = await files.read(path, { ...sdkOptions(options), format: 'stream' })
         const abort = this.abortRead
         if (!this.loseBulk && abort === undefined) return stream
@@ -185,6 +205,7 @@ class LiveProvider implements E2BSyncProvider {
               }
               const result = await reader.read()
               if (result.done) {
+                if (this.loseBulk) this.readMs.push(performance.now() - started)
                 controller.close()
               } else {
                 this.sample()
@@ -351,8 +372,8 @@ async function exerciseBulk(
     }
   }
   provider.loseBulk = true
-  let baseline = process.memoryUsage().arrayBuffers
-  let peak = baseline
+  const uploadBaseline = process.memoryUsage().arrayBuffers
+  let peak = uploadBaseline
   provider.sample = () => {
     peak = Math.max(peak, process.memoryUsage().arrayBuffers)
   }
@@ -360,17 +381,17 @@ async function exerciseBulk(
   try {
     const transfer = await helper.upload(source())
     provider.sample()
-    const uploadPeak = peak - baseline
+    const uploadPeak = peak
     expect(transfer.parts).toBe(BULK_PARTS)
     expect(transfer.sha256).toBe(expected.digest('hex'))
-    baseline = process.memoryUsage().arrayBuffers
-    peak = baseline
+    const downloadBaseline = process.memoryUsage().arrayBuffers
+    peak = downloadBaseline
     const downloaded = createHash('sha256')
     for await (const part of helper.download(transfer)) {
       provider.sample()
       downloaded.update(part)
     }
-    const downloadPeak = peak - baseline
+    const downloadPeak = peak
     expect(downloaded.digest('hex')).toBe(transfer.sha256)
     expect(provider.uploadPrefix).toBeGreaterThan(0)
     expect(provider.uploadPrefix).toBeLessThan(SYNC_PART_BYTES)
@@ -389,7 +410,7 @@ async function exerciseBulk(
     expect(provider.cancelledReadClosed).toBe(true)
     provider.abortRead = undefined
     await helper.dropTransfer(transfer.id)
-    return { uploadPeak, downloadPeak }
+    return { uploadBaseline, uploadPeak, downloadBaseline, downloadPeak }
   } finally {
     clearInterval(meter)
     provider.loseBulk = false
@@ -404,7 +425,12 @@ async function waitFor(sandbox: Sandbox, predicate: string): Promise<void> {
   await run(sandbox, `until ${predicate}; do sleep 0.05; done`)
 }
 
-async function exerciseStrict(sandbox: Sandbox, helper: GuestHelper) {
+async function exerciseStrict(
+  sandbox: Sandbox,
+  helper: GuestHelper,
+  freezer: boolean,
+  homeFreezer: boolean,
+) {
   const group = runCgroup('sync-live', 'writer')
   const membership = `0::${group.slice('/sys/fs/cgroup'.length)}`
   const home = await run(sandbox, 'printf "%s" "$HOME"')
@@ -441,12 +467,39 @@ async function exerciseStrict(sandbox: Sandbox, helper: GuestHelper) {
       frozen: false,
       blocking: [{ tag: 'sync-live', run: 'writer', pids: [Number(pid)] }],
     })
+    if (freezer && !homeFreezer) {
+      const tagFreezer = `${group.slice(0, group.lastIndexOf('/'))}/cgroup.freeze`
+      const mode = Number((await run(sandbox, `stat -c %a ${tagFreezer}`)).trim())
+      const deny = `chmod a-w ${tagFreezer}`
+      await run(sandbox, `${deny} || sudo -n ${deny}`)
+      try {
+        await expect(helper.freeze()).rejects.toMatchObject({
+          constructor: GuestHelperError,
+          code: 'freezer_unavailable',
+        })
+        expect((await helper.state()).group.frozen).toBe(false)
+        console.info('E2B TypeScript denied tag freezer: freezer_unavailable')
+      } finally {
+        const restore = `chmod ${String(mode)} ${tagFreezer}`
+        await run(sandbox, `${restore} || sudo -n ${restore}`)
+      }
+    }
+    if (!freezer) {
+      await expect(helper.freeze()).rejects.toMatchObject({
+        constructor: GuestHelperError,
+        code: 'freezer_unavailable',
+      })
+      expect((await helper.state()).group.frozen).toBe(false)
+      await run(sandbox, `kill ${String(Number(pid))}`)
+      await waitFor(sandbox, `grep -qx 'populated 0' ${CGROUP_HOME}/cgroup.events`)
+      return
+    }
     expect((await helper.freeze()).frozen).toBe(true)
     size = Number(await run(sandbox, `stat -c %s ${heartbeat}`))
     expect((await helper.state()).group.frozen).toBe(true)
     expect(Number(await run(sandbox, `stat -c %s ${heartbeat}`))).toBe(size)
   } finally {
-    expect((await helper.thaw()).frozen).toBe(false)
+    if (freezer) expect((await helper.thaw()).frozen).toBe(false)
   }
   await waitFor(sandbox, `test "$(stat -c %s ${heartbeat})" -gt ${String(size)}`)
   await run(sandbox, `kill ${String(Number(pid))}`)
@@ -458,8 +511,13 @@ it.skipIf(!process.env.E2B_API_KEY)(
   'syncs through the guest helper and fences sandbox writers across exact-ID lifecycle changes',
   async () => {
     const fixture = encodeFixture()
-    const sandbox = await Sandbox.create({ timeoutMs: LEASE_MS, requestTimeoutMs: REQUEST_MS })
+    const sandbox = await Sandbox.create({
+      timeoutMs: LEASE_MS,
+      requestTimeoutMs: REQUEST_MS,
+      metadata: { mirage_sync_gate: process.env.MIRAGE_SYNC_GATE_RUN ?? 'transport-typescript' },
+    })
     try {
+      console.info(`E2B TypeScript sandbox ${sandbox.sandboxId}`)
       const info = await sandbox.getInfo()
       expect((await run(sandbox, CGROUP_LINE)).trim()).toBe(CGROUP_MARK)
       const provider = new LiveProvider(sandbox.sandboxId)
@@ -467,17 +525,40 @@ it.skipIf(!process.env.E2B_API_KEY)(
       const helper = new GuestHelper(transport)
       expect((await transport.reach()).state).toBe('running')
       const probe = await helper.probe()
-      expect(probe.cgroup).toMatchObject({ v2: true, freezer: true })
+      console.info('E2B TypeScript cgroup probe', probe.cgroup)
+      expect(probe.cgroup.v2).toBe(true)
+      const capabilities = (await run(sandbox, CAPABILITIES)).trim()
+      console.info(capabilities)
       expect((await helper.openAdmission(1)).state).toBe('open')
       expect((await helper.closeAdmission(1)).state).toBe('closed')
 
       await exerciseArchive(sandbox, helper, provider, fixture)
-      const { uploadPeak, downloadPeak } = await exerciseBulk(helper, provider, transport)
+      const { uploadBaseline, uploadPeak, downloadBaseline, downloadPeak } = await exerciseBulk(
+        helper,
+        provider,
+        transport,
+      )
       console.info(
         `E2B template ${info.templateId}, envd ${info.envdVersion}, ${String(BULK_PARTS * SYNC_PART_BYTES)} transfer bytes, ` +
-          `sampled peak ArrayBuffer growth upload ${String(uploadPeak)}, download ${String(downloadPeak)} bytes`,
+          `sampled ArrayBuffer bytes upload baseline ${String(uploadBaseline)}, peak ${String(uploadPeak)}; ` +
+          `download baseline ${String(downloadBaseline)}, peak ${String(downloadPeak)}`,
       )
-      await exerciseStrict(sandbox, helper)
+      console.info(
+        'E2B TypeScript successful 4 MiB SDK write ms:',
+        provider.writeMs.map((ms) => ms.toFixed(1)).join(', '),
+      )
+      console.info(
+        'E2B TypeScript successful 4 MiB SDK read ms:',
+        provider.readMs.map((ms) => ms.toFixed(1)).join(', '),
+      )
+      expect(provider.writeMs).toHaveLength(BULK_PARTS)
+      expect(provider.readMs).toHaveLength(BULK_PARTS)
+      await exerciseStrict(
+        sandbox,
+        helper,
+        probe.cgroup.freezer,
+        capabilities.includes('home_freezer_writable=yes'),
+      )
 
       await expect(transport.pause()).rejects.toThrow('lost pause acknowledgment')
       expect((await provider.getInfo(sandbox.sandboxId)).state).toBe('paused')
@@ -487,6 +568,7 @@ it.skipIf(!process.env.E2B_API_KEY)(
       expect((await transport.reach()).state).toBe('destroyed')
     } finally {
       await sandbox.kill({ requestTimeoutMs: REQUEST_MS })
+      console.info(`E2B TypeScript sandbox ${sandbox.sandboxId} cleanup complete`)
     }
   },
   270_000,
