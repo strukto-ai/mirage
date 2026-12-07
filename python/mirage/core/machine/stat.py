@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import re
 
 from mirage.accessor.machine import MachineAccessor
 from mirage.context.session_context import current_caller
@@ -23,12 +24,16 @@ from mirage.core.machine.utils import (
     leaf,
     machine_path,
     mount_prefix,
-    run_checked,
     virtual_path,
 )
+from mirage.core.posix.constants import FIND_LOOP
 from mirage.core.posix.errors import refusal
 from mirage.core.posix.stat import parse_entries, tree_command
 from mirage.core.posix.types import PosixEntry
+from mirage.errors.constants import MISS_ERRORS
+from mirage.errors.fs import fs_error
+from mirage.errors.posix import POSIX
+from mirage.errors.types import FsCondition
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.dates import ms_to_rfc3339, wall_ns
 from mirage.utils.filetype import content_type_for_path
@@ -76,6 +81,12 @@ def holder_stat(name: str, one: Holder) -> FileStat:
     return entry_stat(name, one.entry, one.machine)
 
 
+_LOOP_PATH = re.compile(
+    rf"(?:{FIND_LOOP} '(.+)' is part of the same file system loop as '.+'\."
+    rf"|find: '(.+)': {POSIX[FsCondition.ELOOP].phrase})"
+)
+
+
 async def entries(
     accessor: MachineAccessor,
     machine: str,
@@ -93,13 +104,42 @@ async def entries(
             None for everything below.
     """
     asked_ns = wall_ns()
-    out = await run_checked(
-        accessor,
-        machine,
-        tree_command(machine_path(accessor, path), depth),
-        path,
-    )
+    scope = machine_path(accessor, path)
+    command = tree_command(scope, depth)
+    streams = accessor.streams(machine)
+    if not streams:
+        # Send records directly to stdout, then append a NUL and the diagnostics.
+        command = (
+            f"exec 3>&1; err=$({command} 2>&1 >&3); status=$?; "
+            r'printf "\0%s" "$err"; exit "$status"'
+        )
+    status, out, err = await accessor.run(machine, command)
+    if not streams:
+        out, _, err = (out or err).rpartition(b"\0")
     found = parse_entries(out, asked_ns)
+    if status != 0 or err:
+        complaints = err.decode(errors="replace").strip()
+        directory = bool(found and not found[0].rel and found[0].kind == "d")
+        skip_loops = depth != 0 and directory and status in (0, 1)
+        prefix = scope.rstrip("/") + "/"
+        missed: OSError | None = None
+        for line in complaints.split("\n"):
+            line = line.rstrip("\r")
+            if not line.strip():
+                continue
+            loop = _LOOP_PATH.fullmatch(line) if skip_loops else None
+            child = "" if loop is None else loop[1] or loop[2]
+            if len(child) > len(prefix) and child.startswith(prefix):
+                continue
+            error = refusal(path, line.encode())
+            if not isinstance(error, MISS_ERRORS):
+                raise error
+            if missed is None:
+                missed = error
+        if missed is not None and not directory:
+            raise missed
+        if missed is not None or not skip_loops or not complaints:
+            raise fs_error(path, FsCondition.EIO)
     if not found or found[0].rel:
         raise refusal(path, b"")
     return found

@@ -17,7 +17,7 @@ import type { JobTable } from '../../../../execution/job/index.ts'
 import { type Process, shownMachine } from '../../../../execution/process/types.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { grantsOf, sessionOf } from '../jobspec.ts'
-import { inScope, type MachineScope } from '../machine_view.ts'
+import { inScope, scanMachine, type MachineScope } from '../machine_view.ts'
 
 // The longest process name a process's `comm` holds.
 export const NAME_WIDTH = 15
@@ -53,7 +53,7 @@ export async function running(
   scope: MachineScope,
 ): Promise<Process[]> {
   const processes = jobTable.processes
-  await processes.scan()
+  await processes.scan(scanMachine(scope))
   const caller = currentCaller().process?.record
   const own = new Set(caller === undefined ? [] : [caller.id.pid, ...caller.ancestors])
   return processes

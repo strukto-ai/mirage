@@ -20,6 +20,7 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { NOT_FOUND_STATUS } from '../../../../shell/constants.ts'
 import type { JobHandle, JobTable } from '../../../../execution/job/index.ts'
+import { isProgram } from '../../../../execution/process/types.ts'
 import { abortable, mergeSignals } from '../../../../utils/abort.ts'
 import type { SessionView } from '../../../../view/types.ts'
 import { EvaluationContext } from '../../../evaluation.ts'
@@ -32,6 +33,7 @@ import {
   AMBIGUOUS_SPEC,
   jobOfOperand,
   jobResult,
+  onMachine,
   savedOnMachine,
   scanningWhile,
   sessionOf,
@@ -289,6 +291,8 @@ async function waitFor(
   }
   const errText = errors.length > 0 ? errors.join('\n') + '\n' : ''
   const errBytes = errText !== '' ? encodeText(errText) : null
+  const onSelectedMachine = (job: JobHandle) =>
+    job.process !== null && isProgram(job.process.record) && onMachine(job.process.record, machine)
   if (nextJob) {
     const candidates = specs.length > 0 ? picked : visible
     if (candidates.length === 0) {
@@ -301,6 +305,7 @@ async function waitFor(
     const job = await scanningWhile(
       processes,
       abortable(waitFirst(jobTable, candidates, signal), signal),
+      specs.length > 0 && candidates.every(onSelectedMachine) ? machine : null,
     )
     if (varName !== null && view !== null)
       await view.set(varName, String(named.get(job.id) ?? job.shownPid))
@@ -345,7 +350,11 @@ async function waitFor(
   const finished: JobHandle[] = []
   for (const job of picked)
     finished.push(
-      await scanningWhile(processes, abortable(jobTable.wait(job.id, sid, signal), signal)),
+      await scanningWhile(
+        processes,
+        abortable(jobTable.wait(job.id, sid, signal), signal),
+        onSelectedMachine(job) ? machine : null,
+      ),
     )
   const told = waitReports(session, jobTable)
   let lastCode = 0

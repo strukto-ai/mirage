@@ -55,7 +55,7 @@ export class ProcessTable {
    * sees them. The workspace sets it, since it holds the machines. Mirrors
    * Python's `scanner`.
    */
-  scanner: (() => Promise<void>) | null = null
+  scanner: ((machine?: string) => Promise<void>) | null = null
   /**
    * Sends a signal to a process that is a program on a machine as `kill`
    * sent it, answering whether it ran, or null for a process Mirage stops
@@ -289,8 +289,8 @@ export class ProcessTable {
    * Bring the table in step with what each machine runs now (`scanner`), as
    * `ps` does before it lists. Mirrors Python's `scan`.
    */
-  async scan(): Promise<void> {
-    if (this.scanner !== null) await this.scanner()
+  async scan(machine?: string): Promise<void> {
+    if (this.scanner !== null) await this.scanner(machine)
   }
 
   /**

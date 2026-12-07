@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
+import { SpyMachine } from '../../../tests/fixtures/machine_spy.ts'
 import {
   CGROUP_LINE,
   CHECK_LINE,
@@ -34,12 +35,15 @@ import { shownPid } from '../process/types.ts'
 import { MachineTable } from './table.ts'
 import type { MachineProcess } from './types.ts'
 
-const startWait = vi.hoisted(() => ({ seconds: 10 }))
+const startWait = vi.hoisted(() => ({ seconds: 10, watchSeconds: 2 }))
 
 vi.mock('../../machine/constants.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof machineConstants>()),
   get RUN_START_WAIT_SECONDS() {
     return startWait.seconds
+  },
+  get RUN_WATCH_SECONDS() {
+    return startWait.watchSeconds
   },
 }))
 
@@ -97,6 +101,58 @@ describe('MachineTable', () => {
     expect(a.lines).toEqual([CHECK_LINE])
   })
 
+  it('leaves a machine that would wake alone when checking it', async () => {
+    const a = new SpyMachine('a', { files: {}, programs: {} })
+    const table = new MachineTable({ a })
+    expect((await table.check(() => 7))[0]?.state).toBe('unreachable')
+    expect(a.counts()).toEqual({ connects: 0, execs: 0, idleResets: 0 })
+    await a.ensureConnected()
+    a.zero()
+    expect((await table.check(() => 7))[0]?.state).toBe('managed')
+    expect(a.counts()).toEqual({ connects: 0, execs: 1, idleResets: 0 })
+    a.pauseIdle()
+    a.zero()
+    expect((await table.check(() => 7))[0]?.state).toBe('unreachable')
+    expect(a.counts()).toEqual({ connects: 0, execs: 0, idleResets: 1 })
+  })
+
+  it.each([false, true])(
+    'shares a failing connect with a check (cancel active: %s)',
+    async (cancelActive) => {
+      let release: () => void = () => undefined
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      class FailingBox extends Box {
+        override readonly startsOnConnect = true
+        connects = 0
+
+        override async connect(): Promise<void> {
+          this.connects += 1
+          await blocked
+          throw new Error('no such box')
+        }
+      }
+
+      const box = new FailingBox('a', 0)
+      const table = new MachineTable({ a: box })
+      const controller = new AbortController()
+      const active = box.ensureConnected(controller.signal)
+      const passive = table.check(() => 7)
+      try {
+        if (cancelActive) {
+          controller.abort()
+          await expect(active).rejects.toThrow('aborted')
+        }
+      } finally {
+        release()
+      }
+      if (!cancelActive) await expect(active).rejects.toThrow('no such box')
+      expect((await passive)[0]?.state).toBe('unreachable')
+      expect(box.connects).toBe(1)
+    },
+  )
+
   it('runs the doctor on every machine or the one it names', async () => {
     const table = new MachineTable({ a: new Box('a', 0), b: new Box('b', null) })
     expect((await table.doctor()).map((f) => [f.name.toString(), f.check, f.state])).toEqual([
@@ -124,6 +180,8 @@ class Sleeper extends MachineHandle {
   rows: MachineProcess[] = []
   readonly sent: [string | MachinePid, number][] = []
   code = 143
+  scans = 0
+  finishAfterScans: number | null = null
   // Whether a run's wrapper says its program's pid on stderr.
   reports = true
   private end: () => void = () => undefined
@@ -196,6 +254,8 @@ class Sleeper extends MachineHandle {
   }
 
   override status(workspace: string): Promise<MachineProcess[]> {
+    this.scans += 1
+    if (this.scans === this.finishAfterScans) this.finish()
     return Promise.resolve(this.rows.filter((row) => row.tag.startsWith(`${workspace}:`)))
   }
 
@@ -525,6 +585,58 @@ describe('MachineTable scans', () => {
     }
   })
 
+  it.each([
+    ['wait -m b', 1, 0],
+    ['wait -m mirage', 1, 0],
+    ['wait -m b %1', 1, 143],
+    ['wait -n -m b', 1, 143],
+    ['wait -n -m b %1', 1, 143],
+    ['wait -m a 412', 2, 143],
+  ] as const)('%s scans the machine running the job', async (command, scans, code) => {
+    const a = new Sleeper('a')
+    const b = new Sleeper('b')
+    const ws = sleepers({ a, b })
+    startWait.watchSeconds = 0.01
+    try {
+      await ws.shell('train 1 &')
+      await started(a)
+      if (scans === 2) {
+        await ws.shell('train 2 &', { machine: 'b' })
+        await started(b)
+      }
+      a.finishAfterScans = a.scans + scans
+      const before = b.scans
+      expect((await ws.shell(command, { signal: AbortSignal.timeout(2000) })).exitCode).toBe(code)
+      expect(b.scans).toBe(before)
+    } finally {
+      startWait.watchSeconds = 2
+      a.finish()
+      b.finish()
+      await ws.close()
+    }
+  })
+
+  it.each(['wait -m mirage %1', 'wait -n -m mirage %1', "killall -s 0 -w --machine mirage '('"])(
+    '%s scans machines for a compound job',
+    async (command) => {
+      const box = new Sleeper('a')
+      const ws = sleepers({ a: box })
+      startWait.watchSeconds = 0.01
+      try {
+        expect((await ws.shell('( train 1; true ) &')).exitCode).toBe(0)
+        await started(box)
+        box.finishAfterScans = box.scans + 1
+        const said = await ws.shell(command, { signal: AbortSignal.timeout(2000) })
+        expect([said.exitCode, DEC.decode(said.stderr)]).toEqual([0, ''])
+        expect(box.scans).toBeGreaterThanOrEqual(box.finishAfterScans)
+      } finally {
+        startWait.watchSeconds = 2
+        box.finish()
+        await ws.close()
+      }
+    },
+  )
+
   it('answers wait for a machine pid once its program ended', async () => {
     const box = new Sleeper('a')
     const ws = sleepers({ a: box })
@@ -583,6 +695,21 @@ describe('MachineTable scans', () => {
     }
   })
 
+  it('leaves an excluded ended run for the next scan', async () => {
+    const ws = sleepers({ a: new Leaver('a'), b: new Leaver('b', 512) })
+    try {
+      expect((await ws.shell('train 1', { machine: 'a' })).exitCode).toBe(0)
+      expect((await ws.shell('train 2', { machine: 'b' })).exitCode).toBe(0)
+      const scoped = await ws.shell('ps --machine a -o pid=,args=')
+      expect(DEC.decode(scoped.stdout)).toMatch(/413\s+daemon/)
+      expect(DEC.decode(scoped.stdout)).not.toMatch(/513\s+daemon/)
+      const every = await ws.shell('ps -o pid=,args=')
+      expect(DEC.decode(every.stdout)).toMatch(/513\s+daemon/)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it("leaves a closed session's programs to none that reuses its id", async () => {
     const box = new Leaver('a')
     const ws = sleepers({ a: box })
@@ -599,22 +726,25 @@ describe('MachineTable scans', () => {
     }
   })
 
-  it('reaches a parent before its child with a group signal', async () => {
-    const box = new Sleeper('a')
-    const ws = sleepers({ a: box })
-    try {
-      await ws.shell('( train 1; true ) &')
-      await started(box)
-      await ws.shell('kill -QUIT -- -$$')
-      expect(box.sent.map(([target, signum]) => [(target as MachinePid).pid, signum])).toEqual([
-        [412, 3],
-        [413, 3],
-      ])
-    } finally {
-      box.finish()
-      await ws.close()
-    }
-  })
+  it.each(['', '-m b '])(
+    'reaches a parent before its child with group selector %s',
+    async (selector) => {
+      const box = new Sleeper('a')
+      const ws = sleepers({ a: box, b: new Sleeper('b') })
+      try {
+        await ws.shell('( train 1; true ) &')
+        await started(box)
+        expect((await ws.shell('kill -QUIT ' + selector + '-- -$$')).exitCode).toBe(0)
+        expect(box.sent.map(([target, signum]) => [(target as MachinePid).pid, signum])).toEqual([
+          [412, 3],
+          [413, 3],
+        ])
+      } finally {
+        box.finish()
+        await ws.close()
+      }
+    },
+  )
 
   it('reaches a parent first with a forwarded group signal', async () => {
     const box = new Sleeper('a')

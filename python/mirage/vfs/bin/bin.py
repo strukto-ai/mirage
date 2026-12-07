@@ -21,7 +21,7 @@ from mirage.core.bin.read import read as _read
 from mirage.core.bin.readdir import readdir as _readdir
 from mirage.core.bin.refuse import refuse
 from mirage.core.bin.stat import stat as _stat
-from mirage.errors.constants import FS_ERRORS
+from mirage.errors.constants import MISS_ERRORS
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec
 from mirage.utils.dates import Made
@@ -104,7 +104,7 @@ class BinViewVFS(BaseVFS):
         vfs, spec = below
         try:
             listed = await vfs.readdir(spec)
-        except FS_ERRORS:
+        except MISS_ERRORS:
             logger.debug("nothing beneath %s", path.virtual, exc_info=True)
             return mine
         theirs = listed.entries if isinstance(listed, DirListing) else listed

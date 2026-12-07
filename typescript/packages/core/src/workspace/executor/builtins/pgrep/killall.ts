@@ -17,7 +17,7 @@ import { versionLine } from '../../../../commands/spec/standard.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import type { JobTable } from '../../../../execution/job/index.ts'
 import type { ProcessHandle } from '../../../../execution/process/handle.ts'
-import { type Process, shownPid } from '../../../../execution/process/types.ts'
+import { isProgram, type Process, shownPid } from '../../../../execution/process/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { RegexError } from '../../../../rs/errors.ts'
 import { posixRegex } from '../../../../rs/regex.ts'
@@ -29,7 +29,13 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { grantsOf, jobResult, scanningWhile, sessionOf } from '../jobspec.ts'
 import { signalOne } from '../kill/kill.ts'
-import { optionRefusal, permutedOptions, processScope, usagePage } from '../machine_view.ts'
+import {
+  optionRefusal,
+  permutedOptions,
+  processScope,
+  scanMachine,
+  usagePage,
+} from '../machine_view.ts'
 import { NAME_WIDTH, processName, programOf, running } from './shared.ts'
 
 const SIGNAL_NAMES =
@@ -162,7 +168,11 @@ export async function handleKillall(
     }
   }
   if (flags.w === true && gone.length > 0)
-    await scanningWhile(processes, Promise.all(gone.map((handle) => handle.task)))
+    await scanningWhile(
+      processes,
+      Promise.all(gone.map((handle) => handle.task)),
+      gone.every((handle) => isProgram(handle.record)) ? scanMachine(scope) : null,
+    )
   const code = missed ? 1 : 0
   const err = errors.length === 0 ? null : encodeText(errors.join(''))
   return [

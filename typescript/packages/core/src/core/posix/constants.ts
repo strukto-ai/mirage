@@ -21,6 +21,7 @@ import type { FsCondition } from '../../errors/types.ts'
 // Every entry under a scope, links followed, one NUL-ended record each:
 // find's type letter, mode, size, times, owner and group ids, link count,
 // 512-byte blocks and relative path.
+export const FIND_LOOP = 'find: File system loop detected;'
 export const FIND = 'env LC_ALL=C find -L'
 export const ENTRY_FORMAT = '%y %m %s %T@ %A@ %U %G %n %b %P\\0'
 

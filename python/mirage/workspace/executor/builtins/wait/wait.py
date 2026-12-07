@@ -30,6 +30,7 @@ from mirage.workspace.executor.builtins.jobspec import (
     AMBIGUOUS_SPEC,
     job_of_operand,
     job_result,
+    on_machine,
     saved_on_machine,
     scanning_while,
     session_of,
@@ -291,6 +292,14 @@ async def _wait_for(
             if said is not None:
                 said.append(errors[-1] + "\n")
     err_text = ("\n".join(errors) + "\n") if errors else ""
+
+    def on_selected_machine(job: JobHandle) -> bool:
+        return (
+            job.process is not None
+            and job.process.record.is_program
+            and on_machine(job.process.record, machine)
+        )
+
     if next_job:
         candidates = picked if specs else visible
         if not candidates:
@@ -303,7 +312,11 @@ async def _wait_for(
                 ExecutionNode(command=cmd_str, exit_code=code),
             )
         job = await scanning_while(
-            processes, _wait_first(job_table, candidates)
+            processes,
+            _wait_first(job_table, candidates),
+            machine
+            if specs and all(map(on_selected_machine, candidates))
+            else None,
         )
         if var is not None and view is not None:
             await view.set(var, str(named.get(job.id, job.shown_pid)))
@@ -348,7 +361,11 @@ async def _wait_for(
         )
         return job_result(cmd_str, err_text, code)
     finished = [
-        await scanning_while(processes, job_table.wait(job.id, sid))
+        await scanning_while(
+            processes,
+            job_table.wait(job.id, sid),
+            machine if on_selected_machine(job) else None,
+        )
         for job in picked
     ]
     told = _wait_reports(session, job_table)

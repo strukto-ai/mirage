@@ -42,12 +42,8 @@ from mirage.runtime.types import OutputFn, RunResult
 
 logger = logging.getLogger(__name__)
 
-# Set while the doctor runs its line: that line's probe leaves a guest paused
-# since the doctor read it running as it is, while a run alongside, in a
-# context of its own, still resumes it.
-_DOCTORING: ContextVar[bool] = ContextVar(
-    "microsandbox_doctoring", default=False
-)
+# An inspection never resumes a paused guest. A concurrent run can.
+_PASSIVE: ContextVar[bool] = ContextVar("microsandbox_passive", default=False)
 
 
 class MicrosandboxMachine(ProgramMachine):
@@ -144,6 +140,13 @@ class MicrosandboxMachine(ProgramMachine):
             ) from error
         return reported_state(status, "msb status", ("status",))
 
+    async def check(self) -> bool:
+        passive = _PASSIVE.set(True)
+        try:
+            return await self._check_line()
+        finally:
+            _PASSIVE.reset(passive)
+
     async def doctor(self) -> list[MachineFinding]:
         """``doctor`` by the guest's state, which asking never changes:
         a running guest is checked as any machine is; a paused one is left
@@ -189,17 +192,17 @@ class MicrosandboxMachine(ProgramMachine):
                     ),
                 )
             ]
-        doctoring = _DOCTORING.set(True)
+        passive = _PASSIVE.set(True)
         try:
             return await self._doctor_line()
         finally:
-            _DOCTORING.reset(doctoring)
+            _PASSIVE.reset(passive)
 
     async def _probe(self) -> None:
         generation = self._generation
         sandbox = self.config.sandbox
         state = await self._state()
-        if state == PAUSED_STATE and _DOCTORING.get():
+        if state == PAUSED_STATE and _PASSIVE.get():
             raise RuntimeError(f"sandbox {sandbox} is {PAUSED_DETAIL}")
         if state == PAUSED_STATE and not self._closing:
             await self._change_state(["resume", sandbox, "--quiet"])

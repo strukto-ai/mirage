@@ -49,6 +49,7 @@ from mirage.workspace.expand.spec_hints import (
 from mirage.workspace.lookup import (
     Consumer,
     WordPolicy,
+    denies_by_command,
     end_options_after_program,
     runs_as,
     runtime_refused,
@@ -307,7 +308,10 @@ async def expand_argv(
     # patterns for backend pushdown; unknown names fail without
     # touching backends.
     glob_opts = glob_options(session)
-    if not refused and (
+    denied = refused or (
+        not runs_file and denies_by_command(name, session, registry)
+    )
+    if not denied and (
         policy is WordPolicy.SHELL
         or tree
         or glob_opts.needs_shell

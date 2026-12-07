@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.posix.constants import SHELL_PHRASES
+from mirage.core.posix.constants import FIND_LOOP, SHELL_PHRASES
 from mirage.errors.fs import fs_error
 from mirage.errors.posix import POSIX
 from mirage.errors.types import FsCondition
@@ -30,6 +30,8 @@ def refusal(path: PathSpec, err: bytes) -> OSError:
         err (bytes): what the tool wrote to its error output.
     """
     first = err.decode(errors="replace").strip().split("\n")[0]
+    if first.startswith(FIND_LOOP):
+        return fs_error(path, FsCondition.ELOOP)
     for condition, posix in POSIX.items():
         if first.endswith(": " + posix.phrase):
             return fs_error(path, condition)

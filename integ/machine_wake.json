@@ -1,0 +1,420 @@
+{
+  "about": "Exact machine transport counts for shell commands and workspace calls. Each run starts with a fresh workspace. Cold machines have never connected. Warm machines ran warm_up. Paused machines ran warm_up and paused on the same instance. Recreated machines ran warm_up before the sandbox was replaced. Counts exclude setup, warm_up, and teardown. An omitted layout uses the machine at / and RAM at /workspace.",
+  "workspace": "echo hi > setup.py && echo foo > file && echo needle > notes.txt && mkdir .git bin && printf 'echo mine\\n' > bin/grep && chmod +x bin/grep",
+  "warm_up": "pytest -q",
+  "machine_files": {
+    "/usr/local/bin/grep": "x",
+    "/usr/local/bin/pytest": "x",
+    "/usr/bin/python3": "x",
+    "/etc/hosts": "127.0.0.1 localhost\n"
+  },
+  "programs": {
+    "grep": "/usr/local/bin/grep",
+    "pytest": "/usr/local/bin/pytest",
+    "python3": "/usr/bin/python3"
+  },
+  "cases": [
+    {
+      "id": "workspace-cat",
+      "action": { "kind": "shell", "line": "cat setup.py", "stdout": "hi\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "workspace-grep",
+      "action": { "kind": "shell", "line": "grep foo file", "stdout": "foo\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "env-cat",
+      "action": { "kind": "shell", "line": "env cat setup.py", "stdout": "hi\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "xargs-cat",
+      "action": { "kind": "shell", "line": "echo setup.py | xargs cat", "stdout": "hi\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "command-default-path",
+      "action": { "kind": "shell", "line": "command -p cat setup.py", "stdout": "hi\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "timeout-cat",
+      "action": { "kind": "shell", "line": "timeout 5 cat setup.py", "stdout": "hi\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "type-builtin",
+      "action": { "kind": "shell", "line": "type echo", "stdout": "echo is a shell builtin\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "type-mirage-command",
+      "action": { "kind": "shell", "line": "type cat", "stdout": "cat is /usr/bin/cat\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "command-lookup",
+      "action": { "kind": "shell", "line": "command -v cat", "stdout": "/usr/bin/cat\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "which-mirage-command",
+      "action": { "kind": "shell", "line": "which cat", "stdout": "/usr/bin/cat\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "hash-mirage-command",
+      "action": { "kind": "shell", "line": "hash cat", "stdout": "" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "workspace-program-on-path",
+      "action": { "kind": "shell", "line": "PATH=/workspace/bin:$PATH grep foo file", "stdout": "mine\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "path-program-keeps-shell-glob",
+      "commands": { "*": "deny", "printf": "allow", "chmod": "allow", "echo": "allow" },
+      "action": {
+        "kind": "shell",
+        "line": "printf 'echo \"$@\"\\n' > bin/argv && chmod +x bin/argv && PATH=/workspace/bin:$PATH argv *.txt",
+        "stdout": "notes.txt\n"
+      },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "rg-at-git-boundary",
+      "action": { "kind": "shell", "line": "rg needle", "stdout": "notes.txt:needle\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "rg-without-parent-ignores",
+      "action": { "kind": "shell", "line": "rg --no-ignore-parent needle", "stdout": "notes.txt:needle\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "ls-workspace",
+      "action": { "kind": "shell", "line": "ls", "stdout": "bin\nfile\nnotes.txt\nsetup.py\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "ls-long-workspace",
+      "action": { "kind": "shell", "line": "ls -la | grep -c setup.py", "stdout": "1\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "ls-ram-root",
+      "layout": "ram_root",
+      "action": { "kind": "shell", "line": "ls /", "stdout": "bin\ndev\ntmp\nusr\nworkspace\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "ls-ram-dev",
+      "layout": "ram_root",
+      "action": { "kind": "shell", "line": "ls /dev", "stdout": "null\nrandom\nshm\ntty\nurandom\nzero\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "deny-cat",
+      "deny": [
+        "cat"
+      ],
+      "action": {
+        "kind": "shell",
+        "line": "cat setup.py",
+        "stdout": "",
+        "stderr": "cat: Permission denied\n",
+        "exit_code": 126
+      },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "deny-pytest",
+      "deny": [
+        "pytest"
+      ],
+      "action": {
+        "kind": "shell",
+        "line": "pytest -q",
+        "stdout": "",
+        "stderr": "pytest: Permission denied\n",
+        "exit_code": 126
+      },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "deny-cat-across-root",
+      "commands": { "*": "allow", "cat": "deny" },
+      "action": {
+        "kind": "shell",
+        "line": "cat /*",
+        "stdout": "",
+        "stderr": "cat: Permission denied\n",
+        "exit_code": 126
+      },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "deny-cat-by-default",
+      "commands": { "*": "deny", "ls": "allow" },
+      "action": { "kind": "shell", "line": "cat /*", "stdout": "", "stderr": "cat: Permission denied\n", "exit_code": 126 },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "deny-echo-shell-glob",
+      "commands": { "*": "allow", "echo": "deny" },
+      "action": { "kind": "shell", "line": "echo /*", "stdout": "", "stderr": "echo: Permission denied\n", "exit_code": 126 },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "deny-cat-globignore",
+      "commands": { "*": "allow", "cat": "deny" },
+      "action": { "kind": "shell", "line": "GLOBIGNORE=*.bak cat /*", "stdout": "", "stderr": "cat: Permission denied\n", "exit_code": 126 },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "deny-cat-by-matched-root-entry",
+      "commands": { "*": "allow", "cat": { "decision": "deny", "paths": ["/etc"] } },
+      "action": { "kind": "shell", "line": "cat /*", "stdout": "", "stderr": "cat: /etc: Permission denied\n", "exit_code": 1 },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 1, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "deny-cat-by-matched-path",
+      "commands": { "*": "allow", "cat": { "decision": "deny", "paths": ["/etc/*"] } },
+      "action": { "kind": "shell", "line": "cat /etc/h*", "stdout": "", "stderr": "cat: /etc/hosts: Permission denied\n", "exit_code": 1 },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 1, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "deny-rm-across-root",
+      "commands": { "*": "allow", "rm": "deny" },
+      "action": {
+        "kind": "shell",
+        "line": "rm -rf /work*",
+        "stdout": "",
+        "stderr": "rm: cannot remove '/workspace': Device or resource busy\n",
+        "exit_code": 1
+      },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 1, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "ls-bin-with-loop",
+      "loops": { "/usr/bin": "X11" },
+      "action": {
+        "kind": "shell",
+        "line": "ls /usr/bin | grep -E '^(cat|python3)$'",
+        "stdout": "cat\npython3\n"
+      },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 1, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "readdir-bin-with-loop",
+      "loops": { "/usr/bin": "X11" },
+      "action": { "kind": "readdir", "path": "/usr/bin", "contains": ["/usr/bin/cat", "/usr/bin/python3"] },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 1, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "ls-bin-loop-as-operand",
+      "loops": { "/usr/bin": "X11" },
+      "action": { "kind": "shell", "line": "ls /usr/bin/X11", "stdout": "", "stderr": "ls: cannot access '/usr/bin/X11': Too many levels of symbolic links\n", "exit_code": 2 },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 2, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "pgrep-in-substitution-after-pause",
+      "layout": "two_machines",
+      "action": { "kind": "shell", "line": "echo $(pgrep pytest)", "stdout": "\n" },
+      "runs": [
+        {
+          "state": "paused",
+          "counts": {
+            "a": { "connects": 1, "execs": 1, "idle_resets": 1 },
+            "b": { "connects": 0, "execs": 0, "idle_resets": 0 }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-mirage-after-pause",
+      "action": { "kind": "shell", "line": "ps --machine mirage -o comm=", "stdout": "ps\n" },
+      "runs": [
+        { "state": "paused", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "ps-one-machine-after-pause",
+      "layout": "two_machines",
+      "action": { "kind": "shell", "line": "ps --machine spy:a -o comm=", "stdout": "", "exit_code": 1 },
+      "runs": [
+        {
+          "state": "paused",
+          "counts": {
+            "a": { "connects": 1, "execs": 1, "idle_resets": 1 },
+            "b": { "connects": 0, "execs": 0, "idle_resets": 0 }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ps-short-machine-after-pause",
+      "layout": "two_machines",
+      "action": { "kind": "shell", "line": "ps --machine a -o comm=", "stdout": "", "exit_code": 1 },
+      "runs": [
+        {
+          "state": "paused",
+          "counts": {
+            "a": { "connects": 1, "execs": 1, "idle_resets": 1 },
+            "b": { "connects": 0, "execs": 0, "idle_resets": 0 }
+          }
+        }
+      ]
+    },
+    {
+      "id": "pgrep-mirage-after-pause",
+      "action": { "kind": "shell", "line": "pgrep --machine mirage ps", "stdout": "", "exit_code": 1 },
+      "runs": [
+        { "state": "paused", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "machines-while-stopped",
+      "action": { "kind": "machines", "result": [ "spy:dev: unreachable" ] },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } },
+        { "state": "paused", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 1 } } }
+      ]
+    },
+    {
+      "id": "machines-while-running",
+      "action": { "kind": "machines", "result": [ "spy:dev: managed" ] },
+      "runs": [
+        { "state": "warm", "counts": { "dev": { "connects": 0, "execs": 1, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "doctor-while-stopped",
+      "action": { "kind": "doctor", "result": [ "reachable: not_checked" ] },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 0 } } },
+        { "state": "paused", "counts": { "dev": { "connects": 0, "execs": 0, "idle_resets": 1 } } }
+      ]
+    },
+    {
+      "id": "doctor-while-running",
+      "action": { "kind": "doctor", "result": [ "reachable: ok", "cgroup: ok" ] },
+      "runs": [
+        { "state": "warm", "counts": { "dev": { "connects": 0, "execs": 1, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "pytest",
+      "action": { "kind": "shell", "line": "pytest -q", "stdout": "ran\n", "ran": ["pytest -q"] },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 2, "idle_resets": 0 } } },
+        { "state": "warm", "counts": { "dev": { "connects": 0, "execs": 1, "idle_resets": 0 } } },
+        { "state": "paused", "counts": { "dev": { "connects": 1, "execs": 1, "idle_resets": 1 } } },
+        { "state": "recreated", "counts": { "dev": { "connects": 1, "execs": 2, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "captured-python",
+      "captures": [
+        "@python",
+        "@js",
+        "@external"
+      ],
+      "action": { "kind": "shell", "line": "python3 -V", "stdout": "ran\n", "ran": ["python3 -V"] },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 2, "idle_resets": 0 } } },
+        { "state": "warm", "counts": { "dev": { "connects": 0, "execs": 1, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "absolute-machine-grep",
+      "action": { "kind": "shell", "line": "/usr/local/bin/grep foo /etc/hosts", "stdout": "ran\n", "ran": ["/usr/local/bin/grep foo /etc/hosts"] },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 3, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "read-machine-file",
+      "action": { "kind": "shell", "line": "cat /etc/hosts", "stdout": "127.0.0.1 localhost\n" },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 3, "idle_resets": 0 } } }
+      ]
+    },
+    {
+      "id": "guest-program-lookups",
+      "action": {
+        "kind": "shell",
+        "line": "command -v pytest && which pytest && type pytest",
+        "stdout": "/usr/local/bin/pytest\n/usr/local/bin/pytest\npytest is /usr/local/bin/pytest\n"
+      },
+      "runs": [
+        { "state": "cold", "counts": { "dev": { "connects": 1, "execs": 3, "idle_resets": 0 } } }
+      ]
+    }
+  ]
+}

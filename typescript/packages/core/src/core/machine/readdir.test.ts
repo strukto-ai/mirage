@@ -16,8 +16,10 @@ import { describe, expect, it } from 'vitest'
 import { failed, ok, ScriptedMachine } from '../../../tests/fixtures/machine.ts'
 import { bound, DIR, spec } from '../../../tests/fixtures/machine_files.ts'
 import { bindCaller, currentCaller } from '../../context/session_context.ts'
+import { isDotWalkError } from '../../errors/fs.ts'
 import { PathSpec } from '../../types.ts'
 import { readdir, tree } from './readdir.ts'
+import { statEntry } from './stat.ts'
 
 const MISSING = "find: '/tmp/d': No such file or directory\n"
 const DEC = new TextDecoder()
@@ -59,6 +61,58 @@ describe('readdir', () => {
     await expect(readdir(bound([a, b]), ['a', 'b'], spec('/d'))).rejects.toMatchObject({
       code: 'EACCES',
     })
+  })
+
+  it('keeps valid siblings of looping links', async () => {
+    const loops =
+      "find: File system loop detected; '/tmp/d/back' is part of " +
+      "the same file system loop as '/tmp/d'.\n" +
+      "find: '/tmp/d/a': Too many levels of symbolic links\n"
+    const out = ok(listing('x')).stdout
+    const a = new ScriptedMachine('a', () => ({ ...failed(loops), stdout: out }))
+    expect((await readdir(bound([a]), ['a'], spec('/d'))).map((row) => row.name)).toEqual(['x'])
+
+    const joined = new ScriptedMachine(
+      'joined',
+      () => ({ ...failed('\0' + loops), stdout: out }),
+      true,
+      true,
+    )
+    expect((await readdir(bound([joined]), ['joined'], spec('/d'))).map((row) => row.name)).toEqual(
+      ['x'],
+    )
+    expect(joined.lines[0]).toMatch(/^exec 3>&1; err=\$\(env LC_ALL=C find -L /)
+
+    const gone = "find: '/tmp/d/gone': No such file or directory\n"
+    const denied = gone + loops + "find: '/tmp/d/private': Permission denied\n"
+    const b = new ScriptedMachine('b', () => ({ ...failed(denied), stdout: out }))
+    await expect(readdir(bound([b]), ['b'], spec('/d'))).rejects.toMatchObject({ code: 'EACCES' })
+
+    const vanished = new ScriptedMachine('vanished', () => ({ ...failed(gone), stdout: out }))
+    await expect(readdir(bound([vanished]), ['vanished'], spec('/d'))).rejects.toMatchObject({
+      code: 'EIO',
+    })
+
+    const broken = new ScriptedMachine('broken', () => ({
+      ...failed(loops),
+      stdout: ok('broken').stdout,
+    }))
+    await expect(readdir(bound([broken]), ['broken'], spec('/d'))).rejects.toThrow()
+  })
+
+  it.each([
+    [
+      '/tmp',
+      spec('/d'),
+      "find: File system loop detected; '/tmp/d' is part of the same file system loop as '/tmp'.\n",
+    ],
+    ['/tmp', spec('/d'), "find: '/tmp/d': Too many levels of symbolic links\n"],
+    ['/', PathSpec.fromStrPath('/'), "find: '/': Too many levels of symbolic links\n"],
+  ])('fails a looping scope even with a root record at %s', async (root, path, complaint) => {
+    const a = new ScriptedMachine('a', () => ({ ...failed(complaint), stdout: DIR }))
+    const accessor = bound([a], { root })
+    await expect(readdir(accessor, ['a'], path)).rejects.toMatchObject({ code: 'ELOOP' })
+    await expect(statEntry(accessor, 'a', path)).rejects.toSatisfy(isDotWalkError)
   })
 
   it('lists the copy written last for a name on two machines', async () => {

@@ -37,10 +37,8 @@ import {
 import { execArgs, openProgramPipe, reportedState } from '../program.ts'
 import { ProgramMachine } from '../transport.ts'
 
-// Set while the doctor runs its line: that line's probe leaves a guest paused
-// since the doctor read it running as it is, while a run alongside, in a
-// context of its own, still resumes it. Mirrors Python's `_DOCTORING`.
-const DOCTORING = new AsyncLocalStorage<boolean>()
+// An inspection never resumes a paused guest. A concurrent run can.
+const PASSIVE = new AsyncLocalStorage<boolean>()
 
 /**
  * Run programs in an existing Microsandbox guest through `msb`.
@@ -183,13 +181,17 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
         },
       ]
     }
-    return DOCTORING.run(true, () => this.doctorLine())
+    return PASSIVE.run(true, () => this.doctorLine())
+  }
+
+  override async check(): Promise<boolean> {
+    return PASSIVE.run(true, () => this.checkLine())
   }
 
   private async probe(signal?: AbortSignal): Promise<void> {
     const sandbox = this.config.sandbox
     const state = await this.state(signal)
-    if (state === PAUSED_STATE && DOCTORING.getStore() === true)
+    if (state === PAUSED_STATE && PASSIVE.getStore() === true)
       throw new Error(`sandbox ${sandbox} is ${PAUSED_DETAIL}`)
     if (state === PAUSED_STATE && !this.closing)
       await this.changeState(['resume', sandbox, '--quiet'], null, signal)

@@ -960,8 +960,8 @@ class Workspace:
         self.job_table.run_stopper = lambda record, signum: (
             self.machine_table.stop(self.process_table, record, signum)
         )
-        self.process_table.scanner = lambda: self.machine_table.scan(
-            self.process_table, self._workspace_id
+        self.process_table.scanner = lambda machine: self.machine_table.scan(
+            self.process_table, self._workspace_id, machine
         )
         self.process_table.sender = lambda handle, signum: (
             self.machine_table.send(self.process_table, handle, signum)
@@ -3388,7 +3388,9 @@ class Workspace:
         """
         claimed = self.job_table.claimed
         if claimed:
-            await self.process_table.scan()
+            await self.process_table.scan(
+                None if machine is None else str(machine)
+            )
         found = {
             process.pid: process
             for process in await self.job_table.store.find_processes(
@@ -3464,7 +3466,8 @@ class Workspace:
         of it finds it now: its own host first, which Mirage always
         manages, and each ``host`` machine, the host under its entry's
         name, then every other machine ``machines:`` names, checked at
-        once.
+        once. A machine whose connect would start or resume it is
+        reported unreachable without waking it.
 
         Args:
             machine (MachineName | None): only this machine; None for every

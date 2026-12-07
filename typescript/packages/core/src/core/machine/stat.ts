@@ -13,16 +13,20 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { MachineAccessor } from '../../accessor/machine.ts'
+import { fsError, isMissError } from '../../errors/fs.ts'
+import { POSIX } from '../../errors/posix.ts'
+import type { FsError } from '../../errors/types.ts'
 import { FileStat, FileType, type PathSpec } from '../../types.ts'
 import { msToRfc3339, wallNs } from '../../utils/dates.ts'
 import { contentTypeForPath } from '../../utils/filetype.ts'
+import { FIND_LOOP } from '../posix/constants.ts'
 import { refusal } from '../posix/errors.ts'
 import { parseEntries, treeCommand } from '../posix/stat.ts'
 import type { PosixEntry } from '../posix/types.ts'
 import { KINDS } from './constants.ts'
 import { tokenOf } from './fingerprint.ts'
 import type { Holder } from './types.ts'
-import { runChecked, leaf, mountPrefix, machinePath, virtualPath } from './utils.ts'
+import { leaf, mountPrefix, machinePath, virtualPath } from './utils.ts'
 import { currentCaller } from '../../context/session_context.ts'
 import { hiddenUnder, pathVisible } from '../../utils/hidden.ts'
 import { norm } from '../../utils/path.ts'
@@ -68,6 +72,11 @@ export function holderStat(name: string, one: Holder): FileStat {
   return entryStat(name, one.entry, one.machine)
 }
 
+const LOOP_PATH = new RegExp(
+  `^(?:${FIND_LOOP} '(.+)' is part of the same file system loop as '.+'[.]|` +
+    `find: '(.+)': ${POSIX.ELOOP.phrase})$`,
+)
+
 /**
  * What find on a machine prints for a path and what is below it, the
  * path's own entry first.
@@ -85,13 +94,41 @@ export async function entries(
   depth: number | null,
 ): Promise<PosixEntry[]> {
   const askedNs = wallNs()
-  const out = await runChecked(
-    accessor,
-    machine,
-    treeCommand(machinePath(accessor, path), depth),
-    path,
-  )
+  const scope = machinePath(accessor, path)
+  let command = treeCommand(scope, depth)
+  const streams = accessor.streams(machine)
+  if (!streams) {
+    // Send the records directly to stdout and append the captured diagnostics after a NUL.
+    command = `exec 3>&1; err=$(${command} 2>&1 >&3); status=$?; printf "\\0%s" "$err"; exit "$status"`
+  }
+  const [status, stdout, stderr] = await accessor.run(machine, command)
+  let out = stdout
+  let err = stderr
+  if (!streams) {
+    const joined = out.length > 0 ? out : err
+    const end = joined.lastIndexOf(0)
+    out = end === -1 ? new Uint8Array() : joined.subarray(0, end)
+    err = joined.subarray(end + 1)
+  }
   const found = parseEntries(out, askedNs)
+  if (status !== 0 || err.length > 0) {
+    const complaints = new TextDecoder().decode(err).trim()
+    const directory = found?.[0]?.rel === '' && found[0].kind === 'd'
+    const skipLoops = depth !== 0 && directory && (status === 0 || status === 1)
+    const prefix = scope.replace(/\/+$/, '') + '/'
+    let missed: FsError | undefined
+    for (const line of complaints.split(/\r?\n/)) {
+      if (line.trim() === '') continue
+      const loop = skipLoops ? LOOP_PATH.exec(line) : null
+      const child = loop?.[1] ?? loop?.[2] ?? ''
+      if (child.length > prefix.length && child.startsWith(prefix)) continue
+      const error = refusal(path, new TextEncoder().encode(line))
+      if (!isMissError(error)) throw error
+      missed ??= error
+    }
+    if (missed !== undefined && !directory) throw missed
+    if (missed !== undefined || !skipLoops || complaints === '') throw fsError(path, 'EIO')
+  }
   if (found?.[0]?.rel !== '') throw refusal(path, new Uint8Array())
   return found
 }

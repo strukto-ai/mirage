@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { ScriptedMachine, failed } from '../../../tests/fixtures/machine.ts'
 import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
 import { Command } from '../../commands/config.ts'
 import { DirListing, type FileStat, MountMode, PathSpec } from '../../types.ts'
@@ -21,6 +22,7 @@ import { MountEntry } from '../../workspace/mount/mount.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { declared } from '../call.ts'
 import { WRITE_EFFECTS } from '../constants.ts'
+import { MachineVFS } from '../machine/machine.ts'
 import { RAMVFS } from '../ram/ram.ts'
 import { BinViewVFS } from './bin.ts'
 
@@ -122,6 +124,22 @@ describe('BinViewVFS', () => {
     })
     expect(DEC.decode((await view.read(python)) as Uint8Array)).toContain('python3')
     expect(view.leaves('perl') && !view.leaves('ls')).toBe(true)
+  })
+
+  it.each([
+    ["find: '/usr/bin': Permission denied", 'EACCES', 'Permission denied'],
+    ['find: unexpected failure', 'EIO', 'Input/output error'],
+  ])('propagates a lower listing failure (%s)', async (complaint, code, message) => {
+    const a = new ScriptedMachine('a', () => failed(complaint))
+    const ws = new Workspace({ '/': new MachineVFS({ root: '/' }) }, { machines: { a } })
+    try {
+      await expect(ws.readdir('/usr/bin')).rejects.toMatchObject({ code })
+      const io = await ws.shell('ls /usr/bin')
+      expect(io.exitCode).not.toBe(0)
+      expect(DEC.decode(io.stderr)).toContain(message)
+    } finally {
+      await ws.close()
+    }
   })
 
   it('keeps a partial listing beneath the view partial', async () => {

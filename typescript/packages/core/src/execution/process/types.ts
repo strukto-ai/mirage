@@ -117,3 +117,11 @@ export interface SpawnRequest {
   readonly replaceEnv?: boolean
   readonly mergeStderr?: boolean
 }
+
+/**
+ * Whether `-m` picks a machine: `name` as `ps` shows it, or without the
+ * provider; null for no `-m`. Mirrors Python's `names_machine`.
+ */
+export function namesMachine(shown: string, name: string | null = null): boolean {
+  return name === null || name === shown || name === shown.slice(shown.lastIndexOf(':') + 1)
+}

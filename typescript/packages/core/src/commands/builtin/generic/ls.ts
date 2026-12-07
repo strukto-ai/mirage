@@ -49,7 +49,7 @@ import {
   timeOf,
 } from '../utils/formatting.ts'
 import { UsageError } from '../../errors.ts'
-import { isEntryError } from '../../../errors/classify.ts'
+import { classify, isEntryError } from '../../../errors/classify.ts'
 import { identityOf, type Identity } from '../utils/identity.ts'
 import {
   enoent,
@@ -158,7 +158,12 @@ interface Operand {
   readonly notes?: readonly (readonly [number, LsWarning])[]
 }
 
+function isLsError(err: unknown): boolean {
+  return isWalkError(err) || classify(err) === 'EIO'
+}
+
 function errText(err: unknown): string {
+  if (classify(err) === 'EIO') return strerrorOf(err)
   return fsStrerror(err) ?? (err instanceof Error ? err.message : String(err))
 }
 
@@ -814,7 +819,7 @@ async function operandRow(
     // GNU ls -d prints the operand as given.
     return asOperand(found, path)
   } catch (err) {
-    if (!isWalkError(err)) throw err
+    if (!isLsError(err)) throw err
     if (!isDotWalkError(err) && (childMounts?.(path.virtual) ?? []).length > 0) {
       // No backend serves it, but the namespace owes it children,
       // so the dispatcher stats it as a directory and -d must print the
@@ -860,7 +865,7 @@ async function probeOperand(
     structureOnly = listed.structureOnly
     empty = listed.empty
   } catch (err) {
-    if (!isWalkError(err)) throw err
+    if (!isLsError(err)) throw err
     // The operand did not resolve, so neither the path it simplifies to
     // nor a link standing there answers for it. A command-line link whose
     // stat loops is the exception: GNU lstats it then and lists the link
@@ -873,7 +878,7 @@ async function probeOperand(
       try {
         found = await operandStat(ownStat, path, ctx.deref)
       } catch (statErr) {
-        if (!isWalkError(statErr)) throw statErr
+        if (!isLsError(statErr)) throw statErr
         refused = statErr
       }
     }
@@ -904,7 +909,7 @@ async function probeOperand(
     try {
       row = await fileEntry(ownStat, path)
     } catch (err) {
-      if (!isWalkError(err)) throw err
+      if (!isLsError(err)) throw err
       console.debug(`ls: ${path.virtual} listed empty, its stat refused: ${String(err)}`)
     }
     if (row !== null) return { path, row, groups: [] }
@@ -929,7 +934,7 @@ async function operandKey(operand: Operand, sortBy: LsSortBy, stat: StatFn): Pro
   try {
     return asOperand(await stat(operand.path), operand.path)
   } catch (err) {
-    if (!isWalkError(err)) throw err
+    if (!isLsError(err)) throw err
     // The stat only supplies a sort key; an operand that cannot be statted
     // sorts as if it had none rather than failing the listing.
     return new FileStat({ name: operand.path.rawPath, type: FileType.DIRECTORY })
@@ -1609,7 +1614,7 @@ export async function lsGeneric(
             statPath !== null ? await statPath(target) : await stat(childSpec(target, prefix))
           if (stated !== null) row = stated.with({ name })
         } catch (err) {
-          if (!isWalkError(err)) throw err
+          if (!isLsError(err)) throw err
           row = entryRow(name, { statFailed: true })
           found.push({ message: `ls: cannot access '${name}': ${errText(err)}`, serious: false })
         }

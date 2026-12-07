@@ -13,7 +13,15 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.machine.constants import not_running_hint
+import asyncio
+import logging
+
+from mirage.execution.machine.types import FindingState, MachineFinding
+from mirage.machine.constants import (
+    CHECK_WAIT_SECONDS,
+    DOCTOR_WAIT_SECONDS,
+    not_running_hint,
+)
 from mirage.machine.docker.config import DockerConfig
 from mirage.machine.docker.constants import (
     CONTAINER_GONE,
@@ -23,6 +31,8 @@ from mirage.machine.docker.constants import (
 )
 from mirage.machine.program import reported_state
 from mirage.machine.transport import ProgramMachine
+
+logger = logging.getLogger(__name__)
 
 
 class DockerMachine(ProgramMachine):
@@ -59,12 +69,21 @@ class DockerMachine(ProgramMachine):
     def exec_words(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         return ("exec", "-i"), (self.config.container,)
 
+    async def _container_state(self, wait: float | None = None) -> str:
+        async with asyncio.timeout(wait):
+            status = await self._program_answer(
+                [
+                    "inspect",
+                    "--format",
+                    "{{json .State}}",
+                    self.config.container,
+                ]
+            )
+        return reported_state(status, "docker inspect", ("Status",))
+
     async def connect(self) -> None:
         container = self.config.container
-        status = await self._program_answer(
-            ["inspect", "--format", "{{json .State}}", container]
-        )
-        state = reported_state(status, "docker inspect", ("Status",))
+        state = await self._container_state()
         if state == PAUSED_STATE:
             await self._change_state(["unpause", container])
         elif state != RUNNING_STATE:
@@ -72,6 +91,37 @@ class DockerMachine(ProgramMachine):
                 not_running_hint("container", container, state, {})
             )
         self._reached = True
+
+    async def _require_running(self, wait: float) -> None:
+        state = await self._container_state(wait)
+        container = self.config.container
+        if state == PAUSED_STATE:
+            raise RuntimeError(f"container {container} is paused")
+        if state != RUNNING_STATE:
+            raise RuntimeError(
+                not_running_hint("container", container, state, {})
+            )
+
+    async def check(self) -> bool:
+        await self._require_running(CHECK_WAIT_SECONDS)
+        return await self._check_line(connect=False)
+
+    async def doctor(self) -> list[MachineFinding]:
+        try:
+            await self._require_running(DOCTOR_WAIT_SECONDS)
+        except Exception as exc:
+            logger.debug(
+                "%s: doctor: not reached", self.machine, exc_info=True
+            )
+            return [
+                MachineFinding(
+                    self.machine,
+                    "reachable",
+                    FindingState.FAILED,
+                    str(exc) or type(exc).__name__,
+                )
+            ]
+        return await self._doctor_line(connect=False)
 
     def config_asks_to_pause(self) -> bool:
         """Whether the config says ``on_pause: pause``."""

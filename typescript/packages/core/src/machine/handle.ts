@@ -346,7 +346,9 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   // Whether a run's program here joins a cgroup of its own (`CGROUP_LINE`),
   // asked once before the first program runs. Concurrent first runs share the
   // probe; a failed probe clears it so a later run asks again.
+  private cgroupsEpoch = 0
   private cgroups: Promise<boolean> | null = null
+  private cgroupsInstance: string | null = null
   // The runs executing here right now; a scan asks only a machine with
   // one, or with processes an earlier scan found.
   private runs = 0
@@ -753,7 +755,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   async check(): Promise<boolean> {
-    const ran = await this.connectedLine(CHECK_LINE, CHECK_WAIT_SECONDS)
+    if (this.wouldWake())
+      throw new Error(`${this.machine.toString()}: reaching it would start or resume it`)
+    return this.checkLine()
+  }
+
+  protected async checkLine(connect = true): Promise<boolean> {
+    const ran = await this.connectedLine(CHECK_LINE, CHECK_WAIT_SECONDS, connect)
     if (!new TextDecoder().decode(ran.stdout).includes(CHECK_MARK))
       throw new Error(`${this.machine.toString()}: check did not run: exit ${String(ran.exitCode)}`)
     return ran.exitCode === 0
@@ -887,9 +895,9 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /** Connect, then run one of Mirage's own lines, within `seconds` in all. */
-  private async connectedLine(line: string, seconds: number): Promise<RunAnswer> {
+  private async connectedLine(line: string, seconds: number, connect = true): Promise<RunAnswer> {
     const deadline = AbortSignal.timeout(seconds * 1000)
-    await this.ensureConnected(deadline)
+    if (connect) await this.ensureConnected(deadline)
     return abortable(this.setup(line, deadline), deadline)
   }
 
@@ -908,7 +916,9 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     this.mounts?.disconnected()
     // What answers the next connect may be another machine (a sandbox started
     // anew), so its cgroups are asked again.
+    this.cgroupsEpoch += 1
     this.cgroups = null
+    this.cgroupsInstance = null
   }
 
   /**
@@ -917,7 +927,8 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * pipes too.
    */
   protected slept(): void {
-    this.disconnected()
+    this.connecting = null
+    this.mounts?.disconnected()
   }
 
   /**
@@ -959,6 +970,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     return library === null ? {} : faketimeEnv(library, env)
   }
 
+  /** Whether reaching the machine now would start or resume it. */
+  wouldWake(): boolean {
+    if (!this.startsOnConnect) return false
+    if (this.stale()) this.slept()
+    return this.connecting === null
+  }
+
   /**
    * What the machine has of what Mirage needs there, read and never changed
    * (`DOCTOR_LINE`): whether it answers and how fast, then what serving the
@@ -970,30 +988,27 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * `DOCTOR_WAIT_SECONDS`. Mirrors Python's `MachineHandle.doctor`.
    */
   async doctor(): Promise<MachineFinding[]> {
-    if (this.startsOnConnect) {
-      if (this.stale()) this.slept()
-      if (this.connecting === null) {
-        return [
-          {
-            name: this.machine,
-            check: 'reachable',
-            state: 'not_checked',
-            detail:
-              'not running for this workspace; reaching it would start it, so it is checked when a program first runs',
-            fix: null,
-          },
-        ]
-      }
+    if (this.wouldWake()) {
+      return [
+        {
+          name: this.machine,
+          check: 'reachable',
+          state: 'not_checked',
+          detail:
+            'not running for this workspace; reaching it would start it, so it is checked when a program first runs',
+          fix: null,
+        },
+      ]
     }
     return this.doctorLine()
   }
 
   /** `doctor` on a machine it may reach: the doctor's line, and what it says. */
-  protected async doctorLine(): Promise<MachineFinding[]> {
+  protected async doctorLine(connect = true): Promise<MachineFinding[]> {
     const started = performance.now()
     let done: RunAnswer
     try {
-      done = await this.connectedLine(DOCTOR_LINE, DOCTOR_WAIT_SECONDS)
+      done = await this.connectedLine(DOCTOR_LINE, DOCTOR_WAIT_SECONDS, connect)
     } catch (error) {
       logger.debug?.(`${this.machine.toString()}: doctor: not reached: ${String(error)}`)
       const detail = error instanceof Error ? error.message || error.name : String(error) || 'Error'
@@ -1035,28 +1050,34 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * Mirrors Python's `MachineHandle._joins_cgroups`.
    */
   private async joinsCgroups(signal?: AbortSignal): Promise<boolean> {
-    let probe = this.cgroups
+    const instance = this.instance
+    let probe = this.cgroupsInstance === instance ? this.cgroups : null
     if (probe === null) {
       // Its own deadline, not the first caller's: every waiting run shares it.
+      const epoch = this.cgroupsEpoch
       const deadline = AbortSignal.timeout(CGROUP_PROBE_SECONDS * 1000)
-      probe = abortable(this.setup(CGROUP_LINE, deadline), deadline).then((found) => {
-        const joins = new TextDecoder().decode(found.stdout).includes(CGROUP_MARK)
-        if (!joins) {
-          logger.debug?.(`${this.machine.toString()}: runs join no cgroup, so a stop scans /proc`)
-        }
-        return joins
-      })
+      probe = abortable(this.setup(CGROUP_LINE, deadline), deadline)
+        .then((found) => {
+          if (found.exitCode !== 0) throw new Error(`exit ${String(found.exitCode)}`)
+          if (this.cgroupsEpoch !== epoch || this.instance !== instance) {
+            if (this.cgroups === probe) this.cgroups = null
+            return false
+          }
+          const joins = new TextDecoder().decode(found.stdout).includes(CGROUP_MARK)
+          if (!joins) {
+            logger.debug?.(`${this.machine.toString()}: runs join no cgroup, so a stop scans /proc`)
+          }
+          return joins
+        })
+        .catch((err: unknown) => {
+          logger.debug?.(`${this.machine.toString()}: cgroup probe failed: ${String(err)}`)
+          if (this.cgroups === probe) this.cgroups = null
+          return false
+        })
       this.cgroups = probe
+      this.cgroupsInstance = instance
     }
-    try {
-      return await abortable(probe, signal)
-    } catch (err) {
-      // This run's own deadline: the probe goes on for the others.
-      if (signal?.aborted === true) throw err
-      logger.debug?.(`${this.machine.toString()}: cgroup probe failed: ${String(err)}`)
-      if (this.cgroups === probe) this.cgroups = null
-      return false
-    }
+    return abortable(probe, signal)
   }
 
   /**

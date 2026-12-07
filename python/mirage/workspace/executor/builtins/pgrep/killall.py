@@ -38,6 +38,7 @@ from mirage.workspace.executor.builtins.machine_view import (
     option_refusal,
     permuted_options,
     process_scope,
+    scan_machine,
     usage_page,
 )
 from mirage.workspace.executor.builtins.pgrep.shared import (
@@ -248,7 +249,11 @@ async def handle_killall(
                 errors.append(f"{name}: no process found\n")
     if flags.get("w") is True and gone:
         await scanning_while(
-            processes, asyncio.wait([handle.task for handle in gone])
+            processes,
+            asyncio.wait([handle.task for handle in gone]),
+            scan_machine(scope)
+            if all(handle.record.is_program for handle in gone)
+            else None,
         )
     code = 1 if missed else 0
     err = encode_text("".join(errors)) or None

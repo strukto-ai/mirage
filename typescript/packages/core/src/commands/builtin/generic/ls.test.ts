@@ -368,6 +368,28 @@ describe('structure-only directories', () => {
     )
   })
 
+  it('lists no child mounts when a directory has an I/O error', async () => {
+    const [out, io] = await setMountGate('/', MountMode.WRITE, () =>
+      drained(
+        lsGeneric(
+          [PathSpec.fromStrPath('/dir')],
+          {
+            flags: {},
+            cwd: PathSpec.fromStrPath('/'),
+            vfs: owing('/dir/child/'),
+          } as never,
+          () => Promise.reject(Object.assign(new Error('Input/output error'), { code: 'EIO' })),
+          () => Promise.resolve(new FileStat({ name: 'dir', type: FileType.DIRECTORY })),
+        ),
+      ),
+    )
+    expect(DEC.decode(out)).toBe('')
+    expect(io.exitCode).toBe(LS_FAILURE)
+    expect(DEC.decode(await materialize(io.stderr))).toBe(
+      "ls: cannot access '/dir': Input/output error\n",
+    )
+  })
+
   // GNU 9.7 (ls -1 z missing m a, then ls -1R, m mode 000): a missing operand
   // is reported first, a directory that will not open where its listing would
   // have printed, with no blank line before it. Mirrors test_ls.py.

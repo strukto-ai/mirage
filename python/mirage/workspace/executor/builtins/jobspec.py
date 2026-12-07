@@ -24,7 +24,7 @@ from mirage.execution.process.config import (
 )
 from mirage.execution.process.constants import FIRST_PID
 from mirage.execution.process.table import ProcessTable
-from mirage.execution.process.types import Process
+from mirage.execution.process.types import Process, names_machine
 from mirage.execution.types import MachinePid
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
@@ -83,7 +83,9 @@ def grants_of(session: SessionState | None) -> ProcessPermissions:
     )
 
 
-async def scanning_while(processes: ProcessTable, waiting: Awaitable[T]) -> T:
+async def scanning_while(
+    processes: ProcessTable, waiting: Awaitable[T], machine: str | None = None
+) -> T:
     """Wait for ``waiting``, looking at the machines every
     ``RUN_WATCH_SECONDS`` meanwhile, so a process a scan found ends once
     its machine no longer shows it.
@@ -91,6 +93,7 @@ async def scanning_while(processes: ProcessTable, waiting: Awaitable[T]) -> T:
     Args:
         processes (ProcessTable): the workspace's processes.
         waiting (Awaitable[T]): what is waited for.
+        machine (str | None): only the machine to scan, if named.
     """
     task = asyncio.ensure_future(waiting)
     try:
@@ -98,21 +101,10 @@ async def scanning_while(processes: ProcessTable, waiting: Awaitable[T]) -> T:
             done, _ = await asyncio.wait({task}, timeout=RUN_WATCH_SECONDS)
             if done:
                 return task.result()
-            await processes.scan()
+            await processes.scan(machine)
     except asyncio.CancelledError:
         task.cancel()
         raise
-
-
-def names_machine(shown: str, name: str | None) -> bool:
-    """Whether ``-m`` picks a machine: ``name`` as ``ps`` shows it, or
-    without the provider.
-
-    Args:
-        shown (str): the machine as ``ps`` shows it.
-        name (str | None): the option's value, None for no ``-m``.
-    """
-    return name is None or name in (shown, shown.rpartition(":")[2])
 
 
 def on_machine(process: Process, name: str | None) -> bool:
@@ -147,7 +139,7 @@ async def machine_process(
         processes on more than one machine have it, which bash's
         ``ambiguous job spec`` refuses.
     """
-    await processes.scan()
+    await processes.scan(machine)
     found = [
         process
         for process in processes.visible(
@@ -391,7 +383,7 @@ async def job_of_operand(
     number = int(spec)
     on_a_machine = 0 < number < FIRST_PID
     if on_a_machine:
-        await processes.scan()
+        await processes.scan(machine)
     job, ambiguous = job_with_stage(jobs, number, machine)
     if job is None and not ambiguous and on_a_machine:
         job, ambiguous = job_with_machine_pid(jobs, number, machine)

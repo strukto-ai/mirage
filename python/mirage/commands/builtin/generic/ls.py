@@ -1,3 +1,4 @@
+import errno
 import functools
 import logging
 import posixpath
@@ -38,7 +39,7 @@ from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.classify import is_entry_error
-from mirage.errors.constants import MISS_ERRORS
+from mirage.errors.constants import MISS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import enoent, fs_strerror, strerror_of
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import DotWalkError, DotWalkLoop, FsCondition
@@ -596,6 +597,8 @@ class Operand:
 
 
 def _err_text(exc: BaseException) -> str:
+    if isinstance(exc, OSError) and exc.errno == errno.EIO:
+        return strerror_of(exc)
     return fs_strerror(exc) or str(exc)
 
 
@@ -1290,7 +1293,8 @@ async def probe_operand(
             # A directory the session may not open is refused whole: the
             # names the namespace owes it (a link in it, a mount below it)
             # are as much its listing as the backend's are.
-            isinstance(exc, PermissionError)
+            not isinstance(exc, WALK_ERRORS)
+            or isinstance(exc, PermissionError)
             or child_mounts is None
             or not child_mounts(path.virtual)
         ):

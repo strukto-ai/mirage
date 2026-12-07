@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import errno
+
 import pytest
 
 from mirage.context.session_context import (
@@ -20,8 +22,11 @@ from mirage.context.session_context import (
     reset_caller,
 )
 from mirage.core.machine.readdir import readdir, tree
+from mirage.core.machine.stat import stat_entry
+from mirage.errors.types import DotWalkLoop
+from mirage.runtime.types import RunAnswer
 from mirage.types import PathSpec
-from tests.fixtures.machine import ScriptedMachine, failed, ok
+from tests.fixtures.machine import JoinedMachine, ScriptedMachine, failed, ok
 from tests.fixtures.machine_files import DIR, bound, spec
 
 MISSING = b"find: '/tmp/d': No such file or directory\n"
@@ -79,6 +84,82 @@ async def test_a_machine_that_cannot_list_fails_the_listing():
     )
     with pytest.raises(PermissionError):
         await readdir(bound(a, b), ["a", "b"], spec("/d"))
+
+
+@pytest.mark.asyncio
+async def test_a_listing_keeps_valid_siblings_of_looping_links():
+    out = DIR + b"f 644 1 0 0 0 0 1 0 x\0"
+    loops = (
+        b"find: File system loop detected; '/tmp/d/back' is part of "
+        b"the same file system loop as '/tmp/d'.\n"
+        b"find: '/tmp/d/a': Too many levels of symbolic links\n"
+    )
+    a = ScriptedMachine("a", lambda line, data: RunAnswer(1, out, loops))
+    assert [
+        row.name for row in await readdir(bound(a), ["a"], spec("/d"))
+    ] == ["x"]
+
+    joined = JoinedMachine(
+        "joined", lambda line, data: RunAnswer(1, out, b"\0" + loops)
+    )
+    assert [
+        row.name
+        for row in await readdir(bound(joined), ["joined"], spec("/d"))
+    ] == ["x"]
+    assert joined.lines[0].startswith("exec 3>&1; err=$(env LC_ALL=C find -L ")
+
+    gone = b"find: '/tmp/d/gone': No such file or directory\n"
+    denied = gone + loops + b"find: '/tmp/d/private': Permission denied\n"
+    b = ScriptedMachine("b", lambda line, data: RunAnswer(1, out, denied))
+    with pytest.raises(PermissionError):
+        await readdir(bound(b), ["b"], spec("/d"))
+
+    vanished = ScriptedMachine(
+        "vanished", lambda line, data: RunAnswer(1, out, gone)
+    )
+    with pytest.raises(OSError) as listed:
+        await readdir(bound(vanished), ["vanished"], spec("/d"))
+    assert listed.value.errno == errno.EIO
+
+    broken = ScriptedMachine(
+        "broken", lambda line, data: RunAnswer(1, b"broken", loops)
+    )
+    with pytest.raises(OSError):
+        await readdir(bound(broken), ["broken"], spec("/d"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("root", "path", "complaint"),
+    [
+        (
+            "/tmp",
+            spec("/d"),
+            b"find: File system loop detected; '/tmp/d' is part of "
+            b"the same file system loop as '/tmp'.\n",
+        ),
+        (
+            "/tmp",
+            spec("/d"),
+            b"find: '/tmp/d': Too many levels of symbolic links\n",
+        ),
+        (
+            "/",
+            PathSpec.from_str_path("/"),
+            b"find: '/': Too many levels of symbolic links\n",
+        ),
+    ],
+)
+async def test_a_looping_scope_fails_even_with_a_root_record(
+    root, path, complaint
+):
+    a = ScriptedMachine("a", lambda line, data: RunAnswer(1, DIR, complaint))
+    accessor = bound(a, root=root)
+    with pytest.raises(DotWalkLoop) as listed:
+        await readdir(accessor, ["a"], path)
+    assert listed.value.errno == errno.ELOOP
+    with pytest.raises(DotWalkLoop):
+        await stat_entry(accessor, "a", path)
 
 
 def listing(*entries: bytes):

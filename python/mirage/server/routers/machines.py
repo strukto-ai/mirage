@@ -92,8 +92,8 @@ async def list_machines(workspace_id: str, request: Request) -> MachineList:
     """The machines the workspace runs programs on, its own host first,
     each checked now: ``managed`` when Mirage sees and stops every process
     its programs start there, ``reachable`` when only what it started
-    itself, ``unreachable`` when the check failed. Run on the workspace's
-    own loop."""
+    itself, ``unreachable`` when the check failed or reaching the machine
+    would start or resume it. Run on the workspace's own loop."""
     runner = require_entry(request, workspace_id).runner
 
     async def read() -> MachineList:

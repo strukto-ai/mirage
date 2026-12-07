@@ -62,6 +62,7 @@ from mirage.machine.e2b.constants import (
     PTY_MARK,
     PTY_RAW,
 )
+from mirage.machine.errors import MachineUnreachableError
 from mirage.machine.mounts import kill_line, unmount_line
 from mirage.machine.types import MachineOwner, MachinePipe, MachineStart
 from mirage.runtime.types import RunAnswer, RunResult
@@ -1020,13 +1021,22 @@ async def _idle_pipe(monkeypatch, late=None):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("transient_failure", [False, True])
 async def test_a_pipe_outlives_a_pause_and_sends_what_it_was_written(
-    monkeypatch,
+    monkeypatch, transient_failure
 ):
     machine, pty, pipe = await _idle_pipe(monkeypatch)
     pipe.writer.write(b"changed a.txt")
     await _settled()
     assert len(pty.sent) == 1
+    if transient_failure:
+        lost = []
+        monkeypatch.setattr(machine, "_pipes_lost", lambda: lost.append(True))
+        FakeMachine.refusal = httpx.ConnectError("try again")
+        with pytest.raises(MachineUnreachableError, match="try again"):
+            await machine.ensure_connected()
+        assert lost == []
+        FakeMachine.refusal = None
     await machine.ensure_connected()
     await _settled()
     woken = FakeMachine.last.pty

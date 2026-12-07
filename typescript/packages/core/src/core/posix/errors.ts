@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { fsError } from '../../errors/fs.ts'
+import { eloop, fsError } from '../../errors/fs.ts'
 import { POSIX } from '../../errors/posix.ts'
 import type { FsCondition, FsError } from '../../errors/types.ts'
 import type { PathSpec } from '../../types.ts'
-import { SHELL_PHRASES } from './constants.ts'
+import { FIND_LOOP, SHELL_PHRASES } from './constants.ts'
 
 /**
  * The error a POSIX tool that ran and failed reports, by the phrase its
@@ -29,6 +29,7 @@ import { SHELL_PHRASES } from './constants.ts'
  */
 export function refusal(path: PathSpec, err: Uint8Array): FsError {
   const first = new TextDecoder().decode(err).trim().split('\n')[0] ?? ''
+  if (first.startsWith(FIND_LOOP) || first.endsWith(`: ${POSIX.ELOOP.phrase}`)) return eloop(path)
   for (const [condition, posix] of Object.entries(POSIX)) {
     if (first.endsWith(`: ${posix.phrase}`)) return fsError(path, condition as FsCondition)
   }

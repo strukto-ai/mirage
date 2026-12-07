@@ -1369,7 +1369,8 @@
    },
    "typescript_only": {
     "versionSortConfig": "The version-sort configuration is read once: Python's _version_sort carries functools.cache, and TypeScript keeps the value in this binding.",
-    "oneOf": "A scanned word is checked against its union here; Python's enums refuse an unknown word when the scan's value is built from them."
+    "oneOf": "A scanned word is checked against its union here; Python's enums refuse an unknown word when the scan's value is built from them.",
+    "isLsError": "TypeScript recognizes EIO by its code alongside walk errors. Python catches its native OSError at the same sites."
    }
   },
   "server/workers/http": {

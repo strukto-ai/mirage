@@ -13,10 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { checkOnPause, requireId } from '@struktoai/mirage-core/machine/config'
+import { logger } from '@struktoai/mirage-core/machine/handle'
 import { registerMachine } from '@struktoai/mirage-core/machine/registry'
+import type { MachineFinding } from '@struktoai/mirage-core/execution/machine/types'
 import type { ConfigFields } from '@struktoai/mirage-core/runtime/config'
 import { DockerConfig } from './config.ts'
-import { notRunningHint } from '@struktoai/mirage-core/machine/constants'
+import {
+  CHECK_WAIT_SECONDS,
+  DOCTOR_WAIT_SECONDS,
+  notRunningHint,
+} from '@struktoai/mirage-core/machine/constants'
+import { abortable } from '@struktoai/mirage-core/utils/abort'
 import { CONTAINER_GONE, DOCKER_HINT, ON_PAUSE, PAUSED_STATE, RUNNING_STATE } from './constants.ts'
 import { reportedState } from '../program.ts'
 import { ProgramMachine } from '../transport.ts'
@@ -57,14 +64,45 @@ export class DockerMachine extends ProgramMachine<DockerConfig> {
     return [['exec', '-i'], [this.config.container]]
   }
 
+  private async containerState(signal?: AbortSignal): Promise<string> {
+    const status = await abortable(
+      this.programAnswer(['inspect', '--format', '{{json .State}}', this.config.container], signal),
+      signal,
+    )
+    return reportedState(status, 'docker inspect', ['Status'])
+  }
+
   async connect(): Promise<void> {
     const container = this.config.container
-    const status = await this.programAnswer(['inspect', '--format', '{{json .State}}', container])
-    const state = reportedState(status, 'docker inspect', ['Status'])
-    if (state === PAUSED_STATE) await this.changeState(['unpause', container])
-    else if (state !== RUNNING_STATE)
+    const state = await this.containerState()
+    if (state === PAUSED_STATE) {
+      await this.changeState(['unpause', container])
+    } else if (state !== RUNNING_STATE)
       throw new Error(notRunningHint('container', container, state, {}))
     this.reached = true
+  }
+
+  private async requireRunning(seconds: number): Promise<void> {
+    const state = await this.containerState(AbortSignal.timeout(seconds * 1000))
+    const container = this.config.container
+    if (state === PAUSED_STATE) throw new Error(`container ${container} is paused`)
+    if (state !== RUNNING_STATE) throw new Error(notRunningHint('container', container, state, {}))
+  }
+
+  override async check(): Promise<boolean> {
+    await this.requireRunning(CHECK_WAIT_SECONDS)
+    return this.checkLine(false)
+  }
+
+  override async doctor(): Promise<MachineFinding[]> {
+    try {
+      await this.requireRunning(DOCTOR_WAIT_SECONDS)
+    } catch (error) {
+      logger.debug?.(`${this.machine.toString()}: doctor: not reached: ${String(error)}`)
+      const detail = error instanceof Error ? error.message || error.name : String(error) || 'Error'
+      return [{ name: this.machine, check: 'reachable', state: 'failed', detail, fix: null }]
+    }
+    return this.doctorLine(false)
   }
 
   /** Whether the config says `onPause: 'pause'`. */

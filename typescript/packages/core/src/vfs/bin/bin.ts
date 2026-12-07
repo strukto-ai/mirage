@@ -17,7 +17,7 @@ import { read as binRead } from '../../core/bin/read.ts'
 import { readdir as binReaddir } from '../../core/bin/readdir.ts'
 import { refuse } from '../../core/bin/refuse.ts'
 import { stat as binStat } from '../../core/bin/stat.ts'
-import { isEnoent, isFsError } from '../../errors/fs.ts'
+import { isEnoent, isMissError } from '../../errors/fs.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { DirListing, VFSName } from '../../types.ts'
@@ -104,7 +104,7 @@ export class BinViewVFS extends BaseVFS {
     try {
       listed = await vfs.readdir(spec)
     } catch (err) {
-      if (!isFsError(err)) throw err
+      if (!isMissError(err)) throw err
       console.debug(`nothing beneath ${path.virtual}: ${String(err)}`)
       return mine
     }

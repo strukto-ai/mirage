@@ -22,6 +22,7 @@ export {
   lineFacts,
 } from './constants.ts'
 export {
+  deniesByCommand,
   execs,
   isTool,
   lookup,
