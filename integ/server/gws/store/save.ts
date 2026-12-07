@@ -373,7 +373,7 @@ export interface Rows {
     domain: string | null
     seq: number
   }[]
-  docs: { tenant: string; id: string; title: string }[]
+  docs: { tenant: string; id: string; title: string; revision: number }[]
   docTabs: {
     tenant: string
     documentId: string
@@ -637,7 +637,7 @@ export function buildRows(tenant: string, st: GwsState): Rows {
   // Pre-order, so `seq` puts a parent before its children and loadState
   // can rebuild the tree in one pass.
   for (const [id, doc] of st.docs) {
-    rows.docs.push({ tenant, id, title: doc.title })
+    rows.docs.push({ tenant, id, title: doc.title, revision: doc.revision })
     let docTabSeq = 0
     const emit = (tabs: DocTab[], parentTabId: string | null): void => {
       for (const tab of tabs) {

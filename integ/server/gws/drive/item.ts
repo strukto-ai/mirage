@@ -64,7 +64,7 @@ export function pushRevision(item: DriveItem): void {
 // coupling between Drive and the editors.
 export function autoLink(st: GwsState, item: DriveItem): void {
   if (item.mimeType === DOC_MIME && !st.docs.has(item.id)) {
-    st.docs.set(item.id, { title: item.name, tabs: [initialDocTab()] })
+    st.docs.set(item.id, { title: item.name, tabs: [initialDocTab()], revision: 0 })
   } else if (item.mimeType === SHEET_MIME && !st.sheets.has(item.id)) {
     st.sheets.set(item.id, { title: item.name, tabs: [newTab(0, 'Sheet1')], nextSheetId: 1 })
   } else if (item.mimeType === SLIDE_MIME && !st.presentations.has(item.id)) {

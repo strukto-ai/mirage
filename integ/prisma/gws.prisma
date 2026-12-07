@@ -233,9 +233,12 @@ model Permission {
 // A Doc's flat text is authoritative; the Document body JSON is rebuilt from
 // it on read, so there is no paragraph table.
 model Doc {
-  tenant String
-  id     String
-  title  String
+  tenant   String
+  id       String
+  title    String
+  // How many batches have changed it: its revisionId is rev-<revision>, which
+  // a batch's writeControl.requiredRevisionId must name.
+  revision Int    @default(0)
 
   file DriveFile @relation(fields: [tenant, id], references: [tenant, id])
   tabs DocTab[]

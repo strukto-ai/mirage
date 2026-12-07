@@ -107,6 +107,7 @@ export interface DocTab {
 export interface DocBody {
   title: string
   tabs: DocTab[]
+  revision: number
 }
 
 export interface GmailAttachment {

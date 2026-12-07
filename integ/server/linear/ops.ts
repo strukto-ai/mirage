@@ -18,6 +18,7 @@ import type {
   Cycle,
   Document,
   Issue,
+  IssueHistory,
   IssueRelation,
   Label,
   Project,
@@ -37,6 +38,7 @@ import {
   connection,
   cycleNode,
   documentNode,
+  historyNode,
   issueDescription,
   issueNode,
   issueTitle,
@@ -53,6 +55,7 @@ import {
   COMMENT,
   CYCLE,
   DOCUMENT,
+  HISTORY,
   ISSUE,
   LABEL,
   PROJECT,
@@ -263,6 +266,47 @@ export const issue: Op = async (ctx, vars) => {
   return dataReply({ issue: issueNode(refs, row, labelsOf(links, row.id)) })
 }
 
+// One comment by its id, with its issue, as Linear's comment(id:) answers.
+export const commentById: Op = async (ctx, vars) => {
+  const id = idOf(pyDictOr(vars).id)
+  const row =
+    id === null
+      ? null
+      : one<Comment>(ctx.sql, `${COMMENT} WHERE tenant = ? AND id = ?`, ctx.tenant, id)
+  if (row === null) return dataReply({ comment: null })
+  const refs = await loadRefs(ctx.sql, ctx.tenant)
+  const parent = await issueById(ctx, row.issueId)
+  const node = commentNode(refs, row) as Record<string, JsonValue>
+  return dataReply({
+    comment: {
+      ...node,
+      issue: parent === null ? null : { id: parent.id, identifier: parent.identifier },
+    },
+  })
+}
+
+// An issue's moves from state to state, in the order they were made.
+export const issueHistory: Op = async (ctx, vars) => {
+  const row = await issueById(ctx, idOf(pyDictOr(vars).issueId ?? pyDictOr(vars).id))
+  if (row === null) return dataReply({ issue: null })
+  const moves = all<IssueHistory>(
+    ctx.sql,
+    `${HISTORY} WHERE tenant = ? AND issueId = ? ORDER BY seq ASC`,
+    ctx.tenant,
+    row.id,
+  )
+  const refs = await loadRefs(ctx.sql, ctx.tenant)
+  return dataReply({
+    issue: {
+      id: row.id,
+      history: connection(
+        moves.map((move) => historyNode(refs, move)),
+        vars,
+      ),
+    },
+  })
+}
+
 export const issueComments: Op = async (ctx, vars) => {
   const rows = all<Comment>(
     ctx.sql,
@@ -326,6 +370,46 @@ async function holderOf(ctx: Parameters<Op>[0]): Promise<User | undefined> {
 // A write's time: the one the goldens spell, or the clock's once it runs.
 const stampOf = (ctx: Parameters<Op>[0]): string =>
   ctx.clock.running ? ctx.clock.nowIso() : WRITE_STAMP
+
+// The state an issue is in, for its history: the id a read renders, and
+// none for a stored value that is no id. Unlike refValue it never raises on
+// a list or dict the inbox kept, so recording a move cannot fail the write
+// that repairs one, nor a duplicate relation after its rows are written.
+function stateOf(issue: Issue): string | null {
+  const map = readRaw(issue.raw)
+  const state = 'stateId' in map ? map.stateId : issue.stateId
+  return typeof state === 'string' ? state : null
+}
+
+// Note a move of an issue's state in its history, unless it stays put.
+async function recordMove(
+  ctx: Parameters<Op>[0],
+  issueId: string,
+  from: string | null,
+  to: string | null,
+): Promise<void> {
+  if (from === to) return
+  const seq =
+    one<{ n: number }>(
+      ctx.sql,
+      'SELECT COUNT(*) AS n FROM IssueHistory WHERE tenant = ? AND issueId = ?',
+      ctx.tenant,
+      issueId,
+    )?.n ?? 0
+  exec(
+    ctx.sql,
+    'INSERT INTO IssueHistory (tenant, id, issueId, fromStateId, toStateId, actorId, createdAt, seq) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ctx.tenant,
+    `${issueId}-move-${String(seq + 1)}`,
+    issueId,
+    from,
+    to,
+    (await holderOf(ctx))?.id ?? null,
+    stampOf(ctx),
+    seq,
+  )
+}
 
 // A key that is no one's reads as the first user's.
 export const viewer: Op = async (ctx) => {
@@ -571,6 +655,7 @@ export const issueUpdate: Op = async (ctx, vars) => {
   )
     return errorsReply('missing duplicate relation')
   const raw = readRaw(row.raw)
+  const before = stateOf(row)
   const sets = ['updatedAt = ?']
   const values: SQLInputValue[] = [stampOf(ctx)]
   for (const key of UPDATABLE) {
@@ -600,15 +685,29 @@ export const issueUpdate: Op = async (ctx, vars) => {
     ctx.tenant,
     row.id,
   )
+  if ('stateId' in input) {
+    const after = await issueById(ctx, row.id)
+    await recordMove(ctx, row.id, before, after === null ? null : stateOf(after))
+  }
   return dataReply({
     issueUpdate: { success: true, issue: { id: row.id, identifier: row.identifier } },
   })
 }
 
+// A reply names the comment it answers as parentId, and lands on that
+// comment's issue, so it may leave issueId out.
 export const commentCreate: Op = async (ctx, vars) => {
   const input = pyDictOr(pyDictOr(vars).input)
-  const row = await issueById(ctx, idOf(input.issueId))
+  const parentId = idOf(input.parentId)
+  const parent =
+    parentId === null
+      ? null
+      : one<Comment>(ctx.sql, `${COMMENT} WHERE tenant = ? AND id = ?`, ctx.tenant, parentId)
+  if (parentId !== null && parent === null) return errorsReply('comment not found')
+  const row = await issueById(ctx, idOf(input.issueId) ?? parent?.issueId ?? null)
   if (row === null) return errorsReply('issue not found')
+  if (parent !== null && parent.issueId !== row.id)
+    return errorsReply('the parent comment is on another issue')
   const id = ctx.minter.mint('cmt')
   const stamp = stampOf(ctx)
   const identifier = row.identifier
@@ -623,8 +722,8 @@ export const commentCreate: Op = async (ctx, vars) => {
     )?.n ?? 0
   exec(
     ctx.sql,
-    'INSERT INTO Comment (tenant, id, issueId, body, raw, url, createdAt, updatedAt, userId, seq) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO Comment (tenant, id, issueId, body, raw, url, createdAt, updatedAt, userId, ' +
+      'parentId, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ctx.tenant,
     id,
     row.id,
@@ -634,6 +733,7 @@ export const commentCreate: Op = async (ctx, vars) => {
     stamp,
     stamp,
     (await holderOf(ctx))?.id ?? null,
+    parentId,
     seq,
   )
   return dataReply({
@@ -820,6 +920,7 @@ export const createRelation: Op = async (ctx, vars) => {
       ctx.tenant,
       source.id,
     )
+    await recordMove(ctx, source.id, stateOf(source), stateId)
   }
   return dataReply({
     issueRelationCreate: { success: true, issueRelation: await relationNode(ctx, row) },
@@ -844,6 +945,7 @@ export const deleteRelation: Op = async (ctx, vars) => {
         ctx.tenant,
         row.issueId,
       )
+      await recordMove(ctx, row.issueId, stateOf(source), row.previousStateId)
     }
   }
   changeOne(ctx.sql, 'DELETE FROM IssueRelation WHERE tenant = ? AND id = ?', ctx.tenant, row.id)
@@ -873,6 +975,8 @@ export const OPS = new Map<string, Op>(
     teamdocuments: teamDocuments,
     issue,
     issuecomments: issueComments,
+    issuehistory: issueHistory,
+    comment: commentById,
     issuelookup: issueLookup,
     userlookup: userLookup,
     viewer,

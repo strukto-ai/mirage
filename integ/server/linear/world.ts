@@ -51,7 +51,10 @@ export const ISSUE =
   'raw, seq, (SELECT p.identifier FROM Issue p WHERE p.tenant = Issue.tenant AND ' +
   'p.id = Issue.parentId) AS parentKey FROM Issue'
 export const COMMENT =
-  'SELECT tenant, id, issueId, body, raw, url, createdAt, updatedAt, userId, seq FROM Comment'
+  'SELECT tenant, id, issueId, body, raw, url, createdAt, updatedAt, userId, parentId, seq ' +
+  'FROM Comment'
+export const HISTORY =
+  'SELECT tenant, id, issueId, fromStateId, toStateId, actorId, createdAt, seq FROM IssueHistory'
 export const RELATION =
   'SELECT tenant, id, issueId, relatedIssueId, type, previousStateId, seq FROM IssueRelation'
 

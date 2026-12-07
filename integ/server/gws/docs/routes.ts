@@ -67,7 +67,8 @@ export function docsRoutes(): KitRoute<C>[] {
       (ctx) => {
         const id = idVerbOf(ctx.params.target ?? '', 'batchUpdate')
         if (id === null) return unknownRoute('POST', ctx.url.pathname)
-        return docsBatchUpdate(ctx.db, id, asObjArr(asObj(ctx.json()).requests))
+        const body = asObj(ctx.json())
+        return docsBatchUpdate(ctx.db, id, asObjArr(body.requests), body.writeControl)
       },
       { write: true },
     ),

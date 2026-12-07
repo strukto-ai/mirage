@@ -17,6 +17,7 @@ import type {
   Cycle,
   Document,
   Issue,
+  IssueHistory,
   Label,
   Project,
   Team,
@@ -239,6 +240,18 @@ export function commentNode(refs: Refs, comment: Comment): JsonValue {
     createdAt: comment.createdAt,
     updatedAt: comment.updatedAt,
     user: userRef(refs, comment.userId),
+    parent: comment.parentId === null ? null : { id: comment.parentId },
+  }
+}
+
+// One move of an issue's state, as Linear's IssueHistory answers it.
+export function historyNode(refs: Refs, move: IssueHistory): JsonValue {
+  return {
+    id: move.id,
+    createdAt: move.createdAt,
+    fromState: stateRef(refs, move.fromStateId),
+    toState: stateRef(refs, move.toStateId),
+    actor: userRef(refs, move.actorId),
   }
 }
 

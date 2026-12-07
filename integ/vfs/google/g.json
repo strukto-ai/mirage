@@ -24,7 +24,7 @@
       "command": "gws docs write --document doc00000000000000000000000000000000000000001 --text 'hello gdoc'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"replies\":[{}]}",
+        "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"replies\":[{}],\"writeControl\":{\"requiredRevisionId\":\"rev-1\"}}",
         "stderr": ""
       }
     },
@@ -38,7 +38,7 @@
       "command": "gws docs documents get --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"title\":\"Notes\",\"body\":{\"content\":[{\"startIndex\":1,\"endIndex\":1,\"sectionBreak\":{\"sectionStyle\":{\"columnSeparatorStyle\":\"NONE\",\"contentDirection\":\"LEFT_TO_RIGHT\",\"sectionType\":\"CONTINUOUS\"}}},{\"startIndex\":1,\"endIndex\":12,\"paragraph\":{\"elements\":[{\"startIndex\":1,\"endIndex\":12,\"textRun\":{\"content\":\"hello gdoc\\n\",\"textStyle\":{}}}],\"paragraphStyle\":{\"namedStyleType\":\"NORMAL_TEXT\",\"direction\":\"LEFT_TO_RIGHT\"}}}]},\"revisionId\":\"rev-0\"}",
+        "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"title\":\"Notes\",\"body\":{\"content\":[{\"startIndex\":1,\"endIndex\":1,\"sectionBreak\":{\"sectionStyle\":{\"columnSeparatorStyle\":\"NONE\",\"contentDirection\":\"LEFT_TO_RIGHT\",\"sectionType\":\"CONTINUOUS\"}}},{\"startIndex\":1,\"endIndex\":12,\"paragraph\":{\"elements\":[{\"startIndex\":1,\"endIndex\":12,\"textRun\":{\"content\":\"hello gdoc\\n\",\"textStyle\":{}}}],\"paragraphStyle\":{\"namedStyleType\":\"NORMAL_TEXT\",\"direction\":\"LEFT_TO_RIGHT\"}}}]},\"revisionId\":\"rev-1\"}",
         "stderr": ""
       }
     },
@@ -52,7 +52,7 @@
       "command": "gws docs documents batchUpdate --params '{\"documentId\": \"doc00000000000000000000000000000000000000001\"}' --json '{\"requests\": [{\"replaceAllText\": {\"containsText\": {\"text\": \"hello\"}, \"replaceText\": \"HELLO\"}}]}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"replies\":[{\"replaceAllText\":{\"occurrencesChanged\":1}}]}",
+        "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"replies\":[{\"replaceAllText\":{\"occurrencesChanged\":1}}],\"writeControl\":{\"requiredRevisionId\":\"rev-2\"}}",
         "stderr": ""
       }
     },
