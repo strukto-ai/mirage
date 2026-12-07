@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 const modules = {
   pyodide: '../src/runtime/python/pyodide/py/execution.py',
   quickjs_shim: '../../../../python/mirage/runtime/js/quickjs/shim.js',
+  sync_guest: '../../../../python/mirage/machine/sync/guest.py.txt',
 }
 const output = new URL('../src/generated/', import.meta.url)
 mkdirSync(output, { recursive: true })

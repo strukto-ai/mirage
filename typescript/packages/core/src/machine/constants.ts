@@ -651,6 +651,7 @@ export const SYNC_HOME = '.mirage/sync'
 export const SYNC_ADMISSION = 'state/admission'
 export const SYNC_TRANSFERS = 'transfers'
 export const SYNC_PART_BYTES = 4 * 1024 * 1024
+export const SYNC_FENCED_MARK = '\x1emirage-fenced'
 
 // Every program runs as a child of this wrapper, which outlives it to say
 // how it ended, since an exec holds on while anything the program started
@@ -709,6 +710,28 @@ export const RUN_WRAPPER_JOINED = RUN_WRAPPER.replace('exec 2>&6 6>&-; ', 'exec 
 // run's own word, the three words a program it cannot run is reported in,
 // and the tag's assignment.
 export const RUN_PROGRAM_AT = 11
+
+// The helper shell joins its parent (the future program) before it reads
+// admission. Once admission closes, a delayed run is either already in the
+// group or cannot execute user code.
+const STRICT_CGROUP_JOIN =
+  'fence() { printf "\\036mirage-fenced %s\\n" "$2" >&6; exit 125; }; ' +
+  'case "$1" in /sys/fs/cgroup/*) ;; *) fence "$@";; esac; ' +
+  CGROUP_JOIN.trimEnd().slice(0, -1) +
+  ' || fence "$@"; ' +
+  'grep -Fxq "0::${1#/sys/fs/cgroup}" "/proc/$PPID/cgroup" || fence "$@"; ' +
+  'printf "open %s\\n" "$4" | cmp -s - "$3" || fence "$@"; '
+
+export const STRICT_RUN_WRAPPER = RUN_WRAPPER.replace(CGROUP_JOIN, () => STRICT_CGROUP_JOIN)
+  .replace('sh "$1" || exit $?; ', 'sh "$1" "$2" "$7" "$8" || exit $?; ')
+  .replace('"$5" "$7"; ', '"$5" "$9"; ')
+  .replace('shift 6; exec "$@"', 'shift 8; exec "$@"')
+
+export const STRICT_RUN_WRAPPER_JOINED = STRICT_RUN_WRAPPER.replace(
+  'exec 2>&6 6>&-; ',
+  'exec 2>&1 6>&-; ',
+)
+export const STRICT_RUN_PROGRAM_AT = RUN_PROGRAM_AT + 2
 
 // The marks ahead of the pid line and the exit line the wrapper writes on
 // stderr, a record separator first so no program's output starts with it.
@@ -1004,6 +1027,24 @@ export function runArgv(
     `${PROCESS}=${tag}`,
     ...argv,
   ]
+}
+
+/**
+ * Wrap an enrolled run with its admission fence. Mirrors Python's `strict_run_argv`.
+ */
+export function strictRunArgv(
+  tag: string,
+  nonce: string,
+  argv: readonly string[],
+  admission: string,
+  generation: number,
+  missing: readonly [string, string, string] = ['', 'command not found', ''],
+  joined = false,
+  umask: number | null = null,
+): string[] {
+  const prefix = runArgv(tag, nonce, [], missing, joined, umask, runCgroup(tag, nonce))
+  prefix[2] = joined ? STRICT_RUN_WRAPPER_JOINED : STRICT_RUN_WRAPPER
+  return [...prefix, admission, String(generation), ...argv]
 }
 
 /**
