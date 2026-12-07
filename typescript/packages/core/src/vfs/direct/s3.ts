@@ -21,7 +21,8 @@ import { S3_FAMILY_RENAME, S3Config as S3CoreConfigSchema } from '../s3/config.t
 import { S3VFS as CoreS3VFS, declaredEndpoint } from '../s3/s3.ts'
 import { s3StorageLocation } from '../s3/storage_id.ts'
 import type { RedactedSchema } from '../secrets.ts'
-import { FIELD_NORMALIZERS, secretStr, z } from '../secrets.ts'
+import * as z from 'zod'
+import { FIELD_NORMALIZERS, secretStr } from '../secrets.ts'
 import type { ConfigState } from '../types.ts'
 
 export interface S3Config extends S3CoreConfig {

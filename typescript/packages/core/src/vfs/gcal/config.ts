@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from 'zod'
+import * as z from 'zod'
 import { GoogleConfig } from '../../core/google/config.ts'
 import { TimeRangeConfig, orderedTimes } from '../../core/time_config.ts'
 import type { ConfigOf } from '../secrets.ts'

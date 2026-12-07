@@ -21,7 +21,7 @@ import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import { isConfigPointer } from '@struktoai/mirage-core/secrets/sources'
 import type { ResolvedSecret } from '@struktoai/mirage-core/secrets/types'
 import type { JsonValue } from '@struktoai/mirage-core/types'
-import { z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 import { checkConfig } from '../schemas.ts'
 
 /** The `strukto` secrets source's config: the fields of each saved entry a workspace's config names, the sealed ones opened. */

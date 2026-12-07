@@ -15,7 +15,8 @@
 import { TimeoutConfig } from '../../core/api/config.ts'
 import { normalizeKeyPrefix } from '../../utils/key_prefix.ts'
 import type { ConfigOf, RedactedSchema } from '../secrets.ts'
-import { parseConfigWithSchema, redactedConfigDump, secretStr, z } from '../secrets.ts'
+import * as z from 'zod'
+import { parseConfigWithSchema, redactedConfigDump, secretStr } from '../secrets.ts'
 
 export const HF_ENDPOINT = 'https://huggingface.co'
 

@@ -16,6 +16,16 @@ const SORT_COMPARATOR_SELECTOR = {
     'Pass a comparator to .sort(); the default orders by UTF-16 code unit and diverges from Python on astral characters (#370). Use compareCodePoints for strings.',
 }
 
+// `import { z } from 'zod'` names zod's whole namespace as a value, so a
+// bundler keeps every member of it, all of zod's locales included: 269 KB of
+// the Worker the Cloudflare upload limit counts. `import * as z` keeps only
+// what is read.
+const ZOD_NAMESPACE_SELECTOR = {
+  selector:
+    "ImportDeclaration[source.value='zod'][importKind='value'] > ImportSpecifier[imported.name='z'][importKind='value']",
+  message: "Import zod as `import * as z from 'zod'`; a named z keeps all of zod in a bundle.",
+}
+
 const FLAG_BAG_MESSAGE =
   'Read flags through FlagView (new FlagView(ctx.flags, specOf(name))), not the flag bag directly.'
 
@@ -189,14 +199,19 @@ export default tseslint.config(
     files: ['packages/*/src/**/*.ts', 'scripts/**/*.ts'],
     ignores: ['packages/*/src/**/*.test.ts'],
     rules: {
-      'no-restricted-syntax': ['error', SORT_COMPARATOR_SELECTOR],
+      'no-restricted-syntax': ['error', SORT_COMPARATOR_SELECTOR, ZOD_NAMESPACE_SELECTOR],
     },
   },
   {
     files: ['packages/*/src/commands/**/*.ts'],
     ignores: ['packages/*/src/commands/**/*.test.ts', ...FLAG_BAG_EXEMPT],
     rules: {
-      'no-restricted-syntax': ['error', SORT_COMPARATOR_SELECTOR, ...FLAG_BAG_SELECTORS],
+      'no-restricted-syntax': [
+        'error',
+        SORT_COMPARATOR_SELECTOR,
+        ZOD_NAMESPACE_SELECTOR,
+        ...FLAG_BAG_SELECTORS,
+      ],
     },
   },
   {

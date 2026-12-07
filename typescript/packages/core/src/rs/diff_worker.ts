@@ -1,6 +1,6 @@
 import { openStream, type OpenStream } from './stream.ts'
 import { StreamRefusal } from './errors.ts'
-import { z } from 'zod'
+import * as z from 'zod'
 
 const Options = z.object({
   mode: z.enum(['normal', 'unified', 'ed', 'context', 'rcs', 'sides', 'merged']),

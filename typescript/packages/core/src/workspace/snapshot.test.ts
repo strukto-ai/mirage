@@ -16,7 +16,7 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { z } from 'zod'
+import * as z from 'zod'
 import type { NOOPAccessor } from '../accessor/base.ts'
 import { IndexType, type RedisIndexConfig } from '../cache/index/config.ts'
 import {

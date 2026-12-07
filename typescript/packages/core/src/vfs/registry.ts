@@ -20,7 +20,8 @@ import { compareCodePoints } from '../utils/sort.ts'
 import type { BaseVFS } from './base.ts'
 import { VFSConfigError } from './errors.ts'
 import type { RAMVFSOptions } from './ram/ram.ts'
-import { parseConfigWithSchema, refuseUnknownKeys, z } from './secrets.ts'
+import * as z from 'zod'
+import { parseConfigWithSchema, refuseUnknownKeys } from './secrets.ts'
 
 /**
  * Construct a VFS by registry name. Mirrors Python's

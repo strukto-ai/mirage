@@ -14,7 +14,8 @@
 
 import { TimeoutConfig } from '../api/config.ts'
 import type { ConfigOf } from '../../vfs/secrets.ts'
-import { secretStr, z } from '../../vfs/secrets.ts'
+import * as z from 'zod'
+import { secretStr } from '../../vfs/secrets.ts'
 import { API_BASE } from './constants.ts'
 
 /**

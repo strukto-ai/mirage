@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TimeoutConfig } from '../../core/api/config.ts'
-import { FIELD_NORMALIZERS, secretSchema, secretStr, z } from '../secrets.ts'
+import * as z from 'zod'
+import { FIELD_NORMALIZERS, secretSchema, secretStr } from '../secrets.ts'
 
 export interface BoxConfig {
   timeout?: number

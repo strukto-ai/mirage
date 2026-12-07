@@ -37,10 +37,10 @@ import {
   IOResult,
   type PathSpec,
   Workspace,
-  z,
   type CommandFnResult,
 } from '@struktoai/mirage-node'
 import type { NOOPAccessor } from '@struktoai/mirage-core/accessor/base'
+import * as z from '@struktoai/mirage-core/zod'
 
 const PagerConfigSchema = z.strictObject({ account: z.enum(['engineering', 'support']) })
 type PagerConfig = z.infer<typeof PagerConfigSchema>
@@ -455,7 +455,8 @@ A snapshot saves a typed CLI install by its spec name. A Zod object
 `secretStr()`:
 
 ```typescript
-import { secretStr, z } from '@struktoai/mirage-node'
+import { secretStr } from '@struktoai/mirage-node'
+import * as z from '@struktoai/mirage-core/zod'
 
 const ConfigSchema = z.object({ token: secretStr(), account: z.string() })
 ```

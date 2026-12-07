@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import { CHUNK_SIZE } from './cooperative.ts'
 import { CAPACITY } from './pipe.ts'
 

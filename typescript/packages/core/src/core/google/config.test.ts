@@ -15,7 +15,8 @@
 import { describe, expect, it } from 'vitest'
 import { errorSummary } from '../../secrets/summary.ts'
 import { GCalConfig } from '../../vfs/gcal/config.ts'
-import { parseConfigWithSchema, redactedConfigDump, REDACTED_SECRET, z } from '../../vfs/secrets.ts'
+import * as z from 'zod'
+import { parseConfigWithSchema, redactedConfigDump, REDACTED_SECRET } from '../../vfs/secrets.ts'
 import { GoogleConfig } from './config.ts'
 
 describe('GoogleConfig', () => {

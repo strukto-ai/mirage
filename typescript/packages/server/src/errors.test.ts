@@ -14,7 +14,7 @@
 
 import { POSIX } from '@struktoai/mirage-core/errors/posix'
 import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
-import { z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 import { describe, expect, it } from 'vitest'
 import {
   ERRNO_CODE,

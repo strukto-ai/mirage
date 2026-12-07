@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from 'zod'
+import * as z from 'zod'
 import { HEADER_NAME, HEADER_VALUE } from '../api/constants.ts'
 import type { ConfigOf } from '../../vfs/secrets.ts'
 import { parseConfigWithSchema, secretStr } from '../../vfs/secrets.ts'

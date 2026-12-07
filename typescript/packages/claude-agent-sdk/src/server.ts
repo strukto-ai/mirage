@@ -15,7 +15,7 @@
 import { VERSION } from '@struktoai/mirage-core/version'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
-import { z } from 'zod'
+import * as z from 'zod'
 import {
   MirageToolOperations,
   type MirageToolOperationsOptions,

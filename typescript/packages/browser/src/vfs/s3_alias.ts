@@ -15,11 +15,11 @@
 import { TimeoutConfig } from '@struktoai/mirage-core/core/api/config'
 import type { S3Config } from '@struktoai/mirage-core/vfs/s3/config'
 import type { ConfigOf, RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 import {
   FIELD_NORMALIZERS,
   redactedConfigDump,
   secretSchema,
-  z,
 } from '@struktoai/mirage-core/vfs/secrets'
 import type { ConfigState } from '@struktoai/mirage-core/vfs/types'
 import type { S3BrowserPresignedUrlProvider } from './s3/config.ts'

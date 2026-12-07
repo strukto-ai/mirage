@@ -14,9 +14,9 @@
 
 // Through core's re-export, never a direct 'zod' import: a second zod
 // instance makes every ZodObject here structurally unrelated to core's
-// (see VFS/secrets.ts), which still type-checks but takes minutes
+// (see core's zod.ts), which still type-checks but takes minutes
 // and defeats the registry's nominal ZodType pairing.
-import { z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 
 // The AWS and 1Password configs are core's, shared with the runtimes
 // that read those stores without their SDKs' node installs.

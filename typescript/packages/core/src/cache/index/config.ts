@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from 'zod'
+import * as z from 'zod'
 import { ContentType, FileStat, FileType } from '../../types.ts'
 import type { ConfigOf } from '../../vfs/secrets.ts'
 import { parseConfigWithSchema, refuseRepeatedFields } from '../../vfs/secrets.ts'

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from 'zod'
+import * as z from 'zod'
 import { MsGraphConfig, optionalText, resolveMsGraphConfig } from '../core/msgraph/config.ts'
 import { stripSlash } from '../utils/slash.ts'
 import { Accessor } from './base.ts'

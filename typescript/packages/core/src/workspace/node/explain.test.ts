@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { z } from 'zod'
+import * as z from 'zod'
 import type { Context } from '../../commands/config.ts'
 import { setExplaining, setDecisionSink } from '../../context/session_context.ts'
 import type {

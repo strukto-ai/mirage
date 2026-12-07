@@ -26,9 +26,9 @@ import {
   Argument,
   RAMVFS,
   Workspace,
-  z,
   type CommandFnResult,
 } from '@struktoai/mirage-node'
+import * as z from '@struktoai/mirage-core/zod'
 
 const PagerConfigSchema = z.object({ account: z.enum(['engineering', 'support']) })
 type PagerConfig = z.infer<typeof PagerConfigSchema>

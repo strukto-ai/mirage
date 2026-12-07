@@ -15,7 +15,8 @@ search.
 
 ```ts
 import { Accessor, BaseVFS, FileStat, type PathSpec, Workspace } from '@struktoai/mirage-node'
-import { parseConfigWithSchema, secretStr, z } from '@struktoai/mirage-core/vfs/secrets'
+import { parseConfigWithSchema, secretStr } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 
 const JiraConfigSchema = z.object({ site: z.string(), token: secretStr() })
 

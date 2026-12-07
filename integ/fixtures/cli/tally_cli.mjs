@@ -1,4 +1,5 @@
-import { CLI, CLIHandler, CommandSpec, IOResult, Argument, z } from '@struktoai/mirage-core'
+import { CLI, CLIHandler, CommandSpec, IOResult, Argument } from '@struktoai/mirage-core'
+import * as z from '@struktoai/mirage-core/zod'
 
 const TallyConfig = z.object({ unit: z.string() })
 

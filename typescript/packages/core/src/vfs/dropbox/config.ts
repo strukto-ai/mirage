@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TimeoutConfig } from '../../core/api/config.ts'
-import { secretSchema, secretStr, z } from '../secrets.ts'
+import * as z from 'zod'
+import { secretSchema, secretStr } from '../secrets.ts'
 
 export interface DropboxConfig {
   timeout?: number

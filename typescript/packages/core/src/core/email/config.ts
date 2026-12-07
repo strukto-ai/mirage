@@ -14,7 +14,8 @@
 
 import { TimeoutConfig } from '../api/config.ts'
 import type { ConfigOf } from '../../vfs/secrets.ts'
-import { parseConfigWithSchema, secretSchema, secretStr, z } from '../../vfs/secrets.ts'
+import * as z from 'zod'
+import { parseConfigWithSchema, secretSchema, secretStr } from '../../vfs/secrets.ts'
 
 // The mount and the himalaya CLI share this schema and its secret markers.
 export const EmailConfig = z

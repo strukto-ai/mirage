@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from 'zod'
+import * as z from 'zod'
 import type { TiDBFilesystemAccessor } from '../../accessor/tidb_filesystem.ts'
 import { boundedMap } from '../../concurrency/limiter.ts'
 import { DEFAULT_TIMEOUT } from '../api/constants.ts'

@@ -5,7 +5,7 @@ import {
   type ToolOutputImage,
   type ToolOutputText,
 } from '@openai/agents'
-import { z } from 'zod'
+import * as z from 'zod'
 import { readWorkspaceFile } from '@struktoai/mirage-core/workspace/tools/read_file'
 
 /**

@@ -14,7 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { z, type util } from 'zod'
+import * as z from 'zod'
+import type { util } from 'zod'
 import { AdmissionRules, type ScopedTree } from '../policy/types.ts'
 import { tree } from '../test-utils.ts'
 import type { Visibility } from '../types.ts'

@@ -15,7 +15,7 @@
 import { Outcome, Scope, type Decision } from '@struktoai/mirage-core/policy/index'
 import type { RouteApp, RouteRequest } from '../routes.ts'
 import type { WorkspaceRegistry } from '../registry.ts'
-import { z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 import { HttpError, validationError } from '../errors.ts'
 import { requireEntry, sessionOf, queryFlag } from './vfs.ts'
 

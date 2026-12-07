@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ConfigOf } from '../../vfs/secrets.ts'
-import { secretStr, z } from '../../vfs/secrets.ts'
+import * as z from 'zod'
+import { secretStr } from '../../vfs/secrets.ts'
 import { TimeoutConfig } from '../api/config.ts'
 
 export const TrelloConfig = z.object({

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from 'zod'
+import * as z from 'zod'
 import { yieldBytes } from '../io/stream.ts'
 import { StreamRefusal } from '../rs/errors.ts'
 import { closeStream, openStream, streamOutputChunks, type OpenStream } from '../rs/stream.ts'

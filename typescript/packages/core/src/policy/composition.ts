@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { util } from 'zod'
-import { z } from 'zod'
+import * as z from 'zod'
 import { units } from '../rs/document.ts'
 import { StreamRefusal } from '../rs/errors.ts'
 import { openStreamSync, type OpenStream } from '../rs/stream.ts'

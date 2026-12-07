@@ -17,7 +17,7 @@
 // Copyright (c) Peter Schilling and contributors.
 // See licenses/third_party/schpet-linear-cli.txt for the permission notice.
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { enoent, isAborting } from '../../errors/fs.ts'
 import { apiRequest } from '../api/client.ts'
