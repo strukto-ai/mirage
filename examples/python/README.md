@@ -2,10 +2,11 @@
 
 Runnable scripts, laid out like the docs: `vfs/` holds one directory per
 backend and `vfs/new/` the custom-VFS examples, `agents/` one per agent
-framework, `machine/` one per machine provider, and `core/`, `cli/`,
-`policy/`, `configuration/`, `integration/`, `notifications/` and `fuse/`
-match the docs sections of the same name. Run them from the repo root with
-the venv interpreter so `.env.development` resolves:
+framework, `machine/` one per machine provider, `search/` an MCP vs
+CLI search benchmark, and `core/`, `cli/`, `policy/`, `configuration/`,
+`integration/`, `notifications/` and `fuse/` match the docs sections of the
+same name. Run them from the repo root with the venv interpreter so
+`.env.development` resolves:
 
 ```bash
 ./python/.venv/bin/python examples/python/vfs/s3/s3.py
