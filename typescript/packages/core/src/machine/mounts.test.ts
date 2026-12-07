@@ -1637,31 +1637,68 @@ describe('MachineMounts', () => {
   const FOREIGN =
     'fake: another sshfs serves /data in this machine; give this workspace a machine of its own\n'
 
-  it('takes back the sshfs a restarted instance of its workspace left', async () => {
-    const first = new FakeMachine('ssh')
+  it.each<MountType>(['ssh', 'mirage'])(
+    'takes back the mount a restarted instance of its workspace left (%s)',
+    async (mountType) => {
+      const first = new FakeMachine(mountType)
+      const one = await workspace(first, [], undefined, undefined, 'w 1').session('agent', {
+        profile: 'agent',
+      })
+      expect((await one.shell('python3 job.py')).exitCode).toBe(0)
+      const stale = first.table.get('/data')?.[0] ?? ''
+      expect(stale).toMatch(/^mirage-w_201\.box-[0-9a-f]{8}-1:\/data$/)
+      expect(first.table.get('/data')?.[1]).toBe(
+        mountType === 'mirage' ? 'fuse.mirage' : 'fuse.sshfs',
+      )
+      // The host restarted: the first instance never closes, and its mount runs on.
+      const second = sharing(first, mountType)
+      const ws = workspace(second, [], undefined, undefined, 'w 1')
+      const two = await ws.session('agent', { profile: 'agent' })
+      expect((await two.shell('python3 job.py')).exitCode).toBe(0)
+      const killed = second.commands.indexOf(killLine(stale))
+      const unmounted = second.commands.indexOf(unmountLine('/data', stale))
+      const ran = second.commands.indexOf('python3 job.py')
+      expect(killed).toBeGreaterThan(-1)
+      expect(killed).toBeLessThan(unmounted)
+      expect(unmounted).toBeLessThan(ran)
+      expect(second.served()).toEqual(['/data', '/my notes'])
+      // A kill the first instance started as it went lands late: it reaches
+      // the mount it named, not the one the second serves the prefix with.
+      const fresh = second.table.get('/data')?.[0] ?? ''
+      expect(fresh).not.toBe(stale)
+      await first.execLine(killLine(stale))
+      expect(second.running.has(fresh)).toBe(true)
+      await ws.close()
+      expect(first.table.size).toBe(0)
+    },
+  )
+
+  it('lets an unanswered kill on restart go at its deadline', async () => {
+    const first = new FakeMachine('mirage')
     const one = await workspace(first, [], undefined, undefined, 'w 1').session('agent', {
       profile: 'agent',
     })
     expect((await one.shell('python3 job.py')).exitCode).toBe(0)
-    const stale = first.table.get('/data')?.[0] ?? ''
-    expect(stale).toMatch(/^mirage-w_201\.box-[0-9a-f]{8}-1:\/data$/)
-    // The host restarted: the first instance never closes, and its sshfs runs on.
-    const second = sharing(first, 'ssh')
+    const second = sharing(first, 'mirage')
+    second.hangKill = true
     const ws = workspace(second, [], undefined, undefined, 'w 1')
     const two = await ws.session('agent', { profile: 'agent' })
-    expect((await two.shell('python3 job.py')).exitCode).toBe(0)
-    const killed = second.commands.indexOf(killLine(stale))
-    expect(killed).toBeGreaterThan(-1)
-    expect(killed).toBeLessThan(second.commands.indexOf(unmountLine('/data', stale)))
-    expect(second.served()).toEqual(['/data', '/my notes'])
-    // A kill the first instance started as it went lands late: it reaches
-    // the sshfs it named, not the one the second serves the prefix with.
-    const fresh = second.table.get('/data')?.[0] ?? ''
-    expect(fresh).not.toBe(stale)
-    await first.execLine(killLine(stale))
-    expect(second.running.has(fresh)).toBe(true)
-    await ws.close()
-    expect(first.table.size).toBe(0)
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const short = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => timeout(ms === UNMOUNT_WAIT_SECONDS * 1000 ? 50 : ms))
+    try {
+      const began = performance.now()
+      const result = await two.shell('python3 job.py')
+      expect(performance.now() - began).toBeLessThan(UNMOUNT_WAIT_SECONDS * 1000)
+      expect(result.exitCode).not.toBe(0)
+      expect(second.killsStopped).toBe(1)
+      expect(second.pipes).toEqual([])
+      expect(second.commands).not.toContain('python3 job.py')
+    } finally {
+      short.mockRestore()
+      await ws.close()
+    }
   })
 
   it('releases the mounts a deleted workspace left', async () => {
