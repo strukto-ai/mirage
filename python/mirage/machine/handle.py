@@ -1016,11 +1016,7 @@ class MachineHandle:
             return False
         if self._stale():
             self._slept()
-        return (
-            not self._connected
-            and self._connecting is None
-            and not self._connect_lock.locked()
-        )
+        return not self._connected and self._connecting is None
 
     async def doctor(self) -> list[MachineFinding]:
         """What the machine has of what Mirage needs there, read and never

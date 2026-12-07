@@ -301,6 +301,7 @@ async def test_a_new_connect_during_cancelled_cleanup_does_not_inherit_cancellat
     )
 
     class CleanupMachine(RecordingMachine):
+        starts_on_connect = True
         attempts = 0
 
         async def connect(self):
@@ -321,6 +322,7 @@ async def test_a_new_connect_during_cancelled_cleanup_does_not_inherit_cancellat
     with pytest.raises(asyncio.CancelledError):
         await first
     await cleaning.wait()
+    assert box.would_wake()
     retry = asyncio.create_task(box.ensure_connected())
     await asyncio.sleep(0)
     finish_cleanup.set()
