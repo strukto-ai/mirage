@@ -29,7 +29,8 @@ const S_IFBLK: u32 = 0o060000;
 const SHORT: Duration = Duration::from_secs(1);
 /// How long they keep one the host said to keep: until it says otherwise.
 const LONG: Duration = Duration::from_secs(86_400);
-/// The bytes of content the client keeps in memory.
+/// The bytes of content the client keeps in memory, and the most its
+/// write buffers hold together.
 const CACHE_BYTES: usize = 256 << 20;
 /// The largest file read whole into the cache; a larger one reads by range.
 const WHOLE_FILE: u64 = 8 << 20;
@@ -981,8 +982,9 @@ impl MirageFs {
         self.shared.arrived.notify_all();
     }
 
-    /// Apply `rewritten` inside a held state lock, dropping cached content
-    /// on open readers and write buffers on opens other than `writer`.
+    /// Apply `rewritten` inside a held state lock, dropping the path's
+    /// whole-file content, cached content on open readers and write
+    /// buffers on opens other than `writer`.
     fn rewritten_in(
         st: &mut State,
         path: &str,
@@ -1001,6 +1003,7 @@ impl MirageFs {
             }
         }
         st.drop_reads(|p| p == path);
+        st.take_content(&path);
     }
 
     /// Have the cached opens of the file a write on this machine changed in
@@ -1347,17 +1350,19 @@ impl MirageFs {
             if let Some(live) = st.opens.get(&fh) {
                 if live.watched || live.detached {
                     st.written.remove(&fh);
-                } else if !data.is_empty()
-                    && let Some(buf) = st.written.get_mut(&fh)
-                {
-                    if offset == buf.len() as u64
-                        && offset
-                            .checked_add(data.len() as u64)
-                            .is_some_and(|end| end <= WHOLE_FILE)
-                    {
-                        buf.extend_from_slice(data);
-                    } else {
-                        st.written.remove(&fh);
+                } else if !data.is_empty() {
+                    let held: usize = st.written.values().map(Vec::len).sum();
+                    if let Some(buf) = st.written.get_mut(&fh) {
+                        if offset == buf.len() as u64
+                            && offset
+                                .checked_add(data.len() as u64)
+                                .is_some_and(|end| end <= WHOLE_FILE)
+                            && held + data.len() <= CACHE_BYTES
+                        {
+                            buf.extend_from_slice(data);
+                        } else {
+                            st.written.remove(&fh);
+                        }
                     }
                 }
             }
@@ -1716,7 +1721,11 @@ impl MirageFs {
         );
         if attrs.size == 0 && attrs.kept {
             let mut st = self.st();
-            if st.opens.get(&fh).is_some_and(|o| !o.watched && !o.detached) {
+            if st
+                .opens
+                .get(&fh)
+                .is_some_and(|o| !o.watched && !o.detached && !o.apart)
+            {
                 st.written.insert(fh, Vec::new());
             }
         }
@@ -1776,7 +1785,8 @@ impl MirageFs {
     }
 
     /// Rename `from` to `to` on the host, carrying cached content across
-    /// the two forgets and inode/open re-keying unless a forget crossed it.
+    /// the two forgets and inode/open re-keying unless a forget crossed it,
+    /// in which case write buffers on both paths are dropped too.
     fn rename_path(&self, from: &str, to: &str, noreplace: bool) -> Result<(), Errno> {
         let asked = self.st().epoch;
         match self.call(
@@ -1788,9 +1798,10 @@ impl MirageFs {
                 let mut notes = Vec::new();
                 {
                     let mut st = self.st();
-                    let carried = (st.epoch == asked).then(|| st.take_content(from)).flatten();
-                    self.shared.forget_in(&mut st, from, &mut notes, false);
-                    self.shared.forget_in(&mut st, to, &mut notes, false);
+                    let crossed = st.epoch != asked;
+                    let carried = (!crossed).then(|| st.take_content(from)).flatten();
+                    self.shared.forget_in(&mut st, from, &mut notes, crossed);
+                    self.shared.forget_in(&mut st, to, &mut notes, crossed);
                     MirageFs::renamed(&mut st, from, to);
                     if let Some(content) = carried {
                         st.store(to, content.version, content.data);
@@ -3950,6 +3961,71 @@ mod tests {
         assert!(!st.content.contains_key("/w/a"));
         assert!(!st.content.contains_key("/w/a.tmp"));
         assert_eq!(st.bytes, 0);
+    }
+
+    #[test]
+    fn a_create_reply_an_inval_crossed_buffers_nothing() {
+        let (fs, mut host) = hosted();
+        let creating = {
+            let fs = fs.clone();
+            std::thread::spawn(move || fs.create_file("/w/a", 0o644, true))
+        };
+        let req = host.next();
+        assert_eq!(req.str("op"), Some("create"));
+        host.send(json!({"push": "inval", "paths": ["/w/a"]}), b"");
+        host.send(
+            json!({"id": req.u64("id"), "fh": 7, "a": {"m": 0o100644, "s": 0, "t": 10.0}, "k": true}),
+            b"",
+        );
+        creating.join().unwrap().unwrap();
+        assert!(locked(&fs.shared.state).written.is_empty());
+    }
+
+    #[test]
+    fn an_inval_during_rename_drops_the_live_write_buffer() {
+        let (fs, mut host) = hosted();
+        let (ino, fh) = create_kept(&fs, &mut host, "/w/a.tmp", 7, 0);
+        assert_eq!(fs.write_at(fh, 0, b"hello"), Ok(()));
+        let write = host.next();
+        host.send(json!({"id": write.u64("id")}), b"");
+        assert_eq!(fs.settle(fh), Ok(()));
+        let renaming = {
+            let fs = fs.clone();
+            std::thread::spawn(move || fs.rename_path("/w/a.tmp", "/w/a", false))
+        };
+        let req = host.next();
+        assert_eq!(req.str("op"), Some("rename"));
+        host.send(json!({"push": "inval", "paths": ["/w/a"]}), b"");
+        host.send(json!({"id": req.u64("id")}), b"");
+        assert_eq!(renaming.join().unwrap(), Ok(()));
+        assert!(locked(&fs.shared.state).written.is_empty());
+        fs.release_open(ino, fh);
+        assert_eq!(host.next().str("op"), Some("release"));
+        assert!(locked(&fs.shared.state).content.is_empty());
+    }
+
+    #[test]
+    fn a_write_drops_whole_file_content_another_open_kept() {
+        let (fs, mut host) = hosted();
+        let (_, fh) = create_kept(&fs, &mut host, "/w/a", 7, 0);
+        let mut st = locked(&fs.shared.state);
+        st.store("/w/a", None, Arc::new(b"old".to_vec()));
+        MirageFs::rewritten_in(&mut st, "/w/a", Some(fh), |_| None);
+        assert!(!st.content.contains_key("/w/a"));
+        assert!(st.written.contains_key(&fh));
+    }
+
+    #[test]
+    fn write_buffers_together_stay_within_the_cache_budget() {
+        let (fs, mut host) = hosted();
+        let (_, fh) = create_kept(&fs, &mut host, "/w/a", 7, 0);
+        locked(&fs.shared.state)
+            .written
+            .insert(u64::MAX, vec![0; CACHE_BYTES - 2]);
+        assert_eq!(fs.write_at(fh, 0, b"hi"), Ok(()));
+        assert_eq!(locked(&fs.shared.state).written[&fh], b"hi");
+        assert_eq!(fs.write_at(fh, 2, b"!"), Ok(()));
+        assert!(!locked(&fs.shared.state).written.contains_key(&fh));
     }
 
     #[test]
