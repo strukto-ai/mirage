@@ -137,12 +137,33 @@ describe('cloneWorkspaceWithOverride', () => {
 
   it.each([['fx'], { fx: 'new' }, { fx: { token: 'new' } }])(
     'refuses override clis of %j',
-    (value) => {
-      expect(() =>
-        overrideClis({ clis: value as unknown as NonNullable<OverrideShape['clis']> }),
-      ).toThrow()
+    async (value) => {
+      await expect(
+        overrideClis({ clis: value as unknown as NonNullable<OverrideShape['clis']> }, undefined),
+      ).rejects.toThrow()
     },
   )
+
+  it('reads a pointer in an override CLI config', async () => {
+    // A CLI's override config is handed to its install as it is, so a
+    // pointer in it is read against the declarations first, as an
+    // override mount's is -- unread, the mapping reached the CLI's config
+    // model in place of the string credential it takes.
+    registerSecrets('acct-cli', AccountConfig, fetchAccount)
+    const declared = { prod: { source: 'acct-cli', config: { account: 'live' } } }
+    const pointer = { from: 'prod', ref: 'bot', key: 'credential' }
+
+    const clis = await overrideClis(
+      {
+        clis: {
+          fx: { cli: 'mcp', machine: 'in_process', config: { token: pointer, team: 'ops' } },
+        },
+      },
+      declared,
+    )
+
+    expect(clis).toEqual({ fx: { token: 'live:bot', team: 'ops' } })
+  })
 
   it('keeps the recorded system_time without one', () => {
     expect(overrideSystemTime(null)).toBeUndefined()

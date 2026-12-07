@@ -24,7 +24,7 @@ import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { coerceWritePolicy } from '@struktoai/mirage-core/workspace/mount/write_policy'
 import { parseCommandLimits } from '@struktoai/mirage-core/policy/builtin/output_cap'
 import type { SecretEntries } from '@struktoai/mirage-core/secrets/config'
-import { resolveSourcesFor } from '@struktoai/mirage-core/secrets/sources'
+import { resolveConfigSecrets, resolveSourcesFor } from '@struktoai/mirage-core/secrets/sources'
 import type { ServerHost } from './routes.ts'
 
 export interface OverrideShape {
@@ -47,13 +47,19 @@ export interface OverrideShape {
 
 /**
  * The configs an override gives CLIs, by name, in place of the ones the
- * source saved with their secrets redacted. Shared by the clone and load
- * entry points, whose `override` takes `clis` entries as a config writes
- * them (`{cli, machine, config}`); the CLI itself is the source's, so only
- * `config` is read. Throws when an entry carries no `config` mapping.
- * Mirrors Python's `override_clis`.
+ * source saved with their secrets redacted, each pointer read against the
+ * declarations the new workspace will run with. Shared by the clone and
+ * load entry points, whose `override` takes `clis` entries as a config
+ * writes them (`{cli, machine, config}`); the CLI itself is the source's,
+ * so only `config` is read. A pointer in it is read the way a yaml CLI's
+ * is, and the declared sources are built only when a config names one.
+ * Throws when an entry carries no `config` mapping. Mirrors Python's
+ * `override_clis`.
  */
-export function overrideClis(override: OverrideShape | null | undefined): CLIOverrides {
+export async function overrideClis(
+  override: OverrideShape | null | undefined,
+  declared: unknown,
+): Promise<CLIOverrides> {
   const value: unknown = override?.clis
   if (value === undefined || value === null) return {}
   const isMap = (v: unknown): v is Record<string, unknown> =>
@@ -64,12 +70,18 @@ export function overrideClis(override: OverrideShape | null | undefined): CLIOve
   ) {
     throw new Error("override clis entries need a config, as a config's clis do")
   }
-  return Object.fromEntries(
-    Object.entries(value).map(([name, entry]) => [
-      name,
-      (entry as { config: Record<string, unknown> }).config,
-    ]),
+  const configs = Object.entries(value).map(
+    ([name, entry]) => [name, (entry as { config: Record<string, unknown> }).config] as const,
   )
+  const sources = await resolveSourcesFor(
+    declared,
+    configs.map(([, config]) => config),
+  )
+  const pairs: [string, Record<string, unknown>][] = []
+  for (const [name, config] of configs) {
+    pairs.push([name, await resolveConfigSecrets(config, sources, `clis.${name}.config`)])
+  }
+  return Object.fromEntries(pairs)
 }
 
 /**
@@ -176,7 +188,7 @@ async function clone(
   // config saved with its secrets redacted keeps them; an override naming
   // a CLI's config replaces that config on the same spec.
   const clis = reusableClis(src)
-  for (const [name, config] of Object.entries(overrideClis(override))) {
+  for (const [name, config] of Object.entries(await overrideClis(override, secrets))) {
     const live = clis[name]
     clis[name] = Array.isArray(live) ? [live[0], config as Record<string, unknown>] : config
   }

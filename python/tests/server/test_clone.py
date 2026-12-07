@@ -399,9 +399,28 @@ async def test_a_clone_keeps_a_cli_whose_secret_was_redacted():
 @pytest.mark.parametrize(
     "value", [["tok"], {"tok": "new"}, {"tok": {"token": "new"}}]
 )
-def test_override_clis_entries_need_a_config(value):
+@pytest.mark.asyncio
+async def test_override_clis_entries_need_a_config(value):
     with pytest.raises(ValueError):
-        override_clis({"clis": value})
+        await override_clis({"clis": value}, None)
+
+
+@pytest.mark.asyncio
+async def test_an_override_cli_config_reads_a_pointer():
+    """A CLI's override config is handed to its install as it is, so a
+    pointer in it is read against the declarations first, as an override
+    mount's is -- unread, the mapping reached the CLI's config model in
+    place of the string credential it takes."""
+    register_secrets("acct-cli", AccountConfig, fetch_account)
+    declared = {"prod": {"source": "acct-cli", "config": {"account": "live"}}}
+    pointer = {"from": "prod", "ref": "bot", "key": "credential"}
+
+    clis = await override_clis(
+        {"clis": {"fx": {"config": {"token": pointer, "team": "ops"}}}},
+        declared,
+    )
+
+    assert clis == {"fx": {"token": "live:bot", "team": "ops"}}
 
 
 class LiveRAM(RAMVFS):
