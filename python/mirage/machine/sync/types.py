@@ -12,9 +12,10 @@
 # limitations under the License.
 
 from dataclasses import dataclass
-from typing import Literal, NotRequired, TypeAlias, TypedDict
+from typing import Literal, NotRequired, TypeAlias, TypedDict, get_args
 
 MountSyncMode: TypeAlias = Literal["lifecycle", "command", "never"]
+MOUNT_SYNC_MODES = get_args(MountSyncMode)
 
 
 class MountSyncBlock(TypedDict):

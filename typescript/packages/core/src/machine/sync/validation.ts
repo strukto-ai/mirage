@@ -15,21 +15,30 @@
 import { isConfigPointer } from '../../secrets/sources.ts'
 import { hiddenUnder, showHead } from '../../utils/hidden.ts'
 import { underPath } from '../../utils/key_prefix.ts'
-import { norm } from '../../utils/path.ts'
+import { resolvePath } from '../../utils/path.ts'
 import { isPlainObject, isRecord } from '../../utils/records.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { SqlVFS } from '../../vfs/sql/sql.ts'
-import type { SessionProfile } from '../../policy/profile.ts'
+import type { CompiledProfile, SessionProfile } from '../../policy/profile.ts'
 import { compileProfile } from '../../workspace/session/resolve.ts'
-import { checkMountSync } from './config.ts'
 import type { MountSyncConfig } from './types.ts'
 
 function isMemorySqlite(location: string): boolean {
   if (location === '' || location === ':memory:') return true
   if (!location.startsWith('file:')) return false
-  const uri = location.split('#')[0] ?? ''
-  const [path, query] = uri.split('?')
-  return path === 'file::memory:' || new URLSearchParams(query).getAll('mode').includes('memory')
+  const [uri = ''] = location.slice(5).split('#', 1)
+  const question = uri.indexOf('?')
+  const path = question === -1 ? uri : uri.slice(0, question)
+  const query = question === -1 ? '' : uri.slice(question + 1)
+  const [filename] = path
+    .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .split('\0', 1)
+  if (filename === '' || filename === ':memory:' || filename === '//' || filename === '//localhost')
+    return true
+  for (const [key, value] of new URLSearchParams(query)) {
+    if (key.split('\0', 1)[0] === 'mode' && value.split('\0', 1)[0] === 'memory') return true
+  }
+  return false
 }
 
 export function validateSyncStorage(prefix: string, config: unknown): void {
@@ -62,45 +71,51 @@ export function validateSyncProfile(
 ): void {
   const first = prefixes[0]
   if (first === undefined) return
-  const message = `is incompatible with synced mount '${first}'`
+  const message = `is incompatible with synced mount '${resolvePath(first, '/')}'`
   if (profile.policy?.preVfs?.length) throw new Error(`profile '${name}': pre_vfs ${message}`)
   if (profile.policy?.postVfs?.length) throw new Error(`profile '${name}': post_vfs ${message}`)
-  const { visibility, policies } = compileProfile({
-    mounts: profile.mounts ?? null,
-    paths: profile.paths ?? null,
-  })
+  validateSyncNarrowing(
+    `profile '${name}'`,
+    compileProfile({ mounts: profile.mounts ?? null, paths: profile.paths ?? null }),
+    prefixes,
+  )
+}
+
+/** Check the restrictions a session would apply to synced mounts. */
+export function validateSyncNarrowing(
+  label: string,
+  { visibility, policies }: CompiledProfile,
+  prefixes: readonly string[],
+): void {
+  const first = prefixes[0]
+  if (first === undefined) return
+  const message = `is incompatible with synced mount '${resolvePath(first, '/')}'`
+  if (policies.scripts.preVfs?.length) throw new Error(`${label}: pre_vfs ${message}`)
+  if (policies.scripts.postVfs?.length) throw new Error(`${label}: post_vfs ${message}`)
+  const modes = new Set(
+    [...(policies.mountModes?.keys() ?? [])].map((path) => resolvePath(path, '/')),
+  )
   const modeHeads = (visibility.shown?.entries ?? [])
     .filter((entry) => entry.mode !== null)
-    .map((entry) => showHead(entry.path))
-  for (const prefix of prefixes) {
+    .map((entry) => resolvePath(showHead(entry.path), '/'))
+  for (const stated of prefixes) {
+    const prefix = resolvePath(stated, '/')
     const message = `is incompatible with synced mount '${prefix}'`
-    if (hiddenUnder(visibility, prefix)) throw new Error(`profile '${name}': hide ${message}`)
+    if (hiddenUnder(visibility, prefix) || (prefix !== stated && hiddenUnder(visibility, stated))) {
+      throw new Error(`${label}: hide ${message}`)
+    }
     if (
-      policies.mountModes?.has(prefix) ||
+      modes.has(prefix) ||
       modeHeads.some((head) => underPath(head, prefix) || underPath(prefix, head))
     ) {
-      throw new Error(`profile '${name}': mode cap ${message}`)
+      throw new Error(`${label}: mode cap ${message}`)
     }
   }
 }
 
-export function validateMountedSync(
-  prefix: string,
-  vfs: BaseVFS,
-  sync: MountSyncConfig,
-): MountSyncConfig {
+export function validateMountedSync(prefix: string, vfs: BaseVFS): void {
   if (!(vfs instanceof SqlVFS)) throw new Error(`mount '${prefix}': sync requires vfs: sql`)
   validateSyncStorage(prefix, { driver: vfs.accessor.driver })
-  if (
-    sync.mode === 'never' &&
-    Array.isArray(sync.ignore) &&
-    sync.ignore.length === 0 &&
-    Array.isArray(sync.include) &&
-    sync.include.length === 0
-  ) {
-    return checkMountSync(sync.mode, `mount '${prefix}': sync`)
-  }
-  return checkMountSync(sync, `mount '${prefix}': sync`)
 }
 
 export function validateSyncPrefixes(
@@ -108,8 +123,11 @@ export function validateSyncPrefixes(
   synced: ReadonlyMap<string, MountSyncConfig>,
 ): string[] {
   if (synced.size === 0) return []
-  const roots = [...synced.keys()].map(norm)
-  const live = mounts.filter((prefix) => !synced.has(prefix)).map(norm)
+  const roots = [...synced.keys()].map((prefix) => resolvePath(prefix, '/'))
+  if (roots.includes('/')) throw new Error('sync is not supported on the root mount')
+  const live = mounts
+    .filter((prefix) => !synced.has(prefix))
+    .map((prefix) => resolvePath(prefix, '/'))
   for (const [index, prefix] of roots.entries()) {
     const overlap = roots
       .slice(0, index)

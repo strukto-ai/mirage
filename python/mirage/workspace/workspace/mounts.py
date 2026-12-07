@@ -22,6 +22,8 @@ from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import IndexConfig
 from mirage.cache.index.store import IndexCacheStore
 from mirage.execution.machine.table import MachineTable
+from mirage.machine.sync.config import check_mount_sync
+from mirage.machine.sync.validation import validate_mounted_sync
 from mirage.policy.builtin.output_cap import check_command_limits
 from mirage.shell.constants import BIN_PREFIX
 from mirage.types import (
@@ -211,7 +213,9 @@ def normalize_mounts(
                     mountpoint=value.mountpoint,
                     command_limits=dict(value.command_limits or {}),
                     vfs_ref=value.vfs_ref,
-                    sync=value.sync,
+                    sync=check_mount_sync(value.sync)
+                    if value.sync is not None
+                    else None,
                     index=value.index,
                     read=value.read
                     if value.read is not None
@@ -265,6 +269,8 @@ def normalize_mounts(
             spec.mode,
             caching and spec.vfs.caches_reads,
         )
+        if spec.sync is not None:
+            validate_mounted_sync(spec.prefix, spec.vfs)
     return specs
 
 

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MOUNT_SYNC_MODES } from './constants.ts'
+export const MOUNT_SYNC_MODES = ['lifecycle', 'command', 'never'] as const
 
 export type MountSyncMode = (typeof MOUNT_SYNC_MODES)[number]
 

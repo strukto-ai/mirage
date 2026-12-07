@@ -53,7 +53,11 @@ from mirage.execution.types import LineId, ProcessId
 from mirage.io.config import IOConfig
 from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY
 from mirage.io.network import NetworkSetting
-from mirage.machine.sync.config import check_mount_sync
+from mirage.machine.sync.config import check_mount_sync, dump_mount_sync
+from mirage.machine.sync.validation import (
+    validate_sync_narrowing,
+    validate_sync_profile,
+)
 from mirage.observe.log_entry import (
     EVENT_CLEAR,
     EVENT_COMMAND,
@@ -64,6 +68,8 @@ from mirage.observe.observer import Observer
 from mirage.policy.builtin.output_cap import command_limits_to_json
 from mirage.policy.policies import Policies
 from mirage.policy.profile import (
+    CompiledProfile,
+    ProfilePolicies,
     SessionProfile,
     profile_from_dict,
     profile_to_dict,
@@ -421,13 +427,11 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
             MountKey.VFS_STATE: vfs_state,
         }
         if m.sync is not None:
-            row[MountKey.SYNC] = {
-                "mode": m.sync.mode,
+            row[MountKey.SYNC] = dump_mount_sync(m.sync)
+            row[MountKey.VFS_STATE] = {
+                **vfs_state,
+                VFSStateKey.NEEDS_OVERRIDE: True,
             }
-            if m.sync.mode != "never":
-                row[MountKey.SYNC].update(
-                    ignore=list(m.sync.ignore), include=list(m.sync.include)
-                )
         # The scratch root nobody mounted keeps its files across the
         # round trip, and a load marks it the scratch root again.
         if ws._implicit_root and m.prefix == "/":
@@ -790,6 +794,44 @@ def build_mount_args(
     )
 
 
+def check_restored_sync(
+    args: MountArgs,
+    state: dict[str, Any],
+    recorded: bool,
+    built_for_state: bool,
+) -> None:
+    """Refuse incompatible saved restrictions before constructing mounts.
+
+    Args:
+        args (MountArgs): the effective mounts and saved profiles.
+        state (dict[str, Any]): the snapshot state.
+        recorded (bool): the saved profile table is in use.
+        built_for_state (bool): the saved sessions' full restrictions land.
+    """
+    prefixes = [
+        prefix
+        for prefix, mount in args.mount_args.items()
+        if isinstance(mount, Mount) and mount.sync is not None
+    ]
+    if not prefixes:
+        return
+    if recorded:
+        for name, profile in args.profiles.items():
+            validate_sync_profile(name, profile, prefixes)
+    for data in state.get(StateKey.SESSIONS, []):
+        fields = SessionState.from_dict(data)
+        effective = (
+            narrowing_of(fields)
+            if built_for_state
+            else CompiledProfile(
+                policies=ProfilePolicies(mount_modes=fields.mount_modes)
+            )
+        )
+        validate_sync_narrowing(
+            f"session {fields.session_id!r}", effective, prefixes
+        )
+
+
 async def apply_state_dict(
     ws: WorkspaceLike,
     state: dict[str, Any],
@@ -836,9 +878,42 @@ async def apply_state_dict(
             state is loaded into them.
     """
     check_format_version(state)
-    sessions, seed_vars = _read_restored_state(ws, state, built_for_state)
-    for session in sessions:
-        check_env_fits(session, ws.registry.max_env)
+    sessions, seed_vars = _read_restored_state(state)
+    manager = ws._session_mgr
+    prefixes = [
+        entry.prefix
+        for entry in ws.registry.mounts()
+        if entry.sync is not None
+    ]
+    default_sid = state.get(StateKey.DEFAULT_SESSION_ID)
+    for fields in sessions:
+        check_env_fits(fields, ws.registry.max_env)
+        if not prefixes:
+            continue
+        sid = fields.session_id
+        if built_for_state:
+            effective = narrowing_of(fields)
+        else:
+            prior_id = (
+                manager.default_id
+                if sid == default_sid and not manager.has(sid)
+                else sid
+            )
+            effective = (
+                narrowing_of(manager.get(prior_id))
+                if manager.has(prior_id)
+                else manager.default_profile or CompiledProfile()
+            )
+            effective = replace(
+                effective,
+                policies=replace(
+                    effective.policies,
+                    mount_modes=stricter_modes(
+                        effective.policies.mount_modes, fields.mount_modes
+                    ),
+                ),
+            )
+        validate_sync_narrowing(f"session {sid!r}", effective, prefixes)
     # A snapshot holds no document bindings, so a load into a live
     # workspace drops its own: one left in place would shadow a file the
     # snapshot restores at the same path.
@@ -886,7 +961,7 @@ async def apply_state_dict(
         else:
             mount.vfs.load_state(vfs_state)
 
-    await _restore_sessions(ws, state, sessions)
+    await _restore_sessions(ws, state, sessions, built_for_state)
     # The env template is constructor state the rebuilt workspace was
     # never given: without it a session created after the load starts
     # bare while restored ones carry every workspace env entry.
@@ -959,20 +1034,13 @@ async def _restore_nodes(ws: WorkspaceLike, state: dict[str, Any]) -> None:
 
 
 def _read_restored_state(
-    ws: WorkspaceLike, state: dict[str, Any], built_for_state: bool = False
+    state: dict[str, Any],
 ) -> tuple[list[SessionState], dict[str, ShellVar] | None]:
     """Read every session table and the env template the snapshot
     carries, before any of it lands.
 
-    A workspace built for the state seats every table here, its
-    narrowing, ask decisions, cwd and variables, as a stored record
-    hydrates; a checkout onto a running workspace keeps its own
-    sessions' narrowing and decisions.
-
     Args:
-        ws (WorkspaceLike): the target workspace.
         state (dict[str, Any]): the snapshot state.
-        built_for_state (bool): see ``apply_state_dict``.
 
     Returns:
         The parsed session tables, and the env template or None when
@@ -982,21 +1050,15 @@ def _read_restored_state(
         SessionState.from_dict(s_data)
         for s_data in state.get(StateKey.SESSIONS, [])
     ]
-    if built_for_state:
-        mgr = ws._session_mgr
-        for fields in sessions:
-            sid = fields.session_id
-            session = mgr.get(sid) if mgr.has(sid) else mgr.create(sid)
-            narrow(session, narrowing_of(fields))
-            session.decisions = fields.decisions
-            set_cwd(session, fields.cwd)
-            session.vars = fields.vars
     seed = state.get(StateKey.ENV)
     return sessions, vars_from_fields(seed) if seed else None
 
 
 async def _restore_sessions(
-    ws: WorkspaceLike, state: dict[str, Any], tables: list[SessionState]
+    ws: WorkspaceLike,
+    state: dict[str, Any],
+    tables: list[SessionState],
+    built_for_state: bool,
 ) -> None:
     default_sid = state.get(StateKey.DEFAULT_SESSION_ID)
     # Every session the snapshot restores is a new one to the agent
@@ -1009,14 +1071,14 @@ async def _restore_sessions(
     restored: list[Any] = []
     for fields in tables:
         sid = fields.session_id
-        if ws._session_mgr.has(sid):
-            # The session already exists, live on a running workspace,
-            # seated as its table was read on one built for the state, or
-            # the default adopted above: the restored state wins,
-            # matching the replace_from_snapshot contract below.
-            session = ws._session_mgr.get(sid)
-        else:
-            session = ws._session_mgr.create(sid)
+        exists = ws._session_mgr.has(sid)
+        session = (
+            ws._session_mgr.get(sid) if exists else ws._session_mgr.create(sid)
+        )
+        if built_for_state:
+            narrow(session, narrowing_of(fields))
+            session.decisions = fields.decisions
+        elif not exists:
             # A session the restore creates is one created without a
             # profile name, so it runs under the document's default,
             # where a bare session ran under none.
@@ -1256,8 +1318,9 @@ def _construct_vfs(mount_state: dict[str, Any]) -> BaseVFS:
 def requires_vfs_override(mount_state: dict[str, Any]) -> bool:
     """Whether a saved mount must be handed back live rather than rebuilt.
 
-    Three reasons, and TypeScript's ``vfsStateRequiresOverride``
-    reads the first two the same way: the VFS said so
+    Like TypeScript, refuse to rebuild a synced SQL mount because the
+    snapshot lacks its persistent storage location. A mount also needs
+    an override when the VFS said so
     (``needs_override``, which a driver built from a table writes by
     default because the base cannot know a subclass's constructor), a
     config secret was redacted, or the class is one this process cannot
@@ -1273,7 +1336,7 @@ def requires_vfs_override(mount_state: dict[str, Any]) -> bool:
         mount_state (dict[str, Any]): one captured ``mounts`` entry.
     """
     vfs_state = mount_state[MountKey.VFS_STATE]
-    if vfs_state_requires_override(vfs_state):
+    if MountKey.SYNC in mount_state or vfs_state_requires_override(vfs_state):
         return True
     cls, _entry = _saved_class(mount_state)
     return cls is None

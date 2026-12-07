@@ -36,6 +36,7 @@ import {
   lineRunning,
 } from '../context/session_context.ts'
 import { edquot, enoent } from '../errors/fs.ts'
+import { MachineVFS } from '../vfs/machine/machine.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { SqlVFS } from '../vfs/sql/sql.ts'
 import { Limit, MountMode } from '../types.ts'
@@ -960,40 +961,46 @@ describe('servedPrefixes', () => {
               '/workspace': { vfs: 'sql', config: { path: db }, sync: mode },
               '/gdrive': { vfs: 'gdrive' },
               '/data': { vfs: 's3' },
+              '/guest': { vfs: 'machine', config: { root: '/guest' } },
             },
             machines: { e2b: { provider: 'e2b', mount_type: mountType } },
           },
           null,
         )
         delete config.machines
+        const guest = new MachineVFS({ root: '/guest' })
         const { mounts, options } = await configToWorkspaceArgs(config, {
-          buildVfs: (name) =>
-            Promise.resolve(
-              name === 'sql' ? new SqlVFS(fileDriver(db), { ownsDriver: true }) : new RAMVFS(),
-            ),
+          buildVfs: (name) => {
+            if (name === 'sql')
+              return Promise.resolve(new SqlVFS(fileDriver(db), { ownsDriver: true }))
+            if (name === 'machine') return Promise.resolve(guest)
+            return Promise.resolve(new RAMVFS())
+          },
           buildStateStore: () => undefined,
           readScript: vi.fn(),
           loadRef: vi.fn(),
           watchNetwork: vi.fn(),
           releaseNetwork: vi.fn(),
         })
-        const sandbox = new FakeMachine(mountType, [], true, true, 'e2b')
+        const sandbox = new SleepingMachine(mountType, [], true, true, 'e2b')
         const admission = vi.spyOn(sandbox, 'localRefusal')
         ws = new Workspace(mounts, { ...options, ...on(sandbox) })
         expect(ws.mount('/workspace').sync?.mode).toBe(mode)
         expect((await ws.shell('echo host')).exitCode).toBe(0)
         const blocked = ws.shell('python3 remote.py', { machine: 'e2b' })
         await expect(blocked).rejects.toBeInstanceOf(SyncModeNotImplementedError)
-        await expect(blocked).rejects.toMatchObject({
-          code: 'sync_mode_not_implemented',
-          mode,
-          prefix: '/workspace',
-        })
+        const syncError = { code: 'sync_mode_not_implemented', mode, prefix: '/workspace' }
+        await expect(blocked).rejects.toMatchObject(syncError)
         const binding = admission.mock.calls[0]?.[1]
         if (binding == null) throw new Error('Expected the machine to receive a workspace binding')
         expect(servedPrefixes(binding.resolver.prefixes(), binding.machinePrefixes('e2b'))).toEqual(
           ['/data', '/gdrive', ...(mode === 'never' ? ['/workspace'] : [])],
         )
+        await expect(ws.vfs.stat('/guest/note')).rejects.toMatchObject(syncError)
+        await expect(
+          materialize(guest.accessor.stream('e2b', 'cat /guest/note', () => new Error())),
+        ).rejects.toMatchObject(syncError)
+        expect(sandbox.connects).toBe(0)
         expect(sandbox.commands).toEqual([])
         expect(sandbox.pipes).toEqual([])
         const overrides = Object.fromEntries(ws.mounts().map(({ prefix, vfs }) => [prefix, vfs]))

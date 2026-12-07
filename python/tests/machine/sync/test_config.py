@@ -11,6 +11,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -56,8 +59,6 @@ def test_mount_sync_normalizes_shorthand_and_mapping(mode):
     [
         (None, "mode string or mapping"),
         (False, "use sync: never"),
-        ({"mode": "never", "ignore": []}, "never does not accept"),
-        ({"mode": "never", "include": []}, "never does not accept"),
         (True, "mode string or mapping"),
         ([], "mode string or mapping"),
         ({}, r"sync\.mode"),
@@ -163,7 +164,6 @@ async def test_config_checks_sqlite_path_after_secret_resolution(monkeypatch):
     [
         ("/workspace/", "workspace"),
         ("workspace", "/workspace/sub/"),
-        ("/", "/tmp"),
     ],
 )
 def test_config_refuses_overlapping_synced_prefixes(first, second):
@@ -296,17 +296,29 @@ def test_config_never_requires_mirage_fuse(mount_type):
             load_config(source)
 
 
-@pytest.mark.parametrize("prefix", ["/work/child", "work//child", "/parent"])
-@pytest.mark.parametrize("native", [False, True])
-def test_refuses_live_mounts_nested_around_sync(prefix, native):
-    root = "/parent/work" if prefix == "/parent" else "/work"
-    mounts = {
-        root: _synced_mount(),
-        prefix: "@e2b" if native else {"vfs": "ram"},
-    }
-    with pytest.raises(
-        ValueError, match="live mount .* overlaps synced mount"
+SYNC_CASES = json.loads(
+    (
+        Path(__file__).resolve().parents[4] / "integ/config/mount-sync.json"
+    ).read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize(
+    "case", SYNC_CASES, ids=[case["id"] for case in SYNC_CASES]
+)
+def test_shared_sync_config_contract(case):
+    if "refused" in case:
+        with pytest.raises(ValueError, match=re.escape(case["refused"])):
+            load_config(case["document"])
+        return
+
+    cfg = load_config(case["document"])
+    for restored in (
+        cfg,
+        load_config(cfg.model_dump()),
+        load_config(cfg.model_dump(mode="json")),
     ):
-        load_config(
-            {"mounts": mounts, "machines": {"e2b": {"provider": "e2b"}}}
-        )
+        assert {
+            prefix: block.sync.mode if block.sync is not None else None
+            for prefix, block in restored.mounts.items()
+        } == case["accepted"]

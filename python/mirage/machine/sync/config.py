@@ -14,23 +14,46 @@
 from collections.abc import Mapping
 from typing import Any, cast
 
-from mirage.machine.sync.constants import MOUNT_SYNC_MODES
-from mirage.machine.sync.types import MountSyncConfig, MountSyncMode
+from mirage.machine.sync.types import (
+    MOUNT_SYNC_MODES,
+    MountSyncBlock,
+    MountSyncConfig,
+    MountSyncMode,
+)
 
 SCHEMA = frozenset({"mode", "ignore", "include"})
+
+
+def _globs(value: Mapping[str, Any], field: str) -> tuple[str, ...]:
+    patterns = value.get(field, ())
+    if not isinstance(patterns, (list, tuple)) or not all(
+        isinstance(pattern, str) for pattern in patterns
+    ):
+        raise ValueError(f"sync.{field} must be a list of strings")
+    if any(not pattern for pattern in patterns):
+        raise ValueError(f"sync.{field} globs must not be empty")
+    if any(pattern.startswith("!") for pattern in patterns):
+        raise ValueError(f"sync.{field} globs must not start with '!'")
+    return tuple(patterns)
 
 
 def check_mount_sync(value: Any) -> MountSyncConfig:
     """Normalize the two forms of a mount's sync declaration.
 
     Args:
-        value (Any): the mode string or mapping as written.
+        value (Any): the mode string, mapping, or normalized declaration.
 
     Raises:
         ValueError: the declaration does not match the sync schema.
     """
     if value is False:
         raise ValueError("sync: false is invalid; use sync: never")
+    if isinstance(value, MountSyncConfig):
+        value = {
+            "mode": value.mode,
+            "ignore": value.ignore,
+            "include": value.include,
+        }
     if isinstance(value, str):
         value = {"mode": value}
     if not isinstance(value, Mapping):
@@ -44,23 +67,24 @@ def check_mount_sync(value: Any) -> MountSyncConfig:
             f"sync.mode must be one of {', '.join(MOUNT_SYNC_MODES)}"
         )
 
-    if mode == "never" and ("ignore" in value or "include" in value):
-        raise ValueError("sync: never does not accept ignore or include")
-
-    def globs(field: str) -> tuple[str, ...]:
-        patterns = value.get(field, ())
-        if not isinstance(patterns, (list, tuple)) or not all(
-            isinstance(pattern, str) for pattern in patterns
-        ):
-            raise ValueError(f"sync.{field} must be a list of strings")
-        if field == "include" and any(
-            pattern.startswith("!") for pattern in patterns
-        ):
-            raise ValueError("sync.include globs must not start with '!'")
-        return tuple(patterns)
-
+    ignore, include = _globs(value, "ignore"), _globs(value, "include")
+    if mode == "never" and (ignore or include):
+        raise ValueError(
+            "sync: never does not accept non-empty ignore or include"
+        )
     return MountSyncConfig(
-        mode=cast(MountSyncMode, mode),
-        ignore=globs("ignore"),
-        include=globs("include"),
+        mode=cast(MountSyncMode, mode), ignore=ignore, include=include
     )
+
+
+def dump_mount_sync(sync: MountSyncConfig) -> MountSyncBlock:
+    """Serialize a validated sync declaration for config and snapshots.
+
+    Args:
+        sync (MountSyncConfig): the normalized declaration.
+    """
+    return {
+        "mode": sync.mode,
+        "ignore": list(sync.ignore),
+        "include": list(sync.include),
+    }

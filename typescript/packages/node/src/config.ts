@@ -21,13 +21,13 @@ import type {
 import { METHODS } from '@struktoai/mirage-core/policy/constants'
 import { compileProgram, parseProgram } from '@struktoai/mirage-core/policy/profile'
 import {
-  checkWorkspaceConfig,
   configToWorkspaceArgs as configToWorkspaceArgsFor,
   interpolateEnv,
   isScriptPath,
   loadProfilePolicy as loadProfilePolicyFor,
   loadProgram,
   normalizeConfigKeys,
+  prepareWorkspaceConfig,
   readProcessEnv,
   type ConfigHost,
   type StoreBlock,
@@ -231,13 +231,18 @@ export function checkWorkspaceConfigFile(
   path: string,
   env?: Record<string, string>,
 ): Record<string, unknown> {
+  return prepareWorkspaceConfigFile(path, env).document
+}
+
+function prepareWorkspaceConfigFile(
+  path: string,
+  env?: Record<string, string>,
+): ReturnType<typeof prepareWorkspaceConfig> {
   const text = readFileSync(path, 'utf-8')
   const parsed = parseYaml(text)
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`config source must be a mapping`)
-  }
-  const config = checkWorkspaceConfig(parsed as Record<string, unknown>, env)
-  absolutizeScripts(config, dirname(resolve(path)))
+  if (!isPlainObject(parsed)) throw new Error('config source must be a mapping')
+  const config = prepareWorkspaceConfig(parsed, env)
+  absolutizeScripts(config.document, dirname(resolve(path)))
   return config
 }
 
@@ -245,7 +250,8 @@ export function loadWorkspaceConfigFile(
   path: string,
   env?: Record<string, string>,
 ): WorkspaceConfig {
-  return normalizeConfigKeys(checkWorkspaceConfigFile(path, env)) as unknown as WorkspaceConfig
+  const { document, synced } = prepareWorkspaceConfigFile(path, env)
+  return normalizeConfigKeys(document, synced)
 }
 
 function buildStoreGroup(block: StoreGroupBlock): WorkspaceStateStore {

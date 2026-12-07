@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { IndexConfig, RedisIndexConfig } from '../../cache/index/config.ts'
-import type { MountSyncConfig } from '../../machine/sync/types.ts'
+import type { MountSyncInput } from '../../machine/sync/types.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import type { Limit, MountBackend, MountMode, ReadSpec, WritePolicy } from '../../types.ts'
 
@@ -29,7 +29,7 @@ export interface MountSpecOptions {
   read?: ReadSpec
   /** Whether this mount's writes carry the version they were based on. */
   write?: WritePolicy
-  sync?: MountSyncConfig
+  sync?: MountSyncInput
 }
 
 export class Mount {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { strictObject } from 'zod'
 import { checkWorkspaceConfig, configToWorkspaceArgs, loadWorkspaceConfig } from './config.ts'
@@ -193,6 +194,17 @@ describe('mount sync', () => {
     })
     await expect(configToWorkspaceArgs(config, host)).rejects.toThrow(/persistent SQL storage/)
     expect(closed).toBe(true)
+
+    const args = await configToWorkspaceArgs(
+      config,
+      hostFor('workspace.db', () => Promise.resolve()),
+    )
+    const ws = new Workspace(args.mounts, args.options)
+    try {
+      expect(ws.mount('/workspace').sync?.mode).toBe('command')
+    } finally {
+      await ws.close()
+    }
   })
 
   it.each(['ram', 'disk', 'machine', 'gdrive', 's3'])('refuses sync on %s', (vfs) => {
@@ -204,7 +216,6 @@ describe('mount sync', () => {
   it.each([
     ['/workspace/', '/workspace'],
     ['/workspace', '/workspace/sub'],
-    ['/', '/workspace'],
   ])('refuses overlapping synced mounts %s and %s', (a, b) => {
     expect(() => loadWorkspaceConfig({ mounts: { [a]: sql, [b]: sql } })).toThrow(/overlap/)
   })
@@ -282,23 +293,8 @@ describe('mount sync', () => {
     },
   )
 
-  it.each(['/work/child', 'work//child', '/parent'])(
-    'refuses live mounts nested at %s',
-    (prefix) => {
-      const root = prefix === '/parent' ? '/parent/work' : '/work'
-      for (const live of [{ vfs: 'ram' }, '@e2b']) {
-        expect(() =>
-          loadWorkspaceConfig({
-            mounts: { [root]: sql, [prefix]: live },
-            machines: { e2b: { provider: 'e2b' } },
-          }),
-        ).toThrow(/live mount .* overlaps synced mount/)
-      }
-    },
-  )
-
   it('validates programmatic mounts and named profiles', async () => {
-    const sync = checkMountSync('never')
+    const sync = 'never'
     const profile = { paths: { hide: ['/work/private'] } }
     const [persistent, memory] = await Promise.all(
       ['workspace.db', ':memory:#1'].map((location) =>
@@ -337,4 +333,49 @@ describe('mount sync', () => {
       await memory.close()
     }
   })
+})
+
+interface SharedSyncCase {
+  id: string
+  document: Record<string, unknown>
+  accepted?: Record<string, string | null>
+  refused?: string
+}
+
+const sharedSyncCases = JSON.parse(
+  readFileSync(new URL('../../../../integ/config/mount-sync.json', import.meta.url), 'utf8'),
+) as SharedSyncCase[]
+
+it.each(sharedSyncCases)('shared sync contract: $id', ({ document, accepted, refused }) => {
+  if (refused !== undefined) {
+    expect(() => loadWorkspaceConfig(document, null)).toThrow(refused)
+    return
+  }
+  expect(checkWorkspaceConfig(document, null)).toEqual(document)
+  const cfg = loadWorkspaceConfig(document, null)
+  expect(
+    Object.fromEntries(
+      Object.entries(cfg.mounts).map(([prefix, block]) => [prefix, block.sync?.mode ?? null]),
+    ),
+  ).toEqual(accepted)
+})
+
+it('rejects dynamic mounts nested around a canonical synced root', async () => {
+  const vfs = new SqlVFS({
+    location: 'workspace.db',
+    dialect: 'sqlite',
+    exclusive: true,
+    query: () => Promise.resolve([]),
+    batch: () => Promise.resolve(),
+    close: () => Promise.resolve(),
+  })
+  const ws = new Workspace({ '/work/nested': new Mount(vfs, { sync: 'never' }) })
+  try {
+    for (const prefix of ['/work', '/work//nested/child']) {
+      expect(() => ws.addMount(prefix, new RAMVFS())).toThrow('overlaps synced mount')
+    }
+    expect(ws.addMount('/work/nested-sibling', new RAMVFS()).sync).toBeNull()
+  } finally {
+    await ws.close()
+  }
 })

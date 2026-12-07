@@ -15,7 +15,7 @@
 from dataclasses import dataclass, field
 
 from mirage.cache.index import IndexConfig
-from mirage.machine.sync.types import MountSyncConfig
+from mirage.machine.sync.types import MountSyncConfig, MountSyncInput
 from mirage.types import Limit, MountBackend, MountMode, ReadSpec, WritePolicy
 from mirage.vfs.base import BaseVFS
 
@@ -40,4 +40,4 @@ class Mount:
     index: IndexConfig | None = None
     read: ReadSpec | None = None
     write: WritePolicy | str | None = None
-    sync: MountSyncConfig | None = None
+    sync: MountSyncInput | MountSyncConfig | None = None

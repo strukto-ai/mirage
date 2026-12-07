@@ -62,6 +62,7 @@ import { EnvVar, SecretSource, type EnvEntries, type SecretEntries } from './sec
 import {
   configHoldsPointer,
   fetchedValues,
+  isConfigPointer,
   resolveConfigSecrets,
   resolveSourcesFor,
 } from './secrets/sources.ts'
@@ -166,7 +167,9 @@ async function buildMachines(
           ? { ...read, runtime: await loadRuntimeClass(ref, host) }
           : read
       const [handle, runtime] = buildEntry(name, spec)
-      if (handle !== null) validateSyncMachine(name, handle.config.mountType, synced)
+      if (handle !== null && isConfigPointer(entry.mountType)) {
+        validateSyncMachine(name, handle.config.mountType, synced)
+      }
       out[name] = handle ?? runtime
     } catch (err) {
       // A check that quotes the value it refused would hand back a secret
@@ -243,7 +246,7 @@ function validateReadBlock(prefix: string, block: Record<string, unknown>): void
  * Reject any key no Python config model declares, before normalization
  * folds snake_case into camelCase and the distinction is gone.
  */
-function validateConfigKeys(raw: Record<string, unknown>): void {
+function validateConfigKeys(raw: Record<string, unknown>): ReadonlyMap<string, MountSyncConfig> {
   validateDocument('config', raw, 'config')
   parseCommandLimits(raw.command_limits)
   if (raw.max_body_bytes !== undefined && raw.max_body_bytes !== null) {
@@ -411,6 +414,7 @@ function validateConfigKeys(raw: Record<string, unknown>): void {
       }
     }
   }
+  return synced
 }
 
 // Workspace YAML uses Python's snake_case keys (default_session_id, the
@@ -421,25 +425,28 @@ function validateConfigKeys(raw: Record<string, unknown>): void {
 // (aws_access_key_id, ...) are consumed downstream as-is, and
 // command_limits is parsed separately. The mounts map is rebuilt, as
 // the store block is, rather than edited.
-export function normalizeConfigKeys(raw: Record<string, unknown>): Record<string, unknown> {
+export function normalizeConfigKeys(
+  raw: Record<string, unknown>,
+  synced: ReadonlyMap<string, MountSyncConfig>,
+): WorkspaceConfig {
   const out = camelizeKeys(raw)
   if (isPlainObject(out.io)) out.io = camelizeKeys(out.io)
   if (isPlainObject(out.cache)) out.cache = camelizeKeys(out.cache)
   if (isPlainObject(out.index)) out.index = camelizeKeys(out.index)
   if (isPlainObject(out.mounts)) {
     out.mounts = Object.fromEntries(
-      Object.entries(expandMounts(out.mounts)).map(([prefix, block]) => [
-        prefix,
-        isPlainObject(block)
-          ? {
-              ...block,
-              ...(isPlainObject(block.index) ? { index: camelizeKeys(block.index) } : {}),
-              ...(block.sync !== undefined
-                ? { sync: checkMountSync(block.sync, `mount '${prefix}': sync`) }
-                : {}),
-            }
-          : block,
-      ]),
+      Object.entries(expandMounts(out.mounts)).map(([prefix, block]) => {
+        if (!isPlainObject(block)) return [prefix, block]
+        const sync = synced.get(prefix)
+        return [
+          prefix,
+          {
+            ...block,
+            ...(isPlainObject(block.index) ? { index: camelizeKeys(block.index) } : {}),
+            ...(sync === undefined ? {} : { sync }),
+          },
+        ]
+      }),
     )
   }
   if (isPlainObject(out.store)) {
@@ -469,7 +476,7 @@ export function normalizeConfigKeys(raw: Record<string, unknown>): Record<string
       }),
     )
   }
-  return out
+  return out as unknown as WorkspaceConfig
 }
 
 /**
@@ -775,6 +782,14 @@ export function checkWorkspaceConfig(
   source: Record<string, unknown>,
   env?: Record<string, string> | null,
 ): Record<string, unknown> {
+  return prepareWorkspaceConfig(source, env).document
+}
+
+/** Keep the checked wire document and parsed sync settings for the loader. */
+export function prepareWorkspaceConfig(
+  source: Record<string, unknown>,
+  env?: Record<string, string> | null,
+): { document: Record<string, unknown>; synced: ReadonlyMap<string, MountSyncConfig> } {
   const raw = { ...source }
   const interpolated = env === null ? raw : interpolateEnv(raw, env ?? readProcessEnv())
   const mounts = interpolated.mounts
@@ -783,8 +798,8 @@ export function checkWorkspaceConfig(
   }
   const checked = { ...interpolated, mounts: expandMounts(mounts) }
   checkMountMachines(checked)
-  validateConfigKeys(checked)
-  return interpolated
+  const synced = validateConfigKeys(checked)
+  return { document: interpolated, synced }
 }
 
 /** Expand a machine mount shorthand for validation and runtime construction. */
@@ -836,7 +851,8 @@ export function loadWorkspaceConfig(
   source: Record<string, unknown>,
   env?: Record<string, string> | null,
 ): WorkspaceConfig {
-  return normalizeConfigKeys(checkWorkspaceConfig(source, env)) as unknown as WorkspaceConfig
+  const { document, synced } = prepareWorkspaceConfig(source, env)
+  return normalizeConfigKeys(document, synced)
 }
 
 function buildIndexConfig(block: IndexBlock | null | undefined): IndexConfig | undefined {
@@ -895,7 +911,7 @@ export async function configToWorkspaceArgs(
     const r = await host.buildVfs(block.vfs, block.config ?? {}, sources)
     if (block.sync !== undefined) {
       try {
-        validateMountedSync(prefix, r, block.sync)
+        validateMountedSync(prefix, r)
       } catch (error) {
         await closeMounts(r)
         throw error

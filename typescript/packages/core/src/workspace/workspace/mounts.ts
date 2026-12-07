@@ -26,7 +26,9 @@ import { HISTORY_PREFIX } from '../../vfs/history/history.ts'
 import { LOCAL_PREFIXES, MACHINE_MARK } from '../../vfs/machine/constants.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
 import type { MountEntry } from '../mount/mount.ts'
+import { checkMountSync } from '../../machine/sync/config.ts'
 import type { MountSyncConfig } from '../../machine/sync/types.ts'
+import { validateMountedSync } from '../../machine/sync/validation.ts'
 import { checkReadCapability } from '../mount/read_policy.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import { Mount } from '../mount/spec.ts'
@@ -159,7 +161,9 @@ export function normalizeMounts(
         indexes[prefix] = normalizeIndexConfig(spec.options.index)
       if (spec.options.read !== undefined) read[prefix] = spec.options.read
       if (spec.options.write !== undefined) write[prefix] = coerceWritePolicy(spec.options.write)
-      if (spec.options.sync !== undefined) sync[prefix] = spec.options.sync
+      if (spec.options.sync !== undefined) {
+        sync[prefix] = checkMountSync(spec.options.sync, `mount '${prefix}': sync`)
+      }
     } else if (Array.isArray(spec)) {
       const [vfs, mode, mountCommandLimits] = spec as readonly [
         BaseVFS,
@@ -188,6 +192,7 @@ export function normalizeMounts(
       modes[prefix] ?? defaults.mode,
       defaults.caching && vfs.cachesReads,
     )
+    if (Object.hasOwn(sync, prefix)) validateMountedSync(prefix, vfs)
   }
   return { bare, modes, commandLimits, refs, indexes, read, write, sync }
 }

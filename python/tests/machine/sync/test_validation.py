@@ -13,18 +13,19 @@
 
 import pytest
 
-from mirage import Workspace
+from mirage import MountMode, Workspace
 from mirage.machine.sync import check_mount_sync
 from mirage.vfs.ram.ram import RAMVFS
 from mirage.vfs.sql import SqlVFS
 from mirage.workspace.mount.spec import Mount
+from mirage.workspace.snapshot.state import to_state_dict
 
 
 @pytest.mark.asyncio
 async def test_workspace_constructor_and_profile_update_validate_sync(
     tmp_path,
 ):
-    sync = check_mount_sync("never")
+    sync = "never"
     private = {"paths": {"hide": ["/work/private"]}}
     with pytest.raises(ValueError, match="sync requires vfs: sql"):
         Workspace({"/work": Mount(RAMVFS(), sync=sync)})
@@ -66,3 +67,55 @@ async def test_workspace_constructor_and_profile_update_validate_sync(
             await ws.close()
     finally:
         await mount.vfs.close()
+
+
+@pytest.mark.asyncio
+async def test_add_mount_rejects_nested_mounts_by_canonical_prefix(tmp_path):
+    ws = Workspace(
+        {
+            "/work/nested": Mount(
+                SqlVFS(path=str(tmp_path / "work.db")), sync="never"
+            )
+        }
+    )
+    try:
+        for prefix in ("/work", "/work//nested/child"):
+            with pytest.raises(ValueError, match="overlaps synced mount"):
+                ws.add_mount(prefix, RAMVFS())
+        ws.add_mount("/work/nested-sibling", RAMVFS())
+        assert ws.mount("/work/nested-sibling").sync is None
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["lifecycle", "command", "never"])
+async def test_public_snapshot_restore_requires_persistent_sql_override(
+    tmp_path, mode
+):
+    src = Workspace(
+        {"/work": Mount(SqlVFS(path=str(tmp_path / "source.db")), sync=mode)},
+        mode=MountMode.WRITE,
+    )
+    try:
+        assert (await src.shell("printf data > /work/file")).exit_code == 0
+        state = await to_state_dict(src)
+    finally:
+        await src.close()
+
+    with pytest.raises(ValueError, match="mounts= must include overrides"):
+        await Workspace.from_state(state)
+    with pytest.raises(
+        ValueError, match="sync requires persistent SQL storage"
+    ):
+        await Workspace.from_state(state, mounts={"/work": SqlVFS()})
+
+    restored = await Workspace.from_state(
+        state, mounts={"/work": SqlVFS(path=str(tmp_path / "restore.db"))}
+    )
+    try:
+        assert restored.mount("/work").sync == check_mount_sync(mode)
+        result = await restored.shell("cat /work/file")
+        assert await result.stdout_str() == "data"
+    finally:
+        await restored.close()

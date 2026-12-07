@@ -14,15 +14,18 @@
 
 import * as z from 'zod'
 import { isPlainObject } from '../../utils/records.ts'
-import { MOUNT_SYNC_MODES } from './constants.ts'
-import type { MountSyncConfig } from './types.ts'
+import { MOUNT_SYNC_MODES, type MountSyncConfig } from './types.ts'
 
+const globs = z.array(
+  z
+    .string()
+    .min(1, 'must not be empty')
+    .refine((glob) => !glob.startsWith('!'), 'must not start with !'),
+)
 const SCHEMA = z.strictObject({
   mode: z.enum(MOUNT_SYNC_MODES),
-  ignore: z.array(z.string()).default([]),
-  include: z
-    .array(z.string().refine((glob) => !glob.startsWith('!'), 'must not start with !'))
-    .default([]),
+  ignore: globs.default([]),
+  include: globs.default([]),
 }) satisfies z.ZodType<MountSyncConfig>
 
 export function checkMountSync(value: unknown, where = 'sync'): MountSyncConfig {
@@ -31,12 +34,6 @@ export function checkMountSync(value: unknown, where = 'sync'): MountSyncConfig 
   if (!isPlainObject(block)) {
     throw new Error(`${where} must be lifecycle, command, never, or a mapping`)
   }
-  if (
-    block.mode === 'never' &&
-    (Object.hasOwn(block, 'ignore') || Object.hasOwn(block, 'include'))
-  ) {
-    throw new Error(`${where}: never does not accept ignore or include`)
-  }
   const parsed = SCHEMA.safeParse(block)
   if (!parsed.success) {
     const detail = parsed.error.issues
@@ -44,9 +41,17 @@ export function checkMountSync(value: unknown, where = 'sync'): MountSyncConfig 
       .join(', ')
     throw new Error(`${where}: ${detail}`)
   }
+  const { mode, ignore, include } = parsed.data
+  if (mode === 'never' && (ignore.length > 0 || include.length > 0)) {
+    throw new Error(`${where}: never does not accept non-empty ignore or include`)
+  }
   return Object.freeze({
-    mode: parsed.data.mode,
-    ignore: Object.freeze(parsed.data.ignore),
-    include: Object.freeze(parsed.data.include),
+    mode,
+    ignore: Object.freeze(ignore),
+    include: Object.freeze(include),
   })
+}
+
+export function dumpMountSync(sync: MountSyncConfig): MountSyncConfig {
+  return { mode: sync.mode, ignore: [...sync.ignore], include: [...sync.include] }
 }

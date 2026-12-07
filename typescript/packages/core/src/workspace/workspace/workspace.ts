@@ -107,8 +107,8 @@ import type { Machine, MachineFinding } from '../../execution/machine/types.ts'
 import type { MachineOwner } from '../../machine/types.ts'
 import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
 import {
-  validateMountedSync,
   validateSyncMachine,
+  validateSyncNarrowing,
   validateSyncPrefixes,
   validateSyncProfile,
 } from '../../machine/sync/validation.ts'
@@ -212,6 +212,7 @@ import { makeStagingDir, removeDir } from '../snapshot/fs.ts'
 import {
   applyStateDict,
   buildMountArgs,
+  checkRestoredSync,
   type CLIOverrides,
   reusableClis,
   reusableMounts,
@@ -494,13 +495,13 @@ export class Workspace {
     )
     const synced = new Map(Object.entries(normalized.sync))
     validateSyncPrefixes(Object.keys(normalized.bare), synced)
-    for (const [prefix, vfs] of Object.entries(normalized.bare)) {
-      const sync = synced.get(prefix)
-      if (sync !== undefined) normalized.sync[prefix] = validateMountedSync(prefix, vfs, sync)
-    }
     const declarations = [...synced.values()]
     for (const [name, handle] of Object.entries(handles)) {
       validateSyncMachine(name, handle.config.mountType, declarations)
+    }
+    const syncedRoots = [...synced.keys()]
+    for (const [name, profile] of Object.entries(options.profiles ?? {})) {
+      validateSyncProfile(name, profile, syncedRoots)
     }
     this.indexConfig = index
     this.registry = new MountRegistry(
@@ -554,6 +555,9 @@ export class Workspace {
       this.clock,
       this.ids,
     )
+    this.sessionManager.validateNarrowing = (id, profile) => {
+      this.checkSyncNarrowing(id, profile)
+    }
     this.meta = new WorkspaceMeta(
       this.wsId,
       this.stateStoreInternal,
@@ -745,6 +749,9 @@ export class Workspace {
       (path) => this.unmount(path),
       (path) => this.namespace.sessionLinks().followParent(path),
     )
+    const checkMachineSync = () => {
+      this.checkMachineSync()
+    }
     this.runtimeBinding = new WorkspaceBinding(
       this.programDispatch(),
       sandboxResolver,
@@ -757,9 +764,7 @@ export class Workspace {
       this.registry.changes,
       (machine) => this.localPrefixes(machine),
       (sessionId) => this.watched(sessionId),
-      () => {
-        this.checkMachineSync()
-      },
+      checkMachineSync,
     )
     this.machineTable = new MachineTable(
       handles,
@@ -768,6 +773,7 @@ export class Workspace {
       (target, seenAt, signum) => this.stopHostRun(target, seenAt, signum),
       (machine, cpu) => this.hostResources(machine, cpu),
       this.processTable.machine,
+      checkMachineSync,
     )
     this.wireMachines()
     this.programMachine = programMachine(entries, handles)
@@ -865,6 +871,16 @@ export class Workspace {
   private profileLabel(profile: string | SessionProfile | null, sessionId: string): string {
     const name = this.profileName(profile)
     return name ? `profile ${name}` : `session ${sessionId}`
+  }
+
+  private checkSyncNarrowing(sessionId: string, compiled: CompiledProfile): void {
+    validateSyncNarrowing(
+      `session '${sessionId}'`,
+      compiled,
+      this.registry
+        .allMounts()
+        .flatMap(({ prefix, sync }) => (sync === null ? [] : [rstripSlash(prefix) || '/'])),
+    )
   }
 
   /** Set the workspace's bounds on its registry. */
@@ -1633,6 +1649,7 @@ export class Workspace {
     this.checkProfileMounts(this.profileLabel(options.profile ?? null, sessionId), base)
     this.checkProfileMounts(`session ${sessionId}`, inline)
     const compiled = this.compile(base, options.profile ?? null, inline, false)
+    this.checkSyncNarrowing(sessionId, compiled)
     return this.sessionManager.create(sessionId, { profile: compiled })
   }
 
@@ -1784,9 +1801,10 @@ export class Workspace {
 
   /**
    * Check a named profile and put it in the table: its name, its fields, the
-   * env sources it names, and, when held, its `mounts` keys against the
-   * mounts there are now. A recorded table is not held, as the mount a key
-   * named may have been unmounted since. Mirrors the Python `_take_profile`.
+   * env sources it names, and, when held, its compatibility with current
+   * mounts. Constructor and restore preflight check sync compatibility
+   * before registering mounts. A recorded table can name mounts that were
+   * subsequently unmounted. Mirrors the Python `_take_profile`.
    */
   private takeProfile(name: string, profile: SessionProfile, held: boolean): void {
     checkName('profile name', name)
@@ -1827,14 +1845,14 @@ export class Workspace {
         sourceFor(entry.managed.source)
       }
     }
-    if (held) this.checkProfileMounts(`profile ${name}`, profile)
-    validateSyncProfile(
-      name,
-      profile,
-      this.registry
-        .allMounts()
-        .flatMap(({ prefix, sync }) => (sync === null ? [] : [rstripSlash(prefix) || '/'])),
-    )
+    if (held) {
+      this.checkProfileMounts(`profile ${name}`, profile)
+      validateSyncProfile(
+        name,
+        profile,
+        this.registry.allMounts().flatMap(({ prefix, sync }) => (sync === null ? [] : [prefix])),
+      )
+    }
     this.compile(profile, name)
     this.profilesInternal[name] = profile
   }
@@ -1854,6 +1872,7 @@ export class Workspace {
     const base = this.baseProfile(profile)
     this.checkProfileMounts(this.profileLabel(profile, sessionId), base)
     const compiled = this.compile(base, profile, null, false)
+    this.checkSyncNarrowing(sessionId, compiled)
     const wasDefault = sessionId === this.defaultSessionId
     await this.ensureSessionsLoaded()
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
@@ -2388,6 +2407,11 @@ export class Workspace {
     write?: string | null,
   ): MountEntry {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    const previous = this.registry.allMounts()
+    const synced = new Map(
+      previous.flatMap(({ prefix, sync }) => (sync === null ? [] : [[prefix, sync]])),
+    )
+    validateSyncPrefixes([prefix], synced)
     const own = index === undefined ? this.indexConfig : normalizeIndexConfig(index)
     this.registry.checkVfsAvailable(vfs)
     const handed = vfs.commands().filter((cmd): cmd is CLI => cmd instanceof CLI)
@@ -2407,7 +2431,6 @@ export class Workspace {
         throw new Error(`mount '${prefix}': a machine mount needs a workspace with machines`)
       vfs.bindMachines(this.machineTable, this.programMachine)
     }
-    const previous = this.registry.allMounts()
     const m = this.registry.mount(prefix, vfs, mode, resolvedRead, {
       ...(own !== undefined ? { index: own } : {}),
       vfsRef,
@@ -3238,6 +3261,8 @@ export class Workspace {
       )
     }
     const recorded = options.profiles === undefined
+    const builtForState = recorded && options.profile === undefined
+    checkRestoredSync(args, state, recorded, builtForState)
     const mergedOptions: WorkspaceOptions = {
       io: args.io,
       maxMemory: args.maxMemory,
@@ -3277,7 +3302,7 @@ export class Workspace {
         )
       }
       await applyStateDict(ws, state, {
-        builtForState: options.profiles === undefined && options.profile === undefined,
+        builtForState,
         shared,
       })
     } catch (err) {

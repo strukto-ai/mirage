@@ -55,7 +55,7 @@ from mirage.io.network import (
     run_with_network,
 )
 from mirage.machine.handle import MachineHandle
-from mirage.machine.sync.config import check_mount_sync
+from mirage.machine.sync.config import check_mount_sync, dump_mount_sync
 from mirage.machine.sync.types import MountSyncConfig, MountSyncInput
 from mirage.machine.sync.validation import (
     validate_mounted_sync,
@@ -366,15 +366,9 @@ class MountBlock(BaseModel):
         "sync", mode="before", json_schema_input_type=MountSyncInput
     )(check_mount_sync)
 
-    @field_serializer("sync", when_used="json-unless-none")
-    def _dump_sync(self, sync: MountSyncConfig) -> MountSyncInput:
-        if sync.mode == "never":
-            return sync.mode
-        return {
-            "mode": sync.mode,
-            "ignore": sync.ignore,
-            "include": sync.include,
-        }
+    _dump_sync = field_serializer("sync", when_used="unless-none")(
+        dump_mount_sync
+    )
 
     @field_validator("mode", mode="before")
     @classmethod
@@ -1004,11 +998,8 @@ class WorkspaceConfig(BaseModel):
         default_read = resolve_read_spec(self.read, None)
         for prefix, block in self.mounts.items():
             prov = build_vfs(block.vfs, block.config)
-            sync = (
-                validate_mounted_sync(prefix, prov, block.sync)
-                if block.sync is not None
-                else None
-            )
+            if block.sync is not None:
+                validate_mounted_sync(prefix, prov)
             mode = block.mode if block.mode is not None else self.mode
             read = (
                 default_read
@@ -1031,7 +1022,7 @@ class WorkspaceConfig(BaseModel):
                     if block.index is not None
                     else None
                 ),
-                sync=sync,
+                sync=block.sync,
             )
         kwargs: dict[str, Any] = {
             "mounts": mounts,

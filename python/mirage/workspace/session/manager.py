@@ -42,7 +42,11 @@ from mirage.workspace.record.types import (
 )
 from mirage.workspace.session.budget import check_env_fits, entry_bytes
 from mirage.workspace.session.constants import VAR_KEYS
-from mirage.workspace.session.resolve import apply_profile, narrow
+from mirage.workspace.session.resolve import (
+    apply_profile,
+    narrow,
+    narrowing_of,
+)
 from mirage.workspace.session.session import (
     SessionState,
     vars_from_entries,
@@ -198,6 +202,9 @@ class SessionManager(SessionOwner):
         self.rules_read: Callable[[AdmissionRules], AdmissionRules] | None = (
             None
         )
+        self.validate_narrowing: (
+            Callable[[str, CompiledProfile], None] | None
+        ) = None
 
     @property
     def loaded(self) -> bool:
@@ -454,8 +461,17 @@ class SessionManager(SessionOwner):
                 for sid, fields in (await self._store.load()).items()
                 if sid == self._default_id or sid not in self._sessions
             }
-            for record in records.values():
+            for sid, record in records.items():
                 record.commands = self._read_back(record.commands)
+                if self.validate_narrowing is not None:
+                    effective = (
+                        self._default_profile
+                        if sid == self._default_id
+                        else None
+                    )
+                    self.validate_narrowing(
+                        sid, effective or narrowing_of(record)
+                    )
                 check_env_fits(
                     record,
                     self.max_env,

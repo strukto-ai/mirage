@@ -1,0 +1,626 @@
+[
+  {
+    "id": "omitted_sync",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "ram"
+        }
+      }
+    },
+    "accepted": {
+      "/work": null
+    }
+  },
+  {
+    "id": "lifecycle_shorthand",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "accepted": {
+      "/work": "lifecycle"
+    }
+  },
+  {
+    "id": "command_with_scratch_filters",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": {
+            "mode": "command",
+            "ignore": [
+              "cache/**"
+            ],
+            "include": [
+              "cache/keep"
+            ]
+          }
+        }
+      }
+    },
+    "accepted": {
+      "/work": "command"
+    }
+  },
+  {
+    "id": "never_shorthand",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "never"
+        }
+      },
+      "machines": {
+        "e2b": {
+          "provider": "e2b",
+          "mount_type": "mirage"
+        }
+      }
+    },
+    "accepted": {
+      "/work": "never"
+    }
+  },
+  {
+    "id": "never_accepts_empty_filters",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": {
+            "mode": "never",
+            "ignore": [],
+            "include": []
+          }
+        }
+      },
+      "machines": {
+        "e2b": {
+          "provider": "e2b",
+          "mount_type": "mirage"
+        }
+      }
+    },
+    "accepted": {
+      "/work": "never"
+    }
+  },
+  {
+    "id": "never_with_covering_machine_root",
+    "document": {
+      "mounts": {
+        "/": "@e2b",
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "never"
+        }
+      },
+      "machines": {
+        "e2b": {
+          "provider": "e2b",
+          "mount_type": "both"
+        }
+      }
+    },
+    "accepted": {
+      "/": null,
+      "/work": "never"
+    }
+  },
+  {
+    "id": "live_siblings_are_disjoint",
+    "document": {
+      "mounts": {
+        "/workspace": {
+          "vfs": "ram"
+        },
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "accepted": {
+      "/workspace": null,
+      "/work": "lifecycle"
+    }
+  },
+  {
+    "id": "omitted_storage_is_deferred",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "accepted": {
+      "/work": "lifecycle"
+    }
+  },
+  {
+    "id": "explicit_memory_storage",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": ":memory:"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "refused": "sync requires persistent SQL storage"
+  },
+  {
+    "id": "empty_sqlite_uri",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "file:"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "refused": "sync requires persistent SQL storage"
+  },
+  {
+    "id": "encoded_sqlite_memory_uri",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "file:%3Amemory%3A"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "refused": "sync requires persistent SQL storage"
+  },
+  {
+    "id": "non_sql_backend",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "ram",
+          "sync": "command"
+        }
+      }
+    },
+    "refused": "sync requires vfs: sql"
+  },
+  {
+    "id": "sync_on_root",
+    "document": {
+      "mounts": {
+        "/work/..": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "refused": "sync is not supported on the root mount"
+  },
+  {
+    "id": "live_child",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        },
+        "/work/child": {
+          "vfs": "ram"
+        }
+      }
+    },
+    "refused": "overlaps synced mount"
+  },
+  {
+    "id": "live_ancestor",
+    "document": {
+      "mounts": {
+        "/parent": {
+          "vfs": "ram"
+        },
+        "/parent/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "refused": "overlaps synced mount"
+  },
+  {
+    "id": "native_child",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        },
+        "/work/child": "@e2b"
+      },
+      "machines": {
+        "e2b": {
+          "provider": "e2b",
+          "mount_type": "mirage"
+        }
+      }
+    },
+    "refused": "overlaps synced mount"
+  },
+  {
+    "id": "native_ancestor",
+    "document": {
+      "mounts": {
+        "/parent": "@e2b",
+        "/parent/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        }
+      },
+      "machines": {
+        "e2b": {
+          "provider": "e2b",
+          "mount_type": "mirage"
+        }
+      }
+    },
+    "refused": "overlaps synced mount"
+  },
+  {
+    "id": "canonical_live_child",
+    "document": {
+      "mounts": {
+        "/work//nested": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        },
+        "/work/nested/child": {
+          "vfs": "ram"
+        }
+      }
+    },
+    "refused": "overlaps synced mount"
+  },
+  {
+    "id": "canonical_live_ancestor",
+    "document": {
+      "mounts": {
+        "/work/nested": {
+          "vfs": "ram"
+        },
+        "/work/./nested/child": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "refused": "overlaps synced mount"
+  },
+  {
+    "id": "canonical_overlapping_sync_roots",
+    "document": {
+      "mounts": {
+        "/work//nested": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        },
+        "/work/nested/child": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "refused": "overlap"
+  },
+  {
+    "id": "false_uses_never_hint",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": false
+        }
+      }
+    },
+    "refused": "use sync: never"
+  },
+  {
+    "id": "never_refuses_ignore",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": {
+            "mode": "never",
+            "ignore": [
+              "cache/**"
+            ]
+          }
+        }
+      }
+    },
+    "refused": "never"
+  },
+  {
+    "id": "never_refuses_include",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": {
+            "mode": "never",
+            "include": [
+              "cache/keep"
+            ]
+          }
+        }
+      }
+    },
+    "refused": "never"
+  },
+  {
+    "id": "ignore_refuses_negation",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": {
+            "mode": "command",
+            "ignore": [
+              "!cache/**"
+            ]
+          }
+        }
+      }
+    },
+    "refused": "must not start"
+  },
+  {
+    "id": "include_refuses_negation",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": {
+            "mode": "command",
+            "include": [
+              "!cache/**"
+            ]
+          }
+        }
+      }
+    },
+    "refused": "must not start"
+  },
+  {
+    "id": "ignore_refuses_empty_glob",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": {
+            "mode": "command",
+            "ignore": [
+              ""
+            ]
+          }
+        }
+      }
+    },
+    "refused": "must not be empty"
+  },
+  {
+    "id": "include_refuses_empty_glob",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": {
+            "mode": "command",
+            "include": [
+              ""
+            ]
+          }
+        }
+      }
+    },
+    "refused": "must not be empty"
+  },
+  {
+    "id": "never_refuses_ssh_mounts",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "never"
+        }
+      },
+      "machines": {
+        "e2b": {
+          "provider": "e2b",
+          "mount_type": "ssh"
+        }
+      }
+    },
+    "refused": "sync: never requires mount_type mirage or both"
+  },
+  {
+    "id": "never_refuses_own_mounts",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "never"
+        }
+      },
+      "machines": {
+        "e2b": {
+          "provider": "e2b",
+          "mount_type": "own"
+        }
+      }
+    },
+    "refused": "sync: never requires mount_type mirage or both"
+  },
+  {
+    "id": "profile_cannot_hide_synced_descendant",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        }
+      },
+      "profiles": {
+        "guard": {
+          "paths": {
+            "hide": [
+              "/work/private"
+            ]
+          }
+        }
+      }
+    },
+    "refused": "hide is incompatible with synced mount"
+  },
+  {
+    "id": "profile_cannot_cap_synced_mode",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        }
+      },
+      "profiles": {
+        "guard": {
+          "mounts": {
+            "/work": "read"
+          }
+        }
+      }
+    },
+    "refused": "mode cap is incompatible with synced mount"
+  },
+  {
+    "id": "profile_cannot_hook_synced_vfs_access",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "workspace.db"
+          },
+          "sync": "lifecycle"
+        }
+      },
+      "profiles": {
+        "guard": {
+          "policy": {
+            "pre_vfs": [
+              {
+                "script": "guard.py"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "refused": "pre_vfs is incompatible with synced mount"
+  }
+]

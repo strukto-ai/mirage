@@ -86,6 +86,7 @@ from mirage.policy.types import CommandRule, Decision, Scope
 from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import Limit
 from mirage.utils.clock import ManualClock
+from mirage.vfs.machine.machine import MachineVFS
 from mirage.workspace.snapshot.state import build_mount_args, to_state_dict
 from tests.fixtures.machine import on
 
@@ -727,7 +728,7 @@ def test_served_prefixes_leave_out_what_the_machine_holds_itself():
 async def test_sync_modes_route_prefixes_and_guard_machine_execution(
     tmp_path, mount_type, mode
 ):
-    sandbox = FakeMachine(mount_type, name="e2b")
+    sandbox = SleepingMachine(mount_type, name="e2b")
     config = load_config(
         {
             "mounts": {
@@ -741,6 +742,7 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
                     "config": {"access_token": "test"},
                 },
                 "/data": {"vfs": "s3", "config": {"bucket": "test"}},
+                "/guest": {"vfs": "machine", "config": {"root": "/guest"}},
             },
             "machines": {"e2b": {"provider": "e2b", "mount_type": mount_type}},
         }
@@ -766,6 +768,18 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
             captured.value.mode,
             captured.value.prefix,
         ) == ("sync_mode_not_implemented", mode, "/workspace")
+        with pytest.raises(
+            SyncModeNotImplementedError, match=str(captured.value)
+        ):
+            await ws.vfs.stat("/guest/note")
+        guest = ws.mount("/guest").vfs
+        assert isinstance(guest, MachineVFS)
+        stream = guest.accessor.stream("e2b", "cat /guest/note", RuntimeError)
+        with pytest.raises(
+            SyncModeNotImplementedError, match=str(captured.value)
+        ):
+            await materialize(stream)
+        assert sandbox.connects == 0
         assert sandbox.commands == []
         assert sandbox.pipes == []
         saved = await to_state_dict(ws)

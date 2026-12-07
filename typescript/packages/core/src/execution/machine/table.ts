@@ -85,6 +85,8 @@ export class MachineTable {
    * @param hostResources reads what the host holds; null reads nothing.
    * @param host the host Mirage runs on, which every `host` machine is;
    *   null for a table that knows none.
+   * @param checkMachineSync checks whether the workspace replicas are ready
+   *   before guest filesystem access.
    */
   constructor(
     machines: Record<string, MachineHandle | Record<string, unknown>> = {},
@@ -93,6 +95,7 @@ export class MachineTable {
     private readonly stopHost: HostStop | null = null,
     private readonly hostResources: HostResources | null = null,
     private readonly host: MachineName | null = null,
+    readonly checkMachineSync: (() => void) | null = null,
   ) {
     for (const [name, spec] of Object.entries(machines)) {
       const handle = buildMachine(name, spec)

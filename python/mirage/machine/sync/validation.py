@@ -14,15 +14,14 @@
 import os
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote
 
-from mirage.machine.sync.config import check_mount_sync
 from mirage.machine.sync.types import MountSyncConfig
-from mirage.policy.profile import SessionProfile
+from mirage.policy.profile import CompiledProfile, SessionProfile
 from mirage.secrets.config import SecretRef
 from mirage.secrets.sources import is_config_pointer
 from mirage.utils.hidden import hidden_under, show_head
-from mirage.utils.path import norm, norm_dir
+from mirage.utils.path import norm_dir, resolve_path
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.sql.sql import SqlVFS
 from mirage.workspace.session.resolve import compile_profile
@@ -31,12 +30,17 @@ from mirage.workspace.session.resolve import compile_profile
 def _is_memory_sqlite(path: str) -> bool:
     if path in ("", ":memory:"):
         return True
-    if path.startswith("file:"):
-        uri = urlsplit(path)
-        return uri.path == ":memory:" or ("mode", "memory") in parse_qsl(
-            uri.query
-        )
-    return False
+    if not path.startswith("file:"):
+        return False
+    filename, _, query = path[5:].partition("#")[0].partition("?")
+    filename = unquote(filename).partition("\0")[0]
+    if filename in ("", ":memory:", "//", "//localhost"):
+        return True
+    return any(
+        (key.partition("\0")[0], value.partition("\0")[0])
+        == ("mode", "memory")
+        for key, value in parse_qsl(query)
+    )
 
 
 def validate_sync_storage(prefix: str, config: Mapping[str, Any]) -> None:
@@ -73,25 +77,56 @@ def validate_sync_profile(
 ) -> None:
     if not prefixes:
         return
+    first = resolve_path(prefixes[0], "/")
     policy = profile.policy or {}
     for method in ("pre_vfs", "post_vfs"):
         if policy.get(method):
             raise ValueError(
                 f"profile {name!r}: {method} is incompatible with synced mount "
-                f"{prefixes[0]!r}"
+                f"{first!r}"
             )
-    compiled = compile_profile(profile.model_copy(update={"policy": None}))
+    validate_sync_narrowing(
+        f"profile {name!r}",
+        compile_profile(profile.model_copy(update={"policy": None})),
+        prefixes,
+    )
+
+
+def validate_sync_narrowing(
+    label: str, compiled: CompiledProfile, prefixes: Sequence[str]
+) -> None:
+    """Check the restrictions a session would apply to synced mounts.
+
+    Args:
+        label (str): the profile or session to name in a refusal.
+        compiled (CompiledProfile): its effective restrictions.
+        prefixes (Sequence[str]): the normalized synced mount roots.
+    """
+    if not prefixes:
+        return
+    first = resolve_path(prefixes[0], "/")
+    for method in ("pre_vfs", "post_vfs"):
+        if compiled.policies.scripts.get(method):
+            raise ValueError(
+                f"{label}: {method} is incompatible with synced mount "
+                f"{first!r}"
+            )
     visibility = compiled.visibility
-    modes = compiled.policies.mount_modes or {}
+    modes = {
+        resolve_path(path, "/") for path in compiled.policies.mount_modes or {}
+    }
     shown_caps = [
-        norm_dir(show_head(entry.path))
+        norm_dir(resolve_path(show_head(entry.path), "/"))
         for entry in (visibility.shown.entries if visibility.shown else ())
         if entry.mode is not None
     ]
-    for prefix in prefixes:
-        if hidden_under(visibility, prefix):
+    for stated in prefixes:
+        prefix = resolve_path(stated, "/")
+        if hidden_under(visibility, prefix) or (
+            prefix != stated and hidden_under(visibility, stated)
+        ):
             raise ValueError(
-                f"profile {name!r}: hide is incompatible with synced mount {prefix!r}"
+                f"{label}: hide is incompatible with synced mount {prefix!r}"
             )
         root = norm_dir(prefix)
         if prefix in modes or any(
@@ -99,24 +134,15 @@ def validate_sync_profile(
             for head in shown_caps
         ):
             raise ValueError(
-                f"profile {name!r}: mode cap is incompatible with synced mount "
+                f"{label}: mode cap is incompatible with synced mount "
                 f"{prefix!r}"
             )
 
 
-def validate_mounted_sync(
-    prefix: str, vfs: BaseVFS, sync: MountSyncConfig
-) -> MountSyncConfig:
+def validate_mounted_sync(prefix: str, vfs: BaseVFS) -> None:
     if not isinstance(vfs, SqlVFS):
         raise ValueError(f"mount {prefix!r}: sync requires vfs: sql")
     validate_sync_storage(prefix, {"driver": vfs.accessor.driver})
-    if not isinstance(sync, MountSyncConfig):
-        raise ValueError(f"mount {prefix!r}: sync must be a MountSyncConfig")
-    if sync.mode == "never" and sync.ignore == () and sync.include == ():
-        return check_mount_sync(sync.mode)
-    return check_mount_sync(
-        {"mode": sync.mode, "ignore": sync.ignore, "include": sync.include}
-    )
 
 
 def validate_sync_prefixes(
@@ -124,8 +150,12 @@ def validate_sync_prefixes(
 ) -> list[str]:
     if not synced:
         return []
-    roots = [norm(prefix) for prefix in synced]
-    live = [norm(prefix) for prefix in mounts if prefix not in synced]
+    roots = [resolve_path(prefix, "/") for prefix in synced]
+    if "/" in roots:
+        raise ValueError("sync is not supported on the root mount")
+    live = [
+        resolve_path(prefix, "/") for prefix in mounts if prefix not in synced
+    ]
     for index, prefix in enumerate(roots):
         root = norm_dir(prefix)
         for other in roots[:index]:

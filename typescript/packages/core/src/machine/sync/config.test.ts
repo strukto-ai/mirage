@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { checkMountSync } from './config.ts'
+import { checkMountSync, dumpMountSync } from './config.ts'
 import { SyncModeNotImplementedError } from './errors.ts'
 
 describe('checkMountSync', () => {
@@ -24,8 +24,8 @@ describe('checkMountSync', () => {
   it.each([
     [null, /must be lifecycle/],
     [false, /use sync: never/],
-    [{ mode: 'never', ignore: [] }, /never does not accept/],
-    [{ mode: 'never', include: [] }, /never does not accept/],
+    [{ mode: 'never', ignore: ['data/**'] }, /never does not accept non-empty/],
+    [{ mode: 'never', include: ['data/**'] }, /never does not accept non-empty/],
     ['live', /mode/],
     [{}, /mode/],
     [{ mode: 'command', unknown: true }, /unknown/],
@@ -35,8 +35,16 @@ describe('checkMountSync', () => {
     [{ mode: 'command', include: null }, /include/],
     [{ mode: 'command', include: [true] }, /include\.0/],
     [{ mode: 'command', include: ['!node_modules/**'] }, /include\.0.*start with !/],
+    [{ mode: 'command', ignore: ['!node_modules/**'] }, /ignore\.0.*start with !/],
+    [{ mode: 'command', ignore: [''] }, /ignore\.0.*must not be empty/],
+    [{ mode: 'command', include: [''] }, /include\.0.*must not be empty/],
   ])('rejects invalid input %j', (value, message) => {
     expect(() => checkMountSync(value)).toThrow(message)
+  })
+
+  it('round-trips never with empty lists', () => {
+    const empty = { mode: 'never', ignore: [], include: [] }
+    expect(dumpMountSync(checkMountSync(empty))).toEqual(empty)
   })
 
   it('preserves glob order and keeps the normalized result independent of the input', () => {
