@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { VFS_MD } from './gmail.ts'
+import { GWS_VFS_MD, VFS_MD } from './gmail.ts'
 
 describe('VFS_MD', () => {
   it('renders prefix and includes path anatomy + processed shape', () => {
@@ -23,7 +23,7 @@ describe('VFS_MD', () => {
     expect(rendered).toContain('listing one queries\n  only that day')
     expect(rendered).toContain('processed by Mirage')
     expect(rendered).toContain('.body_text')
-    expect(rendered).toContain('`gws gmail` CLI')
+    expect(GWS_VFS_MD).toContain('`{cli} gmail` CLI')
   })
 
   it('documents file-per-message layout with sibling attachments dir', () => {

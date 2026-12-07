@@ -16,7 +16,7 @@ import pytest
 
 from mirage.types import VFSName
 from mirage.vfs.gmail.config import GmailConfig
-from mirage.vfs.gmail.gmail import VFS_MD, GmailVFS
+from mirage.vfs.gmail.gmail import GWS_VFS_MD, VFS_MD, GmailVFS
 from tests.fixtures.mount_commands import mount_commands
 
 
@@ -55,7 +55,7 @@ def test_vfs_md_includes_path_anatomy_and_processed_shape():
     assert "listing one queries\n  only that day" in rendered
     assert "processed by Mirage" in rendered
     assert ".body_text" in rendered
-    assert "`gws gmail` CLI" in rendered
+    assert "`{cli} gmail` CLI" in GWS_VFS_MD
 
 
 def test_vfs_md_documents_file_per_message_layout():
