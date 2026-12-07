@@ -16,6 +16,7 @@ import asyncio
 import json
 import re
 import struct
+from types import MappingProxyType
 
 import pytest
 
@@ -381,6 +382,33 @@ async def test_an_open_carries_no_more_first_bytes_than_a_whole_read():
     )
     released = await end.call({"op": "release", "fh": opened.head["fh"]})
     assert "errno" not in released.head
+    await end.end(serving)
+
+
+class _TallyRAM(RAMVFS):
+    renderers = MappingProxyType({".tally": "read_tally"})
+
+    async def read_tally(self, path, offset=0, size=None) -> bytes:
+        return b"RENDERED"
+
+
+@pytest.mark.asyncio
+async def test_answers_about_a_file_the_mount_renders_are_never_kept():
+    ws, server, end, serving = await served(vfs=_TallyRAM())
+    plain = await end.call(
+        {"op": "create", "path": "/notes/new.txt", "mode": 0o644}
+    )
+    rendered = await end.call(
+        {"op": "create", "path": "/notes/books.tally", "mode": 0o644}
+    )
+    stat = await end.call({"op": "getattr", "path": "/notes/books.tally"})
+    assert [plain.head["k"], rendered.head["k"], stat.head["k"]] == [
+        True,
+        False,
+        False,
+    ]
+    await end.call({"op": "release", "fh": plain.head["fh"]})
+    await end.call({"op": "release", "fh": rendered.head["fh"]})
     await end.end(serving)
 
 

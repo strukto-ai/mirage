@@ -159,6 +159,13 @@ class HeldRAM extends RAMVFS {
   override readonly soleWriter: boolean = false
 }
 
+class TallyRAM extends RAMVFS {
+  override readonly renderers: Readonly<Record<string, string>> = { '.tally': 'readTally' }
+  readTally(): Promise<Uint8Array> {
+    return Promise.resolve(ENC.encode('RENDERED'))
+  }
+}
+
 async function watched(
   watch: (sessionId: string) => Promise<boolean>,
   vfs: () => RAMVFS = () => new RAMVFS(),
@@ -455,6 +462,18 @@ describe('FsprotoServer', () => {
     expect([opened.head.first, opened.body.byteLength]).toEqual([true, FSPROTO_WHOLE_BYTES])
     const released = await end.call({ op: 'release', fh: opened.head.fh })
     expect(released.head.errno).toBeUndefined()
+    end.close()
+    await serving
+  })
+
+  it('never keeps answers about a file the mount renders', async () => {
+    const { end, serving } = await served(null, new TallyRAM())
+    const plain = await end.call({ op: 'create', path: '/notes/new.txt', mode: 0o644 })
+    const rendered = await end.call({ op: 'create', path: '/notes/books.tally', mode: 0o644 })
+    const stat = await end.call({ op: 'getattr', path: '/notes/books.tally' })
+    expect([plain.head.k, rendered.head.k, stat.head.k]).toEqual([true, false, false])
+    await end.call({ op: 'release', fh: plain.head.fh })
+    await end.call({ op: 'release', fh: rendered.head.fh })
     end.close()
     await serving
   })

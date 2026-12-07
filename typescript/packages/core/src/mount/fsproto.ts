@@ -19,6 +19,7 @@ import { PolicyDenied } from '../policy/errors.ts'
 import { READ, type OpenMode } from '../runtime/handles/index.ts'
 import type { PipeWriter } from '../runtime/types.ts'
 import { concat } from '../utils/bytes.ts'
+import { getExtension } from '../utils/filetype.ts'
 import { CycleError, posixNormpath } from '../utils/path.ts'
 import { S_IFDIR, S_IFMT } from '../utils/stat_view.ts'
 import { readerOf, type Files } from '../workspace/files.ts'
@@ -539,11 +540,13 @@ export class FsprotoServer {
 
   /**
    * Whether the client may keep its answer about `path` until told
-   * otherwise: only on a sole writer's mount (`BaseVFS.soleWriter`).
-   * Mirrors Python's `_kept`.
+   * otherwise: only on a sole writer's mount (`BaseVFS.soleWriter`), and
+   * never for a file the mount renders, whose reads return other bytes
+   * than it stores. Mirrors Python's `_kept`.
    */
   private kept(path: string): boolean {
-    return readerOf(this.files).owner(path)?.soleWriter === true
+    const row = readerOf(this.files).owner(path)
+    return row?.soleWriter === true && row.renders?.(getExtension(path)) !== true
   }
 
   /**

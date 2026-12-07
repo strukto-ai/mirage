@@ -3964,6 +3964,22 @@ mod tests {
     }
 
     #[test]
+    fn a_create_reply_the_host_does_not_keep_buffers_nothing() {
+        let (fs, mut host) = hosted();
+        let creating = {
+            let fs = fs.clone();
+            std::thread::spawn(move || fs.create_file("/w/a.tally", 0o644, true))
+        };
+        let req = host.next();
+        host.send(
+            json!({"id": req.u64("id"), "fh": 7, "a": {"m": 0o100644, "s": 0, "t": 10.0}, "k": false}),
+            b"",
+        );
+        creating.join().unwrap().unwrap();
+        assert!(locked(&fs.shared.state).written.is_empty());
+    }
+
+    #[test]
     fn a_create_reply_an_inval_crossed_buffers_nothing() {
         let (fs, mut host) = hosted();
         let creating = {
