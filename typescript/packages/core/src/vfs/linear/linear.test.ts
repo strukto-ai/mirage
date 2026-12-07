@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { VFS_MD } from './linear.ts'
+import { LINEAR_VFS_MD, VFS_MD } from './linear.ts'
 
 describe('VFS_MD', () => {
   it('renders prefix and includes path anatomy + normalized shapes', () => {
@@ -23,6 +23,6 @@ describe('VFS_MD', () => {
     expect(rendered).toContain('`issue_key`')
     expect(rendered).toContain('`label_names`')
     expect(rendered).toContain('`comments.jsonl` holds one comment per line')
-    expect(rendered).toContain('linear --help')
+    expect(LINEAR_VFS_MD).toContain('`{cli}` CLI (`{cli} --help`)')
   })
 })

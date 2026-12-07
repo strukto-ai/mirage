@@ -20,7 +20,7 @@ import { PathSpec, VFSName } from '../../types.ts'
 import { TrelloAccount, WORKSPACES } from '../../../tests/core/trello/account.ts'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { redactedConfigDump } from '../secrets.ts'
-import { TrelloVFS, VFS_MD } from './trello.ts'
+import { TRELLO_VFS_MD, TrelloVFS } from './trello.ts'
 
 const WORKSPACES_DIR = new PathSpec({
   virtual: '/workspaces',
@@ -137,6 +137,6 @@ describe('TrelloConfig redaction', () => {
 
 describe('trello VFS_MD', () => {
   it('points at the CLI', () => {
-    expect(VFS_MD).toContain('trello --help')
+    expect(TRELLO_VFS_MD).toContain('`{cli}` CLI (`{cli} --help`)')
   })
 })

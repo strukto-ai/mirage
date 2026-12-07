@@ -16,7 +16,7 @@ import pytest
 
 from mirage.core.trello.config import TrelloConfig
 from mirage.types import VFSName
-from mirage.vfs.trello.trello import VFS_MD, TrelloVFS
+from mirage.vfs.trello.trello import TRELLO_VFS_MD, TrelloVFS
 from mirage.workspace.mount.backends import backend_commands
 
 
@@ -47,4 +47,4 @@ def test_vfs_serves_no_commands_of_its_own(config):
 
 
 def test_vfs_md_points_at_the_cli():
-    assert "trello --help" in VFS_MD
+    assert "`{cli}` CLI (`{cli} --help`)" in TRELLO_VFS_MD

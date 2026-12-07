@@ -16,7 +16,7 @@ import pytest
 
 from mirage.core.linear.config import LinearConfig
 from mirage.types import VFSName
-from mirage.vfs.linear.linear import VFS_MD, LinearVFS
+from mirage.vfs.linear.linear import LINEAR_VFS_MD, VFS_MD, LinearVFS
 from tests.fixtures.mount_commands import mount_commands
 
 
@@ -53,4 +53,4 @@ def test_vfs_md_includes_path_anatomy_and_normalized_shapes():
     assert "`issue_key`" in rendered
     assert "`label_names`" in rendered
     assert "`comments.jsonl` holds one comment per line" in rendered
-    assert "linear --help" in rendered
+    assert "`{cli}` CLI (`{cli} --help`)" in LINEAR_VFS_MD
