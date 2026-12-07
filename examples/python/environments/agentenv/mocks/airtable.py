@@ -42,6 +42,8 @@ SELECTS = ("singleSelect", "multipleSelects")
 # which of them it holds.
 MULTIPLE = ("multipleSelects", "multipleCollaborators", "multipleRecordLinks")
 MEMBERSHIP = ("isAnyOf", "hasAnyOf", "hasAllOf", "isNoneOf")
+# The fields Airtable holds a number in.
+NUMERIC = ("currency", "number", "percent", "duration", "rating")
 COLLABORATORS = ("singleCollaborator", "multipleCollaborators")
 # What the benchmark's Airtable server searches, and how it reads a search.
 SEARCHABLE = {
@@ -151,9 +153,25 @@ def membership(operator: str, cells: dict[str, list[str]], wanted: set) -> str:
     return f"OR({', '.join(f'RECORD_ID() = {literal(r)}' for r in kept)})"
 
 
+def choice_names(fields: list[dict]) -> dict[str, dict[str, str]]:
+    """Each select field's option names by their IDs, by the field's ID and
+    by its name: two fields may give their options the same IDs.
+
+    Args:
+        fields (list[dict]): the table's fields.
+    """
+    found: dict[str, dict[str, str]] = {}
+    for field in fields:
+        options = field.get("options") or {}
+        chosen = {c["id"]: c["name"] for c in options.get("choices", [])}
+        if chosen:
+            found[field["id"]] = found[field["name"]] = chosen
+    return found
+
+
 def formula(
     node: dict,
-    names: dict[str, str],
+    names: dict[str, dict[str, str]],
     today: date | None = None,
     cells: dict[str, dict] | None = None,
 ) -> str:
@@ -164,7 +182,8 @@ def formula(
             ``and`` and ``or`` is a filter and another's are a field ID
             and a value; with no operator, ``and``, as the official
             Airtable MCP takes it.
-        names (dict[str, str]): each select option's name by its ID.
+        names (dict[str, dict[str, str]]): each select field's option
+            names by their IDs, by ``choice_names``.
         today (date | None): the world's date in the env's zone, which an
             ``isWithin`` window counts from.
         cells (dict[str, dict] | None): what each record holds in each
@@ -184,10 +203,11 @@ def formula(
     if isinstance(value, dict):
         value = value.get("exactDate", "")
     values = value if isinstance(value, list) else [value]
+    chosen = names.get(operands[0], {})
     if operator in MEMBERSHIP and operands[0] in (cells or {}):
-        wanted = {str(names.get(str(v), v)) for v in values}
+        wanted = {str(chosen.get(str(v), v)) for v in values}
         return membership(operator, (cells or {})[operands[0]], wanted)
-    spelled = [literal(names.get(str(v), v)) for v in values]
+    spelled = [literal(chosen.get(str(v), v)) for v in values]
     if operator in DATES and DATE.match(str(value)):
         return DATES[operator].format(field, spelled[0])
     if operator in COMPARED:
@@ -242,7 +262,7 @@ def cell(field: dict, value: Any) -> Any:
     if kind == "multipleSelects":
         rows = value if isinstance(value, list) else [value]
         return [r["name"] if isinstance(r, dict) else r for r in rows]
-    if kind in ("currency", "number"):
+    if kind in NUMERIC:
         return float(value)
     if kind == "checkbox":
         return True
@@ -712,12 +732,7 @@ class Airtable(Service):
         is {"operator", "operands"}, its operands a field ID and a value, or
         filters under and / or."""
         found = await self.table(baseId, tableId)
-        names = {
-            choice["id"]: choice["name"]
-            for table in await self.schema(baseId)
-            for field in table["fields"]
-            for choice in field.get("options", {}).get("choices", [])
-        }
+        names = choice_names(found["fields"])
         cells = (
             members(found["fields"], await self.every(baseId, found["id"]))
             if filters and any(f["type"] in MULTIPLE for f in found["fields"])

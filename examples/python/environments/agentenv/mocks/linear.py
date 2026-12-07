@@ -213,7 +213,7 @@ class Linear(Service):
         self.published: dict[str, dict] = {}
         self.workspace = wire.DEFAULT_WORKSPACE_SLUG
         self.lifecycles: dict[str, wire.Lifecycle] = {}
-        self.followed: dict[str, tuple[str, int]] = {}
+        self.followed: dict[str, int] = {}
 
     @staticmethod
     def fixture(data: dict) -> dict:
@@ -466,16 +466,17 @@ class Linear(Service):
 
     async def lifecycle(self, issue: dict, view: View) -> wire.Lifecycle:
         """The issue's lifecycle, moved through each state it was moved to
-        since it was last read, at the time it moved. Every move changes
-        the issue, so one that has not changed since is not read again.
+        since it was last read, at the time it moved. The mock's history is
+        the one record of moves: the issue's own state, read before it, may
+        be older, so it starts a lifecycle and moves none.
 
         Args:
             issue (dict): the issue as Linear's API answers it.
             view (View): the answer's view.
         """
         state = (issue.get("state") or {}).get("id") or ""
-        seen, applied = self.followed.get(issue["id"], ("", 0))
-        moves = [] if issue["updatedAt"] == seen else await self.moves(issue)
+        applied = self.followed.get(issue["id"], 0)
+        moves = await self.moves(issue)
         life = self.lifecycles.get(issue["id"])
         if life is None:
             seeded = self.published.get("issues", {}).get(issue["id"])
@@ -497,12 +498,7 @@ class Linear(Service):
             to = (move.get("toState") or {}).get("id")
             if to:
                 life.follow(to, move["createdAt"], view.types)
-        if issue["updatedAt"] != seen:
-            self.followed[issue["id"]] = (
-                issue["updatedAt"],
-                max(applied, len(moves)),
-            )
-        life.follow(state, issue["updatedAt"], view.types)
+        self.followed[issue["id"]] = max(applied, len(moves))
         return life
 
     async def row(self, issue: dict, view: View, detail: bool) -> dict:

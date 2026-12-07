@@ -20,6 +20,9 @@ GATEWAY = "gateway"
 DOCUMENTS = (("vfs", "/VFS.md"), ("skill", "/SKILL.md"))
 DAEMON_PORT = 8765
 STARTUP_SECONDS = 60.0
+# How long a request of a mock may take, and one that loads its data.
+REQUEST_SECONDS = 60.0
+LOAD_SECONDS = 600.0
 DRIFT_SECONDS = 1.0
 READ_TTL = 1
 LOGIN = "/mirage/login"

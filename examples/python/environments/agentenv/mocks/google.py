@@ -19,6 +19,7 @@ from urllib.parse import quote
 
 import httpx
 from mocks import roster
+from mocks.errors import Refused
 from mocks.mock import Mock
 from mocks.service import Service, wire_time
 from services import MOCK_PORT, key
@@ -118,11 +119,27 @@ class Google(Service):
         """
         user = self.user()
         if user not in self.signed_in:
-            form = {"refresh_token": key(self.name, user)}
-            answer = await self.mock.http.post("/token", data=form)
-            answer.raise_for_status()
-            self.signed_in.add(user)
+            await self.sign_in(user)
+        try:
+            return await super().request(method, path, headers, **sent)
+        except Refused as exc:
+            if exc.status != 401:
+                raise
+        self.signed_in.discard(user)
+        await self.sign_in(user)
         return await super().request(method, path, headers, **sent)
+
+    async def sign_in(self, user: str) -> None:
+        """Trade the user's refresh token for a sign-in, which a mock that
+        restarted no longer honours.
+
+        Args:
+            user (str): who signs in.
+        """
+        form = {"refresh_token": key(self.name, user)}
+        answer = await self.mock.http.post("/token", data=form)
+        answer.raise_for_status()
+        self.signed_in.add(user)
 
     async def ready(self) -> None:
         """Learn what answering a file needs, before the first answer."""

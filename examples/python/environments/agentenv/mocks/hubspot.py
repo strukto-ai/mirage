@@ -476,7 +476,15 @@ class HubSpot(Service):
         confirmationStatus: str | None = None,
     ) -> dict:
         """Create or change CRM records, each {"objectType", "properties"}
-        with its "objectId" to change it, under "objects"."""
+        with its "objectId" to change it, under "objects". A record to
+        change that does not exist refuses the whole call."""
+        for item in (updateRequest or {}).get("objects", []):
+            path = f"/crm/v3/objects/{kind_of(item['objectType'])}/batch/read"
+            asked = {"inputs": [{"id": str(self.record(item["objectId"]))}]}
+            if not (await self.call("POST", path, asked)).get("results"):
+                raise ValueError(
+                    f"Object not found. objectId: {item['objectId']}"
+                )
         results: list[dict] = []
         for verb, request in (
             ("create", createRequest),
@@ -495,6 +503,8 @@ class HubSpot(Service):
                 answer = await self.call(
                     "POST", f"{path}/batch/{verb}", {"inputs": [row]}
                 )
+                for error in answer.get("errors") or []:
+                    raise ValueError(error.get("message") or str(error))
                 results += answer["results"]
         return {"results": results}
 

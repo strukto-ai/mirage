@@ -114,13 +114,19 @@ class GDocs(Google):
     async def gdocs_create_document(
         self, title: str = "Untitled document", bodyText: str = ""
     ) -> dict:
-        """Create a document, holding a text if one is given."""
+        """Create a document, holding a text if one is given: both, or
+        neither when the text is refused."""
         made = await self.call("POST", "/v1/documents", {"title": title})
         if bodyText:
             start = {"text": bodyText, "location": {"index": 1}}
-            await self.gdocs_batch_update(
-                made["documentId"], [{"insertText": start}]
-            )
+            try:
+                await self.gdocs_batch_update(
+                    made["documentId"], [{"insertText": start}]
+                )
+            except ValueError:
+                path = f"/drive/v3/files/{made['documentId']}"
+                await self.request("DELETE", path)
+                raise
         return self.entry(await self.file(made["documentId"]), "documentId")
 
     @tool()

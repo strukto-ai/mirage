@@ -12,20 +12,24 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import io
 import json
 import zipfile
 from datetime import date
 
+import httpx
 import pytest
 from agentenv_protocol import DataPart, EnvironmentTool
 from clock import GatewayClock
 from mirage_workspace import MirageWorkspace
 from mocks import hubspot_pipelines, roster
 from mocks import linear_wire as wire
+from mocks import service as service_module
 from mocks.airtable import (
     Airtable,
     cell,
+    choice_names,
     choices_of,
     decode_offset,
     encode_offset,
@@ -39,11 +43,13 @@ from mocks.airtable import (
     utc,
     window,
 )
+from mocks.errors import Refused
 from mocks.gdocs import GDocs
 from mocks.gdrive import GDrive, indexed, permission_id, text_window
 from mocks.gsheets import GSheets
 from mocks.hubspot import HubSpot, Minter, kind_of, properties
 from mocks.linear import Linear, View, matches, patched, search_terms
+from mocks.mock import Mock
 from mocks.service import wire_time
 from services import GATEWAY_TOOLS
 
@@ -106,7 +112,7 @@ def test_a_filter_becomes_a_formula():
             {"operator": "isAnyOf", "operands": ["fldUnit", ["it's", 3]]},
         ],
     }
-    assert formula(asked, {"selOpen": "Open"}) == (
+    assert formula(asked, {"fldStatus": {"selOpen": "Open"}}) == (
         "AND({fldStatus} = 'Open', "
         "NOT(IS_BEFORE({fldDue}, '2026-07-01')), "
         "OR({fldUnit} = 'it\\'s', {fldUnit} = 3))"
@@ -148,6 +154,35 @@ async def test_a_span_counts_back_from_the_worlds_time(monkeypatch):
     assert (await linear.since("2026-07-01")).isoformat() == (
         "2026-07-01T00:00:00+00:00"
     )
+
+
+class ClockMock:
+    """A mock that takes the clock it is given, or refuses it."""
+
+    def __init__(self, refusing: bool = False) -> None:
+        self.refusing = refusing
+        self.started: list[str] = []
+
+    async def run_clock(self, now: str) -> None:
+        if self.refusing:
+            raise Refused(503, "busy")
+        self.started.append(now)
+
+
+async def nothing(*args: dict) -> None:
+    return None
+
+
+async def no_time() -> str:
+    raise httpx.ConnectError("no gateway")
+
+
+def pat() -> str:
+    return "pat@example.com"
+
+
+async def pat_async() -> str:
+    return pat()
 
 
 def leaf(operator: str, field: str, value: list) -> dict:
@@ -322,6 +357,7 @@ async def test_a_linear_issue_moves_through_every_state_the_mock_recorded(
 
     life = await linear.lifecycle(issue, view)
     again = await linear.lifecycle(issue, view)
+    segments = len(again.history)
 
     assert [
         (s["state"], s["started_at"], s["ended_at"]) for s in life.history
@@ -333,21 +369,20 @@ async def test_a_linear_issue_moves_through_every_state_the_mock_recorded(
     assert life.stamps["started"] == "2026-07-01T11:00:00Z"
     assert life.stamps["completed"] == "2026-07-01T12:00:00Z"
     assert again is life
-    assert asked == [("IssueHistory", "u1")]
+    assert segments == 3
+    assert asked == [("IssueHistory", "u1")] * 2
 
-    recorded.append(move("done", "todo", "2026-07-01T13:00:00Z"))
-    reopened = {**issue, "updatedAt": "2026-07-01T13:00:00Z"}
-    moved = await linear.lifecycle({**reopened, "state": {"id": "todo"}}, view)
+    recorded.append(move("done", "todo", "2026-07-01T12:00:00Z"))
+    stale = await linear.lifecycle(issue, view)
 
-    assert [s["state"] for s in moved.history] == [
+    assert [s["state"] for s in stale.history] == [
         "todo",
         "prog",
         "done",
         "todo",
     ]
-    assert moved.stamps["completed"] is None
-    assert moved.stamps["started"] is None
-    assert len(asked) == 2
+    assert stale.stamps["completed"] is None
+    assert stale.stamps["started"] is None
 
 
 async def test_a_linear_reply_joins_the_thread_of_the_comment_it_answers(
@@ -648,27 +683,192 @@ async def test_a_linear_listing_leaves_out_an_archived_issue_unless_asked(
 async def test_a_load_and_a_reset_put_the_mock_back_on_the_gateways_clock(
     monkeypatch,
 ):
-    linear = Linear(mock=None)
-    linear.mark = (1.0, 2.0)
+    clock = ClockMock()
+    linear = Linear(mock=clock)
     seen = []
 
     async def load(data):
-        seen.append(("load", data))
-
-    async def tick():
-        seen.append(("tick", linear.mark))
+        seen.append(data)
 
     monkeypatch.setattr(linear, "load", load)
-    monkeypatch.setattr(linear, "tick", tick)
+    monkeypatch.setattr(linear.clock, "now", july_fifth)
     await linear.add([DataPart(data={"issues": []})])
     await linear.reset()
 
-    assert seen == [
-        ("load", {"issues": []}),
-        ("tick", None),
-        ("load", {}),
-        ("tick", None),
-    ]
+    assert seen == [{"issues": []}, {}]
+    assert clock.started == [await july_fifth()] * 2
+    assert linear.mark is not None
+
+
+async def test_a_reset_fails_when_the_mock_refuses_the_gateways_time(
+    monkeypatch,
+):
+    linear = Linear(mock=ClockMock(refusing=True))
+    monkeypatch.setattr(linear, "load", nothing)
+    monkeypatch.setattr(linear.clock, "now", july_fifth)
+
+    with pytest.raises(Refused, match="busy"):
+        await linear.reset()
+
+
+async def test_a_reset_leaves_a_silent_gateway_to_the_follower(monkeypatch):
+    clock = ClockMock()
+    linear = Linear(mock=clock)
+    monkeypatch.setattr(linear, "load", nothing)
+    monkeypatch.setattr(linear.clock, "now", no_time)
+
+    await linear.reset()
+
+    assert (clock.started, linear.mark) == ([], None)
+
+
+async def test_the_clock_follower_outlives_a_gateway_answer_with_no_time(
+    monkeypatch,
+):
+    linear = Linear(mock=None)
+    calls = []
+
+    async def tick():
+        calls.append(len(calls))
+        if len(calls) == 1:
+            raise KeyError("virtual_time")
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(linear, "tick", tick)
+    monkeypatch.setattr(service_module, "CLOCK_SECONDS", 0)
+    with pytest.raises(asyncio.CancelledError):
+        await linear.follow()
+
+    assert calls == [0, 1]
+
+
+async def test_a_clock_sync_restarts_a_follower_that_ended(monkeypatch):
+    linear = Linear(mock=None)
+    ended = asyncio.get_running_loop().create_future()
+    ended.set_result(None)
+    linear.following = ended
+    monkeypatch.setattr(linear, "tick", nothing)
+
+    await linear.sync_time("http://gateway/clock/time")
+    restarted = linear.following
+    restarted.cancel()
+
+    assert restarted is not ended
+
+
+async def test_a_google_sign_in_the_mock_forgot_is_made_again(monkeypatch):
+    tokens, answers = [], [401, 200, 403]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/token":
+            tokens.append(request.url.path)
+            return httpx.Response(200, json={})
+        return httpx.Response(answers.pop(0), json={"ok": True})
+
+    mock = Mock("http://gdrive")
+    mock.http = httpx.AsyncClient(
+        base_url="http://gdrive", transport=httpx.MockTransport(answer)
+    )
+    docs = GDocs(mock)
+    monkeypatch.setattr(docs, "user", pat)
+    docs.signed_in.add(await pat_async())
+
+    answered = await docs.request("GET", "/v1/documents/d1")
+    with pytest.raises(Refused) as refused:
+        await docs.request("GET", "/v1/documents/d1")
+
+    assert answered.json() == {"ok": True}
+    assert len(tokens) == 1
+    assert refused.value.status == 403
+
+
+async def test_a_hubspot_change_to_a_missing_record_writes_nothing(
+    monkeypatch,
+):
+    hubspot = HubSpot(mock=None)
+    sent = []
+
+    async def call(method, path, body=None, params=None):
+        sent.append(path.rsplit("/", 1)[1])
+        return {"results": [], "errors": [{"category": "OBJECT_NOT_FOUND"}]}
+
+    monkeypatch.setattr(hubspot, "call", call)
+    change = {
+        "objects": [
+            {"objectType": "deals", "objectId": "deal_x", "properties": {}}
+        ]
+    }
+
+    with pytest.raises(ValueError, match="Object not found. objectId: deal_x"):
+        await hubspot.manage_crm_objects(updateRequest=change)
+
+    assert sent == ["read"]
+
+
+async def test_a_hubspot_record_the_mock_refuses_is_reported(monkeypatch):
+    hubspot = HubSpot(mock=None)
+
+    async def call(method, path, body=None, params=None):
+        if path.endswith("/read"):
+            return {"results": [{"id": "1"}]}
+        return {"results": [], "errors": [{"message": "Property invalid"}]}
+
+    monkeypatch.setattr(hubspot, "call", call)
+    change = {
+        "objects": [{"objectType": "deals", "objectId": "1", "properties": {}}]
+    }
+
+    with pytest.raises(ValueError, match="Property invalid"):
+        await hubspot.manage_crm_objects(updateRequest=change)
+
+
+async def test_a_document_whose_text_is_refused_is_not_left_empty(
+    monkeypatch,
+):
+    docs = GDocs(mock=None)
+    deleted = []
+
+    async def call(method, path, body=None, params=None):
+        return {"documentId": "d1"}
+
+    async def refuse(documentId, requests, writeControl=None):
+        raise Refused(400, "bad index")
+
+    async def request(method, path, headers=None, **sent):
+        deleted.append((method, path))
+
+    monkeypatch.setattr(docs, "call", call)
+    monkeypatch.setattr(docs, "gdocs_batch_update", refuse)
+    monkeypatch.setattr(docs, "request", request)
+
+    with pytest.raises(Refused, match="bad index"):
+        await docs.gdocs_create_document(title="Notes", bodyText="hi")
+
+    assert deleted == [("DELETE", "/drive/v3/files/d1")]
+
+
+async def test_a_sheets_append_that_landed_answers_when_its_time_does_not(
+    monkeypatch,
+):
+    sheets = GSheets(mock=None)
+
+    async def call(method, path, body=None, params=None):
+        if method == "GET":
+            return {"sheets": [{"properties": {"sheetId": 7, "title": "Q3"}}]}
+        return {"tableRange": "Q3!A1:B2", "updates": {"updatedRows": 1}}
+
+    async def file(file_id):
+        raise Refused(503, "busy")
+
+    monkeypatch.setattr(sheets, "call", call)
+    monkeypatch.setattr(sheets, "file", file)
+    added = await sheets.gsheets_values_append("s1", "Q3!A1", [["a", "b"]])
+
+    assert (added["sheetId"], added["updates"], added["modifiedTime"]) == (
+        7,
+        {"updatedRows": 1},
+        None,
+    )
 
 
 def test_an_airtable_load_keeps_a_zero_and_a_multiple_selection():
@@ -680,6 +880,8 @@ def test_an_airtable_load_keeps_a_zero_and_a_multiple_selection():
     held = [cell(picks, ["backend", "infra"]), cell(picks, [{"name": "ux"}])]
 
     assert cell(number, 0) == 0.0
+    assert cell({"type": "percent"}, 0.25) == 0.25
+    assert cell({"type": "rating"}, 4) == 4.0
     assert cell(number, None) is None
     assert cell({"type": "checkbox"}, False) is None
     assert held == [["backend", "infra"], ["ux"]]
@@ -716,7 +918,10 @@ def test_an_airtable_membership_filter_reads_what_each_cell_holds():
         leaf("hasAllOf", "Blocks", ["recA", "recB"]), {}, None, cells
     ) == ("OR(RECORD_ID() = 'rec1')")
     assert formula(
-        leaf("hasAnyOf", "fldT", ["selX"]), {"selX": "x"}, None, cells
+        leaf("hasAnyOf", "fldT", ["selX"]),
+        {"fldT": {"selX": "x"}},
+        None,
+        cells,
     ) == ("OR(RECORD_ID() = 'rec1')")
     assert formula(leaf("hasAnyOf", "fldL", ["recZ"]), {}, None, cells) == (
         "FALSE()"
@@ -762,7 +967,34 @@ def test_an_airtable_date_window_counts_days_from_the_worlds_today():
 def test_a_filter_with_no_operator_ands_its_operands():
     tree = {"operands": [{"operator": "=", "operands": ["fldS", "selOpen"]}]}
 
-    assert formula(tree, {"selOpen": "Open"}) == "AND({fldS} = 'Open')"
+    assert formula(tree, {"fldS": {"selOpen": "Open"}}) == (
+        "AND({fldS} = 'Open')"
+    )
+
+
+def test_an_airtable_choice_id_names_an_option_of_its_own_field():
+    fields = [
+        {
+            "id": "fldA",
+            "name": "Status",
+            "type": "singleSelect",
+            "options": {"choices": [{"id": "sel0", "name": "Open"}]},
+        },
+        {
+            "id": "fldB",
+            "name": "Risk",
+            "type": "singleSelect",
+            "options": {"choices": [{"id": "sel0", "name": "Blocked"}]},
+        },
+    ]
+    names = choice_names(fields)
+
+    assert formula(leaf("isAnyOf", "fldA", ["sel0"]), names) == (
+        "OR({fldA} = 'Open')"
+    )
+    assert formula(leaf("isAnyOf", "Risk", ["sel0"]), names) == (
+        "OR({Risk} = 'Blocked')"
+    )
 
 
 def test_an_airtable_select_answers_with_its_choice():

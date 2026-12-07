@@ -24,7 +24,7 @@ from pathlib import Path
 
 import anyio
 import httpx
-from constants import STARTUP_SECONDS
+from constants import LOAD_SECONDS, REQUEST_SECONDS, STARTUP_SECONDS
 from services import GOOGLE_KEY, MOCK_PORT
 
 logger = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ class Mock:
 
     def __init__(self, url: str, fixtures: Path | None = None) -> None:
         self.fixtures = fixtures
-        self.http = httpx.AsyncClient(base_url=url, timeout=None)
+        self.http = httpx.AsyncClient(base_url=url, timeout=REQUEST_SECONDS)
 
     @classmethod
     @contextmanager
@@ -118,7 +118,9 @@ class Mock:
             raise ValueError("another env runs this mock and loads its data")
         path = anyio.Path(self.fixtures / "company.json")
         await path.write_text(json.dumps(fixture))
-        response = await self.http.post("/reset", json={"fixture": "company"})
+        response = await self.http.post(
+            "/reset", json={"fixture": "company"}, timeout=LOAD_SECONDS
+        )
         response.raise_for_status()
 
     async def replace(self, rows: dict) -> None:
@@ -128,7 +130,9 @@ class Mock:
         Args:
             rows (dict): each table's rows.
         """
-        response = await self.http.put("/_kit/rows", json=rows)
+        response = await self.http.put(
+            "/_kit/rows", json=rows, timeout=LOAD_SECONDS
+        )
         response.raise_for_status()
 
     async def run_clock(self, now: str) -> None:

@@ -12,8 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
+
+import httpx
 from agentenv_protocol import environment_card, tool
 from mocks.google import SHEET, Google, cells, quoted
+
+logger = logging.getLogger(__name__)
 
 
 @environment_card(name="gsheets")
@@ -206,6 +211,7 @@ class GSheets(Google):
         insertDataOption: str = "OVERWRITE",
     ) -> dict:
         """Add rows after the table a range is in."""
+        book = await self.call("GET", f"/v4/spreadsheets/{spreadsheetId}")
         added = await self.call(
             "POST",
             cells(spreadsheetId, range, ":append"),
@@ -218,20 +224,23 @@ class GSheets(Google):
         title = (
             str(added.get("tableRange") or range).split("!", 1)[0].strip("'")
         )
-        book = await self.call("GET", f"/v4/spreadsheets/{spreadsheetId}")
         tabs = [s.get("properties", {}) for s in book.get("sheets", [])]
         tab = next(
             (t for t in tabs if t.get("title") == title),
             tabs[0] if tabs else {},
         )
-        file = await self.file(spreadsheetId)
+        try:
+            modified = (await self.file(spreadsheetId)).get("modifiedTime")
+        except (ValueError, httpx.HTTPError) as exc:
+            logger.debug("the append landed; its time did not read (%s)", exc)
+            modified = None
         return {
             "spreadsheetId": spreadsheetId,
             "driveFileId": spreadsheetId,
             "sheetId": tab.get("sheetId"),
             "sheetTitle": tab.get("title"),
             "updates": added.get("updates"),
-            "modifiedTime": self.local(file.get("modifiedTime")),
+            "modifiedTime": self.local(modified),
             "tableRange": added.get("tableRange"),
         }
 

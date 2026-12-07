@@ -13,14 +13,18 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import logging
 from collections.abc import Sequence
 from urllib.parse import urlparse
 
+import httpx
 from agentenv_protocol import ROLE_HEADER
 from clock import GatewayClock
 from constants import GATEWAY, READ_TTL
 from daemon import Daemon
 from services import CLIS, GATEWAY_TOOLS, MOUNTED, NOT_OURS, account
+
+logger = logging.getLogger(__name__)
 
 
 def command_word(tool: str) -> str:
@@ -60,6 +64,7 @@ class MirageWorkspace:
         self.services = services
         self.held: dict[str, str] = {}
         self.marks: dict[str, tuple[float, float]] = {}
+        self.stale: set[str] = set()
         self.lock = asyncio.Lock()
 
     def clis(self, user: str) -> dict:
@@ -178,8 +183,24 @@ class MirageWorkspace:
             # Mounts of its own: the workspace it is cloned from is deleted.
             override = {"system_time": now, "mounts": self.mounts(user)}
             moved = await self.daemon.clone(held, override)
-            await self.daemon.delete(held)
-            return self.hold(user, moved, now)
+            self.hold(user, moved, now)
+            await self.drop(held)
+            return moved
+
+    async def drop(self, workspace_id: str) -> None:
+        """Delete a workspace another has replaced; one the daemon did not
+        delete is deleted again at ``close``.
+
+        Args:
+            workspace_id (str): the workspace.
+        """
+        try:
+            await self.daemon.delete(workspace_id)
+        except httpx.HTTPError as exc:
+            logger.debug(
+                "workspace %s stays for close (%s)", workspace_id, exc
+            )
+            self.stale.add(workspace_id)
 
     async def load(self, user: str, tar: bytes) -> None:
         """Load a Mirage snapshot as ``user``'s workspace, on the
@@ -200,12 +221,14 @@ class MirageWorkspace:
                 override["system_time"] = now
             loaded = await self.daemon.load(tar, override)
             old = self.held.get(user)
-            if old is not None:
-                await self.daemon.delete(old)
             self.hold(user, loaded, now)
+            if old is not None:
+                await self.drop(old)
 
     async def close(self) -> None:
-        """Delete every workspace."""
-        held, self.held, self.marks = self.held, {}, {}
-        for workspace_id in held.values():
-            await self.daemon.delete(workspace_id)
+        """Delete every workspace, after any clone or load under way."""
+        async with self.lock:
+            held, self.held, self.marks = self.held, {}, {}
+            stale, self.stale = self.stale, set()
+            for workspace_id in [*held.values(), *stale]:
+                await self.daemon.delete(workspace_id)

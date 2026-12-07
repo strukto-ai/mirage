@@ -33,6 +33,7 @@ from agentenv_protocol import (
 )
 from clock import GatewayClock
 from constants import ACTING_USER, CLOCK
+from mocks.errors import Refused
 from mocks.mock import Mock
 from parts import content
 from services import key
@@ -41,6 +42,9 @@ logger = logging.getLogger(__name__)
 
 # How often the mock's clock is checked against the gateway's.
 CLOCK_SECONDS = 5.0
+# What a gateway's clock read can fail with: no answer, or an answer that
+# names no time.
+UNREAD = (httpx.HTTPError, KeyError, ValueError)
 
 
 def wire_time(value: str | None, zone: str | None) -> str | None:
@@ -140,7 +144,7 @@ class Service(AgentEnvEnvironment):
             **sent (Any): what the request carries, as httpx takes it.
 
         Raises:
-            ValueError: the mock refused it; the message is its answer.
+            Refused: the mock refused it; the message is its answer.
         """
         auth = self.scheme + key(self.name, self.user())
         response = await self.mock.http.request(
@@ -150,7 +154,7 @@ class Service(AgentEnvEnvironment):
             **sent,
         )
         if response.is_error:
-            raise ValueError(response.text)
+            raise Refused(response.status_code, response.text)
         return response
 
     async def call(
@@ -186,8 +190,8 @@ class Service(AgentEnvEnvironment):
         while True:
             try:
                 await self.tick()
-            except httpx.HTTPError as exc:
-                logger.debug("the gateway's clock did not answer (%s)", exc)
+            except UNREAD as exc:
+                logger.debug("the clock did not move this round (%r)", exc)
             await asyncio.sleep(CLOCK_SECONDS)
 
     @extension(uri=ACTING_USER, description="Set the user the task acts for.")
@@ -214,7 +218,7 @@ class Service(AgentEnvEnvironment):
         self.clock.sync(env_get_time_url, timezone)
         self.mark = None
         await self.tick()
-        if self.following is None:
+        if self.following is None or self.following.done():
             self.following = asyncio.create_task(self.follow())
         return {"ok": True}
 
@@ -240,10 +244,15 @@ class Service(AgentEnvEnvironment):
 
     async def retime(self) -> None:
         """Put the mock back on the gateway's clock, which a load sets
-        back to the host's, before the next call can write; a gateway that
-        does not answer is left to the next ``follow`` round."""
+        back to the host's, before the next call can write. A gateway that
+        does not answer is left to the next ``follow`` round; a mock that
+        refuses the time fails the load or reset."""
         self.mark = None
         try:
-            await self.tick()
-        except httpx.HTTPError as exc:
-            logger.debug("the gateway's clock did not answer (%s)", exc)
+            now = await self.clock.now()
+        except UNREAD as exc:
+            logger.debug("the gateway's clock did not answer (%r)", exc)
+            return
+        if now is not None:
+            await self.mock.run_clock(now)
+            self.mark = self.clock.mark(now)
