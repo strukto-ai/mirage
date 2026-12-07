@@ -34,6 +34,9 @@ class MountRow:
         sole_writer (bool): mirrors ``BaseVFS.sole_writer``; read by
             mirage-fuse's server, which lets its client keep such a
             mount's answers until a change is pushed.
+        renders (Callable[[str | None], bool] | None): mirrors
+            ``Mount.renders``: whether a read of a filetype returns a
+            rendering rather than the stored bytes.
         anchor (bool): the scratch root: the one the workspace adds when
             no mount claims ``/``, or one a restore marks as such.
         visible (Callable[[str | None], bool] | None): whether the
@@ -66,6 +69,7 @@ class MountRow:
     mode: MountMode
     sizes_always_known: bool = False
     sole_writer: bool = False
+    renders: Callable[[str | None], bool] | None = None
     anchor: bool = False
     visible: Callable[[str | None], bool] | None = None
     searchable: tuple[str, ...] | None = None

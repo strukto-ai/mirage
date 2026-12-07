@@ -1625,30 +1625,61 @@ FOREIGN = (
 
 
 @pytest.mark.asyncio
-async def test_a_restarted_workspace_takes_back_the_sshfs_it_left():
-    first = FakeMachine("ssh")
+@pytest.mark.parametrize("mount_type", ["ssh", "mirage"])
+async def test_a_restarted_workspace_takes_back_the_mount_it_left(mount_type):
+    first = FakeMachine(mount_type)
     one = await workspace(first, workspace_id="w 1").session(
         "agent", profile="agent"
     )
     assert (await one.shell("python3 job.py")).exit_code == 0
     stale = first.table["/data"][0]
     assert re.fullmatch(r"mirage-w_201\.box-[0-9a-f]{8}-1:/data", stale)
-    # The host restarted: the first instance never closes, and its sshfs runs on.
-    second = sharing(first, "ssh")
+    assert first.table["/data"][1] == (
+        "fuse.mirage" if mount_type == "mirage" else "fuse.sshfs"
+    )
+    # The host restarted: the first instance never closes, and its mount runs on.
+    second = sharing(first, mount_type)
     ws = workspace(second, workspace_id="w 1")
     two = await ws.session("agent", profile="agent")
     assert (await two.shell("python3 job.py")).exit_code == 0
     killed = second.commands.index(kill_line(stale))
-    assert killed < second.commands.index(unmount_line("/data", stale))
+    unmounted = second.commands.index(unmount_line("/data", stale))
+    ran = second.commands.index("python3 job.py")
+    assert killed < unmounted < ran
     assert served(second) == ["/data", "/my notes"]
     # A kill the first instance started as it went lands late: it reaches
-    # the sshfs it named, not the one the second serves the prefix with.
+    # the mount it named, not the one the second serves the prefix with.
     fresh = second.table["/data"][0]
     assert fresh != stale
     await first.exec_line(kill_line(stale), None, None, None)
     assert fresh in second.running
     await ws.close()
     assert first.table == {}
+
+
+@pytest.mark.asyncio
+async def test_a_restart_lets_an_unanswered_kill_go_at_its_deadline(
+    monkeypatch,
+):
+    first = FakeMachine("mirage")
+    one = await workspace(first, workspace_id="w 1").session(
+        "agent", profile="agent"
+    )
+    assert (await one.shell("python3 job.py")).exit_code == 0
+    second = sharing(first, "mirage")
+    second.hang_kill = True
+    ws = workspace(second, workspace_id="w 1")
+    two = await ws.session("agent", profile="agent")
+    bound = mounts.UNMOUNT_WAIT_SECONDS
+    monkeypatch.setattr(mounts, "UNMOUNT_WAIT_SECONDS", 0.05)
+    try:
+        result = await asyncio.wait_for(two.shell("python3 job.py"), bound)
+        assert result.exit_code != 0
+        await _until(lambda: second.kills_stopped == 1)
+        assert second.pipes == []
+        assert "python3 job.py" not in second.commands
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

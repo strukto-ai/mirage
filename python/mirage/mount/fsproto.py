@@ -39,6 +39,7 @@ from mirage.mount.types import MountAttrs, ServedPrefix
 from mirage.runtime.handles.mode import READ, OpenMode
 from mirage.runtime.types import ByteReader, PipeWriter
 from mirage.types import JsonValue
+from mirage.utils.filetype import get_extension
 from mirage.utils.path import CycleError
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.session import SessionState
@@ -618,13 +619,20 @@ class FsprotoServer:
     def _kept(self, path: str) -> bool:
         """Whether the client may keep its answer about ``path`` until
         told otherwise: only on a sole writer's mount
-        (``BaseVFS.sole_writer``).
+        (``BaseVFS.sole_writer``), and never for a file the mount
+        renders, whose reads return other bytes than it stores.
 
         Args:
             path (str): a workspace path a reply is about.
         """
         row = reader_of(self._files).owner(path)
-        return row is not None and row.sole_writer
+        return (
+            row is not None
+            and row.sole_writer
+            and not (
+                row.renders is not None and row.renders(get_extension(path))
+            )
+        )
 
     async def _keep(self, path: str) -> Head:
         """The keep fields of a reply about ``path``: ``k``, and ``w`` while
