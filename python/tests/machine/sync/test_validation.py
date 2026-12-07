@@ -26,9 +26,10 @@ from mirage.workspace.snapshot.state import to_state_dict
 @pytest.mark.parametrize(
     ("kind", "path", "mode", "blocked"),
     [
-        ("mounts", "/", "read", True),
-        ("mounts", "/work/child", "write", True),
-        ("mounts", "/work-sibling", "read", False),
+        ("mounts", "/", "read", False),
+        ("mounts", "/work/child", "write", False),
+        ("mounts", "/other[1]", "read", False),
+        ("mounts", "/work/", "read", True),
         ("mounts", "/work", "exec", False),
         ("show", "/", "read", True),
         ("show", "/work/child", "write", True),
@@ -139,12 +140,52 @@ async def test_public_snapshot_restore_requires_persistent_sql_override(
     ):
         await Workspace.from_state(state, mounts={"/work": SqlVFS()})
 
-    restored = await Workspace.from_state(
-        state, mounts={"/work": SqlVFS(path=str(tmp_path / "restore.db"))}
-    )
+    vfs = SqlVFS(path=str(tmp_path / "restore.db"))
+    override = Mount(vfs, sync=mode) if mode == "command" else vfs
+    restored = await Workspace.from_state(state, mounts={"/work": override})
     try:
         assert restored.mount("/work").sync == check_mount_sync(mode)
         result = await restored.shell("cat /work/file")
         assert await result.stdout_str() == "data"
     finally:
         await restored.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("saved", "asked"),
+    [
+        (None, "command"),
+        ("lifecycle", "command"),
+        (
+            {"mode": "command", "ignore": ["one", "two"]},
+            {"mode": "command", "ignore": ["two", "one"]},
+        ),
+        (
+            {"mode": "command", "include": ["one"]},
+            {"mode": "command", "include": ["one", "two"]},
+        ),
+    ],
+)
+async def test_public_snapshot_restore_refuses_conflicting_sync(
+    tmp_path, saved, asked
+):
+    src = Workspace(
+        {"/work": Mount(SqlVFS(path=str(tmp_path / "source.db")), sync=saved)}
+    )
+    try:
+        state = await to_state_dict(src)
+    finally:
+        await src.close()
+
+    vfs = SqlVFS(path=str(tmp_path / "restore.db"))
+    try:
+        with pytest.raises(
+            ValueError,
+            match="override sync settings differ from the saved snapshot",
+        ):
+            await Workspace.from_state(
+                state, mounts={"/work": Mount(vfs, sync=asked)}
+            )
+    finally:
+        await vfs.close()

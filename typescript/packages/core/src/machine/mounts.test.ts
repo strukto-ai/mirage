@@ -55,6 +55,7 @@ import { EXTERNAL_COMMANDS } from '../runtime/constants.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../runtime/types.ts'
 import { MachineHandle } from './handle.ts'
 import { SyncModeNotImplementedError } from './sync/errors.ts'
+import { ByteSpool } from '../io/spool.ts'
 import { PIPE_TRANSPORT, type PipeTransport } from './mixin.ts'
 import {
   DARWIN_ADMIN_STATUS,
@@ -960,7 +961,7 @@ describe('servedPrefixes', () => {
         const config = loadWorkspaceConfig(
           {
             mounts: {
-              '/workspace': { vfs: 'sql', config: { path: db }, sync: mode },
+              '/workspace': { vfs: 'sql', config: { path: db }, sync: mode, mode: 'write' },
               '/gdrive': { vfs: 'gdrive' },
               '/data': { vfs: 's3' },
               '/guest': { vfs: 'machine', config: { root: '/guest' }, mode: 'write' },
@@ -997,7 +998,29 @@ describe('servedPrefixes', () => {
         for (const lookup of ['which', 'type', 'command -v']) {
           await expect(ws.shell(`${lookup} unlikely_tool`)).rejects.toMatchObject(syncError)
         }
+        const append = vi.spyOn(ByteSpool.prototype, 'append')
+        const spilledSpools = () =>
+          new Set(
+            append.mock.contexts
+              .filter((spool) => spool instanceof ByteSpool)
+              .filter((spool) => spool.size > spool.memoryLimit),
+          )
+        try {
+          await expect(ws.shell("printf '%1100000s%d' x bad > /guest/note")).rejects.toMatchObject(
+            syncError,
+          )
+          const spools = spilledSpools()
+          expect(spools.size).toBeGreaterThan(0)
+          expect([...spools].every((spool) => spool.closed)).toBe(true)
+        } finally {
+          const spools = spilledSpools()
+          append.mockRestore()
+          for (const spool of spools) await spool.close()
+        }
+        expect((await ws.shell('echo body > /workspace/input')).exitCode).toBe(0)
         for (const line of [
+          'cp /workspace/input /guest/note',
+          'printf x | tee /guest/note',
           '>> /guest/note; echo continued',
           'cat < /guest/note',
           'echo body > /guest/note',

@@ -16,7 +16,7 @@ import { isConfigPointer } from '../../secrets/sources.ts'
 import { MountMode } from '../../types.ts'
 import { hiddenUnder, showHead } from '../../utils/hidden.ts'
 import { underPath } from '../../utils/key_prefix.ts'
-import { resolvePath } from '../../utils/path.ts'
+import { norm, resolvePath } from '../../utils/path.ts'
 import { isPlainObject, isRecord } from '../../utils/records.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { SqlVFS } from '../../vfs/sql/sql.ts'
@@ -100,20 +100,20 @@ export function validateSyncNarrowing(
   const message = `is incompatible with synced mount '${resolvePath(first, '/')}'`
   if (policies.scripts.preVfs?.length) throw new Error(`${label}: pre_vfs ${message}`)
   if (policies.scripts.postVfs?.length) throw new Error(`${label}: post_vfs ${message}`)
-  const modePaths = [...(policies.mountModes ?? [])]
-    .filter(([, mode]) => mode !== MountMode.EXEC)
-    .map(([path]) => path)
-  for (const { path, mode } of visibility.shown?.entries ?? []) {
-    if (mode !== null && mode !== MountMode.EXEC) modePaths.push(path)
-  }
-  const modeHeads = modePaths.map((path) => resolvePath(showHead(path), '/'))
+  const showHeads = (visibility.shown?.entries ?? [])
+    .filter(({ mode }) => mode !== null && mode !== MountMode.EXEC)
+    .map(({ path }) => resolvePath(showHead(path), '/'))
   for (const stated of prefixes) {
     const prefix = resolvePath(stated, '/')
     const message = `is incompatible with synced mount '${prefix}'`
     if (hiddenUnder(visibility, prefix) || (prefix !== stated && hiddenUnder(visibility, stated))) {
       throw new Error(`${label}: hide ${message}`)
     }
-    if (modeHeads.some((head) => underPath(head, prefix) || underPath(prefix, head))) {
+    const cap = policies.mountModes?.get(norm(stated)) ?? MountMode.EXEC
+    if (
+      cap !== MountMode.EXEC ||
+      showHeads.some((head) => underPath(head, prefix) || underPath(prefix, head))
+    ) {
       throw new Error(`${label}: mode cap ${message}`)
     }
   }

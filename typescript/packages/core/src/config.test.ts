@@ -248,9 +248,10 @@ describe('mount sync', () => {
   })
 
   it.each([
-    ['mounts', '/', 'read', true],
-    ['mounts', '/work/child', 'write', true],
-    ['mounts', '/work-sibling', 'read', false],
+    ['mounts', '/', 'read', false],
+    ['mounts', '/work/child', 'write', false],
+    ['mounts', '/other[1]', 'read', false],
+    ['mounts', '/work/', 'read', true],
     ['mounts', '/work', 'exec', false],
     ['show', '/', 'read', true],
     ['show', '/work/child', 'write', true],

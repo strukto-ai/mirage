@@ -22,7 +22,7 @@ from mirage.secrets.config import SecretRef
 from mirage.secrets.sources import is_config_pointer
 from mirage.types import MountMode
 from mirage.utils.hidden import hidden_under, show_head
-from mirage.utils.path import norm_dir, resolve_path
+from mirage.utils.path import norm, norm_dir, resolve_path
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.sql.sql import SqlVFS
 from mirage.workspace.session.resolve import compile_profile
@@ -113,19 +113,14 @@ def validate_sync_narrowing(
                 f"{first!r}"
             )
     visibility = compiled.visibility
-    mode_paths = [
-        path
-        for path, mode in (compiled.policies.mount_modes or {}).items()
-        if mode is not MountMode.EXEC
-    ]
-    if visibility.shown is not None:
-        mode_paths.extend(
-            entry.path
-            for entry in visibility.shown.entries
-            if entry.mode is not None and entry.mode is not MountMode.EXEC
-        )
-    mode_heads = [
-        norm_dir(resolve_path(show_head(path), "/")) for path in mode_paths
+    mount_modes = compiled.policies.mount_modes or {}
+    show_entries = (
+        visibility.shown.entries if visibility.shown is not None else ()
+    )
+    show_heads = [
+        norm_dir(resolve_path(show_head(entry.path), "/"))
+        for entry in show_entries
+        if entry.mode is not None and entry.mode is not MountMode.EXEC
     ]
     for stated in prefixes:
         prefix = resolve_path(stated, "/")
@@ -136,9 +131,10 @@ def validate_sync_narrowing(
                 f"{label}: hide is incompatible with synced mount {prefix!r}"
             )
         root = norm_dir(prefix)
-        if any(
+        cap = mount_modes.get(norm(stated), MountMode.EXEC)
+        if cap is not MountMode.EXEC or any(
             root.startswith(head) or head.startswith(root)
-            for head in mode_heads
+            for head in show_heads
         ):
             raise ValueError(
                 f"{label}: mode cap is incompatible with synced mount "

@@ -23,6 +23,7 @@ import { CommandTimeoutError } from '../../../errors/types.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
+import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import type { EntryGate } from '../../../policy/types.ts'
 import type { FindExpr } from '../../../rs/find.ts'
 import type { Runtime } from '../../../runtime/base.ts'
@@ -312,6 +313,7 @@ export async function runOnMount(
     if (
       err instanceof CommandTimeoutError ||
       err instanceof PipeClosed ||
+      err instanceof SyncModeNotImplementedError ||
       (err instanceof Error && err.name === 'AbortError')
     )
       throw err

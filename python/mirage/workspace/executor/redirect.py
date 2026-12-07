@@ -1483,6 +1483,7 @@ async def _land_output(
         if diagnostic:
             await recorder.emit(Channel.STDERR, diagnostic)
         io.exit_code = 1
+    chunks: list[tuple[Channel | Inherited, ByteSource]] = []
     try:
         chunks = await recorder.take()
         if refused:
@@ -1594,6 +1595,9 @@ async def _land_output(
             if write_token is not None:
                 reset_caller(write_token)
         stdout = await _deliver_routed(routed, opened.sink, io)
+    except BaseException:
+        await discard_streams(*(data for _, data in chunks))
+        raise
     finally:
         await route.release()
     return stdout, unwound

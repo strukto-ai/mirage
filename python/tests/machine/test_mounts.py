@@ -40,6 +40,7 @@ from mirage.context import (
 )
 from mirage.core.posix.constants import FIND
 from mirage.errors.types import QuotaExceededError
+from mirage.io.spool import ByteSpool
 from mirage.io.types import materialize
 from mirage.machine import mounts
 from mirage.machine.constants import (
@@ -729,7 +730,7 @@ def test_served_prefixes_leave_out_what_the_machine_holds_itself():
     [("mirage", "lifecycle"), ("both", "command"), ("mirage", "never")],
 )
 async def test_sync_modes_route_prefixes_and_guard_machine_execution(
-    tmp_path, mount_type, mode
+    tmp_path, mount_type, mode, monkeypatch
 ):
     sandbox = SleepingMachine(mount_type, name="e2b")
     sandbox.captures.append(EXTERNAL_COMMANDS)
@@ -740,6 +741,7 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
                     "vfs": "sql",
                     "config": {"path": str(tmp_path / "files.db")},
                     "sync": mode,
+                    "mode": "write",
                 },
                 "/gdrive": {
                     "vfs": "gdrive",
@@ -781,7 +783,29 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
                 SyncModeNotImplementedError, match=str(captured.value)
             ):
                 await ws.shell(f"{lookup} unlikely_tool")
+        spools: set[ByteSpool] = set()
+        append = ByteSpool.append
+
+        async def track_spill(spool: ByteSpool, data: bytes) -> None:
+            await append(spool, data)
+            if spool.size > spool.memory_limit:
+                spools.add(spool)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ByteSpool, "append", track_spill)
+            try:
+                with pytest.raises(
+                    SyncModeNotImplementedError, match=str(captured.value)
+                ):
+                    await ws.shell("printf '%1100000s%d' x bad > /guest/note")
+                assert spools and all(spool.closed for spool in spools)
+            finally:
+                for spool in spools:
+                    await spool.close()
+        assert (await ws.shell("echo body > /workspace/input")).exit_code == 0
         for line in (
+            "cp /workspace/input /guest/note",
+            "printf x | tee /guest/note",
             ">> /guest/note; echo continued",
             "cat < /guest/note",
             "echo body > /guest/note",

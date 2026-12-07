@@ -29,6 +29,7 @@ import {
   type ByteSource,
   type CommandOutput,
 } from '../../../io/types.ts'
+import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
 import type { PathSpec, Producer } from '../../../types.ts'
@@ -152,7 +153,10 @@ export function mountVoice(name: string, paths: readonly PathSpec[]): HandlerVoi
   return {
     fail: (err) => mountFailure(name, paths, err),
     passes: (err) =>
-      err instanceof CommandTimeoutError || err instanceof PipeClosed || aborted(err),
+      err instanceof CommandTimeoutError ||
+      err instanceof PipeClosed ||
+      err instanceof SyncModeNotImplementedError ||
+      aborted(err),
     splits: false,
   }
 }

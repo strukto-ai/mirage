@@ -1148,8 +1148,9 @@ async function landOutput(
     io.exitCode = 1
   }
 
+  let chunks: [Channel | Inherited, ByteSource][] = []
   try {
-    const chunks = await recorder.take()
+    chunks = await recorder.take()
     if (refused) {
       outputs.clear()
       outputs.set(0, CLOSED)
@@ -1236,6 +1237,9 @@ async function landOutput(
     if (command === null) await writeFiles()
     else await setRedirectPaths(command, targets, writeFiles)
     stdout = await deliverRouted(routed, opened.sink, io)
+  } catch (error) {
+    await discardStreams(...chunks.map(([, data]) => data))
+    throw error
   } finally {
     await route.release()
   }

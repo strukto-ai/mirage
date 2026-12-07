@@ -707,6 +707,18 @@ def build_mount_args(
                 f"write: {write.value}; the override asks write: "
                 f"{asked.value}"
             )
+        sync = (
+            check_mount_sync(m[MountKey.SYNC]) if MountKey.SYNC in m else None
+        )
+        if (
+            isinstance(override, Mount)
+            and override.sync is not None
+            and check_mount_sync(override.sync) != sync
+        ):
+            raise ValueError(
+                f"Workspace.load: mount {m[MountKey.PREFIX]!r} override "
+                "sync settings differ from the saved snapshot"
+            )
         # The mount's own limits, its "@all" walk_limit among them, come back
         # as saved unless the override names its own.
         limits = (
@@ -724,9 +736,7 @@ def build_mount_args(
             write=write,
             command_limits=limits,
             vfs_ref=ref,
-            sync=check_mount_sync(m[MountKey.SYNC])
-            if MountKey.SYNC in m
-            else None,
+            sync=sync,
             index=restore_index_config(
                 m.get(MountKey.INDEX_CONFIG),
                 override.index if isinstance(override, Mount) else None,

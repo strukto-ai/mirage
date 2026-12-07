@@ -122,6 +122,13 @@
           "provider": "e2b",
           "mount_type": "both"
         }
+      },
+      "profiles": {
+        "guard": {
+          "mounts": {
+            "/": "read"
+          }
+        }
       }
     },
     "accepted": {

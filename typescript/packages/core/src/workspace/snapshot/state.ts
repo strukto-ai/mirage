@@ -544,6 +544,22 @@ export function buildMountArgs(
           `the override asks write: ${asked}`,
       )
     }
+    const sync = 'sync' in m ? checkMountSync(m.sync) : undefined
+    const optionSync = placed?.options.sync
+    if (optionSync !== undefined) {
+      const askedSync = checkMountSync(optionSync)
+      if (
+        askedSync.mode !== sync?.mode ||
+        askedSync.ignore.length !== sync.ignore.length ||
+        askedSync.ignore.some((glob, i) => glob !== sync.ignore[i]) ||
+        askedSync.include.length !== sync.include.length ||
+        askedSync.include.some((glob, i) => glob !== sync.include[i])
+      ) {
+        throw new Error(
+          `Workspace.fromState: mount '${m.prefix}' override sync settings differ from the saved snapshot`,
+        )
+      }
+    }
     // The mount's own limits, its "@all" walk_limit among them, come back as
     // saved unless the override names its own. Mirrors python.
     // An override that names no limits keeps the saved ones, as Python's,
@@ -574,7 +590,7 @@ export function buildMountArgs(
       commandLimits,
       ...(index === undefined ? {} : { index }),
       vfsRef,
-      ...('sync' in m ? { sync: checkMountSync(m.sync) } : {}),
+      ...(sync === undefined ? {} : { sync }),
     })
   }
   const cliEntries = state.clis ?? []

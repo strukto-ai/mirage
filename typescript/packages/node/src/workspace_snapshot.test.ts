@@ -14,6 +14,7 @@
 
 import { Accessor } from '@struktoai/mirage-core/accessor/base'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
+import type { MountSyncInput } from '@struktoai/mirage-core/machine/sync/types'
 import { ALL_COMMANDS } from '@struktoai/mirage-core/policy/builtin/output_cap'
 import {
   ContentType,
@@ -192,13 +193,9 @@ describe('snapshot rebuild through the registry', () => {
         } finally {
           await memory.close()
         }
-        const restored = await Workspace.fromState(
-          state,
-          {},
-          {
-            '/work': new SqlVFS({ path: join(root, 'restore.db') }),
-          },
-        )
+        const vfs = new SqlVFS({ path: join(root, 'restore.db') })
+        const override = mode === 'command' ? new Mount(vfs, { sync: mode }) : vfs
+        const restored = await Workspace.fromState(state, {}, { '/work': override })
         try {
           expect(restored.mount('/work').sync?.mode).toBe(mode)
           expect((await restored.shell('cat /work/file')).stdoutText).toBe('data')
@@ -210,6 +207,46 @@ describe('snapshot rebuild through the registry', () => {
       }
     },
   )
+
+  it.each<[MountSyncInput | undefined, MountSyncInput]>([
+    [undefined, 'command'],
+    ['lifecycle', 'command'],
+    [
+      { mode: 'command', ignore: ['one', 'two'] },
+      { mode: 'command', ignore: ['two', 'one'] },
+    ],
+    [
+      { mode: 'command', include: ['one'] },
+      { mode: 'command', include: ['one', 'two'] },
+    ],
+  ])('refuses conflicting sync settings (%j, %j)', async (saved, asked) => {
+    const root = await mkdtemp(join(tmpdir(), 'mirage-sync-restore-'))
+    try {
+      const src = new Workspace({
+        '/work': new Mount(
+          new SqlVFS({ path: join(root, 'source.db') }),
+          saved === undefined ? {} : { sync: saved },
+        ),
+      })
+      let state: WorkspaceStateDict
+      try {
+        state = await toStateDict(src)
+      } finally {
+        await src.close()
+      }
+
+      const vfs = new SqlVFS({ path: join(root, 'restore.db') })
+      try {
+        await expect(
+          Workspace.fromState(state, {}, { '/work': new Mount(vfs, { sync: asked }) }),
+        ).rejects.toThrow('override sync settings differ from the saved snapshot')
+      } finally {
+        await vfs.close()
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 
   it('rebuilds a registered content VFS from its saved state, no override', async () => {
     registerVfs('notes-test', () => Promise.resolve(new Notes()))
