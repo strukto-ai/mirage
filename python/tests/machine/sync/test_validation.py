@@ -15,10 +15,39 @@ import pytest
 
 from mirage import MountMode, Workspace
 from mirage.machine.sync import check_mount_sync
+from mirage.machine.sync.validation import validate_sync_profile
+from mirage.policy.profile import SessionProfile
 from mirage.vfs.ram.ram import RAMVFS
 from mirage.vfs.sql import SqlVFS
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.snapshot.state import to_state_dict
+
+
+@pytest.mark.parametrize(
+    ("kind", "path", "mode", "blocked"),
+    [
+        ("mounts", "/", "read", True),
+        ("mounts", "/work/child", "write", True),
+        ("mounts", "/work-sibling", "read", False),
+        ("mounts", "/work", "exec", False),
+        ("show", "/", "read", True),
+        ("show", "/work/child", "write", True),
+        ("show", "/work-sibling", "read", False),
+        ("show", "/work", "exec", False),
+    ],
+)
+def test_sync_profile_respects_mode_cap_scope(kind, path, mode, blocked):
+    doc = {path: mode}
+    profile = SessionProfile.model_validate(
+        {"mounts": doc} if kind == "mounts" else {"paths": {"show": doc}}
+    )
+    if blocked:
+        with pytest.raises(
+            ValueError, match="mode cap is incompatible with synced mount"
+        ):
+            validate_sync_profile("cap", profile, ["/work"])
+    else:
+        validate_sync_profile("cap", profile, ["/work"])
 
 
 @pytest.mark.asyncio

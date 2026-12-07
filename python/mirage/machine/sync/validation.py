@@ -20,6 +20,7 @@ from mirage.machine.sync.types import MountSyncConfig
 from mirage.policy.profile import CompiledProfile, SessionProfile
 from mirage.secrets.config import SecretRef
 from mirage.secrets.sources import is_config_pointer
+from mirage.types import MountMode
 from mirage.utils.hidden import hidden_under, show_head
 from mirage.utils.path import norm_dir, resolve_path
 from mirage.vfs.base import BaseVFS
@@ -38,7 +39,7 @@ def _is_memory_sqlite(path: str) -> bool:
         return True
     return any(
         (key.partition("\0")[0], value.partition("\0")[0])
-        == ("mode", "memory")
+        in (("mode", "memory"), ("vfs", "memdb"))
         for key, value in parse_qsl(query)
     )
 
@@ -112,13 +113,19 @@ def validate_sync_narrowing(
                 f"{first!r}"
             )
     visibility = compiled.visibility
-    modes = {
-        resolve_path(path, "/") for path in compiled.policies.mount_modes or {}
-    }
-    shown_caps = [
-        norm_dir(resolve_path(show_head(entry.path), "/"))
-        for entry in (visibility.shown.entries if visibility.shown else ())
-        if entry.mode is not None
+    mode_paths = [
+        path
+        for path, mode in (compiled.policies.mount_modes or {}).items()
+        if mode is not MountMode.EXEC
+    ]
+    if visibility.shown is not None:
+        mode_paths.extend(
+            entry.path
+            for entry in visibility.shown.entries
+            if entry.mode is not None and entry.mode is not MountMode.EXEC
+        )
+    mode_heads = [
+        norm_dir(resolve_path(show_head(path), "/")) for path in mode_paths
     ]
     for stated in prefixes:
         prefix = resolve_path(stated, "/")
@@ -129,9 +136,9 @@ def validate_sync_narrowing(
                 f"{label}: hide is incompatible with synced mount {prefix!r}"
             )
         root = norm_dir(prefix)
-        if prefix in modes or any(
+        if any(
             root.startswith(head) or head.startswith(root)
-            for head in shown_caps
+            for head in mode_heads
         ):
             raise ValueError(
                 f"{label}: mode cap is incompatible with synced mount "

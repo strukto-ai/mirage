@@ -11,6 +11,8 @@ import type { MachineVFS } from './vfs/machine/machine.ts'
 import { buildVfs } from './vfs/registry.ts'
 import { RAMVFS } from './vfs/ram/ram.ts'
 import { Mount } from './workspace/mount/spec.ts'
+import { validateSyncProfile } from './machine/sync/validation.ts'
+import { SessionProfile } from './policy/profile.ts'
 import { SqlVFS } from './vfs/sql/sql.ts'
 import { Workspace } from './workspace/workspace/workspace.ts'
 
@@ -243,6 +245,28 @@ describe('mount sync', () => {
     await expect(configToWorkspaceArgs(config, host)).rejects.toThrow(
       "machine 'box': mount_type *** is incompatible with synced mounts",
     )
+  })
+
+  it.each([
+    ['mounts', '/', 'read', true],
+    ['mounts', '/work/child', 'write', true],
+    ['mounts', '/work-sibling', 'read', false],
+    ['mounts', '/work', 'exec', false],
+    ['show', '/', 'read', true],
+    ['show', '/work/child', 'write', true],
+    ['show', '/work-sibling', 'read', false],
+    ['show', '/work', 'exec', false],
+  ])('checks the scope of %s %s mode %s', (kind, path, mode, blocked) => {
+    const doc = { [path]: mode }
+    const profile = SessionProfile(kind === 'mounts' ? { mounts: doc } : { paths: { show: doc } })
+    const check = () => {
+      validateSyncProfile('cap', profile, ['/work'])
+    }
+    if (blocked) {
+      expect(check).toThrow('mode cap is incompatible with synced mount')
+    } else {
+      expect(check).not.toThrow()
+    }
   })
 
   const hook = [{ script: 'policy.py' }]

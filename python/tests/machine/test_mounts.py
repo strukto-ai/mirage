@@ -88,6 +88,8 @@ from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import Limit
 from mirage.utils.clock import ManualClock
 from mirage.vfs.machine.machine import MachineVFS
+from mirage.vfs.sql import SqlVFS
+from mirage.workspace.mount.spec import Mount
 from mirage.workspace.snapshot.state import build_mount_args, to_state_dict
 from tests.fixtures.machine import on
 
@@ -792,6 +794,41 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
         saved = await to_state_dict(ws)
         restored = build_mount_args(saved, mounts=args["mounts"])
         assert restored.mount_args["/workspace/"].sync == sync
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_sync_guard_refuses_search_before_connecting_to_either_machine(
+    tmp_path,
+):
+    first = SleepingMachine("mirage", name="first")
+    second = SleepingMachine("mirage", name="second")
+    for sandbox in (first, second):
+        sandbox.captures[:] = [EXTERNAL_COMMANDS]
+    ws = Workspace(
+        {
+            "/": "@first",
+            "/work": Mount(
+                SqlVFS(path=str(tmp_path / "work.db")), sync="never"
+            ),
+        },
+        machines=on(first)["machines"] | on(second)["machines"],
+    )
+    try:
+        with pytest.raises(SyncModeNotImplementedError) as captured:
+            await ws.shell("custom-tool")
+        assert (
+            captured.value.code,
+            captured.value.mode,
+            captured.value.prefix,
+        ) == (
+            "sync_mode_not_implemented",
+            "never",
+            "/work",
+        )
+        assert (first.connects, second.connects) == (0, 0)
+        assert (first.commands, second.commands) == ([], [])
     finally:
         await ws.close()
 

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { isConfigPointer } from '../../secrets/sources.ts'
+import { MountMode } from '../../types.ts'
 import { hiddenUnder, showHead } from '../../utils/hidden.ts'
 import { underPath } from '../../utils/key_prefix.ts'
 import { resolvePath } from '../../utils/path.ts'
@@ -36,7 +37,14 @@ function isMemorySqlite(location: string): boolean {
   if (filename === '' || filename === ':memory:' || filename === '//' || filename === '//localhost')
     return true
   for (const [key, value] of new URLSearchParams(query)) {
-    if (key.split('\0', 1)[0] === 'mode' && value.split('\0', 1)[0] === 'memory') return true
+    const [parameter] = key.split('\0', 1)
+    const [argument] = value.split('\0', 1)
+    if (
+      (parameter === 'mode' && argument === 'memory') ||
+      (parameter === 'vfs' && argument === 'memdb')
+    ) {
+      return true
+    }
   }
   return false
 }
@@ -92,22 +100,20 @@ export function validateSyncNarrowing(
   const message = `is incompatible with synced mount '${resolvePath(first, '/')}'`
   if (policies.scripts.preVfs?.length) throw new Error(`${label}: pre_vfs ${message}`)
   if (policies.scripts.postVfs?.length) throw new Error(`${label}: post_vfs ${message}`)
-  const modes = new Set(
-    [...(policies.mountModes?.keys() ?? [])].map((path) => resolvePath(path, '/')),
-  )
-  const modeHeads = (visibility.shown?.entries ?? [])
-    .filter((entry) => entry.mode !== null)
-    .map((entry) => resolvePath(showHead(entry.path), '/'))
+  const modePaths = [...(policies.mountModes ?? [])]
+    .filter(([, mode]) => mode !== MountMode.EXEC)
+    .map(([path]) => path)
+  for (const { path, mode } of visibility.shown?.entries ?? []) {
+    if (mode !== null && mode !== MountMode.EXEC) modePaths.push(path)
+  }
+  const modeHeads = modePaths.map((path) => resolvePath(showHead(path), '/'))
   for (const stated of prefixes) {
     const prefix = resolvePath(stated, '/')
     const message = `is incompatible with synced mount '${prefix}'`
     if (hiddenUnder(visibility, prefix) || (prefix !== stated && hiddenUnder(visibility, stated))) {
       throw new Error(`${label}: hide ${message}`)
     }
-    if (
-      modes.has(prefix) ||
-      modeHeads.some((head) => underPath(head, prefix) || underPath(prefix, head))
-    ) {
+    if (modeHeads.some((head) => underPath(head, prefix) || underPath(prefix, head))) {
       throw new Error(`${label}: mode cap ${message}`)
     }
   }

@@ -40,6 +40,7 @@ import { MachineVFS } from '../vfs/machine/machine.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { SqlVFS } from '../vfs/sql/sql.ts'
 import { Limit, MountMode } from '../types.ts'
+import { Mount } from '../workspace/mount/spec.ts'
 import { Workspace, type Session } from '../workspace/workspace/workspace.ts'
 import { buildMountArgs, toStateDict } from '../workspace/snapshot/state.ts'
 import { SessionProfile, type ProfileMount } from '../policy/profile.ts'
@@ -1017,6 +1018,35 @@ describe('servedPrefixes', () => {
       }
     },
   )
+
+  it('refuses search before connecting to either machine when sync is unimplemented', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-sync-'))
+    let ws: Workspace | undefined
+    try {
+      const first = new SleepingMachine('mirage', [], true, true, 'first')
+      const second = new SleepingMachine('mirage', [], true, true, 'second')
+      for (const sandbox of [first, second]) {
+        sandbox.captures.splice(0, sandbox.captures.length, EXTERNAL_COMMANDS)
+      }
+      const vfs = new SqlVFS(fileDriver(join(dir, 'work.db')), { ownsDriver: true })
+      ws = new Workspace(
+        { '/': '@first', '/work': new Mount(vfs, { sync: 'never' }) },
+        { machines: { ...on(first).machines, ...on(second).machines } },
+      )
+      const refused = ws.shell('custom-tool')
+      await expect(refused).rejects.toBeInstanceOf(SyncModeNotImplementedError)
+      await expect(refused).rejects.toMatchObject({
+        code: 'sync_mode_not_implemented',
+        mode: 'never',
+        prefix: '/work',
+      })
+      expect([first.connects, second.connects]).toEqual([0, 0])
+      expect([first.commands, second.commands]).toEqual([[], []])
+    } finally {
+      await ws?.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 function lost(prefix: string): string {

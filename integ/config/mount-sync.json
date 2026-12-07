@@ -210,6 +210,53 @@
     "refused": "sync requires persistent SQL storage"
   },
   {
+    "id": "sqlite_memdb_vfs",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "file:work?vfs=memdb"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "refused": "sync requires persistent SQL storage"
+  },
+  {
+    "id": "sqlite_encoded_memdb_vfs",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "file:work?%76fs=%6demdb"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "refused": "sync requires persistent SQL storage"
+  },
+  {
+    "id": "sqlite_file_backed_vfs",
+    "document": {
+      "mounts": {
+        "/work": {
+          "vfs": "sql",
+          "config": {
+            "path": "file:work.db?vfs=unix"
+          },
+          "sync": "lifecycle"
+        }
+      }
+    },
+    "accepted": {
+      "/work": "lifecycle"
+    }
+  },
+  {
     "id": "non_sql_backend",
     "document": {
       "mounts": {

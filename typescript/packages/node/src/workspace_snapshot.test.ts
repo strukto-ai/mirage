@@ -151,7 +151,7 @@ async function rootOnLive(live: RAMVFS): Promise<Workspace> {
   return Workspace.fromState(await savedState({ '/a': new RAMVFS() }), {}, { '/': live })
 }
 
-it.each(['file:', 'file:%3Amemory%3A'])(
+it.each(['file:', 'file:%3Amemory%3A', 'file:work?vfs=memdb', 'file:work?%76fs=%6demdb'])(
   'refuses a temporary SQLite URI in a programmatic sync mount (%s)',
   async (path) => {
     const vfs = new SqlVFS({ path })
