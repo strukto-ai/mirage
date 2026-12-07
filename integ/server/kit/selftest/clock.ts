@@ -38,6 +38,12 @@ export async function runClockTests(): Promise<void> {
     const since = clock().nowMs() - Date.parse(now)
     assert.ok(since >= 0 && since < 60_000, `the clock runs on from the time set: ${String(since)}`)
 
+    const saved = clock().snapshot()
+    clock().load(saved)
+    assert.ok(clock().running, 'a running clock loads running')
+    const later = clock().nowMs() - saved.baseMs
+    assert.ok(later >= 0 && later < 60_000, `it runs on from the time saved: ${String(later)}`)
+
     assert.equal((await set({ now: 'soon' })).status, 400)
     assert.equal((await set({ now }, 'PUT')).status, 405)
     await runtime.reset({ run: 'a', tenants: ['s1'] })

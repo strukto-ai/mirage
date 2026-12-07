@@ -18,6 +18,8 @@ export const CLOCK_PATH = '/_kit/clock'
 export interface ClockState {
   baseMs: number
   ticks: number
+  // Whether it runs on at real speed from `baseMs`, rather than ticking.
+  running?: boolean
 }
 
 // Frozen at construction (i.e. per /reset) so `find -mtime` windows relative to
@@ -57,17 +59,18 @@ export class Clock {
   }
 
   // What a run's snapshot keeps of the clock, and what loading it puts back:
-  // the next tick after a load is the one the snapshot would have handed out.
+  // the next tick after a load is the one the snapshot would have handed out,
+  // and a running clock runs on from the time it was saved at.
   snapshot(): ClockState {
     return this.running
-      ? { baseMs: this.readMs(), ticks: 0 }
+      ? { baseMs: this.readMs(), ticks: 0, running: true }
       : { baseMs: this.baseMs, ticks: this.ticks }
   }
 
   load(state: ClockState): void {
     this.baseMs = state.baseMs
     this.ticks = state.ticks
-    this.startedMs = null
+    this.startedMs = state.running === true ? Date.now() : null
   }
 
   nowMs(): number {

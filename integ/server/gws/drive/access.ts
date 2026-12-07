@@ -47,6 +47,29 @@ export function may(st: GwsState, item: DriveItem, role: string): boolean {
   return false
 }
 
+/** Every permission that lets someone read an item, its own and each
+ * folder's above it, as `may` walks them; undefined in a shared drive,
+ * which everyone in the world reads. */
+export function audienceOf(st: GwsState, item: DriveItem): Permission[] | undefined {
+  if (item.driveId !== undefined) return undefined
+  const out: Permission[] = []
+  const seen = new Set<string>()
+  let at: DriveItem | undefined = item
+  while (at !== undefined && !seen.has(at.id)) {
+    seen.add(at.id)
+    out.push(...at.permissions)
+    at = st.files.get(at.parents[0] ?? '')
+  }
+  return out
+}
+
+/** Whether the request's person is among an audience: anyone is, in a
+ * world of one account or for a change that names none. */
+export function among(st: GwsState, audience: readonly Permission[] | undefined): boolean {
+  const viewer = st.viewer
+  return viewer === undefined || audience === undefined || audience.some((p) => reaches(p, viewer))
+}
+
 /** What Drive answers for a file its caller may see but not change. */
 export function notAllowed(id: string): Reply {
   return driveError(
@@ -68,7 +91,8 @@ export function refuseAccess(
   const item = st.files.get(named.split(':')[0] ?? '')
   if (item === undefined) return null
   const removes = method === 'DELETE' && path === `/drive/v3/files/${item.id}`
-  const changes = write && !path.endsWith('/copy')
+  // A copy reads its source, whichever API makes it.
+  const changes = write && !path.endsWith('/copy') && !path.endsWith(':copyTo')
   if (may(st, item, removes ? 'owner' : changes ? 'writer' : 'reader')) return null
   if (!path.includes('/drive/')) {
     return googleError(403, 'The caller does not have permission', 'PERMISSION_DENIED')

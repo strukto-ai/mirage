@@ -27,6 +27,7 @@ import type {
   GmailDraft,
   GmailLabel,
   GmailMessage,
+  Permission,
   Person,
   Presentation,
   Spreadsheet,
@@ -116,8 +117,9 @@ export class GwsState {
   people = new Map<string, Person>()
   contactGroups = new Map<string, ContactGroup>()
   counters = new Map<string, number>()
-  // Each Drive change: its seq, the file, and when it happened.
-  changes: [number, string, string][] = []
+  // Each Drive change: its seq, the file, when it happened, and for a
+  // removal, who could read the file as it went.
+  changes: [number, string, string, Permission[]?][] = []
   gmailChanges: GmailChange[] = []
   calendarChanges: [number, string, string][] = []
   readonly epochMs: number
@@ -146,11 +148,13 @@ export class GwsState {
 
   // Record that a Drive file was made, changed or removed, for changes.list,
   // at the time of the request's last tick: the change happened then, and
-  // reading the clock again would advance it.
-  noteChange(fileId: string): void {
+  // reading the clock again would advance it. A removal names who could
+  // read the file, the only people its change is then shown to.
+  noteChange(fileId: string, audience?: Permission[]): void {
     const item = this.files.get(fileId)
     if (item !== undefined && this.viewer !== undefined) item.modifiedBy = this.viewer
-    this.changes.push([this.next('change'), fileId, this.current()])
+    const at = [this.next('change'), fileId, this.current()] as const
+    this.changes.push(audience === undefined ? [...at] : [...at, audience])
   }
 
   // Record a change to a mailbox, for history.list; its seq is the history id

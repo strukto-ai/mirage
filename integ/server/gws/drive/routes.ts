@@ -35,7 +35,7 @@ import {
   noContent,
 } from '../wire/reply.ts'
 import type { Ctx } from '../../kit/typescript/index.ts'
-import { may, notAllowed } from './access.ts'
+import { among, may, notAllowed } from './access.ts'
 import { createDriveItem, deleteTree, pushRevision } from './item.ts'
 import { exportFile, listFiles } from './list.ts'
 import {
@@ -121,16 +121,16 @@ function myDrive(st: GwsState): DriveItem {
 // which is all Drive sends for one.
 function listChanges(st: GwsState, query: URLSearchParams): Reply {
   const after = Number(query.get('pageToken') ?? '0')
-  const latest = new Map<string, [number, string]>()
-  for (const [seq, fileId, time] of st.changes) {
+  const latest = new Map<string, [number, string, Permission[] | undefined]>()
+  for (const [seq, fileId, time, audience] of st.changes) {
     if (seq <= after) continue
     latest.delete(fileId)
-    latest.set(fileId, [seq, time])
+    latest.set(fileId, [seq, time, audience])
   }
   const changes: JsonValue[] = []
-  for (const [fileId, [, time]] of latest) {
+  for (const [fileId, [, time, audience]] of latest) {
     const item = st.files.get(fileId)
-    if (item !== undefined && !may(st, item, 'reader')) continue
+    if (item === undefined ? !among(st, audience) : !may(st, item, 'reader')) continue
     const entry: JsonObj = item === undefined ? {} : { file: listedFile(st, item) }
     changes.push({
       ...entry,
@@ -493,8 +493,11 @@ export function driveRoutes(): KitRoute<C>[] {
       'DELETE',
       '/drive/v3/files/trash',
       (ctx) => {
+        // Drive empties the caller's trash: the trashed files they own.
         for (const item of [...ctx.db.files.values()]) {
-          if (item.trashed) deleteTree(ctx.db, item.id)
+          if (item.trashed && ctx.db.files.has(item.id) && may(ctx.db, item, 'owner')) {
+            deleteTree(ctx.db, item.id)
+          }
         }
         return noContent()
       },
@@ -589,8 +592,20 @@ export function driveRoutes(): KitRoute<C>[] {
         // permissions.update takes only role (and expiration/expose flags a
         // mock has no model for); type is immutable on the live API.
         const role = asStr(asObj(ctx.json()).role)
-        if (role !== undefined) found[1].role = role
-        return driveReply(ctx.query, permissionResource(found[1]), PERMISSION, DEFAULTS.permission)
+        const [item, permission] = found
+        if (role !== undefined && (role === 'owner' || permission.role === 'owner')) {
+          // Only the owner hands ownership on, and the one owner stays one:
+          // the old owner becomes a writer, and no one demotes an owner.
+          if (!may(ctx.db, item, 'owner') || role !== 'owner') return notAllowed(item.id)
+          for (const held of item.permissions) if (held.role === 'owner') held.role = 'writer'
+        }
+        if (role !== undefined) permission.role = role
+        return driveReply(
+          ctx.query,
+          permissionResource(permission),
+          PERMISSION,
+          DEFAULTS.permission,
+        )
       }),
       { write: true },
     ),
@@ -600,6 +615,8 @@ export function driveRoutes(): KitRoute<C>[] {
       (ctx) => {
         const found = findPermission(ctx)
         if (!Array.isArray(found)) return found
+        // An owner's permission goes only by handing ownership on.
+        if (found[1].role === 'owner') return notAllowed(found[0].id)
         found[0].permissions = found[0].permissions.filter((p) => p.id !== ctx.params.permissionId)
         return noContent()
       },

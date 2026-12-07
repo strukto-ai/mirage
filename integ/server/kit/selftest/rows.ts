@@ -39,6 +39,10 @@ export async function runRowsTests(): Promise<void> {
     const boards = (await (await fetch(`${at}/boards`)).json()) as { boards: JsonValue[] }
     assert.equal(boards.boards.length, 2, 'a table the body does not name keeps its rows')
 
+    const misspelled = [{ id: 'crd_k', boardId: 'brd_1', titel: 'kiwi' }]
+    assert.equal((await put({ cards: [...cards, ...misspelled] })).status, 400)
+    assert.deepEqual(await titles(), ['fig'], 'a bad row leaves the table as it was')
+
     assert.equal((await put({ cards: [] })).status, 200)
     assert.deepEqual(await titles(), [])
     assert.equal((await put({ planets: [] })).status, 400)

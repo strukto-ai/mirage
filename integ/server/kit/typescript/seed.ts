@@ -167,22 +167,42 @@ export async function seedFixture(
   fixture: JsonValue,
   opts: SeedOptions,
 ): Promise<Record<string, number>> {
+  return await writePlan(db, planFixture(fixture, opts))
+}
+
+/** A fixture's rows, each checked and built for its create, and how many of
+ * each model they make. */
+export interface SeedPlan {
+  creates: [string, Record<string, unknown>][]
+  counts: Record<string, number>
+}
+
+// Every row checked and built before any is written, so a fixture with one
+// bad row writes nothing.
+export function planFixture(fixture: JsonValue, opts: SeedOptions): SeedPlan {
   if (!isRow(fixture)) throw new SeedError('fixture root must be an object')
   const roots = opts.roots ?? {}
   const counts: Record<string, number> = {}
-  const delegates = db as Record<string, CreateDelegate>
+  const creates: [string, Record<string, unknown>][] = []
   for (const [key, value] of Object.entries(fixture)) {
     const model = rootModel(opts.dmmf, key, roots)
     const rows = Array.isArray(value) ? value : [value]
     let seq = 0
     for (const row of rows) {
       if (!isRow(row)) throw new SeedError(`fixture ${key}[${String(seq)}] is not an object`)
-      const data = build(opts.dmmf, model, row, seq, true, opts, counts)
-      await delegateFor<CreateDelegate>(delegates, model.name).create({ data })
+      creates.push([model.name, build(opts.dmmf, model, row, seq, true, opts, counts)])
       seq += 1
     }
   }
+  return { creates, counts }
+}
+
+export async function writePlan(db: unknown, plan: SeedPlan): Promise<Record<string, number>> {
+  const delegates = db as Record<string, CreateDelegate>
+  for (const [model, data] of plan.creates) {
+    await delegateFor<CreateDelegate>(delegates, model).create({ data })
+  }
   // Sorted so the /reset response is byte-stable: the raw insertion order is
   // nested-create completion order, which reads as a diff when it is not one.
-  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)))
+  return Object.fromEntries(Object.entries(plan.counts).sort(([a], [b]) => (a < b ? -1 : 1)))
 }

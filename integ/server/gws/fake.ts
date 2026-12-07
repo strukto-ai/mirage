@@ -246,4 +246,8 @@ export const gwsFake: Fake<C> = {
   afterReset: (_db, tenants, sql) => {
     dropTenants(sql, tenants)
   },
+  // Replaced rows leave the cached world stale, as a reset does.
+  afterRows: (_db, tenants, sql) => {
+    dropTenants(sql, tenants)
+  },
 }

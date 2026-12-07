@@ -323,7 +323,7 @@ function insertCells(rows: readonly Row[]): Statement[] {
 export interface Rows {
   meta: { tenant: string; epochMs: bigint; ticks: number }[]
   counters: { tenant: string; kind: string; n: number }[]
-  changes: { tenant: string; seq: number; fileId: string; time: string }[]
+  changes: { tenant: string; seq: number; fileId: string; time: string; audience: string }[]
   gmailChanges: {
     tenant: string
     seq: number
@@ -559,7 +559,10 @@ export function buildRows(tenant: string, st: GwsState): Rows {
     contactGroups: [],
   }
   for (const [kind, n] of st.counters) rows.counters.push({ tenant, kind, n })
-  for (const [seq, fileId, time] of st.changes) rows.changes.push({ tenant, seq, fileId, time })
+  for (const [seq, fileId, time, audience] of st.changes) {
+    const who = audience === undefined ? '' : JSON.stringify(audience)
+    rows.changes.push({ tenant, seq, fileId, time, audience: who })
+  }
   for (const c of st.gmailChanges) {
     rows.gmailChanges.push({
       tenant,

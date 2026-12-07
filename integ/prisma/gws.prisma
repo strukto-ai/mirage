@@ -141,6 +141,9 @@ model DriveChange {
   fileId String
   // When the change happened, which changes.list reports as its time.
   time   String @default("")
+  // Who could read a removed file as it went, its permissions and its
+  // folders' as JSON; "" for a change shown to whoever sees the file.
+  audience String @default("")
 
   @@id([tenant, seq])
 }

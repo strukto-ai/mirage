@@ -35,7 +35,8 @@ const TENANT_FIELDS = ['clock', 'counters', 'faults', 'seeded']
 // POST /_kit/faults takes them, with how many requests each has served.
 export type TenantSnapshot = {
   seeded: boolean
-  clock: { base_ms: number; ticks: number }
+  // `running` only for a clock that runs on at real speed.
+  clock: { base_ms: number; ticks: number; running?: true }
   counters: Record<string, number>
   faults: { plans: JsonValue[]; served: number[] }
 }
@@ -85,7 +86,11 @@ export function snapshotOf(
     const clock = st.clock.snapshot()
     tenants[tenant] = {
       seeded: state.isSeeded(tenant),
-      clock: { base_ms: clock.baseMs, ticks: clock.ticks },
+      clock: {
+        base_ms: clock.baseMs,
+        ticks: clock.ticks,
+        ...(clock.running === true ? { running: true as const } : {}),
+      },
       counters: st.minter.snapshot(),
       faults: st.faults.snapshot(),
     }
@@ -124,7 +129,14 @@ function tenantOf(
 ): LoadedTenant {
   const t = exactly(raw, TENANT_FIELDS, what)
   if (typeof t.seeded !== 'boolean') throw new SnapshotError(`${what} seeded must be a boolean`)
-  const clock = exactly(t.clock, ['base_ms', 'ticks'], `${what} clock`)
+  const fields =
+    isObject(t.clock) && 'running' in t.clock
+      ? ['base_ms', 'running', 'ticks']
+      : ['base_ms', 'ticks']
+  const clock = exactly(t.clock, fields, `${what} clock`)
+  if (clock.running !== undefined && clock.running !== true) {
+    throw new SnapshotError(`${what} clock running must be true when present`)
+  }
   if (typeof clock.base_ms !== 'number' || !Number.isFinite(clock.base_ms)) {
     throw new SnapshotError(`${what} clock base_ms must be a number`)
   }
@@ -155,7 +167,7 @@ function tenantOf(
   )
   return {
     seeded: t.seeded,
-    clock: { baseMs: clock.base_ms, ticks },
+    clock: { baseMs: clock.base_ms, ticks, running: clock.running === true },
     counters,
     plans,
     served,

@@ -70,6 +70,10 @@ export interface Fake<C extends MinimalClient> {
   // rows, so a view built before it is stale either way. `sql` is the run's
   // node:sqlite connection, for a cache keyed by that instead.
   afterReset?: (db: C, tenants: readonly string[], sql: DatabaseSync) => void
+  // What a fake has to forget when PUT /_kit/rows has replaced some of a
+  // tenant's tables underneath it: what it caches of those rows, and nothing
+  // a reset would also clear, since every other table keeps its rows.
+  afterRows?: (db: C, tenants: readonly string[], sql: DatabaseSync) => void
   defaultTenants?: string[]
   requestToken?: (
     headers: Record<string, string | string[] | undefined>,

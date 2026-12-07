@@ -16,7 +16,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { clearTenants } from './clear.ts'
 import { ResetBodyError } from './errors.ts'
 import { DEFAULT_FIXTURE, DEFAULT_FIXTURE_ROOT, loadFixture } from './fixture.ts'
-import { rootModel, seedFixture } from './seed.ts'
+import { planFixture, rootModel, seedFixture, writePlan } from './seed.ts'
 import { checkName, DEFAULT_RUN, DEFAULT_TENANT } from './tenant.ts'
 import type { MinimalClient } from './db.ts'
 import type { Fake, RunState } from './base.ts'
@@ -192,6 +192,18 @@ export async function applyReset<C extends MinimalClient>(
   }
 }
 
+// How long a replacement may hold the run's database: a company's worth of
+// rows, not a request's.
+const ROWS_TX_MS = 120_000
+
+// A client that runs a callback as one transaction, as Prisma's does.
+interface Transacting {
+  $transaction<T>(
+    fn: (tx: unknown) => Promise<T>,
+    opts: { maxWait: number; timeout: number },
+  ): Promise<T>
+}
+
 // A tenant's rows of the tables `rows` names, spelled as a fixture spells them,
 // in place of what those tables held. Every other table keeps its own, so
 // callers that each hold a part of one world load it in any order.
@@ -205,16 +217,20 @@ export async function replaceRows<C extends MinimalClient>(
   const { dmmf, seedRoots: roots = {} } = fake
   const db = pool.client(run)
   const models = Object.keys(rows).map((key) => rootModel(dmmf, key, roots).name)
+  // Checked whole before anything goes, then cleared and written as one
+  // transaction: a bad row leaves the tables as they were.
+  const plan = planFixture(rows, { dmmf, tenant, tenantKind: fake.config.tenantKind, roots })
+  const client = db as unknown as Transacting
   try {
-    await clearTenants(db, dmmf, [tenant], models)
-    return await seedFixture(db, rows, {
-      dmmf,
-      tenant,
-      tenantKind: fake.config.tenantKind,
-      roots,
-    })
+    return await client.$transaction(
+      async (tx) => {
+        await clearTenants(tx, dmmf, [tenant], models)
+        return await writePlan(tx, plan)
+      },
+      { maxWait: ROWS_TX_MS, timeout: ROWS_TX_MS },
+    )
   } finally {
-    fake.afterReset?.(db, [tenant], pool.sql(run))
+    fake.afterRows?.(db, [tenant], pool.sql(run))
   }
 }
 

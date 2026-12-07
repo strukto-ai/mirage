@@ -15,6 +15,7 @@
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import type { KitRoute, Reply } from '../../kit/typescript/index.ts'
+import { may } from '../drive/access.ts'
 import { createDriveItem, touchNative } from '../drive/item.ts'
 import type { C } from '../store/client.ts'
 import type { GwsState } from '../store/state.ts'
@@ -82,8 +83,14 @@ function copyTo(ctx: GwsCtx): Reply {
   const sheetId = verbOf(ctx.params.sheet ?? '', 'copyTo')
   if (sheetId === null || !/^\d+$/.test(sheetId)) return unknownRoute('POST', ctx.url.pathname)
   const id = ctx.params.id ?? ''
-  const destination = asObj(ctx.json()).destinationSpreadsheetId
-  return copySheetTo(ctx.db, id, Number.parseInt(sheetId, 10), String(destination ?? id))
+  const destination = String(asObj(ctx.json()).destinationSpreadsheetId ?? id)
+  // Reading the source is enough to copy from it; the copy writes the
+  // destination, which its caller must be able to edit.
+  const target = ctx.db.files.get(destination)
+  if (target !== undefined && !may(ctx.db, target, 'writer')) {
+    return googleError(403, 'The caller does not have permission', 'PERMISSION_DENIED')
+  }
+  return copySheetTo(ctx.db, id, Number.parseInt(sheetId, 10), destination)
 }
 
 // A1 ranges legitimately contain ':' (Sheet1!A1:C1), so the :append and

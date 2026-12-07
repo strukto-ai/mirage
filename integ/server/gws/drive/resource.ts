@@ -455,12 +455,13 @@ function otherUser(st: GwsState, address: string): JsonObj {
   return { ...rest, displayName: nameOf(address), emailAddress: address, me: false }
 }
 
-/** The account's own permission on an item it owns, single-resource order. */
-function ownerPermission(st: GwsState): JsonObj {
+/** The account's own permission on an item it owns, single-resource order,
+ * under the id it is stored with, if it is. */
+function ownerPermission(st: GwsState, id = PERMISSION_ID): JsonObj {
   const user = driveUser(st)
   return {
     kind: 'drive#permission',
-    id: PERMISSION_ID,
+    id,
     type: 'user',
     emailAddress: user.emailAddress as string,
     role: 'owner',
@@ -496,7 +497,8 @@ export function permissionsOf(st: GwsState, item: DriveItem): JsonObj[] {
     return item.permissions.map(permissionResource)
   }
   const granted = item.permissions.filter((p) => p.role !== 'owner')
-  return [ownerPermission(st), ...granted.map(permissionResource)]
+  const stored = item.permissions.find((p) => p.role === 'owner')
+  return [ownerPermission(st, stored?.id), ...granted.map(permissionResource)]
 }
 
 /** The permission `id` on an item, or undefined. */
