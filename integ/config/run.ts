@@ -18,15 +18,27 @@
 // records for the VFS, so one expectation serves both hosts and the
 // live registry metadata is exercised rather than trusted.
 
+import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:http'
 import {
   buildVfs,
+  checkMountSync,
   configToWorkspaceArgs,
+  E2BMachine,
   loadWorkspaceConfig,
+  Mount,
+  SqlVFS,
+  SyncModeNotImplementedError,
   Workspace,
+  type MountSyncConfig,
+  type MountSyncInput,
+  type MountSyncMode,
+  type ScratchPolicy,
 } from '@struktoai/mirage-node'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { apiRequest } from '@struktoai/mirage-core/core/api/client'
@@ -222,6 +234,47 @@ async function run(testCase: Case): Promise<string[]> {
   return problems(testCase, folded, null)
 }
 
+class NoGuestConnection extends E2BMachine {
+  override ensureConnected(): Promise<void> {
+    return Promise.reject(new Error('Sync config attempted a guest connection'))
+  }
+}
+
+async function checkSyncConfig(): Promise<void> {
+  const mode: MountSyncMode = 'never'
+  const filters: ScratchPolicy = { ignore: [], include: [] }
+  const input: MountSyncInput = { mode, ...filters }
+  const sync: MountSyncConfig = checkMountSync(input)
+  const dir = await mkdtemp(join(tmpdir(), 'mirage-sync-config-'))
+  try {
+    const ws = new Workspace(
+      {
+        '/': await buildVfs('machine', { root: '/', machines: ['box'] }),
+        '/work': new Mount(new SqlVFS({ path: join(dir, 'work.db') }), { sync: input }),
+      },
+      {
+        machines: {
+          box: new NoGuestConnection('box', { captures: ['@external'], mountType: 'mirage' }),
+        },
+      },
+    )
+    try {
+      assert.deepEqual(ws.mount('/work').sync, sync)
+      await assert.rejects(
+        ws.shell('which sync-contract-probe'),
+        (error: unknown) =>
+          error instanceof SyncModeNotImplementedError &&
+          error.mode === mode &&
+          error.prefix === '/work',
+      )
+    } finally {
+      await ws.close()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 async function main(): Promise<number> {
   const suite = JSON.parse(readFileSync(SUITE, 'utf8')) as Suite
   let passed = 0
@@ -236,6 +289,14 @@ async function main(): Promise<number> {
       passed += 1
       console.log(`ok config/${testCase.id}`)
     }
+  }
+  try {
+    await checkSyncConfig()
+    passed += 1
+    console.log('ok config/sync_sdk')
+  } catch (error) {
+    failures.push(`config/sync_sdk: ${String(error)}`)
+    console.log('FAIL config/sync_sdk')
   }
   console.log(`\n${String(passed)} passed, ${String(failures.length)} failed`)
   for (const line of failures) console.log(`  ${line}`)

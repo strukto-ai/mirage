@@ -192,7 +192,7 @@ async def _answer(
         registry (MountRegistry): the workspace's mounts and machines.
         links (NamespaceReader): the session's link table.
     """
-    done = await runtime.handle().look_up(
+    done = await runtime.guest_handle().look_up(
         _lookup_line(command, letters, name), env_snapshot(session)
     )
     lines: list[str] = []

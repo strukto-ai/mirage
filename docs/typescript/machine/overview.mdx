@@ -36,59 +36,6 @@ await ws.shell("python3 -c 'print(1 + 1)'")
 Config objects are camelCase in code (`sandboxId`, `mountType`); YAML spells
 the same keys in snake_case.
 
-## Declare SQL mount sync
-
-A persistent SQL mount accepts a sync mode string or a declaration with glob
-lists. `checkMountSync` validates either form and fills the empty list defaults.
-
-```ts
-import {
-  checkMountSync,
-  Mount,
-  MountMode,
-  SqlVFS,
-  SyncModeNotImplementedError,
-  Workspace,
-  type MountSyncConfig,
-  type MountSyncInput,
-  type MountSyncMode,
-  type ScratchPolicy,
-} from '@struktoai/mirage-node'
-
-const mode: MountSyncMode = 'command'
-const filters: Partial<ScratchPolicy> = { ignore: ['cache/**'] }
-const input: MountSyncInput = { mode, ...filters }
-const sync: MountSyncConfig = checkMountSync(input)
-const ws = new Workspace(
-  { '/work': new Mount(new SqlVFS({ path: 'workspace.db' }), { sync }) },
-  {
-    mode: MountMode.EXEC,
-    machines: {
-      box: {
-        provider: 'docker',
-        container: 'my-sandbox',
-        mountType: 'mirage',
-        captures: ['python3'],
-      },
-    },
-  },
-)
-
-try {
-  await ws.shell('python3 -V')
-} catch (error) {
-  if (!(error instanceof SyncModeNotImplementedError)) throw error
-  console.log(error.mode, error.prefix)
-} finally {
-  await ws.close()
-}
-```
-
-Machine execution with a sync declaration throws `SyncModeNotImplementedError`.
-Its `mode` and `prefix` fields identify the mount that caused the refusal.
-A snapshot restore requires a live SQL mount connected to persistent storage
-at each synced prefix.
-
 ## Change them on a live workspace
 
 Machine providers such as docker and ssh can only be set in the

@@ -82,7 +82,7 @@ class MachineTable:
         host (MachineName | None): the host Mirage runs on, which every
             ``host`` machine is; None for a table that knows none.
         check_machine_sync (Callable[[], None] | None): checks whether the
-            workspace replicas are ready before guest filesystem access.
+            workspace replicas are ready before running guest commands.
 
     Raises:
         ValueError: an entry no provider builds.
@@ -120,7 +120,7 @@ class MachineTable:
         self._stop_host = stop_host
         self._host_resources = host_resources
         self._host = host
-        self.check_machine_sync = check_machine_sync
+        self._check_machine_sync = check_machine_sync
         # The processes scans found, by machine, pid and start, each
         # with the event that ends it once a scan no longer sees it and
         # the tag of the run that started it.
@@ -170,6 +170,17 @@ class MachineTable:
             raise ValueError(
                 f"unknown machine: {name!r} (workspace machines: {known})"
             )
+        return handle
+
+    def guest_handle(self, name: str) -> MachineHandle:
+        """The handle for a command or probe that reaches the guest.
+
+        Args:
+            name (str): the machine's name under ``machines:``.
+        """
+        handle = self.get(name)
+        if self._check_machine_sync is not None:
+            self._check_machine_sync()
         return handle
 
     def by_id(self, machine: str) -> MachineHandle | None:

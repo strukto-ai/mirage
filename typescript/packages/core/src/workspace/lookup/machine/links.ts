@@ -54,7 +54,7 @@ export async function linkMachine(
 ): Promise<ExternalTarget | null> {
   if (made.length === 0) return null
   const runtime = await linkingMachine(made, symbolic, session, registry, links)
-  if (runtime === null || !(await runtime.handle().hasProgram('ln'))) return null
+  if (runtime === null || !(await runtime.guestHandle().hasProgram('ln'))) return null
   const cwd = norm(session.cwd)
   if (cwd === '/' || (await holdsFolder(runtime, cwd, session, registry, links)))
     return { kind: Consumer.EXTERNAL, runtime }

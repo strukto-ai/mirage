@@ -21,6 +21,7 @@ from mirage.accessor.machine import MachineAccessor
 from mirage.core.machine.place import kernel_view_machine
 from mirage.core.machine.stat import is_hidden_on, stat_entry
 from mirage.errors.types import CommandTimeoutError
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.constants import EXTERNAL_COMMANDS, WHOLE_LINE
 from mirage.runtime.machine import RemoteRuntime
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
@@ -132,7 +133,8 @@ def _unasked(failure: BaseException, what: str) -> None:
         BaseException: the failure, when it ends the run.
     """
     if not isinstance(failure, Exception) or isinstance(
-        failure, (CommandTimeoutError, MirageAbortError)
+        failure,
+        (CommandTimeoutError, MirageAbortError, SyncModeNotImplementedError),
     ):
         raise failure
     logger.debug(
@@ -213,8 +215,9 @@ async def _machines_with(
         cwd (str): the folder the run starts in.
         machines (Sequence[RemoteRuntime]): the machines to ask.
     """
+    handles = [machine.guest_handle() for machine in machines]
     asked = await asyncio.gather(
-        *(m.handle().finds_program(name, path, cwd) for m in machines),
+        *(handle.finds_program(name, path, cwd) for handle in handles),
         return_exceptions=True,
     )
     having: list[RemoteRuntime] = []

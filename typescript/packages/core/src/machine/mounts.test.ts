@@ -50,6 +50,7 @@ import { shellJoin } from '../shell/join.ts'
 import type { MachinePipe, MountType } from './types.ts'
 import type { MachineConfig } from './config.ts'
 import type { ServedPrefix } from '../mount/types.ts'
+import { EXTERNAL_COMMANDS } from '../runtime/constants.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../runtime/types.ts'
 import { MachineHandle } from './handle.ts'
 import { SyncModeNotImplementedError } from './sync/errors.ts'
@@ -983,6 +984,7 @@ describe('servedPrefixes', () => {
           releaseNetwork: vi.fn(),
         })
         const sandbox = new SleepingMachine(mountType, [], true, true, 'e2b')
+        sandbox.captures.push(EXTERNAL_COMMANDS)
         const admission = vi.spyOn(sandbox, 'localRefusal')
         ws = new Workspace(mounts, { ...options, ...on(sandbox) })
         expect(ws.mount('/workspace').sync?.mode).toBe(mode)
@@ -991,6 +993,9 @@ describe('servedPrefixes', () => {
         await expect(blocked).rejects.toBeInstanceOf(SyncModeNotImplementedError)
         const syncError = { code: 'sync_mode_not_implemented', mode, prefix: '/workspace' }
         await expect(blocked).rejects.toMatchObject(syncError)
+        for (const lookup of ['which', 'type', 'command -v']) {
+          await expect(ws.shell(`${lookup} unlikely_tool`)).rejects.toMatchObject(syncError)
+        }
         const binding = admission.mock.calls[0]?.[1]
         if (binding == null) throw new Error('Expected the machine to receive a workspace binding')
         expect(servedPrefixes(binding.resolver.prefixes(), binding.machinePrefixes('e2b'))).toEqual(

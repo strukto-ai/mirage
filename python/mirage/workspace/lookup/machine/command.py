@@ -182,7 +182,9 @@ async def operand_machine(
             scopes, session, registry, links, None
         )
         runs_from = "/"
-    if runtime is None or not await runtime.handle().has_program(argv.name):
+    if runtime is None or not await runtime.guest_handle().has_program(
+        argv.name
+    ):
         return None
     return ExternalTarget(runtime, runs_from)
 

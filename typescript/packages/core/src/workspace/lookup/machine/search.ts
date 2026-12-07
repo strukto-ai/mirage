@@ -16,6 +16,7 @@ import type { MachineAccessor } from '../../../accessor/machine.ts'
 import { kernelViewMachine } from '../../../core/machine/place.ts'
 import { isHiddenOn, statEntry } from '../../../core/machine/stat.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
+import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import { EXTERNAL_COMMANDS, WHOLE_LINE } from '../../../runtime/constants.ts'
 import { RemoteRuntime } from '../../../runtime/machine/runtime.ts'
@@ -108,6 +109,7 @@ export function configPins(
  */
 function unasked(failure: unknown, what: string): void {
   if (
+    failure instanceof SyncModeNotImplementedError ||
     failure instanceof CommandTimeoutError ||
     (failure instanceof Error && failure.name === 'AbortError')
   )
@@ -183,8 +185,9 @@ async function machinesWith(
   cwd: string,
   machines: readonly RemoteRuntime[],
 ): Promise<RemoteRuntime[]> {
+  const handles = machines.map((machine) => machine.guestHandle())
   const asked = await Promise.allSettled(
-    machines.map((machine) => machine.handle().findsProgram(name, path, cwd)),
+    handles.map((handle) => handle.findsProgram(name, path, cwd)),
   )
   const having: RemoteRuntime[] = []
   for (const [at, machine] of machines.entries()) {

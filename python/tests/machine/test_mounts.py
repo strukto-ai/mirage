@@ -83,6 +83,7 @@ from mirage.mount.changes import SERVED_BY
 from mirage.mount.fsproto import encode_frame
 from mirage.policy.match import Outcome
 from mirage.policy.types import CommandRule, Decision, Scope
+from mirage.runtime.constants import EXTERNAL_COMMANDS
 from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import Limit
 from mirage.utils.clock import ManualClock
@@ -729,6 +730,7 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
     tmp_path, mount_type, mode
 ):
     sandbox = SleepingMachine(mount_type, name="e2b")
+    sandbox.captures.append(EXTERNAL_COMMANDS)
     config = load_config(
         {
             "mounts": {
@@ -768,6 +770,11 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
             captured.value.mode,
             captured.value.prefix,
         ) == ("sync_mode_not_implemented", mode, "/workspace")
+        for lookup in ("which", "type", "command -v"):
+            with pytest.raises(
+                SyncModeNotImplementedError, match=str(captured.value)
+            ):
+                await ws.shell(f"{lookup} unlikely_tool")
         with pytest.raises(
             SyncModeNotImplementedError, match=str(captured.value)
         ):

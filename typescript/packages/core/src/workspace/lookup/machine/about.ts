@@ -229,7 +229,7 @@ export async function factMachine(
     if (held !== runtime) return null
   }
   const found = await runtime
-    .handle()
+    .guestHandle()
     .findsProgram(argv.name, envSnapshot(session).PATH ?? null, here ? cwd : '/')
   if (!found) return null
   return { kind: Consumer.EXTERNAL, runtime, ...(here ? {} : { cwd: '/' }) }

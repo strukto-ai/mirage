@@ -161,7 +161,7 @@ export async function operandMachine(
     runtime = await machineHoldingAll(scopes, session, registry, links, null)
     runsFrom = '/'
   }
-  if (runtime === null || !(await runtime.handle().hasProgram(argv.name))) return null
+  if (runtime === null || !(await runtime.guestHandle().hasProgram(argv.name))) return null
   return { kind: Consumer.EXTERNAL, runtime, cwd: runsFrom }
 }
 

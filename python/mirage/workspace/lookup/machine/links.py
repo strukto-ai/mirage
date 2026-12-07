@@ -65,7 +65,7 @@ async def link_machine(
     if not made:
         return None
     runtime = await _linking_machine(made, symbolic, session, registry, links)
-    if runtime is None or not await runtime.handle().has_program("ln"):
+    if runtime is None or not await runtime.guest_handle().has_program("ln"):
         return None
     cwd = norm(session.cwd)
     if cwd == "/" or await _holds_folder(

@@ -140,8 +140,17 @@ export class RemoteRuntime
    *   Error: the runtime is not in a workspace.
    */
   handle(): MachineHandle {
+    return this.machineTable().get(this.defaultMachine)
+  }
+
+  /** The machine a program lookup reaches, after checking sync readiness. */
+  guestHandle(): MachineHandle {
+    return this.machineTable().guestHandle(this.defaultMachine)
+  }
+
+  private machineTable(): MachineTable {
     if (this.machines === null) throw new Error(`${this.name}: runtime is not in a workspace`)
-    return this.machines.get(this.defaultMachine)
+    return this.machines
   }
 
   override get machine(): MachineName | null {
