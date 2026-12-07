@@ -3503,6 +3503,7 @@ export class Workspace {
       // teardown that raises must still close the entry point behind it.
       this.closed = true
       this.registry.releaseClocks()
+      this.namespace.nodes.close()
     }
   }
 }

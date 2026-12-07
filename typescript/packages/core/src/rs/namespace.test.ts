@@ -79,6 +79,14 @@ describe('the node table', () => {
     expect(table.metaFor('/h')).toBeNull()
   })
 
+  it('frees the table on close, once', () => {
+    const table = new Namespace()
+    table.symlink('/l', 't', 1)
+    table.close()
+    table.close()
+    expect(() => table.metaFor('/l')).toThrow(/no namespace/)
+  })
+
   it('holds every owner id an i64 does and refuses the rest', () => {
     const table = new Namespace()
     table.load([['/f', { ...EMPTY, uid: 2 ** 60, gid: -(2 ** 63) }]], false, 0)
