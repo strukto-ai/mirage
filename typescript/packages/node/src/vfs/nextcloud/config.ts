@@ -1,5 +1,6 @@
 import type { ConfigOf } from '@struktoai/mirage-core/vfs/secrets'
-import { secretStr, z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
+import { secretStr } from '@struktoai/mirage-core/vfs/secrets'
 
 export const NextcloudConfig = z.object({
   url: z

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from 'zod'
+import * as z from 'zod'
 import { ApiError } from '../api/errors.ts'
 
 const ErrorBody = z.object({ error: z.string().nullish() })

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { z } from 'zod'
+import * as z from 'zod'
 import { parseConfigWithSchema, REDACTED_SECRET, redactedConfigDump } from '../../vfs/secrets.ts'
 import { MCPAuth, MCPConfig } from './config.ts'
 

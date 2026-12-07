@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import { defaultRequestTimeout } from '../../core/api/config.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { secretStr } from '../secrets.ts'

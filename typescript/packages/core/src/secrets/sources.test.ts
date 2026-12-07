@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { z } from 'zod'
+import * as z from 'zod'
 import { SecretSource } from './config.ts'
 import { SecretsError } from './errors.ts'
 import { fetchSecret, registerSecrets } from './registry.ts'

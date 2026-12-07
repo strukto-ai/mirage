@@ -18,7 +18,7 @@ import { BUILTIN_SPECS } from '../../commands/spec/builtins.ts'
 import { errorSummary } from '../../secrets/summary.ts'
 import { snakeToCamel } from '../../utils/normalize.ts'
 import { JOB_BUILTINS, KEYWORDS, NAMESPACE_COMMANDS, SHELL_NAMES } from '../lookup/constants.ts'
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { ABORT_JOIN_MS, abortable } from '../../utils/abort.ts'
 import { Activity } from '../../utils/activity.ts'

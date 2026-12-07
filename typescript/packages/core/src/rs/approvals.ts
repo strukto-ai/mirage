@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import type { Claim, Claimant, Decision, HandOff, Occurrence, Outcome } from '../policy/types.ts'
 import { units } from './document.ts'
 import { admissionMatcher, type Wire } from './policy.ts'

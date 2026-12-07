@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { DropboxConfig as SharedDropboxConfig } from '../dropbox/config.ts'
-import { secretStr, z } from '../secrets.ts'
+import * as z from 'zod'
+import { secretStr } from '../secrets.ts'
 
 export interface DropboxConfig extends SharedDropboxConfig {
   /** Required when the server uses a refresh token. */

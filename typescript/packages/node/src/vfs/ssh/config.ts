@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ConfigOf } from '@struktoai/mirage-core/vfs/secrets'
-import { secretStr, z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
+import { secretStr } from '@struktoai/mirage-core/vfs/secrets'
 
 export const SSHConfig = z.object({
   host: z.string().describe('DNS name or IP address of the remote.'),

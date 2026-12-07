@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ConfigOf } from '@struktoai/mirage-core/vfs/secrets'
-import { z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 import { aliasSchema, makeS3Alias } from '../s3_alias.ts'
 
 export const WasabiConfig = makeS3Alias({

@@ -14,7 +14,7 @@
 
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import type { JsonValue, MountMode } from '@struktoai/mirage-core/types'
-import { z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import type { RouteApp, RouteRequest, RouteReply } from '../routes.ts'
 import { refused } from '../metrics.ts'

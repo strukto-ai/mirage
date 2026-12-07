@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import type { Computations } from './computations.ts'
 import { compiledModule } from '../rs/stream.ts'
 import { abortable, makeAbortError } from '../utils/abort.ts'

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from 'zod'
+import * as z from 'zod'
 import { TimeoutConfig } from '../../core/api/config.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import type { ConfigOf } from '../secrets.ts'

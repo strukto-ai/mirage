@@ -15,7 +15,8 @@
 import { TimeoutConfig } from '@struktoai/mirage-core/core/api/config'
 import { TimeRangeConfig } from '@struktoai/mirage-core/core/time_config'
 import type { ConfigOf } from '@struktoai/mirage-core/vfs/secrets'
-import { secretSchema, z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
+import { secretSchema } from '@struktoai/mirage-core/vfs/secrets'
 
 export const SlackConfig = TimeRangeConfig.safeExtend({
   ...TimeoutConfig.shape,

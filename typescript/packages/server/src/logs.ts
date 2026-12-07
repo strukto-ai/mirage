@@ -14,7 +14,7 @@
 
 import { Buffer } from 'node:buffer'
 import { yieldBytes } from '@struktoai/mirage-core/io/stream'
-import { z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 import type { JsonObject } from '@struktoai/mirage-core/types'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
 import { checkName } from '@struktoai/mirage-core/utils/ids'

@@ -16,7 +16,7 @@ import { loadWorkspaceConfig, type WorkspaceConfig } from '@struktoai/mirage-cor
 import { validateDocument } from '@struktoai/mirage-core/rs/document'
 import { parseSystemTime } from '@struktoai/mirage-core/utils/clock'
 import type { JsonValue, MountBackend } from '@struktoai/mirage-core/types'
-import { z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 
 export interface MountSummary {
   prefix: string

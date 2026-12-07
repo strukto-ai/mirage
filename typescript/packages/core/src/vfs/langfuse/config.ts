@@ -14,7 +14,8 @@
 
 import { TimeoutConfig } from '../../core/api/config.ts'
 import type { ConfigOf } from '../secrets.ts'
-import { secretStr, z } from '../secrets.ts'
+import * as z from 'zod'
+import { secretStr } from '../secrets.ts'
 
 export const LangfuseConfig = z.object({
   ...TimeoutConfig.shape,

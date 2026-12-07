@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from '../secrets.ts'
+import * as z from 'zod'
 import { aliasSchema, makeS3Alias, type S3AliasConfig } from '../s3_alias.ts'
 
 export const GCS_ENDPOINT = 'https://storage.googleapis.com'

@@ -15,7 +15,8 @@ search.
 
 ```ts
 import { Accessor, BaseVFS, FileStat, type PathSpec, Workspace } from '@struktoai/mirage-node'
-import { parseConfigWithSchema, secretStr, z } from '@struktoai/mirage-core/vfs/secrets'
+import { parseConfigWithSchema, secretStr } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
 
 const JiraConfigSchema = z.object({ site: z.string(), token: secretStr() })
 
@@ -54,7 +55,7 @@ await ws.shell('grep -rl outage /jira/')
 ```
 
 `parseConfigWithSchema` refuses an unknown key by name, and `secretStr()`
-keeps the token out of logs and snapshots. The subpath import needs
+keeps the token out of logs and snapshots. The subpath imports need
 `npm install @struktoai/mirage-core`.
 
 `readdir` returns each child's `FileStat` with `name` set to the base name.

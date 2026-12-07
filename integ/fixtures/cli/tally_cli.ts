@@ -4,12 +4,12 @@ import {
   CommandSpec,
   IOResult,
   Argument,
-  z,
   type CommandFnResult,
   type Context,
   type PathSpec,
 } from '@struktoai/mirage-core'
 import type { NOOPAccessor } from '@struktoai/mirage-core/accessor/base'
+import * as z from '@struktoai/mirage-core/zod'
 
 const TallyConfig = z.object({ unit: z.string() })
 

@@ -34,7 +34,8 @@ import {
 } from '@struktoai/mirage-core/runtime/table'
 import { normalizedKey } from '@struktoai/mirage-core/utils/normalize'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import { FIELD_NORMALIZERS, z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
+import { FIELD_NORMALIZERS } from '@struktoai/mirage-core/vfs/secrets'
 import type { ServerHost } from '../routes.ts'
 import type { Field, FieldType, TypeTable } from './types.ts'
 

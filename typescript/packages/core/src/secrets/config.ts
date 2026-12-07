@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 // The sources a source's own config may read from: those that take no
 // config themselves, so the table bottoms out instead of needing a

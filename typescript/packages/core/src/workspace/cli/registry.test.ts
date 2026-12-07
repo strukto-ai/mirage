@@ -15,7 +15,7 @@ import { CLIHandler } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { describe, expect, it } from 'vitest'
 
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { Accessor, NOOPAccessor } from '../../accessor/base.ts'
 import { CLI } from '../../commands/cli/types.ts'

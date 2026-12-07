@@ -14,7 +14,8 @@
 
 import type { OAuthClientProvider } from '@modelcontextprotocol/client'
 import type { ConfigOf } from '@struktoai/mirage-core/vfs/secrets'
-import { secretSchema, z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
+import { secretSchema } from '@struktoai/mirage-core/vfs/secrets'
 
 export const NotionConfig = z.object({
   authProvider: secretSchema(

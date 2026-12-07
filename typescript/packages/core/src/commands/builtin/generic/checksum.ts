@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { z } from 'zod'
+import * as z from 'zod'
 import { AsyncLineIterator } from '../../../io/async_line_iterator.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'

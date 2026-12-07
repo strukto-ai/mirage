@@ -76,7 +76,7 @@ export { OutlookVFS } from './vfs/outlook/outlook.ts'
 export { QdrantVFS } from './vfs/qdrant/qdrant.ts'
 export { MachineVFS } from './vfs/machine/machine.ts'
 export { RAMVFS } from './vfs/ram/ram.ts'
-export { secretStr, z } from './vfs/secrets.ts'
+export { secretStr } from './vfs/secrets.ts'
 export { SharePointVFS } from './vfs/sharepoint/sharepoint.ts'
 export {
   checkMutationContract,

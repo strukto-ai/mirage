@@ -15,7 +15,8 @@
 import { TimeoutConfig } from '@struktoai/mirage-core/core/api/config'
 import { normalizeKeyPrefix } from '@struktoai/mirage-core/utils/key_prefix'
 import type { ConfigOf } from '@struktoai/mirage-core/vfs/secrets'
-import { parseConfigWithSchema, secretStr, z } from '@struktoai/mirage-core/vfs/secrets'
+import * as z from '@struktoai/mirage-core/zod'
+import { parseConfigWithSchema, secretStr } from '@struktoai/mirage-core/vfs/secrets'
 
 export const GridFSConfig = z.object({
   ...TimeoutConfig.shape,

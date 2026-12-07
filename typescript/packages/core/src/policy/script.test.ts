@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { z } from 'zod'
+import * as z from 'zod'
 import type { Context } from '../commands/config.ts'
 import { WordKind } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'

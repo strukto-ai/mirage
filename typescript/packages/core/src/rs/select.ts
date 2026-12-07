@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import type { OpenStream } from './stream.ts'
 import { decodeText } from '../shell/bytes.ts'
 

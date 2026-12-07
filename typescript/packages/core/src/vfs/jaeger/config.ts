@@ -14,7 +14,7 @@
 
 import { TimeoutConfig } from '../../core/api/config.ts'
 import type { ConfigOf } from '../secrets.ts'
-import { z } from '../secrets.ts'
+import * as z from 'zod'
 
 export const JaegerConfig = z.object({
   host: z.string().optional().meta({

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { z } from 'zod'
+import * as z from 'zod'
 
 import { RAMNamespaceStore } from '../workspace/mount/namespace/ram.ts'
 import type { RecordFields } from '../workspace/record/types.ts'

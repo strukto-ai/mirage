@@ -14,6 +14,7 @@
 
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { errorSummary } from '../secrets/summary.ts'
+import * as z from 'zod'
 import {
   FIELD_NORMALIZERS,
   hasRedactedSecret,
@@ -25,7 +26,6 @@ import {
   refuseUnknownKeys,
   secretSchema,
   secretStr,
-  z,
 } from './secrets.ts'
 
 const Schema = z.object({ apiKey: z.string(), teamIds: z.array(z.string()).optional() })

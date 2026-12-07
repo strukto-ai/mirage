@@ -14,7 +14,8 @@
 
 import { TimeoutConfig } from '../core/api/config.ts'
 import type { ConfigOf, RedactedSchema } from './secrets.ts'
-import { FIELD_NORMALIZERS, redactedConfigDump, secretStr, z } from './secrets.ts'
+import * as z from 'zod'
+import { FIELD_NORMALIZERS, redactedConfigDump, secretStr } from './secrets.ts'
 import type { ConfigState } from './types.ts'
 import type { S3Config } from './direct/s3.ts'
 import { S3_FAMILY_RENAME } from './s3/config.ts'
