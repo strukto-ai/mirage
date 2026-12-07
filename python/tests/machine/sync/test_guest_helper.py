@@ -62,7 +62,6 @@ ROOT: JsonObject = {
     "cursor": 0,
     "pending": None,
     "sealed": {"attempt": "attempt", "sha256": SHA256},
-    "scratch_reset": False,
 }
 STATE: JsonObject = {"admission": ADMISSION, "group": GROUP, "roots": [ROOT]}
 

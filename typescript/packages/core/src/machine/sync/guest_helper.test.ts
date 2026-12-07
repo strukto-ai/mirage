@@ -44,7 +44,6 @@ const ROOT = {
   cursor: 0,
   pending: null,
   sealed: { attempt: 'attempt', sha256: SHA256 },
-  scratch_reset: false,
 }
 const STATE = { admission: ADMISSION, group: GROUP, roots: [ROOT] }
 const CAPTURE = { root: 'data', incarnation: INCARNATION, epoch: 1, attempt: 'attempt', base: 0 }

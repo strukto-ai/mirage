@@ -155,7 +155,6 @@ class _Root:
     cursor: _Counter | None
     pending: _Counter | None
     sealed: _Sealed | None
-    scratch_reset: StrictBool
 
 
 @dataclass(frozen=True, slots=True)

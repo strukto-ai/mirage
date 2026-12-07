@@ -80,7 +80,6 @@ def test_hydrate_refuses_unexpected_tree_and_replays(helper: Helper) -> None:
         "cursor": 1,
         "pending": None,
         "sealed": None,
-        "scratch_reset": False,
     }
     target = helper.replica / "dir/file"
     assert target.read_bytes() == data
