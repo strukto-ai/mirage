@@ -167,7 +167,11 @@ export class RunState {
     return this.tenants.get(tenant)
   }
 
+  // Marking makes the tenant's state too, keeping any it has, so a snapshot,
+  // which keeps the tenants `names` lists, keeps one whose rows came by
+  // `PUT /_kit/rows` before any request made its state.
   markSeeded(tenant: string): void {
+    this.of(tenant)
     this.seeded.add(tenant)
   }
 

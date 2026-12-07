@@ -18,7 +18,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { makePool, makeState } from './base.ts'
 import type { Fake, Runtime, RunState } from './base.ts'
-import { CLOCK_PATH } from './clock.ts'
+import { CLOCK_PATH, startable } from './clock.ts'
 import type { Clock } from './clock.ts'
 import type { MinimalClient } from './db.ts'
 import {
@@ -339,8 +339,14 @@ function clockEndpoint(clock: Clock, method: string, raw: Buffer): Reply {
   const body = endpointBody(raw)
   const given = body !== null && typeof body === 'object' && !Array.isArray(body) ? body.now : null
   const now = typeof given === 'string' ? Date.parse(given) : Number.NaN
-  if (Number.isNaN(now)) {
-    return { status: 400, body: { error: 'bad_clock', message: 'the body is {"now": <ISO time>}' } }
+  if (!startable(now)) {
+    return {
+      status: 400,
+      body: {
+        error: 'bad_clock',
+        message: 'the body is {"now": <ISO time in the years 0000-9999>}',
+      },
+    }
   }
   clock.run(now)
   return { status: 200, body: { now: clock.lastIso() } }

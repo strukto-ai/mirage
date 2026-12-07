@@ -127,6 +127,7 @@ export async function runSnapshotTests(): Promise<void> {
       clocked({ base_ms: 0, ticks: -1 }),
       clocked({ base_ms: 0, ticks: Number.MAX_SAFE_INTEGER }),
       clocked({ base_ms: 1e300, ticks: 0 }),
+      clocked({ base_ms: 8.6e15, ticks: 0, running: true }),
       'garbage',
     ]) {
       const res = await load('a', bad as JsonValue)

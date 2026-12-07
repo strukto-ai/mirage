@@ -15,6 +15,17 @@
 export const TICK_MS = 1000
 export const CLOCK_PATH = '/_kit/clock'
 
+// The instants RFC 3339's four-digit years spell, which a running clock may
+// start from: running on from the last of them for longer than any run lasts
+// still reads inside the range a Date renders (to the year 275760), where a
+// start near that edge would make every reading after it throw.
+const EARLIEST_START_MS = Date.parse('0000-01-01T00:00:00.000Z')
+const LATEST_START_MS = Date.parse('9999-12-31T23:59:59.999Z')
+
+export function startable(ms: number): boolean {
+  return ms >= EARLIEST_START_MS && ms <= LATEST_START_MS
+}
+
 export interface ClockState {
   baseMs: number
   ticks: number

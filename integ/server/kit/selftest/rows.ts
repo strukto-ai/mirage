@@ -15,6 +15,7 @@
 import assert from 'node:assert/strict'
 import { ROWS_PATH } from '../typescript/reset.ts'
 import { start } from '../typescript/serve.ts'
+import { DEFAULT_TENANT } from '../typescript/tenant.ts'
 import type { JsonValue } from '../typescript/types.ts'
 import { selftestFake } from './fake.ts'
 
@@ -52,12 +53,29 @@ export async function runRowsTests(): Promise<void> {
     const board = { id: 'brd_1', name: 'Main', cards: [{ id: 'crd_n', title: 'nested' }] }
     assert.equal((await put({ boards: [board] })).status, 200)
     assert.deepEqual(await titles(), ['nested'], 'nested children replace their own table too')
+    assert.equal((await put({ boards: [{ ...board, cards: [] }] })).status, 200)
+    assert.deepEqual(
+      await titles(),
+      [],
+      'an empty nested list clears its table as a top-level one does',
+    )
 
     assert.equal((await put({ cards: [] })).status, 200)
     assert.deepEqual(await titles(), [])
     assert.equal((await put({ planets: [] })).status, 400)
     assert.equal((await put([])).status, 400)
     assert.equal((await put({}, 'POST')).status, 405)
+
+    // Rows into a run nothing has touched yet: the tenant is seeded and has
+    // its state, so a snapshot taken now keeps it.
+    const fresh = await fetch(`${started.endpoint}/_run/b${ROWS_PATH}`, {
+      method: 'PUT',
+      body: JSON.stringify({ cards }),
+    })
+    assert.equal(fresh.status, 200)
+    const state = started.runtime.state('b')
+    assert.ok(state.isSeeded(DEFAULT_TENANT))
+    assert.deepEqual(state.names(), [DEFAULT_TENANT], 'a seeded tenant is one a snapshot keeps')
   } finally {
     await started.close()
   }

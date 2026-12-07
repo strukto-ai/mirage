@@ -16,7 +16,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { clearTables, clearTenants } from './clear.ts'
 import { ResetBodyError } from './errors.ts'
 import { DEFAULT_FIXTURE, DEFAULT_FIXTURE_ROOT, loadFixture } from './fixture.ts'
-import { planFixture, rootModel, seedFixture, writePlan } from './seed.ts'
+import { planFixture, seedFixture, writePlan } from './seed.ts'
 import { checkName, DEFAULT_RUN, DEFAULT_TENANT } from './tenant.ts'
 import type { MinimalClient } from './db.ts'
 import type { Fake, RunState } from './base.ts'
@@ -206,7 +206,8 @@ interface Transacting {
 
 // A tenant's rows of the tables `rows` names, spelled as a fixture spells them,
 // in place of what those tables held, and of the tables its rows nest children
-// in, which those children replace too. Every other table keeps its own, so
+// in, which those children replace too, an empty list of them clearing its
+// table as an empty top-level list does. Every other table keeps its own, so
 // callers that each hold a part of one world load it in any order. A row
 // naming another tenant is refused; a fake with no tenant column has its
 // tables replaced whole.
@@ -223,8 +224,7 @@ export async function replaceRows<C extends MinimalClient>(
   // Checked whole before anything goes, then cleared and written as one
   // transaction: a bad row leaves the tables as they were.
   const plan = planFixture(rows, { dmmf, tenant, tenantKind, roots, sameTenant: true })
-  const named = Object.keys(rows).map((key) => rootModel(dmmf, key, roots).name)
-  const models = [...new Set([...named, ...Object.keys(plan.counts)])]
+  const models = plan.named
   const client = db as unknown as Transacting
   try {
     return await client.$transaction(

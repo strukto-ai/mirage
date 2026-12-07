@@ -35,7 +35,7 @@ import {
   noContent,
 } from '../wire/reply.ts'
 import type { Ctx } from '../../kit/typescript/index.ts'
-import { among, may, notAllowed } from './access.ts'
+import { among, demoteOwner, may, notAllowed } from './access.ts'
 import { createDriveItem, deleteTree, pushRevision } from './item.ts'
 import { exportFile, listFiles } from './list.ts'
 import {
@@ -48,6 +48,7 @@ import {
 } from './parents.ts'
 import {
   DEFAULTS,
+  PERMISSION_ID,
   driveReply,
   driveUser,
   fileResource,
@@ -96,7 +97,7 @@ function fieldsFirst(schema: Schema, handler: (ctx: GwsCtx) => Reply): (ctx: Gws
 }
 
 // What files.get answers for `root`, the folder My Drive's top items name as
-// their parent: a folder of its own with no parent.
+// their parent: a folder of its own with no parent, the caller's own.
 function myDrive(st: GwsState): DriveItem {
   return {
     id: ROOT_ID,
@@ -112,7 +113,9 @@ function myDrive(st: GwsState): DriveItem {
     originalFilename: '',
     content: Buffer.alloc(0),
     revisions: [],
-    permissions: [],
+    permissions: [
+      { id: PERMISSION_ID, role: 'owner', type: 'user', emailAddress: st.account().emailAddress },
+    ],
   }
 }
 
@@ -411,7 +414,7 @@ function addPermission(ctx: GwsCtx): Reply {
   }
   if (permission.role === 'owner') {
     if (!may(ctx.db, item, 'owner')) return notAllowed(item.id)
-    for (const held of item.permissions) if (held.role === 'owner') held.role = 'writer'
+    demoteOwner(ctx.db, item, email)
   }
   item.permissions.push(permission)
   return driveReply(ctx.query, permissionResource(permission), PERMISSION, DEFAULTS.permission)
@@ -597,7 +600,7 @@ export function driveRoutes(): KitRoute<C>[] {
           // Only the owner hands ownership on, and the one owner stays one:
           // the old owner becomes a writer, and no one demotes an owner.
           if (!may(ctx.db, item, 'owner') || role !== 'owner') return notAllowed(item.id)
-          for (const held of item.permissions) if (held.role === 'owner') held.role = 'writer'
+          demoteOwner(ctx.db, item, permission.emailAddress)
         }
         if (role !== undefined) permission.role = role
         return driveReply(

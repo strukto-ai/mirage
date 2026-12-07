@@ -2731,8 +2731,12 @@ async function testSharedWorld(): Promise<void> {
       props(kept.body).map((one) => one.sheetId),
       [42, 1],
     )
+    const sheetsNamedTabs = async (): Promise<number> =>
+      (await names(ana)).filter((name) => name === 'tabs').length
+    const before = await sheetsNamedTabs()
     const twice = await tabs([{ properties: { title: 'A' } }, { properties: { title: 'A' } }])
     assert.equal(twice.status, 400)
+    assert.equal(await sheetsNamedTabs(), before, 'a refused create leaves no file')
 
     const token = String(
       (await as(ana, 'GET', '/drive/v3/changes/startPageToken')).body.startPageToken,
@@ -2764,6 +2768,23 @@ async function testSharedWorld(): Promise<void> {
       arr(listed.body.permissions).map((p) => [String(obj(p).emailAddress), String(obj(p).role)]),
     )
     assert.deepEqual([roles[ana], roles[ben]], ['writer', 'owner'], 'one owner, handed on')
+
+    const handed = await as(integ, 'POST', '/drive/v3/files/orphan/permissions', {
+      role: 'owner',
+      type: 'user',
+      emailAddress: ben,
+    })
+    assert.equal(handed.status, 200)
+    const mine = await as(ben, 'GET', '/drive/v3/files/orphan?fields=ownedByMe')
+    assert.equal(mine.body.ownedByMe, true)
+    const stays = await as(integ, 'GET', '/drive/v3/files/orphan?fields=capabilities')
+    assert.equal(stays.status, 200, 'the implicit owner keeps the file it handed on')
+    assert.equal(obj(stays.body.capabilities).canEdit, true, 'as a writer')
+
+    const root = await as(ben, 'GET', '/drive/v3/files/root?fields=ownedByMe,owners,capabilities')
+    assert.equal(root.body.ownedByMe, true, "My Drive is the caller's own")
+    assert.deepEqual(field(root.body.owners, 'emailAddress'), [ben])
+    assert.equal(obj(root.body.capabilities).canEdit, true)
     process.stdout.write('gws shared world regressions passed\n')
   } finally {
     await home.close()

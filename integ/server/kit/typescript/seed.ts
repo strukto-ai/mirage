@@ -124,6 +124,7 @@ function build(
   injectTenant: boolean,
   opts: SeedOptions,
   counts: Record<string, number>,
+  named: Set<string>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   const has = (name: string): boolean => model.fields.some((f) => f.name === name)
@@ -147,6 +148,7 @@ function build(
       continue
     }
     const childModel = modelByName(dmmf, field.type)
+    named.add(childModel.name)
     const supplied = suppliedByParent(dmmf, model, field)
     const inject = !supplied.includes(TENANT_FIELD)
     if (field.isList) {
@@ -155,13 +157,13 @@ function build(
         create: value.map((child, i) => {
           if (!isRow(child))
             throw new SeedError(`${model.name}.${key}[${String(i)}] is not an object`)
-          return build(dmmf, childModel, child, i, inject, opts, counts)
+          return build(dmmf, childModel, child, i, inject, opts, counts, named)
         }),
       }
       continue
     }
     if (!isRow(value)) throw new SeedError(`${model.name}.${key} wants an object`)
-    out[key] = { create: build(dmmf, childModel, value, 0, inject, opts, counts) }
+    out[key] = { create: build(dmmf, childModel, value, 0, inject, opts, counts, named) }
   }
   counts[model.name] = (counts[model.name] ?? 0) + 1
   return out
@@ -178,11 +180,12 @@ export async function seedFixture(
   return await writePlan(db, planFixture(fixture, opts))
 }
 
-/** A fixture's rows, each checked and built for its create, and how many of
- * each model they make. */
+/** A fixture's rows, each checked and built for its create, how many of
+ * each model they make, and every model a key names, an empty list's too. */
 export interface SeedPlan {
   creates: [string, Record<string, unknown>][]
   counts: Record<string, number>
+  named: string[]
 }
 
 // Every row checked and built before any is written, so a fixture with one
@@ -191,18 +194,20 @@ export function planFixture(fixture: JsonValue, opts: SeedOptions): SeedPlan {
   if (!isRow(fixture)) throw new SeedError('fixture root must be an object')
   const roots = opts.roots ?? {}
   const counts: Record<string, number> = {}
+  const named = new Set<string>()
   const creates: [string, Record<string, unknown>][] = []
   for (const [key, value] of Object.entries(fixture)) {
     const model = rootModel(opts.dmmf, key, roots)
+    named.add(model.name)
     const rows = Array.isArray(value) ? value : [value]
     let seq = 0
     for (const row of rows) {
       if (!isRow(row)) throw new SeedError(`fixture ${key}[${String(seq)}] is not an object`)
-      creates.push([model.name, build(opts.dmmf, model, row, seq, true, opts, counts)])
+      creates.push([model.name, build(opts.dmmf, model, row, seq, true, opts, counts, named)])
       seq += 1
     }
   }
-  return { creates, counts }
+  return { creates, counts, named: [...named] }
 }
 
 export async function writePlan(db: unknown, plan: SeedPlan): Promise<Record<string, number>> {

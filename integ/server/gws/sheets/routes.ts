@@ -239,6 +239,11 @@ export function sheetsRoutes(): KitRoute<C>[] {
       (ctx) => {
         const body = asObj(ctx.json())
         const title = String(asObj(body.properties).title ?? 'Untitled spreadsheet')
+        // The tabs are checked before the file is made: a refused create
+        // leaves nothing in Drive, as Google's does.
+        const asked = asObjArr(body.sheets)
+        const tabs = asked.length > 0 ? askedTabs(asked) : null
+        if (tabs !== null && !Array.isArray(tabs)) return tabs
         const item = createDriveItem(
           ctx.db,
           title,
@@ -249,10 +254,7 @@ export function sheetsRoutes(): KitRoute<C>[] {
         )
         const sheet = ctx.db.sheets.get(item.id)
         if (sheet === undefined) return NOT_FOUND
-        const asked = asObjArr(body.sheets)
-        if (asked.length > 0) {
-          const tabs = askedTabs(asked)
-          if (!Array.isArray(tabs)) return tabs
+        if (tabs !== null) {
           sheet.tabs = tabs
           sheet.nextSheetId = Math.max(...tabs.map((tab) => tab.sheetId)) + 1
         }

@@ -45,6 +45,13 @@ export async function runClockTests(): Promise<void> {
     assert.ok(later >= 0 && later < 60_000, `it runs on from the time saved: ${String(later)}`)
 
     assert.equal((await set({ now: 'soon' })).status, 400)
+    // A start at the edge of the Date range would make every reading a
+    // moment later throw.
+    const edge = await set({ now: '+275760-09-13T00:00:00.000Z' })
+    assert.equal(edge.status, 400, 'a start past the four-digit years')
+    assert.ok(clock().running && clock().nowMs() - Date.parse(now) < 60_000, 'the clock stays')
+    assert.equal((await set({ now: '9999-12-31T23:59:59.999Z' })).status, 200)
+    assert.equal((await set({ now })).status, 200)
     assert.equal((await set(null)).status, 400, 'a body that is not an object')
     assert.equal((await set({ now }, 'PUT')).status, 405)
     await runtime.reset({ run: 'a', tenants: ['s1'] })

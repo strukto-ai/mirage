@@ -28,6 +28,27 @@ function grants(st: GwsState, item: DriveItem): Permission[] {
   return [...item.permissions, { id: '', role: 'owner', type: 'user', emailAddress: owner }]
 }
 
+/** Ownership handed on to `to`: the owner before becomes a writer, the
+ * world's own account too where it owned the item with no stored permission,
+ * as `grants` reads it, so it keeps editing what it gave away. */
+export function demoteOwner(st: GwsState, item: DriveItem, to: string | undefined): void {
+  const owners = item.permissions.filter((permission) => permission.role === 'owner')
+  for (const held of owners) held.role = 'writer'
+  const implicit = st.defaultAccount().emailAddress
+  if (
+    owners.length === 0 &&
+    to !== implicit &&
+    !item.permissions.some((permission) => permission.emailAddress === implicit)
+  ) {
+    item.permissions.push({
+      id: st.nextId('perm'),
+      role: 'writer',
+      type: 'user',
+      emailAddress: implicit,
+    })
+  }
+}
+
 function reaches(permission: Permission, viewer: string): boolean {
   if (permission.type === 'anyone') return true
   if (permission.type === 'domain') return viewer.endsWith(`@${permission.domain ?? ''}`)

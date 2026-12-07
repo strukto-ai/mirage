@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import type { RunState } from './base.ts'
-import { TICK_MS } from './clock.ts'
+import { startable, TICK_MS } from './clock.ts'
 import type { ClockState } from './clock.ts'
 import { FaultError, FixtureError, SnapshotError, TenantError } from './errors.ts'
 import { parseFaultBody } from './fault.ts'
@@ -146,6 +146,11 @@ function tenantOf(
   const next = clock.base_ms + (ticks + 1) * TICK_MS
   if (Math.abs(clock.base_ms) > DATE_MS || Math.abs(next) > DATE_MS) {
     throw new SnapshotError(`${what} clock stamps past the Date range`)
+  }
+  // A running clock reads on from base_ms at real speed, so it starts where
+  // POST /_kit/clock lets one start.
+  if (clock.running === true && !startable(clock.base_ms)) {
+    throw new SnapshotError(`${what} clock runs from outside the years 0000-9999`)
   }
   if (!isObject(t.counters)) throw new SnapshotError(`${what} counters must be a JSON object`)
   const counters = Object.fromEntries(
