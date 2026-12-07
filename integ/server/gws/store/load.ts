@@ -250,7 +250,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       }
       built.get(tabRow.parentTabId)?.childTabs.push(tab)
     }
-    st.docs.set(row.id, { title: row.title, tabs: roots })
+    st.docs.set(row.id, { title: row.title, tabs: roots, revision: row.revision })
   }
 
   const cellsOf = groupBy(cells, (r) => `${r.spreadsheetId} ${String(r.sheetId)}`)

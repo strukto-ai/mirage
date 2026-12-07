@@ -379,7 +379,7 @@ function copyFile(ctx: GwsCtx): Reply {
   copy.description = asStr(body.description) ?? src.description
   const srcDoc = ctx.db.docs.get(src.id)
   if (srcDoc !== undefined) {
-    ctx.db.docs.set(copy.id, { title: copy.name, tabs: copyDocTabs(srcDoc.tabs) })
+    ctx.db.docs.set(copy.id, { title: copy.name, tabs: copyDocTabs(srcDoc.tabs), revision: 0 })
   }
   const srcSheet = ctx.db.sheets.get(src.id)
   if (srcSheet !== undefined) {

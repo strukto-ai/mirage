@@ -19,7 +19,40 @@ import { asBool, asNum, asObj, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { NOT_FOUND, googleError, ok } from '../wire/reply.ts'
 import type { DocBody, DocTab } from '../store/types.ts'
-import { allDocTabs, copyDocTabs, findDocTab, firstTabOf, replaceAllText } from './body.ts'
+import {
+  allDocTabs,
+  copyDocTabs,
+  findDocTab,
+  firstTabOf,
+  replaceAllText,
+  revisionIdOf,
+} from './body.ts'
+
+const WRITE_CONTROL_KEYS = ['requiredRevisionId', 'targetRevisionId']
+const BAD_WRITE_CONTROL =
+  'Invalid writeControl: must be an object with requiredRevisionId or targetRevisionId ' +
+  'as a non-empty string'
+const STALE_REVISION =
+  'The required revision ID is not the latest revision of the document; ' +
+  'the request was not processed.'
+
+// Why a batch's writeControl refuses it, or null: none, or an empty one, is
+// no control; requiredRevisionId must name the document's revision now, and
+// targetRevisionId applies the batch to the latest.
+function writeControlRefusal(control: JsonValue | undefined, current: string): string | null {
+  if (control === undefined || control === null) return null
+  if (typeof control !== 'object' || Array.isArray(control)) return BAD_WRITE_CONTROL
+  const keys = Object.keys(control)
+  const unknown = keys.find((key) => !WRITE_CONTROL_KEYS.includes(key))
+  if (unknown !== undefined)
+    return `Invalid JSON payload received. Unknown name "${unknown}" at 'write_control': Cannot find field.`
+  if (keys.length === WRITE_CONTROL_KEYS.length)
+    return 'Invalid writeControl: requiredRevisionId and targetRevisionId are mutually exclusive'
+  if (keys.some((key) => typeof control[key] !== 'string' || control[key] === ''))
+    return BAD_WRITE_CONTROL
+  const required = control.requiredRevisionId
+  return required !== undefined && required !== current ? STALE_REVISION : null
+}
 
 // The tab a location-bearing request applies to. A request that names no
 // tab lands on the FIRST one, which is the API's documented default for
@@ -47,10 +80,21 @@ const UNKNOWN_TAB = 'Invalid requests: tabId not found in the document'
  * unconditionally, so a caller retrying the failed batch would have
  * duplicated it.
  */
-export function docsBatchUpdate(st: GwsState, id: string, requests: JsonObj[]): Reply {
+export function docsBatchUpdate(
+  st: GwsState,
+  id: string,
+  requests: JsonObj[],
+  writeControl?: JsonValue,
+): Reply {
   const live = st.docs.get(id)
   if (live === undefined) return NOT_FOUND
-  const doc: DocBody = { title: live.title, tabs: copyDocTabs(live.tabs) }
+  const refusal = writeControlRefusal(writeControl, revisionIdOf(live))
+  if (refusal !== null) return googleError(400, refusal, 'INVALID_ARGUMENT')
+  const doc: DocBody = {
+    title: live.title,
+    tabs: copyDocTabs(live.tabs),
+    revision: live.revision,
+  }
   const replies: JsonValue[] = []
   for (const request of requests) {
     if ('insertText' in request) {
@@ -116,8 +160,13 @@ export function docsBatchUpdate(st: GwsState, id: string, requests: JsonObj[]): 
       )
     }
   }
-  // Every request succeeded, so the copy becomes the document.
+  // Every request succeeded, so the copy becomes the document, a revision on.
   live.tabs = doc.tabs
+  live.revision += 1
   touchNative(st, id)
-  return ok({ documentId: id, replies })
+  return ok({
+    documentId: id,
+    replies,
+    writeControl: { requiredRevisionId: revisionIdOf(live) },
+  })
 }

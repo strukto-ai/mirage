@@ -2799,6 +2799,64 @@ async function testSharedWorld(): Promise<void> {
   }
 }
 
+// A Docs batch moves the document a revision on and answers with it; one
+// whose writeControl names a revision that is not the latest writes nothing.
+async function testDocsRevisions(): Promise<void> {
+  const home = await start(gwsFake, 0)
+  try {
+    const at = home.endpoint
+    const made = await post(`${at}/v1/documents`, 'default', { title: 'Plan' })
+    const id = String(obj(made.body).documentId)
+    const batch = `${at}/v1/documents/${id}:batchUpdate`
+    const insert = (text: string): JsonValue[] => [{ insertText: { text, location: { index: 1 } } }]
+    const read = async (): Promise<Obj> =>
+      obj((await api(`${at}/v1/documents/${id}`, 'default')).body)
+    assert.equal((await read()).revisionId, 'rev-0')
+    const first = await post(batch, 'default', {
+      requests: insert('one '),
+      writeControl: { requiredRevisionId: 'rev-0' },
+    })
+    assert.deepEqual(obj(first.body).writeControl, { requiredRevisionId: 'rev-1' })
+    assert.equal((await read()).revisionId, 'rev-1')
+    const stale = await post(batch, 'default', {
+      requests: insert('two '),
+      writeControl: { requiredRevisionId: 'rev-0' },
+    })
+    assert.equal(stale.status, 400)
+    assert.equal(
+      String(obj(obj(stale.body).error).message),
+      'The required revision ID is not the latest revision of the document; the request was not processed.',
+    )
+    const refused = [
+      { requiredRevisionId: 'rev-1', targetRevisionId: 'rev-1' },
+      { requiredRevisionId: '' },
+      { revision: 'rev-1' },
+    ]
+    for (const writeControl of refused) {
+      const answer = await post(batch, 'default', { requests: insert('x'), writeControl })
+      assert.equal(answer.status, 400, JSON.stringify(writeControl))
+    }
+    assert.equal((await read()).revisionId, 'rev-1', 'refused batches write nothing')
+    const target = await post(batch, 'default', {
+      requests: insert('three '),
+      writeControl: { targetRevisionId: 'rev-0' },
+    })
+    const bare = await post(batch, 'default', { requests: insert('four ') })
+    assert.deepEqual(
+      [obj(target.body).writeControl, obj(bare.body).writeControl],
+      [{ requiredRevisionId: 'rev-2' }, { requiredRevisionId: 'rev-3' }],
+    )
+    const copied = await post(`${at}/drive/v3/files/${id}/copy`, 'default', { name: 'Copy' })
+    const copy = obj(
+      (await api(`${at}/v1/documents/${String(obj(copied.body).id)}`, 'default')).body,
+    )
+    assert.equal(copy.revisionId, 'rev-0', 'a copy starts its own revisions')
+    process.stdout.write('  ok   docs revisions: writeControl, refusals, copies\n')
+  } finally {
+    await home.close()
+  }
+}
+
 async function testAuthentication(): Promise<void> {
   const home = await start(gwsFake, 0)
   try {
@@ -2885,3 +2943,4 @@ await main()
 await testCredentialRuns()
 await testSharedWorld()
 await testAuthentication()
+await testDocsRevisions()
