@@ -1,0 +1,174 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import io
+import json
+import zipfile
+
+import pytest
+from clock import GatewayClock
+from mirage_workspace import MirageWorkspace
+from mocks.airtable import formula
+from mocks.gdrive import GDrive
+from mocks.gsheets import GSheets
+from mocks.hubspot import kind_of, properties
+from mocks.linear import Linear
+
+
+def test_a_service_on_a_mock_is_a_cli_and_a_mount():
+    workspace = MirageWorkspace(
+        "http://gateway:18765/mcp",
+        None,
+        GatewayClock(),
+        ("linear", "hubspot"),
+    )
+    config = workspace.config("pat@example.com", None)
+    linear = {
+        "api_key": "pat@example.com",
+        "base_url": "http://linear:8090/graphql",
+    }
+    assert config["clis"]["linear"]["config"] == linear
+    assert config["clis"]["hubspot"]["config"]["base_url"] == (
+        "http://hubspot:8090"
+    )
+    assert config["mounts"]["/linear"] == {"vfs": "linear", "config": linear}
+    assert "/hubspot" not in config["mounts"]
+    assert config["network"]["allowed_domains"] == [
+        "gateway",
+        "linear",
+        "hubspot",
+    ]
+
+
+def test_a_filter_becomes_a_formula():
+    asked = {
+        "operator": "and",
+        "operands": [
+            {"operator": "=", "operands": ["fldStatus", "selOpen"]},
+            {
+                "operator": ">=",
+                "operands": ["fldDue", {"exactDate": "2026-07-01"}],
+            },
+            {"operator": "isAnyOf", "operands": ["fldUnit", ["it's", 3]]},
+        ],
+    }
+    assert formula(asked, {"selOpen": "Open"}) == (
+        "AND({fldStatus} = 'Open', "
+        "NOT(IS_BEFORE({fldDue}, '2026-07-01')), "
+        "OR({fldUnit} = 'it\\'s', {fldUnit} = 3))"
+    )
+
+
+@pytest.mark.parametrize(
+    "name, kind",
+    [
+        ("DEAL", "deals"),
+        ("company", "companies"),
+        ("contacts", "contacts"),
+        ("MEETING_EVENT", "meetings"),
+    ],
+)
+def test_an_object_type_is_spelled_as_hubspot_does(name, kind):
+    assert kind_of(name) == kind
+
+
+def test_a_person_gets_hubspots_own_name_properties():
+    given = {"full_name": "Ana Ruiz", "email": "ana@example.com", "city": ""}
+    assert properties("contacts", given, "2026-01-01") == {
+        "email": "ana@example.com",
+        "firstname": "Ana",
+        "lastname": "Ruiz",
+    }
+
+
+async def test_a_span_counts_back_from_the_worlds_time(monkeypatch):
+    linear = Linear(mock=None)
+
+    async def now():
+        return "2026-07-05T10:00:00-05:00"
+
+    monkeypatch.setattr(linear.clock, "now", now)
+    assert (await linear.since("-P2D")).isoformat() == (
+        "2026-07-03T10:00:00-05:00"
+    )
+    assert (await linear.since("2026-07-01")).isoformat() == (
+        "2026-07-01T00:00:00+00:00"
+    )
+
+
+def published(**file):
+    given = {
+        "id": "f1",
+        "name": "Lease",
+        "mime_type": "text/plain",
+        "description": None,
+        "created_time": "2026-06-01T00:00:00Z",
+        "modified_time": "2026-06-02T00:00:00Z",
+        "owner_email": "ana@acme.test",
+        "starred": False,
+        "trashed": False,
+        "content_path": None,
+        "parents": [],
+        "shared_roles": None,
+        "visibility": "private",
+        "visibility_role": None,
+    }
+    return given | file
+
+
+def test_the_companys_drive_is_loaded_from_its_archive():
+    file = published(
+        content_path="leasing/lease.txt",
+        shared_roles=[{"email": "ben@acme.test", "role": "writer"}],
+        visibility="domain",
+        visibility_role="reader",
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as out:
+        out.writestr("data.json", json.dumps({"drive_files": [file]}))
+        out.writestr("root/leasing/lease.txt", "signed")
+
+    rows = GDrive.fixture(GDrive.parse(archive.getvalue()))
+    assert rows["driveFiles"][0]["content"] == "c2lnbmVk"
+    assert rows["driveParents"] == [{"childId": "f1", "parentId": "root"}]
+    assert [
+        (p["role"], p.get("emailAddress"), p.get("domain"))
+        for p in rows["permissions"]
+    ] == [
+        ("owner", "ana@acme.test", None),
+        ("writer", "ben@acme.test", None),
+        ("reader", None, "acme.test"),
+    ]
+
+
+def test_an_empty_load_names_every_table_a_service_keeps():
+    assert set(GSheets.fixture({})) == {
+        "spreadsheets",
+        "sheetTabs",
+        "sheetCells",
+    }
+    assert not any(GDrive.fixture({}).values())
+
+
+def test_the_agents_gws_is_kept_to_what_the_mock_holds():
+    workspace = MirageWorkspace(
+        "http://gateway:18765/mcp", None, GatewayClock(), ("gdrive",)
+    )
+    config = workspace.config("pat@example.com", None)
+    assert {"gws", "pdftotext"} < set(config["clis"])
+    assert config["mounts"]["/gdrive"]["config"]["refresh_token"] == (
+        "default:pat@example.com"
+    )
+    refused = config["profiles"]["default"]["commands"]["gws"]
+    assert refused["gmail"] == "deny" and "drive" not in refused

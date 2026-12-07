@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,6 +27,8 @@ class Settings(BaseSettings):
             Mirage daemon (``VFS_MIRAGE_PYTHON``).
         gateway_url (str): the env gateway's MCP endpoint
             (``VFS_GATEWAY_URL``).
+        services (list[str]): the services that run on Mirage's mocks
+            (``VFS_SERVICES``, a JSON list).
     """
 
     model_config = SettingsConfigDict(
@@ -33,3 +37,4 @@ class Settings(BaseSettings):
 
     mirage_python: str
     gateway_url: str = "http://gateway:18765/mcp"
+    services: list[Literal["linear", "airtable", "hubspot", "gdrive"]] = []
