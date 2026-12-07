@@ -272,7 +272,7 @@ async def test_activate_sync_driver_and_validate_backings(
             return None
 
     class BadReturnSyncDriver(BaseFakeDriver):
-        def sync(self) -> object:
+        def sync(self) -> str:
             return "not-none"
 
     class NonExclusiveDriver(BaseFakeDriver):

@@ -85,8 +85,9 @@ function canonicalLocation(path: string): string {
     try {
       resolved = realpathSync.native(next)
       continue
-    } catch {
+    } catch (err: unknown) {
       // Missing target or dangling symlink: expand symlink if present.
+      console.debug('sqlite: canonical path realpath fallback', err)
     }
     try {
       if (lstatSync(next).isSymbolicLink() && hops < 40) {
@@ -99,8 +100,9 @@ function canonicalLocation(path: string): string {
         i = -1
         continue
       }
-    } catch {
+    } catch (err: unknown) {
       // Component does not exist yet; keep lexical remainder.
+      console.debug('sqlite: canonical path lstat fallback', err)
     }
     resolved = next
   }

@@ -408,6 +408,7 @@ describe.each<[SqliteJournalMode, number]>([
     holder.prepare('SELECT * FROM fs_config').all()
 
     const contender = new SqliteDriver(dbPath, { owner: true, busyTimeoutMs: 40, journalMode })
+    let holderClosed = false
     try {
       const t0 = Date.now()
       await expect(contender.sync()).rejects.toThrow(/database is locked/)
@@ -416,6 +417,7 @@ describe.each<[SqliteJournalMode, number]>([
 
       holder.exec('COMMIT')
       holder.close()
+      holderClosed = true
 
       await contender.sync()
       expect(contender.exclusive).toBe(true)
@@ -427,11 +429,7 @@ describe.each<[SqliteJournalMode, number]>([
       expect(zero.exclusive).toBe(false)
       await zero.close()
     } finally {
-      try {
-        holder.close()
-      } catch {
-        // Already closed above.
-      }
+      if (!holderClosed) holder.close()
       await contender.close()
     }
   })

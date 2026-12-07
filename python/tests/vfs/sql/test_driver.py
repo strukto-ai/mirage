@@ -23,6 +23,7 @@ from typing import cast
 
 import pytest
 
+import mirage.vfs.sql.driver as driver_mod
 from mirage.concurrency.limiter import run_blocking
 from mirage.machine.sync import check_mount_sync
 from mirage.machine.sync.validation import (
@@ -73,6 +74,10 @@ def test_owner_option_validation_and_non_owner_sync(tmp_path: Path) -> None:
     memory = SqliteDriver()
     try:
         assert memory.exclusive is True
+        assert memory.backing_id == memory.location
+        assert memory.owner is False
+        assert memory.busy_timeout_ms == driver_mod.DEFAULT_BUSY_TIMEOUT_MS
+        assert memory.journal_mode == "wal"
         with pytest.raises(AttributeError):
             memory.owner = True  # type: ignore[misc]
         with pytest.raises(
@@ -221,6 +226,14 @@ async def test_exclusive_owner_lifecycle_authorizer_rollback_and_reopen(
             "SELECT value FROM fs_config WHERE key = ?", (OWNER_CONFIG_KEY,)
         )[0]["value"]
         assert claim2 == claim1
+        driver.query("BEGIN")
+        try:
+            with pytest.raises(
+                RuntimeError, match="cannot sync inside an open transaction"
+            ):
+                driver.sync()
+        finally:
+            driver.query("ROLLBACK")
 
         driver.query("PRAGMA foreign_keys = ON")
         driver.batch(
@@ -352,6 +365,7 @@ def test_failed_initial_claim_closes_connection_and_honors_busy_timeouts(
         busy_timeout_ms=40,
         journal_mode=journal_mode,
     )
+    holder_closed = False
     try:
         t0 = time.monotonic()
         with pytest.raises(
@@ -363,6 +377,7 @@ def test_failed_initial_claim_closes_connection_and_honors_busy_timeouts(
 
         holder.execute("COMMIT")
         holder.close()
+        holder_closed = True
 
         contender.sync()
         assert contender.exclusive is True
@@ -382,10 +397,8 @@ def test_failed_initial_claim_closes_connection_and_honors_busy_timeouts(
         assert zero.exclusive is False
         zero.close()
     finally:
-        try:
+        if not holder_closed:
             holder.close()
-        except sqlite3.Error:
-            pass
         contender.close()
 
 
@@ -485,3 +498,106 @@ print("|".join(out))
         if child.poll() is None:
             child.kill()
             child.wait(timeout=5)
+
+
+def test_uri_backing_and_bootstrap_failure_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "café.db"
+    sqlite3.connect(str(target)).close()
+    plain = SqliteDriver(str(target))
+
+    monkeypatch.setattr(driver_mod, "_SQLITE_USES_URI", True)
+    uri_host = SqliteDriver(
+        f"file://localhost{tmp_path}/caf%C3%A9.db?mode=ro#f"
+    )
+    uri_override = SqliteDriver(f"file:{target}?flag&mode=memory&mo%64e=ro")
+    uri_mem = SqliteDriver(f"file:{target}?mode=memory")
+    uri_memdb = SqliteDriver(f"file:{target}?vfs=memdb")
+    uri_mem_name = SqliteDriver("file::memory:?cache=shared")
+    uri_missing = SqliteDriver(f"file:{tmp_path / 'absent.db'}")
+    assert uri_host.backing_id == plain.backing_id
+    assert uri_override.backing_id == plain.backing_id
+    assert uri_mem.backing_id == uri_mem.location
+    assert uri_memdb.backing_id == uri_memdb.location
+    assert uri_mem_name.backing_id == uri_mem_name.location
+    assert uri_missing.backing_id.startswith("path:")
+
+    class _FakeCursor:
+        def __init__(self, row: tuple[int | str] | None) -> None:
+            self._row = row
+
+        def fetchone(self) -> tuple[int | str] | None:
+            return self._row
+
+    class _FakeConn:
+        in_transaction = True
+
+        def __init__(
+            self, responses: dict[str, tuple[int | str] | None]
+        ) -> None:
+            self._responses = responses
+
+        def execute(self, sql: str) -> _FakeCursor:
+            if sql == "ROLLBACK":
+                raise sqlite3.OperationalError("rollback failed")
+            return _FakeCursor(self._responses.get(sql))
+
+    empty_conn = cast(sqlite3.Connection, _FakeConn({}))
+    assert driver_mod._pragma_value(empty_conn, "PRAGMA busy_timeout") is None
+    driver_mod._safe_rollback(empty_conn)
+
+    with pytest.raises(RuntimeError, match="busy_timeout"):
+        driver_mod._bootstrap_owner(
+            cast(
+                sqlite3.Connection, _FakeConn({"PRAGMA busy_timeout": (99,)})
+            ),
+            10,
+            "wal",
+        )
+    with pytest.raises(RuntimeError, match="locking_mode"):
+        driver_mod._bootstrap_owner(
+            cast(
+                sqlite3.Connection,
+                _FakeConn(
+                    {
+                        "PRAGMA busy_timeout": (10,),
+                        "PRAGMA locking_mode = EXCLUSIVE": ("normal",),
+                    }
+                ),
+            ),
+            10,
+            "wal",
+        )
+    with pytest.raises(RuntimeError, match="journal_mode"):
+        driver_mod._bootstrap_owner(
+            cast(
+                sqlite3.Connection,
+                _FakeConn(
+                    {
+                        "PRAGMA busy_timeout": (10,),
+                        "PRAGMA locking_mode = EXCLUSIVE": ("exclusive",),
+                        "PRAGMA journal_mode = WAL": ("delete",),
+                    }
+                ),
+            ),
+            10,
+            "wal",
+        )
+    with pytest.raises(RuntimeError, match="synchronous"):
+        driver_mod._bootstrap_owner(
+            cast(
+                sqlite3.Connection,
+                _FakeConn(
+                    {
+                        "PRAGMA busy_timeout": (10,),
+                        "PRAGMA locking_mode = EXCLUSIVE": ("exclusive",),
+                        "PRAGMA journal_mode = WAL": ("wal",),
+                        "PRAGMA synchronous": (1,),
+                    }
+                ),
+            ),
+            10,
+            "wal",
+        )
