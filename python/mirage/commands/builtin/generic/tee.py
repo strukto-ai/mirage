@@ -30,6 +30,7 @@ from mirage.io.spool import ByteSpool
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, ClosedPipe, IOResult
 from mirage.io.writer import ByteWriter
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import SIGPIPE_STATUS
 from mirage.types import LineFacts, PathSpec, StatFn
@@ -254,6 +255,8 @@ async def write_output(
             refusal: Exception | None = None
             try:
                 refusal = await open_refusal(stat, path, paths[:index])
+            except SyncModeNotImplementedError:
+                raise
             except Exception as exc:
                 logger.debug("tee: probing %s failed: %s", path.virtual, exc)
                 probed = False
@@ -301,6 +304,8 @@ async def write_output(
             try:
                 refusal = await open_refusal(stat, path, paths[:index])
                 proved = refusal is None
+            except SyncModeNotImplementedError:
+                raise
             except Exception as exc:
                 logger.debug("tee: probing %s failed: %s", path.virtual, exc)
         if refusal is not None and not isinstance(refusal, FileNotFoundError):

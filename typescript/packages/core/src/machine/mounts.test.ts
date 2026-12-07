@@ -27,6 +27,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { configToWorkspaceArgs, loadWorkspaceConfig } from '../config.ts'
 import { FIND } from '../core/posix/constants.ts'
 import {
   currentCaller,
@@ -35,9 +36,13 @@ import {
   lineRunning,
 } from '../context/session_context.ts'
 import { edquot, enoent } from '../errors/fs.ts'
+import { MachineVFS } from '../vfs/machine/machine.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
+import { SqlVFS } from '../vfs/sql/sql.ts'
 import { Limit, MountMode } from '../types.ts'
+import { Mount } from '../workspace/mount/spec.ts'
 import { Workspace, type Session } from '../workspace/workspace/workspace.ts'
+import { buildMountArgs, toStateDict } from '../workspace/snapshot/state.ts'
 import { SessionProfile, type ProfileMount } from '../policy/profile.ts'
 import { Outcome, Scope, type Decision } from '../policy/types.ts'
 import type { SessionState } from '../workspace/session/session.ts'
@@ -46,8 +51,11 @@ import { shellJoin } from '../shell/join.ts'
 import type { MachinePipe, MountType } from './types.ts'
 import type { MachineConfig } from './config.ts'
 import type { ServedPrefix } from '../mount/types.ts'
+import { EXTERNAL_COMMANDS } from '../runtime/constants.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../runtime/types.ts'
 import { MachineHandle } from './handle.ts'
+import { SyncModeNotImplementedError } from './sync/errors.ts'
+import { ByteSpool } from '../io/spool.ts'
 import { PIPE_TRANSPORT, type PipeTransport } from './mixin.ts'
 import {
   DARWIN_ADMIN_STATUS,
@@ -86,6 +94,7 @@ import {
   type PipeServer,
 } from './mounts.ts'
 import { on } from '../../tests/fixtures/machine.ts'
+import { fileDriver } from '../../tests/workspace/fixtures/sqlite_driver.ts'
 import { SERVED_BY } from '../mount/changes.ts'
 import { ManualClock } from '../utils/clock.ts'
 
@@ -936,6 +945,139 @@ describe('servedPrefixes', () => {
     const prefixes = ['/', '/dev/', '/tmp/', '/tmp/cache/', '/data/', '/data/sub/']
     expect(servedPrefixes(prefixes, ['/tmp/'])).toEqual(['/data', '/tmp/cache'])
     expect(servedPrefixes(prefixes)).toEqual(['/data', '/tmp'])
+  })
+
+  it.each([
+    ['mirage', 'lifecycle'],
+    ['both', 'command'],
+    ['mirage', 'never'],
+  ] as const)(
+    'routes mount_type %s with sync %s and refuses machine execution',
+    async (mountType, mode) => {
+      const dir = mkdtempSync(join(tmpdir(), 'mirage-sync-'))
+      let ws: Workspace | undefined
+      try {
+        const db = join(dir, 'files.db')
+        const config = loadWorkspaceConfig(
+          {
+            mounts: {
+              '/workspace': { vfs: 'sql', config: { path: db }, sync: mode, mode: 'write' },
+              '/gdrive': { vfs: 'gdrive' },
+              '/data': { vfs: 's3' },
+              '/guest': { vfs: 'machine', config: { root: '/guest' }, mode: 'write' },
+            },
+            machines: { e2b: { provider: 'e2b', mount_type: mountType } },
+          },
+          null,
+        )
+        delete config.machines
+        const guest = new MachineVFS({ root: '/guest' })
+        const { mounts, options } = await configToWorkspaceArgs(config, {
+          buildVfs: (name) => {
+            if (name === 'sql')
+              return Promise.resolve(new SqlVFS(fileDriver(db), { ownsDriver: true }))
+            if (name === 'machine') return Promise.resolve(guest)
+            return Promise.resolve(new RAMVFS())
+          },
+          buildStateStore: () => undefined,
+          readScript: vi.fn(),
+          loadRef: vi.fn(),
+          watchNetwork: vi.fn(),
+          releaseNetwork: vi.fn(),
+        })
+        const sandbox = new SleepingMachine(mountType, [], true, true, 'e2b')
+        sandbox.captures.push(EXTERNAL_COMMANDS)
+        const admission = vi.spyOn(sandbox, 'localRefusal')
+        ws = new Workspace(mounts, { ...options, ...on(sandbox) })
+        expect(ws.mount('/workspace').sync?.mode).toBe(mode)
+        expect((await ws.shell('echo host')).exitCode).toBe(0)
+        const blocked = ws.shell('python3 remote.py', { machine: 'e2b' })
+        await expect(blocked).rejects.toBeInstanceOf(SyncModeNotImplementedError)
+        const syncError = { code: 'sync_mode_not_implemented', mode, prefix: '/workspace' }
+        await expect(blocked).rejects.toMatchObject(syncError)
+        for (const lookup of ['which', 'type', 'command -v']) {
+          await expect(ws.shell(`${lookup} unlikely_tool`)).rejects.toMatchObject(syncError)
+        }
+        const append = vi.spyOn(ByteSpool.prototype, 'append')
+        const spilledSpools = () =>
+          new Set(
+            append.mock.contexts
+              .filter((spool) => spool instanceof ByteSpool)
+              .filter((spool) => spool.size > spool.memoryLimit),
+          )
+        try {
+          await expect(ws.shell("printf '%1100000s%d' x bad > /guest/note")).rejects.toMatchObject(
+            syncError,
+          )
+          const spools = spilledSpools()
+          expect(spools.size).toBeGreaterThan(0)
+          expect([...spools].every((spool) => spool.closed)).toBe(true)
+        } finally {
+          const spools = spilledSpools()
+          append.mockRestore()
+          for (const spool of spools) await spool.close()
+        }
+        expect((await ws.shell('echo body > /workspace/input')).exitCode).toBe(0)
+        for (const line of [
+          'cp /workspace/input /guest/note',
+          'printf x | tee /guest/note',
+          '>> /guest/note; echo continued',
+          'cat < /guest/note',
+          'echo body > /guest/note',
+          'exec >> /guest/note',
+          'set -C; > /guest/note',
+        ]) {
+          await expect(ws.shell(line)).rejects.toMatchObject(syncError)
+        }
+        const binding = admission.mock.calls[0]?.[1]
+        if (binding == null) throw new Error('Expected the machine to receive a workspace binding')
+        expect(servedPrefixes(binding.resolver.prefixes(), binding.machinePrefixes('e2b'))).toEqual(
+          ['/data', '/gdrive', ...(mode === 'never' ? ['/workspace'] : [])],
+        )
+        await expect(ws.vfs.stat('/guest/note')).rejects.toMatchObject(syncError)
+        await expect(
+          materialize(guest.accessor.stream('e2b', 'cat /guest/note', () => new Error())),
+        ).rejects.toMatchObject(syncError)
+        expect(sandbox.connects).toBe(0)
+        expect(sandbox.commands).toEqual([])
+        expect(sandbox.pipes).toEqual([])
+        const overrides = Object.fromEntries(ws.mounts().map(({ prefix, vfs }) => [prefix, vfs]))
+        const restored = buildMountArgs(await toStateDict(ws), overrides)
+        expect(restored.mountArgs['/workspace/']?.options.sync).toEqual(ws.mount('/workspace').sync)
+      } finally {
+        await ws?.close()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it('refuses search before connecting to either machine when sync is unimplemented', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-sync-'))
+    let ws: Workspace | undefined
+    try {
+      const first = new SleepingMachine('mirage', [], true, true, 'first')
+      const second = new SleepingMachine('mirage', [], true, true, 'second')
+      for (const sandbox of [first, second]) {
+        sandbox.captures.splice(0, sandbox.captures.length, EXTERNAL_COMMANDS)
+      }
+      const vfs = new SqlVFS(fileDriver(join(dir, 'work.db')), { ownsDriver: true })
+      ws = new Workspace(
+        { '/': '@first', '/work': new Mount(vfs, { sync: 'never' }) },
+        { machines: { ...on(first).machines, ...on(second).machines } },
+      )
+      const refused = ws.shell('custom-tool')
+      await expect(refused).rejects.toBeInstanceOf(SyncModeNotImplementedError)
+      await expect(refused).rejects.toMatchObject({
+        code: 'sync_mode_not_implemented',
+        mode: 'never',
+        prefix: '/work',
+      })
+      expect([first.connects, second.connects]).toEqual([0, 0])
+      expect([first.commands, second.commands]).toEqual([[], []])
+    } finally {
+      await ws?.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

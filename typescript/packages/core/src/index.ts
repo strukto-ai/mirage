@@ -27,6 +27,14 @@ export { MemoryOAuthClientProvider } from './core/notion/client.ts'
 export { eisdir, enoent, enotdir } from './errors/fs.ts'
 export { EventHub, RAMEventQueue } from './events/index.ts'
 export { IOResult } from './io/types.ts'
+export { checkMountSync } from './machine/sync/config.ts'
+export { SyncModeNotImplementedError } from './machine/sync/errors.ts'
+export type {
+  MountSyncConfig,
+  MountSyncInput,
+  MountSyncMode,
+  ScratchPolicy,
+} from './machine/sync/types.ts'
 export { Outcome, Scope } from './policy/index.ts'
 export type {
   Action,

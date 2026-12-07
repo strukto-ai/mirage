@@ -21,6 +21,7 @@ import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { ZERO_CHUNK_SIZE } from '../../core/dev/constants.ts'
 import { isAborting, isFsError } from '../../errors/fs.ts'
+import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
 import { closeQuietly, drain, OutputStream, sliceStream } from '../../io/stream.ts'
 import type { SessionState } from '../session/session.ts'
 import { hasAborted, makeAbortError } from '../../utils/abort.ts'
@@ -352,7 +353,7 @@ async function statOf(dispatch: DispatchFn, scope: PathSpec): Promise<FileStat |
   try {
     ;[stat] = await dispatch('stat', scope)
   } catch (err) {
-    if (isAborting(err)) throw err
+    if (isAborting(err) || err instanceof SyncModeNotImplementedError) throw err
     console.debug(`redirect fstat probe failed at ${scope.rawPath}: ${String(err)}`)
     return null
   }

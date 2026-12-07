@@ -25,6 +25,7 @@ from mirage.errors.fs import is_aborting
 from mirage.io.cooperative import chunks
 from mirage.io.stream import OutputStream, close_quietly, drain, slice_stream
 from mirage.io.types import ByteSource, OpenedStat, OpReport
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.types import DispatchFn
 from mirage.shell.descriptors import FileDescription
 from mirage.types import FileStat, FileType, PathSpec
@@ -350,7 +351,7 @@ async def _stat_of(dispatch: DispatchFn, scope: PathSpec) -> FileStat | None:
     try:
         stat, _ = await dispatch("stat", scope)
     except Exception as exc:
-        if is_aborting(exc):
+        if isinstance(exc, SyncModeNotImplementedError) or is_aborting(exc):
             raise
         logger.debug(
             "redirect fstat probe failed at %s: %s", scope.raw_path, exc

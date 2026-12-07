@@ -44,6 +44,7 @@ from mirage.io.gateway import run_with_egress
 from mirage.io.memory import run_with_memory
 from mirage.io.network import run_with_network
 from mirage.io.types import ByteSource
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.observe.context import RecordingScope, active_records
 from mirage.observe.observer import Observer
 from mirage.observe.record import OpLog, OpRecord
@@ -1694,9 +1695,8 @@ async def run_prepared_line(
             exit_code=INTERRUPTED_STATUS, stderr=b"execute aborted\n"
         )
         raise
-    except (ContentDriftError, RouteError) as exc:
+    except (ContentDriftError, RouteError, SyncModeNotImplementedError) as exc:
         io = failure_result(exc, command)
-        # Drift and invalid routing remain the caller's errors.
         raise
     except Exception as exc:
         if call_stack is not None and (

@@ -45,6 +45,7 @@ import {
   UnreadableInput,
 } from '../../io/types.ts'
 import type { MachineName } from '../../execution/types.ts'
+import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
 import { ByteWriter } from '../../io/writer.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
@@ -270,6 +271,7 @@ export class PipeRecorder extends Recorder {
   }
 
   private failed(file: FileDescription, writer: ByteWriter, error: unknown): void {
+    if (error instanceof SyncModeNotImplementedError) throw error
     this.broken.add(writer)
     if (this.failure !== null) return
     this.failure = error
@@ -921,7 +923,12 @@ class Opened {
           else io.stderr = data
         }
       } catch (error) {
-        if (error instanceof PipeClosed || isAborting(error)) throw error
+        if (
+          error instanceof PipeClosed ||
+          isAborting(error) ||
+          error instanceof SyncModeNotImplementedError
+        )
+          throw error
         logger.debug(`redirect error reporting failed: ${String(error)}`)
       }
     }
@@ -1141,8 +1148,9 @@ async function landOutput(
     io.exitCode = 1
   }
 
+  let chunks: [Channel | Inherited, ByteSource][] = []
   try {
-    const chunks = await recorder.take()
+    chunks = await recorder.take()
     if (refused) {
       outputs.clear()
       outputs.set(0, CLOSED)
@@ -1229,6 +1237,9 @@ async function landOutput(
     if (command === null) await writeFiles()
     else await setRedirectPaths(command, targets, writeFiles)
     stdout = await deliverRouted(routed, opened.sink, io)
+  } catch (error) {
+    await discardStreams(...chunks.map(([, data]) => data))
+    throw error
   } finally {
     await route.release()
   }
@@ -1602,6 +1613,7 @@ function closedWriteLine(command: TSNodeLike, unwound: Unwinding | null = null):
 
 /** Shell-attributed IOResult for a redirect target that cannot be opened. */
 function redirectFailure(scope: PathSpec, err: unknown): RedirectResult {
+  if (err instanceof SyncModeNotImplementedError) throw err
   const [stdout, io, node] = shellFailure(redirectErrorLine(scope, err))
   node.unopened = true
   return [stdout, io, node]
@@ -1686,7 +1698,7 @@ async function statType(dispatch: DispatchFn, scope: PathSpec): Promise<FileType
   try {
     ;[stat] = await dispatch('stat', scope)
   } catch (err) {
-    if (isAborting(err)) throw err
+    if (isAborting(err) || err instanceof SyncModeNotImplementedError) throw err
     logger.debug(`redirect probe found nothing at ${scope.rawPath}: ${String(err)}`)
     return null
   }

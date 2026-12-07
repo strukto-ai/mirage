@@ -277,7 +277,7 @@ export function topPrefixes(prefixes: Iterable<string>): string[] {
  * very files it shows. A mount under one is still served at its own path.
  *
  * @param prefixes the mount prefixes the session sees.
- * @param local the prefixes the machine holds itself.
+ * @param local the prefixes held by the machine or reserved for local replicas.
  */
 export function servedPrefixes(prefixes: Iterable<string>, local: Iterable<string> = []): string[] {
   const own = new Set([...local].map((p) => rstripSlash(p)))

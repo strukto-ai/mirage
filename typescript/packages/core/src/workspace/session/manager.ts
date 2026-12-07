@@ -20,7 +20,7 @@ import type { CompiledProfile } from '../../policy/profile.ts'
 import type { Shell } from '../../rs/shell.ts'
 import { RAMNamespaceStore } from '../mount/namespace/ram.ts'
 import type { NamespaceStore } from '../mount/namespace/store.ts'
-import { applyProfile, narrow } from './resolve.ts'
+import { applyProfile, narrow, narrowingOf } from './resolve.ts'
 import { checkEnvFits, entryBytes } from './budget.ts'
 import { VAR_KEYS } from './constants.ts'
 import { CAS_MAX_RETRIES, generationOf, type RecordFields } from '../record/types.ts'
@@ -123,6 +123,8 @@ export class SessionManager extends SessionOwner {
    * their trees; null keeps them as stored. Mirrors Python's `rules_read`.
    */
   rulesRead: ((rules: AdmissionRules) => AdmissionRules) | null = null
+
+  validateNarrowing: ((sessionId: string, profile: CompiledProfile) => void) | null = null
 
   // The workspace's env block, translated: seeded onto the default
   // session now and copied into every created session as its template.
@@ -378,8 +380,10 @@ export class SessionManager extends SessionOwner {
     const records = [...(await this.sessionStore.load())]
       .filter(([sid]) => sid === this.defaultId || !this.sessions.has(sid))
       .map(([sid, fields]) => [sid, SessionState.fromDict(fields as StoredSession)] as const)
-    for (const [, record] of records) {
+    for (const [sid, record] of records) {
       record.commands = this.readBack(record.commands)
+      const effective = sid === this.defaultId ? this.defaultProfileInternal : null
+      this.validateNarrowing?.(sid, effective ?? narrowingOf(record))
       checkEnvFits(record, this.maxEnv, seedBytes(record, this.seedVarsInternal))
     }
     for (const [sid, stored] of records) {

@@ -104,9 +104,12 @@ class MachineAccessor(Accessor):
         Args:
             machine (str): its name under ``machines:``.
         """
+        return self._machine_table().get(machine)
+
+    def _machine_table(self) -> MachineTable:
         if self._machines is None:
             raise ValueError("machine: the mount is not bound to machines")
-        return self._machines.get(machine)
+        return self._machines
 
     async def run(
         self,
@@ -128,7 +131,7 @@ class MachineAccessor(Accessor):
             bounded (bool): hold its answer to the workspace's memory
                 room, for a line that reads a file's content.
         """
-        handle = self.handle(machine)
+        handle = self._machine_table().guest_handle(machine)
         await handle.ensure_connected()
         done = await handle.exec_line(
             command, stdin, dict(handle.config.env), "/", bounded=bounded
@@ -153,7 +156,7 @@ class MachineAccessor(Accessor):
             failed (Callable[[int | None, bytes], BaseException]): the
                 error of a line that ended with this status and stderr.
         """
-        handle = self.handle(machine)
+        handle = self._machine_table().guest_handle(machine)
         await handle.ensure_connected()
         async with aclosing(
             handle.stream_line(command, dict(handle.config.env), "/", failed)

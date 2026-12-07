@@ -253,7 +253,7 @@ async def fact_machine(
         )
         if held is not runtime:
             return None
-    if not await runtime.handle().finds_program(
+    if not await runtime.guest_handle().finds_program(
         argv.name, env_snapshot(session).get("PATH"), cwd if here else "/"
     ):
         return None

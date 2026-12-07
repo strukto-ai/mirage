@@ -38,6 +38,7 @@ from mirage.io.types import (
     PipeStream,
     UnreadableInput,
 )
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole, JobOutput, OwnedStream
@@ -487,7 +488,7 @@ async def _install_descriptor(
     except PipeClosed:
         raise
     except Exception as exc:
-        if is_aborting(exc):
+        if isinstance(exc, SyncModeNotImplementedError) or is_aborting(exc):
             raise
         return _error_line(scope.raw_path, exc)
     return None
@@ -1051,7 +1052,7 @@ async def _append(dispatch: DispatchFn, target: str, data: ByteSource) -> None:
     except PipeClosed:
         raise
     except Exception as exc:
-        if is_aborting(exc):
+        if isinstance(exc, SyncModeNotImplementedError) or is_aborting(exc):
             raise
         logger.debug("exec write failed for %s: %s", target, exc)
 

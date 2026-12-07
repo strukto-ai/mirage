@@ -27,6 +27,7 @@ from pydantic import (
     PrivateAttr,
     StrictFloat,
     Tag,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -54,6 +55,15 @@ from mirage.io.network import (
     run_with_network,
 )
 from mirage.machine.handle import MachineHandle
+from mirage.machine.sync.config import check_mount_sync, dump_mount_sync
+from mirage.machine.sync.types import MountSyncConfig, MountSyncInput
+from mirage.machine.sync.validation import (
+    validate_mounted_sync,
+    validate_sync_machine,
+    validate_sync_prefixes,
+    validate_sync_profile,
+    validate_sync_storage,
+)
 from mirage.policy.constants import METHODS
 from mirage.policy.profile import (
     ProfilePolicy,
@@ -65,6 +75,7 @@ from mirage.policy.profile import (
 from mirage.policy.types import ProfileScript, ProfileScripts
 from mirage.rs.document import validate_document
 from mirage.runtime.base import Runtime
+from mirage.runtime.constants import HOST, IN_PROCESS, REMOTE
 from mirage.runtime.table import build_entry
 from mirage.runtime.types import Language, ScriptSource
 from mirage.secrets.config import EnvVar, SecretSource
@@ -347,6 +358,17 @@ class MountBlock(BaseModel):
     write: WritePolicy | None = None
     # Replaces the workspace `index:` whole; nothing is inherited.
     index: IndexBlock | None = None
+    sync: MountSyncConfig | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    _v_sync = field_validator(
+        "sync", mode="before", json_schema_input_type=MountSyncInput
+    )(check_mount_sync)
+
+    _dump_sync = field_serializer("sync", when_used="unless-none")(
+        dump_mount_sync
+    )
 
     @field_validator("mode", mode="before")
     @classmethod
@@ -922,6 +944,28 @@ class WorkspaceConfig(BaseModel):
         check_mount_machines(self.mounts, self.machines)
         return self
 
+    @model_validator(mode="after")
+    def _v_mount_sync(self) -> "WorkspaceConfig":
+        self._check_sync_mounts()
+        return self
+
+    def _check_sync_mounts(self) -> None:
+        synced = {}
+        for prefix, block in self.mounts.items():
+            if block.sync is None:
+                continue
+            if block.vfs != VFSName.SQL.value:
+                raise ValueError(f"mount {prefix!r}: sync requires vfs: sql")
+            validate_sync_storage(prefix, block.config)
+            synced[prefix] = block.sync
+        roots = validate_sync_prefixes(self.mounts, synced)
+        modes = list(synced.values())
+        for name, machine in (self.machines or {}).items():
+            if machine.get("provider") not in (HOST, IN_PROCESS, REMOTE):
+                validate_sync_machine(name, machine.get("mount_type"), modes)
+        for name, profile in (self.profiles or {}).items():
+            validate_sync_profile(name, profile, roots)
+
     def to_workspace_kwargs(
         self, source_clis: Mapping[str, CLI] | None = None
     ) -> dict[str, Any]:
@@ -948,10 +992,14 @@ class WorkspaceConfig(BaseModel):
                 workspace-level settings, in the shape the
                 ``Workspace`` constructor expects.
         """
+        # Secret resolution can replace a mount's path or machine mount type.
+        self._check_sync_mounts()
         mounts: dict[str, Mount] = {}
         default_read = resolve_read_spec(self.read, None)
         for prefix, block in self.mounts.items():
             prov = build_vfs(block.vfs, block.config)
+            if block.sync is not None:
+                validate_mounted_sync(prefix, prov)
             mode = block.mode if block.mode is not None else self.mode
             read = (
                 default_read
@@ -974,6 +1022,7 @@ class WorkspaceConfig(BaseModel):
                     if block.index is not None
                     else None
                 ),
+                sync=block.sync,
             )
         kwargs: dict[str, Any] = {
             "mounts": mounts,

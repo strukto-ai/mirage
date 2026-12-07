@@ -169,9 +169,16 @@ class RemoteRuntime(
         Raises:
             ValueError: the runtime is not in a workspace.
         """
+        return self._machine_table().get(self.default_machine)
+
+    def guest_handle(self) -> MachineHandle:
+        """The machine a program lookup reaches, after checking sync readiness."""
+        return self._machine_table().guest_handle(self.default_machine)
+
+    def _machine_table(self) -> MachineTable:
         if self._machines is None:
             raise ValueError(f"{self.name}: runtime is not in a workspace")
-        return self._machines.get(self.default_machine)
+        return self._machines
 
     @property
     def machine(self) -> MachineName | None:

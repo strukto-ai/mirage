@@ -69,7 +69,8 @@ class WorkspaceBinding:
     file changes a sandbox's kernel may still hold of what it was
     served, ``local_prefixes`` the prefixes a machine holds itself, and
     ``watched`` whether a policy judges a session's file calls, by its
-    id; each is None outside a workspace.
+    id. ``check_machine_sync`` checks replica readiness before a machine
+    runs. Each is None outside a workspace.
     """
 
     def __init__(
@@ -84,6 +85,7 @@ class WorkspaceBinding:
         changes: RecentChanges | None = None,
         local_prefixes: Callable[[str], list[str]] | None = None,
         watched: Callable[[str], Awaitable[bool]] | None = None,
+        check_machine_sync: Callable[[], None] | None = None,
     ) -> None:
         self.dispatch = dispatch
         self.resolver = resolver
@@ -95,10 +97,11 @@ class WorkspaceBinding:
         self.changes = changes
         self._local_prefixes = local_prefixes
         self.watched = watched
+        self.check_machine_sync = check_machine_sync
 
     def machine_prefixes(self, machine: str) -> list[str]:
-        """The prefixes a machine holds itself: a machine mount of its own
-        files at the path they have there, which serving would cover.
+        """The prefixes reserved for local replicas or held by a machine
+        at the same path.
 
         Args:
             machine (str): the machine's name under ``machines:``.

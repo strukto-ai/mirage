@@ -40,6 +40,7 @@ import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import type { SessionState } from '../session/session.ts'
 import { abortedLine, lineStatusWriter } from '../abort.ts'
 import { makeAbortError } from '../../utils/abort.ts'
+import { isControlFlowError } from '../workspace/failure.ts'
 
 /**
  * Run a test, the left of `&&`/`||` or a negated command where bash ignores
@@ -355,6 +356,7 @@ export async function failedRead(
   err: unknown,
   execNode: ExecutionNode | null,
 ): Promise<void> {
+  if (isControlFlowError(err)) throw err
   if (!(err instanceof Error) || typeof (err as { code?: unknown }).code !== 'string') throw err
   const cmdName = execNode?.command?.split(' ')[0] ?? ''
   io.stderr = concat([

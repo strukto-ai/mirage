@@ -282,7 +282,8 @@ def served_prefixes(
 
     Args:
         prefixes (Iterable[str]): the mount prefixes the session sees.
-        local (Iterable[str]): the prefixes the machine holds itself.
+        local (Iterable[str]): the prefixes held by the machine or reserved
+            for local replicas.
     """
     own = {p.rstrip("/") for p in local}
     return top_prefixes(p for p in prefixes if p.rstrip("/") not in own)

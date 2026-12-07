@@ -31,6 +31,7 @@ import { readStdinAsync } from '../utils/stream.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { type FlagValue } from '../../spec/types.ts'
+import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { linksOf, mountRoot } from '../utils/links.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
@@ -277,6 +278,7 @@ export async function writeOutput(
       try {
         refusal = await openRefusal(stat, path, paths.slice(0, index))
       } catch (err) {
+        if (err instanceof SyncModeNotImplementedError) throw err
         console.warn(`tee: probing ${path.virtual} failed: ${String(err)}`)
         probed = false
       }
@@ -321,6 +323,7 @@ export async function writeOutput(
         refusal = await openRefusal(stat, path, paths.slice(0, index))
         proved = refusal === null
       } catch (err) {
+        if (err instanceof SyncModeNotImplementedError) throw err
         console.warn(`tee: probing ${path.virtual} failed: ${String(err)}`)
       }
     }

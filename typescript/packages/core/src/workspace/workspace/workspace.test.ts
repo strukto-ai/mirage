@@ -21,12 +21,14 @@ import type { RunResult } from '../../runtime/types.ts'
 import { RAMExecutionStore } from '../../execution/ram.ts'
 import type { Process } from '../../execution/process/types.ts'
 import { LineId, MachineName, ProcessId } from '../../execution/types.ts'
-import { FileChangeKind, FileEvent, MountMode, PathSpec } from '../../types.ts'
+import { FileChangeKind, FileEvent, Limit, MountMode, PathSpec } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { SeededIdSource, SystemIdSource } from '../../utils/ids.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { SqlVFS } from '../../vfs/sql/sql.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
 import { RAMNamespaceStore } from '../mount/namespace/ram.ts'
+import { Mount } from '../mount/spec.ts'
 import { applyStateDict, toStateDict } from '../snapshot/state.ts'
 import type { ExecuteOptions, SessionExecuteOptions, WorkspaceOptions } from './types.ts'
 import { Session, Workspace } from './workspace.ts'
@@ -53,6 +55,114 @@ async function seeded(): Promise<Workspace> {
   )
   return ws
 }
+
+describe('sessions with synced mounts', () => {
+  const hidden = SessionProfile({ paths: { hide: ['/repo/secrets'] } })
+
+  function sqlVfs(): SqlVFS {
+    return new SqlVFS({
+      location: 'repo.db',
+      dialect: 'sqlite',
+      exclusive: true,
+      query: () => Promise.resolve([]),
+      batch: () => Promise.resolve(),
+      close: () => Promise.resolve(),
+    })
+  }
+
+  it('checks constructor profiles before changing a supplied VFS', async () => {
+    const vfs = sqlVfs()
+    const walkLimit = vfs.walkLimit
+    const mount = new Mount(vfs, {
+      sync: 'never',
+      commandLimits: { '@all': new Limit({ walkLimit: 17 }) },
+    })
+    try {
+      expect(() => new Workspace({ '/repo': mount }, { profiles: { hidden } })).toThrow(
+        'hide is incompatible with synced mount',
+      )
+      expect(vfs.walkLimit).toBe(walkLimit)
+    } finally {
+      await vfs.close()
+    }
+  })
+
+  it('checks the effective inline and replacement profiles', async () => {
+    const ws = new Workspace(
+      { '/repo': new Mount(sqlVfs(), { sync: 'never' }) },
+      { profiles: { agent: {} } },
+    )
+    open.push(ws)
+    expect(() => ws.createSession('hidden', { profile: 'agent', permissions: hidden })).toThrow(
+      'hide is incompatible with synced mount',
+    )
+    expect(() => ws.createSession('limited', { mounts: { '/repo/': 'read' } })).toThrow(
+      'mode cap is incompatible with synced mount',
+    )
+    const session = ws.createSession('valid', {
+      permissions: SessionProfile({ paths: { hide: ['/elsewhere'] } }),
+    })
+    await expect(ws.setSessionProfile('valid', hidden)).rejects.toThrow(
+      'hide is incompatible with synced mount',
+    )
+    expect(ws.listSessions().map((entry) => entry.sessionId)).toEqual([
+      ws.defaultSessionId,
+      'valid',
+    ])
+    expect(session.visibility.paths?.paths).toEqual(['/elsewhere'])
+  })
+
+  it('refuses an incompatible stored session before hydrating any record', async () => {
+    const sessionStore = new RAMNamespaceStore()
+    const source = new Workspace({ '/repo': new RAMVFS() }, { sessionStore })
+    open.push(source)
+    source.createSession('guarded', { profile: hidden })
+    await source.flushSessions()
+    const target = new Workspace(
+      { '/repo': new Mount(sqlVfs(), { sync: 'never' }) },
+      { sessionStore },
+    )
+    open.push(target)
+    await expect(target.ensureSessionsLoaded()).rejects.toThrow(
+      'hide is incompatible with synced mount',
+    )
+    expect(target.listSessions().map((entry) => entry.sessionId)).toEqual([target.defaultSessionId])
+  })
+
+  it('refuses an incompatible snapshot before changing its target VFS or session table', async () => {
+    const source = new Workspace({ '/repo': new RAMVFS() })
+    open.push(source)
+    source.createSession('guarded', { mounts: { '/repo': 'read' } })
+    const saved = await toStateDict(source)
+    const repo = saved.mounts.find((entry) => entry.prefix === '/repo/')
+    if (repo === undefined) throw new Error('Missing saved repo mount')
+    repo.sync = 'never'
+    const vfs = sqlVfs()
+    const walkLimit = vfs.walkLimit
+    const mount = new Mount(vfs, {
+      sync: 'never',
+      commandLimits: { '@all': new Limit({ walkLimit: 17 }) },
+    })
+    try {
+      await expect(Workspace.fromState(saved, {}, { '/repo': mount })).rejects.toThrow(
+        'mode cap is incompatible with synced mount',
+      )
+      expect(vfs.walkLimit).toBe(walkLimit)
+      const target = new Workspace({ '/repo': mount })
+      try {
+        const defaultId = target.defaultSessionId
+        await expect(applyStateDict(target, saved)).rejects.toThrow(
+          'mode cap is incompatible with synced mount',
+        )
+        expect(target.listSessions().map((entry) => entry.sessionId)).toEqual([defaultId])
+      } finally {
+        await target.close()
+      }
+    } finally {
+      await vfs.close()
+    }
+  })
+})
 
 describe('Session', () => {
   it('binds both entry points to one session', async () => {

@@ -69,6 +69,7 @@ import type { ByteSpool } from '../../io/spool.ts'
 import { MEMORY_LIMIT } from '../../io/spool.ts'
 import { closeQuietly, OutputStream, rechunk } from '../../io/stream.ts'
 import { type ByteSource, IOResult, materialize } from '../../io/types.ts'
+import type { MountSyncConfig } from '../../machine/sync/types.ts'
 import {
   activeRecords,
   commandRecords,
@@ -381,6 +382,7 @@ export interface MountInit {
   // The `vfs:` value the driver was built from, recorded for snapshots;
   // null for one constructed in code.
   vfsRef?: string | null
+  sync?: MountSyncConfig | null
   /** Where the mount's id is drawn; omitted means the system source. */
   ids?: IdSource
 }
@@ -478,6 +480,7 @@ export class MountEntry {
   readonly indexConfig: IndexConfig | undefined
   readonly inheritsIndex: boolean
   readonly vfsRef: string | null
+  readonly sync: MountSyncConfig | null
   readonly activity = new Activity()
   retiring = false
   beforeUse: (() => Promise<void>) | null = null
@@ -582,6 +585,7 @@ export class MountEntry {
     this.indexConfig = init.indexConfig === undefined ? undefined : { ...init.indexConfig }
     this.inheritsIndex = init.inheritsIndex ?? false
     this.vfsRef = init.vfsRef ?? null
+    this.sync = init.sync ?? null
   }
 
   /** Whether this mount answers the op `name`. */

@@ -28,6 +28,8 @@ import { MAX_BODY_BYTES, MAX_MEMORY } from '../../io/memory.ts'
 import { checkEnvFits } from '../session/budget.ts'
 import { MAX_ENV } from '../session/constants.ts'
 import type { NetworkSetting } from '../../io/network.ts'
+import { checkMountSync, dumpMountSync } from '../../machine/sync/config.ts'
+import { validateSyncNarrowing, validateSyncProfile } from '../../machine/sync/validation.ts'
 import { EVENT_CLEAR, EVENT_COMMAND, EVENT_DELETE, EVENT_RESULT } from '../../observe/log_entry.ts'
 import type { Observer } from '../../observe/observer.ts'
 import type { OpRecord } from '../../observe/record.ts'
@@ -91,7 +93,7 @@ import type { MountRegistry } from '../mount/registry.ts'
 import { Mount } from '../mount/spec.ts'
 import { coerceWritePolicy } from '../mount/write_policy.ts'
 import type { SessionManager } from '../session/manager.ts'
-import { narrow, narrowingOf, stricterModes } from '../session/resolve.ts'
+import { compileProfile, narrow, narrowingOf, stricterModes } from '../session/resolve.ts'
 import { SessionState, varsFromFields, varsToFields } from '../session/session.ts'
 import { setCwd } from '../session/shell_dirs.ts'
 import type { MountArgs } from './config.ts'
@@ -173,9 +175,10 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
       write: m.write,
       vfs_class: m.vfs.name,
       vfs_ref: m.vfsRef,
+      ...(m.sync === null ? {} : { sync: dumpMountSync(m.sync) }),
       // A scratch root saves only an index of its own, as Python's does.
       index_config: ws.syntheticRoot && m.prefix === '/' && m.inheritsIndex ? null : dumped,
-      vfs_state: state,
+      vfs_state: m.sync === null ? state : { ...state, needs_override: true },
       // The scratch root nobody mounted keeps its files across the round
       // trip, and a load marks it the scratch root again. Mirrors python.
       ...(ws.syntheticRoot && m.prefix === '/' ? { anchor: true as const } : {}),
@@ -442,6 +445,11 @@ function savedName(value: unknown): string {
   return typeof value === 'string' ? value : String(value as number)
 }
 
+/** Synced SQL snapshots omit the location of their persistent database. */
+function requiresVfsOverride(mount: MountSnapshot): boolean {
+  return 'sync' in mount || vfsStateRequiresOverride(mount.vfs_state)
+}
+
 export function buildMountArgs(
   state: WorkspaceStateDict,
   overrides: Record<string, BaseVFS | Mount> = {},
@@ -465,7 +473,7 @@ export function buildMountArgs(
     .filter(
       (m) =>
         normalized[normDir(m.prefix)] === undefined &&
-        (vfsStateRequiresOverride(m.vfs_state) || !restoresAsFreshRAM(m)),
+        (requiresVfsOverride(m) || !restoresAsFreshRAM(m)),
     )
     .map((m) => m.prefix)
   if (missing.length > 0) {
@@ -536,6 +544,22 @@ export function buildMountArgs(
           `the override asks write: ${asked}`,
       )
     }
+    const sync = 'sync' in m ? checkMountSync(m.sync) : undefined
+    const optionSync = placed?.options.sync
+    if (optionSync !== undefined) {
+      const askedSync = checkMountSync(optionSync)
+      if (
+        askedSync.mode !== sync?.mode ||
+        askedSync.ignore.length !== sync.ignore.length ||
+        askedSync.ignore.some((glob, i) => glob !== sync.ignore[i]) ||
+        askedSync.include.length !== sync.include.length ||
+        askedSync.include.some((glob, i) => glob !== sync.include[i])
+      ) {
+        throw new Error(
+          `Workspace.fromState: mount '${m.prefix}' override sync settings differ from the saved snapshot`,
+        )
+      }
+    }
     // The mount's own limits, its "@all" walk_limit among them, come back as
     // saved unless the override names its own. Mirrors python.
     // An override that names no limits keeps the saved ones, as Python's,
@@ -566,6 +590,7 @@ export function buildMountArgs(
       commandLimits,
       ...(index === undefined ? {} : { index }),
       vfsRef,
+      ...(sync === undefined ? {} : { sync }),
     })
   }
   const cliEntries = state.clis ?? []
@@ -705,7 +730,7 @@ export async function withRebuiltMounts(
   const held = new Set(Object.keys(overrides).map(normDir))
   for (const m of state.mounts) {
     if (held.has(normDir(m.prefix))) continue
-    if (vfsStateRequiresOverride(m.vfs_state)) continue
+    if (requiresVfsOverride(m)) continue
     const built = await build(m)
     if (built !== null) merged[m.prefix] = built
   }
@@ -747,8 +772,32 @@ export async function applyStateDict(
   } = {},
 ): Promise<void> {
   checkFormatVersion(state)
-  const [sessions, seed] = readRestoredState(ws, state, options.builtForState === true)
-  for (const session of sessions) checkEnvFits(session, ws.registry.maxEnv)
+  const [sessions, seed] = readRestoredState(state)
+  const manager = ws.sessionManager
+  const prefixes = ws.registry
+    .allMounts()
+    .flatMap(({ prefix, sync }) => (sync === null ? [] : [prefix]))
+  const builtForState = options.builtForState === true
+  for (const fields of sessions) {
+    checkEnvFits(fields, ws.registry.maxEnv)
+    if (prefixes.length === 0) continue
+    const sid = fields.sessionId
+    if (builtForState) {
+      validateSyncNarrowing(`session '${sid}'`, narrowingOf(fields), prefixes)
+    } else {
+      const priorId =
+        sid === state.default_session_id && !manager.has(sid) ? manager.defaultId : sid
+      const prior = manager.has(priorId)
+        ? narrowingOf(manager.get(priorId))
+        : (manager.defaultProfile ?? compileProfile(null))
+      const mountModes = stricterModes(prior.policies.mountModes, fields.mountModes)
+      validateSyncNarrowing(
+        `session '${sid}'`,
+        { ...prior, policies: { ...prior.policies, mountModes } },
+        prefixes,
+      )
+    }
+  }
   // A snapshot holds no document bindings, so a load into a live
   // workspace drops its own: one left in place would shadow a file the
   // snapshot restores at the same path.
@@ -790,7 +839,7 @@ export async function applyStateDict(
   }
   // No cast, for the same reason as toStateDict above.
   for (const [vfs, vfsState] of loads) await Promise.resolve(vfs.loadState(vfsState as RAMVFSState))
-  await restoreSessions(ws, state, sessions)
+  await restoreSessions(ws, state, sessions, builtForState)
   // The env template is constructor state the rebuilt workspace was
   // never given: without it a session created after the load starts
   // bare while restored ones carry every workspace env entry.
@@ -800,6 +849,33 @@ export async function applyStateDict(
   await restoreJobs(ws, state)
   restoreRecords(ws, state)
   await restoreNodes(ws, state)
+}
+
+/** Refuse incompatible saved restrictions before constructing mounts. */
+export function checkRestoredSync(
+  args: MountArgs,
+  state: WorkspaceStateDict,
+  recorded: boolean,
+  builtForState: boolean,
+): void {
+  const prefixes = Object.entries(args.mountArgs).flatMap(([prefix, mount]) =>
+    mount.options.sync == null ? [] : [prefix],
+  )
+  if (prefixes.length === 0) return
+  if (recorded) {
+    for (const [name, profile] of Object.entries(args.profiles)) {
+      validateSyncProfile(name, profile, prefixes)
+    }
+  }
+  for (const data of state.sessions) {
+    const fields = SessionState.fromDict(data)
+    const prior = builtForState ? narrowingOf(fields) : compileProfile(null)
+    validateSyncNarrowing(
+      `session '${fields.sessionId}'`,
+      { ...prior, policies: { ...prior.policies, mountModes: fields.mountModes } },
+      prefixes,
+    )
+  }
 }
 
 async function restoreNodes(ws: WorkspaceLike, state: WorkspaceStateDict): Promise<void> {
@@ -812,30 +888,14 @@ async function restoreNodes(ws: WorkspaceLike, state: WorkspaceStateDict): Promi
 
 /**
  * Read every session table and the env template the snapshot carries,
- * before any of it lands. A workspace built for the state seats every
- * table here, its narrowing, ask decisions, cwd and variables, as a stored
- * record hydrates; a checkout onto a running workspace keeps its own
- * sessions' narrowing and decisions. Returns the parsed session tables and
- * the template, null when the snapshot carries none. Mirrors Python
+ * before any of it lands. Returns the template as null when the snapshot
+ * carries none. Mirrors Python
  * `_read_restored_state`.
  */
 function readRestoredState(
-  ws: WorkspaceLike,
   state: WorkspaceStateDict,
-  builtForState = false,
 ): [SessionState[], Record<string, ShellVar> | null] {
   const sessions = state.sessions.map((s) => SessionState.fromDict(s))
-  if (builtForState) {
-    const manager = ws.sessionManager
-    for (const fields of sessions) {
-      const sid = fields.sessionId
-      const session = manager.has(sid) ? manager.get(sid) : manager.create(sid)
-      narrow(session, narrowingOf(fields))
-      session.decisions = fields.decisions
-      setCwd(session, fields.cwd)
-      session.vars = fields.vars
-    }
-  }
   if (state.env === undefined || Object.keys(state.env).length === 0) return [sessions, null]
   return [sessions, varsFromFields(state.env)]
 }
@@ -844,6 +904,7 @@ async function restoreSessions(
   ws: WorkspaceLike,
   state: WorkspaceStateDict,
   tables: readonly SessionState[],
+  builtForState: boolean,
 ): Promise<void> {
   // The snapshot's default session identity wins over the live one,
   // and the discovery record's pointer follows it. A state without the
@@ -859,7 +920,10 @@ async function restoreSessions(
     const session = exists
       ? ws.sessionManager.get(fields.sessionId)
       : ws.sessionManager.create(fields.sessionId)
-    if (!exists) {
+    if (builtForState) {
+      narrow(session, narrowingOf(fields))
+      session.decisions = fields.decisions
+    } else if (!exists) {
       // A session the restore creates is one created without a profile
       // name, so it runs under the document's default, where a bare
       // session ran under none.
@@ -1042,7 +1106,7 @@ export function reusableMounts(
   const overrides: Record<string, Mount> = {}
   for (const mount of mounts) {
     for (const snap of state.mounts) {
-      if (snap.prefix === mount.prefix && vfsStateRequiresOverride(snap.vfs_state)) {
+      if (snap.prefix === mount.prefix && requiresVfsOverride(snap)) {
         overrides[mount.prefix] = new Mount(mount.vfs, { read: mount.read, vfsRef: mount.vfsRef })
       }
     }

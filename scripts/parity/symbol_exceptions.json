@@ -803,6 +803,7 @@
    },
    "typescript_only": {
     "validateIndexValues": "Python checks an index block's values through its pydantic models (str url and key_prefix, StrictFloat ttl); the TypeScript loader has no model for the block, so it checks the values by hand at the same entry point.",
+    "prepareWorkspaceConfigFile": "Node rebases file references on the checked wire document before translating it into runtime options. Python rebases paths inside its single loader.",
     "ConfigHost": "TypeScript runs the config loader on more than one host: Node reads scripts and code references from disk and builds its own stores, an edge runtime has no disk. Python's loader runs on one host and reads files itself.",
     "HOST": "Node's ConfigHost: what the shared loader in @struktoai/mirage-core/config reads from Node (files, module references, its VFS table and stores). Python has one loader and no host to bind."
    }

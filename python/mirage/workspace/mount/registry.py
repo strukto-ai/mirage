@@ -52,6 +52,7 @@ from mirage.io.network import (
     network_layer,
     network_routes,
 )
+from mirage.machine.sync.types import MountSyncConfig
 from mirage.mount.changes import SERVED_BY, RecentChanges
 from mirage.mount.constants import KERNEL_CACHE_SECONDS
 from mirage.observe.observer import Observer
@@ -577,6 +578,7 @@ class MountRegistry:
         index: IndexConfig | None = None,
         vfs_ref: str | None = None,
         store: IndexCacheStore | None = None,
+        sync: MountSyncConfig | None = None,
     ) -> MountEntry:
         """Place a VFS and return its mount.
 
@@ -600,6 +602,7 @@ class MountRegistry:
                 built from, recorded for snapshots.
             store (IndexCacheStore | None): a store the placement
                 supplies itself, as the reserved /dev mount does.
+            sync (MountSyncConfig | None): local replica settings for this mount.
 
         Raises:
             SharedStorageError: the VFS is already mounted, or it is a
@@ -636,6 +639,7 @@ class MountRegistry:
                 index,
                 write if write is not None else self._default_write,
                 self.ids,
+                sync=sync,
             )
             # The shared set first, so a command the VFS replaces keeps its own
             # spec, not the generic one of that name.

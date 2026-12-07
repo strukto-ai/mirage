@@ -50,6 +50,7 @@ export const MountKey = Object.freeze({
   WRITE: 'write',
   VFS_CLASS: 'vfs_class',
   VFS_REF: 'vfs_ref',
+  SYNC: 'sync',
   INDEX_CONFIG: 'index_config',
   VFS_STATE: 'vfs_state',
   ANCHOR: 'anchor',

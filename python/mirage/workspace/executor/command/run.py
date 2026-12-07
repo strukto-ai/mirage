@@ -26,6 +26,7 @@ from mirage.errors.types import CommandTimeoutError
 from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
 from mirage.io.types import ByteSource
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.rs.find import FindExpr
 from mirage.runtime.base import Runtime
 from mirage.runtime.types import (
@@ -339,7 +340,12 @@ async def run_on_mount(
         return None, IOResult(
             exit_code=exc.exit_code, stderr=encode_text(f"{exc}\n")
         )
-    except (CommandTimeoutError, MirageAbortError, PipeClosed):
+    except (
+        CommandTimeoutError,
+        MirageAbortError,
+        PipeClosed,
+        SyncModeNotImplementedError,
+    ):
         # A limit timeout is answered by the workspace-level handler
         # (exit 124), an abort ends the line, and a write into a pipe
         # whose reader has gone is SIGPIPE, which the executor answers for

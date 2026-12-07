@@ -97,8 +97,12 @@ export class MachineAccessor extends Accessor {
    * @param machine its name under `machines:`.
    */
   handle(machine: string): MachineHandle {
+    return this.machineTable().get(machine)
+  }
+
+  private machineTable(): MachineTable {
     if (this.machines === null) throw new Error('machine: the mount is not bound to machines')
-    return this.machines.get(machine)
+    return this.machines
   }
 
   /**
@@ -116,7 +120,7 @@ export class MachineAccessor extends Accessor {
     stdin: ByteSource | null = null,
     bounded = false,
   ): Promise<[number | null, Uint8Array, Uint8Array]> {
-    const handle = this.handle(machine)
+    const handle = this.machineTable().guestHandle(machine)
     await handle.ensureConnected()
     const done = await handle.execLine(
       command,
@@ -148,7 +152,7 @@ export class MachineAccessor extends Accessor {
     failed: (status: number, err: Uint8Array) => Error,
     signal?: AbortSignal,
   ): AsyncGenerator<Uint8Array> {
-    const handle = this.handle(machine)
+    const handle = this.machineTable().guestHandle(machine)
     await handle.ensureConnected(signal)
     yield* handle.streamLine(command, { ...handle.config.env }, '/', failed, signal)
   }

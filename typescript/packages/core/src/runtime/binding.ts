@@ -72,6 +72,7 @@ export class WorkspaceBinding {
    *   null outside a workspace.
    * @param watched whether a policy judges a session's file calls, by its
    *   id; null outside a workspace.
+   * @param checkMachineSync checks whether the workspace's replicas are ready for a machine run.
    */
   constructor(
     readonly dispatch: DispatchFn | null,
@@ -85,11 +86,11 @@ export class WorkspaceBinding {
     readonly changes: RecentChanges | null = null,
     private readonly localPrefixes: ((machine: string) => string[]) | null = null,
     readonly watched: ((sessionId: string) => Promise<boolean>) | null = null,
+    readonly checkMachineSync: (() => void) | null = null,
   ) {}
 
   /**
-   * The prefixes a machine holds itself: a machine mount of its own files
-   * at the path they have there, which serving would cover.
+   * The prefixes reserved for local replicas or held by a machine at the same path.
    *
    * @param machine the machine's name under `machines:`.
    */

@@ -107,6 +107,13 @@ from mirage.machine.program import (
     signal_host,
     stop_host_run,
 )
+from mirage.machine.sync.errors import SyncModeNotImplementedError
+from mirage.machine.sync.validation import (
+    validate_sync_machine,
+    validate_sync_narrowing,
+    validate_sync_prefixes,
+    validate_sync_profile,
+)
 from mirage.observe.log_entry import EVENT_COMMAND, EVENT_RESULT, EVENT_VFS
 from mirage.observe.observer import Observer
 from mirage.observe.record import OpLog
@@ -269,6 +276,7 @@ from mirage.workspace.snapshot.config import index_config_dump
 from mirage.workspace.snapshot.keys import StateKey
 from mirage.workspace.snapshot.state import (
     CLIOverrides,
+    check_restored_sync,
     reusable_clis,
     reusable_mounts,
 )
@@ -554,10 +562,6 @@ class Workspace:
         )
         self._profiles: dict[str, SessionProfile] = {}
         self._default_profile_name: str | None = None
-        # Mounts keys wait for the built-in mounts (``_mount_views``):
-        # checked once every mount is in place, below.
-        for name, doc in (profiles or {}).items():
-            self._take_profile(name, doc, held=False)
         self._session_mgr = SessionManager(
             session_id,
             store=stores.sessions,
@@ -651,6 +655,19 @@ class Workspace:
             default_write=self._write_default,
             caching=self._cache.cache_limit > 0,
         )
+        synced = {
+            spec.prefix: spec.sync for spec in specs if spec.sync is not None
+        }
+        validate_sync_prefixes((spec.prefix for spec in specs), synced)
+        declarations = list(synced.values())
+        for name, handle in handles.items():
+            validate_sync_machine(name, handle.config.mount_type, declarations)
+        if synced:
+            for name, doc in (profiles or {}).items():
+                validate_sync_profile(
+                    name, SessionProfile.model_validate(doc), list(synced)
+                )
+        self._session_mgr.validate_narrowing = self._check_sync_narrowing
         self._implicit_root = install_mounts(
             self._registry, specs, index, mode
         )
@@ -669,8 +686,9 @@ class Workspace:
         # clears these, not only what the state store would hand out.
         self._planes = (stores.namespace, stores.observe, stores.sessions)
         self._mount_views()
-        for name, doc in self._profiles.items():
-            self._check_profile_mounts(f"profile {name}", doc)
+        for name, doc in (profiles or {}).items():
+            self._take_profile(name, doc, held=False)
+            self._check_profile_mounts(f"profile {name}", self._profiles[name])
         self._use_default_profile(profile)
         # The facade delegates every op to the dispatcher, so FUSE and
         # programmatic ws.vfs walk the same pipeline as a shell command
@@ -721,6 +739,7 @@ class Workspace:
             self._registry.changes,
             self._local_prefixes,
             self._watched,
+            self._check_machine_sync,
         )
         self.machine_table = MachineTable(
             handles,
@@ -729,6 +748,7 @@ class Workspace:
             stop_host_run,
             host_resources,
             host=self.process_table.machine,
+            check_machine_sync=self._check_machine_sync,
         )
         self.machine_table.bind_memory(self._meta)
         self._wire_machines()
@@ -1442,6 +1462,13 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
+        previous = self._registry.mounts()
+        synced = {
+            entry.prefix: entry.sync
+            for entry in previous
+            if entry.sync is not None
+        }
+        validate_sync_prefixes([prefix], synced)
         check_vfs(prefix, vfs)
         resolved_read = read if read is not None else self._read_default
         own = index if index is not None else self._index_config
@@ -1469,7 +1496,6 @@ class Workspace:
                     "with machines"
                 )
             vfs.bind_machines(self.machine_table, self._program_machine)
-        previous = self._registry.mounts()
         entry = self._registry.mount(
             prefix,
             vfs,
@@ -1597,8 +1623,8 @@ class Workspace:
         return self._registry.clis.items()
 
     def _local_prefixes(self, machine: str) -> list[str]:
-        """The prefixes a machine holds itself: the machine mounts of its
-        own files at the paths they have there.
+        """The prefixes reserved for local replicas or held by the machine
+        at the same path.
 
         Args:
             machine (str): the machine's name under ``machines:``.
@@ -1606,9 +1632,23 @@ class Workspace:
         return [
             entry.prefix
             for entry in self._registry.mounts()
-            if isinstance(entry.vfs, MachineVFS)
-            and entry.vfs.shows_own(machine, entry.prefix)
+            if (
+                entry.sync is not None
+                and entry.sync.mode in ("lifecycle", "command")
+            )
+            or (
+                isinstance(entry.vfs, MachineVFS)
+                and entry.vfs.shows_own(machine, entry.prefix)
+            )
         ]
+
+    def _check_machine_sync(self) -> None:
+        for entry in self._registry.mounts():
+            if entry.sync is not None:
+                raise SyncModeNotImplementedError(
+                    mode=entry.sync.mode,
+                    prefix=entry.prefix.rstrip("/") or "/",
+                )
 
     async def _watched(self, session_id: str) -> bool:
         """Whether a policy judges ``session_id``'s file calls
@@ -2666,6 +2706,7 @@ class Workspace:
         # narrowing it gives them, as a checkout's do.
         built_for_state = profiles is None and profile is None
         recorded = profiles is None
+        check_restored_sync(args, state, recorded, built_for_state)
         # No read= here: each restored Mount carries its own spec, and
         # its own mode, so `mode` reaches only a scratch root the
         # workspace adds, for a state that saved none.
@@ -2789,6 +2830,7 @@ class Workspace:
         )
         self._check_profile_mounts(f"session {session_id}", inline)
         compiled = self._compile(base, profile, inline, defer=False)
+        self._check_sync_narrowing(session_id, compiled)
         return self._session_mgr.create(session_id, profile=compiled)
 
     async def session(
@@ -3046,9 +3088,10 @@ class Workspace:
         Args:
             name (str): the profile's name.
             profile (SessionProfile | Mapping[str, Any]): the document.
-            held (bool): hold its ``mounts`` keys against the mounts; a
-                recorded table is not, as the mount a key named may have
-                been unmounted since.
+            held (bool): check a new definition against the current mounts.
+                Constructor and restore preflight check sync compatibility
+                before registering mounts. A recorded table can name mounts
+                that were subsequently unmounted.
 
         Raises:
             PolicyError: a held ``mounts`` key is a folder inside a mount.
@@ -3065,6 +3108,15 @@ class Workspace:
                 source_for(var.managed.source)
         if held:
             self._check_profile_mounts(f"profile {name}", doc)
+            validate_sync_profile(
+                name,
+                doc,
+                [
+                    entry.prefix
+                    for entry in self._registry.mounts()
+                    if entry.sync is not None
+                ],
+            )
         self._compile(doc, name)
         self._profiles[name] = doc
 
@@ -3151,6 +3203,19 @@ class Workspace:
         if key is not None:
             raise PolicyError(f"{label}: mounts key {key} is not a mount")
 
+    def _check_sync_narrowing(
+        self, session_id: str, compiled: CompiledProfile
+    ) -> None:
+        validate_sync_narrowing(
+            f"session {session_id!r}",
+            compiled,
+            [
+                entry.prefix.rstrip("/") or "/"
+                for entry in self._registry.mounts()
+                if entry.sync is not None
+            ],
+        )
+
     def _profile_label(
         self, profile: str | SessionProfile | None, session_id: str
     ) -> str:
@@ -3191,6 +3256,7 @@ class Workspace:
             self._profile_label(profile, session_id), base
         )
         compiled = self._compile(base, profile, defer=False)
+        self._check_sync_narrowing(session_id, compiled)
         was_default = session_id == self.default_session_id
         await self.ensure_sessions_loaded()
         if self._shutting_down:

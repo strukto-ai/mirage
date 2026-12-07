@@ -37,6 +37,7 @@ from mirage.io.types import (
     IOResult,
     UnreadableInput,
 )
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.rs.errors import StreamRefusal
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS
@@ -157,7 +158,12 @@ def mount_voice(name: str, paths: list[PathSpec]) -> HandlerVoice:
     """
     return HandlerVoice(
         fail=functools.partial(_mount_failure, name, paths),
-        passes=(CommandTimeoutError, MirageAbortError, PipeClosed),
+        passes=(
+            CommandTimeoutError,
+            MirageAbortError,
+            PipeClosed,
+            SyncModeNotImplementedError,
+        ),
     )
 
 

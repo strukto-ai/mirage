@@ -17,6 +17,7 @@ import { isFsError } from '../../errors/fs.ts'
 import { UsageError } from '../../commands/errors.ts'
 import { MemoryExhausted, PipeClosed } from '../../io/errors.ts'
 import { MachineUnreachableError } from '../../machine/errors.ts'
+import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
 import { missingProgram } from '../../context/session_context.ts'
 import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
 import { ContentDriftError } from '../snapshot/drift.ts'
@@ -33,12 +34,10 @@ import {
 } from '../../shell/constants.ts'
 
 /**
- * True for the errors that are the caller's problem, not the line's:
- * an abort it requested and drift it must reconcile. These propagate;
- * everything else folds into the line's result via `failureResult`.
+ * Caller-visible failures that propagate through the shell execution boundary.
  */
 export function isControlFlowError(err: unknown): boolean {
-  if (err instanceof ContentDriftError) return true
+  if (err instanceof ContentDriftError || err instanceof SyncModeNotImplementedError) return true
   return err instanceof DOMException && err.name === 'AbortError'
 }
 

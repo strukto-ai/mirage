@@ -37,6 +37,7 @@ from e2b import (
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.config import Context
+from mirage.config import load_config
 from mirage.context.session_context import run_as_process
 from mirage.execution.process.table import ProcessTable
 from mirage.io.types import materialize
@@ -893,6 +894,63 @@ async def test_work_after_the_idle_timeout_connects_again(monkeypatch):
     assert FakeMachine.timeouts[before:] == [
         ("sb-new-1", IDLE_TIMEOUT_SECONDS)
     ]
+
+
+@pytest.mark.asyncio
+async def test_disposable_workspace_runs_without_mount_pipes_after_idle_pause(
+    monkeypatch,
+):
+    clock = [1000.0]
+    monkeypatch.setattr(e2b_timeout, "monotonic", lambda: clock[0])
+    config = load_config(
+        {
+            "mode": "exec",
+            "mounts": {"/": "@e2b", "/workspace": "@e2b"},
+            "machines": {
+                "e2b": {
+                    "provider": "e2b",
+                    "template": "tpl",
+                    "api_key": "k",
+                    "captures": ["native-probe"],
+                }
+            },
+        }
+    )
+    workspace = Workspace(**config.to_workspace_kwargs())
+    try:
+        initial_mounts = {mount.prefix for mount in workspace.mounts()}
+        assert initial_mounts >= {"/", "/workspace/"}
+        first = await workspace.shell(
+            "native-probe", cwd="/workspace", machine="e2b"
+        )
+        assert (first.exit_code, first.stderr) == (0, b"warn")
+        started = FakeMachine.last
+        await _settled()
+        [(template, params)] = FakeMachine.created
+        assert template == "tpl"
+        assert params["lifecycle"] == {
+            "on_timeout": "pause",
+            "auto_resume": False,
+        }
+        assert FakeMachine.timeouts[-1] == ("sb-new-1", IDLE_TIMEOUT_SECONDS)
+        assert FakeMachine.connected == []
+
+        clock[0] += IDLE_TIMEOUT_SECONDS
+        second = await workspace.shell(
+            "native-probe", cwd="/workspace", machine="e2b"
+        )
+        assert (second.exit_code, second.stderr) == (0, b"warn")
+        assert FakeMachine.connected == [
+            ("sb-new-1", {"timeout": BUSY_TIMEOUT_SECONDS, "api_key": "k"})
+        ]
+        assert {mount.prefix for mount in workspace.mounts()} == initial_mounts
+        for sandbox in (started, FakeMachine.last):
+            assert [handle.command for handle in sandbox.commands.handles] == [
+                "native-probe"
+            ]
+            assert sandbox.pty.created is None
+    finally:
+        await workspace.close()
 
 
 @pytest.mark.asyncio

@@ -14,6 +14,7 @@
 
 import { Accessor } from '@struktoai/mirage-core/accessor/base'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
+import type { MountSyncInput } from '@struktoai/mirage-core/machine/sync/types'
 import { ALL_COMMANDS } from '@struktoai/mirage-core/policy/builtin/output_cap'
 import {
   ContentType,
@@ -39,6 +40,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { conditionalS3, s3Vfs } from '../tests/test-utils.ts'
 import { DiskVFS } from './vfs/disk/disk.ts'
 import { RedisVFS } from './vfs/redis/redis.ts'
+import { SqlVFS } from './vfs/sql/sql.ts'
 import { buildVfs, registerVfs } from './vfs/registry.ts'
 import { Workspace } from './workspace.ts'
 
@@ -150,7 +152,102 @@ async function rootOnLive(live: RAMVFS): Promise<Workspace> {
   return Workspace.fromState(await savedState({ '/a': new RAMVFS() }), {}, { '/': live })
 }
 
+it.each(['file:', 'file:%3Amemory%3A', 'file:work?vfs=memdb', 'file:work?%76fs=%6demdb'])(
+  'refuses a temporary SQLite URI in a programmatic sync mount (%s)',
+  async (path) => {
+    const vfs = new SqlVFS({ path })
+    try {
+      expect(() => new Workspace({ '/work': new Mount(vfs, { sync: 'never' }) })).toThrow(
+        'sync requires persistent SQL storage',
+      )
+    } finally {
+      await vfs.close()
+    }
+  },
+)
+
 describe('snapshot rebuild through the registry', () => {
+  it.each(['lifecycle', 'command', 'never'] as const)(
+    'requires a persistent SQL override when restoring sync: %s',
+    async (mode) => {
+      const root = await mkdtemp(join(tmpdir(), 'mirage-sync-restore-'))
+      try {
+        const src = new Workspace(
+          { '/work': new Mount(new SqlVFS({ path: join(root, 'source.db') }), { sync: mode }) },
+          { mode: MountMode.WRITE },
+        )
+        let state: WorkspaceStateDict
+        try {
+          expect((await src.shell('printf data > /work/file')).exitCode).toBe(0)
+          state = await toStateDict(src)
+        } finally {
+          await src.close()
+        }
+
+        await expect(Workspace.fromState(state)).rejects.toThrow('mounts= must include overrides')
+        const memory = new SqlVFS()
+        try {
+          await expect(Workspace.fromState(state, {}, { '/work': memory })).rejects.toThrow(
+            'sync requires persistent SQL storage',
+          )
+        } finally {
+          await memory.close()
+        }
+        const vfs = new SqlVFS({ path: join(root, 'restore.db') })
+        const override = mode === 'command' ? new Mount(vfs, { sync: mode }) : vfs
+        const restored = await Workspace.fromState(state, {}, { '/work': override })
+        try {
+          expect(restored.mount('/work').sync?.mode).toBe(mode)
+          expect((await restored.shell('cat /work/file')).stdoutText).toBe('data')
+        } finally {
+          await restored.close()
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each<[MountSyncInput | undefined, MountSyncInput]>([
+    [undefined, 'command'],
+    ['lifecycle', 'command'],
+    [
+      { mode: 'command', ignore: ['one', 'two'] },
+      { mode: 'command', ignore: ['two', 'one'] },
+    ],
+    [
+      { mode: 'command', include: ['one'] },
+      { mode: 'command', include: ['one', 'two'] },
+    ],
+  ])('refuses conflicting sync settings (%j, %j)', async (saved, asked) => {
+    const root = await mkdtemp(join(tmpdir(), 'mirage-sync-restore-'))
+    try {
+      const src = new Workspace({
+        '/work': new Mount(
+          new SqlVFS({ path: join(root, 'source.db') }),
+          saved === undefined ? {} : { sync: saved },
+        ),
+      })
+      let state: WorkspaceStateDict
+      try {
+        state = await toStateDict(src)
+      } finally {
+        await src.close()
+      }
+
+      const vfs = new SqlVFS({ path: join(root, 'restore.db') })
+      try {
+        await expect(
+          Workspace.fromState(state, {}, { '/work': new Mount(vfs, { sync: asked }) }),
+        ).rejects.toThrow('override sync settings differ from the saved snapshot')
+      } finally {
+        await vfs.close()
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('rebuilds a registered content VFS from its saved state, no override', async () => {
     registerVfs('notes-test', () => Promise.resolve(new Notes()))
     const ws = new Workspace({ '/n/': new Notes({ 'a.md': 'one\n' }) }, { mode: MountMode.READ })

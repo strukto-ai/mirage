@@ -31,6 +31,7 @@ from collections.abc import Callable
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
+from mirage.config import load_config
 from mirage.context import (
     current_caller,
     get_admission,
@@ -39,6 +40,7 @@ from mirage.context import (
 )
 from mirage.core.posix.constants import FIND
 from mirage.errors.types import QuotaExceededError
+from mirage.io.spool import ByteSpool
 from mirage.io.types import materialize
 from mirage.machine import mounts
 from mirage.machine.constants import (
@@ -76,14 +78,20 @@ from mirage.machine.mounts import (
     top_prefixes,
     unmount_line,
 )
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.machine.types import MachinePipe
 from mirage.mount.changes import SERVED_BY
 from mirage.mount.fsproto import encode_frame
 from mirage.policy.match import Outcome
 from mirage.policy.types import CommandRule, Decision, Scope
+from mirage.runtime.constants import EXTERNAL_COMMANDS
 from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import Limit
 from mirage.utils.clock import ManualClock
+from mirage.vfs.machine.machine import MachineVFS
+from mirage.vfs.sql import SqlVFS
+from mirage.workspace.mount.spec import Mount
+from mirage.workspace.snapshot.state import build_mount_args, to_state_dict
 from tests.fixtures.machine import on
 
 
@@ -714,6 +722,154 @@ def test_served_prefixes_leave_out_what_the_machine_holds_itself():
     prefixes = ["/", "/dev/", "/tmp/", "/tmp/cache/", "/data/", "/data/sub/"]
     assert served_prefixes(prefixes, ["/tmp/"]) == ["/data", "/tmp/cache"]
     assert served_prefixes(prefixes) == ["/data", "/tmp"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mount_type", "mode"),
+    [("mirage", "lifecycle"), ("both", "command"), ("mirage", "never")],
+)
+async def test_sync_modes_route_prefixes_and_guard_machine_execution(
+    tmp_path, mount_type, mode, monkeypatch
+):
+    sandbox = SleepingMachine(mount_type, name="e2b")
+    sandbox.captures.append(EXTERNAL_COMMANDS)
+    config = load_config(
+        {
+            "mounts": {
+                "/workspace": {
+                    "vfs": "sql",
+                    "config": {"path": str(tmp_path / "files.db")},
+                    "sync": mode,
+                    "mode": "write",
+                },
+                "/gdrive": {
+                    "vfs": "gdrive",
+                    "config": {"access_token": "test"},
+                },
+                "/data": {"vfs": "s3", "config": {"bucket": "test"}},
+                "/guest": {
+                    "vfs": "machine",
+                    "config": {"root": "/guest"},
+                    "mode": "write",
+                },
+            },
+            "machines": {"e2b": {"provider": "e2b", "mount_type": mount_type}},
+        }
+    )
+    args = config.model_copy(update={"machines": None}).to_workspace_kwargs()
+    ws = Workspace(**args, **on(sandbox))
+    try:
+        binding = ws._runtime_binding
+        assert served_prefixes(
+            binding.resolver.prefixes(), binding.machine_prefixes("e2b")
+        ) == [
+            "/data",
+            "/gdrive",
+            *(["/workspace"] if mode == "never" else []),
+        ]
+        sync = ws.mount("/workspace").sync
+        assert sync is not None and sync.mode == mode
+        assert (await ws.shell("echo host")).exit_code == 0
+        with pytest.raises(SyncModeNotImplementedError) as captured:
+            await ws.shell("python3 remote.py", machine="e2b")
+        assert (
+            captured.value.code,
+            captured.value.mode,
+            captured.value.prefix,
+        ) == ("sync_mode_not_implemented", mode, "/workspace")
+        for lookup in ("which", "type", "command -v"):
+            with pytest.raises(
+                SyncModeNotImplementedError, match=str(captured.value)
+            ):
+                await ws.shell(f"{lookup} unlikely_tool")
+        spools: set[ByteSpool] = set()
+        append = ByteSpool.append
+
+        async def track_spill(spool: ByteSpool, data: bytes) -> None:
+            await append(spool, data)
+            if spool.size > spool.memory_limit:
+                spools.add(spool)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ByteSpool, "append", track_spill)
+            try:
+                with pytest.raises(
+                    SyncModeNotImplementedError, match=str(captured.value)
+                ):
+                    await ws.shell("printf '%1100000s%d' x bad > /guest/note")
+                assert spools and all(spool.closed for spool in spools)
+            finally:
+                for spool in spools:
+                    await spool.close()
+        assert (await ws.shell("echo body > /workspace/input")).exit_code == 0
+        for line in (
+            "cp /workspace/input /guest/note",
+            "printf x | tee /guest/note",
+            ">> /guest/note; echo continued",
+            "cat < /guest/note",
+            "echo body > /guest/note",
+            "exec >> /guest/note",
+            "set -C; > /guest/note",
+        ):
+            with pytest.raises(
+                SyncModeNotImplementedError, match=str(captured.value)
+            ):
+                await ws.shell(line)
+        with pytest.raises(
+            SyncModeNotImplementedError, match=str(captured.value)
+        ):
+            await ws.vfs.stat("/guest/note")
+        guest = ws.mount("/guest").vfs
+        assert isinstance(guest, MachineVFS)
+        stream = guest.accessor.stream("e2b", "cat /guest/note", RuntimeError)
+        with pytest.raises(
+            SyncModeNotImplementedError, match=str(captured.value)
+        ):
+            await materialize(stream)
+        assert sandbox.connects == 0
+        assert sandbox.commands == []
+        assert sandbox.pipes == []
+        saved = await to_state_dict(ws)
+        restored = build_mount_args(saved, mounts=args["mounts"])
+        assert restored.mount_args["/workspace/"].sync == sync
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_sync_guard_refuses_search_before_connecting_to_either_machine(
+    tmp_path,
+):
+    first = SleepingMachine("mirage", name="first")
+    second = SleepingMachine("mirage", name="second")
+    for sandbox in (first, second):
+        sandbox.captures[:] = [EXTERNAL_COMMANDS]
+    ws = Workspace(
+        {
+            "/": "@first",
+            "/work": Mount(
+                SqlVFS(path=str(tmp_path / "work.db")), sync="never"
+            ),
+        },
+        machines=on(first)["machines"] | on(second)["machines"],
+    )
+    try:
+        with pytest.raises(SyncModeNotImplementedError) as captured:
+            await ws.shell("custom-tool")
+        assert (
+            captured.value.code,
+            captured.value.mode,
+            captured.value.prefix,
+        ) == (
+            "sync_mode_not_implemented",
+            "never",
+            "/work",
+        )
+        assert (first.connects, second.connects) == (0, 0)
+        assert (first.commands, second.commands) == ([], [])
+    finally:
+        await ws.close()
 
 
 FAKE_SSHFS = """#!/bin/sh

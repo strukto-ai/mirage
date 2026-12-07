@@ -134,6 +134,25 @@ describe('loadWorkspaceConfig', () => {
   it('rejects configs missing mounts', () => {
     expect(() => loadWorkspaceConfig({})).toThrow(/mounts/)
   })
+
+  it('keeps the interpolated mount sync input on the wire and normalizes it when loading', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-mount-sync-'))
+    try {
+      const file = join(dir, 'workspace.yaml')
+      writeFileSync(
+        file,
+        'mounts:\n  /work: {vfs: sql, config: {path: work.db}, sync: "${SYNC_MODE}"}\n',
+      )
+      const wire = checkWorkspaceConfigFile(file, { SYNC_MODE: 'never' })
+      expect(wire.mounts).toEqual({
+        '/work': { vfs: 'sql', config: { path: 'work.db' }, sync: 'never' },
+      })
+      const cfg = loadWorkspaceConfigFile(file, { SYNC_MODE: 'never' })
+      expect(cfg.mounts['/work']?.sync).toEqual({ mode: 'never', ignore: [], include: [] })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 const PROTECTED = {

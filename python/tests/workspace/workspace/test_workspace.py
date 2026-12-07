@@ -41,6 +41,7 @@ from mirage.policy.errors import PolicyError
 from mirage.types import (
     FileChangeKind,
     FileEvent,
+    Limit,
     MountBackend,
     MountMode,
     PathSpec,
@@ -51,11 +52,12 @@ from mirage.utils.ids import SeededIdSource, SystemIdSource
 from mirage.vfs.gdrive.config import GoogleDriveConfig
 from mirage.vfs.gdrive.gdrive import GoogleDriveVFS
 from mirage.vfs.ram import RAMVFS
+from mirage.vfs.sql import SqlVFS
 from mirage.workspace import Session, Workspace
 from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.shell_execution import ShellExecution
-from mirage.workspace.snapshot import apply_state_dict, read_tar
+from mirage.workspace.snapshot import apply_state_dict, read_tar, to_state_dict
 from mirage.workspace.store import RAMWorkspaceStateStore
 
 SEED_5_IDS = [
@@ -91,6 +93,125 @@ def _seeded() -> Workspace:
         {"/repo/": RAMVFS()}, mode=MountMode.WRITE, profiles=PROFILES
     )
     return ws
+
+
+@pytest.mark.asyncio
+async def test_synced_profile_preflight_leaves_supplied_vfs_unchanged(
+    tmp_path,
+):
+    vfs = SqlVFS(path=str(tmp_path / "repo.db"))
+    walk_limit = vfs.walk_limit
+    mount = Mount(
+        vfs, sync="never", command_limits={"@all": Limit(walk_limit=17)}
+    )
+    try:
+        with pytest.raises(
+            ValueError, match="hide is incompatible with synced mount"
+        ):
+            Workspace({"/repo": mount}, profiles=PROFILES)
+        assert vfs.walk_limit == walk_limit
+    finally:
+        await vfs.close()
+
+
+@pytest.mark.asyncio
+async def test_synced_mount_checks_effective_session_profile(tmp_path):
+    vfs = SqlVFS(path=str(tmp_path / "repo.db"))
+    ws = Workspace({"/repo": Mount(vfs, sync="never")}, profiles={"agent": {}})
+    try:
+        with pytest.raises(
+            ValueError, match="hide is incompatible with synced mount"
+        ):
+            ws.create_session(
+                "hidden", profile="agent", permissions=PROFILES["reviewer"]
+            )
+        with pytest.raises(
+            ValueError, match="mode cap is incompatible with synced mount"
+        ):
+            ws.create_session("limited", mounts={"/repo/": "read"})
+        session = ws.create_session(
+            "valid", permissions={"paths": {"hide": ["/elsewhere"]}}
+        )
+        with pytest.raises(
+            ValueError, match="hide is incompatible with synced mount"
+        ):
+            await ws.set_session_profile("valid", PROFILES["reviewer"])
+        assert [entry.session_id for entry in ws.list_sessions()] == [
+            ws.default_session_id,
+            "valid",
+        ]
+        assert session.visibility.paths is not None
+        assert session.visibility.paths.paths == ("/elsewhere",)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_session_hydration_refuses_incompatible_sync_before_landing_records(
+    tmp_path,
+):
+    store = RAMNamespaceStore()
+    source = Workspace({"/repo": RAMVFS()}, session_store=store)
+    try:
+        source.create_session("guarded", profile=PROFILES["reviewer"])
+        await source.flush_sessions()
+        vfs = SqlVFS(path=str(tmp_path / "repo.db"))
+        target = Workspace(
+            {"/repo": Mount(vfs, sync="never")}, session_store=store
+        )
+        try:
+            with pytest.raises(
+                ValueError, match="hide is incompatible with synced mount"
+            ):
+                await target.ensure_sessions_loaded()
+            assert [entry.session_id for entry in target.list_sessions()] == [
+                target.default_session_id
+            ]
+        finally:
+            await target.close()
+    finally:
+        await source.close()
+
+
+@pytest.mark.asyncio
+async def test_snapshot_sync_preflight_preserves_live_sessions_and_vfs(
+    tmp_path,
+):
+    source = Workspace({"/repo": RAMVFS()})
+    try:
+        source.create_session("guarded", mounts={"/repo": "read"})
+        saved = await to_state_dict(source)
+    finally:
+        await source.close()
+    next(entry for entry in saved["mounts"] if entry["prefix"] == "/repo/")[
+        "sync"
+    ] = "never"
+
+    vfs = SqlVFS(path=str(tmp_path / "repo.db"))
+    mount = Mount(
+        vfs, sync="never", command_limits={"@all": Limit(walk_limit=17)}
+    )
+    walk_limit = vfs.walk_limit
+    try:
+        with pytest.raises(
+            ValueError, match="mode cap is incompatible with synced mount"
+        ):
+            await Workspace._from_state(saved, mounts={"/repo": mount})
+        assert vfs.walk_limit == walk_limit
+        target = Workspace({"/repo": mount})
+        try:
+            default_id = target.default_session_id
+            with pytest.raises(
+                ValueError, match="mode cap is incompatible with synced mount"
+            ):
+                await apply_state_dict(target, saved)
+            assert [entry.session_id for entry in target.list_sessions()] == [
+                default_id
+            ]
+        finally:
+            await target.close()
+    finally:
+        await vfs.close()
 
 
 async def _seed(ws: Workspace) -> None:

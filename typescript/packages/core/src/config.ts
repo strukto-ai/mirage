@@ -43,16 +43,26 @@ import {
 import { statedProcesses } from './execution/process/config.ts'
 import { BIN_PREFIX } from './shell/constants.ts'
 import type { MachineHandle } from './machine/handle.ts'
+import { checkMountSync } from './machine/sync/config.ts'
+import type { MountSyncConfig } from './machine/sync/types.ts'
+import {
+  validateMountedSync,
+  validateSyncMachine,
+  validateSyncPrefixes,
+  validateSyncProfile,
+  validateSyncStorage,
+} from './machine/sync/validation.ts'
 import { validateDocument } from './rs/document.ts'
 import { Runtime } from './runtime/base.ts'
 import type { RuntimeOptions } from './runtime/config.ts'
-import { IN_PROCESS } from './runtime/constants.ts'
+import { HOST, IN_PROCESS, REMOTE } from './runtime/constants.ts'
 import { buildEntry } from './runtime/table.ts'
 import { ScriptSource } from './runtime/types.ts'
 import { EnvVar, SecretSource, type EnvEntries, type SecretEntries } from './secrets/config.ts'
 import {
   configHoldsPointer,
   fetchedValues,
+  isConfigPointer,
   resolveConfigSecrets,
   resolveSourcesFor,
 } from './secrets/sources.ts'
@@ -81,7 +91,7 @@ import type { WorkspaceOptions } from './workspace/workspace/workspace.ts'
 import type { BaseVFS } from './vfs/base.ts'
 import { HISTORY_PREFIX } from './vfs/history/history.ts'
 import { MACHINE_MARK } from './vfs/machine/constants.ts'
-import { DEV_PREFIX } from './workspace/mount/registry.ts'
+import { DEV_PREFIX, logger as mountLogger } from './workspace/mount/registry.ts'
 
 function coerceMountMode(value: string | undefined, fallback: MountMode): MountMode {
   if (value === undefined) return fallback
@@ -138,11 +148,14 @@ async function loadRuntimeClass(
  *
  * @param machines each entry by name: its `provider`, what it captures and how to reach it.
  * @param sources the sources a pointer in an entry reads from.
+ * @param host the config loader's runtime.
+ * @param synced the SQL mount sync declarations.
  */
 async function buildMachines(
   machines: Record<string, Record<string, unknown>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   host: ConfigHost,
+  synced: readonly MountSyncConfig[],
 ): Promise<Record<string, MachineHandle | Runtime>> {
   const out = Object.create(null) as Record<string, MachineHandle | Runtime>
   for (const [name, entry] of Object.entries(machines)) {
@@ -154,6 +167,9 @@ async function buildMachines(
           ? { ...read, runtime: await loadRuntimeClass(ref, host) }
           : read
       const [handle, runtime] = buildEntry(name, spec)
+      if (handle !== null && isConfigPointer(entry.mountType)) {
+        validateSyncMachine(name, handle.config.mountType, synced)
+      }
       out[name] = handle ?? runtime
     } catch (err) {
       // A check that quotes the value it refused would hand back a secret
@@ -230,7 +246,7 @@ function validateReadBlock(prefix: string, block: Record<string, unknown>): void
  * Reject any key no Python config model declares, before normalization
  * folds snake_case into camelCase and the distinction is gone.
  */
-function validateConfigKeys(raw: Record<string, unknown>): void {
+function validateConfigKeys(raw: Record<string, unknown>): ReadonlyMap<string, MountSyncConfig> {
   validateDocument('config', raw, 'config')
   parseCommandLimits(raw.command_limits)
   if (raw.max_body_bytes !== undefined && raw.max_body_bytes !== null) {
@@ -258,6 +274,7 @@ function validateConfigKeys(raw: Record<string, unknown>): void {
   // refuses a bad value before it POSTs the document to the daemon.
   if (raw.read !== undefined && raw.read !== null) resolveReadSpec(raw.read, undefined)
   if (raw.write !== undefined && raw.write !== null) coerceWritePolicy(raw.write)
+  const synced = new Map<string, MountSyncConfig>()
   if (isPlainObject(raw.mounts)) {
     for (const [prefix, block] of Object.entries(raw.mounts)) {
       if (!isPlainObject(block)) throw new Error(`mount \`${prefix}\` must be a mapping`)
@@ -268,8 +285,18 @@ function validateConfigKeys(raw: Record<string, unknown>): void {
       validateReadBlock(prefix, block)
       if (block.write !== undefined && block.write !== null) coerceWritePolicy(block.write)
       parseCommandLimits(block.command_limits)
+      if (block.sync !== undefined) {
+        const sync = checkMountSync(block.sync, `mount '${prefix}': sync`)
+        if (block.vfs !== VFSName.SQL) throw new Error(`mount '${prefix}': sync requires vfs: sql`)
+        validateSyncStorage(prefix, block.config)
+        synced.set(prefix, sync)
+      }
     }
   }
+  const roots = validateSyncPrefixes(
+    isPlainObject(raw.mounts) ? Object.keys(raw.mounts) : [],
+    synced,
+  )
   if (isPlainObject(raw.clis)) {
     for (const [name, block] of Object.entries(raw.clis)) {
       if (!isPlainObject(block)) throw new Error(`cli \`${name}\` must be a mapping`)
@@ -314,12 +341,17 @@ function validateConfigKeys(raw: Record<string, unknown>): void {
     for (const [name, doc] of Object.entries(parseProfiles(raw.profiles))) {
       const key = folderMountKey(doc, mounts)
       if (key !== null) throw new Error(`profile ${name}: mounts key ${key} is not a mount`)
+      validateSyncProfile(name, doc, roots)
     }
   }
   if (raw.machines !== undefined && raw.machines !== null) {
     if (!isPlainObject(raw.machines)) throw new Error('config `machines` must be a mapping')
+    const declarations = [...synced.values()]
     for (const [name, entry] of Object.entries(raw.machines)) {
       if (!isPlainObject(entry)) throw new Error(`machine \`${name}\` must be a mapping`)
+      if (entry.provider !== HOST && entry.provider !== IN_PROCESS && entry.provider !== REMOTE) {
+        validateSyncMachine(name, entry.mount_type ?? entry.mountType, declarations)
+      }
     }
   }
   if (raw.route_policy !== undefined && raw.route_policy !== null) {
@@ -382,6 +414,7 @@ function validateConfigKeys(raw: Record<string, unknown>): void {
       }
     }
   }
+  return synced
 }
 
 // Workspace YAML uses Python's snake_case keys (default_session_id, the
@@ -392,19 +425,28 @@ function validateConfigKeys(raw: Record<string, unknown>): void {
 // (aws_access_key_id, ...) are consumed downstream as-is, and
 // command_limits is parsed separately. The mounts map is rebuilt, as
 // the store block is, rather than edited.
-export function normalizeConfigKeys(raw: Record<string, unknown>): Record<string, unknown> {
+export function normalizeConfigKeys(
+  raw: Record<string, unknown>,
+  synced: ReadonlyMap<string, MountSyncConfig>,
+): WorkspaceConfig {
   const out = camelizeKeys(raw)
   if (isPlainObject(out.io)) out.io = camelizeKeys(out.io)
   if (isPlainObject(out.cache)) out.cache = camelizeKeys(out.cache)
   if (isPlainObject(out.index)) out.index = camelizeKeys(out.index)
   if (isPlainObject(out.mounts)) {
     out.mounts = Object.fromEntries(
-      Object.entries(expandMounts(out.mounts)).map(([prefix, block]) => [
-        prefix,
-        isPlainObject(block) && isPlainObject(block.index)
-          ? { ...block, index: camelizeKeys(block.index) }
-          : block,
-      ]),
+      Object.entries(expandMounts(out.mounts)).map(([prefix, block]) => {
+        if (!isPlainObject(block)) return [prefix, block]
+        const sync = synced.get(prefix)
+        return [
+          prefix,
+          {
+            ...block,
+            ...(isPlainObject(block.index) ? { index: camelizeKeys(block.index) } : {}),
+            ...(sync === undefined ? {} : { sync }),
+          },
+        ]
+      }),
     )
   }
   if (isPlainObject(out.store)) {
@@ -434,7 +476,7 @@ export function normalizeConfigKeys(raw: Record<string, unknown>): Record<string
       }),
     )
   }
-  return out
+  return out as unknown as WorkspaceConfig
 }
 
 /**
@@ -533,6 +575,7 @@ export interface MountBlock {
   vfs: string
   mode?: string
   config?: Record<string, unknown>
+  sync?: MountSyncConfig
   command_limits?: Record<string, Record<string, unknown>>
   /** workspace (default), fuse, or fskit. Mirrors Python's MountBlock.backend. */
   backend?: string
@@ -739,6 +782,14 @@ export function checkWorkspaceConfig(
   source: Record<string, unknown>,
   env?: Record<string, string> | null,
 ): Record<string, unknown> {
+  return prepareWorkspaceConfig(source, env).document
+}
+
+/** Keep the checked wire document and parsed sync settings for the loader. */
+export function prepareWorkspaceConfig(
+  source: Record<string, unknown>,
+  env?: Record<string, string> | null,
+): { document: Record<string, unknown>; synced: ReadonlyMap<string, MountSyncConfig> } {
   const raw = { ...source }
   const interpolated = env === null ? raw : interpolateEnv(raw, env ?? readProcessEnv())
   const mounts = interpolated.mounts
@@ -747,8 +798,8 @@ export function checkWorkspaceConfig(
   }
   const checked = { ...interpolated, mounts: expandMounts(mounts) }
   checkMountMachines(checked)
-  validateConfigKeys(checked)
-  return interpolated
+  const synced = validateConfigKeys(checked)
+  return { document: interpolated, synced }
 }
 
 /** Expand a machine mount shorthand for validation and runtime construction. */
@@ -800,7 +851,8 @@ export function loadWorkspaceConfig(
   source: Record<string, unknown>,
   env?: Record<string, string> | null,
 ): WorkspaceConfig {
-  return normalizeConfigKeys(checkWorkspaceConfig(source, env)) as unknown as WorkspaceConfig
+  const { document, synced } = prepareWorkspaceConfig(source, env)
+  return normalizeConfigKeys(document, synced)
 }
 
 function buildIndexConfig(block: IndexBlock | null | undefined): IndexConfig | undefined {
@@ -837,6 +889,17 @@ export async function configToWorkspaceArgs(
   const defaultWrite = coerceWritePolicy(cfg.write)
   const mounts: Record<string, Mount> = {}
   const kernelMounts: Record<string, [MountBackend, string | undefined]> = {}
+  const synced = Object.values(cfg.mounts).flatMap(({ sync }) => (sync === undefined ? [] : [sync]))
+  const closeMounts = async (unplaced?: BaseVFS): Promise<void> => {
+    const backends = Object.values(mounts).map(({ vfs }) => vfs)
+    if (unplaced !== undefined) backends.push(unplaced)
+    const results = await Promise.allSettled(backends.map(async (vfs) => vfs.close()))
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        mountLogger.debug?.(`closing a mount after config refusal: ${String(result.reason)}`)
+      }
+    }
+  }
   // Built before the mounts, because a mount's config may point at one:
   // `resolveConfigSecrets` inside `buildVfs` fetches through these.
   const blocks = [...Object.values(cfg.mounts), ...Object.values(cfg.clis ?? {})]
@@ -846,6 +909,14 @@ export async function configToWorkspaceArgs(
   ])
   for (const [prefix, block] of Object.entries(cfg.mounts)) {
     const r = await host.buildVfs(block.vfs, block.config ?? {}, sources)
+    if (block.sync !== undefined) {
+      try {
+        validateMountedSync(prefix, r)
+      } catch (error) {
+        await closeMounts(r)
+        throw error
+      }
+    }
     const m = coerceMountMode(block.mode, wsMode)
     // Already validated by the sync entry point (validateReadBlock).
     const read = block.read === undefined ? defaultRead : resolveReadSpec(block.read, block.ttl)
@@ -861,6 +932,7 @@ export async function configToWorkspaceArgs(
       commandLimits: parseCommandLimits(block.command_limits),
       vfsRef: block.vfs,
       ...(mountIndex !== undefined ? { index: mountIndex } : {}),
+      ...(block.sync !== undefined ? { sync: block.sync } : {}),
     })
     const backend = (block.backend ?? MountBackend.WORKSPACE) as MountBackend
     if (KERNEL_BACKENDS.includes(backend)) kernelMounts[prefix] = [backend, block.mountpoint]
@@ -888,10 +960,15 @@ export async function configToWorkspaceArgs(
   } finally {
     if (rule !== null && rule !== bound) await host.releaseNetwork(rule)
   }
-  const machines =
-    cfg.machines !== undefined && cfg.machines !== null
-      ? await buildMachines(cfg.machines, sources, host)
-      : undefined
+  let machines: Awaited<ReturnType<typeof buildMachines>> | undefined
+  if (cfg.machines != null) {
+    try {
+      machines = await buildMachines(cfg.machines, sources, host, synced)
+    } catch (error) {
+      if (synced.length > 0) await closeMounts()
+      throw error
+    }
+  }
   return {
     mounts,
     options: {

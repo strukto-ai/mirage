@@ -171,7 +171,7 @@ async function answer(
   links: NamespaceReader,
 ): Promise<MachineAnswer> {
   const done = await runtime
-    .handle()
+    .guestHandle()
     .lookUp(lookupLine(command, letters, name), envSnapshot(session))
   const lines: string[] = []
   for (const said of splitLines(decodeText(done.stdout))) {

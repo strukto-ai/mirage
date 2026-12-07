@@ -7184,6 +7184,50 @@ components:
                   redis: '#/components/schemas/RedisIndexBlock'
             - type: 'null'
           title: Index
+        sync:
+          description: Per-mount sync for persistent SQL storage. Phase 0 validates
+            declarations and refuses machine execution with a configured sync mode.
+            The ignore and include lists accept non-empty glob patterns that cannot begin
+            with an exclamation mark. The never mode accepts only empty lists and requires
+            a machine mount_type of mirage or both. The planned never mode uses a lazy
+            read-only store base through mirage-fuse, keeps writes on the machine, and
+            routes dirty prefixes to the machine.
+          oneOf:
+            - type: string
+              enum: [lifecycle, command, never]
+            - type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  enum: [lifecycle, command]
+                ignore:
+                  type: array
+                  items:
+                    type: string
+                    pattern: '^[^!]'
+                include:
+                  type: array
+                  items:
+                    type: string
+                    pattern: '^[^!]'
+            - type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode:
+                  const: never
+                ignore:
+                  type: array
+                  maxItems: 0
+                  items:
+                    type: string
+                include:
+                  type: array
+                  maxItems: 0
+                  items:
+                    type: string
       additionalProperties: false
       type: object
       required:
