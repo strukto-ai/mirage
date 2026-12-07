@@ -12,9 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import contextlib
 import itertools
 import logging
 import os
+import re
 import sqlite3
 import threading
 from collections.abc import Sequence
@@ -47,18 +49,69 @@ LOCKED_OWNER_PRAGMAS = frozenset(
     {"locking_mode", "journal_mode", "synchronous"}
 )
 
+with contextlib.closing(sqlite3.connect(":memory:")) as _probe_conn:
+    _SQLITE_USES_URI = any(
+        row[0] == "USE_URI"
+        for row in _probe_conn.execute("PRAGMA compile_options").fetchall()
+    )
+
 
 def _canonical_location(path: str) -> str:
     return os.path.realpath(path)
 
 
-def _backing_identity(path: str, location: str) -> str:
-    if path == ":memory:":
+def _decode_pct(text: str) -> str:
+    return re.sub(
+        r"(?:%[0-9a-fA-F]{2})+",
+        lambda m: bytes.fromhex(m.group(0).replace("%", "")).decode(
+            "utf-8", errors="replace"
+        ),
+        text,
+    )
+
+
+def _file_uri_target(path: str) -> str | None:
+    uri = path[5:].split("#", 1)[0]
+    raw, _, query = uri.partition("?")
+    if query:
+        mode: str | None = None
+        vfs: str | None = None
+        for pair in query.split("&"):
+            if "=" not in pair:
+                continue
+            key, _, val = pair.partition("=")
+            dkey = _decode_pct(key)
+            if dkey == "mode":
+                mode = _decode_pct(val)
+            elif dkey == "vfs":
+                vfs = _decode_pct(val)
+        if mode == "memory" or vfs == "memdb":
+            return None
+    decoded = _decode_pct(raw).split("\0", 1)[0]
+    if decoded in ("", ":memory:", "//", "//localhost"):
+        return None
+    if decoded.startswith("//localhost/"):
+        decoded = decoded[len("//localhost") :]
+    return _canonical_location(decoded)
+
+
+def _backing_identity(
+    path: str, location: str, opened_path: str | None
+) -> str:
+    if path == ":memory:" or opened_path == "":
         return location
+    target = opened_path
+    if target is None:
+        if _SQLITE_USES_URI and path.startswith("file:"):
+            target = _file_uri_target(path)
+            if target is None:
+                return location
+        else:
+            target = _canonical_location(path)
     try:
-        st = os.stat(location)
+        st = os.stat(target)
     except (FileNotFoundError, NotADirectoryError):
-        return f"path:{location}"
+        return f"path:{target}"
     return f"inode:{st.st_dev}:{st.st_ino}"
 
 
@@ -117,24 +170,25 @@ def _safe_rollback(db: sqlite3.Connection) -> None:
         )
 
 
-def _lock_owner_pragmas(db: sqlite3.Connection) -> None:
-    def authorize(
-        action: int,
-        arg1: str | None,
-        arg2: str | None,
-        _dbname: str | None,
-        _source: str | None,
-    ) -> int:
-        if (
-            action == sqlite3.SQLITE_PRAGMA
-            and arg2 is not None
-            and arg1 is not None
-            and arg1.lower() in LOCKED_OWNER_PRAGMAS
-        ):
-            return sqlite3.SQLITE_DENY
-        return sqlite3.SQLITE_OK
+def _authorize_owner_pragma(
+    action: int,
+    arg1: str | None,
+    arg2: str | None,
+    _dbname: str | None,
+    _source: str | None,
+) -> int:
+    if (
+        action == sqlite3.SQLITE_PRAGMA
+        and arg2 is not None
+        and arg1 is not None
+        and arg1.lower() in LOCKED_OWNER_PRAGMAS
+    ):
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
 
-    db.set_authorizer(authorize)
+
+def _lock_owner_pragmas(db: sqlite3.Connection) -> None:
+    db.set_authorizer(_authorize_owner_pragma)
 
 
 def _bootstrap_owner(
@@ -195,7 +249,7 @@ class SqliteDriver:
 
     The file opens on the first statement, so building a mount never
     touches the disk. ``:memory:`` holds the database in this driver
-    alone. ``location`` is the file's canonical path, or ``:memory:#n``,
+    alone. ``location`` is the file's absolute path, or ``:memory:#n``,
     one per driver. When ``owner`` is true, opening proves exclusive
     ownership with a bootstrap write under verified journal and
     synchronous durability settings and exposes ``exclusive = True``
@@ -231,9 +285,11 @@ class SqliteDriver:
         self._location = (
             f":memory:#{next(_memories)}"
             if path == ":memory:"
-            else _canonical_location(path)
+            else os.path.abspath(path)
         )
+        self._open_target = _canonical_location(path) if owner else path
         self._db: sqlite3.Connection | None = None
+        self._opened_path: str | None = None
         self._closed = False
         self._lock = threading.Lock()
 
@@ -266,34 +322,55 @@ class SqliteDriver:
     @property
     def backing_id(self) -> str:
         """Stable OS backing key (dev+inode if present, else canonical path)."""
-        return _backing_identity(self.path, self._location)
+        return _backing_identity(
+            self._open_target if self._owner else self.path,
+            self._location,
+            self._opened_path,
+        )
 
     def _open(self) -> sqlite3.Connection:
         if self._owner and self._closed:
             raise RuntimeError("SqliteDriver is closed")
         if self._db is None:
+            if self._owner:
+                try:
+                    if os.stat(self._open_target).st_nlink > 1:
+                        raise RuntimeError(
+                            "SqliteDriver owner mode refuses multiply linked "
+                            "(hardlinked) files"
+                        )
+                except FileNotFoundError:
+                    pass
             # Autocommit, so a lone statement lands at once and batch
             # holds its own BEGIN and COMMIT.
             db = sqlite3.connect(
-                self._location if self._owner else self.path,
+                self._open_target,
                 check_same_thread=False,
                 isolation_level=None,
             )
             db.row_factory = sqlite3.Row
-            if self._owner:
-                try:
+            opened_path: str | None = None
+            try:
+                if self._owner:
                     _bootstrap_owner(
                         db, self._busy_timeout_ms, self._journal_mode
                     )
-                except BaseException:
-                    try:
-                        db.close()
-                    except sqlite3.Error as close_err:
-                        logger.debug(
-                            "sqlite: close failed after owner bootstrap error: %s",
-                            close_err,
-                        )
-                    raise
+                if self.path != ":memory:":
+                    opened_path = ""
+                    for row in db.execute("PRAGMA database_list").fetchall():
+                        if row["name"] == "main" and row["file"]:
+                            opened_path = _canonical_location(str(row["file"]))
+                            break
+            except BaseException:
+                try:
+                    db.close()
+                except sqlite3.Error as close_err:
+                    logger.debug(
+                        "sqlite: close failed after open error: %s",
+                        close_err,
+                    )
+                raise
+            self._opened_path = opened_path
             self._db = db
         return self._db
 
@@ -337,6 +414,7 @@ class SqliteDriver:
         with self._lock:
             if self._owner:
                 self._closed = True
+            self._opened_path = None
             if self._db is not None:
                 self._db.close()
                 self._db = None

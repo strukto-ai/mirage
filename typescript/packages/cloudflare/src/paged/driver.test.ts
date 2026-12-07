@@ -373,6 +373,19 @@ describe('the paged sql driver of a Durable Object', () => {
     } finally {
       await nullDriver.close()
     }
+
+    // A callable storage.sync() that returns non-Promise (e.g. undefined) must fail activation.
+    const badSync = Object.assign(new ObjectStorage(), {
+      sync: () => undefined as unknown as Promise<void>,
+    })
+    const badDriver = await open(badSync)
+    try {
+      await expect(activateSyncDriver('/work', badDriver)).rejects.toThrow(
+        'storage.sync() must return a Promise',
+      )
+    } finally {
+      await badDriver.close()
+    }
   })
 
   it('orders flush() before outer storage.sync(), gates ACK on pending confirmation, and propagates failures', async () => {
@@ -462,6 +475,26 @@ describe('the paged sql driver of a Durable Object', () => {
     }
 
     await expect(driver.sync()).rejects.toThrow('the paged database is closed')
+    expect(driver.exclusive).toBe(false)
+
+    // Closing while storage.sync() is pending causes activateSyncDriver() to reject.
+    let releaseCloseGate: (() => void) | null = null
+    const closeRaceStorage: ObjectStorage & DurableObjectSyncStorageLike = Object.assign(
+      new ObjectStorage(),
+      {
+        sync(): Promise<void> {
+          return new Promise<void>((resolve) => {
+            releaseCloseGate = resolve
+          })
+        },
+      },
+    )
+    const closingDriver = await open(closeRaceStorage, { namespace: '/close-race' })
+    const activating = activateSyncDriver('/close-race', closingDriver)
+    await Promise.resolve()
+    await closingDriver.close()
+    ;(releaseCloseGate as (() => void) | null)?.()
+    await expect(activating).rejects.toThrow('exclusive SQLite driver')
   })
 
   it('snapshots namespace options before awaiting open and rejects lone surrogates before touching storage', async () => {
@@ -470,6 +503,24 @@ describe('the paged sql driver of a Durable Object', () => {
     expect(
       storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table'").toArray(),
     ).toEqual([])
+
+    let nsReads = 0
+    const protoOpts = Object.create({
+      get wasm() {
+        return wasm
+      },
+      get namespace() {
+        nsReads += 1
+        return nsReads === 1 ? '/proto' : undefined
+      },
+    }) as PagedSqlOptions
+    const protoDriver = await DurableObjectPagedSqlDriver.open(storage, protoOpts)
+    try {
+      expect(nsReads).toBe(1)
+      expect(protoDriver.location).toContain('_ns_')
+    } finally {
+      await protoDriver.close()
+    }
 
     const mutable: { wasm: WebAssembly.Module; namespace: string } = { wasm, namespace: '/a' }
     const opening = DurableObjectPagedSqlDriver.open(storage, mutable)
@@ -547,6 +598,28 @@ describe('the paged sql driver of a Durable Object', () => {
           { wasm, namespace: '/work' },
         ),
       ).rejects.toThrow('already open on this storage')
+
+      // A storage whose `sql` getter returns a fresh wrapper on every access still guards `storage`.
+      const backing = new ObjectStorage()
+      const getterStorage = {
+        get sql() {
+          return {
+            exec: (query: string, ...bindings: unknown[]) => backing.sql.exec(query, ...bindings),
+          }
+        },
+        transactionSync: <T>(fn: () => T) => backing.transactionSync(fn),
+      }
+      const getterDriver = await DurableObjectPagedSqlDriver.open(getterStorage, {
+        wasm,
+        namespace: '/getter',
+      })
+      try {
+        await expect(
+          DurableObjectPagedSqlDriver.open(getterStorage, { wasm, namespace: '/getter' }),
+        ).rejects.toThrow('already open on this storage')
+      } finally {
+        await getterDriver.close()
+      }
 
       // Writes in each namespace stay isolated and can be flushed/synced independently.
       await lines(rootDb, ['printf default > /s/file'])

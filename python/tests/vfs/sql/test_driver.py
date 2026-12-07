@@ -106,7 +106,7 @@ def test_owner_option_validation_and_non_owner_sync(tmp_path: Path) -> None:
         plain.close()
 
 
-def test_aliases_resolve_for_location_and_backing_validation(
+def test_aliases_resolve_for_backing_validation_while_location_stays_abspath(
     tmp_path: Path,
 ) -> None:
     real_dir = tmp_path / "real"
@@ -114,26 +114,40 @@ def test_aliases_resolve_for_location_and_backing_validation(
     nested_dir.mkdir(parents=True)
     link_dir = tmp_path / "link-dir"
     os.symlink(nested_dir, link_dir)
-    target = real_dir / "store.db"
+    target = real_dir / "café.db"
     link_file = tmp_path / "alias.db"
     os.symlink(target, link_file)
 
     a = SqliteDriver(str(target))
-    b = SqliteDriver(str(real_dir / "." / ".." / "real" / "store.db"))
+    b = SqliteDriver(str(real_dir / "." / ".." / "real" / "café.db"))
     c = SqliteDriver(str(link_file))
-    d_before = SqliteDriver(str(link_dir / ".." / "store.db"))
-    assert a.location == b.location == c.location == d_before.location
+    d_before = SqliteDriver(str(link_dir / ".." / "café.db"))
+    assert a.location == os.path.abspath(str(target))
+    assert a.location == b.location
+    assert c.location == os.path.abspath(str(link_file))
+    assert a.backing_id == b.backing_id == c.backing_id == d_before.backing_id
 
-    sqlite3.connect(str(target)).close()
-    d_after = SqliteDriver(str(link_dir / ".." / "store.db"))
-    assert d_after.location == a.location
+    # Owner mode opened via `link_dir/../café.db` opens `real_dir/café.db`.
+    via_symlink = SqliteDriver(str(link_dir / ".." / "café.db"), owner=True)
+    try:
+        via_symlink.sync()
+        assert via_symlink.backing_id == a.backing_id
+    finally:
+        via_symlink.close()
+
+    d_after = SqliteDriver(str(link_dir / ".." / "café.db"))
+    assert d_after.backing_id == a.backing_id
 
     hardlink = tmp_path / "hardlink.db"
     os.link(target, hardlink)
+    hardlinked_owner = SqliteDriver(str(hardlink), owner=True)
+    with pytest.raises(RuntimeError, match="multiply linked"):
+        hardlinked_owner.sync()
+    hardlinked_owner.close()
     owner = SqliteDriver(str(target), owner=True)
     hardlink_driver = SqliteDriver(str(hardlink))
     lifecycle = check_mount_sync("lifecycle")
-    for alias in (hardlink_driver, d_after):
+    for alias in (c, hardlink_driver, d_after):
         with pytest.raises(
             ValueError,
             match="shares a SQL database backing with synced mount '/work'",
@@ -293,6 +307,7 @@ async def test_exclusive_owner_lifecycle_authorizer_rollback_and_reopen(
         finally:
             external.close()
 
+        os.unlink(hardlink_path)
         reopened = SqliteDriver(
             str(db_path),
             owner=True,
@@ -387,9 +402,15 @@ def test_cross_process_contention_and_sigkill_lock_release(
             """
 import sys, time
 from mirage.vfs.sql.driver import SqliteDriver
+from mirage.vfs.sql.types import SqlStatement
 driver = SqliteDriver(
     sys.argv[1], owner=True, busy_timeout_ms=0, journal_mode=sys.argv[2]
 )
+driver.sync()
+driver.batch([
+    SqlStatement("CREATE TABLE persisted (v TEXT)"),
+    SqlStatement("INSERT INTO persisted VALUES (?)", ("survived-sigkill",)),
+])
 driver.sync()
 print("LOCKED", flush=True)
 time.sleep(60)
@@ -455,6 +476,9 @@ print("|".join(out))
 
             driver.sync()
             assert driver.exclusive is True
+            assert driver.query("SELECT v FROM persisted") == [
+                {"v": "survived-sigkill"}
+            ]
         finally:
             driver.close()
     finally:

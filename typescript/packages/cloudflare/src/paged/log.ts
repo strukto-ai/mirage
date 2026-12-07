@@ -42,6 +42,9 @@ const KEY_COLUMNS = 128
  */
 export function pageLogTableName(namespace?: string): string {
   if (namespace === undefined) return DEFAULT_PAGE_LOG_TABLE
+  if (typeof namespace !== 'string') {
+    throw new TypeError('paged sql namespace must be a string')
+  }
   if (namespace.length === 0) {
     throw new Error('paged sql namespace must not be empty')
   }
@@ -59,8 +62,6 @@ export function pageLogTableName(namespace?: string): string {
 export interface PageLogOptions {
   /** Optional isolated namespace so one Durable Object can host independent paged databases. */
   readonly namespace?: string
-  /** Pre-validated backing table name, when already derived by the caller. */
-  readonly table?: string
   /** The most bytes of rows read back that stay in memory. */
   readonly cacheBytes?: number
   /** The most bytes of changed pages held before the oldest are written out. */
@@ -168,7 +169,7 @@ export class PageLog {
     private readonly storage: DurableObjectStorageLike,
     options: PageLogOptions = {},
   ) {
-    this.table = options.table ?? pageLogTableName(options.namespace)
+    this.table = pageLogTableName(options.namespace)
     this.cacheBytes = options.cacheBytes ?? 8 << 20
     this.spillBytes = options.spillBytes ?? 6 << 20
     this.columnPages = options.columnPages ?? 5

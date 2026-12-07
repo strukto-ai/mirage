@@ -79,9 +79,9 @@ export function validateSyncStorage(prefix: string, config: unknown): void {
   throw new Error(`mount '${prefix}': sync requires persistent SQL storage`)
 }
 
-function backingKeyOf(driver: SqlDriver): string {
+function backingKeyOf(driver: SqlDriver): string | null {
   const backingId = (driver as SqlDriver & { readonly backingId?: unknown }).backingId
-  return typeof backingId === 'string' ? backingId : driver.location
+  return typeof backingId === 'string' ? backingId : null
 }
 
 /**
@@ -126,24 +126,40 @@ export function validateSyncBackings(
   if (synced.size === 0) return
   const syncedByDriver = new Map<SqlDriver, string>()
   const syncedByBacking = new Map<string, string>()
+  const syncedByLocation = new Map<string, string>()
+  const syncedNoBackingByLocation = new Map<string, string>()
   for (const stated of synced.keys()) {
     const vfs = mounts.get(stated)
     if (!(vfs instanceof SqlVFS)) continue
     const prefix = resolvePath(stated, '/')
     const driver = vfs.accessor.driver
     const backing = backingKeyOf(driver)
-    const owner = syncedByDriver.get(driver) ?? syncedByBacking.get(backing)
+    const owner =
+      syncedByDriver.get(driver) ??
+      (backing !== null
+        ? (syncedByBacking.get(backing) ?? syncedNoBackingByLocation.get(driver.location))
+        : syncedByLocation.get(driver.location))
     if (owner !== undefined) {
       throw new Error(`mounts '${owner}' and '${prefix}' share a synced SQL database backing`)
     }
     syncedByDriver.set(driver, prefix)
-    syncedByBacking.set(backing, prefix)
+    syncedByLocation.set(driver.location, prefix)
+    if (backing !== null) {
+      syncedByBacking.set(backing, prefix)
+    } else {
+      syncedNoBackingByLocation.set(driver.location, prefix)
+    }
   }
   for (const [stated, vfs] of mounts.entries()) {
     if (synced.has(stated) || !(vfs instanceof SqlVFS)) continue
     const prefix = resolvePath(stated, '/')
     const driver = vfs.accessor.driver
-    const owner = syncedByDriver.get(driver) ?? syncedByBacking.get(backingKeyOf(driver))
+    const backing = backingKeyOf(driver)
+    const owner =
+      syncedByDriver.get(driver) ??
+      (backing !== null
+        ? (syncedByBacking.get(backing) ?? syncedNoBackingByLocation.get(driver.location))
+        : syncedByLocation.get(driver.location))
     if (owner !== undefined) {
       throw new Error(
         `mount '${prefix}' shares a SQL database backing with synced mount '${owner}'`,

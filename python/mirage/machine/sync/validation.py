@@ -85,9 +85,9 @@ def validate_sync_storage(prefix: str, config: Mapping[str, Any]) -> None:
     raise ValueError(f"mount {prefix!r}: sync requires persistent SQL storage")
 
 
-def _backing_key_of(driver: SqlDriver) -> str:
+def _backing_key_of(driver: SqlDriver) -> str | None:
     backing_id = getattr(driver, "backing_id", None)
-    return backing_id if isinstance(backing_id, str) else driver.location
+    return backing_id if isinstance(backing_id, str) else None
 
 
 async def activate_sync_driver(
@@ -145,6 +145,8 @@ def validate_sync_backings(
         return
     synced_by_driver: dict[int, str] = {}
     synced_by_backing: dict[str, str] = {}
+    synced_by_location: dict[str, str] = {}
+    synced_no_backing_by_location: dict[str, str] = {}
     for stated in synced:
         vfs = mounts.get(stated)
         if not isinstance(vfs, SqlVFS):
@@ -153,8 +155,11 @@ def validate_sync_backings(
         driver = vfs.accessor.driver
         driver_id = id(driver)
         backing = _backing_key_of(driver)
-        owner = synced_by_driver.get(driver_id) or synced_by_backing.get(
-            backing
+        owner = synced_by_driver.get(driver_id) or (
+            synced_by_backing.get(backing)
+            or synced_no_backing_by_location.get(driver.location)
+            if backing is not None
+            else synced_by_location.get(driver.location)
         )
         if owner is not None:
             raise ValueError(
@@ -162,14 +167,22 @@ def validate_sync_backings(
                 "a synced SQL database backing"
             )
         synced_by_driver[driver_id] = prefix
-        synced_by_backing[backing] = prefix
+        synced_by_location[driver.location] = prefix
+        if backing is not None:
+            synced_by_backing[backing] = prefix
+        else:
+            synced_no_backing_by_location[driver.location] = prefix
     for stated, vfs in mounts.items():
         if stated in synced or not isinstance(vfs, SqlVFS):
             continue
         prefix = resolve_path(stated, "/")
         driver = vfs.accessor.driver
-        owner = synced_by_driver.get(id(driver)) or synced_by_backing.get(
-            _backing_key_of(driver)
+        backing = _backing_key_of(driver)
+        owner = synced_by_driver.get(id(driver)) or (
+            synced_by_backing.get(backing)
+            or synced_no_backing_by_location.get(driver.location)
+            if backing is not None
+            else synced_by_location.get(driver.location)
         )
         if owner is not None:
             raise ValueError(

@@ -340,6 +340,35 @@ async def test_activate_sync_driver_and_validate_backings(
                 {"/work": shared_vfs, "/alias": alias_vfs},
                 {"/work": lifecycle},
             )
+
+        # A wrapper exposing the same location without backing_id still collides.
+        class ForwardingWrapper(BaseFakeDriver):
+            location = shared_vfs.accessor.driver.location
+
+        with pytest.raises(
+            ValueError,
+            match="shares a SQL database backing with synced mount '/work'",
+        ):
+            validate_sync_backings(
+                {
+                    "/work": shared_vfs,
+                    "/wrapper": SqlVFS(driver=ForwardingWrapper()),
+                },
+                {"/work": lifecycle},
+            )
+
+        # Distinct databases with different backing_ids sharing one location pass.
+        class DistinctBackingDriver(BaseFakeDriver):
+            location = shared_vfs.accessor.driver.location
+            backing_id = "inode:999:999"
+
+        validate_sync_backings(
+            {
+                "/work": shared_vfs,
+                "/other": SqlVFS(driver=DistinctBackingDriver()),
+            },
+            {"/work": lifecycle, "/other": lifecycle},
+        )
     finally:
         await shared_vfs.close()
         await alias_vfs.close()

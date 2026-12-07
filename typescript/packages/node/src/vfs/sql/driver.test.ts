@@ -13,7 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { spawn, spawnSync } from 'node:child_process'
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -100,6 +108,20 @@ describe('SqliteDriver options, aliases, and non-owner mode', () => {
     expect(await queryPromise).toEqual([{ ok: 1 }])
     await closePromise
 
+    // Close racing a failing open handles the rejected open promise cleanly.
+    const failingOpen = new SqliteDriver(join(makeTempDir(), 'missing-dir', 'fail.db'))
+    const failQuery = failingOpen.query('SELECT 1')
+    const failClose = failingOpen.close()
+    await expect(failQuery).rejects.toThrow()
+    await failClose
+
+    // Close racing an in-flight owner open aborts before opening the database.
+    const racingOwner = new SqliteDriver(join(makeTempDir(), 'race.db'), { owner: true })
+    const raceSync = racingOwner.sync()
+    const raceClose = racingOwner.close()
+    await expect(raceSync).rejects.toThrow('SqliteDriver is closed')
+    await raceClose
+
     const plain = new SqliteDriver(join(makeTempDir(), 'plain.db'))
     try {
       expect(plain.exclusive).toBe(false)
@@ -109,39 +131,118 @@ describe('SqliteDriver options, aliases, and non-owner mode', () => {
     }
   })
 
-  it('resolves symlink, symlink-before-dotdot (existing and new), hardlink, and URI aliases for backing checks', () => {
+  it('keeps location as abspath and resolves symlink, hardlink, and UTF-8 URI aliases via backingId', async () => {
     const dir = makeTempDir()
     const realDir = join(dir, 'real')
     const nestedDir = join(realDir, 'nested')
     const linkDir = join(dir, 'link-dir')
     mkdirSync(nestedDir, { recursive: true })
     symlinkSync(nestedDir, linkDir)
-    const targetPath = join(realDir, 'store.db')
+    const targetPath = join(realDir, 'café.db')
     const linkFile = join(dir, 'alias.db')
     symlinkSync(targetPath, linkFile)
 
-    // Before creation: symlink-before-`..` resolves to realDir/store.db.
+    // `location` stays lexical abspath; `backingId` canonicalizes symlinks before and after creation.
     const a = new SqliteDriver(targetPath)
-    const b = new SqliteDriver(`${realDir}/./../real/store.db`)
+    const b = new SqliteDriver(`${realDir}/./../real/café.db`)
     const c = new SqliteDriver(linkFile)
-    const dBefore = new SqliteDriver(`${linkDir}/../store.db`)
+    const relLink = join(dir, 'rel-alias.db')
+    symlinkSync('real/café.db', relLink)
+    const cRel = new SqliteDriver(relLink)
+    const dBefore = new SqliteDriver(`${linkDir}/../café.db`)
+    const mem = new SqliteDriver()
+    expect(mem.backingId).toBe(mem.location)
+    expect(new SqliteDriver('nonexistent-relative-mirage.db').backingId).toContain('path:')
+    expect(a.location).toBe(targetPath)
     expect(a.location).toBe(b.location)
-    expect(a.location).toBe(c.location)
-    expect(a.location).toBe(dBefore.location)
+    expect(c.location).toBe(linkFile)
+    expect(a.backingId).toBe(b.backingId)
+    expect(c.backingId).toBe(a.backingId)
+    expect(cRel.backingId).toBe(a.backingId)
+    expect(dBefore.backingId).toBe(a.backingId)
 
-    // After creation: existing symlink-before-`..`, hardlink, and file: URI all map to one backing.
-    new DatabaseSync(targetPath).close()
-    const dAfter = new SqliteDriver(`${linkDir}/../store.db`)
-    expect(dAfter.location).toBe(a.location)
+    // Owner mode opened via `linkDir/../café.db` opens `realDir/café.db`, not `dir/café.db`.
+    const viaSymlinkOwner = new SqliteDriver(`${linkDir}/../café.db`, { owner: true })
+    try {
+      await viaSymlinkOwner.sync()
+      expect(viaSymlinkOwner.backingId).toBe(a.backingId)
+    } finally {
+      await viaSymlinkOwner.close()
+    }
 
+    const dAfter = new SqliteDriver(`${linkDir}/../café.db`)
     const hardlinkPath = join(dir, 'hardlink.db')
     linkSync(targetPath, hardlinkPath)
     const owner = new SqliteDriver(targetPath, { owner: true })
     const hardlink = new SqliteDriver(hardlinkPath)
-    const uriAlias = new SqliteDriver(`file:${targetPath}`)
+    const encodedUri = `file://localhost${join(realDir, 'caf%C3%A9.db')}?mode=ro#frag`
+    const uriAlias = new SqliteDriver(encodedUri)
+    const memUri = new SqliteDriver('file::memory:?cache=shared')
+    expect(memUri.backingId).toBe(memUri.location)
+    const modeMemUri = new SqliteDriver(`file:${targetPath}?mode=memory`)
+    expect(modeMemUri.backingId).toBe(modeMemUri.location)
+    // Later SQLite URI `mode=` parameter overrides an earlier `mode=memory`.
+    const overriddenModeUri = new SqliteDriver(`file:${targetPath}?mode=memory&mode=ro`)
+    expect(overriddenModeUri.backingId).toBe(a.backingId)
+    try {
+      await modeMemUri.query('SELECT 1')
+      expect(modeMemUri.backingId).toBe(modeMemUri.location)
+    } finally {
+      await modeMemUri.close()
+    }
+    // Missing DatabaseSync.setAuthorizer() (e.g. Node 22) fails closed before creating the DB file.
+    const noAuthPath = join(dir, 'no-auth.db')
+    const proto = DatabaseSync.prototype as unknown as { setAuthorizer?: unknown }
+    const savedAuth = Object.getOwnPropertyDescriptor(proto, 'setAuthorizer')
+    Object.defineProperty(proto, 'setAuthorizer', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    })
+    try {
+      const noAuthDriver = new SqliteDriver(noAuthPath, { owner: true })
+      await expect(noAuthDriver.sync()).rejects.toThrow(/setAuthorizer/)
+      expect(noAuthDriver.exclusive).toBe(false)
+      expect(existsSync(noAuthPath)).toBe(false)
+      await noAuthDriver.close()
+    } finally {
+      if (savedAuth !== undefined) Object.defineProperty(proto, 'setAuthorizer', savedAuth)
+    }
+    // Literal backslash on POSIX is part of the filename, not a directory separator.
+    const backslashPath = join(dir, 'data\\set.db')
+    expect(new SqliteDriver(backslashPath).backingId).toBe(
+      `path:${join(realpathSync(dir), 'data\\set.db')}`,
+    )
+    // Owner mode refuses multiply linked (hardlinked) files before bootstrapping.
+    const hardlinkedOwner = new SqliteDriver(hardlinkPath, { owner: true })
+    await expect(hardlinkedOwner.sync()).rejects.toThrow(/multiply linked/)
+    await hardlinkedOwner.close()
+
+    // SQLite URI with literal `%` (not valid percent-encoding) and bare file: URI without `?` resolve.
+    const pctPath = join(realDir, '100%_real.db')
+    new DatabaseSync(pctPath).close()
+    const pctPlain = new SqliteDriver(pctPath)
+    const pctUri = new SqliteDriver(`file:${pctPath}?mode=ro`)
+    const bareUri = new SqliteDriver(`file:${pctPath}`)
+    expect(pctUri.backingId).toBe(pctPlain.backingId)
+    expect(bareUri.backingId).toBe(pctPlain.backingId)
+    // ENOTDIR path (file treated as directory) falls back to `path:...` cleanly.
+    expect(new SqliteDriver(`${pctPath}/child.db`).backingId).toContain('path:')
+
     const lifecycle = checkMountSync('lifecycle')
 
-    for (const alias of [hardlink, uriAlias, dAfter]) {
+    expect(c.backingId).toBe(a.backingId)
+    expect(dAfter.backingId).toBe(a.backingId)
+    expect(uriAlias.backingId).toBe(a.backingId)
+    // Opening the UTF-8 percent-encoded file: URI resolves to the exact same backing file.
+    try {
+      await uriAlias.query('SELECT 1')
+      expect(uriAlias.backingId).toBe(a.backingId)
+    } finally {
+      await uriAlias.close()
+    }
+
+    for (const alias of [c, hardlink, uriAlias, dAfter]) {
       expect(() => {
         validateSyncBackings(
           new Map([
@@ -202,12 +303,18 @@ describe.each<[SqliteJournalMode, number]>([
       ])
       expect(typeof claim1?.value).toBe('string')
 
-      // Repeated sync() on an already-owned connection performs no extra write.
+      // Repeated sync() on an already-owned connection performs no extra write, and fails inside an open transaction.
       await driver.sync()
       const [claim2] = await driver.query('SELECT value FROM fs_config WHERE key = ?', [
         OWNER_CONFIG_KEY,
       ])
       expect(claim2?.value).toBe(claim1?.value)
+      await driver.query('BEGIN')
+      try {
+        await expect(driver.sync()).rejects.toThrow('cannot sync inside an open transaction')
+      } finally {
+        await driver.query('ROLLBACK')
+      }
 
       await driver.query('PRAGMA foreign_keys = ON')
       await driver.batch([
@@ -232,6 +339,7 @@ describe.each<[SqliteJournalMode, number]>([
           competing.close()
         }
       }
+      rmSync(hardlinkPath)
 
       // Statement-time auto-rollback (INSERT OR ROLLBACK) and COMMIT-time deferred FK failure
       // preserve original errors and keep the exclusive lock.
@@ -344,6 +452,11 @@ describe.each<[SqliteJournalMode, number]>([
             journalMode: process.argv[3],
           });
           await driver.sync();
+          await driver.batch([
+            { sql: 'CREATE TABLE persisted (v TEXT)' },
+            { sql: 'INSERT INTO persisted VALUES (?)', params: ['survived-sigkill'] },
+          ]);
+          await driver.sync();
           process.stdout.write('LOCKED\\n');
           setInterval(() => {}, 10000);
         `,
@@ -406,6 +519,7 @@ describe.each<[SqliteJournalMode, number]>([
 
         await driver.sync()
         expect(driver.exclusive).toBe(true)
+        expect(await driver.query('SELECT v FROM persisted')).toEqual([{ v: 'survived-sigkill' }])
       } finally {
         await driver.close()
       }

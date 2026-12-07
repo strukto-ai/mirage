@@ -151,5 +151,32 @@ describe('sync SQL storage, activation, and backing validation', () => {
         new Map([['/work', lifecycle]]),
       )
     }).toThrow("shares a SQL database backing with synced mount '/work'")
+
+    // A delegating wrapper exposing the same location without backingId still collides.
+    const ownerWithBacking = { ...shared, backingId: 'inode:1:42' }
+    expect(() => {
+      validateSyncBackings(
+        new Map([
+          ['/work', new SqlVFS(ownerWithBacking)],
+          ['/wrapper', new SqlVFS(alias)],
+        ]),
+        new Map([['/work', lifecycle]]),
+      )
+    }).toThrow("shares a SQL database backing with synced mount '/work'")
+
+    // Two distinct databases that happen to share a lexical location (e.g. symlink/..) are allowed.
+    const otherBacking = { ...alias, backingId: 'inode:1:99' }
+    expect(() => {
+      validateSyncBackings(
+        new Map([
+          ['/work', new SqlVFS(ownerWithBacking)],
+          ['/other', new SqlVFS(otherBacking)],
+        ]),
+        new Map([
+          ['/work', lifecycle],
+          ['/other', lifecycle],
+        ]),
+      )
+    }).not.toThrow()
   })
 })
