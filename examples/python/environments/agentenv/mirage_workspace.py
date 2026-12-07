@@ -64,14 +64,14 @@ class MirageWorkspace:
 
     def clis(self, user: str) -> dict:
         """The ``clis`` entries: the gateway's MCP CLI, flat, so each
-        tool is a command of its own, and the services' own CLIs, all
-        calling as ``user``.
+        tool is a command of its own taking one option per argument, and
+        the services' own CLIs, all calling as ``user``.
 
         Args:
             user (str): the agent-env role they call as.
         """
         auth = {"type": "header", "name": ROLE_HEADER, "token": user}
-        config = {"url": self.gateway_url, "auth": auth}
+        config = {"url": self.gateway_url, "auth": auth, "flags": True}
         entry = {"cli": "mcp", "flat": True, "machine": "in_process"}
         own = {
             CLIS.get(name, name): {

@@ -1,12 +1,12 @@
 # agent-env
 
-An [agent-env](https://github.com/scaleapi/agentenv-framework) env, `vfs`, that serves the env gateway's MCP tools to an agent as commands in a Mirage workspace. The agent's one tool is `shell`, and `<tool> '<JSON arguments>'` calls a gateway tool; `<tool> --help` shows its description and the JSON schema of its arguments. The gateway still sees the tool calls an agent holding those tools would make, so its tool access, triggers and judges keep working.
+An [agent-env](https://github.com/scaleapi/agentenv-framework) env, `vfs`, that serves the env gateway's MCP tools to an agent as commands in a Mirage workspace. The agent's one tool is `shell`, and `<tool> --<argument> <value> ...` calls a gateway tool; `<tool> --help` shows its description and options. The gateway still sees the tool calls an agent holding those tools would make, so its tool access, triggers and judges keep working.
 
 ## What it transforms
 
 | agent-env                                           | Mirage                                                                                                                                                |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the gateway's MCP tools                             | a flat MCP CLI (`cli: mcp`, `flat: true`) in the workspace's `clis`, each tool a command                                                              |
+| the gateway's MCP tools                             | a flat MCP CLI (`cli: mcp`, `flat: true`, `flags: true`) in the workspace's `clis`, each tool a command taking one option per argument                |
 | the caller's role (`AgentEnv-Role`)                 | the CLI's auth header, one workspace per user the CLI calls as                                                                                        |
 | `urn:agentenv:set-acting-user/v1`                   | the user the CLI calls as, and whose workspace the data plane works on                                                                                |
 | `urn:agentenv:clock/v1` (`sync_time`)               | `system_time` and `env.TZ`, read from the gateway on each call; a workspace the gateway's clock moved away from is cloned with `override.system_time` |

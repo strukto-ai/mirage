@@ -144,7 +144,8 @@ class VFSEnvironment(AgentEnvEnvironment):
     ) -> CallToolResult:
         """Run a bash command line in the workspace. /VFS.md lists the
         mounts and /SKILL.md the commands: each of the env's tools is a
-        command, and `<tool> '<JSON arguments>'` calls it as you."""
+        command taking one option per argument, `<tool> --<argument>
+        <value>`, and calls it as you."""
         workspace_id = await self.workspace.get(self.user(context.caller.role))
         done = await self.daemon.shell(workspace_id, command)
         text = done["stdout"]

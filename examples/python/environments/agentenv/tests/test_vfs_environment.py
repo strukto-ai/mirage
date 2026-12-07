@@ -147,7 +147,7 @@ def file_part(path: str, data: bytes) -> FilePart:
 
 
 async def test_shell_calls_the_gateway_as_the_caller(env: str) -> None:
-    assert await shell(env, 'greet \'{"message": "hi"}\'') == "solver: hi"
+    assert await shell(env, "greet --message hi") == "solver: hi"
 
 
 async def test_set_acting_user_calls_the_gateway_as_that_user(
@@ -155,7 +155,7 @@ async def test_set_acting_user_calls_the_gateway_as_that_user(
 ) -> None:
     await extension(env, ACTING_USER, {"user_email": USER})
 
-    said = await shell(env, 'greet \'{"message": "hi"}\'')
+    said = await shell(env, "greet --message hi")
 
     assert said == f"{USER}: hi"
 
@@ -219,8 +219,8 @@ async def test_the_skill_is_the_workspace_skill_md(env: str) -> None:
 async def test_a_mocked_services_gateway_tool_is_refused_and_others_kept(
     linear_env: str,
 ) -> None:
-    refused = await shell(linear_env, 'linear-get-issue \'{"id": "OPS-1"}\'')
-    kept = await shell(linear_env, 'greet \'{"message": "hi"}\'')
+    refused = await shell(linear_env, "linear-get-issue --id OPS-1")
+    kept = await shell(linear_env, "greet --message hi")
     skill = await extension(
         linear_env, SKILL_EXTENSION_URI, {"name": "vfs"}, method="get"
     )
