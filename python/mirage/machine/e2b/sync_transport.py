@@ -510,6 +510,17 @@ class E2BSyncTransport(GuestSyncTransport):
     async def _has_exited(self, channel: _ControlChannel) -> bool:
         if channel.exited():
             return True
+        async with asyncio.TaskGroup() as tasks:
+            absence = tasks.create_task(self._process_is_absent(channel))
+            await asyncio.wait(
+                (channel.watch, absence), return_when=asyncio.FIRST_COMPLETED
+            )
+            if channel.exited():
+                absence.cancel()
+                return True
+            return await absence or channel.exited()
+
+    async def _process_is_absent(self, channel: _ControlChannel) -> bool:
         try:
             async with asyncio.timeout(CLEANUP_TIMEOUT_SECONDS):
                 running = await channel.commands.list(
@@ -517,10 +528,8 @@ class E2BSyncTransport(GuestSyncTransport):
                 )
         except Exception:
             logger.debug("Could not verify sync helper exit", exc_info=True)
-            return channel.exited()
-        return channel.exited() or all(
-            command.pid != channel.process.pid for command in running
-        )
+            return False
+        return all(command.pid != channel.process.pid for command in running)
 
     async def _wait_for_exit(self, channel: _ControlChannel) -> bool:
         try:

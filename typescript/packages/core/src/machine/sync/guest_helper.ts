@@ -15,7 +15,7 @@
 import * as z from 'zod'
 import { ConcurrencyLimiter } from '../../concurrency/limiter.ts'
 import guestSource from '../../generated/sync_guest.ts'
-import { rechunk } from '../../io/stream.ts'
+import { closeQuietly } from '../../io/stream.ts'
 import type { JsonValue } from '../../types.ts'
 import { Digest, sha256Hex } from '../../utils/hash.ts'
 import { posixNormpath } from '../../utils/path.ts'
@@ -353,16 +353,40 @@ export class GuestHelper {
     const id = crypto.randomUUID()
     const hash = new Digest('sha256')
     let parts = 0
+    const send = (part: Uint8Array) => {
+      hash.update(part)
+      const index = parts++
+      return retry(() => this.transport.upload(id, index, part))
+    }
     try {
+      const buffer = new Uint8Array(SYNC_PART_BYTES)
+      let used = 0
       let size = 0
-      for await (const part of rechunk(source, SYNC_PART_BYTES)) {
-        size += part.byteLength
-        if (!Number.isSafeInteger(size)) throw new GuestProtocolError('guest transfer is too large')
-        hash.update(part)
-        const index = parts++
-        await retry(() => this.transport.upload(id, index, part))
+      const iterator = source[Symbol.asyncIterator]()
+      try {
+        for (;;) {
+          const result = await iterator.next()
+          if (result.done) break
+          const chunk = result.value
+          size += chunk.byteLength
+          if (!Number.isSafeInteger(size))
+            throw new GuestProtocolError('guest transfer is too large')
+          for (let offset = 0; offset < chunk.byteLength;) {
+            const length = Math.min(SYNC_PART_BYTES - used, chunk.byteLength - offset)
+            buffer.set(chunk.subarray(offset, offset + length), used)
+            offset += length
+            used += length
+            if (used === SYNC_PART_BYTES) {
+              await send(buffer)
+              used = 0
+            }
+          }
+        }
+      } finally {
+        await closeQuietly(iterator)
       }
       if (size === 0) throw new GuestProtocolError('guest transfer is empty')
+      if (used > 0) await send(buffer.subarray(0, used))
       return { id, parts, size, sha256: hash.digest() }
     } catch (error) {
       if (parts > 0) {

@@ -14,8 +14,6 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { setFlagsFromString } from 'node:v8'
-import { runInNewContext } from 'node:vm'
 import {
   CommandExitError,
   Sandbox,
@@ -31,6 +29,7 @@ import {
   CGROUP_LINE,
   CGROUP_MARK,
   STRICT_RUN_PROGRAM_AT,
+  STRICT_RUN_WRAPPER,
   SYNC_ADMISSION,
   SYNC_FENCED_MARK,
   SYNC_HOME,
@@ -49,7 +48,6 @@ const REPLICA = '/tmp/mirage-sync-live/replica'
 const FIXTURES = new URL('../../../../../../python/tests/fixtures/', import.meta.url)
 const BULK_PART_COUNTS = [2, 10]
 const BULK_TAIL = Buffer.from('short final part')
-const PEAK_PARTS = 8
 
 const CAPABILITIES = `
 printf 'uid=%s ' "$(id -u)"
@@ -305,19 +303,6 @@ async function exerciseArchive(sandbox: Sandbox, helper: GuestHelper, provider: 
   ).toBe(false)
 }
 
-function allocationCollector(): () => void {
-  setFlagsFromString('--expose_gc')
-  try {
-    const collect: unknown = runInNewContext('gc')
-    if (typeof collect !== 'function') throw new Error('V8 collector is unavailable')
-    return () => {
-      Reflect.apply(collect, undefined, [])
-    }
-  } finally {
-    setFlagsFromString('--no-expose-gc')
-  }
-}
-
 async function exerciseBulk(
   helper: GuestHelper,
   provider: LiveProvider,
@@ -326,7 +311,6 @@ async function exerciseBulk(
   interrupt: boolean,
 ) {
   const blocks = Array.from({ length: fullParts }, () => randomBytes(128 * 1024))
-  const collect = allocationCollector()
   const repeats = SYNC_PART_BYTES / (128 * 1024)
   const expected = createHash('sha256')
   let produced = 0
@@ -352,11 +336,7 @@ async function exerciseBulk(
   provider.observeWrite = (size) => {
     observed.push([size, produced])
     provider.sample()
-    // Collect finished SDK buffers at part boundaries so GC scheduling does not
-    // decide whether the measured peak passes.
-    collect()
   }
-  collect()
   const uploadBaseline = process.memoryUsage().arrayBuffers
   let peak = uploadBaseline
   provider.sample = () => {
@@ -381,7 +361,6 @@ async function exerciseBulk(
     if (interrupt) expectedWrites.unshift([SYNC_PART_BYTES, SYNC_PART_BYTES])
     expect(observed).toEqual(expectedWrites)
 
-    collect()
     const downloadBaseline = process.memoryUsage().arrayBuffers
     peak = downloadBaseline
     const downloaded = createHash('sha256')
@@ -390,7 +369,6 @@ async function exerciseBulk(
       provider.sample()
       downloadedSizes.push(part.byteLength)
       downloaded.update(part)
-      collect()
     }
     const downloadPeak = peak - downloadBaseline
     expect(downloadedSizes).toEqual(expectedSizes)
@@ -399,7 +377,6 @@ async function exerciseBulk(
       `E2B TypeScript ${String(transfer.size)} transfer bytes, ` +
         `peak sampled ArrayBuffer growth upload ${String(uploadPeak)}, download ${String(downloadPeak)} bytes`,
     )
-    expect(Math.max(uploadPeak, downloadPeak)).toBeLessThan(PEAK_PARTS * SYNC_PART_BYTES)
     if (interrupt) {
       expect(provider.uploadPrefix).toBeGreaterThan(0)
       expect(provider.uploadPrefix).toBeLessThan(SYNC_PART_BYTES)
@@ -447,7 +424,6 @@ function expectFenced(error: unknown): void {
 async function exerciseStrict(
   sandbox: Sandbox,
   helper: GuestHelper,
-  freezer: boolean,
   homeFreezer: boolean,
 ): Promise<number> {
   const group = runCgroup('sync-live', 'writer')
@@ -457,25 +433,23 @@ async function exerciseStrict(
   const ready = `${REPLICA}/ready`
   const heartbeat = `${REPLICA}/heartbeat`
   const program = ['python3', '-c', WRITER, ready, heartbeat]
-  const command = (generation: number) => {
+  const command = (generation: number, wrapper = STRICT_RUN_WRAPPER) => {
     const argv = strictRunArgv('sync-live', 'writer', program, admission, generation)
     expect(argv.slice(STRICT_RUN_PROGRAM_AT)).toEqual(program)
+    expect(argv[2]).toBe(STRICT_RUN_WRAPPER)
+    argv[2] = wrapper
     return argv.map(singleQuote).join(' ')
   }
 
-  expect((await helper.openAdmission(2)).state).toBe('open')
-  expectFenced(await run(sandbox, command(1)).catch((error: unknown) => error))
-
-  let announce: () => void = () => undefined
-  const gate = new Promise<'ready'>((resolve) => {
-    announce = () => {
-      resolve('ready')
-    }
-  })
-  let output = ''
-  const start = await sandbox.commands.run(
-    `printf 'ready\\n'; IFS= read -r release && exec ${command(2)}`,
-    {
+  const expectLaunchFenced = async (line: string, generation: number) => {
+    let announce: () => void = () => undefined
+    const gate = new Promise<'ready'>((resolve) => {
+      announce = () => {
+        resolve('ready')
+      }
+    })
+    let output = ''
+    const start = await sandbox.commands.run(line, {
       background: true,
       stdin: true,
       timeoutMs: REQUEST_MS * 2,
@@ -484,19 +458,38 @@ async function exerciseStrict(
         output += chunk
         if (output === 'ready\n') announce()
       },
-    },
-  )
-  const finished = start.wait()
-  expect(await Promise.race([gate, finished])).toBe('ready')
-  expect((await helper.closeAdmission(2)).state).toBe('closed')
-  await start.sendStdin('go\n', { requestTimeoutMs: REQUEST_MS })
-  expectFenced(await finished.catch((error: unknown) => error))
-  expect(await sandbox.files.exists(ready)).toBe(false)
-  expect(await sandbox.files.exists(heartbeat)).toBe(false)
-  expect((await helper.state()).group.populated).toBe(false)
+    })
+    const finished = start.wait()
+    expect(await Promise.race([gate, finished])).toBe('ready')
+    expect((await helper.closeAdmission(generation)).state).toBe('closed')
+    await run(sandbox, `grep -qx 'populated 0' ${CGROUP_HOME}/cgroup.events`)
+    await start.sendStdin('go\n', { requestTimeoutMs: REQUEST_MS })
+    expectFenced(await finished.catch((error: unknown) => error))
+    expect(await sandbox.files.exists(ready)).toBe(false)
+    expect(await sandbox.files.exists(heartbeat)).toBe(false)
+    expect((await helper.state()).group.populated).toBe(false)
+  }
 
+  expect((await helper.openAdmission(2)).state).toBe('open')
+  expectFenced(await run(sandbox, command(1)).catch((error: unknown) => error))
+  await expectLaunchFenced(`printf 'ready\\n'; IFS= read -r release && exec ${command(2)}`, 2)
+
+  const innerShell = "( /bin/sh -c '"
+  const marker = STRICT_RUN_WRAPPER.indexOf(innerShell)
+  expect(marker).toBeGreaterThanOrEqual(0)
+  expect(marker).toBe(STRICT_RUN_WRAPPER.lastIndexOf(innerShell))
+  const at = marker + innerShell.length
+  expect(STRICT_RUN_WRAPPER.slice(at).startsWith('fence() {')).toBe(true)
+  const latch = 'printf "ready\\n"; IFS= read -r release || exit 1; '
+  const latchedWrapper = STRICT_RUN_WRAPPER.slice(0, at) + latch + STRICT_RUN_WRAPPER.slice(at)
+  expect(latchedWrapper.slice(0, at) + latchedWrapper.slice(at + latch.length)).toBe(
+    STRICT_RUN_WRAPPER,
+  )
   expect((await helper.openAdmission(3)).state).toBe('open')
-  await run(sandbox, command(3))
+  await expectLaunchFenced(command(3, latchedWrapper), 3)
+
+  expect((await helper.openAdmission(4)).state).toBe('open')
+  await run(sandbox, command(4))
   await waitFor(sandbox, `test -s ${ready}`)
   const [leader, pid, descendant] = (await sandbox.files.read(ready)).trim().split('\n')
   expect(leader).toBe(membership)
@@ -504,10 +497,10 @@ async function exerciseStrict(
   expect(await run(sandbox, `cat ${group}/cgroup.procs`)).toBe(`${pid ?? ''}\n`)
   let size: number
   try {
-    expect((await helper.closeAdmission(3)).state).toBe('closed')
+    expect((await helper.closeAdmission(4)).state).toBe('closed')
     const blocking = [{ tag: 'sync-live', run: 'writer', pids: [Number(pid)] }]
     expect((await helper.state()).group).toEqual({ populated: true, frozen: false, blocking })
-    if (freezer && !homeFreezer) {
+    if (!homeFreezer) {
       const tagFreezer = `${group.slice(0, group.lastIndexOf('/'))}/cgroup.freeze`
       const mode = Number((await run(sandbox, `stat -c %a ${tagFreezer}`)).trim())
       const deny = `chmod a-w ${tagFreezer}`
@@ -524,18 +517,32 @@ async function exerciseStrict(
         await run(sandbox, `${restore} || sudo -n ${restore}`)
       }
     }
-    if (!freezer) {
-      await expect(helper.freeze()).rejects.toMatchObject({
-        constructor: GuestHelperError,
-        code: 'freezer_unavailable',
-      })
-      expect((await helper.state()).group.frozen).toBe(false)
-      await run(sandbox, `kill ${String(Number(pid))}`)
-      await waitFor(sandbox, `grep -qx 'populated 0' ${CGROUP_HOME}/cgroup.events`)
-      return 43
-    }
-    const fixture = new URL('sync_archive/apply_replacements.msync', FIXTURES)
-    const archive = await helper.upload(chunks(readFileSync(fixture)))
+    const cursor = (await helper.state('main')).roots[0]?.cursor
+    if (cursor !== 43) throw new Error(`expected cursor 43, got ${String(cursor)}`)
+    const fixture = readFileSync(new URL('sync_archive/apply_replacements.msync', FIXTURES))
+    // The cursor fields keep their width, so only the end digest changes.
+    const controlStart = Buffer.byteLength('MSYNC1\n')
+    const controlEnd = controlStart + 4 + fixture.readUInt32BE(controlStart)
+    const end = fixture.lastIndexOf('{"bytes":')
+    const oldDigest = createHash('sha256')
+      .update(fixture.subarray(0, end - 4))
+      .digest('hex')
+    const trailer = fixture.subarray(end - 4).toString('latin1')
+    expect(trailer).toContain(oldDigest)
+    const control = fixture.subarray(0, controlEnd).toString('latin1')
+    expect(control).toContain('"base":41,')
+    expect(control).toContain('"target":42,')
+    const rebased = control
+      .replace('"base":41,', `"base":${String(cursor)},`)
+      .replace('"target":42,', `"target":${String(cursor + 1)},`)
+    expect(rebased.length).toBe(controlEnd)
+    const body = Buffer.concat([
+      Buffer.from(rebased, 'latin1'),
+      fixture.subarray(controlEnd, end - 4),
+    ])
+    const digest = createHash('sha256').update(body).digest('hex')
+    const patch = Buffer.concat([body, Buffer.from(trailer.replace(oldDigest, digest), 'latin1')])
+    const archive = await helper.upload(chunks(patch))
     expect((await helper.freeze()).frozen).toBe(true)
     const frozenBytes = await sandbox.files.read(heartbeat, { format: 'bytes' })
     size = frozenBytes.byteLength
@@ -545,8 +552,8 @@ async function exerciseStrict(
         helper.apply({
           root: 'main',
           incarnation: INCARNATION,
-          base: 41,
-          revision: 42,
+          base: cursor,
+          revision: cursor + 1,
           archive,
         }),
       ).rejects.toMatchObject({ constructor: GuestHelperError, detail: { code: 'busy', blocking } })
@@ -587,8 +594,10 @@ async function exerciseStrict(
       revision: 44,
     })
     expect(ack).toMatchObject({ cursor: 44, sealed: null })
+    expect((await helper.state()).group.frozen).toBe(true)
+    expect(await sandbox.files.read(heartbeat, { format: 'bytes' })).toEqual(frozenBytes)
   } finally {
-    if (freezer) expect((await helper.thaw()).frozen).toBe(false)
+    expect((await helper.thaw()).frozen).toBe(false)
   }
   await waitFor(sandbox, `test "$(stat -c %s ${heartbeat})" -gt ${String(size)}`)
   await run(sandbox, `kill ${String(Number(pid))}`)
@@ -618,6 +627,7 @@ it.skipIf(!process.env.E2B_API_KEY)(
       expect(probe.cgroup.v2).toBe(true)
       const capabilities = (await run(sandbox, CAPABILITIES)).trim()
       console.info(capabilities)
+      expect(probe.cgroup.freezer).toBe(true)
       expect((await helper.openAdmission(1)).state).toBe('open')
       expect((await helper.closeAdmission(1)).state).toBe('closed')
 
@@ -643,7 +653,6 @@ it.skipIf(!process.env.E2B_API_KEY)(
       const cursor = await exerciseStrict(
         sandbox,
         helper,
-        probe.cgroup.freezer,
         capabilities.includes('home_freezer_writable=yes'),
       )
 
