@@ -17,6 +17,7 @@ import io
 import json
 import os
 import runpy
+import select
 import shutil
 import stat
 import struct
@@ -24,7 +25,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from importlib.resources import files
 from pathlib import Path
 
@@ -307,12 +308,6 @@ def test_packaged_helper_and_real_probe(helper: Helper) -> None:
         SYNC_TRANSFERS,
         SYNC_PART_BYTES,
     )
-
-
-def test_archive_nonempty_truncated_magic(tmp_path: Path) -> None:
-    with pytest.raises(CODEC["Failure"]) as error:
-        CODEC["decode"](io.BytesIO(b"MSYNC1"), tmp_path)
-    assert error.value.error["reason"] == "truncated"
 
 
 def test_archive_aggregate_header_limit(tmp_path: Path) -> None:
@@ -945,26 +940,36 @@ def test_freeze_handles_tag_cleanup_race(
     helper.events(True, False)
     tag = helper.cgroup / "first"
     tag.mkdir()
-    groups = CODEC["Cgroups"](helper.cgroup, helper.cgroup_root)
-    hold = groups.hold
+    intent = helper.home / "state/freeze.json"
+    intent.parent.mkdir(parents=True)
+    groups = CODEC["Cgroups"](helper.cgroup, helper.cgroup_root, intent)
+    write_freezer = CODEC["write_freezer"]
     observed = []
 
-    def race(path: Path, changed: set) -> None:
+    def race(path: Path, frozen: bool) -> None:
         observed.append(path.name)
-        if path == tag and vanishes:
-            tag.rmdir()
+        if path == tag:
+            assert json.loads(intent.read_bytes()) == ["first", "peer"]
+            shutil.rmtree(tag)
             later = helper.cgroup / "later"
             later.mkdir()
             (later / "cgroup.freeze").write_text("0")
             helper.events(True, False, later)
-        hold(path, changed)
-        if path.name == "later":
-            helper.events(True, True, path)
+        write_freezer(path, frozen)
+        helper.events(True, frozen, path)
 
-    monkeypatch.setattr(groups, "hold", race)
     if vanishes:
+        peer = helper.cgroup / "peer"
+        peer.mkdir()
+        for path in (tag, peer):
+            (path / "cgroup.freeze").write_text("0")
+            helper.events(True, False, path)
+        monkeypatch.setitem(
+            groups.hold.__func__.__globals__, "write_freezer", race
+        )
         assert groups.freeze(0.1)["frozen"] is True
-        assert observed == ["mirage", "first", "later"]
+        assert observed == ["first", "peer", "later"]
+        assert json.loads(intent.read_bytes()) == ["later", "peer"]
     else:
         with pytest.raises(CODEC["Failure"]) as error:
             groups.freeze(0.1)
@@ -1033,3 +1038,144 @@ def test_replay_reclaims_orphans_and_keeps_referenced_stage_and_tokens(
     assert not obsolete_token.exists()
     assert pending_file.read_bytes() == b"pending patch body"
     assert committed_token.read_bytes() == b"keep these tokens"
+
+
+def wait_until(condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline, (
+            "helper did not reach the expected state"
+        )
+        time.sleep(0.001)
+
+
+@pytest.mark.parametrize(
+    ("at_home", "failure"),
+    [
+        (True, "freeze_timeout"),
+        (False, "freeze_timeout"),
+        (False, "freezer_unavailable"),
+    ],
+)
+def test_freeze_rollback_survives_helper_kill(
+    helper: Helper, at_home: bool, failure: str
+) -> None:
+    helper.events(True, False)
+    frozen = [helper.cgroup]
+    if not at_home:
+        (helper.cgroup / "cgroup.freeze").unlink()
+        frozen = [helper.cgroup / name for name in ("one", "two")]
+        for tag in frozen:
+            tag.mkdir()
+            (tag / "cgroup.freeze").write_text("0")
+            helper.events(True, False, tag)
+
+    helper.send("freeze", timeout_ms=5000)
+    wait_until(
+        lambda: all(
+            (group / "cgroup.freeze").read_text() == "1" for group in frozen
+        )
+    )
+    helper.stop()
+    assert helper.child.returncode == -9
+    helper.start()
+
+    if failure == "freezer_unavailable":
+        unavailable = helper.cgroup / "unavailable"
+        unavailable.mkdir()
+        helper.events(False, False, unavailable)
+    helper.call("freeze", timeout_ms=10, error=failure)
+    assert [(group / "cgroup.freeze").read_text() for group in frozen] == [
+        "0"
+    ] * len(frozen)
+    assert helper.call("state")["group"]["frozen"] is False
+    assert not (helper.home / "state/freeze.json").exists()
+
+
+@pytest.mark.parametrize("enumerated", [True, False])
+def test_state_and_thaw_preserve_uncertain_freeze_intent(
+    helper: Helper, enumerated: bool
+) -> None:
+    helper.events(True, False)
+    (helper.cgroup / "cgroup.freeze").unlink()
+    tag = helper.cgroup / "tag"
+    tag.mkdir()
+    freezer = tag / "cgroup.freeze"
+    freezer.write_text("0")
+    helper.events(True, False, tag)
+
+    helper.send("freeze", timeout_ms=5000)
+    wait_until(lambda: freezer.read_text() == "1")
+    helper.events(True, True, tag)
+    assert helper.reply()["group"]["frozen"] is True
+    journal = helper.home / "state/freeze.json"
+    (tag / "cgroup.events").unlink()
+    if not enumerated:
+        freezer.unlink()
+        tag.rmdir()
+    assert helper.call("state")["group"]["frozen"] is None
+    helper.call("thaw", error="thaw_uncertain")
+    if enumerated:
+        assert freezer.read_text() == "0"
+    else:
+        tag.mkdir()
+        freezer.write_text("0")
+    assert journal.is_file()
+
+    helper.events(True, False, tag)
+    assert helper.call("thaw")["group"]["frozen"] is False
+    assert not journal.exists()
+
+
+def test_eof_finishes_freeze_before_queued_serve_reads_state(
+    helper: Helper,
+) -> None:
+    helper.events(True, False)
+    freezer = helper.cgroup / "cgroup.freeze"
+    helper.send("freeze", timeout_ms=5000)
+    wait_until(lambda: freezer.read_text() == "1")
+    first = helper.child
+    assert first.stdin is not None
+    first.stdin.close()
+    first.stdin = None
+
+    waiting = helper.work / "waiting-for-lock"
+    argv = helper.argv("serve")
+    observe_lock = """
+import fcntl
+import runpy
+import sys
+from pathlib import Path
+
+waiting = Path(sys.argv.pop(1))
+sys.argv = sys.argv[1:]
+flock = fcntl.flock
+
+def notify(fd, operation):
+    waiting.touch()
+    flock(fd, operation)
+
+fcntl.flock = notify
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+    command = [*argv[:2], "-c", observe_lock, str(waiting), *argv[2:]]
+    with subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as queued:
+        try:
+            assert queued.stdin is not None and queued.stdout is not None
+            queued.stdin.write(b'{"v":1,"op":"state","id":"queued"}\n')
+            queued.stdin.flush()
+            wait_until(waiting.exists)
+            assert not select.select([queued.stdout], [], [], 0.05)[0]
+
+            helper.events(True, True)
+            assert helper.reply()["group"]["frozen"] is True
+            assert first.wait(timeout=5) == 0
+            readable, _, _ = select.select([queued.stdout], [], [], 5)
+            assert readable
+            reply = json.loads(queued.stdout.readline())
+            assert reply["id"] == "queued" and reply["group"]["frozen"] is True
+            assert (helper.home / "state/freeze.json").is_file()
+        finally:
+            queued.communicate(timeout=10)

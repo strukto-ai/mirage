@@ -16,6 +16,7 @@ repos:
           (?x)^(
               typescript/.*|
               integ/truth\.txt|
+              python/tests/fixtures/sync_archive/.*\.msync|
               integ/fixtures/.*
           )$
       - name: mixed-line-ending
@@ -33,6 +34,7 @@ repos:
           (?x)^(
               typescript/.*|
               integ/truth\.txt|
+              python/tests/fixtures/sync_archive/.*\.msync|
               integ/fixtures/.*
           )$
       - id: check-toml
