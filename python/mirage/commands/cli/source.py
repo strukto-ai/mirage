@@ -175,6 +175,42 @@ def _non_null(schema: JsonValue) -> Mapping[str, JsonValue] | None:
     return schema
 
 
+def _value_or_list(schema: JsonValue) -> dict[str, JsonValue] | None:
+    """The value's own schema where a property takes one scalar or a list
+    of that scalar (``anyOf`` or ``oneOf`` of ``T`` and an array of ``T``,
+    null set aside); None for any other schema.
+
+    Args:
+        schema (JsonValue): a property's schema.
+    """
+    if not isinstance(schema, dict):
+        return None
+    branches = schema.get("anyOf", schema.get("oneOf"))
+    if not isinstance(branches, list) or (
+        {"allOf", "type", "$ref", "enum"} & schema.keys()
+        or {"anyOf", "oneOf"} <= schema.keys()
+    ):
+        return None
+    rest = [
+        _non_null(branch)
+        for branch in branches
+        if not (isinstance(branch, dict) and branch.get("type") == "null")
+    ]
+    plain = [branch for branch in rest if branch is not None]
+    if len(rest) != 2 or len(plain) != 2:
+        return None
+    lists = [branch for branch in plain if branch.get("type") == "array"]
+    values = [branch for branch in plain if branch.get("type") != "array"]
+    if len(lists) != 1 or len(values) != 1:
+        return None
+    value = dict(values[0])
+    kind, many, _ = _flag_type(value)
+    item = _flag_type(lists[0].get("items"))
+    if many or kind in ("bool", "json") or item[:2] != (kind, False):
+        return None
+    return value
+
+
 def _flag_type(schema: JsonValue) -> tuple[FlagKind, bool, tuple[str, ...]]:
     """How a property becomes an option: the kind its value reads as,
     whether it repeats (a list of scalars), and its choices (an enum of
@@ -277,8 +313,9 @@ def flag_leaf(
     ``pullNumber`` read ``--pull-number``), or, where two would read as
     one option, each its own name. A boolean also takes ``--no-<name>``,
     or ``true`` or ``false`` where another property holds that name; a
-    list of scalars repeats, and an object or a union takes JSON text,
-    whose schemas the epilog shows. Long options are never abbreviated.
+    list of scalars repeats, as does a scalar that may also come as a list
+    of it, and an object or any other union takes JSON text, whose schemas
+    the epilog shows. Long options are never abbreviated.
 
     Args:
         name (str): the subcommand.
@@ -305,7 +342,9 @@ def flag_leaf(
     inputs: list[FlagInput] = []
     shown: dict[str, JsonValue] = {}
     for (key, prop), option in zip(properties.items(), options):
-        kind, many, choices = _flag_type(prop)
+        either = _value_or_list(prop)
+        kind, many, choices = _flag_type(prop if either is None else either)
+        many = many or either is not None
         text = _flag_help(prop)
         negation = f"--no-{option[2:]}"
         if kind == "bool" and flag_kwarg_name(negation) not in taken:
@@ -348,7 +387,11 @@ def flag_leaf(
                 help=text,
             )
         )
-        inputs.append(FlagInput(option, key, kind, many))
+        inputs.append(
+            FlagInput(
+                option, key, kind, many, bare_when_one=either is not None
+            )
+        )
     for defs in ("$defs", "definitions"):
         if shown and defs in schema:
             shown[defs] = schema[defs]

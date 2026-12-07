@@ -10,7 +10,7 @@
       "command": "items --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as a single JSON string; its --help shows the schema.\n",
+        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x,echo-query} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n  echo-query   Echo one query or several back.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as a single JSON string; its --help shows the schema.\n",
         "stderr": ""
       }
     },
@@ -247,7 +247,7 @@
       "command": "items --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags, except echo-args, which takes a single JSON string; a subcommand's --help shows its usage.\n",
+        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x,echo-query} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n  echo-query   Echo one query or several back.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags, except echo-args, which takes a single JSON string; a subcommand's --help shows its usage.\n",
         "stderr": ""
       }
     },
@@ -383,7 +383,46 @@
       "command": "sed -n '/^## items$/,$p' /SKILL.md",
       "expect": {
         "exit": 0,
-        "stdout": "## items\nitems list-items\n  List the items.\nitems add-item --name str\n  Add an item.\nitems fail-always\n  Always fails.\nitems echo-args [JSON]\n  Echo the arguments back. JSON: the tool's arguments as one object.\n  JSON any JSON object\nitems repeat-x [--count int]\n  Answer with x repeated count times.\n",
+        "stdout": "## items\nitems list-items\n  List the items.\nitems add-item --name str\n  Add an item.\nitems fail-always\n  Always fails.\nitems echo-args [JSON]\n  Echo the arguments back. JSON: the tool's arguments as one object.\n  JSON any JSON object\nitems repeat-x [--count int]\n  Answer with x repeated count times.\nitems echo-query --query str (repeat: --query a --query b)\n  Echo one query or several back. --query: One query, or up to 5.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_string_or_list_help",
+      "seq": 571111,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items echo-query --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items echo-query --query QUERY [-h]\n\nEcho one query or several back.\n\noptions:\n  --query QUERY  One query, or up to 5. (required) (repeatable)\n  -h, --help     Show this help and exit\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_string_or_list_sends_one_value_alone",
+      "seq": 571112,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items echo-query --query 'login \"bug\" report'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"query\":\"login \\\"bug\\\" report\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_string_or_list_repeats_into_a_list",
+      "seq": 571113,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items echo-query --query login --query signup",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"query\":[\"login\",\"signup\"]}\n",
         "stderr": ""
       }
     }
