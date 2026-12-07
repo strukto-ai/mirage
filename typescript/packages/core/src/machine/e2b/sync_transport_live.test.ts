@@ -12,9 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import {
   CommandExitError,
   Sandbox,
@@ -45,7 +46,10 @@ const LEASE_MS = 240_000
 const REQUEST_MS = 15_000
 const INCARNATION = '0'.repeat(32)
 const REPLICA = '/tmp/mirage-sync-live/replica'
-const BULK_PARTS = 8
+const FIXTURES = new URL('../../../../../../python/tests/fixtures/', import.meta.url)
+const BULK_PART_COUNTS = [2, 10]
+const BULK_TAIL = Buffer.from('short final part')
+const PEAK_PARTS = 8
 
 const CAPABILITIES = `
 printf 'uid=%s ' "$(id -u)"
@@ -61,49 +65,7 @@ fi
 rmdir "$group"
 `
 
-const WRITER = String.raw`
-import os
-import sys
-import time
-from pathlib import Path
-
-membership = Path("/proc/self/cgroup").read_text()
-if os.fork():
-    os._exit(0)
-os.setsid()
-if os.fork():
-    os._exit(0)
-for fd in (0, 1, 2):
-    os.close(fd)
-ready, heartbeat = map(Path, sys.argv[1:])
-with heartbeat.open("ab", buffering=0) as writer:
-    writer.write(b".")
-    temporary = ready.with_suffix(".tmp")
-    descendant = Path("/proc/self/cgroup").read_text()
-    temporary.write_text(membership + f"{os.getpid()}\n" + descendant)
-    temporary.replace(ready)
-    while True:
-        writer.write(b".")
-        time.sleep(0.01)
-`
-
-const ENCODE_FIXTURE = `
-import io
-import runpy
-import sys
-import tempfile
-from pathlib import Path
-
-codec = runpy.run_path(sys.argv[1])
-original = Path(sys.argv[2]).read_bytes()
-with tempfile.TemporaryDirectory() as temp:
-    stage = Path(temp)
-    control, headers, end = codec["decode"](io.BytesIO(original), stage)
-    packed = io.BytesIO()
-    assert codec["encode"](packed, control, headers, stage) == end
-    assert packed.getvalue() == original
-    sys.stdout.buffer.write(packed.getvalue())
-`
+const WRITER = readFileSync(new URL('sync_double_fork_writer.py', FIXTURES), 'utf8')
 
 class InjectedDrop extends Error {}
 
@@ -125,6 +87,7 @@ class LiveProvider implements E2BSyncProvider {
   readonly requests: string[] = []
   readonly replies: string[] = []
   loseBulk = false
+  observeWrite?: (size: number) => void
   loseControl = false
   uploadPrefix = 0
   downloadPrefix = 0
@@ -168,6 +131,7 @@ class LiveProvider implements E2BSyncProvider {
       makeDir: files.makeDir.bind(files),
       remove: files.remove.bind(files),
       write: async (path, bytes, options) => {
+        this.observeWrite?.(bytes.byteLength)
         if (this.loseBulk && bytes.byteLength === SYNC_PART_BYTES) {
           this.sample()
           this.writes.push(createHash('sha256').update(new Uint8Array(bytes)).digest('hex'))
@@ -183,7 +147,10 @@ class LiveProvider implements E2BSyncProvider {
         }
         const started = performance.now()
         const result = await files.write(path, bytes, sdkOptions(options))
-        if (this.loseBulk) this.writeMs.push(performance.now() - started)
+        this.observeWrite?.(bytes.byteLength)
+        if (this.loseBulk && bytes.byteLength === SYNC_PART_BYTES) {
+          this.writeMs.push(performance.now() - started)
+        }
         return result
       },
       read: async (path, options) => {
@@ -194,23 +161,25 @@ class LiveProvider implements E2BSyncProvider {
         if (this.loseBulk) this.reads.push(path)
         const interrupt = this.loseBulk && this.reads.length === 1
         const reader = stream.getReader()
-        let delivered = false
+        let received = 0
         return new ReadableStream<Uint8Array>(
           {
             pull: async (controller) => {
-              if (interrupt && delivered) {
+              if (interrupt && received > 0) {
                 await reader.cancel()
                 controller.error(new InjectedDrop('download stream interrupted'))
                 return
               }
               const result = await reader.read()
               if (result.done) {
-                if (this.loseBulk) this.readMs.push(performance.now() - started)
+                if (this.loseBulk && received === SYNC_PART_BYTES) {
+                  this.readMs.push(performance.now() - started)
+                }
                 controller.close()
               } else {
                 this.sample()
                 if (interrupt) this.downloadPrefix = result.value.byteLength
-                delivered = true
+                received += result.value.byteLength
                 controller.enqueue(result.value)
                 abort?.abort()
               }
@@ -287,27 +256,9 @@ async function* chunks(data: Uint8Array): AsyncGenerator<Uint8Array> {
   yield Promise.resolve(data)
 }
 
-function encodeFixture(): Uint8Array {
-  const python = new URL('../../../../../../python/', import.meta.url)
-  return execFileSync(
-    'python3',
-    [
-      '-c',
-      ENCODE_FIXTURE,
-      fileURLToPath(new URL('mirage/machine/sync/guest.py.txt', python)),
-      fileURLToPath(new URL('tests/fixtures/sync_archive/component_utf8_order.msync', python)),
-    ],
-    { timeout: REQUEST_MS },
-  )
-}
-
-async function exerciseArchive(
-  sandbox: Sandbox,
-  helper: GuestHelper,
-  provider: LiveProvider,
-  fixture: Uint8Array,
-) {
-  const archive = await helper.upload(chunks(fixture))
+async function exerciseArchive(sandbox: Sandbox, helper: GuestHelper, provider: LiveProvider) {
+  const fixture = new URL('sync_archive/component_utf8_order.msync', FIXTURES)
+  const archive = await helper.upload(chunks(readFileSync(fixture)))
   const root = await helper.hydrate({
     root: 'main',
     path: REPLICA,
@@ -354,24 +305,58 @@ async function exerciseArchive(
   ).toBe(false)
 }
 
+function allocationCollector(): () => void {
+  setFlagsFromString('--expose_gc')
+  try {
+    const collect: unknown = runInNewContext('gc')
+    if (typeof collect !== 'function') throw new Error('V8 collector is unavailable')
+    return () => {
+      Reflect.apply(collect, undefined, [])
+    }
+  } finally {
+    setFlagsFromString('--no-expose-gc')
+  }
+}
+
 async function exerciseBulk(
   helper: GuestHelper,
   provider: LiveProvider,
   transport: E2BSyncTransport,
+  fullParts: number,
+  interrupt: boolean,
 ) {
-  const blocks = Array.from({ length: BULK_PARTS }, () => randomBytes(128 * 1024))
+  const blocks = Array.from({ length: fullParts }, () => randomBytes(128 * 1024))
+  const collect = allocationCollector()
   const repeats = SYNC_PART_BYTES / (128 * 1024)
   const expected = createHash('sha256')
+  let produced = 0
+  const observed: [size: number, produced: number][] = []
   async function* source() {
     for (const block of blocks) {
       for (let i = 0; i < repeats; i++) {
         expected.update(block)
+        produced += block.byteLength
         provider.sample()
         yield Promise.resolve(block)
       }
     }
+    expected.update(BULK_TAIL)
+    produced += BULK_TAIL.byteLength
+    yield Promise.resolve(BULK_TAIL)
   }
-  provider.loseBulk = true
+  const expectedSizes = [
+    ...Array.from({ length: fullParts }, () => SYNC_PART_BYTES),
+    BULK_TAIL.byteLength,
+  ]
+  provider.loseBulk = interrupt
+  provider.observeWrite = (size) => {
+    observed.push([size, produced])
+    provider.sample()
+    // Collect finished SDK buffers at part boundaries so GC scheduling does not
+    // decide whether the measured peak passes.
+    collect()
+  }
+  collect()
   const uploadBaseline = process.memoryUsage().arrayBuffers
   let peak = uploadBaseline
   provider.sample = () => {
@@ -381,38 +366,65 @@ async function exerciseBulk(
   try {
     const transfer = await helper.upload(source())
     provider.sample()
-    const uploadPeak = peak
-    expect(transfer.parts).toBe(BULK_PARTS)
+    const uploadPeak = peak - uploadBaseline
+    expect(transfer.parts).toBe(expectedSizes.length)
+    expect(transfer.size).toBe(fullParts * SYNC_PART_BYTES + BULK_TAIL.byteLength)
     expect(transfer.sha256).toBe(expected.digest('hex'))
+    let consumed = 0
+    const expectedWrites = expectedSizes.flatMap((size) => {
+      consumed += size
+      return [
+        [size, consumed],
+        [size, consumed],
+      ]
+    })
+    if (interrupt) expectedWrites.unshift([SYNC_PART_BYTES, SYNC_PART_BYTES])
+    expect(observed).toEqual(expectedWrites)
+
+    collect()
     const downloadBaseline = process.memoryUsage().arrayBuffers
     peak = downloadBaseline
     const downloaded = createHash('sha256')
+    const downloadedSizes: number[] = []
     for await (const part of helper.download(transfer)) {
       provider.sample()
+      downloadedSizes.push(part.byteLength)
       downloaded.update(part)
+      collect()
     }
-    const downloadPeak = peak
+    const downloadPeak = peak - downloadBaseline
+    expect(downloadedSizes).toEqual(expectedSizes)
     expect(downloaded.digest('hex')).toBe(transfer.sha256)
-    expect(provider.uploadPrefix).toBeGreaterThan(0)
-    expect(provider.uploadPrefix).toBeLessThan(SYNC_PART_BYTES)
-    expect(provider.downloadPrefix).toBeGreaterThan(0)
-    expect(provider.downloadPrefix).toBeLessThan(SYNC_PART_BYTES)
-    expect(provider.writes).toHaveLength(BULK_PARTS + 1)
-    expect(provider.reads).toHaveLength(BULK_PARTS + 1)
-    expect(provider.writes[0]).toBe(provider.writes[1])
-    expect(provider.reads[0]).toBe(provider.reads[1])
-    provider.loseBulk = false
-    const abort = new AbortController()
-    provider.abortRead = abort
-    await expect(transport.download(transfer.id, 0, abort.signal)).rejects.toMatchObject({
-      name: 'AbortError',
-    })
-    expect(provider.cancelledReadClosed).toBe(true)
-    provider.abortRead = undefined
+    console.info(
+      `E2B TypeScript ${String(transfer.size)} transfer bytes, ` +
+        `peak sampled ArrayBuffer growth upload ${String(uploadPeak)}, download ${String(downloadPeak)} bytes`,
+    )
+    expect(Math.max(uploadPeak, downloadPeak)).toBeLessThan(PEAK_PARTS * SYNC_PART_BYTES)
+    if (interrupt) {
+      expect(provider.uploadPrefix).toBeGreaterThan(0)
+      expect(provider.uploadPrefix).toBeLessThan(SYNC_PART_BYTES)
+      expect(provider.downloadPrefix).toBeGreaterThan(0)
+      expect(provider.downloadPrefix).toBeLessThan(SYNC_PART_BYTES)
+      expect(provider.writes).toHaveLength(fullParts + 1)
+      expect(provider.reads).toHaveLength(transfer.parts + 1)
+      expect(provider.writes[0]).toBe(provider.writes[1])
+      expect(provider.reads[0]).toBe(provider.reads[1])
+      expect(provider.writeMs).toHaveLength(fullParts)
+      expect(provider.readMs).toHaveLength(fullParts)
+      provider.loseBulk = false
+      const abort = new AbortController()
+      provider.abortRead = abort
+      await expect(transport.download(transfer.id, 0, abort.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      })
+      expect(provider.cancelledReadClosed).toBe(true)
+    }
     await helper.dropTransfer(transfer.id)
-    return { uploadBaseline, uploadPeak, downloadBaseline, downloadPeak }
   } finally {
     clearInterval(meter)
+    provider.sample = () => undefined
+    delete provider.observeWrite
+    provider.abortRead = undefined
     provider.loseBulk = false
   }
 }
@@ -425,12 +437,19 @@ async function waitFor(sandbox: Sandbox, predicate: string): Promise<void> {
   await run(sandbox, `until ${predicate}; do sleep 0.05; done`)
 }
 
+function expectFenced(error: unknown): void {
+  expect(error).toBeInstanceOf(CommandExitError)
+  if (!(error instanceof CommandExitError)) throw new Error('stale writer was not fenced')
+  expect(error.exitCode).toBe(125)
+  expect(error.stderr).toContain(`${SYNC_FENCED_MARK} writer\n`)
+}
+
 async function exerciseStrict(
   sandbox: Sandbox,
   helper: GuestHelper,
   freezer: boolean,
   homeFreezer: boolean,
-) {
+): Promise<number> {
   const group = runCgroup('sync-live', 'writer')
   const membership = `0::${group.slice('/sys/fs/cgroup'.length)}`
   const home = await run(sandbox, 'printf "%s" "$HOME"')
@@ -445,15 +464,39 @@ async function exerciseStrict(
   }
 
   expect((await helper.openAdmission(2)).state).toBe('open')
-  const stale: unknown = await run(sandbox, command(1)).catch((error: unknown) => error)
-  expect(stale).toBeInstanceOf(CommandExitError)
-  if (!(stale instanceof CommandExitError)) throw new Error('stale writer was not fenced')
-  expect(stale.exitCode).toBe(125)
-  expect(stale.stderr).toContain(`${SYNC_FENCED_MARK} writer\n`)
+  expectFenced(await run(sandbox, command(1)).catch((error: unknown) => error))
+
+  let announce: () => void = () => undefined
+  const gate = new Promise<'ready'>((resolve) => {
+    announce = () => {
+      resolve('ready')
+    }
+  })
+  let output = ''
+  const start = await sandbox.commands.run(
+    `printf 'ready\\n'; IFS= read -r release && exec ${command(2)}`,
+    {
+      background: true,
+      stdin: true,
+      timeoutMs: REQUEST_MS * 2,
+      requestTimeoutMs: REQUEST_MS,
+      onStdout: (chunk) => {
+        output += chunk
+        if (output === 'ready\n') announce()
+      },
+    },
+  )
+  const finished = start.wait()
+  expect(await Promise.race([gate, finished])).toBe('ready')
+  expect((await helper.closeAdmission(2)).state).toBe('closed')
+  await start.sendStdin('go\n', { requestTimeoutMs: REQUEST_MS })
+  expectFenced(await finished.catch((error: unknown) => error))
   expect(await sandbox.files.exists(ready)).toBe(false)
   expect(await sandbox.files.exists(heartbeat)).toBe(false)
+  expect((await helper.state()).group.populated).toBe(false)
 
-  await run(sandbox, command(2))
+  expect((await helper.openAdmission(3)).state).toBe('open')
+  await run(sandbox, command(3))
   await waitFor(sandbox, `test -s ${ready}`)
   const [leader, pid, descendant] = (await sandbox.files.read(ready)).trim().split('\n')
   expect(leader).toBe(membership)
@@ -461,12 +504,9 @@ async function exerciseStrict(
   expect(await run(sandbox, `cat ${group}/cgroup.procs`)).toBe(`${pid ?? ''}\n`)
   let size: number
   try {
-    expect((await helper.closeAdmission(2)).state).toBe('closed')
-    expect((await helper.state()).group).toEqual({
-      populated: true,
-      frozen: false,
-      blocking: [{ tag: 'sync-live', run: 'writer', pids: [Number(pid)] }],
-    })
+    expect((await helper.closeAdmission(3)).state).toBe('closed')
+    const blocking = [{ tag: 'sync-live', run: 'writer', pids: [Number(pid)] }]
+    expect((await helper.state()).group).toEqual({ populated: true, frozen: false, blocking })
     if (freezer && !homeFreezer) {
       const tagFreezer = `${group.slice(0, group.lastIndexOf('/'))}/cgroup.freeze`
       const mode = Number((await run(sandbox, `stat -c %a ${tagFreezer}`)).trim())
@@ -492,12 +532,61 @@ async function exerciseStrict(
       expect((await helper.state()).group.frozen).toBe(false)
       await run(sandbox, `kill ${String(Number(pid))}`)
       await waitFor(sandbox, `grep -qx 'populated 0' ${CGROUP_HOME}/cgroup.events`)
-      return
+      return 43
     }
+    const fixture = new URL('sync_archive/apply_replacements.msync', FIXTURES)
+    const archive = await helper.upload(chunks(readFileSync(fixture)))
     expect((await helper.freeze()).frozen).toBe(true)
-    size = Number(await run(sandbox, `stat -c %s ${heartbeat}`))
+    const frozenBytes = await sandbox.files.read(heartbeat, { format: 'bytes' })
+    size = frozenBytes.byteLength
+    expect(size).toBeGreaterThan(0)
+    try {
+      await expect(
+        helper.apply({
+          root: 'main',
+          incarnation: INCARNATION,
+          base: 41,
+          revision: 42,
+          archive,
+        }),
+      ).rejects.toMatchObject({ constructor: GuestHelperError, detail: { code: 'busy', blocking } })
+    } finally {
+      await helper.dropTransfer(archive.id)
+    }
+    expect((await helper.state('main')).roots[0]?.cursor).toBe(43)
+    expect(await sandbox.files.read(`${REPLICA}/a/b/message`)).toBe('changed')
+    expect(await sandbox.files.exists(`${REPLICA}/a-/sub/body`)).toBe(false)
+
+    const capture = await helper.capture({
+      root: 'main',
+      incarnation: INCARNATION,
+      epoch: 2,
+      attempt: 'frozen-writer',
+      base: 43,
+      scratch: { include: [], ignore: [] },
+    })
+    expect(capture.noop).toBe(false)
+    const parts: Uint8Array[] = []
+    for await (const part of helper.download(capture.archive)) parts.push(part)
+    const packed = Buffer.concat(parts)
+    const sha256 = createHash('sha256').update(frozenBytes).digest('hex')
+    const headerEnd = Buffer.from(
+      `"path":"heartbeat","sha256":"${sha256}","size":${String(size)},"type":"file"}`,
+    )
+    const header = packed.indexOf(headerEnd)
+    expect(header).toBeGreaterThanOrEqual(0)
+    const offset = header + headerEnd.byteLength
+    expect(packed.subarray(offset, offset + size)).toEqual(Buffer.from(frozenBytes))
     expect((await helper.state()).group.frozen).toBe(true)
-    expect(Number(await run(sandbox, `stat -c %s ${heartbeat}`))).toBe(size)
+    expect(await sandbox.files.read(heartbeat, { format: 'bytes' })).toEqual(frozenBytes)
+    const ack = await helper.ack({
+      root: 'main',
+      incarnation: INCARNATION,
+      attempt: 'frozen-writer',
+      sha256: capture.archive.sha256,
+      revision: 44,
+    })
+    expect(ack).toMatchObject({ cursor: 44, sealed: null })
   } finally {
     if (freezer) expect((await helper.thaw()).frozen).toBe(false)
   }
@@ -505,12 +594,12 @@ async function exerciseStrict(
   await run(sandbox, `kill ${String(Number(pid))}`)
   await waitFor(sandbox, `grep -qx 'populated 0' ${CGROUP_HOME}/cgroup.events`)
   expect((await helper.state()).group.populated).toBe(false)
+  return 44
 }
 
 it.skipIf(!process.env.E2B_API_KEY)(
   'syncs through the guest helper and fences sandbox writers across exact-ID lifecycle changes',
   async () => {
-    const fixture = encodeFixture()
     const sandbox = await Sandbox.create({
       timeoutMs: LEASE_MS,
       requestTimeoutMs: REQUEST_MS,
@@ -532,17 +621,17 @@ it.skipIf(!process.env.E2B_API_KEY)(
       expect((await helper.openAdmission(1)).state).toBe('open')
       expect((await helper.closeAdmission(1)).state).toBe('closed')
 
-      await exerciseArchive(sandbox, helper, provider, fixture)
-      const { uploadBaseline, uploadPeak, downloadBaseline, downloadPeak } = await exerciseBulk(
-        helper,
-        provider,
-        transport,
-      )
-      console.info(
-        `E2B template ${info.templateId}, envd ${info.envdVersion}, ${String(BULK_PARTS * SYNC_PART_BYTES)} transfer bytes, ` +
-          `sampled ArrayBuffer bytes upload baseline ${String(uploadBaseline)}, peak ${String(uploadPeak)}; ` +
-          `download baseline ${String(downloadBaseline)}, peak ${String(downloadPeak)}`,
-      )
+      await exerciseArchive(sandbox, helper, provider)
+      console.info(`E2B template ${info.templateId}, envd ${info.envdVersion}`)
+      for (const fullParts of BULK_PART_COUNTS) {
+        await exerciseBulk(
+          helper,
+          provider,
+          transport,
+          fullParts,
+          fullParts === Math.max(...BULK_PART_COUNTS),
+        )
+      }
       console.info(
         'E2B TypeScript successful 4 MiB SDK write ms:',
         provider.writeMs.map((ms) => ms.toFixed(1)).join(', '),
@@ -551,9 +640,7 @@ it.skipIf(!process.env.E2B_API_KEY)(
         'E2B TypeScript successful 4 MiB SDK read ms:',
         provider.readMs.map((ms) => ms.toFixed(1)).join(', '),
       )
-      expect(provider.writeMs).toHaveLength(BULK_PARTS)
-      expect(provider.readMs).toHaveLength(BULK_PARTS)
-      await exerciseStrict(
+      const cursor = await exerciseStrict(
         sandbox,
         helper,
         probe.cgroup.freezer,
@@ -563,7 +650,7 @@ it.skipIf(!process.env.E2B_API_KEY)(
       await expect(transport.pause()).rejects.toThrow('lost pause acknowledgment')
       expect((await provider.getInfo(sandbox.sandboxId)).state).toBe('paused')
       expect((await transport.reach()).state).toBe('running')
-      expect((await helper.state('main')).roots[0]?.cursor).toBe(43)
+      expect((await helper.state('main')).roots[0]?.cursor).toBe(cursor)
       await expect(transport.stop()).rejects.toThrow('lost stop acknowledgment')
       expect((await transport.reach()).state).toBe('destroyed')
     } finally {

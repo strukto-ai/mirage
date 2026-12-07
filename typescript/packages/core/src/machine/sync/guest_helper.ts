@@ -15,12 +15,14 @@
 import * as z from 'zod'
 import { ConcurrencyLimiter } from '../../concurrency/limiter.ts'
 import guestSource from '../../generated/sync_guest.ts'
+import { rechunk } from '../../io/stream.ts'
+import type { JsonValue } from '../../types.ts'
 import { Digest, sha256Hex } from '../../utils/hash.ts'
 import { posixNormpath } from '../../utils/path.ts'
 import { SYNC_PART_BYTES } from '../constants.ts'
 import type { ScratchPolicy } from './types.ts'
 
-const FRAME_BYTES = 65_536
+export const FRAME_BYTES = 65_536
 const ATTEMPTS = 3
 const encoder = new TextEncoder()
 
@@ -171,12 +173,17 @@ export class GuestHelperError extends Error {
 
 const Reply = z.looseObject({ v: Counter, id: Identifier, ok: z.boolean() })
 
+export function validFrame(line: string): boolean {
+  return (
+    line.length > 0 &&
+    line.length <= FRAME_BYTES &&
+    line.indexOf('\n') === line.length - 1 &&
+    encoder.encode(line).byteLength <= FRAME_BYTES
+  )
+}
+
 function checkFrame(line: string): void {
-  if (
-    line.length === 0 ||
-    line.indexOf('\n') !== line.length - 1 ||
-    encoder.encode(line).byteLength > FRAME_BYTES
-  ) {
+  if (!validFrame(line)) {
     throw new GuestProtocolError(
       'guest control frame must be one line of at most 65536 UTF-8 bytes',
     )
@@ -224,7 +231,7 @@ async function retry<T>(
 }
 
 export class GuestHelper {
-  private static readonly transferRequest = z.looseObject({
+  private static readonly transferRequest = z.object({
     archive: GuestTransfer,
     tokens: GuestTransfer.optional(),
   })
@@ -236,7 +243,7 @@ export class GuestHelper {
   private async request<T>(
     op: string,
     shape: z.ZodType<T>,
-    fields: Readonly<Record<string, unknown>> = {},
+    fields: Readonly<Record<string, JsonValue | undefined>> = {},
     id: string = crypto.randomUUID(),
   ): Promise<T> {
     const line = JSON.stringify({ ...fields, v: 1, id, op }) + '\n'
@@ -289,11 +296,8 @@ export class GuestHelper {
     readonly archive: GuestTransfer
     readonly tokens?: GuestTransfer
   }): Promise<z.infer<typeof Root>> {
-    return this.request(
-      'hydrate',
-      Root,
-      decode(GuestHelper.transferRequest, fields, 'invalid guest transfer reference'),
-    )
+    const transfer = decode(GuestHelper.transferRequest, fields, 'invalid guest transfer reference')
+    return this.request('hydrate', Root, { ...fields, ...transfer })
   }
 
   async apply(fields: {
@@ -304,11 +308,8 @@ export class GuestHelper {
     readonly archive: GuestTransfer
     readonly tokens?: GuestTransfer
   }): Promise<z.infer<typeof Root>> {
-    return this.request(
-      'apply',
-      Root,
-      decode(GuestHelper.transferRequest, fields, 'invalid guest transfer reference'),
-    )
+    const transfer = decode(GuestHelper.transferRequest, fields, 'invalid guest transfer reference')
+    return this.request('apply', Root, { ...fields, ...transfer })
   }
 
   capture(fields: {
@@ -322,7 +323,10 @@ export class GuestHelper {
     const {
       scratch: { ignore, include },
     } = fields
-    return this.request('capture', Capture, { ...fields, scratch: { ignore, include } })
+    return this.request('capture', Capture, {
+      ...fields,
+      scratch: { ignore: [...ignore], include: [...include] },
+    })
   }
 
   ack(fields: {
@@ -350,29 +354,15 @@ export class GuestHelper {
     const hash = new Digest('sha256')
     let parts = 0
     try {
-      const buffer = new Uint8Array(SYNC_PART_BYTES)
-      let used = 0
       let size = 0
-      const send = (part: number, bytes: Uint8Array) => {
-        hash.update(bytes)
-        return retry(() => this.transport.upload(id, part, bytes))
-      }
-      for await (const chunk of source) {
-        size += chunk.byteLength
+      for await (const part of rechunk(source, SYNC_PART_BYTES)) {
+        size += part.byteLength
         if (!Number.isSafeInteger(size)) throw new GuestProtocolError('guest transfer is too large')
-        for (let offset = 0; offset < chunk.byteLength;) {
-          const length = Math.min(SYNC_PART_BYTES - used, chunk.byteLength - offset)
-          buffer.set(chunk.subarray(offset, offset + length), used)
-          offset += length
-          used += length
-          if (used === SYNC_PART_BYTES) {
-            await send(parts++, buffer)
-            used = 0
-          }
-        }
+        hash.update(part)
+        const index = parts++
+        await retry(() => this.transport.upload(id, index, part))
       }
       if (size === 0) throw new GuestProtocolError('guest transfer is empty')
-      if (used > 0) await send(parts++, buffer.subarray(0, used))
       return { id, parts, size, sha256: hash.digest() }
     } catch (error) {
       if (parts > 0) {

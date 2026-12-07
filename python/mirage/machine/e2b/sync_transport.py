@@ -12,30 +12,42 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from __future__ import annotations
+
 import asyncio
 import logging
 import re
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Literal, Protocol, overload
+from typing import TYPE_CHECKING, Literal, Protocol, overload
 
 import httpx
 
 from mirage.machine.constants import SYNC_HOME, SYNC_PART_BYTES, SYNC_TRANSFERS
 from mirage.machine.e2b.constants import BUSY_TIMEOUT_SECONDS
 from mirage.machine.sync.guest_helper import (
+    FRAME_BYTES,
     HELPER_BYTES,
     HELPER_NAME,
     GuestChannelLost,
     GuestReach,
     GuestSyncTransport,
+    valid_frame,
 )
 from mirage.utils.quote import single_quote
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from e2b import (
+        CommandResult,
+        EntryInfo,
+        ProcessInfo,
+        SandboxInfo,
+        WriteInfo,
+    )
 
-FRAME_BYTES = 65_536
+logger = logging.getLogger(__name__)
 START_TIMEOUT_SECONDS = 15
 # Allow the helper's maximum 30-second freeze request to finish after EOF.
 GRACE_SECONDS = 35
@@ -45,25 +57,10 @@ SERVE_FAILURES = 2
 _Mode = Literal["serve", "once"]
 
 
-class _SandboxInfo(Protocol):
-    @property
-    def sandbox_id(self) -> str: ...
-
-    @property
-    def state(self) -> str: ...
-
-
-class _CommandResult(Protocol):
-    @property
-    def stdout(self) -> str | None: ...
-
-
-class _ProcessInfo(Protocol):
+class _CommandProcess(Protocol):
     @property
     def pid(self) -> int: ...
 
-
-class _CommandProcess(_ProcessInfo, Protocol):
     @property
     def exit_code(self) -> int | None: ...
 
@@ -71,7 +68,7 @@ class _CommandProcess(_ProcessInfo, Protocol):
         self, line: str, /, *, request_timeout: float
     ) -> None: ...
     async def close_stdin(self, *, request_timeout: float) -> None: ...
-    async def wait(self) -> _CommandResult: ...
+    async def wait(self) -> CommandResult[None]: ...
     async def disconnect(self) -> None: ...
 
 
@@ -79,7 +76,7 @@ class _Commands(Protocol):
     @overload
     async def run(
         self, command: str, /, *, request_timeout: float
-    ) -> _CommandResult: ...
+    ) -> CommandResult[str]: ...
 
     @overload
     async def run(
@@ -97,19 +94,14 @@ class _Commands(Protocol):
 
     async def list(
         self, *, request_timeout: float
-    ) -> Sequence[_ProcessInfo]: ...
+    ) -> Sequence[ProcessInfo]: ...
     async def kill(self, pid: int, /, *, request_timeout: float) -> bool: ...
-
-
-class _FileEntry(Protocol):
-    @property
-    def path(self) -> str: ...
 
 
 class _Files(Protocol):
     async def exists(self, path: str, /) -> bool: ...
-    async def write(self, path: str, data: bytes, /) -> _FileEntry: ...
-    async def rename(self, source: str, destination: str, /) -> _FileEntry: ...
+    async def write(self, path: str, data: bytes, /) -> WriteInfo: ...
+    async def rename(self, source: str, destination: str, /) -> EntryInfo: ...
     async def make_dir(self, path: str, /) -> bool: ...
     async def remove(self, path: str, /) -> None: ...
 
@@ -131,7 +123,7 @@ class E2BSyncProvider(Protocol):
     """Bind these exact-ID SDK operations with the owner's credentials and timeouts."""
 
     async def connect(self, sandbox_id: str, /) -> _Sandbox: ...
-    async def get_info(self, sandbox_id: str, /) -> _SandboxInfo: ...
+    async def get_info(self, sandbox_id: str, /) -> SandboxInfo: ...
     async def pause(self, sandbox_id: str, /) -> bool: ...
     async def kill(self, sandbox_id: str, /) -> bool: ...
 
@@ -181,12 +173,20 @@ class _ControlFrames:
         self._buffer = ""
 
 
-@dataclass(frozen=True)
+@dataclass
 class _ControlChannel:
     commands: _Commands
     process: _CommandProcess
     frames: _ControlFrames
     watch: asyncio.Task[bool]
+    state: Literal["active", "retiring"] = "active"
+
+    def exited(self) -> bool:
+        return self.process.exit_code is not None or (
+            self.watch.done()
+            and not self.watch.cancelled()
+            and self.watch.result()
+        )
 
 
 def _part_path(transfer_id: str, part: int) -> str:
@@ -217,8 +217,7 @@ class E2BSyncTransport(GuestSyncTransport):
         self._lock = asyncio.Lock()
         self._sandbox: _Sandbox | None = None
         self._home: str | None = None
-        self._channel: _ControlChannel | None = None
-        self._retiring: _ControlChannel | None = None
+        self._channel: _ControlChannel | None = None  # None is idle.
         self._serve_failures = 0
 
     async def reach(self) -> GuestReach:
@@ -237,8 +236,12 @@ class E2BSyncTransport(GuestSyncTransport):
                     self._sandbox = None
                 async with asyncio.timeout(START_TIMEOUT_SECONDS):
                     await self._connection()
-                if info.state == "paused" and self._channel is not None:
-                    await self._disconnect()
+                if (
+                    info.state == "paused"
+                    and self._channel is not None
+                    and self._channel.state == "active"
+                ):
+                    await self._retire_channel()
                 return GuestReach(state="running")
             except self._provider.sandbox_not_found:
                 logger.debug(
@@ -246,8 +249,7 @@ class E2BSyncTransport(GuestSyncTransport):
                 )
                 self._sandbox = None
                 channel, self._channel = self._channel, None
-                self._retiring = None
-                if channel is not None:
+                if channel is not None and channel.state == "active":
                     channel.frames.fail(
                         GuestChannelLost("Sync sandbox is gone")
                     )
@@ -255,17 +257,14 @@ class E2BSyncTransport(GuestSyncTransport):
                 return GuestReach(state="destroyed")
 
     async def exchange(self, line: str) -> str:
-        if (
-            not line.endswith("\n")
-            or line.count("\n") != 1
-            or len(line.encode()) > FRAME_BYTES
-        ):
+        if not valid_frame(line):
             raise ValueError("Invalid input frame for the sync helper")
         async with self._lock:
             mode: _Mode = (
                 "once" if self._serve_failures >= SERVE_FAILURES else "serve"
             )
             try:
+                await self._require_termination()
                 async with asyncio.timeout(START_TIMEOUT_SECONDS):
                     channel = self._channel or await self._open_channel(mode)
                 reply = channel.frames.wait()
@@ -285,8 +284,8 @@ class E2BSyncTransport(GuestSyncTransport):
                         except asyncio.CancelledError:
                             pass
                 if mode == "once":
-                    await self._disconnect()
-                    if self._retiring is not None:
+                    await self._retire_channel()
+                    if self._channel is not None:
                         raise GuestChannelLost(
                             "Sync helper termination is uncertain"
                         )
@@ -294,12 +293,12 @@ class E2BSyncTransport(GuestSyncTransport):
                     self._serve_failures = 0
                 return received
             except asyncio.CancelledError:
-                await self._disconnect()
+                await self._retire_channel()
                 raise
             except Exception as exc:
                 if mode == "serve":
                     self._serve_failures += 1
-                await self._disconnect()
+                await self._retire_channel()
                 if isinstance(exc, GuestChannelLost):
                     raise
                 if isinstance(exc, TimeoutError):
@@ -314,55 +313,41 @@ class E2BSyncTransport(GuestSyncTransport):
         path = _part_path(transfer_id, part)
         if not 0 < len(data) <= SYNC_PART_BYTES:
             raise ValueError("Invalid sync transfer part size")
-        async with self._lock:
-            try:
-                await self._require_termination()
-                sandbox = await self._connection()
-                home = await self._sync_home(sandbox)
-                await sandbox.files.make_dir(
-                    f"{home}/{SYNC_TRANSFERS}/{transfer_id}"
-                )
-                staged = f"{home}/{SYNC_TRANSFERS}/.stage/{uuid.uuid4()}"
-                await self._publish_file(
-                    sandbox.files, staged, f"{home}/{path}", data
-                )
-            except Exception:
-                self._sandbox = None
-                raise
+        async with self._bulk_connection() as (sandbox, home):
+            await sandbox.files.make_dir(
+                f"{home}/{SYNC_TRANSFERS}/{transfer_id}"
+            )
+            staged = f"{home}/{SYNC_TRANSFERS}/.stage/{uuid.uuid4()}"
+            await self._publish_file(
+                sandbox.files, staged, f"{home}/{path}", data
+            )
 
     async def download(self, transfer_id: str, part: int) -> bytes:
         path = _part_path(transfer_id, part)
-        async with self._lock:
-            try:
-                await self._require_termination()
-                sandbox = await self._connection()
-                home = await self._sync_home(sandbox)
-                url = sandbox.download_url(f"{home}/{path}")
-                async with (
-                    httpx.AsyncClient(
-                        http2=False, timeout=START_TIMEOUT_SECONDS
-                    ) as client,
-                    client.stream(
-                        "GET", url, headers={"Accept-Encoding": "identity"}
-                    ) as response,
-                ):
-                    if not response.is_success:
-                        raise RuntimeError(
-                            f"E2B part download returned HTTP {response.status_code}"
-                        )
-                    data = bytearray()
-                    async for chunk in response.aiter_raw():
-                        if len(data) + len(chunk) > SYNC_PART_BYTES:
-                            raise ValueError("Invalid sync transfer part size")
-                        data.extend(chunk)
-                    return bytes(data)
-            except Exception:
-                self._sandbox = None
-                raise
+        async with self._bulk_connection() as (sandbox, home):
+            url = sandbox.download_url(f"{home}/{path}")
+            async with (
+                httpx.AsyncClient(
+                    http2=False, timeout=START_TIMEOUT_SECONDS
+                ) as client,
+                client.stream(
+                    "GET", url, headers={"Accept-Encoding": "identity"}
+                ) as response,
+            ):
+                if not response.is_success:
+                    raise RuntimeError(
+                        f"E2B part download returned HTTP {response.status_code}"
+                    )
+                data = bytearray()
+                async for chunk in response.aiter_raw():
+                    if len(data) + len(chunk) > SYNC_PART_BYTES:
+                        raise ValueError("Invalid sync transfer part size")
+                    data.extend(chunk)
+                return bytes(data)
 
     async def pause(self) -> None:
         async with self._lock:
-            await self._disconnect()
+            await self._retire_channel()
             await self._require_termination()
             try:
                 async with asyncio.timeout(START_TIMEOUT_SECONDS):
@@ -373,11 +358,10 @@ class E2BSyncTransport(GuestSyncTransport):
                     self._sandbox_id,
                     exc_info=True,
                 )
-                self._retiring = None
 
     async def stop(self) -> None:
         async with self._lock:
-            await self._disconnect()
+            await self._retire_channel()
             try:
                 async with asyncio.timeout(START_TIMEOUT_SECONDS):
                     await self._provider.kill(self._sandbox_id)
@@ -387,7 +371,18 @@ class E2BSyncTransport(GuestSyncTransport):
                     self._sandbox_id,
                     exc_info=True,
                 )
-            self._retiring = None
+            self._channel = None
+
+    @asynccontextmanager
+    async def _bulk_connection(self) -> AsyncIterator[tuple[_Sandbox, str]]:
+        async with self._lock:
+            try:
+                await self._require_termination()
+                sandbox = await self._connection()
+                yield sandbox, await self._sync_home(sandbox)
+            except Exception:
+                self._sandbox = None
+                raise
 
     async def _connection(self) -> _Sandbox:
         if self._sandbox is None:
@@ -413,7 +408,6 @@ class E2BSyncTransport(GuestSyncTransport):
         return self._home
 
     async def _open_channel(self, mode: _Mode) -> _ControlChannel:
-        await self._require_termination()
         sandbox = await self._connection()
         home = await self._sync_home(sandbox)
         helper = f"{home}/{HELPER_NAME}"
@@ -470,16 +464,39 @@ class E2BSyncTransport(GuestSyncTransport):
             frames.fail(GuestChannelLost("Sync helper control channel ended"))
             return True
 
-    async def _disconnect(self) -> None:
+    async def _retire_channel(self) -> None:
         self._sandbox = None
-        channel, self._channel = self._channel, None
-        if channel is not None:
-            channel.frames.fail(
-                GuestChannelLost("Sync helper control channel closed")
-            )
-            self._retiring = channel
-            if await self._clean_process(channel):
-                self._retiring = None
+        channel = self._channel
+        if channel is None or channel.state == "retiring":
+            return
+        channel.state = "retiring"
+        channel.frames.fail(
+            GuestChannelLost("Sync helper control channel closed")
+        )
+        exited = channel.exited()
+        try:
+            if not exited:
+                await self._close_stdin(channel)
+                exited = (
+                    await self._wait_for_exit(channel)
+                    or await self._kill_unless_exited(channel)
+                    or await self._has_exited(channel)
+                )
+        finally:
+            if exited:
+                self._channel = None
+            await self._disconnect_process(channel)
+
+    async def _require_termination(self) -> None:
+        channel = self._channel
+        if channel is None or channel.state == "active":
+            return
+        if not await self._has_exited(channel):
+            # Retry EOF if the first retirement attempt could not reach the helper.
+            await self._close_stdin(channel)
+            if not await self._has_exited(channel):
+                raise GuestChannelLost("Sync helper termination is uncertain")
+        self._channel = None
 
     async def _close_stdin(self, channel: _ControlChannel) -> None:
         try:
@@ -490,71 +507,46 @@ class E2BSyncTransport(GuestSyncTransport):
         except Exception:
             logger.debug("Could not close sync helper stdin", exc_info=True)
 
-    async def _require_termination(self) -> None:
-        if self._retiring is not None:
-            if not await self._has_exited(self._retiring):
-                # Retry EOF if the previous teardown could not reach the process.
-                await self._close_stdin(self._retiring)
-                if not await self._has_exited(self._retiring):
-                    raise GuestChannelLost(
-                        "Sync helper termination is uncertain"
-                    )
-            self._retiring = None
-
     async def _has_exited(self, channel: _ControlChannel) -> bool:
-        if channel.process.exit_code is not None or (
-            channel.watch.done()
-            and not channel.watch.cancelled()
-            and channel.watch.result()
-        ):
+        if channel.exited():
             return True
         try:
             async with asyncio.timeout(CLEANUP_TIMEOUT_SECONDS):
-                commands = await channel.commands.list(
+                running = await channel.commands.list(
                     request_timeout=CLEANUP_TIMEOUT_SECONDS
                 )
         except Exception:
             logger.debug("Could not verify sync helper exit", exc_info=True)
-            return False
-        return all(command.pid != channel.process.pid for command in commands)
+            return channel.exited()
+        return channel.exited() or all(
+            command.pid != channel.process.pid for command in running
+        )
 
-    async def _wait_for_exit(
-        self, channel: _ControlChannel, seconds: float
-    ) -> bool:
+    async def _wait_for_exit(self, channel: _ControlChannel) -> bool:
         try:
-            async with asyncio.timeout(seconds):
-                if await asyncio.shield(channel.watch):
-                    return True
+            async with asyncio.timeout(GRACE_SECONDS):
                 while not await self._has_exited(channel):
                     await asyncio.sleep(EXIT_POLL_SECONDS)
                 return True
         except TimeoutError:
             return False
 
-    async def _clean_process(self, channel: _ControlChannel) -> bool:
-        exited = channel.process.exit_code is not None
+    async def _kill_unless_exited(self, channel: _ControlChannel) -> bool:
+        if await self._has_exited(channel):
+            return True
         try:
-            if not exited:
-                await self._close_stdin(channel)
-                exited = await self._wait_for_exit(channel, GRACE_SECONDS)
-            if not exited:
-                try:
-                    async with asyncio.timeout(CLEANUP_TIMEOUT_SECONDS):
-                        exited = not await channel.commands.kill(
-                            channel.process.pid,
-                            request_timeout=CLEANUP_TIMEOUT_SECONDS,
-                        )
-                except Exception:
-                    logger.debug(
-                        "Sync helper in %s was not killed",
-                        self._sandbox_id,
-                        exc_info=True,
-                    )
-                if not exited:
-                    exited = await self._has_exited(channel)
-            return exited
-        finally:
-            await self._disconnect_process(channel)
+            async with asyncio.timeout(CLEANUP_TIMEOUT_SECONDS):
+                return not await channel.commands.kill(
+                    channel.process.pid,
+                    request_timeout=CLEANUP_TIMEOUT_SECONDS,
+                )
+        except Exception:
+            logger.debug(
+                "Sync helper in %s was not killed",
+                self._sandbox_id,
+                exc_info=True,
+            )
+            return False
 
     async def _disconnect_process(self, channel: _ControlChannel) -> None:
         try:

@@ -13,12 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-import io
 import os
-import runpy
 import tracemalloc
 from collections.abc import AsyncIterator, Callable
 from hashlib import sha256
+from itertools import accumulate
 from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
@@ -52,10 +51,12 @@ from mirage.utils.quote import single_quote
 
 LEASE_SECONDS = 240
 REQUEST_SECONDS = 15
-ARCHIVE_CASE = "component_utf8_order.msync"
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 INCARNATION = "0" * 32
 REPLICA = "/tmp/mirage-sync-live/replica"
-BULK_PARTS = 8
+BULK_PART_COUNTS = (2, 10)
+BULK_TAIL = b"short final part"
+PEAK_PARTS = 8
 
 CAPABILITIES = f"""
 printf 'uid=%s ' "$(id -u)"
@@ -78,31 +79,7 @@ fi
 rmdir "$group"
 """
 
-WRITER = r"""
-import os
-import sys
-import time
-from pathlib import Path
-
-membership = Path("/proc/self/cgroup").read_text()
-if os.fork():
-    os._exit(0)
-os.setsid()
-if os.fork():
-    os._exit(0)
-for fd in (0, 1, 2):
-    os.close(fd)
-ready, heartbeat = map(Path, sys.argv[1:])
-with heartbeat.open("ab", buffering=0) as writer:
-    writer.write(b".")
-    temporary = ready.with_suffix(".tmp")
-    descendant = Path("/proc/self/cgroup").read_text()
-    temporary.write_text(membership + f"{os.getpid()}\n" + descendant)
-    temporary.replace(ready)
-    while True:
-        writer.write(b".")
-        time.sleep(0.01)
-"""
+WRITER = (FIXTURES / "sync_double_fork_writer.py").read_text()
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -126,6 +103,7 @@ class LiveProvider:
         self.sandbox_id = sandbox_id
         self.monkeypatch = monkeypatch
         self.lose_bulk = False
+        self.observe_write: Callable[[int], None] | None = None
         self.writes: list[str] = []
         self.reads: list[str] = []
         self.upload_prefix = 0
@@ -178,6 +156,8 @@ class LiveProvider:
         async def write(
             path: str, data: bytes, *, request_timeout: float | None = None
         ) -> WriteInfo:
+            if self.observe_write is not None:
+                self.observe_write(len(data))
             if self.lose_bulk and len(data) == SYNC_PART_BYTES:
                 self.writes.append(sha256(data).hexdigest())
                 if len(self.writes) == 1:
@@ -197,7 +177,9 @@ class LiveProvider:
             result = await write_file(
                 path, data, request_timeout=request_timeout
             )
-            if self.lose_bulk:
+            if self.observe_write is not None:
+                self.observe_write(len(data))
+            if self.lose_bulk and len(data) == SYNC_PART_BYTES:
                 self.write_ms.append((perf_counter() - start) * 1000)
             return result
 
@@ -221,12 +203,14 @@ class LiveProvider:
                 if provider.lose_bulk:
                     provider.reads.append(request.url.params["path"])
                 interrupt = provider.lose_bulk and len(provider.reads) == 1
+                assert isinstance(response.stream, httpx.AsyncByteStream)
                 body = response.stream
-                assert isinstance(body, httpx.AsyncByteStream)
 
                 class ReadBody(httpx.AsyncByteStream):
                     async def __aiter__(self) -> AsyncIterator[bytes]:
+                        size = 0
                         async for chunk in body:
+                            size += len(chunk)
                             yield chunk
                             if interrupt:
                                 provider.download_prefix = len(chunk)
@@ -236,9 +220,10 @@ class LiveProvider:
                             if cancel_read is not None:
                                 cancel_read.set()
                                 await asyncio.Event().wait()
-                        provider.read_ms.append(
-                            (perf_counter() - started) * 1000
-                        )
+                        if size == SYNC_PART_BYTES:
+                            provider.read_ms.append(
+                                (perf_counter() - started) * 1000
+                            )
 
                     async def aclose(self) -> None:
                         await body.aclose()
@@ -320,27 +305,13 @@ async def chunks(data: bytes) -> AsyncIterator[bytes]:
     yield data
 
 
-def encode_fixture(stage: Path) -> bytes:
-    repo = Path(__file__).resolve().parents[4]
-    fixture = repo / "python/tests/fixtures/sync_archive" / ARCHIVE_CASE
-    codec = runpy.run_path(
-        str(repo / "python/mirage/machine/sync/guest.py.txt")
-    )
-    original = fixture.read_bytes()
-    control, headers, end = codec["decode"](io.BytesIO(original), stage)
-    packed = io.BytesIO()
-    assert codec["encode"](packed, control, headers, stage) == end
-    assert packed.getvalue() == original
-    return packed.getvalue()
-
-
 async def exercise_archive(
     sandbox: AsyncSandbox,
     helper: GuestHelper,
     provider: LiveProvider,
-    fixture: bytes,
 ) -> None:
-    archive = await helper.upload(chunks(fixture))
+    fixture = FIXTURES / "sync_archive/component_utf8_order.msync"
+    archive = await helper.upload(chunks(fixture.read_bytes()))
     root = await helper.hydrate(
         root="main",
         path=REPLICA,
@@ -386,56 +357,97 @@ async def exercise_archive(
 
 
 async def exercise_bulk(
-    helper: GuestHelper, provider: LiveProvider, transport: E2BSyncTransport
-) -> tuple[int, int]:
+    helper: GuestHelper,
+    provider: LiveProvider,
+    transport: E2BSyncTransport,
+    full_parts: int,
+    *,
+    interrupt: bool,
+) -> None:
     chunk_size = 128 * 1024
-    blocks = [os.urandom(chunk_size) for _ in range(BULK_PARTS)]
+    blocks = [os.urandom(chunk_size) for _ in range(full_parts)]
     repeats = SYNC_PART_BYTES // chunk_size
     expected = sha256()
+    produced = 0
+    observed: list[tuple[int, int]] = []
 
     async def source() -> AsyncIterator[bytes]:
+        nonlocal produced
         for block in blocks:
             for _ in range(repeats):
                 expected.update(block)
+                produced += len(block)
                 yield block
+        expected.update(BULK_TAIL)
+        produced += len(BULK_TAIL)
+        yield BULK_TAIL
 
-    provider.lose_bulk = True
-    tracemalloc.start()
+    def observe_write(size: int) -> None:
+        observed.append((size, produced))
+
+    expected_sizes = [SYNC_PART_BYTES] * full_parts + [len(BULK_TAIL)]
+    provider.lose_bulk = interrupt
+    provider.observe_write = observe_write
     try:
+        tracemalloc.start()
         transfer = await helper.upload(source())
         upload_peak = tracemalloc.get_traced_memory()[1]
-        assert transfer.parts == BULK_PARTS
-        assert transfer.sha256 == expected.hexdigest()
         tracemalloc.stop()
+        assert transfer.parts == len(expected_sizes)
+        assert transfer.size == sum(expected_sizes)
+        assert transfer.sha256 == expected.hexdigest()
+
+        expected_writes = [
+            (size, consumed)
+            for size, consumed in zip(
+                expected_sizes, accumulate(expected_sizes), strict=True
+            )
+            for _ in range(2)
+        ]
+        if interrupt:
+            expected_writes.insert(0, expected_writes[0])
+        assert observed == expected_writes
+
         tracemalloc.start()
         digest = sha256()
+        downloaded_sizes = []
         async for part in helper.download(transfer):
+            downloaded_sizes.append(len(part))
             digest.update(part)
         download_peak = tracemalloc.get_traced_memory()[1]
+        assert downloaded_sizes == expected_sizes
         assert digest.hexdigest() == transfer.sha256
     finally:
         tracemalloc.stop()
         provider.lose_bulk = False
-    assert 0 < provider.upload_prefix < SYNC_PART_BYTES
-    assert 0 < provider.download_prefix < SYNC_PART_BYTES
-    assert len(provider.writes) == len(provider.reads) == BULK_PARTS + 1
-    assert provider.writes[0] == provider.writes[1]
-    assert provider.reads[0] == provider.reads[1]
-    assert upload_peak < transfer.size and download_peak < transfer.size
+        provider.observe_write = None
 
-    started = asyncio.Event()
-    provider.cancel_read = started
-    reading = asyncio.create_task(transport.download(transfer.id, 0))
-    try:
-        await asyncio.wait_for(started.wait(), REQUEST_SECONDS)
-    finally:
-        reading.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await reading
-        provider.cancel_read = None
-    assert provider.cancelled_read_closed
+    print(
+        f"E2B Python {transfer.size} transfer bytes, "
+        f"peak traced allocation upload {upload_peak}, download {download_peak} bytes"
+    )
+    assert max(upload_peak, download_peak) < PEAK_PARTS * SYNC_PART_BYTES
+    if interrupt:
+        assert 0 < provider.upload_prefix < SYNC_PART_BYTES
+        assert 0 < provider.download_prefix < SYNC_PART_BYTES
+        assert len(provider.writes) == full_parts + 1
+        assert len(provider.reads) == transfer.parts + 1
+        assert provider.writes[0] == provider.writes[1]
+        assert provider.reads[0] == provider.reads[1]
+        assert len(provider.write_ms) == len(provider.read_ms) == full_parts
+
+        started = asyncio.Event()
+        provider.cancel_read = started
+        reading = asyncio.create_task(transport.download(transfer.id, 0))
+        try:
+            await asyncio.wait_for(started.wait(), REQUEST_SECONDS)
+        finally:
+            reading.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await reading
+            provider.cancel_read = None
+        assert provider.cancelled_read_closed
     await helper.drop_transfer(transfer.id)
-    return upload_peak, download_peak
 
 
 async def run(sandbox: AsyncSandbox, command: str) -> str:
@@ -456,7 +468,7 @@ async def exercise_strict(
     freezer: bool,
     *,
     home_freezer: bool,
-) -> None:
+) -> int:
     group = run_cgroup("sync-live", "writer")
     membership = f"0::{group.removeprefix('/sys/fs/cgroup')}"
     home = await run(sandbox, 'printf "%s" "$HOME"')
@@ -477,16 +489,41 @@ async def exercise_strict(
         await run(sandbox, command(1))
     assert stale.value.exit_code == 125
     assert f"{SYNC_FENCED_MARK} writer\n" in stale.value.stderr
+    gate = asyncio.Event()
+    output: list[str] = []
+
+    def receive(chunk: str) -> None:
+        output.append(chunk)
+        if "".join(output) == "ready\n":
+            gate.set()
+
+    start = await sandbox.commands.run(
+        "printf 'ready\\n'; IFS= read -r release && exec " + command(2),
+        background=True,
+        stdin=True,
+        on_stdout=receive,
+        timeout=REQUEST_SECONDS * 2,
+        request_timeout=REQUEST_SECONDS,
+    )
+    await asyncio.wait_for(gate.wait(), REQUEST_SECONDS)
+    assert (await helper.close_admission(2)).state == "closed"
+    await start.send_stdin("go\n", request_timeout=REQUEST_SECONDS)
+    with pytest.raises(CommandExitException) as raced:
+        await start.wait()
+    assert raced.value.exit_code == 125
+    assert f"{SYNC_FENCED_MARK} writer\n" in raced.value.stderr
     assert not await sandbox.files.exists(ready)
     assert not await sandbox.files.exists(heartbeat)
+    assert (await helper.state()).group.populated is False
 
-    await run(sandbox, command(2))
+    assert (await helper.open_admission(3)).state == "open"
+    await run(sandbox, command(3))
     await wait_for(sandbox, f"test -s {ready}")
     leader, pid, descendant = (await sandbox.files.read(ready)).splitlines()
     assert leader == descendant == membership
     assert (await run(sandbox, f"cat {group}/cgroup.procs")).split() == [pid]
     try:
-        assert (await helper.close_admission(2)).state == "closed"
+        assert (await helper.close_admission(3)).state == "closed"
         populated = (await helper.state()).group
         assert populated.populated is True and populated.frozen is False
         assert [
@@ -515,11 +552,63 @@ async def exercise_strict(
             await wait_for(
                 sandbox, f"grep -qx 'populated 0' {CGROUP_HOME}/cgroup.events"
             )
-            return
+            return 43
+        fixture = FIXTURES / "sync_archive/apply_replacements.msync"
+        archive = await helper.upload(chunks(fixture.read_bytes()))
         assert (await helper.freeze()).frozen is True
-        size = int(await run(sandbox, f"stat -c %s {heartbeat}"))
+        frozen_bytes = bytes(
+            await sandbox.files.read(heartbeat, format="bytes")
+        )
+        size = len(frozen_bytes)
+        assert size > 0
+        try:
+            with pytest.raises(GuestHelperError) as failure:
+                await helper.apply(
+                    root="main",
+                    incarnation=INCARNATION,
+                    base=41,
+                    revision=42,
+                    archive=archive,
+                )
+            detail = failure.value.detail
+            assert detail.code == "busy"
+            assert detail.blocking == populated.blocking
+        finally:
+            await helper.drop_transfer(archive.id)
+        assert (await helper.state("main")).roots[0].cursor == 43
+        assert await sandbox.files.read(f"{REPLICA}/a/b/message") == "changed"
+        assert not await sandbox.files.exists(f"{REPLICA}/a-/sub/body")
+
+        capture = await helper.capture(
+            root="main",
+            incarnation=INCARNATION,
+            epoch=2,
+            attempt="frozen-writer",
+            base=43,
+            scratch=ScratchPolicy(include=(), ignore=()),
+        )
+        assert not capture.noop
+        packed = b"".join(
+            [part async for part in helper.download(capture.archive)]
+        )
+        header_end = (
+            f'"path":"heartbeat","sha256":"{sha256(frozen_bytes).hexdigest()}",'
+            f'"size":{size},"type":"file"}}'
+        ).encode()
+        offset = packed.index(header_end) + len(header_end)
+        assert packed[offset : offset + size] == frozen_bytes
         assert (await helper.state()).group.frozen is True
-        assert int(await run(sandbox, f"stat -c %s {heartbeat}")) == size
+        assert (
+            await sandbox.files.read(heartbeat, format="bytes") == frozen_bytes
+        )
+        ack = await helper.ack(
+            root="main",
+            incarnation=INCARNATION,
+            attempt="frozen-writer",
+            sha256=capture.archive.sha256,
+            revision=44,
+        )
+        assert ack.cursor == 44 and ack.sealed is None
     finally:
         if freezer:
             assert (await helper.thaw()).frozen is False
@@ -529,12 +618,12 @@ async def exercise_strict(
         sandbox, f"grep -qx 'populated 0' {CGROUP_HOME}/cgroup.events"
     )
     assert (await helper.state()).group.populated is False
+    return 44
 
 
 async def test_live_e2b_sync_transport(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    fixture = encode_fixture(tmp_path)
     sandbox = await AsyncSandbox.create(
         timeout=LEASE_SECONDS,
         request_timeout=REQUEST_SECONDS,
@@ -562,16 +651,16 @@ async def test_live_e2b_sync_transport(
             assert (await helper.open_admission(1)).state == "open"
             assert (await helper.close_admission(1)).state == "closed"
 
-            await exercise_archive(sandbox, helper, provider, fixture)
-            upload_peak, download_peak = await exercise_bulk(
-                helper, provider, transport
-            )
-            print(
-                f"E2B template {info.template_id}, envd {info.envd_version}, "
-                f"{BULK_PARTS * SYNC_PART_BYTES} transfer bytes, "
-                f"peak traced allocation upload {upload_peak}, "
-                f"download {download_peak} bytes"
-            )
+            await exercise_archive(sandbox, helper, provider)
+            print(f"E2B template {info.template_id}, envd {info.envd_version}")
+            for full_parts in BULK_PART_COUNTS:
+                await exercise_bulk(
+                    helper,
+                    provider,
+                    transport,
+                    full_parts,
+                    interrupt=full_parts == max(BULK_PART_COUNTS),
+                )
             print(
                 "E2B Python successful 4 MiB SDK write ms:",
                 [round(ms, 1) for ms in provider.write_ms],
@@ -580,10 +669,7 @@ async def test_live_e2b_sync_transport(
                 "E2B Python successful 4 MiB HTTP/1.1 read ms:",
                 [round(ms, 1) for ms in provider.read_ms],
             )
-            assert (
-                len(provider.write_ms) == len(provider.read_ms) == BULK_PARTS
-            )
-            await exercise_strict(
+            cursor = await exercise_strict(
                 sandbox,
                 helper,
                 probe.cgroup.freezer,
@@ -596,7 +682,7 @@ async def test_live_e2b_sync_transport(
                 await provider.get_info(sandbox.sandbox_id)
             ).state == "paused"
             assert (await transport.reach()).state == "running"
-            assert (await helper.state("main")).roots[0].cursor == 43
+            assert (await helper.state("main")).roots[0].cursor == cursor
             with pytest.raises(InjectedDrop, match="stop acknowledgment"):
                 await transport.stop()
             assert (await transport.reach()).state == "destroyed"

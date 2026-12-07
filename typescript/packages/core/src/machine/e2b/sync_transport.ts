@@ -12,22 +12,37 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CommandRequestOpts as RequestOptions } from 'e2b'
+import type {
+  CommandHandle,
+  CommandRequestOpts as RequestOptions,
+  CommandResult,
+  CommandStartOpts,
+  Commands as SDKCommands,
+  EntryInfo,
+  Filesystem,
+  FilesystemReadOpts,
+  FilesystemWriteOpts,
+  ProcessInfo,
+  Sandbox as SDKSandbox,
+  SandboxInfo,
+  WriteInfo,
+} from 'e2b'
 import { KeyLock } from '../../cache/lock.ts'
 import { abortable, hasAborted, makeAbortError, mergeSignals, sleep } from '../../utils/abort.ts'
 import { singleQuote } from '../../utils/quote.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { SYNC_HOME, SYNC_PART_BYTES, SYNC_TRANSFERS } from '../constants.ts'
 import {
+  FRAME_BYTES,
   GuestChannelLost,
   HELPER_BYTES,
   HELPER_NAME,
   type GuestReach,
   type GuestSyncTransport,
+  validFrame,
 } from '../sync/guest_helper.ts'
 import { BUSY_TIMEOUT_SECONDS } from './constants.ts'
 
-const FRAME_BYTES = 65_536
 const START_TIMEOUT_SECONDS = 15
 // Allow the helper's maximum 30-second freeze request to finish after EOF.
 const GRACE_SECONDS = 35
@@ -38,32 +53,19 @@ const ENCODER = new TextEncoder()
 export const logger: { debug?: (message: string) => void } = {}
 type Mode = 'serve' | 'once'
 
-interface SandboxInfo {
-  readonly sandboxId: string
-  readonly state: string
-}
+type CommandProcess = Pick<
+  CommandHandle<undefined>,
+  'pid' | 'exitCode' | 'sendStdin' | 'closeStdin' | 'wait' | 'disconnect'
+>
 
-interface CommandResult {
-  readonly stdout: string | undefined
-}
-
-interface ProcessInfo {
-  readonly pid: number
-}
-
-interface CommandProcess extends ProcessInfo {
-  readonly exitCode: number | undefined
-  sendStdin(line: string, options?: RequestOptions): Promise<void>
-  closeStdin(options?: RequestOptions): Promise<void>
-  wait(): Promise<CommandResult>
-  disconnect(): Promise<void>
-}
-
-interface Commands {
-  run(command: string, options?: RequestOptions): Promise<CommandResult>
+interface Commands extends Pick<SDKCommands, 'kill'> {
   run(
     command: string,
-    options: RequestOptions & {
+    options?: RequestOptions,
+  ): Promise<Pick<CommandResult<string | undefined>, 'stdout'>>
+  run(
+    command: string,
+    options: Pick<CommandStartOpts, 'requestTimeoutMs' | 'signal'> & {
       background: true
       stdin: true
       timeoutMs: number
@@ -71,28 +73,27 @@ interface Commands {
       onStdout: (data: string) => void
     },
   ): Promise<CommandProcess>
-  list(options?: RequestOptions): Promise<readonly ProcessInfo[]>
-  kill(pid: number, options?: RequestOptions): Promise<boolean>
+  list(options?: RequestOptions): Promise<readonly Pick<ProcessInfo, 'pid'>[]>
 }
 
-interface FileEntry {
-  readonly path: string
-}
-
-interface Files {
-  exists(path: string, options?: RequestOptions): Promise<boolean>
-  write(path: string, data: ArrayBuffer, options?: RequestOptions): Promise<FileEntry>
-  rename(source: string, destination: string, options?: RequestOptions): Promise<FileEntry>
-  makeDir(path: string, options?: RequestOptions): Promise<boolean>
-  remove(path: string, options?: RequestOptions): Promise<void>
+interface Files extends Pick<Filesystem, 'exists' | 'makeDir' | 'remove'> {
+  write(
+    path: string,
+    data: ArrayBuffer,
+    options?: FilesystemWriteOpts,
+  ): Promise<Pick<WriteInfo, 'path'>>
+  rename(
+    source: string,
+    destination: string,
+    options?: Parameters<Filesystem['rename']>[2],
+  ): Promise<Pick<EntryInfo, 'path'>>
   read(
     path: string,
-    options: RequestOptions & { format: 'stream' },
+    options: FilesystemReadOpts & { format: 'stream' },
   ): Promise<ReadableStream<Uint8Array>>
 }
 
-interface Sandbox {
-  readonly sandboxId: string
+interface Sandbox extends Pick<SDKSandbox, 'sandboxId'> {
   readonly commands: Commands
   readonly files: Files
 }
@@ -100,7 +101,7 @@ interface Sandbox {
 /** Bind these exact-ID SDK operations with the owner's credentials and timeouts. */
 export interface E2BSyncProvider {
   connect(id: string, options?: RequestOptions): Promise<Sandbox>
-  getInfo(id: string, options?: RequestOptions): Promise<SandboxInfo>
+  getInfo(id: string, options?: RequestOptions): Promise<Pick<SandboxInfo, 'sandboxId' | 'state'>>
   pause(id: string, options?: RequestOptions): Promise<boolean>
   kill(id: string, options?: RequestOptions): Promise<boolean>
   readonly SandboxNotFoundError: abstract new (...args: never[]) => Error
@@ -150,7 +151,8 @@ interface ControlChannel {
   readonly commands: Commands
   readonly process: CommandProcess
   readonly frames: ControlFrames
-  readonly watch: Promise<boolean>
+  state: 'active' | 'retiring'
+  exited: boolean
 }
 
 function partPath(id: string, part: number): string {
@@ -168,8 +170,7 @@ export class E2BSyncTransport implements GuestSyncTransport {
   private readonly lock = new KeyLock()
   private sandbox: Sandbox | null = null
   private home: string | null = null
-  private channel: ControlChannel | null = null
-  private retiring: ControlChannel | null = null
+  private channel: ControlChannel | null = null // null is idle.
   private serveFailures = 0
 
   constructor(
@@ -219,7 +220,8 @@ export class E2BSyncTransport implements GuestSyncTransport {
             (request) => this.connection(request),
             signal,
           )
-          if (info.state === 'paused' && this.channel !== null) await this.disconnect()
+          if (info.state === 'paused' && this.channel?.state === 'active')
+            await this.retireChannel()
           return { state: 'running' }
         } catch (error) {
           if (!(error instanceof this.provider.SandboxNotFoundError)) throw error
@@ -227,8 +229,7 @@ export class E2BSyncTransport implements GuestSyncTransport {
           this.sandbox = null
           const channel = this.channel
           this.channel = null
-          this.retiring = null
-          if (channel !== null) {
+          if (channel?.state === 'active') {
             channel.frames.fail(new GuestChannelLost('Sync sandbox is gone'))
             await this.disconnectProcess(channel.process)
           }
@@ -240,12 +241,7 @@ export class E2BSyncTransport implements GuestSyncTransport {
   }
 
   async exchange(line: string, signal?: AbortSignal): Promise<string> {
-    if (
-      !line.endsWith('\n') ||
-      line.indexOf('\n') !== line.length - 1 ||
-      line.length > FRAME_BYTES ||
-      ENCODER.encode(line).byteLength > FRAME_BYTES
-    ) {
+    if (!validFrame(line)) {
       throw new RangeError('Invalid input frame for the sync helper')
     }
     return this.lock.withLock(
@@ -253,6 +249,7 @@ export class E2BSyncTransport implements GuestSyncTransport {
       async () => {
         const mode = this.serveFailures >= SERVE_FAILURES ? 'once' : 'serve'
         try {
+          await this.requireTermination(signal)
           const channel =
             this.channel ??
             (await this.withTimeout(
@@ -281,8 +278,8 @@ export class E2BSyncTransport implements GuestSyncTransport {
             signal,
           )
           if (mode === 'once') {
-            await this.disconnect()
-            if (this.retiring !== null)
+            await this.retireChannel()
+            if (this.channel !== null)
               throw new GuestChannelLost('Sync helper termination is uncertain')
           } else {
             this.serveFailures = 0
@@ -290,7 +287,7 @@ export class E2BSyncTransport implements GuestSyncTransport {
           return reply
         } catch (cause) {
           if (!hasAborted(signal) && mode === 'serve') this.serveFailures++
-          await this.disconnect()
+          await this.retireChannel()
           if (hasAborted(signal)) throw makeAbortError(signal)
           if (cause instanceof GuestChannelLost) throw cause
           if (cause instanceof DOMException && cause.name === 'TimeoutError') {
@@ -308,78 +305,55 @@ export class E2BSyncTransport implements GuestSyncTransport {
     if (bytes.byteLength === 0 || bytes.byteLength > SYNC_PART_BYTES) {
       throw new RangeError('Invalid sync transfer part size')
     }
-    return this.lock.withLock(
-      'sandbox',
-      async () => {
-        try {
-          await this.requireTermination(signal)
-          const sandbox = await this.connection(signal)
-          const home = await this.syncHome(sandbox, signal)
-          const options = signal === undefined ? undefined : { signal }
-          await abortable(sandbox.files.makeDir(`${home}/${SYNC_TRANSFERS}/${id}`, options), signal)
-          const staged = `${home}/${SYNC_TRANSFERS}/.stage/${crypto.randomUUID()}`
-          await this.publishFile(sandbox.files, staged, `${home}/${path}`, bytes, signal)
-        } catch (error) {
-          this.sandbox = null
-          throw error
-        }
-      },
-      signal,
-    )
+    return this.withBulkConnection(async (sandbox, home) => {
+      const options = signal === undefined ? undefined : { signal }
+      await abortable(sandbox.files.makeDir(`${home}/${SYNC_TRANSFERS}/${id}`, options), signal)
+      const staged = `${home}/${SYNC_TRANSFERS}/.stage/${crypto.randomUUID()}`
+      await this.publishFile(sandbox.files, staged, `${home}/${path}`, bytes, signal)
+    }, signal)
   }
 
   async download(id: string, part: number, signal?: AbortSignal): Promise<Uint8Array> {
     const path = partPath(id, part)
-    return this.lock.withLock(
-      'sandbox',
-      async () => {
-        try {
-          await this.requireTermination(signal)
-          const sandbox = await this.connection(signal)
-          const home = await this.syncHome(sandbox, signal)
-          const options = signal === undefined ? undefined : { signal }
-          const stream = await sandbox.files.read(`${home}/${path}`, {
-            format: 'stream',
-            ...options,
-          })
-          const reader = stream.getReader()
-          const data = new Uint8Array(SYNC_PART_BYTES)
-          let size = 0
-          try {
-            for (;;) {
-              const chunk = await abortable(reader.read(), signal)
-              if (chunk.done) return size === data.byteLength ? data : data.slice(0, size)
-              if (size + chunk.value.byteLength > data.byteLength) {
-                throw new RangeError('Invalid sync transfer part size')
-              }
-              data.set(chunk.value, size)
-              size += chunk.value.byteLength
-            }
-          } catch (error) {
-            try {
-              await this.withTimeout(CLEANUP_TIMEOUT_SECONDS, () => reader.cancel())
-            } catch (closeError) {
-              logger.debug?.(`Sync transfer stream was not closed: ${String(closeError)}`)
-            }
-            throw error
-          } finally {
-            reader.releaseLock()
+    return this.withBulkConnection(async (sandbox, home) => {
+      const stream = await sandbox.files.read(`${home}/${path}`, {
+        format: 'stream',
+        ...(signal === undefined ? {} : { signal }),
+      })
+      const reader = stream.getReader()
+      const data = new Uint8Array(SYNC_PART_BYTES)
+      let size = 0
+      try {
+        for (;;) {
+          const chunk = await abortable(reader.read(), signal)
+          if (chunk.done) return size === data.byteLength ? data : data.slice(0, size)
+          if (size + chunk.value.byteLength > data.byteLength) {
+            throw new RangeError('Invalid sync transfer part size')
           }
-        } catch (error) {
-          this.sandbox = null
-          if (hasAborted(signal)) throw makeAbortError(signal)
-          throw error
+          data.set(chunk.value, size)
+          size += chunk.value.byteLength
         }
-      },
-      signal,
-    )
+      } catch (error) {
+        try {
+          await this.withTimeout(CLEANUP_TIMEOUT_SECONDS, () => reader.cancel())
+        } catch (closeError) {
+          logger.debug?.(`Sync transfer stream was not closed: ${String(closeError)}`)
+        }
+        throw error
+      } finally {
+        reader.releaseLock()
+      }
+    }, signal).catch((error: unknown) => {
+      if (hasAborted(signal)) throw makeAbortError(signal)
+      throw error
+    })
   }
 
   pause(signal?: AbortSignal): Promise<void> {
     return this.lock.withLock(
       'sandbox',
       async () => {
-        await this.disconnect()
+        await this.retireChannel()
         await this.requireTermination(signal)
         try {
           await this.withTimeout(
@@ -392,7 +366,6 @@ export class E2BSyncTransport implements GuestSyncTransport {
           logger.debug?.(
             `Sync sandbox ${this.sandboxId} is gone, nothing to pause: ${String(error)}`,
           )
-          this.retiring = null
         }
       },
       signal,
@@ -403,7 +376,7 @@ export class E2BSyncTransport implements GuestSyncTransport {
     return this.lock.withLock(
       'sandbox',
       async () => {
-        await this.disconnect()
+        await this.retireChannel()
         try {
           await this.withTimeout(
             START_TIMEOUT_SECONDS,
@@ -416,7 +389,28 @@ export class E2BSyncTransport implements GuestSyncTransport {
             `Sync sandbox ${this.sandboxId} is gone, nothing to stop: ${String(error)}`,
           )
         }
-        this.retiring = null
+        this.channel = null
+      },
+      signal,
+    )
+  }
+
+  private withBulkConnection<T>(
+    run: (sandbox: Sandbox, home: string) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    return this.lock.withLock(
+      'sandbox',
+      async () => {
+        try {
+          await this.requireTermination(signal)
+          const sandbox = await this.connection(signal)
+          const home = await this.syncHome(sandbox, signal)
+          return await run(sandbox, home)
+        } catch (error) {
+          this.sandbox = null
+          throw error
+        }
       },
       signal,
     )
@@ -457,7 +451,6 @@ export class E2BSyncTransport implements GuestSyncTransport {
   }
 
   private async openChannel(mode: Mode, signal: AbortSignal): Promise<ControlChannel> {
-    await this.requireTermination(signal)
     const sandbox = await this.connection(signal)
     const home = await this.syncHome(sandbox, signal)
     const helper = `${home}/${await HELPER_NAME}`
@@ -495,18 +488,23 @@ export class E2BSyncTransport implements GuestSyncTransport {
       }
       throw makeAbortError(signal)
     }
-    const watch = process.wait().then(
+    const channel: ControlChannel = {
+      commands: sandbox.commands,
+      process,
+      frames,
+      state: 'active',
+      exited: false,
+    }
+    this.channel = channel
+    void process.wait().then(
       () => {
+        channel.exited = true
         frames.fail(new GuestChannelLost('Sync helper control channel ended'))
-        return true
       },
       (cause: unknown) => {
         frames.fail(new GuestChannelLost('Sync helper control channel failed', { cause }))
-        return process.exitCode !== undefined
       },
     )
-    const channel = { commands: sandbox.commands, process, frames, watch }
-    this.channel = channel
     return channel
   }
 
@@ -541,28 +539,38 @@ export class E2BSyncTransport implements GuestSyncTransport {
     }
   }
 
-  private async disconnect(): Promise<void> {
+  private async retireChannel(): Promise<void> {
     this.sandbox = null
     const channel = this.channel
-    this.channel = null
-    if (channel !== null) {
-      channel.frames.fail(new GuestChannelLost('Sync helper control channel closed'))
-      this.retiring = channel
-      if (await this.cleanProcess(channel)) this.retiring = null
+    if (channel === null || channel.state === 'retiring') return
+    channel.state = 'retiring'
+    channel.frames.fail(new GuestChannelLost('Sync helper control channel closed'))
+    let exited = this.hasExitResult(channel)
+    try {
+      if (!exited) {
+        await this.closeStdin(channel.process)
+        exited =
+          (await this.waitForExit(channel)) ||
+          (await this.killUnlessExited(channel)) ||
+          (await this.hasExited(channel))
+      }
+    } finally {
+      if (exited) this.channel = null
+      await this.disconnectProcess(channel.process)
     }
   }
 
   private async requireTermination(signal?: AbortSignal): Promise<void> {
-    if (this.retiring !== null) {
-      if (!(await this.hasExited(this.retiring, signal))) {
-        // Retry EOF if the previous teardown could not reach the process.
-        await this.closeStdin(this.retiring.process, signal)
-        if (!(await this.hasExited(this.retiring, signal))) {
-          throw new GuestChannelLost('Sync helper termination is uncertain')
-        }
+    const channel = this.channel
+    if (channel === null || channel.state === 'active') return
+    if (!(await this.hasExited(channel, signal))) {
+      // Retry EOF if the first retirement attempt could not reach the helper.
+      await this.closeStdin(channel.process, signal)
+      if (!(await this.hasExited(channel, signal))) {
+        throw new GuestChannelLost('Sync helper termination is uncertain')
       }
-      this.retiring = null
     }
+    this.channel = null
   }
 
   private async closeStdin(process: CommandProcess, signal?: AbortSignal): Promise<void> {
@@ -578,26 +586,32 @@ export class E2BSyncTransport implements GuestSyncTransport {
     }
   }
 
+  private hasExitResult(channel: ControlChannel): boolean {
+    return channel.exited || channel.process.exitCode !== undefined
+  }
+
   private async hasExited(channel: ControlChannel, signal?: AbortSignal): Promise<boolean> {
-    if (channel.process.exitCode !== undefined) return true
+    if (this.hasExitResult(channel)) return true
     try {
       const running = await this.withTimeout(
         CLEANUP_TIMEOUT_SECONDS,
         (request) => channel.commands.list({ signal: request }),
         signal,
       )
-      return !running.some((command) => command.pid === channel.process.pid)
+      return (
+        this.hasExitResult(channel) ||
+        !running.some((command) => command.pid === channel.process.pid)
+      )
     } catch (error) {
       if (hasAborted(signal)) throw makeAbortError(signal)
       logger.debug?.(`Could not verify sync helper exit: ${String(error)}`)
-      return false
+      return this.hasExitResult(channel)
     }
   }
 
   private async waitForExit(channel: ControlChannel): Promise<boolean> {
     try {
       return await this.withTimeout(GRACE_SECONDS, async (signal) => {
-        if (await abortable(channel.watch, signal)) return true
         while (!(await this.hasExited(channel, signal)))
           await sleep(EXIT_POLL_SECONDS * 1000, signal)
         return true
@@ -608,26 +622,15 @@ export class E2BSyncTransport implements GuestSyncTransport {
     }
   }
 
-  private async cleanProcess(channel: ControlChannel): Promise<boolean> {
-    let exited = channel.process.exitCode !== undefined
+  private async killUnlessExited(channel: ControlChannel): Promise<boolean> {
+    if (await this.hasExited(channel)) return true
     try {
-      if (!exited) {
-        await this.closeStdin(channel.process)
-        exited = await this.waitForExit(channel)
-      }
-      if (!exited) {
-        try {
-          exited = !(await this.withTimeout(CLEANUP_TIMEOUT_SECONDS, (signal) =>
-            channel.commands.kill(channel.process.pid, { signal }),
-          ))
-        } catch (error) {
-          logger.debug?.(`Sync helper in ${this.sandboxId} was not killed: ${String(error)}`)
-        }
-        if (!exited) exited = await this.hasExited(channel)
-      }
-      return exited
-    } finally {
-      await this.disconnectProcess(channel.process)
+      return !(await this.withTimeout(CLEANUP_TIMEOUT_SECONDS, (signal) =>
+        channel.commands.kill(channel.process.pid, { signal }),
+      ))
+    } catch (error) {
+      logger.debug?.(`Sync helper in ${this.sandboxId} was not killed: ${String(error)}`)
+      return false
     }
   }
 
