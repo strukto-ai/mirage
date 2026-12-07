@@ -60,6 +60,8 @@ const READ_STREAMS: usize = 4;
 /// How many times an answer a forget crossed is asked for before it is
 /// used once, unkept.
 const FILLS: u32 = 3;
+/// Bounds the bytes of each fuser receive buffer a single write can fill.
+const MAX_WRITE: u32 = 1 << 20;
 const ROOT: u64 = 1;
 
 /// What the host's `hello` said: how far files are read ahead, whether
@@ -175,9 +177,9 @@ struct Known {
     at: Instant,
 }
 
-/// One entry of a folder stream: the offset after it, its name, inode
-/// and attributes.
-type Row = (u64, String, u64, Attrs);
+/// One entry of a folder stream: the offset after it, its name, inode,
+/// attributes, and whether resolving it counted a kernel lookup.
+type Row = (u64, String, u64, Attrs, bool);
 
 /// An open folder stream: the folder, the epoch it was listed at (never
 /// current again once a change of this machine's reached it), its rows.
@@ -204,7 +206,7 @@ impl Listing {
 }
 
 struct Content {
-    version: (u64, u64),
+    version: Option<(u64, u64)>,
     data: Arc<Vec<u8>>,
 }
 
@@ -367,6 +369,7 @@ pub enum Note {
 struct State {
     paths: HashMap<u64, String>,
     inodes: HashMap<String, u64>,
+    lookups: HashMap<u64, u64>,
     next_ino: u64,
     known: HashMap<String, Known>,
     listings: HashMap<String, Listing>,
@@ -374,6 +377,7 @@ struct State {
     order: VecDeque<String>,
     bytes: usize,
     opens: HashMap<u64, Open>,
+    written: HashMap<u64, Vec<u8>>,
     reads: HashMap<u64, Reader>,
     read_bytes: usize,
     read_room: Option<usize>,
@@ -402,6 +406,46 @@ fn entries(rows: Option<&Value>, kept: bool, watched: bool) -> Vec<(String, Attr
 }
 
 impl State {
+    /// Resolve `path` to its inode, minting one if absent.
+    fn resolve_ino(&mut self, path: &str) -> u64 {
+        if let Some(&ino) = self.inodes.get(path) {
+            return ino;
+        }
+        let ino = self.next_ino;
+        self.next_ino += 1;
+        self.paths.insert(ino, path.to_string());
+        self.inodes.insert(path.to_string(), ino);
+        ino
+    }
+
+    /// Resolve `path` to its inode and record one kernel lookup.
+    fn lookup_ino(&mut self, path: &str) -> u64 {
+        let ino = self.resolve_ino(path);
+        if ino != ROOT {
+            *self.lookups.entry(ino).or_insert(0) += 1;
+        }
+        ino
+    }
+
+    /// Drop `nlookup` kernel references from `ino`, releasing its mapping at zero.
+    fn forget_ino(&mut self, ino: u64, nlookup: u64) {
+        if ino == ROOT {
+            return;
+        }
+        let Some(count) = self.lookups.get_mut(&ino) else {
+            return;
+        };
+        *count = count.saturating_sub(nlookup);
+        if *count == 0 {
+            self.lookups.remove(&ino);
+            if let Some(path) = self.paths.remove(&ino)
+                && self.inodes.get(&path) == Some(&ino)
+            {
+                self.inodes.remove(&path);
+            }
+        }
+    }
+
     /// Keep `dir`'s listing and each entry's attributes.
     fn listed(
         &mut self,
@@ -509,9 +553,17 @@ impl State {
         }
     }
 
+    /// Take `path`'s cached content out, keeping `bytes` and `order` in step.
+    fn take_content(&mut self, path: &str) -> Option<Content> {
+        let content = self.content.remove(path)?;
+        self.bytes -= content.data.len();
+        self.order.retain(|p| p != path);
+        Some(content)
+    }
+
     /// Keep `data` as `path`'s content at `version`, dropping the oldest
     /// content past CACHE_BYTES.
-    fn store(&mut self, path: &str, version: (u64, u64), data: Arc<Vec<u8>>) {
+    fn store(&mut self, path: &str, version: Option<(u64, u64)>, data: Arc<Vec<u8>>) {
         if let Some(old) = self.content.remove(path) {
             self.bytes -= old.data.len();
         }
@@ -730,6 +782,7 @@ impl Shared {
                 }
                 open.watched = true;
             }
+            st.written.clear();
             st.drop_reads(|_| true);
             let streams: Vec<u64> = st.dirs.keys().copied().collect();
             st.revoked_dirs.extend(streams);
@@ -760,55 +813,64 @@ impl Shared {
     /// A change at or above the root reaches everything. It moves the
     /// epoch, so an answer asked for before it is not kept after it.
     pub fn forget(&self, changed: &str) {
-        let everything = reaches(changed, &self.root);
         let mut notes = Vec::new();
         {
             let mut st = locked(&self.state);
-            st.epoch += 1;
-            let hit = |p: &str| everything || reaches(changed, p);
-            st.drop_reads(hit);
-            for open in st.opens.values_mut() {
-                if hit(&open.path) {
-                    open.apart = true;
-                }
-            }
-            st.known.retain(|p, _| !hit(p));
-            st.listings.retain(|p, _| !hit(p));
-            let gone: Vec<String> = st.content.keys().filter(|p| hit(p)).cloned().collect();
-            for p in gone {
-                if let Some(c) = st.content.remove(&p) {
-                    st.bytes -= c.data.len();
-                }
-            }
-            st.order.retain(|p| !hit(p));
-            if let Some((dir, _)) = split(changed) {
-                st.listings.remove(&dir);
-                if let Some(&ino) = st.inodes.get(&dir) {
-                    notes.push(Note::Inode(ino));
-                }
-            }
-            for (path, &ino) in st.inodes.iter() {
-                if !hit(path) {
-                    continue;
-                }
-                if let Some((dir, name)) = split(path)
-                    && let Some(&parent) = st.inodes.get(&dir)
-                {
-                    notes.push(Note::Entry(parent, name));
-                }
-                notes.push(Note::Inode(ino));
-            }
-            if !everything
-                && !st.inodes.contains_key(changed)
-                && let Some((dir, name)) = split(changed)
-                && let Some(&parent) = st.inodes.get(&dir)
-            {
-                notes.push(Note::Entry(parent, name));
-            }
+            self.forget_in(&mut st, changed, &mut notes, true);
         }
         self.arrived.notify_all();
         for note in notes {
             self.note(note);
+        }
+    }
+
+    /// Apply `forget` inside a held state lock, collecting kernel notes in
+    /// `notes`. `clear_written` drops write buffers on reached opens.
+    fn forget_in(&self, st: &mut State, changed: &str, notes: &mut Vec<Note>, clear_written: bool) {
+        let everything = reaches(changed, &self.root);
+        st.epoch += 1;
+        let hit = |p: &str| everything || reaches(changed, p);
+        st.drop_reads(hit);
+        for (&fh, open) in st.opens.iter_mut() {
+            if hit(&open.path) {
+                open.apart = true;
+                if clear_written {
+                    st.written.remove(&fh);
+                }
+            }
+        }
+        st.known.retain(|p, _| !hit(p));
+        st.listings.retain(|p, _| !hit(p));
+        let gone: Vec<String> = st.content.keys().filter(|p| hit(p)).cloned().collect();
+        for p in gone {
+            if let Some(c) = st.content.remove(&p) {
+                st.bytes -= c.data.len();
+            }
+        }
+        st.order.retain(|p| !hit(p));
+        if let Some((dir, _)) = split(changed) {
+            st.listings.remove(&dir);
+            if let Some(&ino) = st.inodes.get(&dir) {
+                notes.push(Note::Inode(ino));
+            }
+        }
+        for (path, &ino) in st.inodes.iter() {
+            if !hit(path) {
+                continue;
+            }
+            if let Some((dir, name)) = split(path)
+                && let Some(&parent) = st.inodes.get(&dir)
+            {
+                notes.push(Note::Entry(parent, name));
+            }
+            notes.push(Note::Inode(ino));
+        }
+        if !everything
+            && !st.inodes.contains_key(changed)
+            && let Some((dir, name)) = split(changed)
+            && let Some(&parent) = st.inodes.get(&dir)
+        {
+            notes.push(Note::Entry(parent, name));
         }
     }
 }
@@ -834,15 +896,11 @@ impl MirageFs {
     }
 
     fn ino(&self, path: &str) -> u64 {
-        let mut st = self.st();
-        if let Some(&ino) = st.inodes.get(path) {
-            return ino;
-        }
-        let ino = st.next_ino;
-        st.next_ino += 1;
-        st.paths.insert(ino, path.to_string());
-        st.inodes.insert(path.to_string(), ino);
-        ino
+        self.st().resolve_ino(path)
+    }
+
+    fn lookup_ino(&self, path: &str) -> u64 {
+        self.st().lookup_ino(path)
     }
 
     fn attr(&self, ino: u64, a: &Attrs) -> FileAttr {
@@ -899,17 +957,11 @@ impl MirageFs {
         Ok(attrs)
     }
 
-    /// Drop what the client holds of `path` and its folder's listing after
-    /// a change of its own, which the kernel already knows of; a stream
-    /// of that folder opened before it hands the kernel no attributes.
-    fn changed(&self, path: &str) {
-        let mut st = self.st();
+    /// Apply `changed` inside a held state lock.
+    fn changed_in(st: &mut State, path: &str) {
         st.drop_reads(|p| reaches(path, p));
-        self.shared.arrived.notify_all();
         st.known.remove(path);
-        if let Some(c) = st.content.remove(path) {
-            st.bytes -= c.data.len();
-        }
+        st.take_content(path);
         if let Some((dir, _)) = split(path) {
             st.listings.remove(&dir);
             st.known.remove(&dir);
@@ -921,6 +973,36 @@ impl MirageFs {
         }
     }
 
+    /// Drop what the client holds of `path` and its folder's listing after
+    /// a change of its own, which the kernel already knows of; a stream
+    /// of that folder opened before it hands the kernel no attributes.
+    fn changed(&self, path: &str) {
+        MirageFs::changed_in(&mut self.st(), path);
+        self.shared.arrived.notify_all();
+    }
+
+    /// Apply `rewritten` inside a held state lock, dropping cached content
+    /// on open readers and write buffers on opens other than `writer`.
+    fn rewritten_in(
+        st: &mut State,
+        path: &str,
+        writer: Option<u64>,
+        now: impl FnOnce(&State) -> Option<String>,
+    ) {
+        let path = now(st).unwrap_or_else(|| path.to_string());
+        for (&id, open) in st.opens.iter_mut() {
+            if open.path == path && !open.detached {
+                if open.host.is_none() {
+                    open.data = None;
+                }
+                if Some(id) != writer {
+                    st.written.remove(&id);
+                }
+            }
+        }
+        st.drop_reads(|p| p == path);
+    }
+
     /// Have the cached opens of the file a write on this machine changed in
     /// place read it anew, and drop what its readers asked for: a read
     /// asked between `changed` and the write reached the host before it, so
@@ -928,15 +1010,7 @@ impl MirageFs {
     /// as it is named at this point, `path` when it cannot: a rename may
     /// have moved it, and its opens with it, since the write was asked.
     fn rewritten(&self, path: &str, now: impl FnOnce(&State) -> Option<String>) {
-        let mut st = self.st();
-        let path = now(&st).unwrap_or_else(|| path.to_string());
-        for open in st.opens.values_mut() {
-            if open.path == path && open.host.is_none() && !open.detached {
-                open.data = None;
-            }
-        }
-        st.drop_reads(|p| p == path);
-        drop(st);
+        MirageFs::rewritten_in(&mut self.st(), path, None, now);
         self.shared.arrived.notify_all();
     }
 
@@ -971,9 +1045,10 @@ impl MirageFs {
     /// no longer refreshes them, and they read ahead on readers of their
     /// own, so a file the name names next never takes their bytes.
     fn detach(st: &mut State, path: &str) {
-        for open in st.opens.values_mut() {
+        for (&fh, open) in st.opens.iter_mut() {
             if reaches(path, &open.path) {
                 open.detached = true;
+                st.written.remove(&fh);
             }
         }
         st.drop_reads(|p| reaches(path, p));
@@ -994,6 +1069,7 @@ impl MirageFs {
             st.inodes.remove(&old);
             if let Some(stale) = st.inodes.insert(new.clone(), ino) {
                 st.paths.remove(&stale);
+                st.lookups.remove(&stale);
             }
             st.paths.insert(ino, new);
         }
@@ -1024,6 +1100,7 @@ impl MirageFs {
         for (p, ino) in gone {
             st.inodes.remove(&p);
             st.paths.remove(&ino);
+            st.lookups.remove(&ino);
         }
     }
 
@@ -1110,10 +1187,29 @@ impl MirageFs {
             .map(|l| (l.names.contains(name), l.kept))
     }
 
+    /// Cached content for `path` matching `attrs`: a versioned entry whose
+    /// size and mtime match, or an unversioned entry from a write on this
+    /// machine adopted when `attrs` is kept and matches its length. A
+    /// mismatched unversioned entry is dropped.
     fn cached(&self, path: &str, attrs: &Attrs) -> Option<Arc<Vec<u8>>> {
-        let st = self.st();
-        let content = st.content.get(path)?;
-        (content.version == attrs.version()).then(|| content.data.clone())
+        let mut st = self.st();
+        match st.content.get_mut(path)? {
+            Content {
+                version: Some(version),
+                data,
+            } => (*version == attrs.version()).then(|| data.clone()),
+            Content {
+                version: version @ None,
+                data,
+            } if attrs.kept && attrs.size == data.len() as u64 => {
+                *version = Some(attrs.version());
+                Some(data.clone())
+            }
+            Content { version: None, .. } => {
+                st.take_content(path);
+                None
+            }
+        }
     }
 
     /// The most bytes reads may hold together now: the read-ahead total,
@@ -1174,7 +1270,7 @@ impl MirageFs {
         if st.epoch != asked {
             now.kept = false;
         } else {
-            st.store(path, now.version(), data.clone());
+            st.store(path, Some(now.version()), data.clone());
             st.known.insert(
                 path.to_string(),
                 Known {
@@ -1231,17 +1327,45 @@ impl MirageFs {
         };
         self.changed(&open.path);
         let args = json!({ "fh": host, "offset": offset });
-        if open.watched {
+        let sent = if open.watched {
             if let Some(refused) = self.link.refusal(host) {
-                return Err(failed(refused));
+                Err(failed(refused))
+            } else {
+                self.call("write", args, data).map(|_| ())
             }
-            self.call("write", args, data)?;
         } else {
             self.link
                 .send_ahead(host, "write", args, data)
-                .map_err(failed)?;
+                .map_err(failed)
+        };
+        if let Err(err) = sent {
+            self.st().written.remove(&fh);
+            return Err(err);
         }
-        self.rewritten(&open.path, |st| st.opens.get(&fh).map(|o| o.path.clone()));
+        {
+            let mut st = self.st();
+            if let Some(live) = st.opens.get(&fh) {
+                if live.watched || live.detached {
+                    st.written.remove(&fh);
+                } else if !data.is_empty()
+                    && let Some(buf) = st.written.get_mut(&fh)
+                {
+                    if offset == buf.len() as u64
+                        && offset
+                            .checked_add(data.len() as u64)
+                            .is_some_and(|end| end <= WHOLE_FILE)
+                    {
+                        buf.extend_from_slice(data);
+                    } else {
+                        st.written.remove(&fh);
+                    }
+                }
+            }
+            MirageFs::rewritten_in(&mut st, &open.path, Some(fh), |st| {
+                st.opens.get(&fh).map(|o| o.path.clone())
+            });
+        }
+        self.shared.arrived.notify_all();
         Ok(())
     }
 
@@ -1534,7 +1658,8 @@ impl MirageFs {
         }
     }
     /// Wait until every write open `fh` sent ahead has its answer: the
-    /// first refusal among them fails the close or fsync that waits.
+    /// first refusal among them fails the close or fsync that waits, and
+    /// drops any buffered write bytes on the open.
     fn settle(&self, fh: u64) -> Result<(), Errno> {
         let host = self
             .st()
@@ -1543,13 +1668,152 @@ impl MirageFs {
             .filter(|o| o.writes)
             .and_then(|o| o.host);
         match host {
-            Some(host) => self.link.settle(host).map_err(failed),
+            Some(host) => match self.link.settle(host) {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    self.st().written.remove(&fh);
+                    Err(failed(err))
+                }
+            },
             None => Ok(()),
         }
     }
 
+    /// Create `path` on the host and register its open handle, buffering
+    /// written bytes when the reply proves an empty kept file.
+    fn create_file(
+        &self,
+        path: &str,
+        mode: u32,
+        exclusive: bool,
+    ) -> Result<(u64, Attrs, u64), Errno> {
+        self.changed(path);
+        let (watches, epoch) = {
+            let st = self.st();
+            (st.watches, st.epoch)
+        };
+        let args = json!({
+            "path": path,
+            "mode": mode,
+            "exclusive": exclusive,
+        });
+        let frame = self.call("create", args, &[])?;
+        let (Some(host), Some(attrs)) = (frame.u64("fh"), self.reply_attrs(&frame)) else {
+            return Err(Errno::EIO);
+        };
+        let ino = self.lookup_ino(path);
+        let fh = self.opened(
+            path,
+            Some(host),
+            None,
+            true,
+            false,
+            Asked {
+                watched: attrs.watched,
+                watches,
+                epoch,
+            },
+        );
+        if attrs.size == 0 && attrs.kept {
+            let mut st = self.st();
+            if st.opens.get(&fh).is_some_and(|o| !o.watched && !o.detached) {
+                st.written.insert(fh, Vec::new());
+            }
+        }
+        Ok((ino, attrs, fh))
+    }
+
+    /// Close open `fh` on inode `ino`: when buffering, settle and wait for
+    /// the host's `release` reply before dropping cached state, keeping the
+    /// written bytes only if both succeeded; otherwise post `release`.
+    fn release_open(&self, ino: u64, fh: u64) {
+        let target = {
+            let st = self.st();
+            st.opens.get(&fh).and_then(|o| {
+                o.host
+                    .map(|host| (host, o.writes && st.written.contains_key(&fh)))
+            })
+        };
+        let mut settled = false;
+        if let Some((host, buffered)) = target {
+            if buffered {
+                let writes_ok = self.link.settle(host).is_ok() && self.link.refusal(host).is_none();
+                let landed = self
+                    .link
+                    .call("release", json!({ "fh": host }), &[])
+                    .is_ok();
+                settled = writes_ok && landed;
+            } else {
+                self.link.post("release", json!({ "fh": host }));
+            }
+            self.link.released(host);
+        }
+        {
+            let mut st = self.st();
+            st.forget_open(fh);
+            let written = st.written.remove(&fh);
+            if let Some(Open {
+                host: Some(_),
+                path,
+                writes: true,
+                detached,
+                watched,
+                ..
+            }) = st.opens.remove(&fh)
+            {
+                MirageFs::changed_in(&mut st, &path);
+                MirageFs::rewritten_in(&mut st, &path, None, |st| st.paths.get(&ino).cloned());
+                if settled
+                    && !detached
+                    && !watched
+                    && let Some(data) = written
+                {
+                    st.store(&path, None, Arc::new(data));
+                }
+            }
+        }
+        self.shared.arrived.notify_all();
+    }
+
+    /// Rename `from` to `to` on the host, carrying cached content across
+    /// the two forgets and inode/open re-keying unless a forget crossed it.
+    fn rename_path(&self, from: &str, to: &str, noreplace: bool) -> Result<(), Errno> {
+        let asked = self.st().epoch;
+        match self.call(
+            "rename",
+            json!({ "from": from, "to": to, "noreplace": noreplace }),
+            &[],
+        ) {
+            Ok(_) => {
+                let mut notes = Vec::new();
+                {
+                    let mut st = self.st();
+                    let carried = (st.epoch == asked).then(|| st.take_content(from)).flatten();
+                    self.shared.forget_in(&mut st, from, &mut notes, false);
+                    self.shared.forget_in(&mut st, to, &mut notes, false);
+                    MirageFs::renamed(&mut st, from, to);
+                    if let Some(content) = carried {
+                        st.store(to, content.version, content.data);
+                    }
+                }
+                self.shared.arrived.notify_all();
+                for note in notes {
+                    self.shared.note(note);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                if err == Errno::ETIMEDOUT {
+                    self.unknown(from);
+                    self.unknown(to);
+                }
+                Err(err)
+            }
+        }
+    }
+
     fn entry(&self, path: &str, attrs: &Attrs, reply: ReplyEntry) {
-        let ino = self.ino(path);
+        let ino = self.lookup_ino(path);
         reply.entry(&ttl(attrs), &self.attr(ino, attrs), Generation(0));
     }
 
@@ -1559,13 +1823,15 @@ impl MirageFs {
 
     /// The folder stream `fh` from `offset`: each entry's next offset,
     /// name, inode and attributes, `.` and `..` first, its inode resolved
-    /// only as the caller takes it; and whether no forget came since it
-    /// was listed, so its attributes may still be kept.
+    /// (and counted when `count` is set, except `.` and `..`) only as the
+    /// caller takes it; and whether no forget came since it was listed, so
+    /// its attributes may still be kept.
     fn rows(
         &self,
         ino: INodeNo,
         fh: FileHandle,
         offset: u64,
+        count: bool,
     ) -> (Box<dyn Iterator<Item = Row> + '_>, bool) {
         let Some(dir) = self.path(ino) else {
             return (Box::new(std::iter::empty()), false);
@@ -1589,8 +1855,8 @@ impl MirageFs {
                 Some((up, _)) if dir != self.shared.root => self.ino(&up),
                 _ => ino.0,
             };
-            dots.push((1, ".".to_string(), ino.0, dot.clone()));
-            dots.push((2, "..".to_string(), parent, dot));
+            dots.push((1, ".".to_string(), ino.0, dot.clone(), false));
+            dots.push((2, "..".to_string(), parent, dot, false));
             dots.drain(..offset as usize);
         }
         let start = offset.max(2);
@@ -1605,8 +1871,14 @@ impl MirageFs {
             }
         };
         let rest = rest.into_iter().enumerate().map(move |(i, (name, attrs))| {
-            let ino = self.ino(&child(&dir, &name));
-            (start + i as u64 + 1, name, ino, attrs)
+            let counted = count && name != "." && name != "..";
+            let path = child(&dir, &name);
+            let ino = if counted {
+                self.lookup_ino(&path)
+            } else {
+                self.ino(&path)
+            };
+            (start + i as u64 + 1, name, ino, attrs, counted)
         });
         (Box::new(dots.into_iter().chain(rest)), current)
     }
@@ -1703,6 +1975,7 @@ enum Step {
 impl Filesystem for MirageFs {
     fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> std::io::Result<()> {
         let _ = config.add_capabilities(InitFlags::FUSE_DO_READDIRPLUS);
+        let _ = config.set_max_write(MAX_WRITE);
         Ok(())
     }
 
@@ -1739,6 +2012,11 @@ impl Filesystem for MirageFs {
             Ok(attrs) => self.entry(&path, &attrs, reply),
             Err(err) => reply.error(err),
         }
+    }
+
+    /// fuser 0.18 does not export `ForgetOne`, so its default `batch_forget` calls `forget` per node.
+    fn forget(&self, _req: &Request, ino: INodeNo, nlookup: u64) {
+        self.st().forget_ino(ino.0, nlookup);
     }
 
     fn getattr(&self, _req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
@@ -1818,6 +2096,15 @@ impl Filesystem for MirageFs {
         }
         if let Some(mtime) = mtime {
             args.insert("mtime".into(), ms(mtime));
+        }
+        if size.is_some() {
+            let mut guard = self.st();
+            let st = &mut *guard;
+            for (&id, open) in st.opens.iter() {
+                if (open.path == path && !open.detached) || fh.is_some_and(|fh| fh.0 == id) {
+                    st.written.remove(&id);
+                }
+            }
         }
         self.changed(&path);
         let asked = self.st().epoch;
@@ -1974,24 +2261,9 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::ENOENT);
         };
         let (from, to) = (child(&dir, name), child(&newdir, newname));
-        match self.call(
-            "rename",
-            json!({ "from": from, "to": to, "noreplace": noreplace }),
-            &[],
-        ) {
-            Ok(_) => {
-                self.shared.forget(&from);
-                self.shared.forget(&to);
-                MirageFs::renamed(&mut self.st(), &from, &to);
-                reply.ok()
-            }
-            Err(err) => {
-                if err == Errno::ETIMEDOUT {
-                    self.unknown(&from);
-                    self.unknown(&to);
-                }
-                reply.error(err)
-            }
+        match self.rename_path(&from, &to, noreplace) {
+            Ok(()) => reply.ok(),
+            Err(err) => reply.error(err),
         }
     }
 
@@ -2183,26 +2455,7 @@ impl Filesystem for MirageFs {
         _flush: bool,
         reply: ReplyEmpty,
     ) {
-        let open = {
-            let mut st = self.st();
-            st.forget_open(fh.0);
-            st.opens.remove(&fh.0)
-        };
-        self.shared.arrived.notify_all();
-        if let Some(Open {
-            host: Some(host),
-            path,
-            writes,
-            ..
-        }) = open
-        {
-            self.link.post("release", json!({ "fh": host }));
-            self.link.released(host);
-            if writes {
-                self.changed(&path);
-                self.rewritten(&path, |st| st.paths.get(&ino.0).cloned());
-            }
-        }
+        self.release_open(ino.0, fh.0);
         reply.ok();
     }
 
@@ -2221,7 +2474,10 @@ impl Filesystem for MirageFs {
         }
         match self.call("flush", json!({ "fh": host }), &[]) {
             Ok(_) => reply.ok(),
-            Err(err) => reply.error(err),
+            Err(err) => {
+                self.st().written.remove(&fh.0);
+                reply.error(err)
+            }
         }
     }
 
@@ -2252,8 +2508,8 @@ impl Filesystem for MirageFs {
         if self.st().revoked_dirs.contains(&fh.0) {
             return reply.error(Errno::EACCES);
         }
-        let (rows, _) = self.rows(ino, fh, offset);
-        for (next, name, ino, attrs) in rows {
+        let (rows, _) = self.rows(ino, fh, offset, false);
+        for (next, name, ino, attrs, _) in rows {
             let kind = self.attr(ino, &attrs).kind;
             if reply.add(INodeNo(ino), next, kind, &name) {
                 break;
@@ -2273,11 +2529,14 @@ impl Filesystem for MirageFs {
         if self.st().revoked_dirs.contains(&fh.0) {
             return reply.error(Errno::EACCES);
         }
-        let (rows, current) = self.rows(ino, fh, offset);
-        for (next, name, ino, attrs) in rows {
+        let (rows, current) = self.rows(ino, fh, offset, true);
+        for (next, name, ino, attrs, counted) in rows {
             let attr = self.attr(ino, &attrs);
             let held = if current { ttl(&attrs) } else { Duration::ZERO };
             if reply.add(INodeNo(ino), next, &name, &held, &attr, Generation(0)) {
+                if counted {
+                    self.st().forget_ino(ino, 1);
+                }
                 break;
             }
         }
@@ -2428,42 +2687,14 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::EINVAL);
         };
         let path = child(&dir, name);
-        self.changed(&path);
-        let (watches, epoch) = {
-            let st = self.st();
-            (st.watches, st.epoch)
-        };
-        let args = json!({
-            "path": path,
-            "mode": mode & !umask & 0o7777,
-            "exclusive": flags & libc::O_EXCL != 0,
-        });
-        match self.call("create", args, &[]) {
-            Ok(frame) => {
-                let (Some(host), Some(attrs)) = (frame.u64("fh"), self.reply_attrs(&frame)) else {
-                    return reply.error(Errno::EIO);
-                };
-                let ino = self.ino(&path);
-                let fh = self.opened(
-                    &path,
-                    Some(host),
-                    None,
-                    true,
-                    false,
-                    Asked {
-                        watched: attrs.watched,
-                        watches,
-                        epoch,
-                    },
-                );
-                reply.created(
-                    &ttl(&attrs),
-                    &self.attr(ino, &attrs),
-                    Generation(0),
-                    FileHandle(fh),
-                    FopenFlags::FOPEN_DIRECT_IO,
-                )
-            }
+        match self.create_file(&path, mode & !umask & 0o7777, flags & libc::O_EXCL != 0) {
+            Ok((ino, attrs, fh)) => reply.created(
+                &ttl(&attrs),
+                &self.attr(ino, &attrs),
+                Generation(0),
+                FileHandle(fh),
+                FopenFlags::FOPEN_DIRECT_IO,
+            ),
             Err(err) => reply.error(err),
         }
     }
@@ -2512,6 +2743,14 @@ mod tests {
                 unreachable!()
             };
             write_frame(&mut self.replies, &head, body).unwrap();
+        }
+
+        fn assert_idle(&mut self) {
+            let mut buf = [0u8; 1];
+            self.requests.set_nonblocking(true).unwrap();
+            let err = std::io::Read::read(&mut self.requests, &mut buf).unwrap_err();
+            self.requests.set_nonblocking(false).unwrap();
+            assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
         }
     }
 
@@ -3398,7 +3637,7 @@ mod tests {
             st.content.insert(
                 "/w/a".into(),
                 Content {
-                    version: (3, 0),
+                    version: Some((3, 0)),
                     data: Arc::new(vec![1, 2, 3]),
                 },
             );
@@ -3559,5 +3798,417 @@ mod tests {
             b"old",
         );
         assert!(!asking.join().unwrap().unwrap().1.kept);
+    }
+
+    /// Create `path` on `fs`, answering the host's `create` with `host_fh`
+    /// and a kept regular file of `size` bytes.
+    fn create_kept(
+        fs: &Arc<MirageFs>,
+        host: &mut Host,
+        path: &str,
+        host_fh: u64,
+        size: u64,
+    ) -> (u64, u64) {
+        let creating = {
+            let fs = fs.clone();
+            let path = path.to_string();
+            std::thread::spawn(move || fs.create_file(&path, 0o644, size == 0))
+        };
+        let req = host.next();
+        assert_eq!(req.str("op"), Some("create"));
+        host.send(
+            json!({"id": req.u64("id"), "fh": host_fh, "a": {"m": 0o100644, "s": size, "t": 10.0}, "k": true}),
+            b"",
+        );
+        let (ino, _, fh) = creating.join().unwrap().unwrap();
+        (ino, fh)
+    }
+
+    /// Release buffered open `fh` on `fs` and answer the host's `release` ok.
+    fn release_ok(fs: &Arc<MirageFs>, host: &mut Host, ino: u64, fh: u64) {
+        let releasing = {
+            let fs = fs.clone();
+            std::thread::spawn(move || fs.release_open(ino, fh))
+        };
+        let req = host.next();
+        assert_eq!(req.str("op"), Some("release"));
+        host.send(json!({"id": req.u64("id")}), b"");
+        releasing.join().unwrap();
+    }
+
+    /// Rename `from` to `to` on `fs` and answer the host's `rename` ok.
+    fn rename_ok(fs: &Arc<MirageFs>, host: &mut Host, from: &str, to: &str) {
+        let renaming = {
+            let fs = fs.clone();
+            let (from, to) = (from.to_string(), to.to_string());
+            std::thread::spawn(move || fs.rename_path(&from, &to, false))
+        };
+        let req = host.next();
+        assert_eq!(req.str("op"), Some("rename"));
+        host.send(json!({"id": req.u64("id")}), b"");
+        assert_eq!(renaming.join().unwrap(), Ok(()));
+    }
+
+    #[test]
+    fn written_bytes_survive_release_then_rename_and_serve_without_readall() {
+        let (fs, mut host) = hosted();
+        let (ino, fh) = create_kept(&fs, &mut host, "/w/a.tmp", 7, 0);
+        assert_eq!(fs.write_at(fh, 0, b"hello "), Ok(()));
+        assert_eq!(fs.write_at(fh, 6, b"world"), Ok(()));
+        let w1 = host.next();
+        let w2 = host.next();
+        assert_eq!((w1.str("op"), w2.str("op")), (Some("write"), Some("write")));
+        host.send(json!({"id": w1.u64("id")}), b"");
+        host.send(json!({"id": w2.u64("id")}), b"");
+        assert_eq!(fs.settle(fh), Ok(()));
+        release_ok(&fs, &mut host, ino, fh);
+        rename_ok(&fs, &mut host, "/w/a.tmp", "/w/a");
+        {
+            let st = locked(&fs.shared.state);
+            assert!(!st.content.contains_key("/w/a.tmp"));
+            assert_eq!(st.content["/w/a"].version, None);
+            assert_eq!(st.bytes, 11);
+        }
+        let kept = Attrs::parse(&json!({"m": 0o100644, "s": 11, "t": 20.0}), true, false).unwrap();
+        let data = fs.cached("/w/a", &kept).unwrap();
+        host.assert_idle();
+        assert_eq!(data.as_slice(), b"hello world");
+        let st = locked(&fs.shared.state);
+        assert!(st.written.is_empty());
+        assert_eq!(st.content["/w/a"].version, Some((11, 20.0_f64.to_bits())));
+    }
+
+    #[test]
+    fn written_bytes_survive_rename_before_release_and_serve_without_readall() {
+        let (fs, mut host) = hosted();
+        let (ino, fh) = create_kept(&fs, &mut host, "/w/a.tmp", 7, 0);
+        assert_eq!(fs.write_at(fh, 0, b"pyc bytes"), Ok(()));
+        let write = host.next();
+        host.send(json!({"id": write.u64("id")}), b"");
+        assert_eq!(fs.settle(fh), Ok(()));
+        rename_ok(&fs, &mut host, "/w/a.tmp", "/w/a");
+        release_ok(&fs, &mut host, ino, fh);
+        {
+            let st = locked(&fs.shared.state);
+            assert!(st.written.is_empty());
+            assert!(!st.content.contains_key("/w/a.tmp"));
+            assert_eq!(st.content["/w/a"].version, None);
+            assert_eq!(st.bytes, 9);
+        }
+        let kept = Attrs::parse(&json!({"m": 0o100644, "s": 9, "t": 30.0}), true, false).unwrap();
+        let data = fs.cached("/w/a", &kept).unwrap();
+        host.assert_idle();
+        assert_eq!(data.as_slice(), b"pyc bytes");
+        assert_eq!(
+            locked(&fs.shared.state).content["/w/a"].version,
+            Some((9, 30.0_f64.to_bits()))
+        );
+    }
+
+    #[test]
+    fn a_failed_release_retains_nothing() {
+        let (fs, mut host) = hosted();
+        let (ino, fh) = create_kept(&fs, &mut host, "/w/a", 7, 0);
+        assert_eq!(fs.write_at(fh, 0, b"hello"), Ok(()));
+        let write = host.next();
+        host.send(json!({"id": write.u64("id")}), b"");
+        assert_eq!(fs.settle(fh), Ok(()));
+        let releasing = {
+            let fs = fs.clone();
+            std::thread::spawn(move || fs.release_open(ino, fh))
+        };
+        let rel = host.next();
+        assert_eq!(rel.str("op"), Some("release"));
+        host.send(json!({"id": rel.u64("id"), "errno": "EIO"}), b"");
+        releasing.join().unwrap();
+        let st = locked(&fs.shared.state);
+        assert!(st.content.is_empty());
+        assert!(st.written.is_empty());
+        assert_eq!(st.bytes, 0);
+    }
+
+    #[test]
+    fn an_inval_during_rename_carries_no_content() {
+        let (fs, mut host) = hosted();
+        let (ino, fh) = create_kept(&fs, &mut host, "/w/a.tmp", 7, 0);
+        assert_eq!(fs.write_at(fh, 0, b"hello"), Ok(()));
+        let write = host.next();
+        host.send(json!({"id": write.u64("id")}), b"");
+        assert_eq!(fs.settle(fh), Ok(()));
+        release_ok(&fs, &mut host, ino, fh);
+        assert!(locked(&fs.shared.state).content.contains_key("/w/a.tmp"));
+        let renaming = {
+            let fs = fs.clone();
+            std::thread::spawn(move || fs.rename_path("/w/a.tmp", "/w/a", false))
+        };
+        let req = host.next();
+        assert_eq!(req.str("op"), Some("rename"));
+        host.send(json!({"push": "inval", "paths": ["/w/a"]}), b"");
+        host.send(json!({"id": req.u64("id")}), b"");
+        assert_eq!(renaming.join().unwrap(), Ok(()));
+        let st = locked(&fs.shared.state);
+        assert!(!st.content.contains_key("/w/a"));
+        assert!(!st.content.contains_key("/w/a.tmp"));
+        assert_eq!(st.bytes, 0);
+    }
+
+    #[test]
+    fn an_inval_between_release_and_open_drops_written_bytes_and_reads_anew() {
+        let (fs, mut host) = hosted();
+        let (ino, fh) = create_kept(&fs, &mut host, "/w/a", 7, 0);
+        assert_eq!(fs.write_at(fh, 0, b"old"), Ok(()));
+        let write = host.next();
+        host.send(json!({"id": write.u64("id")}), b"");
+        assert_eq!(fs.settle(fh), Ok(()));
+        release_ok(&fs, &mut host, ino, fh);
+        assert!(locked(&fs.shared.state).content.contains_key("/w/a"));
+        fs.shared.push(Frame::new(
+            json!({"push": "inval", "paths": ["/w/a"]}),
+            vec![],
+        ));
+        assert!(!locked(&fs.shared.state).content.contains_key("/w/a"));
+        let kept = Attrs::parse(&json!({"m": 0o100644, "s": 3, "t": 40.0}), true, false).unwrap();
+        assert!(fs.cached("/w/a", &kept).is_none());
+        let reading = {
+            let fs = fs.clone();
+            std::thread::spawn(move || fs.whole("/w/a", kept))
+        };
+        let readall = host.next();
+        assert_eq!(readall.str("op"), Some("readall"));
+        host.send(
+            json!({"id": readall.u64("id"), "a": {"m": 0o100644, "s": 3, "t": 40.0}, "k": true}),
+            b"new",
+        );
+        assert_eq!(reading.join().unwrap().unwrap().0.as_slice(), b"new");
+    }
+
+    #[test]
+    fn a_refused_write_retains_nothing_and_the_next_open_reads_anew() {
+        let (fs, mut host) = hosted();
+        let (ino, fh) = create_kept(&fs, &mut host, "/w/a", 7, 0);
+        assert_eq!(fs.write_at(fh, 0, b"bad"), Ok(()));
+        let write = host.next();
+        host.send(json!({"id": write.u64("id"), "errno": "EACCES"}), b"");
+        assert_eq!(fs.settle(fh), Err(Errno::EACCES));
+        fs.release_open(ino, fh);
+        assert_eq!(host.next().str("op"), Some("release"));
+        assert!(!locked(&fs.shared.state).content.contains_key("/w/a"));
+        let kept = Attrs::parse(&json!({"m": 0o100644, "s": 4, "t": 50.0}), true, false).unwrap();
+        assert!(fs.cached("/w/a", &kept).is_none());
+        let reading = {
+            let fs = fs.clone();
+            std::thread::spawn(move || fs.whole("/w/a", kept))
+        };
+        let readall = host.next();
+        assert_eq!(readall.str("op"), Some("readall"));
+        host.send(
+            json!({"id": readall.u64("id"), "a": {"m": 0o100644, "s": 4, "t": 50.0}, "k": true}),
+            b"host",
+        );
+        assert_eq!(reading.join().unwrap().unwrap().0.as_slice(), b"host");
+
+        let (ino2, fh2) = create_kept(&fs, &mut host, "/w/b", 8, 0);
+        assert_eq!(fs.write_at(fh2, 0, b"bad"), Ok(()));
+        let write2 = host.next();
+        let releasing = {
+            let fs = fs.clone();
+            std::thread::spawn(move || fs.release_open(ino2, fh2))
+        };
+        host.send(json!({"id": write2.u64("id"), "errno": "ENOSPC"}), b"");
+        let rel = host.next();
+        assert_eq!(rel.str("op"), Some("release"));
+        host.send(json!({"id": rel.u64("id")}), b"");
+        releasing.join().unwrap();
+        let st = locked(&fs.shared.state);
+        assert!(!st.content.contains_key("/w/b"));
+        assert!(st.written.is_empty());
+    }
+
+    #[test]
+    fn writes_past_whole_file_drop_the_buffer_and_retain_nothing() {
+        let (fs, mut host) = hosted();
+        let (ino, fh) = create_kept(&fs, &mut host, "/w/big", 7, 0);
+        assert_eq!(fs.write_at(fh, 0, b"a"), Ok(()));
+        assert_eq!(fs.write_at(fh, WHOLE_FILE, b"x"), Ok(()));
+        for _ in 0..2 {
+            let write = host.next();
+            assert_eq!(write.str("op"), Some("write"));
+            host.send(json!({"id": write.u64("id")}), b"");
+        }
+        assert!(!locked(&fs.shared.state).written.contains_key(&fh));
+        assert_eq!(fs.settle(fh), Ok(()));
+        fs.release_open(ino, fh);
+        assert_eq!(host.next().str("op"), Some("release"));
+        let st = locked(&fs.shared.state);
+        assert!(!st.content.contains_key("/w/big"));
+        assert_eq!(st.bytes, 0);
+    }
+
+    #[test]
+    fn a_create_with_nonzero_size_retains_nothing() {
+        let (fs, mut host) = hosted();
+        let (ino, fh) = create_kept(&fs, &mut host, "/w/existing", 7, 5);
+        assert!(!locked(&fs.shared.state).written.contains_key(&fh));
+        assert_eq!(fs.write_at(fh, 0, b"hi"), Ok(()));
+        let write = host.next();
+        host.send(json!({"id": write.u64("id")}), b"");
+        assert_eq!(fs.settle(fh), Ok(()));
+        fs.release_open(ino, fh);
+        assert_eq!(host.next().str("op"), Some("release"));
+        assert!(!locked(&fs.shared.state).content.contains_key("/w/existing"));
+    }
+
+    #[test]
+    fn another_writer_on_the_same_path_drops_the_first_opens_buffer() {
+        let (fs, mut host) = hosted();
+        let (ino, fh1) = create_kept(&fs, &mut host, "/w/s", 7, 0);
+        let fh2 = fs.opened("/w/s", Some(8), None, true, false, unwatched(0, 0));
+        assert_eq!(fs.write_at(fh1, 0, b"one"), Ok(()));
+        assert_eq!(fs.write_at(fh2, 0, b"two"), Ok(()));
+        for _ in 0..2 {
+            let write = host.next();
+            host.send(json!({"id": write.u64("id")}), b"");
+        }
+        assert!(!locked(&fs.shared.state).written.contains_key(&fh1));
+        assert_eq!(fs.settle(fh1), Ok(()));
+        assert_eq!(fs.settle(fh2), Ok(()));
+        fs.release_open(ino, fh1);
+        assert_eq!(host.next().str("op"), Some("release"));
+        fs.release_open(ino, fh2);
+        assert_eq!(host.next().str("op"), Some("release"));
+        assert!(!locked(&fs.shared.state).content.contains_key("/w/s"));
+    }
+
+    #[test]
+    fn two_lookups_then_forgets_drop_the_mapping_and_mint_a_new_inode() {
+        let (tx, _rx) = channel();
+        let shared = Shared::new("/w".into(), tx);
+        let mut st = locked(&shared.state);
+        let ino = st.lookup_ino("/w/a");
+        assert_eq!(st.lookup_ino("/w/a"), ino);
+        assert_eq!(st.lookups.get(&ino), Some(&2));
+        st.forget_ino(ino, 1);
+        assert_eq!(st.paths.get(&ino).map(String::as_str), Some("/w/a"));
+        assert_eq!(st.inodes.get("/w/a"), Some(&ino));
+        assert_eq!(st.lookups.get(&ino), Some(&1));
+        st.forget_ino(ino, 1);
+        assert!(!st.paths.contains_key(&ino));
+        assert!(!st.inodes.contains_key("/w/a"));
+        assert!(!st.lookups.contains_key(&ino));
+        let next = st.lookup_ino("/w/a");
+        assert_ne!(next, ino);
+        assert_eq!(st.paths.get(&next).map(String::as_str), Some("/w/a"));
+        assert_eq!(st.inodes.get("/w/a"), Some(&next));
+    }
+
+    #[test]
+    fn forgetting_root_never_drops_its_mapping() {
+        let (tx, _rx) = channel();
+        let shared = Shared::new("/w".into(), tx);
+        let mut st = locked(&shared.state);
+        assert_eq!(st.lookup_ino("/w"), ROOT);
+        st.forget_ino(ROOT, 1);
+        st.lookups.insert(ROOT, 1);
+        st.forget_ino(ROOT, u64::MAX);
+        assert_eq!(st.paths.get(&ROOT).map(String::as_str), Some("/w"));
+        assert_eq!(st.inodes.get("/w"), Some(&ROOT));
+    }
+
+    #[test]
+    fn forgetting_an_unknown_inode_or_overlarge_nlookup_is_safe() {
+        let (fs, _host) = hosted();
+        {
+            let mut st = fs.st();
+            st.forget_ino(999, 5);
+            let ino = st.lookup_ino("/w/a");
+            st.forget_ino(ino, u64::MAX);
+            assert!(!st.paths.contains_key(&ino));
+            assert!(!st.inodes.contains_key("/w/a"));
+            assert!(!st.lookups.contains_key(&ino));
+            st.forget_ino(ino, 1);
+        }
+        let gone = fs.lookup_ino("/w/u");
+        fs.unknown("/w/u");
+        fs.st().forget_ino(gone, 1);
+        assert_eq!(fs.st().paths.get(&ROOT).map(String::as_str), Some("/w"));
+    }
+
+    #[test]
+    fn forgetting_a_renamed_inode_drops_its_new_path_and_leaves_reused_paths_untouched() {
+        let (tx, _rx) = channel();
+        let shared = Shared::new("/w".into(), tx);
+        let mut st = locked(&shared.state);
+        let ino_a = st.lookup_ino("/w/a");
+        let ino_b = st.lookup_ino("/w/b");
+        MirageFs::renamed(&mut st, "/w/a", "/w/b");
+        let ino_reused = st.lookup_ino("/w/a");
+        assert_ne!(ino_reused, ino_a);
+        st.forget_ino(ino_b, 1);
+        assert_eq!(st.inodes.get("/w/b"), Some(&ino_a));
+        assert_eq!(st.paths.get(&ino_a).map(String::as_str), Some("/w/b"));
+        st.forget_ino(ino_a, 1);
+        assert!(!st.paths.contains_key(&ino_a));
+        assert!(!st.inodes.contains_key("/w/b"));
+        assert_eq!(st.inodes.get("/w/a"), Some(&ino_reused));
+        assert_eq!(st.paths.get(&ino_reused).map(String::as_str), Some("/w/a"));
+    }
+
+    #[test]
+    fn readdirplus_rows_count_only_accepted_children_and_skip_dots() {
+        let (fs, _host) = hosted();
+        let dir_attrs = Attrs::parse(&json!({"m": 0o040755}), true, false).unwrap();
+        {
+            let mut st = fs.st();
+            let epoch = st.epoch;
+            st.known.insert(
+                "/w".into(),
+                Known {
+                    attrs: dir_attrs,
+                    at: Instant::now(),
+                },
+            );
+            st.dirs.insert(
+                1,
+                (
+                    "/w".into(),
+                    epoch,
+                    vec![
+                        ("a".into(), attrs(true)),
+                        ("b".into(), attrs(true)),
+                        ("c".into(), attrs(true)),
+                    ],
+                ),
+            );
+        }
+        let (rows, _) = fs.rows(INodeNo(ROOT), FileHandle(1), 0, true);
+        let mut accepted = Vec::new();
+        for (_, name, ino, _, counted) in rows {
+            if name == "b" {
+                if counted {
+                    fs.st().forget_ino(ino, 1);
+                }
+                break;
+            }
+            accepted.push((name, ino, counted));
+        }
+        assert_eq!(
+            accepted
+                .iter()
+                .map(|(n, _, c)| (n.as_str(), *c))
+                .collect::<Vec<_>>(),
+            [(".", false), ("..", false), ("a", true)]
+        );
+        let ino_a = {
+            let st = fs.st();
+            let ino_a = st.inodes["/w/a"];
+            assert_eq!(st.lookups.get(&ino_a), Some(&1));
+            assert!(!st.lookups.contains_key(&ROOT));
+            assert!(!st.inodes.contains_key("/w/b"));
+            assert!(!st.inodes.contains_key("/w/c"));
+            ino_a
+        };
+        let plain: Vec<Row> = fs.rows(INodeNo(ROOT), FileHandle(1), 0, false).0.collect();
+        assert_eq!(plain.len(), 5);
+        assert_eq!(fs.st().lookups, HashMap::from([(ino_a, 1)]));
     }
 }
