@@ -44,8 +44,9 @@ export const VFS_MD = `\`\`\`text
   response: \`.from\`, \`.to\`, \`.subject\`, \`.date\`, \`.body_text\`, \`.labels\`,
   \`.attachments[]\`.
 - The sibling directory holds attachments only (\`cat\` one for its bytes)
-  and is absent when there are none; \`grep -r\` skips its binary files.
-- Triage and other changes go through the \`gws gmail\` CLI.`
+  and is absent when there are none; \`grep -r\` skips its binary files.`
+
+export const GWS_VFS_MD = `- Triage and other changes go through the \`{cli} gmail\` CLI.`
 
 export class GmailVFS extends BaseVFS {
   override readonly name: string = VFSName.GMAIL
@@ -56,6 +57,7 @@ export class GmailVFS extends BaseVFS {
   override readonly sizesAlwaysKnown: boolean = true
   override readonly indexTtl: number = 86_400
   override vfsMd: string = VFS_MD
+  override cliMd: Readonly<Record<string, string>> = { gws: GWS_VFS_MD }
   // The listing keeps each message's text; an attachment is read as usual.
   override readonly searchNeedsWalkLimit: boolean = true
   override readonly searchable: readonly string[] = ['*/*/*.gmail.json']

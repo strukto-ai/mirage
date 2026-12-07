@@ -50,9 +50,10 @@ export const VFS_MD = `\`\`\`text
   \`state_name\`, \`assignee_email\`, \`label_names\`), not Linear's GraphQL
   shape. \`comments.jsonl\` holds one comment per line.
 - \`team.json\` lists the team's workflow states; a project file lists its
-  issues with their state.
-- To create, update, assign, transition or comment on issues, use the
-  \`linear\` CLI if installed (\`linear --help\`).`
+  issues with their state.`
+
+export const LINEAR_VFS_MD = `- To create, update, assign, transition or comment on issues, use the
+  \`{cli}\` CLI (\`{cli} --help\`).`
 
 export class LinearVFS extends BaseVFS {
   override readonly handed = {
@@ -68,6 +69,7 @@ export class LinearVFS extends BaseVFS {
   // the rendered byte length and fskit mounts serve exact reads.
   override readonly sizesAlwaysKnown: boolean = true
   override vfsMd: string = VFS_MD
+  override cliMd: Readonly<Record<string, string>> = { linear: LINEAR_VFS_MD }
   readonly config: LinearConfig
   override readonly accessor: LinearAccessor
   // Linear's search answers for issues; comments and the team's other files

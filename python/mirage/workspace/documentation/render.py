@@ -498,6 +498,27 @@ def limitations(
     return " ".join(parts) or "None."
 
 
+def companions(registry: MountRegistry, mount: MountEntry) -> list[str]:
+    """The mount's notes on a companion CLI whose program is installed,
+    each naming the head it is installed under (the first by name when
+    it is installed twice). An MCP or OpenAPI tree is its own program,
+    whatever its head, so it never takes a builtin's note.
+
+    Args:
+        registry (MountRegistry): the mounts and the installed CLIs.
+        mount (MountEntry): the mount whose layout the notes join.
+    """
+    installed = sorted(registry.clis.items().items())
+    notes: list[str] = []
+    for program, note in mount.vfs.cli_md.items():
+        head = next(
+            (h for h, i in installed if i.cli.spec.name == program), None
+        )
+        if head is not None:
+            notes.append(note.replace("{cli}", head))
+    return notes
+
+
 def vfs_md(registry: MountRegistry, session: SessionState) -> str:
     """Describe the current namespace without enumerating backend data:
     each path, its layout, and the Unix commands it supports.
@@ -534,7 +555,13 @@ def vfs_md(registry: MountRegistry, session: SessionState) -> str:
             and mount.vfs.vfs_md.strip()
         ):
             layout = (
-                mount.vfs.vfs_md.replace("{prefix}", prefix)
+                "\n".join(
+                    (
+                        mount.vfs.vfs_md.strip("\n").rstrip(),
+                        *companions(registry, mount),
+                    )
+                )
+                .replace("{prefix}", prefix)
                 .strip("\n")
                 .rstrip()
             )

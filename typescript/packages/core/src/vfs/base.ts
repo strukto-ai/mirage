@@ -131,6 +131,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return {}
   }
   vfsMd = ''
+  /** Companion-CLI notes keyed by program; `{cli}` is the installed head. */
+  cliMd: Readonly<Record<string, string>> = {}
   readonly indexTtl: number = 600
   /**
    * Whether reads of this VFS may be served from / written to the

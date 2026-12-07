@@ -50,9 +50,11 @@ VFS_MD = """\
   location, start and end with offsets).
 - A listing runs through today +90 days unless `end_time` is set; a date
   glob such as `2027-03-*` reaches past that.
-- On a `write` path, `rm` an event file deletes it for every attendee.
-  Other changes go through the `gws calendar` CLI, with explicit offsets
-  or a `timeZone`."""
+- On a `write` path, `rm` an event file deletes it for every attendee."""
+
+GWS_VFS_MD = """\
+- Changes other than `rm` go through the `{cli} calendar` CLI, with
+  explicit offsets or a `timeZone`."""
 
 DAY_VFS_MD = """\
 - A bucket is one local day. A file is
@@ -94,6 +96,7 @@ class GCalVFS(BaseVFS):
     # already moved.
     index_ttl: float = 300
     vfs_md: str = VFS_MD
+    cli_md = {"gws": GWS_VFS_MD}
     whole_word_search: bool = True
     search_needs_walk_limit: bool = True
     searchable = ("*/*/*.gcal.json",)

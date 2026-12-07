@@ -44,8 +44,10 @@ VFS_MD = """\
   response: `.from`, `.to`, `.subject`, `.date`, `.body_text`, `.labels`,
   `.attachments[]`.
 - The sibling directory holds attachments only (`cat` one for its bytes)
-  and is absent when there are none; `grep -r` skips its binary files.
-- Triage and other changes go through the `gws gmail` CLI."""
+  and is absent when there are none; `grep -r` skips its binary files."""
+
+GWS_VFS_MD = """\
+- Triage and other changes go through the `{cli} gmail` CLI."""
 
 
 class GmailVFS(BaseVFS):
@@ -61,6 +63,7 @@ class GmailVFS(BaseVFS):
     # VFS.
     index_ttl: float = 86_400
     vfs_md: str = VFS_MD
+    cli_md = {"gws": GWS_VFS_MD}
     search_needs_walk_limit: bool = True
     # The listing keeps each message's text; an attachment is read as usual.
     searchable = ("*/*/*.gmail.json",)

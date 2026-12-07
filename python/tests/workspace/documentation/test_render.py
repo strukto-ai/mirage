@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import BaseModel
 
+from mirage.commands.cli.builtin.ntn import NTN
 from mirage.commands.cli.builtin.search import SEARCH
 from mirage.commands.cli.mcp import MCPSource, MCPTool, build_cli
 from mirage.commands.cli.types import CLI, CLIHandler
@@ -31,6 +32,7 @@ from mirage.utils.path import norm
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.dify import DifyConfig, DifyVFS
 from mirage.vfs.gdocs import GDocsConfig, GDocsVFS
+from mirage.vfs.notion import NotionConfig, NotionVFS
 from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.sharepoint import SharePointConfig, SharePointVFS
@@ -262,6 +264,37 @@ async def test_vfs_md_keeps_literal_braces():
     prompt = await ws.vfs_md()
     assert "/{site_name}/{library_name}/{path_to_file}" in prompt
     assert "{prefix}" not in prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("head", "program", "note"),
+    [
+        (None, None, None),
+        ("notion", "mcp", None),
+        ("ntn", "mcp", None),
+        ("ntn", "ntn", "`ntn pages get <page-id>`"),
+        ("work", "ntn", "`work pages get <page-id>`"),
+    ],
+)
+async def test_vfs_md_names_a_companion_cli_only_as_installed(
+    head: str | None, program: str | None, note: str | None
+):
+    ws = Workspace(
+        {"/notion": (NotionVFS(NotionConfig(api_key="k")), MountMode.READ)}
+    )
+    if program == "ntn":
+        ws.register_cli(head, NTN, {"api_key": "k"})
+    elif program == "mcp":
+        mcp = build_cli(MCPSource(title="Notion", tools=(_issue_tool(0),)))
+        ws.register_cli(head, mcp, {"url": "http://x/mcp"})
+    markdown = await ws.vfs_md()
+    assert "data_source.json" in markdown
+    if note is None:
+        assert "pages get" not in markdown
+    else:
+        assert note in markdown
+        assert markdown.count("pages get") == 1
 
 
 @pytest.mark.asyncio

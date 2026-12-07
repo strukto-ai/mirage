@@ -82,6 +82,9 @@ class BaseVFS:
     accessor: Accessor = Accessor()
     vfs_md: str = ""
 
+    # Companion-CLI notes keyed by program; ``{cli}`` is the installed head.
+    cli_md: Mapping[str, str] = MappingProxyType({})
+
     # How long the mount's index keeps a listing or a stat, in seconds,
     # when no index config says otherwise.
     index_ttl: float = 600

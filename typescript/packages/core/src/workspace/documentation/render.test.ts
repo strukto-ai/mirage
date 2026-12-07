@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { NTN } from '../../commands/cli/builtin/ntn/index.ts'
 import { SEARCH } from '../../commands/cli/builtin/search/index.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { command } from '../../commands/config.ts'
@@ -25,6 +26,7 @@ import { norm } from '../../utils/path.ts'
 import { BaseVFS } from '../../vfs/base.ts'
 import { methodName } from '../../vfs/call.ts'
 import { DifyVFS } from '../../vfs/dify/dify.ts'
+import { NotionVFS } from '../../vfs/direct/notion.ts'
 import { GDocsVFS } from '../../vfs/gdocs/gdocs.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SharePointVFS } from '../../vfs/sharepoint/sharepoint.ts'
@@ -335,6 +337,27 @@ describe('vfsMd', () => {
     docs.vfsMd = 'Run ``ls {prefix}/x`` or `ls`.'
     const ws = new Workspace({ '/mail``archive': [docs, MountMode.READ] })
     expect(await ws.vfsMd()).toContain('```text\nRun ``ls /mail``archive/x`` or `ls`.\n```')
+  })
+
+  it.each([
+    [null, null, null],
+    ['notion', 'mcp', null],
+    ['ntn', 'mcp', null],
+    ['ntn', 'ntn', '`ntn pages get <page-id>`'],
+    ['work', 'ntn', '`work pages get <page-id>`'],
+  ])('names a companion CLI only as installed (%s as %s)', async (head, program, note) => {
+    const ws = new Workspace({ '/notion': [new NotionVFS({ apiKey: 'k' }), MountMode.READ] })
+    if (head !== null && program === 'ntn') ws.registerCli(head, NTN, { apiKey: 'k' })
+    if (head !== null && program === 'mcp') {
+      ws.registerCli(head, buildCli({ title: 'Notion', tools: [issueTool(0)] }), {
+        url: 'http://x/mcp',
+      })
+    }
+    const markdown = await ws.vfsMd()
+    expect(markdown).toContain('data_source.json')
+    if (note === null) expect(markdown).not.toContain('pages get')
+    else expect(markdown.split('pages get').length - 1).toBe(1)
+    if (note !== null) expect(markdown).toContain(note)
   })
 
   it('names each search command the profile allows', async () => {

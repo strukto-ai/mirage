@@ -45,9 +45,11 @@ VFS_MD = """\
                   comments.jsonl
 ```
 
-- A named segment is `<name>__<id>`; `ls` the parent for exact names.
+- A named segment is `<name>__<id>`; `ls` the parent for exact names."""
+
+TRELLO_VFS_MD = """\
 - To create, update, move, assign, label or comment on cards, use the
-  `trello` CLI if installed (`trello --help`)."""
+  `{cli}` CLI (`{cli} --help`)."""
 
 
 class TrelloVFS(BaseVFS):
@@ -55,6 +57,7 @@ class TrelloVFS(BaseVFS):
     name: str = VFSName.TRELLO
     caches_reads: bool = True
     vfs_md: str = VFS_MD
+    cli_md = {"trello": TRELLO_VFS_MD}
     whole_word_search: bool = True
     search_needs_walk_limit: bool = True
     # Trello's search answers for cards; comments and the board's other

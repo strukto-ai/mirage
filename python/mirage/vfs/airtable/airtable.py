@@ -50,10 +50,12 @@ VFS_MD = """\
 - `records.jsonl` keeps the API's order; a view file applies the view's
   filter and sort.
 - A file over `max_read_records` records stops with `File too large`;
-  `head -n N` fetches just N records.
-- The `airtable` CLI, if installed, adds server-side filters
-  (`airtable record list --formula` or `--view`), one record by id
-  (`airtable record get`) and comments (`airtable comment list`)."""
+  `head -n N` fetches just N records."""
+
+AIRTABLE_VFS_MD = """\
+- The `{cli}` CLI adds server-side filters
+  (`{cli} record list --formula` or `--view`), one record by id
+  (`{cli} record get`) and comments (`{cli} comment list`)."""
 
 
 class AirtableVFS(BaseVFS):
@@ -71,6 +73,7 @@ class AirtableVFS(BaseVFS):
     name: str = VFSName.AIRTABLE
     caches_reads: bool = False
     vfs_md: str = VFS_MD
+    cli_md = {"airtable": AIRTABLE_VFS_MD}
 
     def __init__(self, config: AirtableConfig) -> None:
         super().__init__()
