@@ -35,6 +35,7 @@ from mirage.machine.constants import (
     CGROUP_LINE,
     CGROUP_MARK,
     STRICT_RUN_PROGRAM_AT,
+    STRICT_RUN_WRAPPER,
     SYNC_ADMISSION,
     SYNC_FENCED_MARK,
     SYNC_HOME,
@@ -465,7 +466,6 @@ async def wait_for(sandbox: AsyncSandbox, predicate: str) -> None:
 async def exercise_strict(
     sandbox: AsyncSandbox,
     helper: GuestHelper,
-    freezer: bool,
     *,
     home_freezer: bool,
 ) -> int:
@@ -477,59 +477,84 @@ async def exercise_strict(
     heartbeat = f"{REPLICA}/heartbeat"
     program = ("python3", "-c", WRITER, ready, heartbeat)
 
-    def command(generation: int) -> str:
-        argv = strict_run_argv(
-            "sync-live", "writer", program, admission, generation
+    def command(generation: int, wrapper: str = STRICT_RUN_WRAPPER) -> str:
+        argv = list(
+            strict_run_argv(
+                "sync-live", "writer", program, admission, generation
+            )
         )
-        assert argv[STRICT_RUN_PROGRAM_AT:] == program
+        assert tuple(argv[STRICT_RUN_PROGRAM_AT:]) == program
+        assert argv[2] == STRICT_RUN_WRAPPER
+        argv[2] = wrapper
         return " ".join(map(single_quote, argv))
+
+    async def expect_launch_fenced(line: str, generation: int) -> None:
+        gate = asyncio.Event()
+        output: list[str] = []
+
+        def receive(chunk: str) -> None:
+            output.append(chunk)
+            if "".join(output) == "ready\n":
+                gate.set()
+
+        start = await sandbox.commands.run(
+            line,
+            background=True,
+            stdin=True,
+            on_stdout=receive,
+            timeout=REQUEST_SECONDS * 2,
+            request_timeout=REQUEST_SECONDS,
+        )
+        await asyncio.wait_for(gate.wait(), REQUEST_SECONDS)
+        assert (await helper.close_admission(generation)).state == "closed"
+        await run(
+            sandbox, f"grep -qx 'populated 0' {CGROUP_HOME}/cgroup.events"
+        )
+        await start.send_stdin("go\n", request_timeout=REQUEST_SECONDS)
+        with pytest.raises(CommandExitException) as raced:
+            await start.wait()
+        assert raced.value.exit_code == 125
+        assert f"{SYNC_FENCED_MARK} writer\n" in raced.value.stderr
+        assert not await sandbox.files.exists(ready)
+        assert not await sandbox.files.exists(heartbeat)
+        assert (await helper.state()).group.populated is False
 
     assert (await helper.open_admission(2)).state == "open"
     with pytest.raises(CommandExitException) as stale:
         await run(sandbox, command(1))
     assert stale.value.exit_code == 125
     assert f"{SYNC_FENCED_MARK} writer\n" in stale.value.stderr
-    gate = asyncio.Event()
-    output: list[str] = []
-
-    def receive(chunk: str) -> None:
-        output.append(chunk)
-        if "".join(output) == "ready\n":
-            gate.set()
-
-    start = await sandbox.commands.run(
-        "printf 'ready\\n'; IFS= read -r release && exec " + command(2),
-        background=True,
-        stdin=True,
-        on_stdout=receive,
-        timeout=REQUEST_SECONDS * 2,
-        request_timeout=REQUEST_SECONDS,
+    await expect_launch_fenced(
+        "printf 'ready\\n'; IFS= read -r release && exec " + command(2), 2
     )
-    await asyncio.wait_for(gate.wait(), REQUEST_SECONDS)
-    assert (await helper.close_admission(2)).state == "closed"
-    await start.send_stdin("go\n", request_timeout=REQUEST_SECONDS)
-    with pytest.raises(CommandExitException) as raced:
-        await start.wait()
-    assert raced.value.exit_code == 125
-    assert f"{SYNC_FENCED_MARK} writer\n" in raced.value.stderr
-    assert not await sandbox.files.exists(ready)
-    assert not await sandbox.files.exists(heartbeat)
-    assert (await helper.state()).group.populated is False
 
+    inner_shell = "( /bin/sh -c '"
+    assert STRICT_RUN_WRAPPER.count(inner_shell) == 1
+    at = STRICT_RUN_WRAPPER.index(inner_shell) + len(inner_shell)
+    assert STRICT_RUN_WRAPPER[at:].startswith("fence() {")
+    latch = 'printf "ready\\n"; IFS= read -r release || exit 1; '
+    latched_wrapper = STRICT_RUN_WRAPPER[:at] + latch + STRICT_RUN_WRAPPER[at:]
+    assert (
+        latched_wrapper[:at] + latched_wrapper[at + len(latch) :]
+        == STRICT_RUN_WRAPPER
+    )
     assert (await helper.open_admission(3)).state == "open"
-    await run(sandbox, command(3))
+    await expect_launch_fenced(command(3, latched_wrapper), 3)
+
+    assert (await helper.open_admission(4)).state == "open"
+    await run(sandbox, command(4))
     await wait_for(sandbox, f"test -s {ready}")
     leader, pid, descendant = (await sandbox.files.read(ready)).splitlines()
     assert leader == descendant == membership
     assert (await run(sandbox, f"cat {group}/cgroup.procs")).split() == [pid]
     try:
-        assert (await helper.close_admission(3)).state == "closed"
+        assert (await helper.close_admission(4)).state == "closed"
         populated = (await helper.state()).group
         assert populated.populated is True and populated.frozen is False
         assert [
             (row.tag, row.run, row.pids) for row in populated.blocking
         ] == [("sync-live", "writer", (int(pid),))]
-        if freezer and not home_freezer:
+        if not home_freezer:
             tag_freezer = f"{group.rsplit('/', 1)[0]}/cgroup.freeze"
             mode = (await run(sandbox, f"stat -c %a {tag_freezer}")).strip()
             deny = f"chmod a-w {tag_freezer}"
@@ -543,18 +568,31 @@ async def exercise_strict(
             finally:
                 restore = f"chmod {int(mode)} {tag_freezer}"
                 await run(sandbox, f"{restore} || sudo -n {restore}")
-        if not freezer:
-            with pytest.raises(GuestHelperError) as failure:
-                await helper.freeze()
-            assert failure.value.code == "freezer_unavailable"
-            assert (await helper.state()).group.frozen is False
-            await run(sandbox, f"kill {int(pid)}")
-            await wait_for(
-                sandbox, f"grep -qx 'populated 0' {CGROUP_HOME}/cgroup.events"
-            )
-            return 43
-        fixture = FIXTURES / "sync_archive/apply_replacements.msync"
-        archive = await helper.upload(chunks(fixture.read_bytes()))
+        cursor = (await helper.state("main")).roots[0].cursor
+        assert cursor == 43
+        fixture = (
+            FIXTURES / "sync_archive/apply_replacements.msync"
+        ).read_bytes()
+        # The cursor fields keep their width, so only the end digest changes.
+        control_start = len(b"MSYNC1\n")
+        control_size = int.from_bytes(
+            fixture[control_start : control_start + 4], "big"
+        )
+        control_end = control_start + 4 + control_size
+        end = fixture.rindex(b'{"bytes":')
+        old_digest = sha256(fixture[: end - 4]).hexdigest().encode()
+        assert old_digest in fixture[end:]
+        control = fixture[:control_end]
+        assert b'"base":41,' in control and b'"target":42,' in control
+        control = control.replace(b'"base":41,', f'"base":{cursor},'.encode())
+        control = control.replace(
+            b'"target":42,', f'"target":{cursor + 1},'.encode()
+        )
+        assert len(control) == control_end
+        patch = control + fixture[control_end : end - 4]
+        digest = sha256(patch).hexdigest().encode()
+        patch += fixture[end - 4 :].replace(old_digest, digest, 1)
+        archive = await helper.upload(chunks(patch))
         assert (await helper.freeze()).frozen is True
         frozen_bytes = bytes(
             await sandbox.files.read(heartbeat, format="bytes")
@@ -566,8 +604,8 @@ async def exercise_strict(
                 await helper.apply(
                     root="main",
                     incarnation=INCARNATION,
-                    base=41,
-                    revision=42,
+                    base=cursor,
+                    revision=cursor + 1,
                     archive=archive,
                 )
             detail = failure.value.detail
@@ -609,9 +647,12 @@ async def exercise_strict(
             revision=44,
         )
         assert ack.cursor == 44 and ack.sealed is None
+        assert (await helper.state()).group.frozen is True
+        assert (
+            await sandbox.files.read(heartbeat, format="bytes") == frozen_bytes
+        )
     finally:
-        if freezer:
-            assert (await helper.thaw()).frozen is False
+        assert (await helper.thaw()).frozen is False
     await wait_for(sandbox, f'test "$(stat -c %s {heartbeat})" -gt {size}')
     await run(sandbox, f"kill {int(pid)}")
     await wait_for(
@@ -648,6 +689,7 @@ async def test_live_e2b_sync_transport(
             assert probe.cgroup.v2
             capabilities = await run(sandbox, CAPABILITIES)
             print(capabilities, end="", flush=True)
+            assert probe.cgroup.freezer
             assert (await helper.open_admission(1)).state == "open"
             assert (await helper.close_admission(1)).state == "closed"
 
@@ -672,7 +714,6 @@ async def test_live_e2b_sync_transport(
             cursor = await exercise_strict(
                 sandbox,
                 helper,
-                probe.cgroup.freezer,
                 home_freezer="home_freezer_writable=yes" in capabilities,
             )
 

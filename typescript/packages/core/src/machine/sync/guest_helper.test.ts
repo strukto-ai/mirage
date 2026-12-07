@@ -425,6 +425,47 @@ it('splits arbitrary chunks, retries individual parts, and verifies the streamed
   ])
 })
 
+it('copies short chunks before pulling from a producer that reuses its buffer', async () => {
+  const wire = transport()
+  async function* chunks(): AsyncGenerator<Uint8Array> {
+    const buffer = Uint8Array.of(1, 2)
+    yield await Promise.resolve(buffer)
+    buffer.set([3, 4])
+    yield buffer
+    buffer.set([5, 6])
+  }
+
+  const transfer = await new GuestHelper(wire).upload(chunks())
+  const expected = Uint8Array.of(1, 2, 3, 4)
+  expect(wire.upload).toHaveBeenCalledExactlyOnceWith(transfer.id, 0, expected)
+  expect(transfer.sha256).toBe(createHash('sha256').update(expected).digest('hex'))
+})
+
+it('closes a self-iterating upload source once after exhausting write retries', async () => {
+  const wire = transport()
+  const failure = new Error('file transport failed')
+  wire.upload.mockRejectedValue(failure)
+  wire.exchange.mockImplementation(respond({}))
+  const iterator = {
+    [Symbol.asyncIterator]() {
+      return this
+    },
+    next: vi.fn<AsyncIterator<Uint8Array>['next']>().mockResolvedValue({
+      done: false,
+      value: new Uint8Array(SYNC_PART_BYTES),
+    }),
+    return: vi.fn<NonNullable<AsyncIterator<Uint8Array>['return']>>().mockResolvedValue({
+      done: true,
+      value: undefined,
+    }),
+  }
+
+  await expect(new GuestHelper(wire).upload(iterator)).rejects.toBe(failure)
+  expect(wire.upload).toHaveBeenCalledTimes(3)
+  expect(iterator.next).toHaveBeenCalledOnce()
+  expect(iterator.return).toHaveBeenCalledOnce()
+})
+
 it('drops a partial upload after a later part exhausts its retries', async () => {
   const wire = transport()
   const helper = new GuestHelper(wire)

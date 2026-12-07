@@ -14,9 +14,11 @@
 import asyncio
 import json
 import re
+import tracemalloc
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import asdict, is_dataclass
 from hashlib import sha256
+from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -597,6 +599,95 @@ async def test_splits_source_and_retries_individual_parts() -> None:
         (transfer.id, 0),
         (transfer.id, 1),
     ]
+
+
+@pytest.mark.asyncio
+async def test_upload_copies_a_reused_producer_buffer() -> None:
+    wire = _Transport()
+
+    async def chunks() -> AsyncIterator[bytearray]:
+        buffer = bytearray(b"ab")
+        yield buffer
+        buffer[:] = b"cd"
+        yield buffer
+        buffer[:] = b"ef"
+
+    transfer = await GuestHelper(wire).upload(
+        cast(AsyncIterator[bytes], chunks())
+    )
+    wire.upload.assert_awaited_once_with(transfer.id, 0, b"abcd")
+    assert transfer.sha256 == sha256(b"abcd").hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_upload_slices_large_chunk_with_part_bounded_allocation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wire = _Transport()
+    sizes: list[int] = []
+
+    async def upload(id: str, part: int, data: bytes) -> None:
+        sizes.append(len(data))
+
+    monkeypatch.setattr(wire, "upload", upload)
+    data = bytes(64 * 1024 * 1024)
+    tracemalloc.start()
+    try:
+        transfer = await GuestHelper(wire).upload(_source(data))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert transfer.parts == len(data) // SYNC_PART_BYTES
+    assert transfer.size == len(data)
+    assert sizes == [SYNC_PART_BYTES] * transfer.parts
+    assert peak < 3 * SYNC_PART_BYTES
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deferred", [False, True], ids=["direct", "deferred"])
+async def test_upload_propagates_cancellation_during_eof_close(
+    deferred: bool,
+) -> None:
+    closing = asyncio.Event()
+    release = asyncio.Event()
+    closes = 0
+
+    class Source:
+        sent = False
+
+        def __aiter__(self) -> "Source":
+            return self
+
+        async def __anext__(self) -> bytes:
+            if self.sent:
+                raise StopAsyncIteration
+            self.sent = True
+            return bytes(SYNC_PART_BYTES)
+
+        async def aclose(self) -> None:
+            nonlocal closes
+            closes += 1
+            closing.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                if not deferred:
+                    raise
+                await release.wait()
+
+    wire = _Transport(lambda line: _reply(line, {}))
+    task = asyncio.create_task(GuestHelper(wire).upload(Source()))
+    await asyncio.wait_for(closing.wait(), timeout=2)
+    task.cancel("stop at EOF")
+    release.set()
+
+    with pytest.raises(
+        asyncio.CancelledError, match=None if deferred else "stop at EOF"
+    ):
+        await task
+    assert closes == 1
+    wire.exchange.assert_awaited_once()
 
 
 @pytest.mark.asyncio

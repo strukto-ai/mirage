@@ -93,7 +93,9 @@ class FakeCommands {
     process.stdout(line.slice(0, 1), line.slice(1, -1), '\n')
   }
 
-  readonly list = vi.fn(() => Promise.resolve(this.processes.filter((process) => process.running)))
+  readonly list = vi.fn((_options?: RequestOptions) =>
+    Promise.resolve(this.processes.filter((process) => process.running)),
+  )
 
   kill(pid: number): Promise<boolean> {
     return this.processes[pid]?.kill() ?? Promise.resolve(false)
@@ -589,6 +591,49 @@ describe('E2BSyncTransport', () => {
       expect(process.kill).not.toHaveBeenCalled()
       expect(process.disconnect).toHaveBeenCalledOnce()
       process.finish()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('uses watcher exit while the process list is stalled', async () => {
+    vi.useFakeTimers()
+    try {
+      const provider = new FakeProvider()
+      const transport = new E2BSyncTransport(ID, provider)
+      await transport.exchange('{}\n')
+      const process = provider.commands.processes[0]
+      if (process === undefined) throw new Error('Expected transport to start the helper')
+      process.closeStdin.mockResolvedValueOnce(undefined)
+      const listing = new Promise<AbortSignal>((started) => {
+        provider.commands.list.mockImplementationOnce(
+          (options) =>
+            new Promise((_resolve, reject) => {
+              const signal = options?.signal
+              if (signal === undefined) throw new Error('Expected cancellation signal')
+              signal.addEventListener(
+                'abort',
+                () => {
+                  reject(new Error('Process list cancelled'))
+                },
+                { once: true },
+              )
+              started(signal)
+            }),
+        )
+      })
+
+      const paused = transport.pause()
+      const signal = await listing
+      process.finish()
+      process.exitCode = undefined
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(signal.aborted).toBe(true)
+      expect(provider.pause).toHaveBeenCalledExactlyOnceWith(ID, expect.anything())
+      await paused
+      expect(process.kill).not.toHaveBeenCalled()
+      expect(process.disconnect).toHaveBeenCalledOnce()
     } finally {
       vi.useRealTimers()
     }

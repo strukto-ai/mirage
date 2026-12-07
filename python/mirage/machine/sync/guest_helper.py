@@ -30,7 +30,7 @@ from pydantic import (
     ValidationError,
 )
 
-from mirage.io.stream import close_quietly, rechunk
+from mirage.io.stream import close_quietly
 from mirage.machine.constants import SYNC_PART_BYTES
 from mirage.machine.sync.types import ScratchPolicy
 from mirage.types import JsonObject, JsonValue
@@ -530,30 +530,64 @@ class GuestHelper:
     async def upload(self, source: AsyncIterable[bytes]) -> GuestTransfer:
         id = str(uuid4())
         digest = sha256()
+        buffer = bytearray()
         parts = 0
         size = 0
         staged = False
-        chunks = rechunk(aiter(source), SYNC_PART_BYTES)
+        source_close_started = False
+
+        async def send() -> None:
+            nonlocal parts, staged
+            data = bytes(buffer)
+            buffer.clear()
+            digest.update(data)
+            staged = True
+            await _retry(lambda: self._transport.upload(id, parts, data))
+            parts += 1
+
+        iterator = aiter(source)
+        task = asyncio.current_task()
+        cancellations = task.cancelling() if task is not None else 0
         try:
-            async for part in chunks:
-                size += len(part)
+            while True:
+                try:
+                    chunk = await anext(iterator)
+                except StopAsyncIteration:
+                    break
+                size += len(chunk)
                 if size >= 1 << 53:
                     raise GuestProtocolError("guest transfer is too large")
-                digest.update(part)
-                staged = True
-                await _retry(lambda: self._transport.upload(id, parts, part))
-                parts += 1
+                with memoryview(chunk) as view:
+                    offset = 0
+                    while offset < len(view):
+                        end = offset + min(
+                            SYNC_PART_BYTES - len(buffer), len(view) - offset
+                        )
+                        buffer.extend(view[offset:end])
+                        offset = end
+                        if len(buffer) == SYNC_PART_BYTES:
+                            await send()
+                del chunk
+
+            source_close_started = True
+            await close_quietly(iterator)
+            # A source can defer cancellation while settling its own close.
+            if task is not None and task.cancelling() > cancellations:
+                raise asyncio.CancelledError
             if size == 0:
                 raise GuestProtocolError("guest transfer is empty")
+            if buffer:
+                await send()
         except (Exception, asyncio.CancelledError):
-            try:
-                await close_quietly(chunks)
-            except asyncio.CancelledError:
-                logger.debug(
-                    "could not close guest transfer source %s",
-                    id,
-                    exc_info=True,
-                )
+            if not source_close_started:
+                try:
+                    await close_quietly(iterator)
+                except asyncio.CancelledError:
+                    logger.debug(
+                        "could not close guest transfer source %s",
+                        id,
+                        exc_info=True,
+                    )
             if staged:
                 try:
                     await self.drop_transfer(id)

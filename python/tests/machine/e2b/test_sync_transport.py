@@ -642,6 +642,36 @@ async def test_retirement_polls_for_exit_while_the_watcher_is_stalled(
 
 
 @pytest.mark.asyncio
+async def test_retirement_uses_watcher_exit_while_process_list_is_stalled():
+    provider = FakeProvider()
+    transport = E2BSyncTransport(ID, provider)
+    await transport.exchange("{}\n")
+    process = provider.commands.processes[0]
+    process.close_stdin.side_effect = None
+    listing = asyncio.Event()
+    list_cancelled = asyncio.Event()
+
+    async def stalled_list(**_options):
+        listing.set()
+        try:
+            await asyncio.Future()
+        finally:
+            list_cancelled.set()
+
+    provider.commands.list = AsyncMock(side_effect=stalled_list)
+    async with asyncio.timeout(1), asyncio.TaskGroup() as tasks:
+        tasks.create_task(transport.pause())
+        await listing.wait()
+        process.finish()
+        process.exit_code = None
+
+    assert list_cancelled.is_set()
+    process.kill.assert_not_awaited()
+    process.disconnect.assert_awaited_once()
+    provider.pause.assert_awaited_once_with(ID)
+
+
+@pytest.mark.asyncio
 async def test_replay_gets_a_fresh_startup_budget_after_retirement(
     monkeypatch,
 ):

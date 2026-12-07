@@ -152,7 +152,7 @@ interface ControlChannel {
   readonly process: CommandProcess
   readonly frames: ControlFrames
   state: 'active' | 'retiring'
-  exited: boolean
+  readonly exitSignal: AbortSignal
 }
 
 function partPath(id: string, part: number): string {
@@ -488,20 +488,22 @@ export class E2BSyncTransport implements GuestSyncTransport {
       }
       throw makeAbortError(signal)
     }
+    const exited = new AbortController()
     const channel: ControlChannel = {
       commands: sandbox.commands,
       process,
       frames,
       state: 'active',
-      exited: false,
+      exitSignal: exited.signal,
     }
     this.channel = channel
     void process.wait().then(
       () => {
-        channel.exited = true
+        exited.abort()
         frames.fail(new GuestChannelLost('Sync helper control channel ended'))
       },
       (cause: unknown) => {
+        if (process.exitCode !== undefined) exited.abort()
         frames.fail(new GuestChannelLost('Sync helper control channel failed', { cause }))
       },
     )
@@ -587,7 +589,7 @@ export class E2BSyncTransport implements GuestSyncTransport {
   }
 
   private hasExitResult(channel: ControlChannel): boolean {
-    return channel.exited || channel.process.exitCode !== undefined
+    return channel.exitSignal.aborted || channel.process.exitCode !== undefined
   }
 
   private async hasExited(channel: ControlChannel, signal?: AbortSignal): Promise<boolean> {
@@ -596,7 +598,7 @@ export class E2BSyncTransport implements GuestSyncTransport {
       const running = await this.withTimeout(
         CLEANUP_TIMEOUT_SECONDS,
         (request) => channel.commands.list({ signal: request }),
-        signal,
+        mergeSignals(signal, channel.exitSignal),
       )
       return (
         this.hasExitResult(channel) ||
@@ -604,8 +606,9 @@ export class E2BSyncTransport implements GuestSyncTransport {
       )
     } catch (error) {
       if (hasAborted(signal)) throw makeAbortError(signal)
+      if (this.hasExitResult(channel)) return true
       logger.debug?.(`Could not verify sync helper exit: ${String(error)}`)
-      return this.hasExitResult(channel)
+      return false
     }
   }
 
