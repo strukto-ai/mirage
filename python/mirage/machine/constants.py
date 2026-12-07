@@ -689,6 +689,7 @@ SYNC_HOME = ".mirage/sync"
 SYNC_ADMISSION = "state/admission"
 SYNC_TRANSFERS = "transfers"
 SYNC_PART_BYTES = 4 * 1024 * 1024
+SYNC_FENCED_MARK = "\x1emirage-fenced"
 
 
 # Every program runs as a child of this wrapper, which outlives it to say
@@ -746,6 +747,28 @@ RUN_WRAPPER_JOINED = RUN_WRAPPER.replace(
 # the run's own word, the three words a program it cannot run is
 # reported in, and the tag's assignment.
 RUN_PROGRAM_AT = 11
+
+# The helper shell joins its parent (the future program) before it reads
+# admission. Once admission closes, a delayed run is either already in the
+# group or cannot execute user code.
+STRICT_CGROUP_JOIN = (
+    'fence() { printf "\\036mirage-fenced %s\\n" "$2" >&6; exit 125; }; '
+    'case "$1" in /sys/fs/cgroup/*) ;; *) fence "$@";; esac; '
+    + CGROUP_JOIN.rstrip().removesuffix(";")
+    + ' || fence "$@"; '
+    'grep -Fxq "0::${1#/sys/fs/cgroup}" "/proc/$PPID/cgroup" || fence "$@"; '
+    'printf "open %s\\n" "$4" | cmp -s - "$3" || fence "$@"; '
+)
+STRICT_RUN_WRAPPER = (
+    RUN_WRAPPER.replace(CGROUP_JOIN, STRICT_CGROUP_JOIN, 1)
+    .replace('sh "$1" || exit $?; ', 'sh "$1" "$2" "$7" "$8" || exit $?; ', 1)
+    .replace('"$5" "$7"; ', '"$5" "$9"; ', 1)
+    .replace('shift 6; exec "$@"', 'shift 8; exec "$@"', 1)
+)
+STRICT_RUN_WRAPPER_JOINED = STRICT_RUN_WRAPPER.replace(
+    "exec 2>&6 6>&-; ", "exec 2>&1 6>&-; ", 1
+)
+STRICT_RUN_PROGRAM_AT = RUN_PROGRAM_AT + 2
 
 # The marks ahead of the pid line and the exit line the wrapper writes on
 # stderr, a record separator first so no program's output starts with it.
@@ -1061,6 +1084,42 @@ def run_argv(
         nonce,
         *missing,
         f"{PROCESS}={tag}",
+        *argv,
+    )
+
+
+def strict_run_argv(
+    tag: str,
+    nonce: str,
+    argv: Sequence[str],
+    admission: str,
+    generation: int,
+    missing: tuple[str, str, str] = ("", "command not found", ""),
+    joined: bool = False,
+    umask: int | None = None,
+) -> tuple[str, ...]:
+    """Wrap an enrolled run with its admission fence.
+
+    Args:
+        tag (str): the run's tag.
+        nonce (str): the run's own word.
+        argv (Sequence[str]): the program and its arguments.
+        admission (str): the absolute admission file path.
+        generation (int): the expected open generation.
+        missing (tuple[str, str, str]): the program check's three words.
+        joined (bool): whether to join stderr into stdout.
+        umask (int | None): the session's umask, if set.
+    """
+    prefix = run_argv(
+        tag, nonce, (), missing, joined, umask, run_cgroup(tag, nonce)
+    )
+    wrapper = STRICT_RUN_WRAPPER_JOINED if joined else STRICT_RUN_WRAPPER
+    return (
+        *prefix[:2],
+        wrapper,
+        *prefix[3:],
+        admission,
+        str(generation),
         *argv,
     )
 

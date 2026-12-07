@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -29,8 +30,10 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import syncGuest from '../generated/sync_guest.js'
 import {
   CGROUP_HOME,
+  CGROUP_JOIN,
   CGROUP_LINE,
   CGROUP_MARK,
   ENCODE_OUTPUT,
@@ -43,10 +46,19 @@ import {
   PROGRAM_CHECK,
   NOT_RUNNING_STATUS,
   RUN_PROGRAM_AT,
+  RUN_WRAPPER,
   RUN_WRAPPER_JOINED,
   SSHFS_LINE,
   SSHFS_OPTIONS,
   SSHFS_UNSIZED_OPTIONS,
+  STRICT_RUN_PROGRAM_AT,
+  STRICT_RUN_WRAPPER,
+  STRICT_RUN_WRAPPER_JOINED,
+  SYNC_ADMISSION,
+  SYNC_FENCED_MARK,
+  SYNC_HOME,
+  SYNC_PART_BYTES,
+  SYNC_TRANSFERS,
   TOOLS_PATH,
   darwinStart,
   decodeOutput,
@@ -61,11 +73,53 @@ import {
   scanLine,
   signalLine,
   stopLine,
+  strictRunArgv,
   tagCgroup,
   wrapLine,
 } from './constants.ts'
 import { HANGUP_SIGNAL } from '../execution/job/constants.ts'
 import { FSPROTO_VERSION } from '../mount/constants.ts'
+
+it('embeds the UTF-8 guest source byte for byte', () => {
+  const source = readFileSync(
+    new URL('../../../../../python/mirage/machine/sync/guest.py.txt', import.meta.url),
+  )
+  const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+  expect(sha256(Buffer.from(syncGuest, 'utf8'))).toBe(sha256(source))
+  expect([SYNC_HOME, SYNC_ADMISSION, SYNC_TRANSFERS, SYNC_PART_BYTES]).toEqual([
+    '.mirage/sync',
+    'state/admission',
+    'transfers',
+    4194304,
+  ])
+})
+
+it('preserves the existing wrapper bytes', () => {
+  expect(
+    [CGROUP_JOIN, RUN_WRAPPER, RUN_WRAPPER_JOINED].map((value) =>
+      createHash('sha256').update(value).digest('hex'),
+    ),
+  ).toEqual([
+    'f422406aed404c32cc879dc774e0336b57e25cfb302ecc1f0ec53ccb9f9e126a',
+    'e9d133cc5c6465b54cf457e190c4726bfa25551f8bae2ef5deb7f17ad825b6bb',
+    '2c5eac0a5af32bb10fb641b017453853c67abc2c1e1e9fe367497391520c473b',
+  ])
+})
+
+it('fences a strict run without a cgroup before starting its program', () => {
+  const program = ['/bin/sh', '-c', 'echo ran']
+  const argv = strictRunArgv('tag', 'run', program, '/unused/admission', 2, undefined, true)
+  expect(argv[2]).toBe(STRICT_RUN_WRAPPER_JOINED)
+  expect(strictRunArgv('tag', 'run', program, '/unused/admission', 2)[2]).toBe(STRICT_RUN_WRAPPER)
+  expect(argv.slice(RUN_PROGRAM_AT, STRICT_RUN_PROGRAM_AT)).toEqual(['/unused/admission', '2'])
+  expect(argv.slice(STRICT_RUN_PROGRAM_AT)).toEqual(program)
+  expect(argv[5]).toBe(runCgroup('tag', 'run'))
+  argv[5] = ''
+  const result = spawnSync('/bin/sh', argv.slice(1), { encoding: 'utf8', timeout: 10_000 })
+  expect(result.status).toBe(125)
+  expect(result.stderr).toContain(SYNC_FENCED_MARK + ' run\n')
+  expect(result.stdout).not.toContain('ran')
+})
 
 const PRELUDE = `/bin/sh -c 'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"' sh `
 

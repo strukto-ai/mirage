@@ -1,0 +1,366 @@
+[
+  {
+    "name": "hydrate_empty",
+    "control": {
+      "type": "control",
+      "purpose": "hydrate",
+      "root": "main",
+      "incarnation": "00000000000000000000000000000000",
+      "epoch": null,
+      "attempt": null,
+      "base": null,
+      "target": 42
+    },
+    "entries": [],
+    "end": {
+      "type": "end",
+      "count": 0,
+      "bytes": 0,
+      "sha256": "c426c7be158eeb4d99df5056ebe71ce24c8485f41835f1ae166104b3eeb6d740"
+    }
+  },
+  {
+    "name": "hydrate_tree",
+    "control": {
+      "type": "control",
+      "purpose": "hydrate",
+      "root": "main",
+      "incarnation": "00000000000000000000000000000000",
+      "epoch": null,
+      "attempt": null,
+      "base": null,
+      "target": 42
+    },
+    "entries": [
+      {
+        "header": {
+          "type": "file",
+          "path": "empty",
+          "mode": 416,
+          "mtimeNs": "9223372036854775807",
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "header": {
+          "type": "directory",
+          "path": "étage",
+          "mode": 489,
+          "mtimeNs": "1700000000123456789"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "symlink",
+          "path": "étage/連結",
+          "target": "../empty"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "file",
+          "path": "étage/雪",
+          "mode": 416,
+          "mtimeNs": "9223372036854775807",
+          "size": 4,
+          "sha256": "dc1114cd074914bd872cc1f9a23ec910ea2203bc79779ab2e17da25782a624fc"
+        },
+        "body_sha256": "dc1114cd074914bd872cc1f9a23ec910ea2203bc79779ab2e17da25782a624fc"
+      }
+    ],
+    "end": {
+      "type": "end",
+      "count": 4,
+      "bytes": 4,
+      "sha256": "f5b88498d47971fa049bfadb4193aec5e0266db16f423d1a5287128ce0ff97f0"
+    }
+  },
+  {
+    "name": "apply_replacements",
+    "control": {
+      "type": "control",
+      "purpose": "apply",
+      "root": "main",
+      "incarnation": "00000000000000000000000000000000",
+      "epoch": null,
+      "attempt": null,
+      "base": 41,
+      "target": 42
+    },
+    "entries": [
+      {
+        "header": {
+          "type": "remove",
+          "path": "a"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "directory",
+          "path": "a-",
+          "mode": 489,
+          "mtimeNs": "1700000000123456789"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "directory",
+          "path": "a-/sub",
+          "mode": 489,
+          "mtimeNs": "1700000000123456789"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "file",
+          "path": "a-/sub/body",
+          "mode": 416,
+          "mtimeNs": "9223372036854775807",
+          "size": 131328,
+          "sha256": "91f86bc16210e6eab1715b5e77465cc1a906243e758bcecb884060dbe9a26fe3"
+        },
+        "body_sha256": "91f86bc16210e6eab1715b5e77465cc1a906243e758bcecb884060dbe9a26fe3"
+      },
+      {
+        "header": {
+          "type": "symlink",
+          "path": "replace",
+          "target": "/literal/../target"
+        },
+        "body_sha256": null
+      }
+    ],
+    "end": {
+      "type": "end",
+      "count": 5,
+      "bytes": 131328,
+      "sha256": "ea57dc181c0ca5fce837fcec70060fd17ef429f139c37b5689d3db849ea1231f"
+    }
+  },
+  {
+    "name": "capture_delta",
+    "control": {
+      "type": "control",
+      "purpose": "capture",
+      "root": "main",
+      "incarnation": "00000000000000000000000000000000",
+      "epoch": 7,
+      "attempt": "attempt_1",
+      "base": 41,
+      "target": null
+    },
+    "entries": [
+      {
+        "header": {
+          "type": "remove",
+          "path": "gone"
+        },
+        "body_sha256": null
+      },
+      {
+        "header": {
+          "type": "file",
+          "path": "new",
+          "mode": 416,
+          "mtimeNs": "9223372036854775807",
+          "size": 1,
+          "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+        },
+        "body_sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+      }
+    ],
+    "end": {
+      "type": "end",
+      "count": 2,
+      "bytes": 1,
+      "sha256": "db6278e014904f372d99b07c810b859c1f58a3f9275efc9ade9a1287ae8d1a1a"
+    }
+  },
+  {
+    "name": "bad_magic",
+    "reason": "magic"
+  },
+  {
+    "name": "partial_magic",
+    "reason": "truncated"
+  },
+  {
+    "name": "partial_length",
+    "reason": "truncated"
+  },
+  {
+    "name": "partial_header",
+    "reason": "truncated"
+  },
+  {
+    "name": "partial_body",
+    "reason": "truncated"
+  },
+  {
+    "name": "length_zero",
+    "reason": "header_length"
+  },
+  {
+    "name": "length_large",
+    "reason": "header_length"
+  },
+  {
+    "name": "invalid_utf8",
+    "reason": "json"
+  },
+  {
+    "name": "non_object",
+    "reason": "json"
+  },
+  {
+    "name": "bad_json",
+    "reason": "json"
+  },
+  {
+    "name": "non_finite",
+    "reason": "json"
+  },
+  {
+    "name": "duplicate_key",
+    "reason": "duplicate_key"
+  },
+  {
+    "name": "control_missing_field",
+    "reason": "field"
+  },
+  {
+    "name": "control_unused_field_not_null",
+    "reason": "field"
+  },
+  {
+    "name": "extra_field",
+    "reason": "field"
+  },
+  {
+    "name": "bool_integer",
+    "reason": "field"
+  },
+  {
+    "name": "float_integer",
+    "reason": "field"
+  },
+  {
+    "name": "mode_range",
+    "reason": "field"
+  },
+  {
+    "name": "size_range",
+    "reason": "field"
+  },
+  {
+    "name": "mtime_range",
+    "reason": "field"
+  },
+  {
+    "name": "mtime_leading_zero",
+    "reason": "field"
+  },
+  {
+    "name": "digest_case",
+    "reason": "field"
+  },
+  {
+    "name": "target_nul",
+    "reason": "field"
+  },
+  {
+    "name": "absolute_path",
+    "reason": "path"
+  },
+  {
+    "name": "trailing_separator",
+    "reason": "path"
+  },
+  {
+    "name": "empty_path",
+    "reason": "path"
+  },
+  {
+    "name": "empty_component",
+    "reason": "path"
+  },
+  {
+    "name": "dot_component",
+    "reason": "path"
+  },
+  {
+    "name": "dotdot_component",
+    "reason": "path"
+  },
+  {
+    "name": "nul_path",
+    "reason": "path"
+  },
+  {
+    "name": "path_byte_limit",
+    "reason": "path"
+  },
+  {
+    "name": "wrong_order",
+    "reason": "order"
+  },
+  {
+    "name": "duplicate_path",
+    "reason": "order"
+  },
+  {
+    "name": "descendant_of_remove",
+    "reason": "contradiction"
+  },
+  {
+    "name": "descendant_of_file",
+    "reason": "contradiction"
+  },
+  {
+    "name": "descendant_of_symlink",
+    "reason": "contradiction"
+  },
+  {
+    "name": "hydrate_missing_parent",
+    "reason": "contradiction"
+  },
+  {
+    "name": "hydrate_remove",
+    "reason": "contradiction"
+  },
+  {
+    "name": "unsupported_kind",
+    "reason": "kind"
+  },
+  {
+    "name": "end_count",
+    "reason": "size"
+  },
+  {
+    "name": "end_bytes",
+    "reason": "size"
+  },
+  {
+    "name": "end_digest",
+    "reason": "digest"
+  },
+  {
+    "name": "file_digest",
+    "reason": "digest"
+  },
+  {
+    "name": "trailing",
+    "reason": "trailing"
+  },
+  {
+    "name": "entry_limit",
+    "reason": "limit"
+  }
+]
