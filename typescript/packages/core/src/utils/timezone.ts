@@ -389,7 +389,11 @@ export function zoneFromEnv(env: Readonly<Record<string, string>> | null | undef
 /**
  * The zone a TZ value names, read as GNU date 9.7 reads it: a leading
  * colon is dropped; an empty value is UTC; a name tzdata knows
- * (`Asia/Hong_Kong`, `UTC`, `EST5EDT`) is that zone; anything else is a
+ * (`Asia/Hong_Kong`, `UTC`, `EST5EDT`), spelled in its own case, is that
+ * zone (GNU opens it as a file under a case-sensitive zoneinfo directory,
+ * so `asia/shanghai` is no zone there; Intl takes any case, so the name is
+ * looked up first in TZ_ABBREVS, keyed by every tzdata name); anything
+ * else is a
  * POSIX TZ string (`UTC0`, `JST-9`, `<+0530>-5:30`,
  * `CET-1CEST,M3.5.0,M10.5.0/3`), where a bare name with no offset is UTC
  * under that name, which is how GNU date renders `TZ=Bogus/Zone`
@@ -399,6 +403,7 @@ export function zoneFromEnv(env: Readonly<Record<string, string>> | null | undef
 export function resolveTz(spec: string): Zone {
   const name = spec.startsWith(':') ? spec.slice(1) : spec
   if (name === '') return UTC_ZONE
+  if (!Object.hasOwn(TZ_ABBREVS, name)) return posixZone(name)
   try {
     return new IntlZone(name)
   } catch (err) {

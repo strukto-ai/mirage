@@ -16,7 +16,8 @@ from calendar import monthrange, timegm
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone, tzinfo
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from functools import cache
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 TZ_VAR = "TZ"
 
@@ -299,16 +300,25 @@ def zone_from_env(env: Mapping[str, str] | None) -> tzinfo:
     return timezone.utc if spec is None else resolve_tz(spec)
 
 
+@cache
+def _zone_names() -> frozenset[str]:
+    """Every zone name tzdata ships, in its own case."""
+    return frozenset(available_timezones())
+
+
 def resolve_tz(spec: str) -> tzinfo:
     """The zone a ``TZ`` value names, read as GNU date 9.7 reads it.
 
     A leading colon is dropped. An empty value is UTC. A name tzdata
-    knows (``Asia/Hong_Kong``, ``UTC``, ``EST5EDT``) is that zone.
-    Anything else is a POSIX TZ string (``UTC0``, ``JST-9``,
-    ``<+0530>-5:30``, ``CET-1CEST,M3.5.0,M10.5.0/3``), where a bare name
-    with no offset is UTC under that name, which is how GNU date renders
-    ``TZ=Bogus/Zone`` (``+0000 Bogus``), and a name shorter than three
-    letters is refused, leaving ``%Z`` empty.
+    knows (``Asia/Hong_Kong``, ``UTC``, ``EST5EDT``), spelled in its own
+    case, is that zone: GNU opens it as a file under a case-sensitive
+    zoneinfo directory, so ``asia/shanghai`` is no zone there, though a
+    case-insensitive host's file system would open it. Anything else is
+    a POSIX TZ string (``UTC0``, ``JST-9``, ``<+0530>-5:30``,
+    ``CET-1CEST,M3.5.0,M10.5.0/3``), where a bare name with no offset is
+    UTC under that name, which is how GNU date renders ``TZ=Bogus/Zone``
+    (``+0000 Bogus``), and a name shorter than three letters is refused,
+    leaving ``%Z`` empty.
 
     Args:
         spec (str): the value of ``TZ``.
@@ -316,6 +326,8 @@ def resolve_tz(spec: str) -> tzinfo:
     name = spec[1:] if spec.startswith(":") else spec
     if not name:
         return timezone.utc
+    if name not in _zone_names():
+        return posix_zone(name)
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):

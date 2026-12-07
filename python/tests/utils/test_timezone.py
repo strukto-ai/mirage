@@ -15,6 +15,7 @@
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import available_timezones
 
 import pytest
 
@@ -139,6 +140,9 @@ def test_posix_strings(spec: str, epoch: int, expected: str) -> None:
     "spec,expected",
     [
         ("Bogus/Zone", "1970-01-01 00:00:00 +0000 Bogus"),
+        # A zone name in another case than tzdata's is no zone, though a
+        # case-insensitive file system would open its file.
+        ("asia/shanghai", "1970-01-01 00:00:00 +0000 asia"),
         ("XYZ", "1970-01-01 00:00:00 +0000 XYZ"),
         ("Z", "1970-01-01 00:00:00 +0000 "),
         ("", "1970-01-01 00:00:00 +0000 UTC"),
@@ -590,7 +594,7 @@ def _committed_table() -> dict[str, list[tuple[int, str, int]]]:
     # oxfmt leaves an identifier-like key bare (`CET:`), quotes the rest.
     row = (
         r"(?:'([^']+)'|([A-Za-z_$][A-Za-z0-9_$]*)): "
-        r"\[\s*((?:\[-?\d+, '[^']*', \d+\],?\s*)+)\]"
+        r"\[\s*((?:\[-?\d+, '[^']*', \d+\],?\s*)*)\]"
     )
     for quoted, bare, cells in re.findall(row, text):
         rows[quoted or bare] = [
@@ -632,6 +636,12 @@ def test_committed_tz_abbrevs_table_matches_zoneinfo(name):
 
 def test_committed_tz_abbrevs_table_has_no_row_for_a_numeric_zone():
     table = _committed_table()
-    assert "Asia/Singapore" not in table
-    assert "America/Sao_Paulo" not in table
-    assert "Etc/GMT+5" not in table
+    assert table["Asia/Singapore"] == []
+    assert table["America/Sao_Paulo"] == []
+    assert table["Etc/GMT+5"] == []
+
+
+def test_committed_tz_abbrevs_table_names_every_zone():
+    # Its keys are the names TypeScript's resolveTz takes, in tzdata's own
+    # case, as Python's resolve_tz takes them.
+    assert set(_committed_table()) == set(available_timezones())

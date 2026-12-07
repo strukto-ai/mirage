@@ -2062,6 +2062,11 @@
    "typescript_only": {
     "ENGINE_RUNTIMES": "The in-process engines the node and browser hosts register through runtime/engines (see the layout exception for runtime/engines); Python's table builds QuickJS in and has no Pyodide."
    }
+  },
+  "utils/timezone": {
+   "python_only": {
+    "_zone_names": "Every tzdata name, which resolve_tz takes in its own case; Python lists them from zoneinfo once, and TypeScript looks a name up in TZ_ABBREVS, which the generator keys by every one of them."
+   }
   }
  }
 }

@@ -2751,6 +2751,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "tenacity" },
     { name = "typer" },
+    { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -2923,7 +2924,6 @@ dev = [
     { name = "pytest-xdist" },
     { name = "python-dotenv" },
     { name = "typesafe-sdk" },
-    { name = "tzdata" },
     { name = "vulture" },
     { name = "websockets" },
 ]
@@ -3029,6 +3029,7 @@ requires-dist = [
     { name = "redis", extras = ["hiredis"], marker = "extra == 'redis'", specifier = ">=5.0" },
     { name = "tenacity", specifier = ">=9.1.4" },
     { name = "typer", specifier = ">=0.12.0" },
+    { name = "tzdata", specifier = ">=2026.5" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.41.0" },
     { name = "wasmtime", marker = "extra == 'ast-grep'", specifier = ">=46" },
     { name = "wasmtime", marker = "extra == 'quickjs'", specifier = ">=46" },
@@ -3052,7 +3053,6 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "python-dotenv", specifier = ">=1.2.2" },
     { name = "typesafe-sdk", specifier = ">=0.7.5" },
-    { name = "tzdata", specifier = ">=2026.5" },
     { name = "vulture", specifier = ">=2.16" },
     { name = "websockets", specifier = ">=15.0.1" },
 ]
