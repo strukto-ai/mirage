@@ -187,7 +187,7 @@ export async function handleKill(
       groupMachine = leader?.machine ?? null
       refusal = `(${operand}) - No such process`
     } else if (pid !== null && pid > 0 && machine !== null) {
-      await processes.scan()
+      await processes.scan(machine)
       const target = pid
       const wanted = machine
       const seen = processes.visible(sid, grantsOf(session))
@@ -283,24 +283,27 @@ async function killGroup(
   jobs: JobHandle[],
   group: number,
   signal: number,
-  machine: MachineName | null = null,
+  groupMachine: MachineName | null = null,
 ): Promise<boolean> {
   const processes = jobTable.processes
   const sid = sessionOf(session)
   const granted = grantsOf(session)
-  if (processes.group(group, sid, granted) === null) return false
-  if (signal === 0) return true
-  await processes.scan()
-  await processes.signalMembers(
+  const machine = groupMachine?.toString()
+  const members = () =>
     (processes.group(group, sid, granted) ?? []).filter(
-      (member) => machine === null || member.record.machine.toString() === machine.toString(),
-    ),
-    signal,
-  )
+      (member) => machine === undefined || member.record.machine.toString() === machine,
+    )
+  if (members().length === 0) return false
+  if (signal === 0) return true
+  await processes.scan(machine)
+  const targets = members()
+  if (targets.length === 0) return false
+  await processes.signalMembers(targets, signal)
   for (const job of jobs) {
     if (
       job.process !== null &&
       job.process.record.group === group &&
+      (machine === undefined || job.process.record.machine.toString() === machine) &&
       job.process.record.state === 'stopping'
     )
       await jobTable.kill(job.id, sid, job.process.signal ?? signal)

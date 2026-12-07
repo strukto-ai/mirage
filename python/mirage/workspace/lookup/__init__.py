@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         line_facts,
     )
     from mirage.workspace.lookup.lookup import (
+        denies_by_command,
         execs,
         is_tool,
         lookup_all,
@@ -56,6 +57,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "line_facts",
     ),
     "mirage.workspace.lookup.lookup": (
+        "denies_by_command",
         "execs",
         "is_tool",
         "lookup_all",
@@ -84,6 +86,7 @@ __all__ = [
     "SHELL_CONSUMERS",
     "UNSUPPORTED_BUILTINS",
     "WordPolicy",
+    "denies_by_command",
     "execs",
     "SHELL_NAMES",
     "is_tool",

@@ -205,15 +205,130 @@ async def test_a_machine_whose_runs_join_no_group_is_asked_once():
 # A probe that fails runs the program in no group and leaves the question
 # for the next run.
 @pytest.mark.asyncio
-async def test_a_failed_cgroup_probe_is_asked_again_by_the_next_run():
+@pytest.mark.parametrize(
+    "failure", [RuntimeError("down"), RunAnswer(1, b"", b"")]
+)
+async def test_a_failed_cgroup_probe_is_asked_again_by_the_next_run(failure):
     box = GroupedMachine(
-        [RuntimeError("down"), RunAnswer(0, f"{CGROUP_MARK}\n".encode(), b"")]
+        [failure, RunAnswer(0, f"{CGROUP_MARK}\n".encode(), b"")]
     )
     for _ in range(2):
         assert (await _line(box, _YES)).exit_code == 0
     assert box.probes == 2
     first, second = box.groups
     assert (first[0], second[0]) == ("", run_cgroup(second[1], second[2]))
+
+
+@pytest.mark.asyncio
+async def test_a_disconnect_invalidates_the_in_flight_cgroup_probe():
+    probing, release = asyncio.Event(), asyncio.Event()
+
+    class HeldProbe(GroupedMachine):
+        async def exec_line(self, line, stdin, env, cwd):
+            if line == CGROUP_LINE and not probing.is_set():
+                probing.set()
+                await release.wait()
+            return await super().exec_line(line, stdin, env, cwd)
+
+    box = HeldProbe([RunAnswer(0, CGROUP_MARK.encode()), RunAnswer(0, b"")])
+    task = asyncio.create_task(_line(box, _YES))
+    await probing.wait()
+    box._disconnected()
+    release.set()
+    assert (await task).exit_code == 0
+    assert (await _line(box, _YES)).exit_code == 0
+    assert (box.probes, [group for group, _, _ in box.groups]) == (2, ["", ""])
+
+
+@pytest.mark.asyncio
+async def test_a_connection_in_progress_does_not_need_to_wake_the_machine():
+    connecting, release = asyncio.Event(), asyncio.Event()
+
+    class StartingMachine(RecordingMachine):
+        starts_on_connect = True
+
+        async def connect(self):
+            connecting.set()
+            await release.wait()
+
+    box = StartingMachine()
+    assert box.would_wake()
+    task = asyncio.create_task(box.ensure_connected())
+    await connecting.wait()
+    assert not box.would_wake()
+    release.set()
+    await task
+
+
+@pytest.mark.asyncio
+async def test_cancelling_the_last_connect_waiter_unblocks_close():
+    connecting, cancelled = asyncio.Event(), asyncio.Event()
+
+    class HungMachine(RecordingMachine):
+        pauses = True
+
+        async def connect(self):
+            connecting.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+    box = HungMachine()
+    first = asyncio.create_task(box.ensure_connected())
+    await connecting.wait()
+    second = asyncio.create_task(box.ensure_connected())
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert not cancelled.is_set()
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    async with asyncio.timeout(1):
+        await cancelled.wait()
+        await box.close()
+
+
+@pytest.mark.asyncio
+async def test_a_new_connect_during_cancelled_cleanup_does_not_inherit_cancellation():
+    connecting, cleaning, finish_cleanup = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+
+    class CleanupMachine(RecordingMachine):
+        starts_on_connect = True
+        attempts = 0
+
+        async def connect(self):
+            self.attempts += 1
+            if self.attempts == 1:
+                connecting.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cleaning.set()
+                    await finish_cleanup.wait()
+                    raise
+
+    box = CleanupMachine()
+    first = asyncio.create_task(box.ensure_connected())
+    await connecting.wait()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await cleaning.wait()
+    assert box.would_wake()
+    retry = asyncio.create_task(box.ensure_connected())
+    await asyncio.sleep(0)
+    finish_cleanup.set()
+    async with asyncio.timeout(1):
+        await retry
+    assert box.attempts == 2
 
 
 # Whatever answers a connect after a disconnect may be another machine,

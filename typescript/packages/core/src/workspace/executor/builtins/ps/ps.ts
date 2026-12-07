@@ -441,7 +441,7 @@ export async function handlePs(
     return jobResult(cmdStr, `error: ${(err as Error).message}\n${constants.USAGE}`, 1)
   }
   const sid = sessionOf(session)
-  await jobTable.processes.scan()
+  await jobTable.processes.scan(options.machine ?? undefined)
   const every = options.all || (options.pids.size === 0 && options.names.size === 0)
   const [listed, running] = asBashRunsThem(
     jobTable.processes.visible(sid, grantsOf(session)),

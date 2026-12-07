@@ -14,6 +14,8 @@
 
 import { compileSpec } from '../../commands/spec/compile.ts'
 import { isProgramInvocation } from '../../context/session_context.ts'
+import { MOUNT_ROOT_COMMANDS } from '../../policy/constants.ts'
+import { Outcome } from '../../policy/types.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import { EXTERNAL_COMMANDS } from '../../runtime/constants.ts'
 import { LanguageRuntime } from '../../runtime/language.ts'
@@ -221,6 +223,47 @@ export function runsPrograms(bindings: Readonly<Record<string, unknown>>): boole
   return Object.values(bindings).some(
     (runtime) => ((runtime as { reach?: string } | null)?.reach ?? 'workspace') !== 'workspace',
   )
+}
+
+/**
+ * Whether an unscoped profile rule denies every line of this tool.
+ * Mount-root refusals are judged first and can depend on glob matches.
+ */
+export function deniesByCommand(
+  name: string,
+  session: SessionState,
+  registry: MountRegistry,
+): boolean {
+  const rules = session.commands
+  if (
+    MOUNT_ROOT_COMMANDS.has(name) ||
+    name.includes(' ') ||
+    rules == null ||
+    rules.trees.length === 0 ||
+    rules.unread?.has(name) === true ||
+    !isTool(name, session, registry)
+  )
+    return false
+  for (const { mount, tree } of rules.trees) {
+    if (mount || tree.options.size > 0 || tree.otherOptions.length > 0 || tree.operands.size > 0)
+      continue
+    const node = tree.subcommands.get(name)
+    if (
+      node !== undefined &&
+      (node.subcommands.size > 0 ||
+        node.options.size > 0 ||
+        node.otherOptions.length > 0 ||
+        node.operands.size > 0)
+    )
+      continue
+    if (
+      (node ?? tree).decision.some(
+        (leaf) => leaf.decision === Outcome.DENY && leaf.paths.length === 0,
+      )
+    )
+      return true
+  }
+  return false
 }
 
 /** Whether routing explicitly refused the external runtime for `name`. */

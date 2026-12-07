@@ -33,6 +33,7 @@ import {
   WordPolicy,
   endOptionsAfterProgram,
   runsAs,
+  deniesByCommand,
   runtimeRefused,
   wordPolicy,
 } from '../lookup/index.ts'
@@ -275,8 +276,9 @@ export async function expandArgv(
   // only later matches under the rule's path would pass a gate its
   // matches fail. And so does a pattern that walks a `.` or `..`, which no
   // backend key holds.
+  const denied = refused || (!runsFile && deniesByCommand(name, session, registry))
   let words =
-    !refused &&
+    !denied &&
     (policy === WordPolicy.SHELL ||
       tree ||
       Boolean(globOpts.ignore?.length) ||

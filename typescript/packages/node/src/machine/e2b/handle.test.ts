@@ -412,6 +412,13 @@ function fakeSdk() {
 vi.mock('e2b', () => fakeSdk())
 
 class FakedE2BMachine extends E2BMachine {
+  lostPipes = 0
+
+  protected override pipesLost(): void {
+    this.lostPipes += 1
+    super.pipesLost()
+  }
+
   protected override loadSdk(): Promise<E2bSdk> {
     return Promise.resolve(fakeSdk() as unknown as E2bSdk)
   }
@@ -998,33 +1005,42 @@ describe('E2BMachine started by Mirage', () => {
     expect(FakeMachine.timeouts.at(-1)).toEqual(['sb-new-1', IDLE_TIMEOUT_SECONDS * 1000])
     expect(FakeMachine.connected.map(([id]) => id)).toEqual(['sb-new-1'])
   })
-  it('keeps a pipe through a pause and sends what it was written meanwhile', async () => {
-    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
-    const machine = startable(new MapMemory())
-    await machine.ensureConnected()
-    const pty = FakeMachine.last.pty
-    const pipe = await machine.openPipe('exec mirage-fuse')
-    await busyWith(machine, () => Promise.resolve())
-    await settled()
-    now.mockReturnValue(1_000 + IDLE_TIMEOUT_SECONDS * 1000)
-    pty.pause()
-    pipe.writer.write(new TextEncoder().encode('changed a.txt'))
-    await settled()
-    expect(pty.sent).toHaveLength(1)
-    await machine.ensureConnected()
-    await settled()
-    const woken = FakeMachine.last.pty
-    expect(woken).not.toBe(pty)
-    expect([woken.joined, woken.sent.map((data) => DEC.decode(data))]).toEqual([
-      7,
-      ['changed a.txt'],
-    ])
-    woken.say('reply')
-    const reader = pipe.reader.getReader()
-    const first = await reader.read()
-    const second = await reader.read()
-    expect([first, second].map(({ value }) => DEC.decode(value))).toEqual(['\u0000sftp', 'reply'])
-  })
+  it.each([false, true])(
+    'keeps a pipe through a pause with a transient failure (%s)',
+    async (transientFailure) => {
+      const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+      const machine = startable(new MapMemory())
+      await machine.ensureConnected()
+      const pty = FakeMachine.last.pty
+      const pipe = await machine.openPipe('exec mirage-fuse')
+      await busyWith(machine, () => Promise.resolve())
+      await settled()
+      now.mockReturnValue(1_000 + IDLE_TIMEOUT_SECONDS * 1000)
+      pty.pause()
+      pipe.writer.write(new TextEncoder().encode('changed a.txt'))
+      await settled()
+      expect(pty.sent).toHaveLength(1)
+      if (transientFailure) {
+        FakeMachine.refusal = new FakeServiceBusyError('try again')
+        await expect(machine.ensureConnected()).rejects.toThrow('try again')
+        expect(machine.lostPipes).toBe(0)
+        FakeMachine.refusal = null
+      }
+      await machine.ensureConnected()
+      await settled()
+      const woken = FakeMachine.last.pty
+      expect(woken).not.toBe(pty)
+      expect([woken.joined, woken.sent.map((data) => DEC.decode(data))]).toEqual([
+        7,
+        ['changed a.txt'],
+      ])
+      woken.say('reply')
+      const reader = pipe.reader.getReader()
+      const first = await reader.read()
+      const second = await reader.read()
+      expect([first, second].map(({ value }) => DEC.decode(value))).toEqual(['\u0000sftp', 'reply'])
+    },
+  )
   it.each([
     ['sends an input refused once its pipe is joined again there', undefined, ['changed a.txt']],
     ['ends the pipe of an input that may have landed', new Error('dropped'), []],

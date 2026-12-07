@@ -15,11 +15,12 @@
 import type { MachineHandle } from '../../machine/handle.ts'
 import type { MachineMemory } from '../../machine/types.ts'
 import { buildMachine } from '../../machine/registry.ts'
-import { MAX_PROCESSES } from '../process/constants.ts'
+import { MAX_PROCESSES, WORKSPACE_MACHINE } from '../process/constants.ts'
 import { CONTINUE_SIGNALS, STOP_SIGNALS } from '../../shell/constants.ts'
 import type { ProcessHandle } from '../process/handle.ts'
 import type { ProcessTable } from '../process/table.ts'
 import type { Process } from '../process/types.ts'
+import { namesMachine } from '../process/utils.ts'
 import { ProcessId, type MachineName, type MachinePid, type MachineResources } from '../types.ts'
 import type { RecordFields } from '../../workspace/record/types.ts'
 import type { Machine, MachineFinding, MachineProcess, MachineState } from './types.ts'
@@ -182,7 +183,8 @@ export class MachineTable {
   /**
    * Check every machine at once, or the one `machine` names (its id,
    * `docker:tools`), and answer what each check found, stamped by the
-   * workspace's clock when its check ends. Mirrors Python's
+   * workspace's clock when its check ends. A machine whose connect would
+   * start or resume it is reported unreachable without a probe. Mirrors Python's
    * `MachineTable.check`.
    */
   async check(now: () => number, machine?: string): Promise<Machine[]> {
@@ -221,16 +223,26 @@ export class MachineTable {
    *
    * @param processes the workspace's processes.
    * @param workspace the workspace's id, which each run's tag starts with.
+   * @param machine only the machine to scan, if named.
    */
-  scan(processes: ProcessTable, workspace: string): Promise<void> {
-    const run = this.scanning.then(() => this.scanMachines(processes, workspace))
+  scan(processes: ProcessTable, workspace: string, machine?: string): Promise<void> {
+    if (
+      machine === WORKSPACE_MACHINE &&
+      !this.handles().some((handle) => namesMachine(handle.machine.toString(), machine))
+    )
+      return Promise.resolve()
+    const run = this.scanning.then(() => this.scanMachines(processes, workspace, machine))
     this.scanning = run.catch((error: unknown) => {
       console.debug('scan failed:', error)
     })
     return run
   }
 
-  private async scanMachines(processes: ProcessTable, workspace: string): Promise<void> {
+  private async scanMachines(
+    processes: ProcessTable,
+    workspace: string,
+    machine?: string,
+  ): Promise<void> {
     const live = new Map(processes.live().map((handle) => [handle.record.id.toString(), handle]))
     const host = processes.machine.toString()
     const runs = new Map(
@@ -259,32 +271,43 @@ export class MachineTable {
       roots.set(machine, group)
     }
     const scans: [MachineName, Promise<MachineProcess[]>][] = this.handles()
-      .filter((handle) => handle.executing || machinesToScan.has(handle.machine.toString()))
+      .filter(
+        (handle) =>
+          namesMachine(handle.machine.toString(), machine) &&
+          (handle.executing || machinesToScan.has(handle.machine.toString())),
+      )
       .map((handle) => [
         handle.machine,
         handle.status(workspace, roots.get(handle.machine.toString())),
       ])
     if (this.scanHost !== null) {
       const groups = roots.get(host) ?? new Map<number, readonly [string, number]>()
-      if (groups.size > 0 || machinesToScan.has(host))
+      const hostPicked =
+        namesMachine(host, machine) ||
+        [...runs.values()].some(
+          (record) =>
+            reached(processes, record.machine).toString() === host &&
+            namesMachine(record.machine.toString(), machine),
+        )
+      if (hostPicked && (groups.size > 0 || machinesToScan.has(host)))
         scans.push([processes.machine, this.scanHost(groups)])
     }
     const found = await Promise.allSettled(scans.map(([, scan]) => scan))
-    const failed = new Set<string>()
+    const scanned = new Set<string>()
     const finishing: ProcessHandle[] = []
     found.forEach((rows, at) => {
       const machine = scans[at]?.[0]
       if (machine === undefined) return
       if (rows.status === 'rejected') {
         console.debug(`${machine.toString()}: scan failed:`, rows.reason)
-        failed.add(machine.toString())
         return
       }
+      scanned.add(machine.toString())
       finishing.push(...this.applyScan(processes, machine, rows.value, live, runs))
     })
     for (const tag of unscanned) {
       const machine = runs.get(tag)?.machine
-      if (machine === undefined || !failed.has(reached(processes, machine).toString()))
+      if (machine !== undefined && scanned.has(reached(processes, machine).toString()))
         stillScanned.add(tag)
     }
     this.scannedAfterEnd = stillScanned

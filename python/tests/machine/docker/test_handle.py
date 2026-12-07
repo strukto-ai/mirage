@@ -19,6 +19,7 @@ import shlex
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
+from mirage.execution.machine.types import FindingState, MachineState
 from mirage.io.types import materialize
 from mirage.machine import program
 from mirage.machine.docker import DockerMachine
@@ -80,6 +81,87 @@ async def test_connect_unpauses_a_paused_container():
     runtime = FakeDockerMachine(state="paused", config={"container": "c-1"})
     await runtime.connect()
     assert runtime.calls[-1] == (["unpause", "c-1"], None)
+
+
+@pytest.mark.asyncio
+async def test_inspection_leaves_a_paused_container_paused():
+    runtime = FakeDockerMachine(state="paused", config={"container": "c-1"})
+    ws = Workspace({"/": RAMVFS()}, machines={"box": runtime})
+    try:
+        assert (await ws.machines(runtime.machine))[
+            0
+        ].state.value == "unreachable"
+        finding = (await ws.doctor(runtime.machine))[0]
+        assert finding.check == "reachable"
+        assert finding.state is FindingState.NOT_CHECKED
+        assert "paused; reaching it would resume it" in finding.detail
+        assert [args[0] for args, _ in runtime.calls] == ["inspect", "inspect"]
+        await runtime.ensure_connected()
+        assert runtime.calls[-1] == (["unpause", "c-1"], None)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_passive_inspect_does_not_block_an_active_unpause():
+    inspecting = asyncio.Event()
+    release = asyncio.Event()
+
+    class HeldInspect(FakeDockerMachine):
+        async def _exec_program(self, args, stdin, output, errors):
+            result = await super()._exec_program(args, stdin, output, errors)
+            if args[0] == "inspect" and not inspecting.is_set():
+                inspecting.set()
+                await release.wait()
+            return result
+
+    machine = HeldInspect(state="paused", config={"container": "c-1"})
+    ws = Workspace({"/": RAMVFS()}, machines={"box": machine})
+    passive = asyncio.create_task(ws.machines(machine.machine))
+    try:
+        async with asyncio.timeout(2):
+            await inspecting.wait()
+            await machine.ensure_connected()
+        assert [args[0] for args, _ in machine.calls] == [
+            "inspect",
+            "inspect",
+            "unpause",
+        ]
+    finally:
+        release.set()
+        found = await passive
+        await ws.close()
+    assert found[0].state is MachineState.UNREACHABLE
+
+
+@pytest.mark.asyncio
+async def test_a_container_paused_after_passive_inspect_is_never_unpaused():
+    class PausedAfterInspect(FakeDockerMachine):
+        async def _exec_program(self, args, stdin, output, errors):
+            if args[0] == "exec" and self.state == "paused":
+                await errors(
+                    b"Error response from daemon: container is paused"
+                )
+                return RunResult(exit_code=1)
+            result = await super()._exec_program(args, stdin, output, errors)
+            if args[0] == "inspect":
+                self.state = "paused"
+            return result
+
+    machine = PausedAfterInspect(config={"container": "c-1"})
+    ws = Workspace({"/": RAMVFS()}, machines={"box": machine})
+    try:
+        assert (await ws.machines(machine.machine))[
+            0
+        ].state is MachineState.UNREACHABLE
+        machine.state = "running"
+        assert (await ws.doctor(machine.machine))[
+            0
+        ].state is FindingState.FAILED
+        assert "unpause" not in [args[0] for args, _ in machine.calls]
+        assert not machine._reached
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

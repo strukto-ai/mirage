@@ -172,6 +172,7 @@ from mirage.workspace.frame import PipeWriter
 from mirage.workspace.lookup import (
     UNSUPPORTED_BUILTINS,
     Consumer,
+    denies_by_command,
     runtime_refused,
 )
 from mirage.workspace.lookup.constants import (
@@ -1069,7 +1070,7 @@ async def _run_argv(
     )
     boundary = (
         list(argv.operands)
-        if refused_external
+        if refused_external or denies_by_command(name, session, registry)
         else await expand_boundary_globs(
             list(argv.operands), registry, namespace.session_links(session)
         )

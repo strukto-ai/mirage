@@ -81,6 +81,96 @@ describe('DockerMachine', () => {
     await expect(runtime.connect()).rejects.toThrow('not running')
   })
 
+  it('leaves a paused container paused during inspection', async () => {
+    const machine = makeRuntime()
+    machine.state = 'paused'
+    const ws = new Workspace({ '/': new RAMVFS() }, { machines: { box: machine } })
+    try {
+      expect((await ws.machines(machine.machine))[0]?.state).toBe('unreachable')
+      const [finding] = await ws.doctor(machine.machine)
+      expect(finding?.check).toBe('reachable')
+      expect(finding?.state).toBe('not_checked')
+      expect(finding?.detail).toContain('paused; reaching it would resume it')
+      expect(machine.calls.map(([args]) => args[0])).toEqual(['inspect', 'inspect'])
+      await machine.ensureConnected()
+      expect(machine.calls.at(-1)?.[0]).toEqual(['unpause', 'cid-42'])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('unpauses on an active connect while a passive inspect is pending', async () => {
+    let inspected: () => void = () => undefined
+    let release: () => void = () => undefined
+    const inspecting = new Promise<void>((resolve) => {
+      inspected = resolve
+    })
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    class HeldInspect extends FakeDockerMachine {
+      protected override async execProgram(
+        args: string[],
+        source: ByteSource | null,
+        output: OutputFn,
+        errors: OutputFn,
+      ): Promise<RunResult> {
+        const first = this.calls.length === 0
+        const result = await super.execProgram(args, source, output, errors)
+        if (args[0] === 'inspect' && first) {
+          inspected()
+          await blocked
+        }
+        return result
+      }
+    }
+
+    const machine = new HeldInspect('box', { container: 'cid-42' })
+    machine.state = 'paused'
+    const ws = new Workspace({ '/': new RAMVFS() }, { machines: { box: machine } })
+    const passive = ws.machines(machine.machine)
+    try {
+      await inspecting
+      await machine.ensureConnected(AbortSignal.timeout(2000))
+      expect(machine.calls.map(([args]) => args[0])).toEqual(['inspect', 'inspect', 'unpause'])
+    } finally {
+      release()
+      await passive
+      await ws.close()
+    }
+    expect((await passive)[0]?.state).toBe('unreachable')
+  })
+
+  it('never unpauses a container that pauses right after a passive inspect', async () => {
+    class PausedAfterInspect extends FakeDockerMachine {
+      protected override async execProgram(
+        args: string[],
+        source: ByteSource | null,
+        output: OutputFn,
+        errors: OutputFn,
+      ): Promise<RunResult> {
+        if (args[0] === 'exec' && this.state === 'paused') {
+          await errors(ENC.encode('Error response from daemon: container is paused'))
+          return { exitCode: 1 }
+        }
+        const result = await super.execProgram(args, source, output, errors)
+        if (args[0] === 'inspect') this.state = 'paused'
+        return result
+      }
+    }
+
+    const machine = new PausedAfterInspect('box', { container: 'cid-42' })
+    const ws = new Workspace({ '/': new RAMVFS() }, { machines: { box: machine } })
+    try {
+      expect((await ws.machines(machine.machine))[0]?.state).toBe('unreachable')
+      machine.state = 'running'
+      expect((await ws.doctor(machine.machine))[0]?.state).toBe('failed')
+      expect(machine.calls.map(([args]) => args[0])).not.toContain('unpause')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('container is required, and not blank', () => {
     expect(() => makeRuntime({})).toThrow('container')
     expect(() => makeRuntime({ container: '  ' })).toThrow(

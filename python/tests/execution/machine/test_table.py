@@ -35,10 +35,12 @@ from mirage.machine.constants import (
     RUN_PROGRAM_AT,
     run_tag,
 )
+from mirage.machine.errors import MachineUnreachableError
 from mirage.machine.handle import MachineHandle
 from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
+from tests.fixtures.machine_spy import SpyMachine, WakeCounts
 
 
 def _tag(argv):
@@ -85,6 +87,69 @@ async def test_a_check_tells_how_far_mirage_reaches_each_machine():
 
 
 @pytest.mark.asyncio
+async def test_check_leaves_a_machine_that_would_wake_alone():
+    box = SpyMachine("a", files={}, programs={})
+    table = MachineTable({"a": box})
+    assert (await table.check(lambda: 7.0))[
+        0
+    ].state is MachineState.UNREACHABLE
+    assert box.counts() == WakeCounts()
+    await box.ensure_connected()
+    box.zero()
+    assert (await table.check(lambda: 7.0))[0].state is MachineState.MANAGED
+    assert box.counts() == WakeCounts(execs=1)
+    box.pause_idle()
+    box.zero()
+    assert (await table.check(lambda: 7.0))[
+        0
+    ].state is MachineState.UNREACHABLE
+    assert box.counts() == WakeCounts(idle_resets=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_active", [False, True])
+async def test_check_shares_a_failing_connect(cancel_active):
+    started = asyncio.Event()
+    checking = asyncio.Event()
+    release = asyncio.Event()
+
+    class FailingBox(_Box):
+        starts_on_connect = True
+        connects = 0
+
+        async def connect(self) -> None:
+            self.connects += 1
+            started.set()
+            await release.wait()
+            raise ConnectionError("no such box")
+
+        async def ensure_connected(self) -> None:
+            if started.is_set():
+                checking.set()
+            await super().ensure_connected()
+
+    box = FailingBox("a", 0)
+    table = MachineTable({"a": box})
+    active = asyncio.create_task(box.ensure_connected())
+    await started.wait()
+    passive = asyncio.create_task(table.check(lambda: 7.0))
+    try:
+        async with asyncio.timeout(2):
+            await checking.wait()
+        if cancel_active:
+            active.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await active
+    finally:
+        release.set()
+    if not cancel_active:
+        with pytest.raises(MachineUnreachableError, match="no such box"):
+            await active
+    assert (await passive)[0].state is MachineState.UNREACHABLE
+    assert box.connects == 1
+
+
+@pytest.mark.asyncio
 async def test_the_doctor_reads_every_machine_or_the_one_named():
     table = MachineTable({"a": _Box("a", 0), "b": _Box("b", None)})
     found = await table.doctor()
@@ -119,6 +184,8 @@ class _Sleeper(MachineHandle):
         self.sent: list[tuple[str | MachinePid, int]] = []
         self.ended = asyncio.Event()
         self.code = 143
+        self.scans = 0
+        self.finish_after_scans: int | None = None
 
     async def connect(self) -> None:
         return None
@@ -148,6 +215,9 @@ class _Sleeper(MachineHandle):
         return await super().exec_line(line, stdin, env, cwd, bounded=bounded)
 
     async def status(self, workspace, roots=None):
+        self.scans += 1
+        if self.scans == self.finish_after_scans:
+            self.ended.set()
         return [r for r in self.rows if r.tag.startswith(f"{workspace}:")]
 
     async def signal(self, target, signum):
@@ -299,6 +369,73 @@ async def test_a_group_a_machine_pid_names_stays_on_its_machine():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "scans", "code"),
+    [
+        ("wait -m b", 1, 0),
+        ("wait -m mirage", 1, 0),
+        ("wait -m b %1", 1, 143),
+        ("wait -n -m b", 1, 143),
+        ("wait -n -m b %1", 1, 143),
+        ("wait -m a 412", 2, 143),
+    ],
+)
+async def test_wait_scans_the_machine_running_the_job(
+    monkeypatch, command, scans, code
+):
+    monkeypatch.setattr(
+        "mirage.workspace.executor.builtins.jobspec.RUN_WATCH_SECONDS", 0.01
+    )
+    a, b = _Sleeper("a"), _Sleeper("b")
+    ws = _sleepers(a=a, b=b)
+    try:
+        await ws.shell("train 1 &")
+        await _started(a)
+        if scans == 2:
+            await ws.shell("train 2 &", machine="b")
+            await _started(b)
+        a.finish_after_scans = a.scans + scans
+        before = b.scans
+        async with asyncio.timeout(2):
+            assert (await ws.shell(command)).exit_code == code
+        assert b.scans == before
+    finally:
+        a.ended.set()
+        b.ended.set()
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
+        "wait -m mirage %1",
+        "wait -n -m mirage %1",
+        "killall -s 0 -w --machine mirage '('",
+    ],
+)
+async def test_scans_machines_while_waiting_for_a_compound_job(
+    monkeypatch, command
+):
+    monkeypatch.setattr(
+        "mirage.workspace.executor.builtins.jobspec.RUN_WATCH_SECONDS", 0.01
+    )
+    box = _Sleeper("a")
+    ws = _sleepers(a=box)
+    try:
+        assert (await ws.shell("( train 1; true ) &")).exit_code == 0
+        await _started(box)
+        box.finish_after_scans = box.scans + 1
+        async with asyncio.timeout(2):
+            said = await ws.shell(command)
+        assert (said.exit_code, said.stderr) == (0, None)
+        assert box.ended.is_set()
+    finally:
+        box.ended.set()
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_saved_status_stays_with_its_machine():
     a, b = _Sleeper("a"), _Sleeper("b")
     b.code = 7
@@ -431,6 +568,38 @@ async def test_a_scan_finds_what_an_ended_program_left_running():
 
 
 @pytest.mark.asyncio
+async def test_a_scoped_scan_leaves_an_excluded_ended_run_for_the_next_scan():
+    ws = _sleepers(a=_Leaver("a"), b=_Leaver("b", 512))
+    try:
+        assert (await ws.shell("train 1", machine="a")).exit_code == 0
+        assert (await ws.shell("train 2", machine="b")).exit_code == 0
+        scoped = await ws.shell("ps --machine a -o pid=,args=")
+        assert "413 daemon" in (await scoped.stdout_str()).strip()
+        assert "513 daemon" not in await scoped.stdout_str()
+        every = await ws.shell("ps -o pid=,args=")
+        assert "513 daemon" in await every.stdout_str()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_mirage_selector_still_scans_a_guest_named_mirage():
+    guest, other = _Leaver("mirage"), _Leaver("other", 512)
+    ws = _sleepers(mirage=guest, other=other)
+    try:
+        assert (await ws.shell("train 1", machine="mirage")).exit_code == 0
+        assert (await ws.shell("train 2", machine="other")).exit_code == 0
+        before_guest, before_other = guest.scans, other.scans
+        await ws.shell("pgrep --machine mirage daemon")
+        assert (guest.scans, other.scans) == (before_guest, before_other)
+        scoped = await ws.shell("ps --machine mirage -o pid=,args=")
+        assert "413 daemon" in (await scoped.stdout_str()).strip()
+        assert other.scans == before_other
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_session_reusing_a_closed_ones_id_finds_none_of_its_own():
     box = _Leaver("a")
     ws = _sleepers(a=box)
@@ -532,13 +701,14 @@ async def test_a_lapsed_host_entrys_program_is_stopped_on_its_host():
 
 
 @pytest.mark.asyncio
-async def test_a_group_signal_reaches_a_shells_program_as_sent():
+@pytest.mark.parametrize("selector", ["", "-m b "])
+async def test_a_group_signal_reaches_a_shells_program_as_sent(selector):
     box = _Sleeper("a")
-    ws = _sleepers(a=box)
+    ws = _sleepers(a=box, b=_Sleeper("b"))
     try:
         await ws.shell("( train 1; true ) &")
         await _started(box)
-        assert (await ws.shell("kill -QUIT -- -$$")).exit_code == 0
+        assert (await ws.shell(f"kill -QUIT {selector}-- -$$")).exit_code == 0
         assert set(box.sent) == {
             (MachinePid(412, 100.0), 3),
             (MachinePid(413, 101.0), 3),

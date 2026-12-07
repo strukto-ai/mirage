@@ -378,6 +378,8 @@ class MachineHandle:
         # retries.
         self._connected = False
         self._connect_lock = asyncio.Lock()
+        self._connecting: asyncio.Task[None] | None = None
+        self._connect_waiters: dict[asyncio.Task[None], int] = {}
         # Set by a provider's connect that reached the machine; close hands
         # it to ``_pausable`` for the pause after.
         self._reached = False
@@ -402,6 +404,8 @@ class MachineHandle:
         # a probe that failed is not kept, so a later run asks again.
         self._cgroups = False
         self._cgroups_known = False
+        self._cgroups_epoch = 0
+        self._cgroups_instance: str | None = None
         self._cgroups_lock = asyncio.Lock()
         # The runs executing here right now; a scan asks only a machine
         # with one, or with processes an earlier scan found.
@@ -489,8 +493,17 @@ class MachineHandle:
         (``started_by_mirage``) and what this workspace reached are known
         once it ends. A machine that never pauses waits for nothing."""
         if self.pauses:
-            async with self._connect_lock:
-                pass
+            task = self._connecting
+            if (
+                task is not None
+                and task.get_loop() is asyncio.get_running_loop()
+            ):
+                await asyncio.gather(
+                    asyncio.shield(task), return_exceptions=True
+                )
+            elif task is None:
+                async with self._connect_lock:
+                    pass
 
     async def destroy(self) -> None:
         """Remove the machine Mirage started for this handle, as its
@@ -845,8 +858,8 @@ class MachineHandle:
         return RunResult(exit_code=CANNOT_EXECUTE_STATUS)
 
     async def check(self) -> bool:
-        """Reach the machine and run the check line (``CHECK_LINE``),
-        within ``CHECK_WAIT_SECONDS``.
+        """Run the check line (``CHECK_LINE``) within
+        ``CHECK_WAIT_SECONDS`` if reaching the machine leaves it running as is.
 
         Returns:
             bool: True when Mirage can see and stop every process a
@@ -856,7 +869,16 @@ class MachineHandle:
             Exception: the machine could not be reached in time, or no
                 shell there ran the line (a stopped container).
         """
-        ran = await self._connected_line(CHECK_LINE, CHECK_WAIT_SECONDS)
+        if self.would_wake():
+            raise RuntimeError(
+                f"{self.machine}: reaching it would start or resume it"
+            )
+        return await self._check_line()
+
+    async def _check_line(self, connect: bool = True) -> bool:
+        ran = await self._connected_line(
+            CHECK_LINE, CHECK_WAIT_SECONDS, connect
+        )
         if CHECK_MARK.encode() not in ran.stdout:
             raise RuntimeError(
                 f"{self.machine}: check did not run: exit {ran.exit_code}"
@@ -988,6 +1010,14 @@ class MachineHandle:
             )
         return done.exit_code == 0
 
+    def would_wake(self) -> bool:
+        """Whether reaching the machine now would start or resume it."""
+        if not self.starts_on_connect:
+            return False
+        if self._stale():
+            self._slept()
+        return not self._connected and self._connecting is None
+
     async def doctor(self) -> list[MachineFinding]:
         """What the machine has of what Mirage needs there, read and never
         changed (``DOCTOR_LINE``): whether it answers and how fast, then
@@ -998,27 +1028,26 @@ class MachineHandle:
         last work is not, and the next run resumes it as any connect
         does. Connecting and the line take at most
         ``DOCTOR_WAIT_SECONDS``."""
-        if self.starts_on_connect:
-            if self._stale():
-                self._slept()
-            if not self._connected:
-                return [
-                    MachineFinding(
-                        self.machine,
-                        "reachable",
-                        FindingState.NOT_CHECKED,
-                        "not running for this workspace; reaching it would "
-                        "start it, so it is checked when a program first runs",
-                    )
-                ]
+        if self.would_wake():
+            return [
+                MachineFinding(
+                    self.machine,
+                    "reachable",
+                    FindingState.NOT_CHECKED,
+                    "not running for this workspace; reaching it would "
+                    "start it, so it is checked when a program first runs",
+                )
+            ]
         return await self._doctor_line()
 
-    async def _doctor_line(self) -> list[MachineFinding]:
+    async def _doctor_line(self, connect: bool = True) -> list[MachineFinding]:
         """``doctor`` on a machine it may reach: the doctor's line, and
         what it says."""
         started = monotonic()
         try:
-            done = await self._connected_line(DOCTOR_LINE, DOCTOR_WAIT_SECONDS)
+            done = await self._connected_line(
+                DOCTOR_LINE, DOCTOR_WAIT_SECONDS, connect
+            )
         except Exception as exc:
             logger.debug(
                 "%s: doctor: not reached", self.machine, exc_info=True
@@ -1109,8 +1138,10 @@ class MachineHandle:
         A probe that fails runs this program in no group and leaves the
         question for the next run."""
         async with self._cgroups_lock:
-            if self._cgroups_known:
+            instance = self.instance
+            if self._cgroups_known and self._cgroups_instance == instance:
                 return self._cgroups
+            epoch = self._cgroups_epoch
             try:
                 async with asyncio.timeout(CGROUP_PROBE_SECONDS):
                     found = await self._setup(CGROUP_LINE)
@@ -1119,8 +1150,18 @@ class MachineHandle:
                     "%s: cgroup probe failed", self.machine, exc_info=True
                 )
                 return False
+            if found.exit_code != 0:
+                logger.debug(
+                    "%s: cgroup probe failed: exit %s",
+                    self.machine,
+                    found.exit_code,
+                )
+                return False
+            if self._cgroups_epoch != epoch or self.instance != instance:
+                return False
             self._cgroups = CGROUP_MARK.encode() in found.stdout
             self._cgroups_known = True
+            self._cgroups_instance = instance
             if not self._cgroups:
                 logger.debug(
                     "%s: runs join no cgroup, so a stop scans /proc",
@@ -1137,16 +1178,21 @@ class MachineHandle:
         """
         return await self.exec_line(line, None, dict(self.config.env), "/")
 
-    async def _connected_line(self, line: str, wait: float) -> RunAnswer:
+    async def _connected_line(
+        self, line: str, wait: float, connect: bool = True
+    ) -> RunAnswer:
         """Connect, then run one of Mirage's own lines, within ``wait``
         seconds in all.
 
         Args:
             line (str): the shell line.
             wait (float): how long connecting and running may take.
+            connect (bool): connect before running; False when the
+                provider already checked that the machine is running.
         """
         async with asyncio.timeout(wait):
-            await self.ensure_connected()
+            if connect:
+                await self.ensure_connected()
             return await self._setup(line)
 
     async def ensure_connected(self) -> None:
@@ -1168,10 +1214,38 @@ class MachineHandle:
         of its own to keep replaces."""
         if self._stale():
             self._slept()
+        if self._connected:
+            return
+        task = self._connecting
+        if task is None:
+            task = asyncio.create_task(self._connect_once())
+            self._connecting = task
+            task.add_done_callback(self._clear_connecting)
+        self._connect_waiters[task] = self._connect_waiters.get(task, 0) + 1
+        try:
+            await asyncio.shield(task)
+        finally:
+            left = self._connect_waiters[task] - 1
+            if left == 0:
+                del self._connect_waiters[task]
+                if not task.done():
+                    if self._connecting is task:
+                        self._connecting = None
+                    task.cancel()
+            else:
+                self._connect_waiters[task] = left
+
+    async def _connect_once(self) -> None:
         async with self._connect_lock:
             if not self._connected:
                 await self.connect()
                 self._connected = True
+
+    def _clear_connecting(self, task: asyncio.Task[None]) -> None:
+        if self._connecting is task:
+            self._connecting = None
+        if not task.cancelled():
+            task.exception()
 
     async def connect(self) -> None:
         """Attach to the user's live machine, failing loud if absent."""
@@ -1416,13 +1490,17 @@ class MachineHandle:
             self._mounts.disconnected()
         # What answers the next connect may be another machine (a sandbox
         # started anew), so its cgroups are asked again.
+        self._cgroups_epoch += 1
         self._cgroups_known = False
+        self._cgroups_instance = None
 
     def _slept(self) -> None:
         """The connection went stale (``_stale``): the next run connects
         again. A provider whose machine keeps what runs on it through a
         pause may keep its pipes too."""
-        self._disconnected()
+        self._connected = False
+        if self._mounts is not None:
+            self._mounts.disconnected()
 
     async def close(self) -> None:
         """Unmount what the machine was served; the machine is the user's.

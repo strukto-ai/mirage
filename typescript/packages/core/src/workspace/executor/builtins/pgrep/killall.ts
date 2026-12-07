@@ -17,7 +17,7 @@ import { versionLine } from '../../../../commands/spec/standard.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import type { JobTable } from '../../../../execution/job/index.ts'
 import type { ProcessHandle } from '../../../../execution/process/handle.ts'
-import { type Process, shownPid } from '../../../../execution/process/types.ts'
+import { isProgram, type Process, shownPid } from '../../../../execution/process/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { RegexError } from '../../../../rs/errors.ts'
 import { posixRegex } from '../../../../rs/regex.ts'
@@ -161,8 +161,16 @@ export async function handleKillall(
       if (!quiet) errors.push(`${name}: no process found\n`)
     }
   }
-  if (flags.w === true && gone.length > 0)
-    await scanningWhile(processes, Promise.all(gone.map((handle) => handle.task)))
+  if (flags.w === true && gone.length > 0) {
+    const waiting = Promise.all(gone.map((handle) => handle.task))
+    if (gone.every((handle) => isProgram(handle.record))) {
+      if (scope.ids.length > 0)
+        await scanningWhile(processes, waiting, scope.ids.length === 1 ? scope.ids[0] : null)
+      else await waiting
+    } else {
+      await scanningWhile(processes, waiting)
+    }
+  }
   const code = missed ? 1 : 0
   const err = errors.length === 0 ? null : encodeText(errors.join(''))
   return [

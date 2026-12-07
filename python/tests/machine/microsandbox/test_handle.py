@@ -25,6 +25,7 @@ from mirage.commands.config import Context
 from mirage.execution.machine.types import FindingState
 from mirage.machine.constants import (
     CGROUP_LINE,
+    CHECK_MARK,
     EXEC_PRELUDE,
     run_argv,
     run_done_mark,
@@ -149,6 +150,34 @@ async def test_the_doctor_reads_the_guest_state_and_resumes_none(
     assert (found[0].check, found[0].state) == ("reachable", state)
     assert not any(args[0] == "resume" for args in calls)
     assert sum(args[0] == "exec" for args in calls) == execs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["Running", "Paused", "Stopped"])
+async def test_machine_listing_checks_only_a_running_guest(monkeypatch, state):
+    calls = []
+
+    async def invoke(executable, hint, args, stdin, output, errors, **_):
+        calls.append(args[0])
+        if args[0] == "status":
+            await output(json.dumps({"status": state}).encode())
+        elif args[0] == "exec":
+            await output(CHECK_MARK.encode() + b"\n")
+        return RunResult(exit_code=0)
+
+    monkeypatch.setattr("mirage.machine.transport.run_program", invoke)
+    machine = MicrosandboxMachine("box", config={"sandbox": "box"})
+    ws = Workspace({"/": RAMVFS()}, machines={"box": machine})
+    try:
+        result = (await ws.machines(machine.machine))[0]
+        assert result.state.value == (
+            "managed" if state == "Running" else "unreachable"
+        )
+        assert calls == (
+            ["status", "exec"] if state == "Running" else ["status"]
+        )
+    finally:
+        await ws.close()
 
 
 # A guest paused after the doctor read it running stays paused: the

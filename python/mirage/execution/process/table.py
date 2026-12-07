@@ -110,7 +110,7 @@ class ProcessTable:
         # processes a scan finds there join it, and leave once a scan no
         # longer sees them. The workspace sets it, since it holds the
         # machines.
-        self.scanner: Callable[[], Awaitable[None]] | None = None
+        self.scanner: Callable[[str | None], Awaitable[None]] | None = None
         # Sends a signal to a process that is a program on a machine as
         # ``kill`` sent it, answering whether it ran, or None for a
         # process Mirage stops itself. The workspace sets it.
@@ -360,11 +360,15 @@ class ProcessTable:
                 continue
             child.terminate(signal)
 
-    async def scan(self) -> None:
+    async def scan(self, machine: str | None = None) -> None:
         """Bring the table in step with what each machine runs now
-        (``scanner``), as ``ps`` does before it lists."""
+        (``scanner``), as ``ps`` does before it lists.
+
+        Args:
+            machine (str | None): only the machine to scan, if named.
+        """
         if self.scanner is not None:
-            await self.scanner()
+            await self.scanner(machine)
 
     def pause(self, handle: ProcessHandle) -> None:
         """Hold a process Mirage runs itself, and what it started, at

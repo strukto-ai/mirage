@@ -19,7 +19,10 @@ import pytest
 from mirage import MountMode, Workspace
 from mirage.types import DirListing, PathSpec
 from mirage.vfs.bin import BinViewVFS
+from mirage.vfs.machine.config import MachineVFSConfig
+from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
+from tests.fixtures.machine import ScriptedMachine, failed
 from tests.fixtures.mount_commands import mount_commands
 from tests.fixtures.vfs_io import DISPATCH_OPS, served
 
@@ -143,6 +146,36 @@ async def test_a_folder_beneath_the_view_opens_with_all_under_it():
     missing = await ws.shell("ls /usr/bin/grep/x")
     assert missing.exit_code == 2
     await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("complaint", "condition", "message"),
+    [
+        (
+            b"find: '/usr/bin': Permission denied",
+            errno.EACCES,
+            "Permission denied",
+        ),
+        (b"find: unexpected failure", errno.EIO, "Input/output error"),
+    ],
+)
+async def test_the_bin_view_propagates_listing_failures(
+    complaint, condition, message
+):
+    box = ScriptedMachine("a", lambda line, data: failed(complaint))
+    ws = Workspace(
+        {"/": MachineVFS(MachineVFSConfig(root="/"))}, machines={"a": box}
+    )
+    try:
+        with pytest.raises(OSError) as raised:
+            await ws.readdir("/usr/bin")
+        assert raised.value.errno == condition
+        io = await ws.shell("ls /usr/bin")
+        assert io.exit_code != 0
+        assert message in await io.stderr_str()
+    finally:
+        await ws.close()
 
 
 class PartialRAM(RAMVFS):

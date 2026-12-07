@@ -125,7 +125,7 @@ import { onPath, statBy } from '../lookup/search.ts'
 import { expandBoundaryGlobs, globOptions, resolveGlobs } from '../expand/globs.ts'
 import { expandAssignment } from '../expand/node.ts'
 import type { ExecuteFn } from '../expand/types.ts'
-import { Consumer, runtimeRefused, UNSUPPORTED_BUILTINS } from '../lookup/index.ts'
+import { Consumer, deniesByCommand, runtimeRefused, UNSUPPORTED_BUILTINS } from '../lookup/index.ts'
 import { OffPath, type ExternalTarget } from '../lookup/types.ts'
 import {
   EXEC_WRAPPERS,
@@ -918,14 +918,15 @@ async function runArgv(
   // `tar -cf out.tar /base/*` would archive a whole backend the same
   // operand typed by hand is refused for.
   const refusedExternal = runtimeRefused(name, session, registry, context.frame.routing)
-  const boundary = refusedExternal
-    ? [...argv.operands]
-    : await expandBoundaryGlobs(
-        argv.operands,
-        registry,
-        namespace.sessionLinks(session),
-        sessionAccess(session),
-      )
+  const boundary =
+    refusedExternal || deniesByCommand(name, session, registry)
+      ? [...argv.operands]
+      : await expandBoundaryGlobs(
+          argv.operands,
+          registry,
+          namespace.sessionLinks(session),
+          sessionAccess(session),
+        )
   const expandedWords = boundary.map(wordText)
   // Compared as words, not as a count: a glob that matches exactly one
   // name (`du /base/i*` where only the mount root matches) is still an

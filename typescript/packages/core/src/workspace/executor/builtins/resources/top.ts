@@ -32,6 +32,7 @@ import { ExecutionNode } from '../../../types.ts'
 import { grantsOf, jobResult, sessionOf } from '../jobspec.ts'
 import {
   inScope,
+  scanScope,
   MACHINE_HEADER,
   machineScope,
   type MachineScope,
@@ -249,7 +250,7 @@ async function frameOf(
 ): Promise<[string, string]> {
   const processes = jobTable.processes
   const [machines, errors] = await readMachines(processes, scope, 'top', true)
-  await processes.scan()
+  await scanScope(processes, scope)
   const own = currentCaller().process?.record.id.pid ?? null
   const rows = processes
     .visible(sessionOf(session), grantsOf(session))

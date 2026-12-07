@@ -35,6 +35,11 @@ import { type DevFiles, DevStore } from './store.ts'
  * another. Mirrors the `NULL_INDEX` Python's registry uses for DevVFS.
  */
 export class DevIndex extends RAMIndexCacheStore {
+  constructor() {
+    // A positive TTL lets the unseeded index answer before DevVFS.readdir runs.
+    super({ ttl: 0 })
+  }
+
   override seed(): void {
     return undefined
   }

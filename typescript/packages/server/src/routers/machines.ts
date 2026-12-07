@@ -105,7 +105,7 @@ export function router(
       // The machines the workspace runs programs on, its own host first, each
       // checked now: `managed` when Mirage sees and stops every process its
       // programs start there, `reachable` when only what it started itself,
-      // `unreachable` when the check failed.
+      // `unreachable` when the check failed or reaching it would start or resume it.
       const { wsId } = req.params
       if (deps.registry.visible(wsId, req.account) === null) {
         throw new WorkspaceMissing(wsId)

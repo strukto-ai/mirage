@@ -16,6 +16,7 @@ import type { RedirectResult } from '../../../context/session_context.ts'
 import { IOResult } from '../../../io/types.ts'
 import { FIRST_PID } from '../../../execution/process/constants.ts'
 import { shownMachine, shownPid, type Process } from '../../../execution/process/types.ts'
+import { namesMachine } from '../../../execution/process/utils.ts'
 import { RUN_WATCH_SECONDS } from '../../../machine/constants.ts'
 import { settledWithin } from '../../../utils/abort.ts'
 import {
@@ -60,17 +61,14 @@ export function grantsOf(session: SessionState | null): ProcessPermissions {
  * meanwhile, so a run whose exec stays open ends when its program does.
  * Mirrors Python's `scanning_while`.
  */
-export async function scanningWhile<T>(processes: ProcessTable, waiting: Promise<T>): Promise<T> {
-  while (!(await settledWithin(waiting, RUN_WATCH_SECONDS))) await processes.scan()
+export async function scanningWhile<T>(
+  processes: ProcessTable,
+  waiting: Promise<T>,
+  machine: string | null = null,
+): Promise<T> {
+  while (!(await settledWithin(waiting, RUN_WATCH_SECONDS)))
+    await processes.scan(machine ?? undefined)
   return waiting
-}
-
-/**
- * Whether `-m` picks a machine: `name` as `ps` shows it, or without the
- * provider; null for no `-m`. Mirrors Python's `names_machine`.
- */
-export function namesMachine(shown: string, name: string | null): boolean {
-  return name === null || name === shown || name === shown.slice(shown.lastIndexOf(':') + 1)
 }
 
 /** Whether `-m` picks a process (`namesMachine`). Mirrors Python's `on_machine`. */
@@ -96,7 +94,7 @@ export async function machineProcess(
   number: number,
   machine: string | null = null,
 ): Promise<[Process | null, boolean]> {
-  await processes.scan()
+  await processes.scan(machine ?? undefined)
   const found = processes
     .visible(sessionOf(session), grantsOf(session))
     .filter(
@@ -276,7 +274,7 @@ export async function jobOfOperand(
   if (!/^[0-9]+$/.test(spec)) return resolveSpec(jobs, spec, marks)
   const number = Number(spec)
   const onAMachine = number > 0 && number < FIRST_PID
-  if (onAMachine) await processes.scan()
+  if (onAMachine) await processes.scan(machine ?? undefined)
   let [job, ambiguous] = jobWithStage(jobs, number, machine)
   if (job === null && !ambiguous && onAMachine)
     [job, ambiguous] = jobWithMachinePid(jobs, number, machine)

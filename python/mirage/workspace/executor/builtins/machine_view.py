@@ -27,6 +27,7 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.context import current_caller, get_current_evaluation
 from mirage.execution.process.constants import WORKSPACE_MACHINE
 from mirage.execution.process.table import ProcessTable
+from mirage.execution.process.utils import names_machine
 from mirage.execution.types import MachineResources
 from mirage.io import IOResult
 from mirage.io.types import ByteSource, materialize
@@ -34,7 +35,6 @@ from mirage.runtime.base import Runtime
 from mirage.runtime.constants import EXTERNAL_COMMANDS, WORKSPACE_PROVIDERS
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.bytes import decode_text, encode_text
-from mirage.workspace.executor.builtins.jobspec import names_machine
 from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
@@ -67,6 +67,17 @@ class MachineScope:
     def several(self) -> bool:
         """Whether rows need to say which machine they are about."""
         return len(self.ids) + self.workspace + len(self.engines) > 1
+
+
+async def scan_scope(processes: ProcessTable, scope: MachineScope) -> None:
+    """Scan the machines ``scope`` includes.
+
+    Args:
+        processes (ProcessTable): the workspace's processes.
+        scope (MachineScope): the machines the view includes.
+    """
+    if scope.ids:
+        await processes.scan(scope.ids[0] if len(scope.ids) == 1 else None)
 
 
 def in_scope(scope: MachineScope, machine: str) -> bool:

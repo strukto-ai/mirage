@@ -13,11 +13,26 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { checkOnPause, requireId } from '@struktoai/mirage-core/machine/config'
+import { logger } from '@struktoai/mirage-core/machine/handle'
 import { registerMachine } from '@struktoai/mirage-core/machine/registry'
+import type { MachineFinding } from '@struktoai/mirage-core/execution/machine/types'
 import type { ConfigFields } from '@struktoai/mirage-core/runtime/config'
 import { DockerConfig } from './config.ts'
-import { notRunningHint } from '@struktoai/mirage-core/machine/constants'
-import { CONTAINER_GONE, DOCKER_HINT, ON_PAUSE, PAUSED_STATE, RUNNING_STATE } from './constants.ts'
+import {
+  CHECK_WAIT_SECONDS,
+  DOCTOR_WAIT_SECONDS,
+  RUN_START_WAIT_SECONDS,
+  notRunningHint,
+} from '@struktoai/mirage-core/machine/constants'
+import { abortable } from '@struktoai/mirage-core/utils/abort'
+import {
+  CONTAINER_GONE,
+  DOCKER_HINT,
+  ON_PAUSE,
+  PAUSED_DETAIL,
+  PAUSED_STATE,
+  RUNNING_STATE,
+} from './constants.ts'
 import { reportedState } from '../program.ts'
 import { ProgramMachine } from '../transport.ts'
 
@@ -57,14 +72,72 @@ export class DockerMachine extends ProgramMachine<DockerConfig> {
     return [['exec', '-i'], [this.config.container]]
   }
 
+  private async containerState(signal?: AbortSignal): Promise<string> {
+    const status = await abortable(
+      this.programAnswer(['inspect', '--format', '{{json .State}}', this.config.container], signal),
+      signal,
+    )
+    return reportedState(status, 'docker inspect', ['Status'])
+  }
+
   async connect(): Promise<void> {
     const container = this.config.container
-    const status = await this.programAnswer(['inspect', '--format', '{{json .State}}', container])
-    const state = reportedState(status, 'docker inspect', ['Status'])
-    if (state === PAUSED_STATE) await this.changeState(['unpause', container])
-    else if (state !== RUNNING_STATE)
+    const signal = AbortSignal.timeout(RUN_START_WAIT_SECONDS * 1000)
+    const state = await this.containerState(signal)
+    if (state === PAUSED_STATE) {
+      await this.changeState(['unpause', container], null, signal)
+    } else if (state !== RUNNING_STATE)
       throw new Error(notRunningHint('container', container, state, {}))
     this.reached = true
+  }
+
+  private async requireRunning(signal: AbortSignal): Promise<void> {
+    const state = await this.containerState(signal)
+    const container = this.config.container
+    if (state === PAUSED_STATE) throw new Error(`container ${container} is paused`)
+    if (state !== RUNNING_STATE) throw new Error(notRunningHint('container', container, state, {}))
+  }
+
+  override async check(): Promise<boolean> {
+    const signal = AbortSignal.timeout(CHECK_WAIT_SECONDS * 1000)
+    await this.requireRunning(signal)
+    return this.checkLine(false, signal)
+  }
+
+  override async doctor(): Promise<MachineFinding[]> {
+    const signal = AbortSignal.timeout(DOCTOR_WAIT_SECONDS * 1000)
+    const container = this.config.container
+    let state: string
+    try {
+      state = await this.containerState(signal)
+    } catch (error) {
+      logger.debug?.(`${this.machine.toString()}: doctor: not reached: ${String(error)}`)
+      const detail = error instanceof Error ? error.message || error.name : String(error) || 'Error'
+      return [{ name: this.machine, check: 'reachable', state: 'failed', detail, fix: null }]
+    }
+    if (state === PAUSED_STATE) {
+      return [
+        {
+          name: this.machine,
+          check: 'reachable',
+          state: 'not_checked',
+          detail: PAUSED_DETAIL,
+          fix: null,
+        },
+      ]
+    }
+    if (state !== RUNNING_STATE) {
+      return [
+        {
+          name: this.machine,
+          check: 'reachable',
+          state: 'failed',
+          detail: notRunningHint('container', container, state, {}),
+          fix: null,
+        },
+      ]
+    }
+    return this.doctorLine(false, signal)
   }
 
   /** Whether the config says `onPause: 'pause'`. */

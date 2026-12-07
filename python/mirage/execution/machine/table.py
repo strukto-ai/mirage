@@ -25,10 +25,11 @@ from mirage.execution.machine.types import (
     MachineProcess,
     MachineState,
 )
-from mirage.execution.process.constants import MAX_PROCESSES
+from mirage.execution.process.constants import MAX_PROCESSES, WORKSPACE_MACHINE
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
 from mirage.execution.process.types import Process, ProcessState
+from mirage.execution.process.utils import names_machine
 from mirage.execution.types import (
     MachineName,
     MachinePid,
@@ -232,7 +233,8 @@ class MachineTable:
         self, now: Callable[[], float], machine: str | None = None
     ) -> list[Machine]:
         """Check every machine at once, or the one ``machine`` names,
-        and answer what each check found.
+        and answer what each check found. A machine whose connect would
+        start or resume it is reported unreachable without a probe.
 
         Args:
             now (Callable[[], float]): the workspace's clock, which
@@ -264,7 +266,12 @@ class MachineTable:
         found = await asyncio.gather(*(h.doctor() for h in handles))
         return [each for findings in found for each in findings]
 
-    async def scan(self, processes: ProcessTable, workspace: str) -> None:
+    async def scan(
+        self,
+        processes: ProcessTable,
+        workspace: str,
+        machine: str | None = None,
+    ) -> None:
         """Bring ``processes`` in step with what each machine runs now.
 
         A machine is scanned while a run executes there or a process an
@@ -283,7 +290,13 @@ class MachineTable:
             processes (ProcessTable): the workspace's processes.
             workspace (str): the workspace's id, which each run's tag
                 starts with.
+            machine (str | None): only the machine to scan, if named.
         """
+        if machine == WORKSPACE_MACHINE and not any(
+            names_machine(str(handle.machine), machine)
+            for handle in self._handles.values()
+        ):
+            return
         async with self._scanning:
             live = {
                 str(handle.record.id): handle for handle in processes.live()
@@ -320,31 +333,45 @@ class MachineTable:
                     handle.status(workspace, roots.get(handle.machine, {})),
                 )
                 for handle in self._handles.values()
-                if handle.executing or str(handle.machine) in machines_to_scan
+                if names_machine(str(handle.machine), machine)
+                and (
+                    handle.executing or str(handle.machine) in machines_to_scan
+                )
             ]
             if self._scan_host is not None:
                 groups = roots.get(processes.machine, {})
-                if groups or str(processes.machine) in machines_to_scan:
+                host_picked = names_machine(
+                    str(processes.machine), machine
+                ) or any(
+                    _reached(processes, record.machine) == processes.machine
+                    and names_machine(str(record.machine), machine)
+                    for record in runs.values()
+                )
+                if host_picked and (
+                    groups or str(processes.machine) in machines_to_scan
+                ):
                     scans.append((processes.machine, self._scan_host(groups)))
             found = await asyncio.gather(
                 *(scan for _, scan in scans), return_exceptions=True
             )
-            failed: set[str] = set()
+            scanned: set[str] = set()
             finishing: list[ProcessHandle] = []
-            for (machine, _), rows in zip(scans, found, strict=True):
+            for (scanned_machine, _), rows in zip(scans, found, strict=True):
                 if isinstance(rows, Exception):
-                    logger.debug("%s: scan failed: %s", machine, rows)
-                    failed.add(str(machine))
+                    logger.debug("%s: scan failed: %s", scanned_machine, rows)
                     continue
                 if isinstance(rows, BaseException):
                     raise rows
+                scanned.add(str(scanned_machine))
                 finishing.extend(
-                    self._apply_scan(processes, machine, rows, live, runs)
+                    self._apply_scan(
+                        processes, scanned_machine, rows, live, runs
+                    )
                 )
             self._scanned_after_end = still_scanned | {
                 tag
                 for tag in unscanned
-                if str(_reached(processes, runs[tag].machine)) not in failed
+                if str(_reached(processes, runs[tag].machine)) in scanned
             }
             if finishing:
                 await asyncio.wait([handle.task for handle in finishing])

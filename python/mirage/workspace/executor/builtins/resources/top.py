@@ -39,6 +39,7 @@ from mirage.workspace.executor.builtins.machine_view import (
     machine_scope,
     option_refusal,
     read_machines,
+    scan_scope,
     tell_once,
     usage_page,
     with_machine,
@@ -353,7 +354,7 @@ async def _frame_of(
     """
     processes = job_table.processes
     machines, errors = await read_machines(processes, scope, "top", cpu=True)
-    await processes.scan()
+    await scan_scope(processes, scope)
     caller = current_caller().process
     own = caller.record.pid if caller is not None else None
     rows = [

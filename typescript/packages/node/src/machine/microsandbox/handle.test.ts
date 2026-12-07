@@ -20,6 +20,7 @@ import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace } from '../../workspace.ts'
 import {
   CGROUP_LINE,
+  CHECK_MARK,
   EXEC_PRELUDE,
   runArgv,
   runDoneMark,
@@ -263,6 +264,30 @@ describe('MicrosandboxMachine', () => {
       invoke.mockRestore()
     }
   })
+
+  it.each(['Running', 'Paused', 'Stopped'])(
+    'checks a %s guest without resuming it',
+    async (state) => {
+      const invoke = vi
+        .spyOn(program, 'runProgram')
+        .mockImplementation((_exe, _hint, args, _stdin, options) =>
+          said(options, args[0] === 'status' ? JSON.stringify({ status: state }) : CHECK_MARK),
+        )
+      const machine = new MicrosandboxMachine('box', { sandbox: 'box' })
+      const ws = new Workspace({ '/': new RAMVFS() }, { machines: { box: machine } })
+      try {
+        expect((await ws.machines(machine.machine))[0]?.state).toBe(
+          state === 'Running' ? 'managed' : 'unreachable',
+        )
+        expect(invoke.mock.calls.map((call) => call[2][0])).toEqual(
+          state === 'Running' ? ['status', 'exec'] : ['status'],
+        )
+      } finally {
+        await ws.close()
+        invoke.mockRestore()
+      }
+    },
+  )
 
   // A guest paused after the doctor read it running stays paused: the
   // doctor's line refuses to resume it, and a run after still does.

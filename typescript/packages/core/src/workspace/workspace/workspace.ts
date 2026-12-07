@@ -1026,7 +1026,8 @@ export class Workspace {
   private wireMachines(): void {
     this.jobTable.runStopper = (record, signum) =>
       this.machineTable.stop(this.processTable, record, signum)
-    this.processTable.scanner = () => this.machineTable.scan(this.processTable, this.workspaceId)
+    this.processTable.scanner = (machine) =>
+      this.machineTable.scan(this.processTable, this.workspaceId, machine)
     this.processTable.sender = (handle, signum) =>
       this.machineTable.send(this.processTable, handle, signum)
     this.processTable.machineNames = () => [
@@ -1977,7 +1978,7 @@ export class Workspace {
     } = {},
   ): Promise<Process[]> {
     const claimed = this.jobTable.claimed
-    if (claimed) await this.processTable.scan()
+    if (claimed) await this.processTable.scan(filter.machine?.toString())
     const found = new Map<number, Process>()
     for (const process of await this.jobTable.store.findProcesses(filter.sessionId)) {
       found.set(process.id.pid, process)
@@ -2038,7 +2039,9 @@ export class Workspace {
    * The machines the workspace runs programs on, each as a check of it finds
    * it now: its own host first, which Mirage always manages, and each `host`
    * machine, the host under its entry's name, then every other machine
-   * `machines:` names, checked at once; only `machine` when named. Mirrors
+   * `machines:` names, checked at once; only `machine` when named. A machine
+   * whose connect would start or resume it is reported unreachable without
+   * waking it. Mirrors
    * Python's `Workspace.machines`.
    */
   async machines(machine?: MachineName): Promise<Machine[]> {

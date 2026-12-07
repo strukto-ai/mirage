@@ -21,6 +21,7 @@ from mirage.workspace.executor.builtins.jobspec import grants_of, session_of
 from mirage.workspace.executor.builtins.machine_view import (
     MachineScope,
     in_scope,
+    scan_scope,
 )
 from mirage.workspace.session import SessionState
 
@@ -68,7 +69,7 @@ async def running(
         scope (MachineScope): the machines.
     """
     processes = job_table.processes
-    await processes.scan()
+    await scan_scope(processes, scope)
     caller = current_caller().process
     own = (
         {caller.record.pid, *caller.record.ancestors}

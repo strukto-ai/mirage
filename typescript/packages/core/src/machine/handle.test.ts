@@ -881,13 +881,53 @@ describe('MachineHandle', () => {
 
   // A probe that fails runs the program in no group and leaves the question
   // for the next run.
-  it('asks again at the next run after a failed cgroup probe', async () => {
-    const box = new GroupedMachine([new Error('down'), answer(ENC.encode(`${CGROUP_MARK}\n`))])
+  it.each([new Error('down'), answer(EMPTY, 1)])(
+    'asks again after a failed cgroup probe (%s)',
+    async (failure) => {
+      const box = new GroupedMachine([failure, answer(ENC.encode(`${CGROUP_MARK}\n`))])
+      const ctx = { stdin: null, flags: { c: 'yes' }, env: {}, cwd: PathSpec.fromStrPath('/') }
+      for (let i = 0; i < 2; i++) expect((await lineOn(box, ctx)).exitCode).toBe(0)
+      expect(box.probes).toBe(2)
+      const [first, second] = box.groups
+      expect([first?.[0], second?.[0]]).toEqual([
+        '',
+        runCgroup(second?.[1] ?? '', second?.[2] ?? ''),
+      ])
+    },
+  )
+
+  it('invalidates an in-flight cgroup probe when the connection is lost', async () => {
+    let probing: () => void = () => undefined
+    let release: () => void = () => undefined
+    const started = new Promise<void>((resolve) => {
+      probing = resolve
+    })
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    class HeldProbe extends GroupedMachine {
+      override async execLine(
+        line: string,
+        stdin: Uint8Array | null,
+        env: Record<string, string>,
+        cwd: string,
+      ): Promise<RunAnswer> {
+        if (line === CGROUP_LINE && this.probes === 0) {
+          probing()
+          await held
+        }
+        return super.execLine(line, stdin, env, cwd)
+      }
+    }
+    const box = new HeldProbe([answer(ENC.encode(CGROUP_MARK)), answer(EMPTY)])
     const ctx = { stdin: null, flags: { c: 'yes' }, env: {}, cwd: PathSpec.fromStrPath('/') }
-    for (let i = 0; i < 2; i++) expect((await lineOn(box, ctx)).exitCode).toBe(0)
-    expect(box.probes).toBe(2)
-    const [first, second] = box.groups
-    expect([first?.[0], second?.[0]]).toEqual(['', runCgroup(second?.[1] ?? '', second?.[2] ?? '')])
+    const run = lineOn(box, ctx)
+    await started
+    box.drop()
+    release()
+    expect((await run).exitCode).toBe(0)
+    expect((await lineOn(box, ctx)).exitCode).toBe(0)
+    expect([box.probes, box.groups.map(([group]) => group)]).toEqual([2, ['', '']])
   })
 
   // Whatever answers a connect after a disconnect may be another machine, a

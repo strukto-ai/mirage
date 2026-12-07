@@ -22,6 +22,7 @@ import {
   type RedirectResult,
 } from '../../../context/session_context.ts'
 import { WORKSPACE_MACHINE } from '../../../execution/process/constants.ts'
+import { namesMachine } from '../../../execution/process/utils.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
 import type { MachineName, MachineResources } from '../../../execution/types.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
@@ -29,7 +30,6 @@ import { EXTERNAL_COMMANDS, WORKSPACE_PROVIDERS } from '../../../runtime/constan
 import { decodeText, encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { ExecutionNode } from '../../types.ts'
-import { namesMachine } from './jobspec.ts'
 
 /** The header of the column that says which machine a row is about. */
 export const MACHINE_HEADER = 'MACHINE'
@@ -49,6 +49,11 @@ export interface MachineScope {
    * which run in the workspace and answer as it does, after it.
    */
   readonly engines: readonly string[]
+}
+
+/** Scan the machines `scope` includes. Mirrors Python's `scan_scope`. */
+export async function scanScope(processes: ProcessTable, scope: MachineScope): Promise<void> {
+  if (scope.ids.length > 0) await processes.scan(scope.ids.length === 1 ? scope.ids[0] : undefined)
 }
 
 /**

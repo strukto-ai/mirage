@@ -19,6 +19,8 @@ from typing import ClassVar, Literal, TypeAlias
 
 from mirage.commands.spec.compile import compile_spec
 from mirage.context.session_context import is_program_invocation
+from mirage.policy.constants import MOUNT_ROOT_COMMANDS
+from mirage.policy.types import Outcome
 from mirage.runtime.constants import EXTERNAL_COMMANDS
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.mixin import LineExecutorMixin, ProcessExecutorMixin
@@ -181,6 +183,48 @@ def picks_machine(words: Sequence[str]) -> bool:
         or (len(words) == 1 and words[0].startswith("--machine="))
         or (len(words) == 2 and words[0] == "--machine")
     )
+
+
+def denies_by_command(
+    name: str, session: SessionState, registry: "MountRegistry"
+) -> bool:
+    """Whether an unscoped profile rule denies every line of this tool.
+
+    Mount-root refusals are judged first and can depend on glob matches.
+
+    Args:
+        name (str): the expanded command name.
+        session (SessionState): the session running it.
+        registry (MountRegistry): the command registry.
+    """
+    rules = session.commands
+    if (
+        name in MOUNT_ROOT_COMMANDS
+        or " " in name
+        or rules is None
+        or not rules.trees
+        or name in rules.unread
+        or not is_tool(name, session, registry)
+    ):
+        return False
+    for scoped in rules.trees:
+        tree = scoped.tree
+        if scoped.mount or tree.options or tree.other_options or tree.operands:
+            continue
+        node = tree.subcommands.get(name)
+        if node is not None and (
+            node.subcommands
+            or node.options
+            or node.other_options
+            or node.operands
+        ):
+            continue
+        leaves = tree.decision if node is None else node.decision
+        if any(
+            leaf.decision is Outcome.DENY and not leaf.paths for leaf in leaves
+        ):
+            return True
+    return False
 
 
 def runtime_refused(

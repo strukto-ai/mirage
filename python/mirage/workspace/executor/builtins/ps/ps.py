@@ -578,7 +578,7 @@ async def handle_ps(
     except ValueError as exc:
         return job_result(cmd_str, f"error: {exc}\n{constants.USAGE}", 1)
     sid = session_of(session)
-    await job_table.processes.scan()
+    await job_table.processes.scan(options.machine)
     every = options.all or not (options.pids or options.names)
     caller = current_caller()
     runner = caller.process

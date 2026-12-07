@@ -464,6 +464,34 @@ async def test_structure_only_chain_descends_under_recursive():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("list_dir", [False, True])
+async def test_a_directory_with_an_io_error_lists_no_child_mounts(list_dir):
+    _, base_stat = _make_fs_backend({"/dir": _dir("dir")})
+
+    async def readdir(_path: PathSpec) -> list[str]:
+        if list_dir:
+            raise AssertionError("ls -d must not call readdir")
+        raise OSError(errno.EIO, "Input/output error")
+
+    async def stat(path: PathSpec) -> FileStat:
+        if list_dir and path.virtual == "/dir":
+            raise OSError(errno.EIO, "Input/output error")
+        return await base_stat(path)
+
+    out, io = await ls(
+        [_spec("/dir")],
+        readdir=readdir,
+        stat=stat,
+        list_dir=list_dir,
+        child_mounts=lambda parent: ["child"] if parent == "/dir" else [],
+        mounts=_mount_view("/dir/child"),
+    )
+    assert await materialize(out) == b""
+    assert io.exit_code == LS_FAILURE
+    assert io.stderr == b"ls: cannot access '/dir': Input/output error\n"
+
+
+@pytest.mark.asyncio
 async def test_a_directory_it_may_not_open_lists_nothing_owed_to_it():
     """A directory whose listing is refused is refused whole: a name the
     namespace owes it (a link in it) is as much its listing as the
