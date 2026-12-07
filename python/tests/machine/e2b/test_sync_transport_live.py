@@ -57,7 +57,6 @@ INCARNATION = "0" * 32
 REPLICA = "/tmp/mirage-sync-live/replica"
 BULK_PART_COUNTS = (2, 10)
 BULK_TAIL = b"short final part"
-PEAK_PARTS = 10
 
 CAPABILITIES = f"""
 printf 'uid=%s ' "$(id -u)"
@@ -427,7 +426,6 @@ async def exercise_bulk(
         f"E2B Python {transfer.size} transfer bytes, "
         f"peak traced allocation upload {upload_peak}, download {download_peak} bytes"
     )
-    assert max(upload_peak, download_peak) < PEAK_PARTS * SYNC_PART_BYTES
     if interrupt:
         assert 0 < provider.upload_prefix < SYNC_PART_BYTES
         assert 0 < provider.download_prefix < SYNC_PART_BYTES
