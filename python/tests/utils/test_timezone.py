@@ -643,5 +643,12 @@ def test_committed_tz_abbrevs_table_has_no_row_for_a_numeric_zone():
 
 def test_committed_tz_abbrevs_table_names_every_zone():
     # Its keys are the names TypeScript's resolveTz takes, in tzdata's own
-    # case, as Python's resolve_tz takes them.
-    assert set(_committed_table()) == set(available_timezones())
+    # case, as Python's resolve_tz takes them; neither takes glibc's
+    # posixrules nor a host's localtime link, which some hosts list.
+    expected = set(available_timezones()) - {"posixrules", "localtime"}
+    assert set(_committed_table()) == expected
+
+
+def test_a_hosts_localtime_link_is_no_zone():
+    assert resolve_tz("localtime").tzname(None) == "localtime"
+    assert resolve_tz("posixrules").utcoffset(None) == timedelta(0)

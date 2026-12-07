@@ -26,6 +26,19 @@ export function startable(ms: number): boolean {
   return ms >= EARLIEST_START_MS && ms <= LATEST_START_MS
 }
 
+// The farthest a Date reaches either side of the epoch.
+export const DATE_MS = 8.64e15
+// How far a running clock must still be able to run before it leaves that
+// range: a century, which every clock started in the four-digit years keeps
+// for some 260,000 years of running.
+const RUN_ROOM_MS = 100 * 366 * 86_400_000
+
+// Whether a running clock reading `ms` (one a snapshot saved, which has run on
+// past its start) may run on from there.
+export function runnable(ms: number): boolean {
+  return Math.abs(ms) <= DATE_MS - RUN_ROOM_MS
+}
+
 export interface ClockState {
   baseMs: number
   ticks: number

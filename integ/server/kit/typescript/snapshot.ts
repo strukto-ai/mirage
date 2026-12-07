@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import type { RunState } from './base.ts'
-import { startable, TICK_MS } from './clock.ts'
+import { DATE_MS, runnable, TICK_MS } from './clock.ts'
 import type { ClockState } from './clock.ts'
 import { FaultError, FixtureError, SnapshotError, TenantError } from './errors.ts'
 import { parseFaultBody } from './fault.ts'
@@ -25,8 +25,6 @@ import { checkName } from './tenant.ts'
 import type { JsonValue } from './types.ts'
 
 const SQLITE = Buffer.from('SQLite format 3\0', 'latin1')
-// The farthest a Date reaches either side of the epoch.
-const DATE_MS = 8.64e15
 const FIELDS = ['db', 'fixture', 'schema', 'service', 'tenants']
 const TENANT_FIELDS = ['clock', 'counters', 'faults', 'seeded']
 
@@ -147,10 +145,11 @@ function tenantOf(
   if (Math.abs(clock.base_ms) > DATE_MS || Math.abs(next) > DATE_MS) {
     throw new SnapshotError(`${what} clock stamps past the Date range`)
   }
-  // A running clock reads on from base_ms at real speed, so it starts where
-  // POST /_kit/clock lets one start.
-  if (clock.running === true && !startable(clock.base_ms)) {
-    throw new SnapshotError(`${what} clock runs from outside the years 0000-9999`)
+  // A running clock reads on from base_ms at real speed, so it must have room
+  // to run; it saved where it had run to, so a start late in the year 9999
+  // loads past it.
+  if (clock.running === true && !runnable(clock.base_ms)) {
+    throw new SnapshotError(`${what} clock runs too close to the end of the Date range`)
   }
   if (!isObject(t.counters)) throw new SnapshotError(`${what} counters must be a JSON object`)
   const counters = Object.fromEntries(

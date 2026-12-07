@@ -2590,6 +2590,16 @@ async function testCredentialRuns(): Promise<void> {
   }
 }
 
+// Each tab's properties in a spreadsheet a create answered.
+function props(made: Obj): Obj[] {
+  return arr(made.sheets).map((one) => obj(obj(one).properties))
+}
+
+// The shared world's document's permission `id`.
+function perm(id: string): string {
+  return `/drive/v3/files/doc/permissions/${id}`
+}
+
 // A key that ends in an address makes its request that person's: they see what
 // is theirs or shared with them, and change only what they may.
 async function testSharedWorld(): Promise<void> {
@@ -2717,7 +2727,6 @@ async function testSharedWorld(): Promise<void> {
       { properties: {} },
       { properties: { title: '' } },
     ])
-    const props = (made: Obj): Obj[] => arr(made.sheets).map((one) => obj(obj(one).properties))
     assert.deepEqual(
       props(titled.body).map((one) => one.title),
       ['Sheet2', 'Sheet3', 'Sheet4'],
@@ -2757,7 +2766,6 @@ async function testSharedWorld(): Promise<void> {
     assert.deepEqual(await removed(ana), ['own'])
     assert.deepEqual(await removed(ben), [], 'a removal shows only to who could read the file')
 
-    const perm = (id: string): string => `/drive/v3/files/doc/permissions/${id}`
     assert.equal((await as(ben, 'PATCH', perm(bens), { role: 'owner' })).status, 403, 'a writer')
     assert.equal((await as(ana, 'PATCH', perm('o-doc'), { role: 'writer' })).status, 403)
     assert.equal((await as(ana, 'DELETE', perm('o-doc'))).status, 403, 'the owner stays one')

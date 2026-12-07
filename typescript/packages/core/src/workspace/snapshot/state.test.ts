@@ -69,13 +69,14 @@ function echo(): Promise<[null, IOResult]> {
   return Promise.resolve([null, new IOResult()])
 }
 
+function register(): void {
+  registerSecrets('fake-cli', z.strictObject({}), () =>
+    Promise.resolve({ fields: { TOKEN: 't0' } }),
+  )
+}
+
 describe('resolveCliOverrides', () => {
   const pointer = { from: 'fake-cli', ref: 'r', key: 'TOKEN' }
-  const register = (): void => {
-    registerSecrets('fake-cli', z.strictObject({}), () =>
-      Promise.resolve({ fields: { TOKEN: 't0' } }),
-    )
-  }
 
   it('reads a pointer in a CLI override config', async () => {
     // Unread, the pointer met the CLI's config model as a mapping in place

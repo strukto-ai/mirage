@@ -302,8 +302,11 @@ def zone_from_env(env: Mapping[str, str] | None) -> tzinfo:
 
 @cache
 def _zone_names() -> frozenset[str]:
-    """Every zone name tzdata ships, in its own case."""
-    return frozenset(available_timezones())
+    """Every zone name tzdata ships, in its own case: not ``posixrules``,
+    glibc's default-rule file, nor ``localtime``, a host's link to its
+    own zone, which some hosts keep among the zone files and which would
+    show the server's zone in a workspace."""
+    return frozenset(available_timezones()) - {"posixrules", "localtime"}
 
 
 def resolve_tz(spec: str) -> tzinfo:
