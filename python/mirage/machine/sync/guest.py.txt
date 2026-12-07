@@ -622,12 +622,44 @@ def groups(path):
 
 
 class Cgroups:
-    def __init__(self, home, root):
+    def __init__(self, home, root, intent):
         self.home = home
         self.root = root
+        self.intent = intent
+
+    def recorded(self):
+        try:
+            names = load(self.intent, [])
+        except (OSError, ValueError) as error:
+            raise Failure("thaw_uncertain", "Cannot read the freezer intent") from error
+        if not isinstance(names, list) or any(
+            not isinstance(name, str) or name in ("", "..") or "/" in name or "\0" in name
+            for name in names
+        ):
+            raise Failure("thaw_uncertain", "Invalid freezer intent")
+        return {self.home / name for name in names}
+
+    def save_intent(self, paths):
+        try:
+            atomic_write(
+                self.intent, json_bytes(sorted(str(path.relative_to(self.home)) for path in paths))
+            )
+        except OSError as error:
+            raise Failure("io", "Cannot record the freezer intent") from error
+
+    def clear_intent(self):
+        try:
+            self.intent.unlink()
+            sync_dir(self.intent.parent)
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise Failure("thaw_uncertain", "Cannot clear the freezer intent") from error
 
     def state(self):
         populated, frozen = read_events(self.home)
+        if any(read_events(path)[1] is None for path in self.recorded()):
+            frozen = None
         blocking = []
         if populated is False:
             return dict(populated=populated, frozen=frozen, blocking=blocking)
@@ -661,23 +693,18 @@ class Cgroups:
 
     def freeze(self, timeout):
         deadline = time.monotonic() + timeout
-        changed = set()
+        recorded = self.recorded()
         try:
             if read_events(self.home)[0] is None:
                 raise Failure("group_unknown", "Cannot read cgroup population")
             try:
-                self.hold(self.home, changed)
+                self.hold([self.home], recorded)
                 at_home = True
             except OSError:
                 at_home = False
             while True:
                 if not at_home:
-                    for tag in groups(self.home):
-                        try:
-                            self.hold(tag, changed)
-                        except FileNotFoundError:
-                            if not gone(tag):
-                                raise
+                    self.hold(groups(self.home), recorded)
                 group = self.state()
                 if group["populated"] is None:
                     raise Failure("group_unknown", "Cannot read cgroup population")
@@ -691,55 +718,71 @@ class Cgroups:
                     )
                 time.sleep(min(0.01, max(0, deadline - time.monotonic())))
         except (OSError, Failure) as error:
-            self.release(changed, wait=True)
+            self.release(recorded)
+            self.clear_intent()
             if isinstance(error, OSError):
                 raise Failure("freezer_unavailable", "Cannot write the cgroup freezer") from error
             raise
 
-    @staticmethod
-    def hold(group, changed):
-        if (group / "cgroup.freeze").read_text().strip() == "1":
-            return
-        write_freezer(group, True)
-        changed.add(group)
-
-    @staticmethod
-    def release(paths, *, wait):
-        uncertain = False
-        released = []
+    def hold(self, paths, recorded):
+        targets = []
         for path in paths:
             try:
-                if (path / "cgroup.freeze").read_text().strip() != "0":
-                    write_freezer(path, False)
-                if (path / "cgroup.freeze").read_text().strip() != "0":
-                    uncertain = True
-                released.append(path)
+                if (path / "cgroup.freeze").read_text().strip() != "1":
+                    targets.append(path)
             except FileNotFoundError:
-                uncertain |= not gone(path) and read_events(path)[1] is not False
+                if path == self.home or not gone(path):
+                    raise
+        additions = set(targets) - recorded
+        if additions:
+            self.save_intent(recorded | additions)
+            recorded.update(additions)
+        for path in targets:
+            try:
+                write_freezer(path, True)
+            except FileNotFoundError:
+                if path == self.home or not gone(path):
+                    raise
+                if path in additions:
+                    self.save_intent(recorded - {path})
+                    recorded.remove(path)
+
+    @staticmethod
+    def release(paths):
+        uncertain = False
+        for path in sorted(paths):
+            try:
+                flag = path / "cgroup.freeze"
+                if flag.read_text().strip() != "0":
+                    write_freezer(path, False)
+                    uncertain |= flag.read_text().strip() != "0"
+            except FileNotFoundError:
+                uncertain |= read_events(path)[1] is not False
             except OSError:
                 uncertain = True
-        if wait:
-            deadline = time.monotonic() + 0.5
-            while any(read_events(path)[1] is True for path in released):
-                if time.monotonic() >= deadline:
-                    uncertain = True
-                    break
-                time.sleep(0.01)
-            uncertain |= any(read_events(path)[1] is None and not gone(path) for path in released)
-        if uncertain:
-            raise Failure("thaw_uncertain", "Cannot confirm that the cgroup freezer was released")
+        deadline = time.monotonic() + 0.5
+        while not uncertain:
+            states = [read_events(path)[1] for path in paths]
+            if all(frozen is False for frozen in states):
+                return
+            if None in states or time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        raise Failure("thaw_uncertain", "Cannot confirm that the cgroup freezer was released")
 
     def thaw(self):
+        recorded = self.recorded()
         try:
-            self.release([self.home, *groups(self.home)], wait=True)
+            self.release({self.home, *groups(self.home), *recorded})
             group = self.state()
             tags_thawed = all(
-                read_events(tag)[1] is False or gone(tag) for tag in groups(self.home)
+                read_events(path)[1] is False for path in recorded.union(groups(self.home))
             )
         except OSError as error:
             raise Failure("thaw_uncertain", "Cannot enumerate the run groups") from error
         if not tags_thawed or group["populated"] is None or group["frozen"] is not False:
             raise Failure("thaw_uncertain", "Cannot confirm that the run groups thawed")
+        self.clear_intent()
         return group
 
     def probe(self):
@@ -1112,13 +1155,13 @@ def root_record(root):
 
 
 class Guest:
-    def __init__(self, home, cgroups):
+    def __init__(self, home, cgroup_home, cgroup_root):
         self.home = home.resolve()
         self.state_dir = self.home / "state"
         self.roots_dir = self.state_dir / "roots"
         self.transfers = self.home / SYNC_TRANSFERS
         self.admission_file = self.home / SYNC_ADMISSION
-        self.cgroups = cgroups
+        self.cgroups = Cgroups(cgroup_home, cgroup_root, self.state_dir / "freeze.json")
 
     def dispatch(self, request):
         fields = request_fields(request)
@@ -1657,7 +1700,7 @@ def main():
     parser.add_argument("--cgroup-home", type=Path, default=Path("/sys/fs/cgroup/mirage"))
     parser.add_argument("--cgroup-root", type=Path, default=Path("/sys/fs/cgroup"))
     args = parser.parse_args()
-    guest = Guest(args.home, Cgroups(args.cgroup_home, args.cgroup_root))
+    guest = Guest(args.home, args.cgroup_home, args.cgroup_root)
     while frame := sys.stdin.buffer.readline(FRAME_BYTES + 1):
         if not frame.endswith(b"\n"):
             if len(frame) <= FRAME_BYTES:
