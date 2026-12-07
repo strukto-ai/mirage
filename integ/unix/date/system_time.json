@@ -168,6 +168,19 @@
         "stdout": "Mar 2 17\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "find_ls_system_time_skips_an_unexported_tz",
+      "seq": 995013,
+      "targets": [
+        "ram-system-time"
+      ],
+      "command": "unset TZ; TZ=Asia/Shanghai; touch /data/lx && find /data/lx -ls | awk '{print $8, $9, substr($10, 1, 2)}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Mar 2 09\n",
+        "stderr": ""
+      }
     }
   ]
 }

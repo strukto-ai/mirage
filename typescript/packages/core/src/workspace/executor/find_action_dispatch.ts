@@ -72,6 +72,7 @@ import { onPath } from '../lookup/search.ts'
 import { Consumer, OffPath } from '../lookup/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
+import { envSnapshot } from '../session/state.ts'
 import { zoneFromEnv, type Zone } from '../../utils/timezone.ts'
 
 /**
@@ -829,7 +830,7 @@ export async function applyFindActions(
     return null
   }
   const session = options.session ?? getCurrentSession()
-  const zone = zoneFromEnv(session?.env)
+  const zone = zoneFromEnv(session !== null ? envSnapshot(session) : undefined)
   const vfs = options.vfs ?? null
   const statPath = options.statPath ?? null
   const links = vfs !== null ? readerOf(vfs) : null

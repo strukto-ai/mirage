@@ -82,7 +82,7 @@ from mirage.workspace.lookup.lookup import lookup_all
 from mirage.workspace.lookup.search import on_path
 from mirage.workspace.lookup.types import Consumer, FoundFile, OffPath
 from mirage.workspace.mount import MountRegistry
-from mirage.workspace.session import SessionState
+from mirage.workspace.session import SessionState, env_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -1072,7 +1072,9 @@ async def _apply_find_actions(
     )
     caller = current_caller()
     session = get_current_session()
-    zone = zone_from_env(session.env if session is not None else None)
+    zone = zone_from_env(
+        env_snapshot(session) if session is not None else None
+    )
     once = SharedStdin(stdin) if stdin is not None else None
     links = reader_of(vfs) if vfs is not None else None
     kept = bytearray()
