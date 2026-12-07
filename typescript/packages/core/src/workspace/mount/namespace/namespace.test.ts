@@ -447,13 +447,6 @@ describe('Namespace + NamespaceStore', () => {
     await ws.close()
   })
 
-  it('frees the node table when the workspace closes', async () => {
-    const ws = new Workspace({ '/data': new RAMVFS() })
-    await ws.namespace.symlink('/data/l', '/t', 1)
-    await ws.close()
-    expect(() => ws.namespace.nodes.keys()).toThrow(/no namespace/)
-  })
-
   it('replaceNodes wins over prior store content', async () => {
     const store = new RAMNamespaceStore()
     await store.set('/data/stale', { mode: 0o600 })

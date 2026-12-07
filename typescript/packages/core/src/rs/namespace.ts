@@ -218,29 +218,17 @@ const tables = new FinalizationRegistry<number>((handle) => {
 
 /**
  * The node table mirage-rs keeps (`Namespace` in mirage-rs), asked by the
- * workspace's namespace, which keeps its store; freed by `close`, or when
- * it is collected. Mirrors Python's Namespace in `mirage._rs`.
+ * workspace's namespace, which keeps its store; freed when it is collected.
+ * Mirrors Python's Namespace in `mirage._rs`.
  */
 export class Namespace {
   private readonly handle: number
   // How many nodes the table holds, asked again after a change.
   private held: number | null = 0
-  private closed = false
 
   constructor() {
     this.handle = call('new', []) as number
-    tables.register(this, this.handle, this)
-  }
-
-  /**
-   * Free the table now, rather than when it is collected: the engine's
-   * memory is no pressure the collector sees. Later calls throw.
-   */
-  close(): void {
-    if (this.closed) return
-    this.closed = true
-    tables.unregister(this)
-    call('drop', [this.handle])
+    tables.register(this, this.handle)
   }
 
   private change(op: string, args: readonly Item[]): Item {
