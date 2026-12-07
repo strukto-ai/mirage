@@ -450,20 +450,18 @@ class PatchTree(Tree):
     def __init__(self, root, stage):
         super().__init__(root["path"], root["identity"])
         self.stage = stage
-        self.undo = {
-            entry["path"]: entry for entry in map(load, stage.glob("undo-*.json"))
-        }
+        records = map(load, stage.glob("undo-*.json"))
+        self.undo = {entry["path"]: entry for entry in records}
 
     def open_directory(self, fd, name, path):
         self.widen(fd, name, path)
         return super().open_directory(fd, name, path)
 
     def widen(self, fd, name, path):
-        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        info = os.fstat(fd) if name is None else os.stat(name, dir_fd=fd, follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode):
             return
-        self.check_device(info)
-        mode = stat.S_IMODE(info.st_mode)
+        mode = stat.S_IMODE(self.check_device(info).st_mode)
         if mode & 0o700 == 0o700:
             return
         if path not in self.undo:
@@ -472,7 +470,10 @@ class PatchTree(Tree):
             key = hashlib.sha256(path.encode()).hexdigest()
             atomic_write(self.stage / f"undo-{key}.json", json_bytes(entry))
             self.undo[path] = entry
-        os.chmod(name, mode | 0o700, dir_fd=fd, follow_symlinks=False)
+        if name is None:
+            os.fchmod(fd, mode | 0o700)
+        else:
+            os.chmod(name, mode | 0o700, dir_fd=fd, follow_symlinks=False)
 
 
 def preflight_patch(path, stage, entries):
@@ -1339,7 +1340,7 @@ class Guest:
         manifest = read_json((stage / "manifest").read_bytes())
         entries, plan = manifest["entries"], manifest["plan"]
         with PatchTree(root, stage) as tree:
-            tree.widen(tree.fd, ".", "")
+            tree.widen(tree.fd, None, "")
             if plan is None:
                 try:
                     plan = plan_patch(tree, entries, tree.undo)
