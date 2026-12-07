@@ -12,10 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import hashlib
 import json
 import os
+import runpy
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Callable
@@ -28,6 +32,9 @@ GUEST = (
     Path(__file__).resolve().parents[4]
     / "python/mirage/machine/sync/guest.py.txt"
 )
+ARGV_TEMPLATE = os.environ.get("MIRAGE_SYNC_TEST_ARGV")
+if ARGV_TEMPLATE is None:
+    from mirage.machine.constants import strict_run_argv
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux", reason="requires a Linux cgroup v2 kernel"
@@ -39,6 +46,25 @@ def wait_for(predicate: Callable[[], bool]) -> None:
     while not predicate():
         assert time.monotonic() < deadline, "condition did not become true"
         time.sleep(0.01)
+
+
+def ask_guest(
+    argv: list[str], op: str, *, uid: int | None = None, **fields
+) -> dict:
+    request = (
+        json.dumps(dict(v=1, id="test", op=op, **fields)).encode() + b"\n"
+    )
+    done = subprocess.run(
+        argv,
+        input=request,
+        capture_output=True,
+        check=True,
+        timeout=10,
+        user=uid,
+        group=uid,
+        extra_groups=[] if uid is not None else None,
+    )
+    return json.loads(done.stdout)
 
 
 def test_linux_pre_exec_join_descendants_and_freezer(tmp_path: Path) -> None:
@@ -69,13 +95,7 @@ def test_linux_pre_exec_join_descendants_and_freezer(tmp_path: Path) -> None:
     ]
 
     def ask(op: str, **fields) -> dict:
-        request = (
-            json.dumps(dict(v=1, id="test", op=op, **fields)).encode() + b"\n"
-        )
-        done = subprocess.run(
-            helper, input=request, capture_output=True, check=True, timeout=10
-        )
-        return json.loads(done.stdout)
+        return ask_guest(helper, op, **fields)
 
     program = [
         sys.executable,
@@ -105,15 +125,12 @@ with heartbeat.open("ab", buffering=0) as writer:
         str(ready),
         str(heartbeat),
     ]
-    template = os.environ.get("MIRAGE_SYNC_TEST_ARGV")
-    if template is None:
-        from mirage.machine.constants import strict_run_argv
-
+    if ARGV_TEMPLATE is None:
         argv = list(strict_run_argv(tag, nonce, program, str(admission), 1))
     else:
         argv = [
             arg.replace("/unused-sync-admission", str(admission))
-            for arg in json.loads(template)
+            for arg in json.loads(ARGV_TEMPLATE)
         ] + program
     argv[5] = str(group)
 
@@ -175,3 +192,96 @@ with heartbeat.open("ab", buffering=0) as writer:
         if group.parent.exists():
             group.parent.rmdir()
         cgroup_home.rmdir()
+
+
+@pytest.mark.parametrize("kind", ["file", "directory"])
+def test_linux_capture_refuses_durable_mode_zero_as_managed_uid(
+    kind: str,
+) -> None:
+    uid = 65534 if os.geteuid() == 0 else None
+    managed_uid = os.geteuid() if uid is None else uid
+    assert managed_uid != 0
+    codec = runpy.run_path(str(GUEST))
+    incarnation = "a" * 32
+    with tempfile.TemporaryDirectory() as name:
+        work = Path(name)
+        home = work / "sync"
+        replica = work / "replica"
+        transfer = home / "transfers" / "hydrate"
+        transfer.mkdir(parents=True)
+        group = work / "cgroup"
+        group.mkdir()
+        (group / "cgroup.events").write_text("populated 0\nfrozen 0\n")
+        argv = [
+            sys.executable,
+            "-I",
+            str(GUEST),
+            "once",
+            "--home",
+            str(home),
+            "--cgroup-home",
+            str(group),
+        ]
+        entry = dict(type=kind, path="durable", mode=0, mtimeNs="1000000000")
+        if kind == "file":
+            body = b"durable data"
+            (work / "0").write_bytes(body)
+            entry.update(
+                size=len(body), sha256=hashlib.sha256(body).hexdigest()
+            )
+        part = transfer / "0"
+        with part.open("wb") as out:
+            codec["encode"](
+                out,
+                codec["control"]("hydrate", "main", incarnation, target=1),
+                [entry],
+                work,
+            )
+        archive = dict(
+            id=transfer.name,
+            parts=1,
+            size=part.stat().st_size,
+            sha256=hashlib.sha256(part.read_bytes()).hexdigest(),
+        )
+        if uid is not None:
+            os.chown(work, uid, uid)
+            os.chown(home, uid, uid)
+
+        def ask(op: str, **fields) -> dict:
+            return ask_guest(argv, op, uid=uid, root="main", **fields)
+
+        hydrated = ask(
+            "hydrate",
+            path=str(replica),
+            incarnation=incarnation,
+            revision=1,
+            archive=archive,
+        )
+        assert hydrated["ok"], hydrated
+        durable = replica / "durable"
+        before = durable.stat()
+        assert before.st_uid == managed_uid
+        assert stat.S_IMODE(before.st_mode) == 0
+        try:
+            refused = ask(
+                "capture",
+                incarnation=incarnation,
+                epoch=1,
+                attempt="unreadable",
+                base=1,
+                scratch=dict(ignore=[], include=[]),
+            )
+            assert refused["ok"] is False, refused
+            assert refused["error"] == dict(
+                code="io", message="Cannot read replica entries during capture"
+            )
+            after = durable.stat()
+            assert (after.st_ino, after.st_mode, after.st_mtime_ns) == (
+                before.st_ino,
+                before.st_mode,
+                before.st_mtime_ns,
+            )
+            assert ask("state")["roots"][0]["sealed"] is None
+            assert list((home / "transfers").iterdir()) == [transfer]
+        finally:
+            durable.chmod(0o700)

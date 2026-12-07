@@ -78,14 +78,22 @@ from mirage.mount.constants import FSPROTO_VERSION
 PRELUDE = '/bin/sh -c \'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"\' sh '
 
 
-def test_existing_run_wrappers_are_byte_identical() -> None:
+def test_run_wrappers_are_byte_identical() -> None:
     assert [
         sha256(value.encode()).hexdigest()
-        for value in (CGROUP_JOIN, RUN_WRAPPER, RUN_WRAPPER_JOINED)
+        for value in (
+            CGROUP_JOIN,
+            RUN_WRAPPER,
+            RUN_WRAPPER_JOINED,
+            STRICT_RUN_WRAPPER,
+            STRICT_RUN_WRAPPER_JOINED,
+        )
     ] == [
         "f422406aed404c32cc879dc774e0336b57e25cfb302ecc1f0ec53ccb9f9e126a",
         "e9d133cc5c6465b54cf457e190c4726bfa25551f8bae2ef5deb7f17ad825b6bb",
         "2c5eac0a5af32bb10fb641b017453853c67abc2c1e1e9fe367497391520c473b",
+        "3472caa15c37504183286882b6bfe82c228254488df0ebfa01e9196e0a80890c",
+        "1069eb1d31c33d27f4e6da3c3d8b25aaf1b9de339572e9e672af943d44bbb246",
     ]
 
 
