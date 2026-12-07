@@ -204,7 +204,7 @@ if `gws` is installed.
     - On a `write` path, `rm` an event file deletes it for every attendee.
 
     Time scope: `start_time=unbounded` (inclusive), `end_time=unbounded` (exclusive); explicit paths and globs cannot escape it.
-    - Event changes other than deleting one with `rm` go through the
+    - Event changes other than deleting one (`rm`, `unlink`) go through the
       `gws calendar` CLI, with explicit offsets or a `timeZone`.
 
     **Supported Unix Commands for VFS**
@@ -266,7 +266,7 @@ if `gws` is installed.
     - On a `write` path, `rm` an event file deletes it for every attendee.
 
     Time scope: `start_time=unbounded` (inclusive), `end_time=unbounded` (exclusive); explicit paths and globs cannot escape it.
-    - Event changes other than deleting one with `rm` go through the
+    - Event changes other than deleting one (`rm`, `unlink`) go through the
       `gws calendar` CLI, with explicit offsets or a `timeZone`.
 
     ## Supported Unix Commands for VFS

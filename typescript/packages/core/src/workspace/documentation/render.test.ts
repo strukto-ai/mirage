@@ -345,6 +345,7 @@ describe('vfsMd', () => {
     ['ntn', 'mcp', null],
     ['ntn', 'ntn', '`ntn pages get <page-id>`'],
     ['work', 'ntn', '`work pages get <page-id>`'],
+    ['w{prefix}$&', 'ntn', '`w{prefix}$& pages get <page-id>`'],
   ])('names a companion CLI only as installed (%s as %s)', async (head, program, note) => {
     const ws = new Workspace({ '/notion': [new NotionVFS({ apiKey: 'k' }), MountMode.READ] })
     if (head !== null && program === 'ntn') ws.registerCli(head, NTN, { apiKey: 'k' })

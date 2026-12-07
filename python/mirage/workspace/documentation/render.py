@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
 
@@ -498,7 +499,9 @@ def limitations(
     return " ".join(parts) or "None."
 
 
-def companions(registry: MountRegistry, mount: MountEntry) -> list[str]:
+def companions(
+    registry: MountRegistry, mount: MountEntry, prefix: str
+) -> list[str]:
     """The mount's notes on a companion CLI whose program is installed,
     each naming the head it is installed under (the first by name when
     it is installed twice). An MCP or OpenAPI tree is its own program,
@@ -507,6 +510,7 @@ def companions(registry: MountRegistry, mount: MountEntry) -> list[str]:
     Args:
         registry (MountRegistry): the mounts and the installed CLIs.
         mount (MountEntry): the mount whose layout the notes join.
+        prefix (str): the path the layout describes.
     """
     installed = sorted(registry.clis.items().items())
     notes: list[str] = []
@@ -515,7 +519,10 @@ def companions(registry: MountRegistry, mount: MountEntry) -> list[str]:
             (h for h, i in installed if i.cli.spec.name == program), None
         )
         if head is not None:
-            notes.append(note.replace("{cli}", head))
+            fill = {"prefix": prefix, "cli": head}
+            notes.append(
+                re.sub(r"\{(prefix|cli)\}", lambda m: fill[m.group(1)], note)
+            )
     return notes
 
 
@@ -557,11 +564,12 @@ def vfs_md(registry: MountRegistry, session: SessionState) -> str:
             layout = (
                 "\n".join(
                     (
-                        mount.vfs.vfs_md.strip("\n").rstrip(),
-                        *companions(registry, mount),
+                        mount.vfs.vfs_md.replace("{prefix}", prefix)
+                        .strip("\n")
+                        .rstrip(),
+                        *companions(registry, mount, prefix),
                     )
                 )
-                .replace("{prefix}", prefix)
                 .strip("\n")
                 .rstrip()
             )
