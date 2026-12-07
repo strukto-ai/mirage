@@ -134,12 +134,18 @@ export class GwsState {
     this.ticks = ticks
   }
 
-  // The account every call acts as: the one whose primary calendar this is.
-  // Google names that calendar by the account's address.
+  // The account a call acts as: the request's person, or the world's own.
   account(): Account {
     if (this.viewer !== undefined) {
       return { emailAddress: this.viewer, displayName: nameOf(this.viewer) }
     }
+    return this.defaultAccount()
+  }
+
+  // The world's own account, which a call naming no person acts as and which
+  // owns what such calls made: the one whose primary calendar this is.
+  // Google names that calendar by the account's address.
+  defaultAccount(): Account {
     const own = [...this.calendars.values()].find((cal) => cal.primary === true)
     return own === undefined
       ? { emailAddress: 'integ@example.com', displayName: 'Integ User' }
@@ -152,7 +158,7 @@ export class GwsState {
   // read the file, the only people its change is then shown to.
   noteChange(fileId: string, audience?: Permission[]): void {
     const item = this.files.get(fileId)
-    if (item !== undefined && this.viewer !== undefined) item.modifiedBy = this.viewer
+    if (item !== undefined) item.modifiedBy = this.account().emailAddress
     const at = [this.next('change'), fileId, this.current()] as const
     this.changes.push(audience === undefined ? [...at] : [...at, audience])
   }

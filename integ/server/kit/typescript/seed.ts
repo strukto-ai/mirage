@@ -56,6 +56,9 @@ export interface SeedOptions {
   tenant: string
   tenantKind: TenantKind
   roots?: Record<string, string>
+  // Refuse a row, nested ones too, that names a tenant other than `tenant`:
+  // a load into one tenant writes that tenant's rows alone.
+  sameTenant?: boolean
 }
 
 type Row = Record<string, JsonValue>
@@ -130,6 +133,11 @@ function build(
   // Ordering is not free: `include` does not read back insertion order, so
   // every listable table carries seq and the seeder stamps it in fixture
   // order. A fixture that states its own seq keeps it.
+  if (opts.sameTenant === true && TENANT_FIELD in row && row[TENANT_FIELD] !== opts.tenant) {
+    throw new SeedError(
+      `${model.name} row names tenant ${String(row[TENANT_FIELD])}, not ${opts.tenant}`,
+    )
+  }
   if (has(SEQ_FIELD) && !(SEQ_FIELD in row)) out[SEQ_FIELD] = seq
   for (const [key, value] of Object.entries(row)) {
     const field = model.fields.find((f) => f.name === key)

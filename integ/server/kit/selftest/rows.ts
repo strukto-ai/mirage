@@ -43,6 +43,16 @@ export async function runRowsTests(): Promise<void> {
     assert.equal((await put({ cards: [...cards, ...misspelled] })).status, 400)
     assert.deepEqual(await titles(), ['fig'], 'a bad row leaves the table as it was')
 
+    const elsewhere = [{ id: 'crd_o', boardId: 'brd_1', title: 'olive', tenant: 'other' }]
+    assert.equal((await put({ cards: elsewhere })).status, 400, 'a row names its own tenant')
+    assert.deepEqual(await titles(), ['fig'])
+    const raw = await fetch(`${at}${ROWS_PATH}`, { method: 'PUT', body: '{"cards": [' })
+    assert.equal(raw.status, 400, 'a body that is not JSON is the caller mistake')
+
+    const board = { id: 'brd_1', name: 'Main', cards: [{ id: 'crd_n', title: 'nested' }] }
+    assert.equal((await put({ boards: [board] })).status, 200)
+    assert.deepEqual(await titles(), ['nested'], 'nested children replace their own table too')
+
     assert.equal((await put({ cards: [] })).status, 200)
     assert.deepEqual(await titles(), [])
     assert.equal((await put({ planets: [] })).status, 400)

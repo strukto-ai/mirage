@@ -15,6 +15,7 @@
 import { createHash } from 'node:crypto'
 import type { JsonValue, Reply } from '../../kit/typescript/index.ts'
 import { nameOf } from '../store/state.ts'
+import { audienceOf, may } from './access.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission, Revision } from '../store/types.ts'
 import { FieldsError, checkFields, ordered, parseFields, selectFields } from '../wire/fields.ts'
@@ -227,6 +228,35 @@ const FILE_CAPABILITIES: Readonly<Record<string, boolean>> = {
   canTrash: true,
   canUntrash: true,
   canStartApproval: false,
+}
+// The role each capability takes on top of reading the item, matching what the
+// routes allow: the owner's alone trash, delete and set how the item is
+// shared; a writer's change it. One not named takes reading alone.
+const CAPABILITY_ROLE: Readonly<Record<string, string>> = {
+  canComment: 'commenter',
+  canAddChildren: 'writer',
+  canEdit: 'writer',
+  canModifyContent: 'writer',
+  canModifyContentRestriction: 'writer',
+  canModifyEditorContentRestriction: 'writer',
+  canMoveChildrenWithinDrive: 'writer',
+  canMoveItemWithinDrive: 'writer',
+  canReadRevisions: 'writer',
+  canRemoveChildren: 'writer',
+  canRename: 'writer',
+  canShare: 'writer',
+  canChangeCopyRequiresWriterPermission: 'owner',
+  canChangeItemDownloadRestriction: 'owner',
+  canChangeViewersCanCopyContent: 'owner',
+  canDelete: 'owner',
+  canDisableInheritedPermissions: 'owner',
+  canEnableInheritedPermissions: 'owner',
+  canModifyOwnerContentRestriction: 'owner',
+  canMoveItemIntoTeamDrive: 'owner',
+  canMoveItemOutOfDrive: 'owner',
+  canRemoveMyDriveParent: 'owner',
+  canTrash: 'owner',
+  canUntrash: 'owner',
 }
 const FOLDER_CAPABILITIES: Readonly<Record<string, boolean>> = {
   ...FILE_CAPABILITIES,
@@ -443,9 +473,15 @@ export function driveUser(st: GwsState): JsonObj {
   }
 }
 
+/** Who owns an item: its stored owner, else the world's own account. */
+function ownerOf(st: GwsState, item: DriveItem): string {
+  const stored = item.permissions.find((p) => p.role === 'owner')?.emailAddress
+  return stored ?? st.defaultAccount().emailAddress
+}
+
 /** The address of the colleague an item belongs to, undefined for the account's own. */
 export function colleague(st: GwsState, item: DriveItem): string | undefined {
-  const owner = item.permissions.find((p) => p.role === 'owner')?.emailAddress
+  const owner = ownerOf(st, item)
   return owner === st.account().emailAddress ? undefined : owner
 }
 
@@ -567,8 +603,12 @@ export function fileResource(st: GwsState, item: DriveItem): JsonObj {
   else out.owners = [otherUser(st, owner)]
   out.lastModifyingUser = mine ? { ...user } : otherUser(st, changer)
   // Drive leaves `shared` out for an item in a shared drive.
+  // Shared once anyone but its owner reaches it, on it or on a folder above.
   if (!shared) {
-    out.shared = owner !== undefined || item.permissions.some((p) => p.role !== 'owner')
+    const own = ownerOf(st, item)
+    const reached = audienceOf(st, item) ?? []
+    out.shared =
+      owner !== undefined || reached.some((p) => p.role !== 'owner' || p.emailAddress !== own)
   }
   if (!shared) out.ownedByMe = owner === undefined
   out.downloadRestrictions = {
@@ -578,7 +618,12 @@ export function fileResource(st: GwsState, item: DriveItem): JsonObj {
       restrictedForWriters: false,
     },
   }
-  out.capabilities = { ...(folder ? FOLDER_CAPABILITIES : FILE_CAPABILITIES) }
+  out.capabilities = Object.fromEntries(
+    Object.entries(folder ? FOLDER_CAPABILITIES : FILE_CAPABILITIES).map(([name, can]) => [
+      name,
+      can && may(st, item, CAPABILITY_ROLE[name] ?? 'reader'),
+    ]),
+  )
   out.viewersCanCopyContent = true
   out.copyRequiresWriterPermission = false
   out.writersCanShare = true

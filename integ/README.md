@@ -333,7 +333,10 @@ its own. Until then, and after a reset, it moves a second a write.
 
 `PUT /_kit/rows {"<table>": [<row>, ...]}` replaces a tenant's rows of the tables
 it names, spelled as a fixture spells them, and leaves the others, so callers
-that each hold a part of one world load it in any order.
+that each hold a part of one world load it in any order. Children nested in a
+row replace their own table's rows as well. The body is checked whole before
+anything changes, a row naming another tenant is refused, and the tenant is
+served as seeded afterwards.
 
 `/_kit/requests` lists the requests a tenant made, under the same run prefix
 and tenant selectors. `POST` starts the list, emptying what an earlier start

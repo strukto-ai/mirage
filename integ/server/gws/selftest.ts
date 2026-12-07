@@ -2623,11 +2623,13 @@ async function testSharedWorld(): Promise<void> {
         { id: 'fol', name: 'Plans', mimeType: 'application/vnd.google-apps.folder', ...times },
         { id: 'doc', name: 'Budget', mimeType: 'application/vnd.google-apps.document', ...times },
         { id: 'own', name: 'Diary', mimeType: 'text/plain', ...times },
+        { id: 'orphan', name: 'Orphan', mimeType: 'text/plain', ...times },
       ],
       driveParents: [
         { childId: 'fol', parentId: 'root' },
         { childId: 'doc', parentId: 'fol' },
         { childId: 'own', parentId: 'root' },
+        { childId: 'orphan', parentId: 'root' },
       ],
       permissions: [
         ...['fol', 'doc', 'own'].map((id) => ({
@@ -2647,7 +2649,8 @@ async function testSharedWorld(): Promise<void> {
       body: JSON.stringify(rows),
     })
     assert.equal(loaded.status, 200, await loaded.text())
-    for (const who of [ana, ben, eve]) {
+    const integ = 'integ@example.com'
+    for (const who of [ana, ben, eve, integ]) {
       const body = new URLSearchParams({ refresh_token: `default:${who}` })
       assert.equal((await fetch(`${home.endpoint}/token`, { method: 'POST', body })).status, 200)
     }
@@ -2656,6 +2659,12 @@ async function testSharedWorld(): Promise<void> {
     assert.deepEqual(await names(ben), ['Budget', 'Plans'], 'a folder shares what is in it')
     assert.deepEqual(await names(eve), [])
     assert.equal((await as(ben, 'GET', '/drive/v3/files/own')).status, 404)
+    const orphan = await as(integ, 'GET', '/drive/v3/files/orphan?fields=ownedByMe')
+    assert.equal(orphan.body.ownedByMe, true, "an ownerless file is the world's own account's")
+    assert.equal((await as(eve, 'GET', '/drive/v3/files/orphan')).status, 404)
+    const folder = await as(ben, 'GET', '/drive/v3/files/fol?fields=capabilities')
+    const can = obj(folder.body.capabilities)
+    assert.deepEqual([can.canListChildren, can.canEdit, can.canTrash], [true, false, false])
     assert.equal((await as(ben, 'GET', '/v1/documents/doc')).status, 200)
     assert.equal((await as(eve, 'GET', '/v1/documents/doc')).status, 403)
 
@@ -2671,10 +2680,12 @@ async function testSharedWorld(): Promise<void> {
     await fetch(`${home.endpoint}/_kit/clock`, { method: 'POST', body: JSON.stringify({ now }) })
     assert.equal((await as(ben, 'POST', edit, insert)).status, 200)
     assert.equal((await as(ben, 'DELETE', '/drive/v3/files/doc')).status, 403)
+    assert.equal((await as(ben, 'DELETE', '/drive/v3/files/%64oc')).status, 403, 'however spelled')
 
     const { body } = await as(ana, 'GET', '/drive/v3/files/doc?fields=*')
     assert.equal(obj(body.lastModifyingUser).displayName, 'Ben Low')
     assert.equal(body.ownedByMe, true)
+    assert.equal(body.shared, true, "shared through its folder's domain permission")
     assert.ok(String(body.modifiedTime) >= now, `on the kit's clock: ${String(body.modifiedTime)}`)
     const made = await as(ben, 'POST', '/drive/v3/files', { name: 'Notes', mimeType: 'text/plain' })
     assert.equal(made.status, 200)
@@ -2692,6 +2703,36 @@ async function testSharedWorld(): Promise<void> {
     const reader = { role: 'reader', type: 'user', emailAddress: ben }
     assert.equal((await as(ana, 'POST', `/drive/v3/files/${anas}/permissions`, reader)).status, 200)
     assert.equal((await copyTo(anas, benSheet)).status, 200, 'reading the source is enough')
+    const sneak = `/v4/spreadsheets/${anas}/values/Sheet1!A1:copyTo?valueInputOption=RAW`
+    assert.equal(
+      (await as(ben, 'PUT', sneak, { values: [['x']] })).status,
+      403,
+      'a write is no copy',
+    )
+
+    const tabs = async (sheets: JsonValue[]): Promise<{ status: number; body: Obj }> =>
+      as(ana, 'POST', '/v4/spreadsheets', { properties: { title: 'tabs' }, sheets })
+    const titled = await tabs([
+      { properties: { title: 'Sheet2' } },
+      { properties: {} },
+      { properties: { title: '' } },
+    ])
+    const props = (made: Obj): Obj[] => arr(made.sheets).map((one) => obj(obj(one).properties))
+    assert.deepEqual(
+      props(titled.body).map((one) => one.title),
+      ['Sheet2', 'Sheet3', 'Sheet4'],
+      'a tab with no title takes a name no other tab holds',
+    )
+    const kept = await tabs([
+      { properties: { sheetId: 42, title: 'A' } },
+      { properties: { title: 'B' } },
+    ])
+    assert.deepEqual(
+      props(kept.body).map((one) => one.sheetId),
+      [42, 1],
+    )
+    const twice = await tabs([{ properties: { title: 'A' } }, { properties: { title: 'A' } }])
+    assert.equal(twice.status, 400)
 
     const token = String(
       (await as(ana, 'GET', '/drive/v3/changes/startPageToken')).body.startPageToken,

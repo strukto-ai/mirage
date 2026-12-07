@@ -75,14 +75,19 @@ export interface RouteOpts {
 // true of every route today, and it is checked rather than trusted. Cached,
 // such a mutation would survive in a world that never reaches the file, so a
 // mismatch evicts as well as complaining.
-function stateful(method: string, handler: KitHandler<GwsState>, write: boolean): KitHandler<C> {
+function stateful(
+  method: string,
+  path: string,
+  handler: KitHandler<GwsState>,
+  write: boolean,
+): KitHandler<C> {
   return async (ctx: Ctx<C>): Promise<Reply> => {
     const st = await withState(ctx.sql, ctx.tenant, () => loadState(ctx.sql, ctx.tenant))
     // Set beside the handler, which runs to its end before another request's.
     st.viewer = KEY_HOLDER.exec(header(ctx.headers, 'authorization'))?.[1]
     st.clock = ctx.clock.running ? ctx.clock : undefined
     const named = ctx.params.id ?? ctx.params.target ?? ''
-    const refused = refuseAccess(st, method, ctx.url.pathname, named, write)
+    const refused = refuseAccess(st, method, path, named, write)
     if (refused !== null) return refused
     const before = write ? 0 : fingerprint(st)
     try {
@@ -166,7 +171,7 @@ export function route(
     path,
     pattern: new RegExp(`^${body}$`),
     params,
-    handler: stateful(method.toUpperCase(), handler, write),
+    handler: stateful(method.toUpperCase(), path, handler, write),
     write,
   }
 }

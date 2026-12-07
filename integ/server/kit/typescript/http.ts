@@ -320,12 +320,25 @@ function faultsEndpoint<C extends MinimalClient>(
   return { status: 200, body: { plans: faults.report() } }
 }
 
+// A kit endpoint's body, or undefined where it is not JSON, which the endpoint
+// answers 400 as the caller's mistake, the way /reset answers one.
+function endpointBody(raw: Buffer): JsonValue | undefined {
+  try {
+    return parseBody(raw)
+  } catch (err: unknown) {
+    if (!(err instanceof SyntaxError)) throw err
+    return undefined
+  }
+}
+
 // POST {"now": <an ISO time>} sets the tenant's clock running from then.
 function clockEndpoint(clock: Clock, method: string, raw: Buffer): Reply {
   if (method !== 'POST') {
     return { status: 405, body: { error: 'method_not_allowed', method, path: CLOCK_PATH } }
   }
-  const now = Date.parse(String((parseBody(raw) as { now?: JsonValue }).now))
+  const body = endpointBody(raw)
+  const given = body !== null && typeof body === 'object' && !Array.isArray(body) ? body.now : null
+  const now = typeof given === 'string' ? Date.parse(given) : Number.NaN
   if (Number.isNaN(now)) {
     return { status: 400, body: { error: 'bad_clock', message: 'the body is {"now": <ISO time>}' } }
   }
@@ -345,12 +358,15 @@ async function rowsEndpoint<C extends MinimalClient>(
   if (method !== 'PUT') {
     return { status: 405, body: { error: 'method_not_allowed', method, path: ROWS_PATH } }
   }
-  const rows = parseBody(raw)
+  const rows = endpointBody(raw)
   if (typeof rows !== 'object' || rows === null || Array.isArray(rows)) {
     return { status: 400, body: { error: 'bad_rows', message: 'the body is {<table>: [<row>]}' } }
   }
   try {
-    return { status: 200, body: await replaceRows(rt.fake, rt.pool, run, tenant, rows) }
+    const seeded = await replaceRows(rt.fake, rt.pool, run, tenant, rows)
+    // Its rows are the tenant's world now, served as a seeded one's are.
+    rt.state(run).markSeeded(tenant)
+    return { status: 200, body: seeded }
   } catch (err: unknown) {
     if (!(err instanceof SeedError)) throw err
     return { status: 400, body: { error: 'bad_rows', message: err.message } }

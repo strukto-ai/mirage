@@ -89,6 +89,25 @@ export function deleteOrder(dmmf: Dmmf): string[] {
   return placed.reverse()
 }
 
+// Every row of the models `only` names, for a fake with no tenant column,
+// whose every row is its one world's.
+export async function clearTables(
+  db: unknown,
+  dmmf: Dmmf,
+  only: readonly string[],
+): Promise<number> {
+  const client = db as DeleteClient
+  let removed = 0
+  for (const name of deleteOrder(dmmf)) {
+    if (!only.includes(name)) continue
+    const model = dmmf.datamodel.models.find((m) => m.name === name)!
+    removed += await client.$executeRawUnsafe(
+      `DELETE FROM ${identifier(model.dbName ?? model.name)}`,
+    )
+  }
+  return removed
+}
+
 // Driven by the DMMF, not by a per-fake list, for the same reason the seeder
 // is: a model added to a schema is cleared without anyone remembering to say so.
 // `only` keeps the delete to the models it names.

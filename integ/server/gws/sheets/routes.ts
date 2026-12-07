@@ -19,7 +19,9 @@ import { may } from '../drive/access.ts'
 import { createDriveItem, touchNative } from '../drive/item.ts'
 import type { C } from '../store/client.ts'
 import type { GwsState } from '../store/state.ts'
-import { asGrid, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
+import type { SheetTab } from '../store/types.ts'
+import { asGrid, asNum, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
+import type { JsonObj } from '../wire/json.ts'
 import { SHEET_MIME } from '../wire/mime.ts'
 import { NOT_FOUND, googleError, idVerbOf, ok, unknownRoute, verbOf } from '../wire/reply.ts'
 import type { Ctx } from '../../kit/typescript/index.ts'
@@ -188,6 +190,47 @@ function putValues(ctx: GwsCtx): Reply {
   })
 }
 
+// The tabs a new spreadsheet asks for, each keeping the id and title it gives.
+// A tab with no title, or an empty one, takes the first `SheetN` no other tab
+// holds, and a tab with no id the first number no other tab holds; two tabs
+// giving one title or one id are refused, as Sheets refuses them.
+function askedTabs(asked: JsonObj[]): SheetTab[] | Reply {
+  const props = asked.map((one) => asObj(one.properties))
+  const titles = props.map((one) => asStr(one.title) || undefined)
+  const ids = props.map((one) => asNum(one.sheetId))
+  for (const [i, title] of titles.entries()) {
+    if (title !== undefined && titles.indexOf(title) !== i) {
+      return googleError(
+        400,
+        `Invalid sheets[${String(i)}]: A sheet with the name "${title}" already exists. Please enter another name.`,
+        'INVALID_ARGUMENT',
+      )
+    }
+  }
+  for (const [i, id] of ids.entries()) {
+    if (id !== undefined && ids.indexOf(id) !== i) {
+      return googleError(
+        400,
+        `Invalid sheets[${String(i)}]: Sheet with id ${String(id)} already exists.`,
+        'INVALID_ARGUMENT',
+      )
+    }
+  }
+  const takenTitles = new Set(titles.filter((title) => title !== undefined))
+  const takenIds = new Set(ids.filter((id) => id !== undefined))
+  return props.map((_, i) => {
+    let title = titles[i]
+    for (let n = i + 1; title === undefined; n += 1) {
+      if (!takenTitles.has(`Sheet${String(n)}`)) title = `Sheet${String(n)}`
+    }
+    takenTitles.add(title)
+    let id = ids[i]
+    for (let n = i; id === undefined; n += 1) if (!takenIds.has(n)) id = n
+    takenIds.add(id)
+    return newTab(id, title)
+  })
+}
+
 export function sheetsRoutes(): KitRoute<C>[] {
   return [
     route(
@@ -206,10 +249,12 @@ export function sheetsRoutes(): KitRoute<C>[] {
         )
         const sheet = ctx.db.sheets.get(item.id)
         if (sheet === undefined) return NOT_FOUND
-        const named = asObjArr(body.sheets).map((s) => asStr(asObj(s.properties).title))
-        if (named.length > 0) {
-          sheet.tabs = named.map((name, i) => newTab(i, name ?? `Sheet${String(i + 1)}`))
-          sheet.nextSheetId = named.length
+        const asked = asObjArr(body.sheets)
+        if (asked.length > 0) {
+          const tabs = askedTabs(asked)
+          if (!Array.isArray(tabs)) return tabs
+          sheet.tabs = tabs
+          sheet.nextSheetId = Math.max(...tabs.map((tab) => tab.sheetId)) + 1
         }
         return ok(fmtSpreadsheet(sheet, item.id))
       },

@@ -20,6 +20,14 @@ import { driveError, fileNotFound, googleError } from '../wire/reply.ts'
 // Each lets its holder do what the ones before it do too.
 const ROLES = ['reader', 'commenter', 'writer', 'owner']
 
+// An item's permissions, with the world's own account as its owner where none
+// is stored: what a call naming no person made is that account's.
+function grants(st: GwsState, item: DriveItem): Permission[] {
+  if (item.permissions.some((permission) => permission.role === 'owner')) return item.permissions
+  const owner = st.defaultAccount().emailAddress
+  return [...item.permissions, { id: '', role: 'owner', type: 'user', emailAddress: owner }]
+}
+
 function reaches(permission: Permission, viewer: string): boolean {
   if (permission.type === 'anyone') return true
   if (permission.type === 'domain') return viewer.endsWith(`@${permission.domain ?? ''}`)
@@ -37,7 +45,7 @@ export function may(st: GwsState, item: DriveItem, role: string): boolean {
   let at: DriveItem | undefined = item
   while (at !== undefined && !seen.has(at.id)) {
     seen.add(at.id)
-    const held = at.permissions
+    const held = grants(st, at)
       .filter((permission) => reaches(permission, viewer))
       .map((permission) => ROLES.indexOf(permission.role))
     const most = at === item ? ROLES.indexOf('owner') : ROLES.indexOf('writer')
@@ -57,7 +65,7 @@ export function audienceOf(st: GwsState, item: DriveItem): Permission[] | undefi
   let at: DriveItem | undefined = item
   while (at !== undefined && !seen.has(at.id)) {
     seen.add(at.id)
-    out.push(...at.permissions)
+    out.push(...grants(st, at))
     at = st.files.get(at.parents[0] ?? '')
   }
   return out
@@ -79,22 +87,25 @@ export function notAllowed(id: string): Reply {
   )
 }
 
+// The routes that copy the file they name, which reading it is enough for.
+const COPIES = ['/drive/v3/files/:id/copy', '/v4/spreadsheets/:id/sheets/:sheet']
+
 /** What a request is answered when its person may not do it to the file its
- * path names, or null. */
+ * route names, or null. `route` is the matched route's own path, never the
+ * request's, so how the request spells the file changes nothing. */
 export function refuseAccess(
   st: GwsState,
   method: string,
-  path: string,
+  route: string,
   named: string,
   write: boolean,
 ): Reply | null {
   const item = st.files.get(named.split(':')[0] ?? '')
   if (item === undefined) return null
-  const removes = method === 'DELETE' && path === `/drive/v3/files/${item.id}`
-  // A copy reads its source, whichever API makes it.
-  const changes = write && !path.endsWith('/copy') && !path.endsWith(':copyTo')
+  const removes = method === 'DELETE' && route === '/drive/v3/files/:id'
+  const changes = write && !(method === 'POST' && COPIES.includes(route))
   if (may(st, item, removes ? 'owner' : changes ? 'writer' : 'reader')) return null
-  if (!path.includes('/drive/')) {
+  if (!route.includes('/drive/')) {
     return googleError(403, 'The caller does not have permission', 'PERMISSION_DENIED')
   }
   return may(st, item, 'reader') ? notAllowed(item.id) : fileNotFound(item.id)

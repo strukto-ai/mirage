@@ -15,7 +15,7 @@
 import { Prisma, PrismaClient } from '../../generated/outlook/index.js'
 import type { Dmmf, Fake } from '../kit/typescript/index.ts'
 import { config, type C } from './config.ts'
-import { forgetCounters } from './imap.ts'
+import { advanceCounters, forgetCounters } from './imap.ts'
 import { outlookRoutes } from './routes.ts'
 
 // The fixture is the mailbox: its folders (a child folder names its parent),
@@ -33,4 +33,5 @@ export const outlookFake: Fake<C> = {
   },
   routes: outlookRoutes,
   afterReset: (_db, tenants, sql) => forgetCounters(sql, tenants),
+  afterRows: (_db, tenants, sql) => advanceCounters(sql, tenants),
 }

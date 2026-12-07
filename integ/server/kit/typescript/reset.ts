@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { clearTenants } from './clear.ts'
+import { clearTables, clearTenants } from './clear.ts'
 import { ResetBodyError } from './errors.ts'
 import { DEFAULT_FIXTURE, DEFAULT_FIXTURE_ROOT, loadFixture } from './fixture.ts'
 import { planFixture, rootModel, seedFixture, writePlan } from './seed.ts'
@@ -205,8 +205,11 @@ interface Transacting {
 }
 
 // A tenant's rows of the tables `rows` names, spelled as a fixture spells them,
-// in place of what those tables held. Every other table keeps its own, so
-// callers that each hold a part of one world load it in any order.
+// in place of what those tables held, and of the tables its rows nest children
+// in, which those children replace too. Every other table keeps its own, so
+// callers that each hold a part of one world load it in any order. A row
+// naming another tenant is refused; a fake with no tenant column has its
+// tables replaced whole.
 export async function replaceRows<C extends MinimalClient>(
   fake: Fake<C>,
   pool: ClientPool<C>,
@@ -215,16 +218,19 @@ export async function replaceRows<C extends MinimalClient>(
   rows: Record<string, JsonValue>,
 ): Promise<Record<string, number>> {
   const { dmmf, seedRoots: roots = {} } = fake
+  const { tenantKind } = fake.config
   const db = pool.client(run)
-  const models = Object.keys(rows).map((key) => rootModel(dmmf, key, roots).name)
   // Checked whole before anything goes, then cleared and written as one
   // transaction: a bad row leaves the tables as they were.
-  const plan = planFixture(rows, { dmmf, tenant, tenantKind: fake.config.tenantKind, roots })
+  const plan = planFixture(rows, { dmmf, tenant, tenantKind, roots, sameTenant: true })
+  const named = Object.keys(rows).map((key) => rootModel(dmmf, key, roots).name)
+  const models = [...new Set([...named, ...Object.keys(plan.counts)])]
   const client = db as unknown as Transacting
   try {
     return await client.$transaction(
       async (tx) => {
-        await clearTenants(tx, dmmf, [tenant], models)
+        if (tenantKind === 'none') await clearTables(tx, dmmf, models)
+        else await clearTenants(tx, dmmf, [tenant], models)
         return await writePlan(tx, plan)
       },
       { maxWait: ROWS_TX_MS, timeout: ROWS_TX_MS },

@@ -45,6 +45,7 @@ export async function runClockTests(): Promise<void> {
     assert.ok(later >= 0 && later < 60_000, `it runs on from the time saved: ${String(later)}`)
 
     assert.equal((await set({ now: 'soon' })).status, 400)
+    assert.equal((await set(null)).status, 400, 'a body that is not an object')
     assert.equal((await set({ now }, 'PUT')).status, 405)
     await runtime.reset({ run: 'a', tenants: ['s1'] })
     assert.equal(clock().running, false)
