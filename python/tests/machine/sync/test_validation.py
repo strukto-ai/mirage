@@ -11,14 +11,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Sequence
+from pathlib import Path
+
 import pytest
 
 from mirage import MountMode, Workspace
 from mirage.machine.sync import check_mount_sync
-from mirage.machine.sync.validation import validate_sync_profile
+from mirage.machine.sync.validation import (
+    activate_sync_driver,
+    validate_mounted_sync,
+    validate_sync_backings,
+    validate_sync_profile,
+    validate_sync_storage,
+)
 from mirage.policy.profile import SessionProfile
 from mirage.vfs.ram.ram import RAMVFS
-from mirage.vfs.sql import SqlVFS
+from mirage.vfs.sql import PostgresSqlDriver, SqliteDriver, SqlVFS
+from mirage.vfs.sql.types import SqlDialect, SqlRow, SqlStatement, SqlValue
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.snapshot.state import to_state_dict
 
@@ -189,3 +199,148 @@ async def test_public_snapshot_restore_refuses_conflicting_sync(
             )
     finally:
         await vfs.close()
+
+
+def test_sync_validation_rejects_subroots_and_postgres(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(
+        ValueError, match="sync requires SQL storage rooted at '/'"
+    ):
+        validate_sync_storage("/work", {"path": "work.db", "root": "/sub"})
+    validate_sync_storage("/work", {"path": "work.db", "root": "/"})
+    validate_sync_storage(
+        "/work", {"path": "work.db", "root": {"from": "env", "ref": "ROOT"}}
+    )
+
+    subroot = SqlVFS(path=str(tmp_path / "sub.db"), root="/nested")
+    try:
+        with pytest.raises(
+            ValueError, match="sync requires SQL storage rooted at '/'"
+        ):
+            validate_mounted_sync("/work", subroot)
+    finally:
+        subroot.accessor.driver.close()
+
+    pg = PostgresSqlDriver("postgresql://127.0.0.1:5432/app")
+    with pytest.raises(ValueError, match="sync requires SQLite storage"):
+        validate_sync_storage("/work", {"driver": pg})
+    with pytest.raises(ValueError, match="sync requires SQLite storage"):
+        validate_mounted_sync("/work", SqlVFS(driver=pg))
+
+
+@pytest.mark.asyncio
+async def test_activate_sync_driver_and_validate_backings(
+    tmp_path: Path,
+) -> None:
+    class BaseFakeDriver:
+        location = str(tmp_path / "fake.db")
+        dialect = SqlDialect.SQLITE
+        exclusive = True
+
+        def query(
+            self, sql: str, params: Sequence[SqlValue] = ()
+        ) -> list[SqlRow]:
+            return []
+
+        def batch(self, statements: Sequence[SqlStatement]) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    class MissingDialectDriver:
+        location = str(tmp_path / "fake.db")
+        exclusive = True
+
+        def query(
+            self, sql: str, params: Sequence[SqlValue] = ()
+        ) -> list[SqlRow]:
+            return []
+
+        def batch(self, statements: Sequence[SqlStatement]) -> None:
+            return None
+
+        def sync(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    class AsyncSyncDriver(BaseFakeDriver):
+        async def sync(self) -> None:
+            return None
+
+    class BadReturnSyncDriver(BaseFakeDriver):
+        def sync(self) -> object:
+            return "not-none"
+
+    class NonExclusiveDriver(BaseFakeDriver):
+        exclusive = False
+
+        def sync(self) -> None:
+            return None
+
+    with pytest.raises(ValueError, match="sync requires SQLite storage"):
+        await activate_sync_driver("/work", MissingDialectDriver())
+    with pytest.raises(ValueError, match="synchronous driver sync\\(\\)"):
+        await activate_sync_driver("/work", BaseFakeDriver())
+    with pytest.raises(ValueError, match="synchronous driver sync\\(\\)"):
+        await activate_sync_driver("/work", AsyncSyncDriver())
+    with pytest.raises(
+        ValueError, match="driver sync\\(\\) confirmation must return None"
+    ):
+        await activate_sync_driver("/work", BadReturnSyncDriver())
+    with pytest.raises(ValueError, match="exclusive SQLite driver"):
+        await activate_sync_driver("/work", NonExclusiveDriver())
+    with pytest.raises(ValueError, match="persistent SQL storage"):
+        await activate_sync_driver("/work", SqliteDriver())
+
+    plain = SqliteDriver(str(tmp_path / "plain.db"))
+    try:
+        with pytest.raises(
+            RuntimeError, match="requires exclusive owner mode"
+        ):
+            await activate_sync_driver("/work", plain)
+    finally:
+        plain.close()
+
+    owner = SqliteDriver(str(tmp_path / "ok.db"), owner=True)
+    try:
+        assert await activate_sync_driver("/work", owner) is owner
+        assert owner.exclusive is True
+    finally:
+        owner.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        await activate_sync_driver("/work", owner)
+
+    shared_path = str(tmp_path / "shared.db")
+    other_path = str(tmp_path / "other.db")
+    shared_vfs = SqlVFS(path=shared_path)
+    alias_vfs = SqlVFS(path=shared_path, root="/sub")
+    other_vfs = SqlVFS(path=other_path)
+    lifecycle = check_mount_sync("lifecycle")
+    try:
+        validate_sync_backings(
+            {"/work": shared_vfs, "/data": other_vfs},
+            {"/work": lifecycle},
+        )
+        with pytest.raises(
+            ValueError, match="share a synced SQL database backing"
+        ):
+            validate_sync_backings(
+                {"/a": shared_vfs, "/b": alias_vfs},
+                {"/a": lifecycle, "/b": lifecycle},
+            )
+        with pytest.raises(
+            ValueError,
+            match="shares a SQL database backing with synced mount '/work'",
+        ):
+            validate_sync_backings(
+                {"/work": shared_vfs, "/alias": alias_vfs},
+                {"/work": lifecycle},
+            )
+    finally:
+        await shared_vfs.close()
+        await alias_vfs.close()
+        await other_vfs.close()

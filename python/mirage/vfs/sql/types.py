@@ -79,3 +79,18 @@ class SqlDriver(Protocol):
         ...
 
     def close(self) -> None: ...
+
+
+class SyncSqlDriver(SqlDriver, Protocol):
+    """A ``SqlDriver`` with a required durability confirmation barrier.
+
+    Sync-activated mounts require this surface so callers can wait until
+    prior committed batches are durable before exposing state or
+    acknowledging a guest. Synchronous, as ``SqlDriver`` is, and called
+    through the accessor's off-loop adapter. Mirrors TypeScript's
+    ``SyncSqlDriver``.
+    """
+
+    def sync(self) -> None:
+        """Confirm that all prior committed batches are durable on storage."""
+        ...

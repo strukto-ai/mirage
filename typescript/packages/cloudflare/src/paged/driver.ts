@@ -18,9 +18,11 @@ import {
   type SqlRow,
   type SqlStatement,
   type SqlValue,
+  type SyncSqlDriver,
 } from '@struktoai/mirage-core/vfs/sql/types'
-import type { DurableObjectStorageLike } from '../sql.ts'
+import type { DurableObjectStorageLike, DurableObjectSyncStorageLike } from '../sql.ts'
 import { PagedDatabase } from './database.ts'
+import { DEFAULT_PAGE_LOG_TABLE, pageLogTableName } from './log.ts'
 
 // A turn of the event loop is due after this many statements, or sooner once
 // the statements since the last turn carried this many bytes of BLOBs, and
@@ -31,6 +33,8 @@ const SLOW_STRETCH_MS = 300
 
 /** How a paged driver is opened. */
 export interface PagedSqlOptions {
+  /** Optional isolated namespace so one Durable Object can host independent paged databases. */
+  readonly namespace?: string
   /** The SQLite build to run, for a bundler that cannot import the packaged one. */
   readonly wasm?: WebAssembly.Module
   /** The most bytes of the storage's rows kept in memory; 8 MB when unset. */
@@ -41,21 +45,23 @@ export interface PagedSqlOptions {
   readonly pageCacheBytes?: number
 }
 
-// The storages a driver is open on: two would each write rows the other
-// knows nothing of.
-const opened = new WeakSet<DurableObjectStorageLike>()
+interface StorageState {
+  readonly label: string
+  readonly tables: Set<string>
+}
 
-// One location a storage, as `DurableObjectSqlDriver` labels its own: the
-// database inside is not the storage's, so it takes another name.
-const labels = new WeakMap<DurableObjectStorageLike, string>()
+// One state entry per backing SQLite storage (keyed on `storage.sql` so two
+// wrapper facades over the same Durable Object SQL share one guard and label).
+const storages = new WeakMap<object, StorageState>()
 let labelled = 0
-function labelOf(storage: DurableObjectStorageLike): string {
-  let label = labels.get(storage)
-  if (label === undefined) {
-    label = `durable-object-paged#${String(++labelled)}`
-    labels.set(storage, label)
+
+function stateOf(storage: DurableObjectStorageLike): StorageState {
+  let state = storages.get(storage.sql)
+  if (state === undefined) {
+    state = { label: `durable-object-paged#${String(++labelled)}`, tables: new Set() }
+    storages.set(storage.sql, state)
   }
-  return label
+  return state
 }
 
 /**
@@ -89,6 +95,12 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
       return { toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() }
     },
   }
+  /**
+   * Flush uncommitted pages to Durable Object storage and wait for outer
+   * storage confirmation (`ctx.storage.sync()`). Defined only when the
+   * backing storage exposes `sync()`.
+   */
+  readonly sync?: () => Promise<void>
   private statements = 0
   private budget = TURN_STATEMENTS
   private blobBytes = 0
@@ -98,31 +110,58 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
 
   private constructor(
     private readonly database: PagedDatabase,
-    private readonly storage: DurableObjectStorageLike,
+    private readonly state: StorageState,
+    private readonly table: string,
     readonly location: string,
-  ) {}
+    confirm?: () => Promise<void>,
+  ) {
+    if (confirm !== undefined) {
+      this.sync = async (): Promise<void> => {
+        if (this.closed) throw new Error('the paged database is closed')
+        this.flush()
+        await confirm()
+      }
+    }
+  }
 
   /**
    * Open the database a Durable Object's storage holds, made when it holds none.
    *
    * @param storage the object's `ctx.storage`.
-   * @param options the SQLite build and the memory the driver may hold.
-   * @throws when a driver is open on `storage` already.
+   * @param options the namespace, SQLite build, and memory limits.
+   * @throws when a driver is already open on `storage` for the same namespace.
    */
+  static open(
+    storage: DurableObjectSyncStorageLike,
+    options?: PagedSqlOptions,
+  ): Promise<DurableObjectPagedSqlDriver & SyncSqlDriver>
+  static open(
+    storage: DurableObjectStorageLike,
+    options?: PagedSqlOptions,
+  ): Promise<DurableObjectPagedSqlDriver>
   static async open(
     storage: DurableObjectStorageLike,
     options: PagedSqlOptions = {},
   ): Promise<DurableObjectPagedSqlDriver> {
-    if (opened.has(storage)) {
-      throw new Error('a paged sql driver is already open on this storage: close it first')
+    const snapshot: PagedSqlOptions = { ...options }
+    const table = pageLogTableName(snapshot.namespace)
+    const state = stateOf(storage)
+    if (state.tables.has(table)) {
+      const scope = snapshot.namespace === undefined ? '' : ` for namespace "${snapshot.namespace}"`
+      throw new Error(`a paged sql driver${scope} is already open on this storage: close it first`)
     }
-    opened.add(storage)
+    const location = table === DEFAULT_PAGE_LOG_TABLE ? state.label : `${state.label}:${table}`
+    const confirm =
+      typeof storage.sync === 'function'
+        ? (): Promise<void> => (storage as DurableObjectSyncStorageLike).sync()
+        : undefined
+    state.tables.add(table)
     try {
-      const wasm = options.wasm ?? (await import('./wasm.ts')).default
-      const database = await PagedDatabase.open(storage, wasm, options)
-      return new DurableObjectPagedSqlDriver(database, storage, labelOf(storage))
+      const wasm = snapshot.wasm ?? (await import('./wasm.ts')).default
+      const database = await PagedDatabase.open(storage, wasm, { ...snapshot, table })
+      return new DurableObjectPagedSqlDriver(database, state, table, location, confirm)
     } catch (e) {
-      opened.delete(storage)
+      state.tables.delete(table)
       throw e
     }
   }
@@ -167,7 +206,7 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
     try {
       this.database.close()
     } finally {
-      opened.delete(this.storage)
+      this.state.tables.delete(this.table)
     }
     return Promise.resolve()
   }

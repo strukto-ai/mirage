@@ -12,12 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { toHex } from '@struktoai/mirage-core/utils/hex'
 import type { DurableObjectStorageLike } from '../sql.ts'
 
 /** The bytes one page of the database inside holds. */
 export const PAGE_BYTES = 4096
 
-const TABLE = 'mirage_page_log'
+/** Default backing table name when no namespace is set. */
+export const DEFAULT_PAGE_LOG_TABLE = 'mirage_page_log'
+const MAX_NAMESPACE_BYTES = 256
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+const encoder = new TextEncoder()
 const MAGIC = 0x344c4750
 // A row's head: the magic, the commit it belongs to, its part of that commit,
 // its flags, how many pages it holds, the database's size in pages, then one
@@ -27,8 +32,35 @@ const FINAL = 1
 // A row cache key is the row's id and a column of it.
 const KEY_COLUMNS = 128
 
+/**
+ * Derive an isolated, collision-free SQLite table name for a paged database namespace.
+ *
+ * Omitting `namespace` returns the default `mirage_page_log` table. Any
+ * non-empty well-formed Unicode string maps injectively via lowercase UTF-8
+ * hex so distinct namespaces never collide under SQLite's case-insensitive
+ * identifiers.
+ */
+export function pageLogTableName(namespace?: string): string {
+  if (namespace === undefined) return DEFAULT_PAGE_LOG_TABLE
+  if (namespace.length === 0) {
+    throw new Error('paged sql namespace must not be empty')
+  }
+  if (LONE_SURROGATE.test(namespace)) {
+    throw new Error('paged sql namespace must be well-formed Unicode')
+  }
+  const bytes = encoder.encode(namespace)
+  if (bytes.byteLength > MAX_NAMESPACE_BYTES) {
+    throw new Error(`paged sql namespace exceeds ${String(MAX_NAMESPACE_BYTES)} UTF-8 bytes`)
+  }
+  return `${DEFAULT_PAGE_LOG_TABLE}_ns_${toHex(bytes)}`
+}
+
 /** How a page log is laid out and how much memory it may hold. */
 export interface PageLogOptions {
+  /** Optional isolated namespace so one Durable Object can host independent paged databases. */
+  readonly namespace?: string
+  /** Pre-validated backing table name, when already derived by the caller. */
+  readonly table?: string
   /** The most bytes of rows read back that stay in memory. */
   readonly cacheBytes?: number
   /** The most bytes of changed pages held before the oldest are written out. */
@@ -64,13 +96,13 @@ interface ReadRun {
   width: number
 }
 
-function bytesOf(value: unknown): Uint8Array {
+function bytesOf(value: unknown, table: string): Uint8Array {
   if (value instanceof Uint8Array) return value
   if (value instanceof ArrayBuffer) return new Uint8Array(value)
   if (ArrayBuffer.isView(value)) {
     return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
   }
-  throw new Error(`${TABLE} holds a value that is not a BLOB`)
+  throw new Error(`${table} holds a value that is not a BLOB`)
 }
 
 /**
@@ -88,6 +120,7 @@ export class PageLog {
   /** The database's size in pages, changes not yet committed included. */
   size = 0
   readonly counts: PageLogCounts = { rowsWritten: 0, rowsDeleted: 0, rowsRead: 0 }
+  private readonly table: string
   private readonly cacheBytes: number
   private readonly spillBytes: number
   private readonly columnPages: number
@@ -135,6 +168,7 @@ export class PageLog {
     private readonly storage: DurableObjectStorageLike,
     options: PageLogOptions = {},
   ) {
+    this.table = options.table ?? pageLogTableName(options.namespace)
     this.cacheBytes = options.cacheBytes ?? 8 << 20
     this.spillBytes = options.spillBytes ?? 6 << 20
     this.columnPages = options.columnPages ?? 5
@@ -149,10 +183,10 @@ export class PageLog {
     this.names = Array.from({ length: this.columns }, (_, i) => `c${String(i)}`)
     const list = this.names.join(', ')
     this.exec(
-      `CREATE TABLE IF NOT EXISTS ${TABLE} (id INTEGER PRIMARY KEY, head BLOB NOT NULL, ${this.names.map((c) => `${c} BLOB`).join(', ')})`,
+      `CREATE TABLE IF NOT EXISTS ${this.table} (id INTEGER PRIMARY KEY, head BLOB NOT NULL, ${this.names.map((c) => `${c} BLOB`).join(', ')})`,
     )
-    this.insertSql = `INSERT INTO ${TABLE} (id, head, ${list}) VALUES (?, ?, ${this.names.map(() => '?').join(', ')})`
-    this.updateSql = `UPDATE ${TABLE} SET head = ?, ${this.names.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`
+    this.insertSql = `INSERT INTO ${this.table} (id, head, ${list}) VALUES (?, ?, ${this.names.map(() => '?').join(', ')})`
+    this.updateSql = `UPDATE ${this.table} SET head = ?, ${this.names.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`
     this.load()
   }
 
@@ -288,7 +322,7 @@ export class PageLog {
 
   private row(id: number): LogRow {
     const row = this.rows.get(id)
-    if (row === undefined) throw new Error(`${TABLE} has no row ${String(id)}`)
+    if (row === undefined) throw new Error(`${this.table} has no row ${String(id)}`)
     return row
   }
 
@@ -301,12 +335,12 @@ export class PageLog {
       size: number
       pages: Uint32Array
     }[] = []
-    for (const r of this.exec(`SELECT id, head FROM ${TABLE} ORDER BY id`)) {
+    for (const r of this.exec(`SELECT id, head FROM ${this.table} ORDER BY id`)) {
       const id = Number(r.id)
-      const head = bytesOf(r.head)
+      const head = bytesOf(r.head, this.table)
       const view = new DataView(head.buffer, head.byteOffset, head.byteLength)
       if (head.byteLength < HEAD_BYTES || view.getUint32(0, true) !== MAGIC) {
-        throw new Error(`${TABLE} row ${String(id)} is not a page log row`)
+        throw new Error(`${this.table} row ${String(id)} is not a page log row`)
       }
       this.nextId = Math.max(this.nextId, id + 1)
       const count = view.getUint32(12, true)
@@ -330,7 +364,7 @@ export class PageLog {
     parsed.sort((a, b) => a.seq - b.seq || a.part - b.part)
     for (const p of parsed) {
       if (p.seq > latest) {
-        this.exec(`DELETE FROM ${TABLE} WHERE id = ?`, [p.id])
+        this.exec(`DELETE FROM ${this.table} WHERE id = ?`, [p.id])
         this.counts.rowsDeleted++
         continue
       }
@@ -432,13 +466,13 @@ export class PageLog {
     const sqlKey = column * KEY_COLUMNS + width
     let sql = this.selects.get(sqlKey)
     if (sql === undefined) {
-      sql = `SELECT ${names.join(', ')} FROM ${TABLE} WHERE id = ?`
+      sql = `SELECT ${names.join(', ')} FROM ${this.table} WHERE id = ?`
       this.selects.set(sqlKey, sql)
     }
     const got = this.exec(sql, [id])[0]
-    if (got === undefined) throw new Error(`${TABLE} has no row ${String(id)}`)
+    if (got === undefined) throw new Error(`${this.table} has no row ${String(id)}`)
     this.counts.rowsRead++
-    const pieces = names.map((name) => bytesOf(got[name]))
+    const pieces = names.map((name) => bytesOf(got[name], this.table))
     for (let k = width - 1; k >= 0; k--) {
       const piece = pieces[k]
       if (piece !== undefined) this.keep(key + k, piece)
@@ -448,7 +482,7 @@ export class PageLog {
     this.runs.push(run)
     if (this.runs.length > 8) this.runs.shift()
     const first = pieces[0]
-    if (first === undefined) throw new Error(`${TABLE} row ${String(id)} lacks a column`)
+    if (first === undefined) throw new Error(`${this.table} row ${String(id)} lacks a column`)
     return first
   }
 
@@ -537,9 +571,9 @@ export class PageLog {
     let moved = 0
     for (const [id, row] of sparse) {
       if (moved >= this.compactStepBytes) break
-      const stored = this.exec(`SELECT head FROM ${TABLE} WHERE id = ?`, [id])[0]
-      if (stored === undefined) throw new Error(`${TABLE} has no row ${String(id)}`)
-      const head = bytesOf(stored.head)
+      const stored = this.exec(`SELECT head FROM ${this.table} WHERE id = ?`, [id])[0]
+      if (stored === undefined) throw new Error(`${this.table} has no row ${String(id)}`)
+      const head = bytesOf(stored.head, this.table)
       const view = new DataView(head.buffer, head.byteOffset, head.byteLength)
       for (let slot = 0; slot < row.count; slot++) {
         const page = view.getUint32(HEAD_BYTES + 4 * slot, true)
@@ -579,7 +613,7 @@ export class PageLog {
     while (this.free.length > this.spareRows) {
       const id = this.free.shift()
       if (id === undefined) break
-      this.exec(`DELETE FROM ${TABLE} WHERE id = ?`, [id])
+      this.exec(`DELETE FROM ${this.table} WHERE id = ?`, [id])
       this.rows.delete(id)
       this.forget(id)
       this.counts.rowsDeleted++

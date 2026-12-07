@@ -12,19 +12,33 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import {
+  activateSyncDriver,
+  validateSyncBackings,
+} from '@struktoai/mirage-core/machine/sync/validation'
+import { checkMountSync } from '@struktoai/mirage-core/machine/sync/config'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { SqlVFS } from '@struktoai/mirage-core/vfs/sql/sql'
 import { SqlWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/sql'
 import { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ObjectStorage, sqliteWasm } from '../../tests/object_storage.ts'
+import type { DurableObjectSyncStorageLike } from '../sql.ts'
 import { DurableObjectPagedSqlDriver, type PagedSqlOptions } from './driver.ts'
 
 const wasm = sqliteWasm()
 const decoder = new TextDecoder()
 
 function open(
+  storage: DurableObjectSyncStorageLike,
+  options?: PagedSqlOptions,
+): Promise<DurableObjectPagedSqlDriver & { sync(): Promise<void> }>
+function open(
   storage: ObjectStorage,
+  options?: PagedSqlOptions,
+): Promise<DurableObjectPagedSqlDriver>
+function open(
+  storage: ObjectStorage | DurableObjectSyncStorageLike,
   options: PagedSqlOptions = {},
 ): Promise<DurableObjectPagedSqlDriver> {
   return DurableObjectPagedSqlDriver.open(storage, { wasm, ...options })
@@ -330,5 +344,252 @@ describe('the paged sql driver of a Durable Object', () => {
       ])
     }).rejects.toThrow('UNIQUE constraint failed: t.a')
     expect(await driver.query('SELECT count(*) AS n FROM t')).toEqual([{ n: 0 }])
+  })
+
+  it('keeps older DurableObjectStorageLike callers compiling and omits sync() without a callable storage.sync', async () => {
+    const legacy = new ObjectStorage()
+    const driver = await open(legacy)
+    try {
+      await driver.query('CREATE TABLE t (a INTEGER PRIMARY KEY)')
+      await driver.batch([{ sql: 'INSERT INTO t VALUES (1)' }])
+      // Legacy storage without sync() fails activation immediately and does not flush.
+      expect(driver.sync).toBeUndefined()
+      await expect(activateSyncDriver('/work', driver)).rejects.toThrow('sync() confirmation')
+      expect(legacy.rowsWritten).toBe(0)
+      // Legacy flush() continues to work synchronously.
+      expect(driver.flush()).toBeGreaterThan(0)
+    } finally {
+      await driver.close()
+    }
+
+    const nullSync = Object.assign(new ObjectStorage(), { sync: null })
+    const nullDriver = await open(nullSync as unknown as ObjectStorage)
+    try {
+      await nullDriver.query('CREATE TABLE t (a INTEGER PRIMARY KEY)')
+      await nullDriver.batch([{ sql: 'INSERT INTO t VALUES (1)' }])
+      expect(nullDriver.sync).toBeUndefined()
+      await expect(activateSyncDriver('/work', nullDriver)).rejects.toThrow('sync() confirmation')
+      expect(nullSync.rowsWritten).toBe(0)
+    } finally {
+      await nullDriver.close()
+    }
+  })
+
+  it('orders flush() before outer storage.sync(), gates ACK on pending confirmation, and propagates failures', async () => {
+    const base = new ObjectStorage()
+    const observedRows: number[] = []
+    let failSync = false
+    let holdNext = false
+    let releasePending: (() => void) | null = null
+    const confirmable: ObjectStorage & DurableObjectSyncStorageLike = Object.assign(base, {
+      sync(this: ObjectStorage): Promise<void> {
+        if (this !== confirmable) {
+          return Promise.reject(new Error('storage.sync called without storage receiver'))
+        }
+        observedRows.push(this.rowsWritten)
+        if (holdNext) {
+          holdNext = false
+          return new Promise<void>((resolve) => {
+            releasePending = resolve
+          })
+        }
+        if (failSync) return Promise.reject(new Error('outer confirmation failed'))
+        return Promise.resolve()
+      },
+    })
+
+    const driver = await open(confirmable)
+    try {
+      await activateSyncDriver('/work', driver)
+      observedRows.length = 0
+
+      // Flush writes dirty pages to DO storage before outer storage.sync() runs.
+      await lines(driver, ['printf confirmed > /s/f'])
+      await driver.sync()
+      expect(observedRows).toEqual([1])
+
+      // Pending outer confirmation blocks ACK until storage.sync() resolves.
+      await lines(driver, ['printf gated > /s/gate'])
+      let acked = 0
+      holdNext = true
+      const syncPromise = driver.sync().then(() => {
+        acked += 1
+      })
+      await Promise.resolve()
+      expect(acked).toBe(0)
+      expect(observedRows).toEqual([1, 2])
+      ;(releasePending as (() => void) | null)?.()
+      await syncPromise
+      expect(acked).toBe(1)
+
+      // Calling sync() with 0 dirty pages still calls outer storage.sync().
+      observedRows.length = 0
+      await driver.sync()
+      expect(observedRows).toEqual([2])
+
+      // A rejected outer confirmation stops ACK, and retry confirms cleanly.
+      await lines(driver, ['printf second > /s/g'])
+      failSync = true
+      observedRows.length = 0
+      let ackedOnFailure = false
+      await expect(
+        driver.sync().then(() => {
+          ackedOnFailure = true
+        }),
+      ).rejects.toThrow('outer confirmation failed')
+      expect(ackedOnFailure).toBe(false)
+      expect(observedRows).toEqual([3])
+
+      // Retry after outer confirmation recovers still invokes storage.sync() even with 0 dirty pages.
+      failSync = false
+      observedRows.length = 0
+      await driver.sync()
+      expect(observedRows).toEqual([3])
+
+      // If flush fails (e.g. storage refuses write), storage.sync() must not run.
+      await lines(driver, ['head -c 2000000 /dev/zero > /s/big'])
+      confirmable.writesLeft = 0
+      observedRows.length = 0
+      await expect(driver.sync()).rejects.toThrow('the storage refused a write')
+      expect(observedRows).toEqual([])
+    } finally {
+      confirmable.writesLeft = null
+      try {
+        await driver.close()
+      } catch {
+        // Expected: PageLog stays broken after a storage write refusal.
+      }
+    }
+
+    await expect(driver.sync()).rejects.toThrow('the paged database is closed')
+  })
+
+  it('snapshots namespace options before awaiting open and rejects lone surrogates before touching storage', async () => {
+    const storage = new ObjectStorage()
+    await expect(open(storage, { namespace: '\ud800' })).rejects.toThrow('well-formed Unicode')
+    expect(
+      storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table'").toArray(),
+    ).toEqual([])
+
+    const mutable: { wasm: WebAssembly.Module; namespace: string } = { wasm, namespace: '/a' }
+    const opening = DurableObjectPagedSqlDriver.open(storage, mutable)
+    // Mutating caller options mid-open must not redirect the opened database to another namespace.
+    mutable.namespace = '/b'
+    const first = await opening
+    const second = await open(storage, { namespace: '/b' })
+    try {
+      expect(first.location).not.toBe(second.location)
+      await lines(first, ['printf a > /s/f'])
+      await lines(second, ['printf b > /s/f'])
+      first.flush()
+      second.flush()
+    } finally {
+      await first.close()
+      await second.close()
+    }
+    const checkA = await open(storage.restarted(), { namespace: '/a' })
+    const checkB = await open(storage.restarted(), { namespace: '/b' })
+    try {
+      expect(await lines(checkA, ['cat /s/f'])).toBe('a')
+      expect(await lines(checkB, ['cat /s/f'])).toBe('b')
+    } finally {
+      await checkA.close()
+      await checkB.close()
+    }
+  })
+
+  it('isolates multiple per-prefix namespaces on one Durable Object storage', async () => {
+    const storage = new ObjectStorage()
+    const syncCalls: number[] = []
+    const confirmable: ObjectStorage & DurableObjectSyncStorageLike = Object.assign(storage, {
+      sync(): Promise<void> {
+        syncCalls.push(storage.rowsWritten)
+        return Promise.resolve()
+      },
+    })
+
+    await expect(open(confirmable, { namespace: '' })).rejects.toThrow(
+      'namespace must not be empty',
+    )
+    await expect(open(confirmable, { namespace: 'x'.repeat(257) })).rejects.toThrow(
+      'exceeds 256 UTF-8 bytes',
+    )
+
+    const rootDb = await open(confirmable)
+    const workDb = await open(confirmable, { namespace: '/work' })
+    const dataDb = await open(confirmable, { namespace: '/data' })
+
+    try {
+      // Every namespace gets a distinct location and passes sync backing uniqueness checks.
+      expect(new Set([rootDb.location, workDb.location, dataDb.location]).size).toBe(3)
+      validateSyncBackings(
+        new Map([
+          ['/work', new SqlVFS(workDb)],
+          ['/data', new SqlVFS(dataDb)],
+        ]),
+        new Map([
+          ['/work', checkMountSync('lifecycle')],
+          ['/data', checkMountSync('lifecycle')],
+        ]),
+      )
+
+      await expect(open(confirmable)).rejects.toThrow('already open on this storage')
+      await expect(open(confirmable, { namespace: '/work' })).rejects.toThrow(
+        'already open on this storage',
+      )
+      // Two storage facades over the same storage.sql share the same open guard.
+      await expect(
+        DurableObjectPagedSqlDriver.open(
+          {
+            sql: confirmable.sql,
+            transactionSync: <T>(fn: () => T) => confirmable.transactionSync(fn),
+          },
+          { wasm, namespace: '/work' },
+        ),
+      ).rejects.toThrow('already open on this storage')
+
+      // Writes in each namespace stay isolated and can be flushed/synced independently.
+      await lines(rootDb, ['printf default > /s/file'])
+      await lines(workDb, ['printf work-data > /s/file'])
+      await lines(dataDb, ['printf data-only > /s/file'])
+
+      await workDb.sync()
+      await dataDb.sync()
+      await rootDb.sync()
+      expect(syncCalls.length).toBe(3)
+
+      // Closing one namespace releases only that namespace's open guard.
+      const workLocation = workDb.location
+      await workDb.close()
+      await expect(open(confirmable, { namespace: '/data' })).rejects.toThrow(
+        'already open on this storage',
+      )
+      const reopenedWork = await open(confirmable, { namespace: '/work' })
+      try {
+        expect(reopenedWork.location).toBe(workLocation)
+        expect(await lines(reopenedWork, ['cat /s/file'])).toBe('work-data')
+      } finally {
+        await reopenedWork.close()
+      }
+    } finally {
+      await rootDb.close()
+      await workDb.close()
+      await dataDb.close()
+    }
+
+    // Reopening after DO restart preserves each namespace independently.
+    const restarted = confirmable.restarted()
+    const rRoot = await open(restarted)
+    const rWork = await open(restarted, { namespace: '/work' })
+    const rData = await open(restarted, { namespace: '/data' })
+    try {
+      expect(await lines(rRoot, ['cat /s/file'])).toBe('default')
+      expect(await lines(rWork, ['cat /s/file'])).toBe('work-data')
+      expect(await lines(rData, ['cat /s/file'])).toBe('data-only')
+    } finally {
+      await rRoot.close()
+      await rWork.close()
+      await rData.close()
+    }
   })
 })
