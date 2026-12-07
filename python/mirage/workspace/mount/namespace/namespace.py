@@ -209,9 +209,9 @@ class Namespace:
 
     @property
     def clock(self) -> Clock:
-        """The workspace clock, which a file call outside a line records
-        on."""
-        return self._registry.clock
+        """The clock a file call outside a line records on, as a line's
+        records are: the workspace's record clock."""
+        return self._registry.record_clock
 
     def readers(
         self, visibility: Callable[[str | None], Visibility | None]

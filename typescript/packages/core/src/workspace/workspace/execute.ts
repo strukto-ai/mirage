@@ -1432,7 +1432,7 @@ async function runOnLineRuntime(
     records: [],
     mountId: null,
     opLog: env.records,
-    clock: env.registry.clock,
+    clock: env.registry.recordClock,
   }
   const lineRecords = recording.records
   // Joined like the tree's record: a stalled store releases the caller,
@@ -1770,7 +1770,9 @@ async function runParsedLine(
     }
     try {
       execResult = await inLine(async () =>
-        isLine ? recordingScope(runBody, env.records, env.registry.clock) : [await runBody(), []],
+        isLine
+          ? recordingScope(runBody, env.records, env.registry.recordClock)
+          : [await runBody(), []],
       )
       // A record a nested line earned is the line's to report when its
       // own tree earned none (see NestedDecision). A question a gate left

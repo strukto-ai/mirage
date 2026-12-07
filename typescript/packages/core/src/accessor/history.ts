@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Observer } from '../observe/observer.ts'
+import type { Made } from '../utils/dates.ts'
 import { Accessor } from './base.ts'
 
 /**
@@ -25,9 +26,9 @@ import { Accessor } from './base.ts'
 export class HistoryAccessor extends Accessor {
   readonly observer: Observer
   readonly session: string | null
-  readonly made: string
+  readonly made: Made
 
-  constructor(observer: Observer, made: string, session: string | null = null) {
+  constructor(observer: Observer, made: Made, session: string | null = null) {
     super()
     this.observer = observer
     this.made = made

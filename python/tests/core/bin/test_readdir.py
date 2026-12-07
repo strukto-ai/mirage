@@ -18,13 +18,14 @@ from mirage.accessor.bin import BinAccessor
 from mirage.core.bin.readdir import readdir
 from mirage.core.bin.stat import stat
 from mirage.types import PathSpec
+from mirage.utils.dates import Made
 
 
 def _accessor() -> BinAccessor:
     return BinAccessor(
         lambda: ["cat", "ls"],
         lambda n: f"{n} is built into mirage." if n in ("cat", "ls") else None,
-        "2026-11-18T10:00:00Z",
+        Made("2026-11-18T10:00:00Z"),
     )
 
 

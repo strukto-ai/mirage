@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from datetime import datetime, timezone
 
 import pytest
@@ -58,6 +59,50 @@ async def test_system_time_starts_date_file_times_and_jq():
             await _out(ws, "echo '{}' | jq -r 'now|todate'")
             == "2026-03-02T09:01:00Z\n"
         )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_the_workspaces_own_entries_and_history_are_on_its_clock():
+    # The mounts are built before the workspace's clock binds, and a
+    # write records its op before the next line does: none of it may
+    # carry the host's time.
+    ws = _started("2026-03-02T09:00:00Z")
+    try:
+        await ws.shell("touch /data/a")
+        rows = await _out(
+            ws,
+            "stat -c '%n %y' / /data /dev /dev/null /usr/bin /.bash_history",
+        )
+        for row in rows.splitlines():
+            assert " 2026-03-02 09:00:00." in row, row
+        history = await _out(ws, "cat /.bash_history")
+        assert history.split("\n")[:4] == [
+            "#1772442000",
+            "touch /data/a",
+            "#1772442000",
+            "stat -c '%n %y' / /data /dev /dev/null /usr/bin /.bash_history",
+        ]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_vfs_call_records_on_the_workspaces_clock():
+    # A base clock past system_time: a call stamped on it would raise every
+    # later history entry to its time.
+    ws = _started("2026-03-02T09:00:00Z", ManualClock(2_000_000_000))
+    try:
+        await ws.vfs.write("/data/b", b"x")
+        for _ in range(100):
+            events = await ws.observer.events()
+            if any(e.get("path") == "/data/b" for e in events):
+                break
+            await asyncio.sleep(0)
+        await ws.shell("touch /data/a")
+        history = await _out(ws, "cat /.bash_history")
+        assert history.split("\n")[:2] == ["#1772442000", "touch /data/a"]
     finally:
         await ws.close()
 

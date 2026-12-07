@@ -271,6 +271,28 @@ def now_iso() -> str:
     return to_iso_z(system_date())
 
 
+class Made:
+    """When a store or a view was made, the time of what no write dated:
+    a folder's own time, a device's, a view's files. It is taken on its
+    first read, which a line or an op makes on its workspace's system
+    clock, so one built before that clock binds (a mount handed to the
+    workspace, the workspace's own /dev and views) shows the
+    workspace's time, not the host's.
+
+    Args:
+        at (str | None): the time, None to take it on the first read.
+    """
+
+    def __init__(self, at: str | None = None) -> None:
+        self._at = at
+
+    def iso(self) -> str:
+        """The time, as an RFC 3339 string in UTC."""
+        if self._at is None:
+            self._at = now_iso()
+        return self._at
+
+
 def stamp_after(last: int) -> int:
     """Now in nanoseconds since the epoch, or ``last + 1`` when the clock
     has not moved past ``last``.

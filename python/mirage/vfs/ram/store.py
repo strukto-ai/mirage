@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 from typing import Protocol, TypedDict, TypeVar, overload
 
-from mirage.utils.dates import now_iso
+from mirage.utils.dates import Made
 from mirage.utils.key_prefix import sorted_prefix
 from mirage.vfs.capacity import StorageUsage
 
@@ -290,7 +290,7 @@ class RAMStore:
     usage: StorageUsage | None = None
     # When the store was made: the time of a folder no write dated (its
     # root) and of a device it serves.
-    made: str = field(default_factory=now_iso)
+    made: Made = field(default_factory=Made)
     # The time the store's last write landed at, in nanoseconds,
     # through any mount on it.
     stamp: int = 0

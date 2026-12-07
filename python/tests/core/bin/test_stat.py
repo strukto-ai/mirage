@@ -18,13 +18,14 @@ from mirage.accessor.bin import BinAccessor
 from mirage.core.bin.render import render_stub
 from mirage.core.bin.stat import stat
 from mirage.types import FileType, PathSpec
+from mirage.utils.dates import Made
 
 
 def _accessor() -> BinAccessor:
     return BinAccessor(
         lambda: ["ls"],
         lambda n: "ls is built into mirage." if n == "ls" else None,
-        "2026-11-18T10:00:00Z",
+        Made("2026-11-18T10:00:00Z"),
     )
 
 

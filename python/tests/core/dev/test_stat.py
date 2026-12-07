@@ -49,7 +49,7 @@ async def test_fifo_reports_its_stored_attrs(attrs, modified, expected):
         store.modified["/fd/63"] = modified
     s = await stat(RAMAccessor(store), FD)
     assert (s.name, s.type, s.size) == ("63", FileType.FIFO, None)
-    made = {"made": store.made}
+    made = {"made": store.made.iso()}
     assert (s.mode, s.uid, s.gid, s.atime, s.modified) == tuple(
         made.get(v, v) if isinstance(v, str) else v for v in expected
     )

@@ -21,7 +21,7 @@ import { isEnoent, isFsError } from '../../errors/fs.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { DirListing, VFSName } from '../../types.ts'
-import { nowIso } from '../../utils/dates.ts'
+import { Made } from '../../utils/dates.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { BaseVFS } from '../base.ts'
 import { type VFSStateBase } from '../types.ts'
@@ -61,7 +61,7 @@ export class BinViewVFS extends BaseVFS {
     beneath: ((virtual: string) => readonly [BaseVFS, PathSpec] | null) | null = null,
   ) {
     super()
-    this.accessor = new BinAccessor(programs, note, nowIso())
+    this.accessor = new BinAccessor(programs, note, new Made())
     this.leavesName = leaves
     this.beneath = beneath
   }

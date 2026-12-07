@@ -611,9 +611,16 @@ export class Workspace {
       const cliSpec = typeof specOrKey === 'string' ? cliSpecFor(specOrKey) : specOrKey
       this.registry.clis.install(cliName, cliSpec, cliConfig)
     }
+    // What the agent sees as now starts at system_time and ticks with the
+    // workspace clock; credentials, ids and timeouts stay on that clock.
+    this.systemTimeSetting = options.systemTime ?? null
+    this.registry.systemClock =
+      this.systemTimeSetting === null
+        ? null
+        : ShiftedClock.starting(this.clock, parseSystemTime(this.systemTimeSetting))
     this.observer = new Observer(
       stores.observe,
-      this.clock,
+      this.registry.recordClock,
       this.wsId,
       this.processTable.machine.name,
       () => this.processTable.records(),
@@ -672,13 +679,6 @@ export class Workspace {
     // network setting and the process's ceiling.
     this.networkSetting = options.network ?? true
     this.registry.network = networkRule(this.networkSetting)
-    // What the agent sees as now starts at system_time and ticks with the
-    // workspace clock; credentials, ids and timeouts stay on that clock.
-    this.systemTimeSetting = options.systemTime ?? null
-    this.registry.systemClock =
-      this.systemTimeSetting === null
-        ? null
-        : ShiftedClock.starting(this.clock, parseSystemTime(this.systemTimeSetting))
     for (const [prefix, limits] of Object.entries(normalized.commandLimits)) {
       const mount = this.registry.mountForPrefix(prefix)
       for (const [name, limit] of Object.entries(limits)) mount.commandLimits.set(name, limit)
@@ -700,7 +700,7 @@ export class Workspace {
         await this.observer.logOp(rec, sessionId)
       },
       {
-        clock: this.clock,
+        clock: this.registry.recordClock,
         records: this.opLog,
         admitWrite: (write) => this.admitWrite(write),
         openStage: () => this.registry.openStage(),
@@ -1266,7 +1266,7 @@ export class Workspace {
             dispatcher.dispatch,
             this.namespace.readers(() => session.visibility),
             null,
-            { clock: this.clock },
+            { clock: this.registry.recordClock },
           ),
           session: sessionView(session),
           processes: this.sessionProcesses(session),

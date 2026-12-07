@@ -127,7 +127,7 @@ import {
 import { abortable } from '../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import { runWithSystemClock, systemNow } from '../../utils/clock.ts'
-import { nowIso } from '../../utils/dates.ts'
+import { Made, nowIso } from '../../utils/dates.ts'
 import { getExtension } from '../../utils/filetype.ts'
 import {
   hiddenUnder,
@@ -878,9 +878,9 @@ export class Dispatcher {
   private caller: Caller | null = null
   // `made` is when the namespace was made, the time of a folder only it
   // holds; the views a session binds share it.
-  private state: { writers: KeyLock; made: string; landings: LandingMemory | null } = {
+  private state: { writers: KeyLock; made: Made; landings: LandingMemory | null } = {
     writers: new KeyLock(),
-    made: nowIso(),
+    made: new Made(),
     landings: null,
   }
   private static readonly stores = new WeakMap<BaseVFS, number>()
@@ -984,7 +984,7 @@ export class Dispatcher {
         this.namespace.mountPrefixes(),
         this.namespace,
         virtual,
-        this.state.made,
+        this.state.made.iso(),
       )
     }
     return null

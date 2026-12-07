@@ -39,6 +39,29 @@ export function nowIso(): string {
 }
 
 /**
+ * When a store or a view was made, the time of what no write dated: a
+ * folder's own time, a device's, a view's files. It is taken on its first
+ * read, which a line or an op makes on its workspace's system clock, so one
+ * built before that clock binds (a mount handed to the workspace, the
+ * workspace's own /dev and views) shows the workspace's time, not the
+ * host's. Mirrors Python's `Made`.
+ */
+export class Made {
+  private at: string | null
+
+  /** @param at the time, null to take it on the first read. */
+  constructor(at: string | null = null) {
+    this.at = at
+  }
+
+  /** The time, as an RFC 3339 string in UTC. */
+  iso(): string {
+    this.at ??= nowIso()
+    return this.at
+  }
+}
+
+/**
  * Now in nanoseconds since the epoch, or `last + 1` when the clock has not
  * moved past `last`.
  *

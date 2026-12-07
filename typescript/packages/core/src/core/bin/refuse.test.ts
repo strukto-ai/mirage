@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { BinAccessor } from '../../accessor/bin.ts'
+import { Made } from '../../utils/dates.ts'
 import { PathSpec } from '../../types.ts'
 import { refuse } from './refuse.ts'
 
@@ -22,7 +23,7 @@ describe('refuse', () => {
     const accessor = new BinAccessor(
       () => ['ls'],
       () => null,
-      '2026-11-18T10:00:00Z',
+      new Made('2026-11-18T10:00:00Z'),
     )
     const path = new PathSpec({
       virtual: '/usr/bin/ls',

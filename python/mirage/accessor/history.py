@@ -14,6 +14,7 @@
 
 from mirage.accessor.base import Accessor
 from mirage.observe.observer import Observer
+from mirage.utils.dates import Made
 
 
 class HistoryAccessor(Accessor):
@@ -21,9 +22,9 @@ class HistoryAccessor(Accessor):
 
     Args:
         observer (Observer): The workspace's hidden recorder.
-        made (str): when the view was made, its time before any command.
+        made (Made): when the view was made, its time before any command.
     """
 
-    def __init__(self, observer: Observer, made: str) -> None:
+    def __init__(self, observer: Observer, made: Made) -> None:
         self.observer = observer
         self.made = made

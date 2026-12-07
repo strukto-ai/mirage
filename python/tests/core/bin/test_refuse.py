@@ -20,12 +20,13 @@ from mirage.accessor.bin import BinAccessor
 from mirage.core.bin.refuse import refuse
 from mirage.errors.types import ReadOnlyError
 from mirage.types import PathSpec
+from mirage.utils.dates import Made
 
 
 @pytest.mark.asyncio
 async def test_refuse_answers_every_write_as_a_read_only_file_system():
     accessor = BinAccessor(
-        lambda: ["ls"], lambda n: None, "2026-11-18T10:00:00Z"
+        lambda: ["ls"], lambda n: None, Made("2026-11-18T10:00:00Z")
     )
     path = PathSpec(
         virtual="/usr/bin/ls", directory="/usr/bin", vfs_path="/ls"
