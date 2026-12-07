@@ -641,6 +641,17 @@ export function runCgroup(tag: string, nonce: string): string {
   return `${tagCgroup(tag)}/${nonce}`
 }
 
+// Where a synced machine keeps its sync helper and that helper's records,
+// under the managed user's home and outside every replica: the helper's file
+// named by its digest, its private `state/`, the admission file the strict
+// wrapper reads (one line, `open <gen>` or `closed <gen>`, replaced whole),
+// and each bulk transfer as numbered parts no bigger than `SYNC_PART_BYTES`,
+// so a dropped stream resends one part. Mirrors Python's `SYNC_HOME`.
+export const SYNC_HOME = '.mirage/sync'
+export const SYNC_ADMISSION = 'state/admission'
+export const SYNC_TRANSFERS = 'transfers'
+export const SYNC_PART_BYTES = 4 * 1024 * 1024
+
 // Every program runs as a child of this wrapper, which outlives it to say
 // how it ended, since an exec holds on while anything the program started
 // keeps its output open (E2B, msb). Its first word is the `umask` the
