@@ -26,6 +26,8 @@ import { facts, sedGeneric } from './sed.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { Files } from '../../../workspace/files.ts'
+import { parseFlags } from '../../../workspace/executor/command/flags.ts'
+import { lineStream } from '../../../workspace/lookup/constants.ts'
 import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
@@ -320,4 +322,44 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+describe('the stream a sed line runs as on its standard input', () => {
+  it.each([
+    [['s/1/x/']],
+    [['-n', '-e', 'p', '-e', 's/a/b/']],
+    [['-E', '-z', 's/(a)/\\1/']],
+    [['--posix', '-s', '-l', '5', 'l']],
+  ])('is what sed opens there: %j', async (words) => {
+    // A loop's walker runs the stream the handler would open, read off the
+    // same parse, so the two never drift apart.
+    const env = { LC_ALL: 'C.UTF-8' }
+    const open = vi.spyOn(stream, 'openStream')
+    try {
+      const parsed = parseFlags(words, specOf('sed'), 'sed', '/w', env)
+      const ctx = {
+        stdin: null,
+        flags: parsed.flagKwargs,
+        argv: words,
+        env,
+        cwd: PathSpec.fromStrPath('/w'),
+      } as unknown as Context
+      const result = await sedGeneric(parsed.paths, parsed.texts, ctx, noRead)
+      if (result?.[0] != null) await materialize(result[0])
+      const filter = lineStream('sed', words, '/w', env)
+      expect(filter?.requests).toBe(true)
+      expect(open.mock.calls.map(([kind, config]) => [kind, config])).toEqual([
+        [filter?.kind, filter?.config],
+      ])
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it.each([[['p', 'f']], [['-i', 'p']], [['-e', 'p', 'f']], [['-f', 's.sed']], [[]]])(
+    'is none for a line that reads or edits a file: %j',
+    (words) => {
+      expect(lineStream('sed', words, '/', {})).toBeNull()
+    },
+  )
 })

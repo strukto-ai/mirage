@@ -311,6 +311,11 @@ impl Store {
         self.pipe_status.push(status);
     }
 
+    /// A finished pipeline's statuses, a stage's each, as `PIPESTATUS`.
+    pub fn stamp_pipe_statuses(&mut self, statuses: Vec<i32>) {
+        self.pipe_status = statuses;
+    }
+
     /// A scalar written to `PIPESTATUS` before any statement finished: it
     /// stays an ordinary variable, which no later statement updates.
     pub fn keep_pipe_status(&mut self) {

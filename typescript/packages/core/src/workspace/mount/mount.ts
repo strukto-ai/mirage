@@ -684,6 +684,15 @@ export class MountEntry {
     this.prefixIndex = null
   }
 
+  /**
+   * The command every mount shares by this name, which `resolveCommand`
+   * falls back to; null for a name it has none of. Mirrors Python's
+   * `general_command`.
+   */
+  generalCommand(cmdName: string): Command | null {
+    return this.generalCmds.get(cmdName) ?? null
+  }
+
   resolveCommand(cmdName: string, extension: string | null = null): Command | null {
     if (extension !== null && extension !== '') {
       const specific = this.cmds.get(cmdKey(cmdName, extension))

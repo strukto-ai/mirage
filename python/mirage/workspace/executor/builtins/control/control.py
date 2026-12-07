@@ -18,7 +18,7 @@ from typing import Any
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
 from mirage.shell.call_stack import CallStack
-from mirage.shell.console import JobConsole
+from mirage.shell.console import Channel, JobConsole
 from mirage.shell.errors import ExitSignal, ReturnSignal
 from mirage.workspace.executor.builtins.shared import (
     builtin_error,
@@ -154,6 +154,10 @@ async def handle_exit(
         call_stack.function_depth == 0 and not call_stack.paren and not reader
     ):
         raise ExitSignal(code, stderr=err)
+    if sink is not None and err:
+        # The diagnostic goes out before the action writes, as bash's.
+        await sink.emit(Channel.STDERR, err)
+        err = b""
     cleanup = await run_exit_trap(
         execute_fn, session, code, stdin, call_stack, sink
     )

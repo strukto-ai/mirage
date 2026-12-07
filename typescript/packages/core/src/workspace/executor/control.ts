@@ -37,17 +37,18 @@ import {
   type ShellTreeNode,
 } from '../../rs/shell.ts'
 import { type ParsedProgram, ProgramNode, shellNode } from '../../shell/parse/program.ts'
-import type { PathSpec } from '../../types.ts'
+import type { FilterStream, PathSpec } from '../../types.ts'
 import { wordText } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { ExpandHost } from '../expand/node.ts'
+import { lineStream } from '../lookup/constants.ts'
 import { Consumer } from '../lookup/types.ts'
 import { diagnosticStderr } from '../node/diagnostics.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import { envLimit, framesBytes, outsideBytes } from '../session/budget.ts'
 import type { SessionState } from '../session/session.ts'
-import { frame, sessionView, visibleEnv } from '../session/state.ts'
+import { envSnapshot, frame, sessionView, visibleEnv } from '../session/state.ts'
 import { drive } from '../session/task.ts'
 import { ExecutionNode } from '../types.ts'
 import { readReply } from './builtins/read/index.ts'
@@ -470,6 +471,24 @@ class ConstructHost extends ExpandHost {
     return [source, watched, outsideBytes(session) + held]
   }
 
+  /**
+   * The stream a pipeline stage the shell runs itself runs as, when the
+   * command reads nothing but its standard input and may run there as a
+   * mount command, its statement read as the construct's own statements are;
+   * and whether a policy watches the command.
+   */
+  override async stream(
+    name: string,
+    words: readonly string[],
+    node: ShellTreeNode | null,
+  ): Promise<[FilterStream | null, boolean]> {
+    const statement = node === null ? null : this.statement(node)
+    const [admitted, watched] = await this.admitCommand(name, words, statement, Consumer.MOUNT)
+    if (!admitted) return [null, watched]
+    const session = this.session
+    return [lineStream(name, words, session.cwd, envSnapshot(session)), watched]
+  }
+
   /** Read the next line the construct's statements would, when all of it has arrived. */
   override read(): Uint8Array | null {
     const source = statementStdin(this.session, this.stdin, this.bound)
@@ -506,7 +525,7 @@ class ConstructHost extends ExpandHost {
     test: boolean,
     whole: boolean,
     start: number,
-    pending: readonly [number, number | null] | null,
+    pending: readonly [number, readonly number[] | null] | null,
     framed: boolean,
     said: readonly (string | Uint8Array)[],
     nodes: readonly ShellTreeNode[],
@@ -516,8 +535,12 @@ class ConstructHost extends ExpandHost {
     this.unread(unread)
     if (pending !== null) {
       const [status, piped] = pending
-      if (piped !== null) recordStatus(session, piped)
-      if (status !== piped) recordStatus(session, status, true)
+      const last = piped === null ? null : (piped[piped.length - 1] ?? null)
+      if (piped !== null && last !== null) {
+        session.pipeStatusPending = [...piped]
+        recordStatus(session, last)
+      }
+      if (last === null || status !== last) recordStatus(session, status, true)
     }
     this.context.frame.diagnostics.push(...said)
     if (this.line && nodes.length === 0) {
@@ -604,10 +627,14 @@ async function runConstruct(
     boolean,
     string,
     number,
-    number | null | undefined,
+    readonly number[] | null | undefined,
     number | null | undefined,
   ]
-  if (pending !== null && pending !== undefined) recordStatus(session, pending)
+  const last = pending?.[pending.length - 1]
+  if (pending !== null && pending !== undefined && last !== undefined) {
+    session.pipeStatusPending = [...pending]
+    recordStatus(session, last)
+  }
   const leading = takeSaid(context)
   if (leading.byteLength > 0) {
     const [, last] = await body([], host.bound, leading)

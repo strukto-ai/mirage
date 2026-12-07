@@ -810,7 +810,7 @@ export type Ask =
       boolean,
       boolean,
       number,
-      readonly [number, number | null] | null,
+      readonly [number, readonly number[] | null] | null,
       boolean,
       readonly (string | Uint8Array)[],
       readonly ShellTreeNode[],
@@ -818,6 +818,8 @@ export type Ask =
     ]
   | readonly ['admit', Shell, string, readonly string[], ShellTreeNode | null]
   | readonly ['call', Shell, string, readonly string[], ShellTreeNode | null]
+  | readonly ['stream', Shell, string, readonly string[], ShellTreeNode | null]
+  | readonly ['filter', string, Uint8Array, boolean, Uint8Array]
   | readonly ['read']
   | readonly ['land', Shell, Uint8Array]
   | readonly ['pause', Shell]
@@ -1616,7 +1618,7 @@ export class ShellTask {
           asked[3] as boolean,
           asked[4] as boolean,
           asked[5] as number,
-          (asked[6] ?? null) as readonly [number, number | null] | null,
+          (asked[6] ?? null) as readonly [number, readonly number[] | null] | null,
           asked[7] as boolean,
           asked[8] as readonly (string | Uint8Array)[],
           (asked[9] as readonly number[]).map((index) => this.node(index)),
@@ -1637,6 +1639,22 @@ export class ShellTask {
           asked[2] as string,
           asked[3] as readonly string[],
           (asked[4] ?? null) === null ? null : this.node(asked[4] ?? null),
+        ]
+      case 'stream':
+        return [
+          'stream',
+          Shell.adopt(asked[1] as number),
+          asked[2] as string,
+          asked[3] as readonly string[],
+          (asked[4] ?? null) === null ? null : this.node(asked[4] ?? null),
+        ]
+      case 'filter':
+        return [
+          'filter',
+          asked[1] as string,
+          asked[2] as Uint8Array,
+          asked[3] as boolean,
+          asked[4] as Uint8Array,
         ]
       case 'read':
         return ['read']
@@ -1721,6 +1739,34 @@ export class ShellTask {
   }
 
   /**
+   * The stream a pipeline stage the construct runs itself runs as there, its
+   * name, its JSON configuration and whether it reads its standard input
+   * through requests, null for the host to run the statement, and the shell
+   * the task lent, which goes back to it; `watched` false when no policy
+   * watches the command, whose name and words then run that stream without
+   * asking until the host runs something, and `failed` when the host failed
+   * to say, which stops the construct.
+   */
+  answerStreamed(
+    shell: Shell,
+    stream: readonly [string, Uint8Array, boolean] | null,
+    watched = true,
+    failed = false,
+  ): void {
+    const handle = shell.handle
+    shell.flush()
+    const answered = this.call(
+      'answer_streamed',
+      handle,
+      stream === null ? null : [...stream],
+      watched,
+      failed,
+    )
+    shell.forget()
+    this.land(answered)
+  }
+
+  /**
    * The host has let others run; the operation goes on. `clock` is the time
    * it went on at, in epoch microseconds (0 for no clock), `waiting` whether
    * a signal's trap waits for it to run the next statement, and `hidden` the
@@ -1739,6 +1785,15 @@ export class ShellTask {
         hidden === null ? null : [[...hidden[0]], [...hidden[1]]],
       ),
     )
+  }
+
+  /**
+   * How a pipeline stage's filter came out over its standard input, run
+   * whole: its status and what it wrote, null for the host to run the
+   * statement.
+   */
+  answerFiltered(ran: readonly [number, Uint8Array] | null): void {
+    this.land(this.call('answer_filtered', ran === null ? null : [...ran]))
   }
 
   /** The line read off the construct's input, null for its `read` to wait for one. */

@@ -128,3 +128,53 @@ describe('a line on the shell', () => {
     }
   })
 })
+
+describe('an exit and the EXIT action', () => {
+  it.each([
+    [
+      "trap 'echo T; exit 7' USR1; trap 'echo EXIT' EXIT; kill -USR1 $$; echo a",
+      'T\nEXIT\n',
+      '',
+      7,
+    ],
+    [
+      "trap 'echo T >&2; exit 7' USR1; trap 'echo EXIT >&2' EXIT; kill -USR1 $$",
+      '',
+      'T\nEXIT\n',
+      7,
+    ],
+    [
+      "trap 'echo E >&2' EXIT; exit foo",
+      '',
+      'bash: line 1: exit: foo: numeric argument required\nE\n',
+      2,
+    ],
+    [
+      "(trap 'echo E >&2' EXIT; exit foo) 2>&1",
+      'bash: line 1: exit: foo: numeric argument required\nE\n',
+      '',
+      2,
+    ],
+    [
+      "(trap 'echo T >&2; exit 7' USR1; trap 'echo EXIT >&2' EXIT; kill -USR1 $BASHPID) 2>&1",
+      'T\nEXIT\n',
+      '',
+      7,
+    ],
+  ])(
+    'lands what the exit wrote before the EXIT action runs: %s',
+    async (line, out, err, status) => {
+      // A trap action's output and exit's own diagnostic go out first, then
+      // the EXIT action writes, as bash orders them.
+      const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+      try {
+        const result = await ws.shell(line)
+        expect(result.stdoutText).toBe(out)
+        expect(result.stderrText).toBe(err)
+        expect(result.exitCode).toBe(status)
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+})

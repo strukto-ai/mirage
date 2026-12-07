@@ -1455,6 +1455,11 @@
     "liveRecord": "A Proxy reading the shell on each access, TypeScript's twin of Python's Mapping views (_VisibleEnv and its kin)."
    }
   },
+  "workspace/session/task": {
+   "typescript_only": {
+    "runFilter": "Runs a pipeline stage's filter whole for the walker. The Python binding answers the same ask in Rust (run_filter), since its module carries the streams; the TypeScript shell module carries none, so its host runs them."
+   }
+  },
   "server/routers/templates": {
    "python_only": {
     "create_template": "FastAPI routes are module functions on a module router; the TypeScript server registers its routes in one function on the host's RouteApp.",

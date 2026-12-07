@@ -20,6 +20,7 @@ import { PLAIN_WORD, PLAIN_WORD_TYPES } from '../../shell/constants.ts'
 import { parse } from '../../shell/parse/parse.ts'
 import { ProgramNode, type ParsedProgram, shellNode } from '../../shell/parse/program.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
+import type { FilterStream } from '../../types.ts'
 import { markGlobs } from '../../utils/glob_walk.ts'
 import { childContext, type EvaluationContext } from '../evaluation.ts'
 import { recordStatus } from '../executor/statement.ts'
@@ -131,7 +132,7 @@ export class ExpandHost implements TaskHost {
     test: boolean,
     _whole: boolean,
     _start: number,
-    _pending: readonly [number, number | null] | null,
+    _pending: readonly [number, readonly number[] | null] | null,
     _framed: boolean,
     _said: readonly (string | Uint8Array)[],
     _nodes: readonly ShellTreeNode[],
@@ -156,6 +157,15 @@ export class ExpandHost implements TaskHost {
     _node: ShellTreeNode | null,
   ): Promise<[string | null, boolean, number]> {
     return Promise.resolve([null, true, 0])
+  }
+
+  /** No construct runs here, so no pipeline runs inside one. */
+  stream(
+    _name: string,
+    _words: readonly string[],
+    _node: ShellTreeNode | null,
+  ): Promise<[FilterStream | null, boolean]> {
+    return Promise.resolve([null, true])
   }
 
   /** No construct runs here, so none reads a line. */

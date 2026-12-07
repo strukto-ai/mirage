@@ -577,14 +577,22 @@ async function subshellEnded(
   allStdout: (ByteSource | null)[],
   mergedIo: IOResult,
 ): Promise<[IOResult, ExecutionNode]> {
+  // What the exit wrote, its diagnostic included, goes out before the EXIT
+  // action writes.
   mergedIo = await land(
-    await statementOutput(recorder, err.stdout, new IOResult(), session.terminal, sink),
+    await statementOutput(
+      recorder,
+      err.stdout,
+      new IOResult({ stderr: err.stderr }),
+      session.terminal,
+      sink,
+    ),
     sink,
     allStdout,
     mergedIo,
   )
   const status = ended(err).exitCode
-  mergedIo = await mergedIo.merge(new IOResult({ exitCode: status, stderr: err.stderr }))
+  mergedIo = await mergedIo.merge(new IOResult({ exitCode: status }))
   mergedIo.exitCode = status
   recordStatus(session, status)
   return [mergedIo, new ExecutionNode({ command: '()', exitCode: status, stderr: err.stderr })]

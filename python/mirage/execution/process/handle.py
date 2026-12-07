@@ -65,10 +65,12 @@ class ProcessHandle:
         self._record = record
         self._now = now
         self.ignores = ignores
-        self._run = run
+        # Both are let go once used, so a runner or callback that holds
+        # the handle (a pipeline stage's frame) leaves no cycle behind.
+        self._run: ProcessRunner | None = run
         self._bind = bind
         self._lock = RLock()
-        self._finished = finished
+        self._finished: Callable[[int], None] | None = finished
         self._cancel_children = cancel_children
         self._programs: dict[asyncio.Task[Any], int | None] = {}
         self._takes: dict[asyncio.Task[Any], frozenset[int] | None] = {}
@@ -134,9 +136,12 @@ class ProcessHandle:
     async def _work(self) -> int:
         self.task = cast("asyncio.Task[int]", asyncio.current_task())
         self.begun = True
+        run, self._run = self._run, None
+        if run is None:
+            raise RuntimeError(f"process {self._record.pid} started twice")
         if self._bind is None:
-            return await self._run()
-        return await self._bind(self._run, self)
+            return await run()
+        return await self._bind(run, self)
 
     @property
     def record(self) -> Process:
@@ -573,7 +578,9 @@ class ProcessHandle:
             record = self._record
             if not self._placed.done():
                 self._placed.set_result(None)
-        self._finished(record.pid)
+        finished, self._finished = self._finished, None
+        if finished is not None:
+            finished(record.pid)
         self._completion.set_result(record)
 
     async def join(self) -> Process:

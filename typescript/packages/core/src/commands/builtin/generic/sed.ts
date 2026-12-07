@@ -19,13 +19,12 @@ import { StreamHost, hostedStream } from '../utils/stream_host.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { compileSpec, expandLong } from '../../spec/compile.ts'
 import { FlagView } from '../../spec/flag_view.ts'
-import type { FlagValue } from '../../spec/types.ts'
 import { usageHint } from '../../spec/usage.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { fsStrerror, isFsError } from '../../../errors/fs.ts'
 import { resolvePath } from '../../../utils/path.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
-import { LineFacts, PathSpec } from '../../../types.ts'
+import { type FilterStream, LineFacts, PathSpec } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { byteView, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
@@ -122,8 +121,7 @@ export function editsInPlace(fl: FlagView): boolean {
   return inPlace !== undefined && inPlace !== false
 }
 
-function parseFlags(bag: Record<string, FlagValue>): SedFlags {
-  const fl = new FlagView(bag, specOf('sed'))
+function parseFlags(fl: FlagView): SedFlags {
   const inPlace = fl.raw('in_place')
   return {
     inPlace: editsInPlace(fl),
@@ -213,7 +211,7 @@ export async function sedGeneric(
   ctx: Context,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
 ): Promise<CommandFnResult> {
-  const parsed = parseFlags(ctx.flags)
+  const parsed = parseFlags(new FlagView(ctx.flags, specOf('sed')))
   const scriptStream = parsed.inPlace ? stream : stdinStream(stream, ctx.stdin)
   const pieces: Record<string, util.JSONType>[] = []
   const origins = scriptOrigins(ctx.argv, parsed.scripts.length)
@@ -240,10 +238,45 @@ export async function sedGeneric(
   // -i edits `-` as a file; otherwise an operand naming stdin is `-` to F
   // and to sed's messages.
   const names = paths.map((p) => (!parsed.inPlace && isStdin(p) ? '-' : p.rawPath))
-  const config = {
+  const config = streamConfig(
+    parsed,
+    pieces,
+    utf8Locale(ctx.env),
+    names,
+    paths.map((p) => p.virtual),
+    ctx.cwd.virtual,
+  )
+  const host = new StreamHost(
+    paths,
+    stream,
+    ctx,
+    !parsed.inPlace,
+    undefined,
+    undefined,
+    parsed.unbuffered,
+  )
+  const io = new IOResult()
+  return [hostedStream('sed', config, host, io, ctx.signal), io]
+}
+
+/**
+ * sed's stream configuration: the script's pieces, the options, and its
+ * inputs, as `F` and its messages name them (`names`) and as their `paths`;
+ * `cwd` is where a script's file resolves. Mirrors Python's
+ * `_stream_config`.
+ */
+function streamConfig(
+  parsed: SedFlags,
+  pieces: Record<string, util.JSONType>[],
+  utf8: boolean,
+  names: readonly string[],
+  paths: readonly string[],
+  cwd: string,
+): Record<string, util.JSONType> {
+  return {
     pieces,
     extended: parsed.extended,
-    utf8: utf8Locale(ctx.env),
+    utf8,
     quiet: parsed.suppress,
     separate: parsed.separate,
     in_place: parsed.inPlace,
@@ -256,20 +289,37 @@ export async function sedGeneric(
     unbuffered: parsed.unbuffered,
     line_length: parsed.lineLength === null ? null : byteView(parsed.lineLength),
     inputs: names.map((name) => byteView(name)),
-    paths: paths.map((p) => byteView(p.virtual)),
-    cwd: byteView(ctx.cwd.virtual),
+    paths: paths.map((path) => byteView(path)),
+    cwd: byteView(cwd),
   }
-  const host = new StreamHost(
-    paths,
-    stream,
-    ctx,
-    !parsed.inPlace,
-    undefined,
-    undefined,
-    parsed.unbuffered,
-  )
-  const io = new IOResult()
-  return [hostedStream('sed', config, host, io, ctx.signal), io]
+}
+
+/**
+ * The stream a sed line runs as when it reads nothing but its standard
+ * input: its script given by -e expressions or as its one operand, and no
+ * file to read or edit; null for any other line. `env` is the environment
+ * it is handed, `cwd` its working directory. Mirrors Python's
+ * `filter_stream`.
+ */
+export function filterStream(
+  fl: FlagView,
+  operands: readonly (string | PathSpec)[],
+  env: Readonly<Record<string, string>>,
+  cwd: string,
+): FilterStream | null {
+  const parsed = parseFlags(fl)
+  const scripts: readonly (string | PathSpec)[] =
+    parsed.scripts.length > 0 ? parsed.scripts.map(([, text]) => text) : operands.slice(0, 1)
+  const rest = parsed.scripts.length > 0 ? operands : operands.slice(1)
+  if (parsed.inPlace || rest.length > 0 || scripts.length === 0) return null
+  if (parsed.scripts.some(([name]) => name !== 'expression')) return null
+  const pieces: Record<string, util.JSONType>[] = []
+  for (const script of scripts) {
+    if (typeof script !== 'string') return null
+    pieces.push({ text: byteView(script) })
+  }
+  const config = streamConfig(parsed, pieces, utf8Locale(env), [], [], cwd)
+  return { kind: 'sed', config, requests: true }
 }
 
 /**

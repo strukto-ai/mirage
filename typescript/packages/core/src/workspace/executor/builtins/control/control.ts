@@ -15,7 +15,7 @@
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
-import type { JobConsole } from '../../../../shell/console/index.ts'
+import { Channel, type JobConsole } from '../../../../shell/console/index.ts'
 import { ExitSignal, ReturnSignal } from '../../../../shell/errors.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
@@ -127,6 +127,11 @@ export async function handleExit(
     callStack.nesting === session.shellNesting
   if (callStack === null || (callStack.functionDepth === 0 && !callStack.paren && !reader))
     throw new ExitSignal(code, err)
+  if (sink !== null && err.length > 0) {
+    // The diagnostic goes out before the action writes, as bash's.
+    await sink.emit(Channel.STDERR, err)
+    err = new Uint8Array()
+  }
   const cleanup = await runExitTrap(executeFn, session, code, stdin, callStack, sink)
   if (cleanup === null) throw new ExitSignal(code, err)
   const written = await cleanup.materializeStdout()

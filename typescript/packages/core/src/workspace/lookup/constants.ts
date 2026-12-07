@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { declaredFacts } from '../../commands/builtin/generic_bind/factory.ts'
+import { declaredFacts, declaredStream } from '../../commands/builtin/generic_bind/factory.ts'
 import { FlagView, SPECS, WordKind, parseCommand } from '../../commands/spec/index.ts'
 import { parseToKwargs } from '../../commands/spec/parser.ts'
 import type { FlagValue } from '../../commands/spec/types.ts'
@@ -20,7 +20,7 @@ import { compileSpec } from '../../commands/spec/compile.ts'
 import { PARSES_KEPT } from '../../commands/spec/constants.ts'
 import { BUILTIN_GROUP } from '../../shell/constants.ts'
 import { BuiltinGroup, ShellBuiltin } from '../../shell/types.ts'
-import { Follow, LineFacts, type PathSpec } from '../../types.ts'
+import { type FilterStream, Follow, LineFacts, type PathSpec } from '../../types.ts'
 import { ProgramLookup, type WrapperOptions } from './types.ts'
 
 // Bash builtins the parser accepts but the executor cannot honor; they
@@ -300,6 +300,40 @@ export function lineFacts(
     parsed.facts.set(key, kept)
   }
   return kept
+}
+
+/**
+ * The stream a command line runs as when it reads nothing but its standard
+ * input, read off `words`, those after `name` expanded, by the command's own
+ * grammar and its generic's `filterStream`, `cwd` its working directory and
+ * `env` the environment it is handed: null where it declares none, where the
+ * grammar refuses a word or warns of one, where an option names a file, which
+ * the line reads or writes, and for `--help` and `--version`, which the
+ * command path answers itself. Mirrors Python's `line_stream`.
+ */
+export function lineStream(
+  name: string,
+  words: readonly string[],
+  cwd: string,
+  env: Readonly<Record<string, string>>,
+): FilterStream | null {
+  const read = declaredStream(name)
+  const spec = SPECS[name]
+  if (read === null || spec === undefined) return null
+  const parsed = parseCommand(spec, [...words], cwd, name, env)
+  const refused =
+    parsed.optionErrorKinds.length > 0 ||
+    parsed.missingRequiredOptions.length > 0 ||
+    parsed.missingRequiredOperands.length > 0 ||
+    parsed.warnings.length > 0 ||
+    parsed.oldOptionNeedsValue !== null ||
+    parsed.oldOptionRefusal !== null ||
+    Object.keys(parsed.rawPathFlags).length > 0 ||
+    parsed.suppliedPathValues.length > 0
+  const flags = parseToKwargs(parsed)
+  if (refused || flags.help === true || flags.version === true) return null
+  const operands = words.filter((_, i) => parsed.wordRoles[i] === WordKind.OPERAND)
+  return read(new FlagView(flags, spec), operands, env, cwd)
 }
 
 // Options whose argument is a program, so the words after it are that

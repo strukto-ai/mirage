@@ -12,14 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { cutConfig, cutGeneric } from '../../generic/cut.ts'
+import { cutConfig, cutGeneric, filterStream } from '../../generic/cut.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFn } from '../../../config.ts'
+import { specOf } from '../../../spec/builtins.ts'
+import { FlagView } from '../../../spec/flag_view.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, dirAwareStream, resolveOrEmpty } from '../files.ts'
 
 const cut: CommandFn = async (_accessor, paths, _texts, ctx) => {
-  const config = cutConfig(ctx.flags)
+  const config = cutConfig(new FlagView(ctx.flags, specOf('cut')))
   if (config instanceof IOResult) return [null, config]
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
@@ -29,5 +31,6 @@ const cut: CommandFn = async (_accessor, paths, _texts, ctx) => {
 export const BUILDER: GenericCommand = {
   name: 'cut',
   read: true,
+  filterStream: filterStream,
   fn: cut,
 }

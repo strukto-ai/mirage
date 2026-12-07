@@ -16,15 +16,18 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
-from mirage.commands.builtin.generic_bind.factory import declared_facts
+from mirage.commands.builtin.generic_bind.factory import (
+    declared_facts,
+    declared_stream,
+)
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.commands.spec.compile import compile_spec
 from mirage.commands.spec.constants import PARSES_KEPT
-from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue, WordKind
 from mirage.shell.constants import BUILTIN_GROUP
 from mirage.shell.types import BuiltinGroup, ShellBuiltin
-from mirage.types import Follow, LineFacts, PathSpec
+from mirage.types import FilterStream, Follow, LineFacts, PathSpec
 from mirage.workspace.lookup.types import ProgramLookup, WrapperOptions
 
 # Bash builtins the parser accepts but the executor cannot honor; they
@@ -783,3 +786,46 @@ def line_facts(
             parsed.facts.clear()
         parsed.facts[key] = kept
     return kept
+
+
+def line_stream(
+    name: str, words: Sequence[str], cwd: str, env: Mapping[str, str]
+) -> FilterStream | None:
+    """The stream a command line runs as when it reads nothing but its
+    standard input, read off its words by the command's own grammar and
+    its generic's ``filter_stream``: None where it declares none, where the
+    grammar refuses a word or warns of one, where an option names a file,
+    which the line reads or writes, and for ``--help`` and ``--version``,
+    which the command path answers itself.
+
+    Args:
+        name (str): command name.
+        words (Sequence[str]): the words after it, expanded.
+        cwd (str): the working directory.
+        env (Mapping[str, str]): the environment the command is handed.
+    """
+    read = declared_stream(name)
+    spec = SPECS.get(name)
+    if read is None or spec is None:
+        return None
+    parsed = parse_command(spec, list(words), cwd, name, env)
+    refused = (
+        parsed.option_error_kinds
+        or parsed.missing_required_options
+        or parsed.missing_required_operands
+        or parsed.warnings
+        or parsed.old_option_needs_value is not None
+        or parsed.old_option_refusal is not None
+        or parsed.raw_path_flags
+        or parsed.supplied_path_values
+    )
+    # Kept in the order typed, as the command path hands its flags on.
+    flags: FlagBag[FlagValue] = FlagBag(parse_to_kwargs(parsed))
+    if refused or flags.get("help") is True or flags.get("version") is True:
+        return None
+    operands = [
+        words[i]
+        for i, role in enumerate(parsed.word_roles)
+        if role is WordKind.OPERAND
+    ]
+    return read(FlagView(flags, spec=spec), operands, env, cwd)

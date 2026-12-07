@@ -142,6 +142,13 @@ class ShellTask:
         outside: int = ...,
         failed: bool = ...,
     ) -> None: ...
+    def answer_streamed(
+        self,
+        shell: Shell,
+        stream: tuple[str, bytes, bool] | None,
+        watched: bool = ...,
+        failed: bool = ...,
+    ) -> None: ...
     def answer_resumed(
         self,
         clock: int = ...,

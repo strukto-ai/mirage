@@ -13,7 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import gc
 import threading
+import weakref
 from concurrent.futures import Future
 
 import pytest
@@ -520,3 +522,31 @@ def test_a_deadline_names_term_and_lets_a_stopped_process_go():
     assert not handle.paused and gate.done()
     assert handle.interrupted == 15
     assert handle.signal is None
+
+
+async def _settled_stage() -> weakref.ref[ProcessHandle]:
+    """A settled handle whose runner and callback both reach it, as a
+    pipeline stage's do, held by nothing else."""
+    stages: list[ProcessHandle] = []
+
+    async def run() -> int:
+        return len(stages)
+
+    handle = ProcessHandle(_info(), run, lambda _pid: len(stages))
+    stages.append(handle)
+    handle.start()
+    await handle.join()
+    return weakref.ref(handle)
+
+
+@pytest.mark.asyncio
+async def test_a_settled_handle_lets_go_of_its_runner_and_callback():
+    # Neither keeps it in a cycle once it settled, so reference counting
+    # frees it without the cycle collector.
+    gc.disable()
+    try:
+        held = await _settled_stage()
+        await asyncio.sleep(0)
+        assert held() is None
+    finally:
+        gc.enable()

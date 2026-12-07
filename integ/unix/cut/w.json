@@ -38,6 +38,164 @@
         "w",
         "f"
       ]
+    },
+    {
+      "id": "cut_w_outside_fields_is_an_input_delimiter",
+      "seq": 17300012,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' | cut -b1 -w",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cut: an input delimiter makes sense\n\tonly when operating on fields\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "b",
+        "w"
+      ]
+    },
+    {
+      "id": "cut_w_with_d_is_refused",
+      "seq": 17300013,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a,b c\\n' | cut -f1 -d, -w",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cut: -d and -w are mutually exclusive\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "f",
+        "d",
+        "w"
+      ]
+    },
+    {
+      "id": "cut_whitespace_delimited_names_its_valid_word",
+      "seq": 17300014,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' | cut -f1 --whitespace-delimited=tt",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cut: invalid argument 'tt' for '--whitespace-delimited'\nValid arguments are:\n  - 'trimmed'\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "f",
+        "whitespace-delimited"
+      ]
+    },
+    {
+      "id": "cut_w_then_trimmed_takes_the_last",
+      "seq": 17300015,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '  a   b\\n' | cut -f1 -w --whitespace-delimited=trimmed",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\n",
+        "stderr": ""
+      },
+      "flags": [
+        "f",
+        "w",
+        "whitespace-delimited"
+      ]
     }
   ]
 }

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import errno
+import json
 from collections.abc import Callable
 from functools import partial
 from typing import Any, Protocol
@@ -30,6 +31,7 @@ from mirage.shell.errors import (
     ReadonlyVariableError,
     UnboundVariable,
 )
+from mirage.types import FilterStream
 from mirage.utils.clock import system_now
 from mirage.workspace.session.session import SessionState
 
@@ -88,7 +90,7 @@ class TaskHost(Protocol):
         test: bool,
         whole: bool,
         start: int,
-        pending: tuple[int, int | None] | None,
+        pending: tuple[int, list[int] | None] | None,
         framed: bool,
         said: list[str | bytes],
         nodes: list[ShellNode],
@@ -153,6 +155,23 @@ class TaskHost(Protocol):
         Args:
             name (str): the function's name.
             words (list[str]): the call's words, expanded.
+            node (ShellNode | None): its statement, None for one in a
+                substitution the construct runs.
+        """
+        ...
+
+    async def stream(
+        self, name: str, words: list[str], node: ShellNode | None
+    ) -> tuple[FilterStream | None, bool]:
+        """The stream a pipeline stage the construct runs itself runs as
+        there, on the shell the task lent: None runs the statement on the
+        host; and whether a policy watches the command: a stream none
+        watches runs every stage of its name and words unasked, while the
+        environment it was handed stays, until the host runs something.
+
+        Args:
+            name (str): the stage's command name.
+            words (list[str]): its words, expanded.
             node (ShellNode | None): its statement, None for one in a
                 substitution the construct runs.
         """
@@ -237,7 +256,15 @@ async def drive(
                 continue
             held = records.shell
             match ask[0]:
-                case "pause" | "land" | "subscript" | "run" | "admit" | "call":
+                case (
+                    "pause"
+                    | "land"
+                    | "subscript"
+                    | "run"
+                    | "admit"
+                    | "call"
+                    | "stream"
+                ):
                     records.shell = ask[1]
                 case _:
                     records.shell = ask[1].fork()
@@ -256,6 +283,10 @@ async def drive(
                 case "call":
                     failed = partial(
                         task.answer_called, ask[1], None, failed=True
+                    )
+                case "stream":
+                    failed = partial(
+                        task.answer_streamed, ask[1], None, failed=True
                     )
                 case _:
                     failed = task.answer_failed
@@ -329,6 +360,20 @@ async def drive(
                             task.answer_called,
                             shell,
                             *await host.call(name, words, node),
+                        )
+                    case ("stream", shell, name, words, node):
+                        stream, watched = await host.stream(name, words, node)
+                        answer = partial(
+                            task.answer_streamed,
+                            shell,
+                            None
+                            if stream is None
+                            else (
+                                stream.kind,
+                                json.dumps(stream.config).encode(),
+                                stream.requests,
+                            ),
+                            watched,
                         )
                     case ("land", _, stdout):
                         await host.land(stdout)

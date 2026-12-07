@@ -4,13 +4,17 @@ import pytest
 
 from mirage.commands.builtin.generic.cut import cut_config, cut_generic
 from mirage.commands.config import Context
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 from mirage.io.stream import close_quietly
 from mirage.io.types import IOResult, materialize
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.workspace.executor.command.flags import parse_flags
+from mirage.workspace.lookup.constants import line_stream
 
 
 async def cut(paths, *, read_stream, stdin=None, flags=None):
-    config = cut_config(flags or {})
+    config = cut_config(FlagView(flags or {}, spec=SPECS["cut"]))
     assert not isinstance(config, IOResult), config.stderr
     return await cut_generic(
         config,
@@ -30,26 +34,51 @@ async def cut(paths, *, read_stream, stdin=None, flags=None):
             b"Try 'cut --help' for more information.\n",
         ),
         (
+            {"complement": True},
+            b"cut: you must specify a list of bytes, characters, or fields\n"
+            b"Try 'cut --help' for more information.\n",
+        ),
+        (
             {"fields": "1", "bytes": "2"},
-            b"cut: only one type of list may be specified\n",
+            b"cut: only one list may be specified\n"
+            b"Try 'cut --help' for more information.\n",
         ),
         (
             {"fields": "1", "delimiter": ",,"},
-            b"cut: the delimiter must be a single character\n",
+            b"cut: the delimiter must be a single character\n"
+            b"Try 'cut --help' for more information.\n",
         ),
         (
             {"fields": "1", "whitespace_delimited": "tt"},
-            b"cut: invalid argument 'tt' for '--whitespace-delimited'\n",
+            b"cut: invalid argument 'tt' for '--whitespace-delimited'\n"
+            b"Valid arguments are:\n  - 'trimmed'\n"
+            b"Try 'cut --help' for more information.\n",
+        ),
+        (
+            {"bytes": "1", "delimiter": ","},
+            b"cut: an input delimiter may be specified only when operating"
+            b" on fields\nTry 'cut --help' for more information.\n",
         ),
         (
             {"bytes": "1", "w": True},
-            b"cut: '-w' is only meaningful with fields\n",
+            b"cut: an input delimiter makes sense\n\tonly when operating on"
+            b" fields\nTry 'cut --help' for more information.\n",
+        ),
+        (
+            {"characters": "1", "only_delimited": True},
+            b"cut: suppressing non-delimited lines makes sense\n\tonly when"
+            b" operating on fields\nTry 'cut --help' for more information.\n",
+        ),
+        (
+            {"fields": "1", "delimiter": ",", "w": True},
+            b"cut: -d and -w are mutually exclusive\n"
+            b"Try 'cut --help' for more information.\n",
         ),
     ],
 )
 @pytest.mark.asyncio
 async def test_cut_refuses_in_its_config_before_any_operand(flags, stderr):
-    refusal = cut_config(flags)
+    refusal = cut_config(FlagView(flags, spec=SPECS["cut"]))
     assert isinstance(refusal, IOResult)
     assert refusal.exit_code == 1
     assert await materialize(refusal.stderr) == stderr
@@ -216,12 +245,15 @@ async def test_cut_preserves_a_bom_in_selected_fields():
 async def test_cut_keeps_raw_delimiter_sentinels_distinct_from_replacement(
     mode,
 ):
+    # cut refuses an input delimiter outside field mode, so bytes and
+    # characters read the raw byte with none.
+    delimiter = {"delimiter": "\udcff"} if mode == "fields" else {}
     for source in (b"a\xffb\n", b"a\xef\xbf\xbdb\n"):
         output, io = await cut(
             [],
             read_stream=_no_stream,
             stdin=source,
-            flags={mode: "1", "delimiter": "\udcff"},
+            flags={mode: "1", **delimiter},
         )
         assert io.exit_code == 0
         assert await materialize(output) == (
@@ -281,3 +313,21 @@ def test_cut_z(env):
     data = b"a:b\x00c:d\x00"
     result = env.run("cut -d: -f1 -z", stdin=data)
     assert result == "a\x00c\x00"
+
+
+@pytest.mark.parametrize(
+    "words", [["-d,", "-f2"], ["-c1-3", "--complement"], ["-z", "-b2"]]
+)
+def test_a_filter_stream_is_the_config_cut_runs(words):
+    # A loop's walker runs the stream the handler would open, read off
+    # the same parse, so the two never drift apart.
+    parsed = parse_flags(list(words), SPECS["cut"], "cut", "/", {})
+    stream = line_stream("cut", words, "/", {})
+    assert stream is not None and not stream.requests
+    expected = cut_config(FlagView(parsed.flag_kwargs, spec=SPECS["cut"]))
+    assert (stream.kind, stream.config) == ("cut", expected)
+
+
+@pytest.mark.parametrize("words", [["-f1", "f"], ["-f"], []])
+def test_a_cut_line_naming_a_file_or_refused_runs_as_no_filter_stream(words):
+    assert line_stream("cut", words, "/", {}) is None

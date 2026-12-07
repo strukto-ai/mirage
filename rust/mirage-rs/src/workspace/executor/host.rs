@@ -154,7 +154,9 @@ fn control_out(control: &Control) -> Item {
         Item::Bool(control.failed),
         Item::text(tag),
         Item::int(levels),
-        Item::opt(control.pending, Item::int),
+        Item::opt(control.pending.as_ref(), |piped| {
+            Item::list(piped.iter().map(|&status| Item::int(status)))
+        }),
         Item::opt(control.status, Item::int),
     ])
 }

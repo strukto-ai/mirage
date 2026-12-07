@@ -14,10 +14,12 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.io.types import materialize
-from mirage.types import MountMode, PathSpec
+from mirage.types import JsonValue, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.executor.command.flags import parse_flags
 from mirage.workspace.files import Files
+from mirage.workspace.lookup.constants import line_stream
 from tests.fixtures.fault_ram import FaultRAM
 
 
@@ -450,3 +452,45 @@ async def test_sed_refusals_answer_as_gnu_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["s/1/x/"],
+        ["-n", "-e", "p", "-e", "s/a/b/"],
+        ["-E", "-z", "s/(a)/\\1/"],
+        ["--posix", "-s", "-l", "5", "l"],
+    ],
+)
+async def test_a_filter_stream_is_what_sed_opens_on_its_standard_input(
+    monkeypatch: pytest.MonkeyPatch, words: list[str]
+) -> None:
+    # A loop's walker runs the stream the handler would open, read off
+    # the same parse, so the two never drift apart.
+    env = {"LC_ALL": "C.UTF-8"}
+    opened: list[tuple[str, JsonValue]] = []
+    monkeypatch.setattr(
+        sed_module,
+        "hosted_stream",
+        lambda kind, config, host, io: opened.append((kind, config)),
+    )
+    parsed = parse_flags(list(words), SPECS["sed"], "sed", "/w", env)
+    ctx = Context(
+        flags=parsed.flag_kwargs, argv=words, env=env, cwd=_spec("/w")
+    )
+    await sed_generic(parsed.paths, parsed.texts, ctx, None, _no_read, True)
+    stream = line_stream("sed", words, "/w", env)
+    assert stream is not None and stream.requests
+    assert [(stream.kind, dict(stream.config))] == opened
+
+
+@pytest.mark.parametrize(
+    "words",
+    [["p", "f"], ["-i", "p"], ["-e", "p", "f"], ["-f", "s.sed"], []],
+)
+def test_a_sed_line_that_reads_or_edits_a_file_runs_as_no_filter_stream(
+    words: list[str],
+) -> None:
+    assert line_stream("sed", words, "/", {}) is None

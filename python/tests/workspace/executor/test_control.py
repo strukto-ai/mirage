@@ -19,14 +19,19 @@ from types import SimpleNamespace
 
 import pytest
 
+from mirage.commands.config import command
+from mirage.commands.spec import SPECS
 from mirage.execution.job import JobTable
 from mirage.io import IOResult
+from mirage.io.stream import yield_bytes
 from mirage.io.types import materialize
 from mirage.shell.errors import ExitSignal
 from mirage.shell.parse.parse import parse
 from mirage.shell.types import NodeType as NT
+from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.evaluation import EvaluationContext
+from mirage.workspace.executor import control as control_module
 from mirage.workspace.executor.control import (
     ContinueSignal,
     _absorbed,
@@ -205,5 +210,83 @@ async def test_a_line_runs_on_the_shell_only_when_it_runs_every_statement():
         assert not quick_line(session, statements("echo a"))
         await ws.shell("trap - ERR; set -u")
         assert not quick_line(session, statements("echo a"))
+    finally:
+        await ws.close()
+
+
+async def _host_runs(
+    monkeypatch: pytest.MonkeyPatch, ws: Workspace, line: str
+) -> tuple[str, list[int]]:
+    """What a line wrote, and each list the shell handed to the host."""
+    runs: list[int] = []
+    run = control_module._ConstructHost.run
+
+    async def recording(self, *args):
+        runs.append(args[0])
+        return await run(self, *args)
+
+    monkeypatch.setattr(control_module._ConstructHost, "run", recording)
+    io = await ws.shell(line)
+    return await io.stdout_str(), runs
+
+
+@pytest.mark.asyncio
+async def test_a_loop_runs_a_pipeline_of_filters_itself(monkeypatch):
+    # Each stage after the first runs as the stream its filter names, and
+    # the loop leaves the last pipeline's statuses in PIPESTATUS.
+    ws = Workspace({})
+    try:
+        out, runs = await _host_runs(
+            monkeypatch,
+            ws,
+            "for i in a,1 b,21; do echo $i | cut -d, -f2 | sed s/1/x/ | "
+            'tr x y; done; echo "${PIPESTATUS[*]}"',
+        )
+        assert out == "y\n2y\n0 0 0 0\n"
+        assert runs == []
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("vfs", ["ram", None])
+async def test_a_filter_a_mount_registers_of_its_own_runs_on_the_host(
+    monkeypatch, vfs
+):
+    # The stream is the generic's, so a backend's own sed takes the stage
+    # back to the host, which runs it, whatever it says of its backend.
+    @command("sed", vfs=vfs, spec=SPECS["sed"])
+    async def own_sed(accessor, paths, texts, opts):
+        return yield_bytes(b"own\n"), IOResult()
+
+    ws = Workspace({"/": RAMVFS()}, mode="exec")
+    ws.mount("/").register_commands([own_sed])
+    try:
+        out, runs = await _host_runs(
+            monkeypatch, ws, "for i in 1; do echo $i | sed p; done"
+        )
+        assert out == "own\n"
+        assert runs == [0]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_filter_a_mount_reads_with_a_grammar_of_its_own_runs_on_the_host(
+    monkeypatch,
+):
+    # A filetype's own sed brings the grammar the line is read with, which
+    # may make a word a path, so the host reads the line.
+    @command("sed", vfs="ram", filetype=".txt", spec=SPECS["cat"])
+    async def own_sed(accessor, paths, texts, opts):
+        return yield_bytes(b"own\n"), IOResult()
+
+    ws = Workspace({"/": RAMVFS()}, mode="exec")
+    ws.mount("/").register_commands([own_sed])
+    try:
+        _, runs = await _host_runs(
+            monkeypatch, ws, "for i in 1; do echo $i | sed p; done"
+        )
+        assert runs == [0]
     finally:
         await ws.close()

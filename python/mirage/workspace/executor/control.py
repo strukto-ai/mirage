@@ -40,7 +40,7 @@ from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.shell.xtrace import trace_line
-from mirage.types import PathSpec, word_text
+from mirage.types import FilterStream, PathSpec, word_text
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import run_program, run_statement
 from mirage.workspace.executor.builtins.read.read import read_reply
@@ -63,6 +63,7 @@ from mirage.workspace.executor.traps import (
 )
 from mirage.workspace.expand.node import ExpandHost
 from mirage.workspace.lookup import Consumer
+from mirage.workspace.lookup.constants import line_stream
 from mirage.workspace.node.diagnostics import diagnostic_stderr
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.budget import (
@@ -70,7 +71,12 @@ from mirage.workspace.session.budget import (
     frames_bytes,
     outside_bytes,
 )
-from mirage.workspace.session.state import frame, session_view, visible_env
+from mirage.workspace.session.state import (
+    env_snapshot,
+    frame,
+    session_view,
+    visible_env,
+)
 from mirage.workspace.session.task import drive
 from mirage.workspace.types import ExecutionNode
 
@@ -574,6 +580,30 @@ class _ConstructHost(ExpandHost):
         held = 0 if stack is None else frames_bytes(stack)
         return source, watched, outside_bytes(session) + held
 
+    async def stream(
+        self, name: str, words: list[str], node: ShellNode | None
+    ) -> tuple[FilterStream | None, bool]:
+        """The stream a pipeline stage the shell runs itself runs as, when
+        the command reads nothing but its standard input and may run there
+        as a mount command, its statement read as the construct's own
+        statements are; and whether a policy watches the command.
+
+        Args:
+            name (str): the stage's command name.
+            words (list[str]): its words, expanded.
+            node (ShellNode | None): its statement, None for one in a
+                substitution the shell runs.
+        """
+        statement = None if node is None else self.statement(node)
+        admitted, watched = await self.admit_command(
+            name, words, statement, Consumer.MOUNT
+        )
+        if not admitted:
+            return None, watched
+        session = self.session
+        stream = line_stream(name, words, session.cwd, env_snapshot(session))
+        return stream, watched
+
     def read(self) -> bytes | None:
         """Read the next line the construct's statements would, when all of
         it has arrived."""
@@ -608,7 +638,7 @@ class _ConstructHost(ExpandHost):
         test: bool,
         whole: bool,
         start: int,
-        pending: tuple[int, int | None] | None,
+        pending: tuple[int, list[int] | None] | None,
         framed: bool,
         said: list[str | bytes],
         nodes: list[ShellNode],
@@ -619,8 +649,9 @@ class _ConstructHost(ExpandHost):
         if pending is not None:
             status, piped = pending
             if piped is not None:
-                record_status(session, piped)
-            if status != piped:
+                session._pipe_status_pending = tuple(piped)
+                record_status(session, piped[-1])
+            if piped is None or status != piped[-1]:
                 record_status(session, status, transparent=True)
         self.context.frame.diagnostics.extend(said)
         if self.line and not nodes:
@@ -729,7 +760,8 @@ async def _run_construct(
             sig, _chain_streams(host.all_stdout), host.merged_io
         )
     if pending is not None:
-        record_status(session, pending)
+        session._pipe_status_pending = tuple(pending)
+        record_status(session, pending[-1])
     leading = _take_said(context)
     if leading:
         _, last, _ = await body([], bound=host.bound, leading=leading)

@@ -15,8 +15,15 @@
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
+from mirage.io import IOResult
+from mirage.io.errors import PipeClosed
+from mirage.shell.console import Channel, Terminal
+from mirage.shell.errors import ExitSignal
+from mirage.shell.parse.parse import parse
+from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor import control
-from mirage.workspace.node import execute_node
+from mirage.workspace.node import execute_node, program
+from mirage.workspace.session import SessionState
 
 
 async def _workspace() -> Workspace:
@@ -138,3 +145,95 @@ async def test_an_exit_in_a_trap_after_a_line_on_the_shell_ends_the_shell(
         )
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, out, err, status",
+    [
+        (
+            "trap 'echo T; exit 7' USR1; trap 'echo EXIT' EXIT; "
+            "kill -USR1 $$; echo a",
+            "T\nEXIT\n",
+            "",
+            7,
+        ),
+        (
+            "trap 'echo T >&2; exit 7' USR1; trap 'echo EXIT >&2' EXIT; "
+            "kill -USR1 $$",
+            "",
+            "T\nEXIT\n",
+            7,
+        ),
+        (
+            "trap 'echo E >&2' EXIT; exit foo",
+            "",
+            "bash: line 1: exit: foo: numeric argument required\nE\n",
+            2,
+        ),
+        (
+            "(trap 'echo E >&2' EXIT; exit foo) 2>&1",
+            "bash: line 1: exit: foo: numeric argument required\nE\n",
+            "",
+            2,
+        ),
+        (
+            "(trap 'echo T >&2; exit 7' USR1; trap 'echo EXIT >&2' EXIT; "
+            "kill -USR1 $BASHPID) 2>&1",
+            "T\nEXIT\n",
+            "",
+            7,
+        ),
+    ],
+)
+async def test_an_exit_lands_what_it_wrote_before_the_exit_action_runs(
+    line, out, err, status
+):
+    # A trap action's output and exit's own diagnostic go out first, then
+    # the EXIT action writes, as bash orders them.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(line)
+        assert await io.stdout_str() == out
+        assert await io.stderr_str() == err
+        assert io.exit_code == status
+    finally:
+        await ws.close()
+
+
+class _StdoutGone(Terminal):
+    """A screen whose stdout reader left: a write there meets a closed
+    pipe, one to stderr lands."""
+
+    async def emit(self, channel: Channel, data: bytes) -> None:
+        if channel == Channel.STDOUT:
+            raise PipeClosed()
+        await super().emit(channel, data)
+
+
+@pytest.mark.asyncio
+async def test_an_exit_whose_output_meets_a_closed_pipe_runs_the_exit_action():
+    # The write ends the shell with SIGPIPE, which runs the EXIT action
+    # before it dies of it, as bash does.
+    session = SessionState(session_id="s1")
+    session.exit_trap = "echo CLEAN >&2"
+    ran: list[str] = []
+
+    async def run(line: str, **kwargs) -> IOResult:
+        ran.append(line)
+        return IOResult()
+
+    with pytest.raises(PipeClosed):
+        await program._unwound(
+            ExitSignal(7, stdout=b"T\n"),
+            parse("exit 7"),
+            EvaluationContext(session),
+            None,
+            None,
+            _StdoutGone(),
+            False,
+            run,
+            [],
+            IOResult(),
+        )
+    assert ran == ["echo CLEAN >&2"]

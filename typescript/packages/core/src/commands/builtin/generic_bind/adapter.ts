@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Accessor } from '../../../accessor/base.ts'
-import type { LineFacts, PathSpec } from '../../../types.ts'
+import type { LineFacts, PathSpec, FilterStream } from '../../../types.ts'
 import type { AggregateFn, CommandFn } from '../../config.ts'
 import type { FlagView } from '../../spec/flag_view.ts'
 
@@ -22,6 +22,17 @@ import type { FlagView } from '../../spec/flag_view.ts'
 // was classified as. A value the command refuses answers the side that keeps
 // a rule in force.
 export type FactsFn = (fl: FlagView, operands: readonly (string | PathSpec)[]) => LineFacts
+
+// The stream one line of a command runs as when it reads nothing but its
+// standard input, read off its parsed flags, its operands in order, the
+// environment it is handed and its working directory; null for a line that
+// reads a file or does anything more.
+export type FilterStreamFn = (
+  fl: FlagView,
+  operands: readonly (string | PathSpec)[],
+  env: Readonly<Record<string, string>>,
+  cwd: string,
+) => FilterStream | null
 
 /**
  * A generic builder: its name, how its runs register, and its handler, an
@@ -63,4 +74,9 @@ export interface GenericCommand<A extends Accessor = Accessor> {
    * that reads it off the line. Absent is `new LineFacts()`.
    */
   facts?: LineFacts | FactsFn
+  /**
+   * The stream a line of it runs as when it reads nothing but its standard
+   * input; absent for a command no loop runs that way.
+   */
+  filterStream?: FilterStreamFn
 }

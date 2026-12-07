@@ -2300,6 +2300,318 @@
         "stdout": "yes\nyes\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "loop_pipeline_of_filters_leaves_each_stage_in_pipestatus",
+      "seq": 502874,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "for i in a,1 b,21; do echo $i | cut -d, -f2 | sed s/1/x/ | tr x y; done; echo \"${PIPESTATUS[*]}\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "y\n2y\n0 0 0 0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_pipeline_status_is_the_last_stage",
+      "seq": 502875,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "for i in 1 2; do echo $i | sed '$q3'; echo \"$? ${PIPESTATUS[*]}\"; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n3 0 3\n2\n3 0 3\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_pipeline_under_pipefail_takes_the_last_failure",
+      "seq": 502876,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "set -o pipefail; for i in 1; do echo $i | sed '$q3' | tr 1 2; echo \"$? ${PIPESTATUS[*]}\"; done; set +o pipefail",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n3 0 3 0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_pipeline_leaves_the_last_word_but_under_lastpipe",
+      "seq": 502877,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": ": z; for i in 1; do echo a | tr a b; done; echo \"[$_]\"; shopt -s lastpipe; : z; for i in 1; do echo a | tr a b; done; echo \"[$_]\"; shopt -u lastpipe",
+      "expect": {
+        "exit": 0,
+        "stdout": "b\n[z]\nb\n[b]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_substitution_of_a_pipeline_of_filters",
+      "seq": 502878,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "for i in 1 2; do x=$(printf '%s,%s\\n' $i q | cut -d, -f1 | sed s/1/one/); echo \"x=$x\"; done; unset x",
+      "expect": {
+        "exit": 0,
+        "stdout": "x=one\nx=2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_pipeline_whose_filter_stops_early_or_writes_a_file",
+      "seq": 502879,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "for i in 1 2; do echo $i | sed q; echo \"${PIPESTATUS[*]}\"; done; for i in 1; do echo ab | sed 's/a/x/;w /dev/stdout'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n0 0\n2\n0 0\nxb\nxb\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_pipeline_stages_expand_from_the_status_the_pipeline_found",
+      "seq": 502880,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": ":; for i in 1; do echo $(false) | sed \"s/^/[$?]/\"; done; false; for i in 1; do echo \"$(true)$?\" | sed \"s/^/[$?]/\"; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "[0]\n[1]0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_pipeline_under_lastpipe_and_monitor_leaves_the_last_word",
+      "seq": 502881,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "shopt -s lastpipe; set -m; : z; for i in 1; do echo a | tr a b; done; echo \"[$_]\"; set +m; shopt -u lastpipe",
+      "expect": {
+        "exit": 0,
+        "stdout": "b\n[z]\n",
+        "stderr": ""
+      }
     }
   ]
 }

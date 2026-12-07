@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use mirage_rs::workspace::executor::builtin::{self, Unsetting};
 use mirage_rs::workspace::executor::codec::{Args, Item, one};
-use mirage_rs::workspace::executor::control::{self, Arm, Construct, Ran, Slot};
+use mirage_rs::workspace::executor::control::{self, Arm, Construct, FilterStream, Ran, Slot};
 use mirage_rs::workspace::executor::declare::{Declaration, Marking, Operand};
 use mirage_rs::workspace::executor::host::{self, Held};
 use mirage_rs::workspace::executor::job::{Job, Step};
@@ -943,6 +943,26 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
     })
 }
 
+/// A request about one command the construct runs itself, `tag` naming
+/// which: the shell it lends, the command's name and words, and its
+/// statement.
+fn command_ask(
+    engine: &mut Engine,
+    tag: &str,
+    shell: Inner,
+    name: Vec<u8>,
+    words: Vec<Vec<u8>>,
+    node: Option<usize>,
+) -> Item {
+    Item::list([
+        Item::text(tag),
+        Item::int(engine.adopt(shell)),
+        Item::text(name),
+        Item::list(words.into_iter().map(Item::text)),
+        Item::opt(node, Item::int),
+    ])
+}
+
 /// A request a task waits on, as the host reads it.
 fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
     match ask {
@@ -980,7 +1000,10 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             Item::Bool(run.whole),
             Item::int(run.start),
             Item::opt(run.pending, |(status, piped)| {
-                Item::list([Item::int(status), Item::opt(piped, Item::int)])
+                Item::list([
+                    Item::int(status),
+                    Item::opt(piped, |piped| Item::list(piped.into_iter().map(Item::int))),
+                ])
             }),
             Item::Bool(run.framed),
             host::diagnostics_out(&run.said),
@@ -992,24 +1015,25 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             name,
             words,
             node,
-        } => Item::list([
-            Item::text("admit"),
-            Item::int(engine.adopt(shell)),
-            Item::text(name),
-            Item::list(words.into_iter().map(Item::text)),
-            Item::opt(node, Item::int),
-        ]),
+        } => command_ask(engine, "admit", shell, name, words, node),
         Ask::Call {
             shell,
             name,
             words,
             node,
-        } => Item::list([
-            Item::text("call"),
-            Item::int(engine.adopt(shell)),
-            Item::text(name),
-            Item::list(words.into_iter().map(Item::text)),
-            Item::opt(node, Item::int),
+        } => command_ask(engine, "call", shell, name, words, node),
+        Ask::Stream {
+            shell,
+            name,
+            words,
+            node,
+        } => command_ask(engine, "stream", shell, name, words, node),
+        Ask::Filter { stream, input } => Item::list([
+            Item::text("filter"),
+            Item::text(stream.kind),
+            Item::Raw(stream.config),
+            Item::Bool(stream.requests),
+            Item::Raw(input),
         ]),
         Ask::Read => Item::list([Item::text("read")]),
         Ask::Land { stdout, view } => Item::list([
@@ -1128,6 +1152,32 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
                 outside,
             }
         }
+        "answer_streamed" => {
+            let lent = args.handle()?;
+            let stream = args
+                .maybe()?
+                .map(|item| {
+                    let mut parts = spread(item)?;
+                    Ok::<_, String>(FilterStream {
+                        kind: parts.string()?,
+                        config: parts.bytes()?,
+                        requests: parts.flag()?,
+                    })
+                })
+                .transpose()?;
+            let watched = args.flag()?;
+            let failed = args.flag()?;
+            let mut shell = engine
+                .shells
+                .remove(&lent)
+                .ok_or_else(|| format!("no shell {lent}"))?;
+            let inner = shell.0.take().ok_or_else(running)?;
+            Answer::Streamed {
+                shell: Box::new(inner),
+                stream: (!failed).then_some(stream),
+                watched,
+            }
+        }
         "answer_resumed" => Answer::Resumed {
             now_us: args.int()?,
             waiting: args.flag()?,
@@ -1139,6 +1189,14 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
                 })
                 .transpose()?,
         },
+        "answer_filtered" => Answer::Filtered(
+            args.maybe()?
+                .map(|item| {
+                    let mut ran = spread(item)?;
+                    Ok::<_, String>((status(ran.int()?)?, ran.bytes()?))
+                })
+                .transpose()?,
+        ),
         "answer_read" => Answer::Read(
             args.maybe()?
                 .map(|item| one(item, Args::bytes))

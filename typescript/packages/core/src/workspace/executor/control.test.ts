@@ -13,7 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { EvaluationContext } from '../evaluation.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { command } from '../../commands/config.ts'
+import { specOf } from '../../commands/spec/builtins.ts'
+import { type Ask, ShellTask } from '../../rs/shell.ts'
+import * as stream from '../../rs/stream.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { ExitSignal } from '../../shell/errors.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
@@ -190,4 +194,122 @@ describe('a line on the shell', () => {
       await ws.close()
     }
   })
+})
+
+/** What a line wrote, and how many lists the shell handed to the host. */
+async function hostRuns(ws: Workspace, line: string): Promise<[string, number]> {
+  const step = vi.spyOn(ShellTask.prototype, 'step')
+  try {
+    const result = await ws.shell(line)
+    const runs = step.mock.results.filter((r) => (r.value as Ask | null)?.[0] === 'run').length
+    return [result.stdoutText, runs]
+  } finally {
+    step.mockRestore()
+  }
+}
+
+describe('a pipeline the shell runs itself', () => {
+  it('runs a filter a mount reads with a grammar of its own on the host', async () => {
+    // A filetype's own sed brings the grammar the line is read with, which
+    // may make a word a path, so the host reads the line.
+    const own = command({
+      name: 'sed',
+      vfs: 'ram',
+      filetype: '.txt',
+      spec: specOf('cat'),
+      fn: () => [new TextEncoder().encode('own\n'), new IOResult()],
+    })
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
+    ws.mount('/').registerCommands(own)
+    try {
+      const [, runs] = await hostRuns(ws, 'for i in 1; do echo $i | sed p; done')
+      expect(runs).toBe(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('hands a filter whose stream fails as it closes to the host', async () => {
+    // A stream that throws even from its cleanup still gets the statement
+    // an answer, which the host then runs.
+    const real = stream.openStreamSync
+    const open = vi.spyOn(stream, 'openStreamSync').mockImplementation((kind, config, movable) => {
+      const opened = real(kind, config, movable)
+      if (!('cwd' in config)) return opened
+      const close = opened.close.bind(opened)
+      opened.close = () => {
+        close()
+        throw new Error('close failed')
+      }
+      return opened
+    })
+    const ws = new Workspace({})
+    try {
+      const [out, runs] = await hostRuns(ws, 'for i in a; do echo $i | sed s/a/b/; done')
+      expect(out).toBe('b\n')
+      expect(runs).toBe(1)
+    } finally {
+      open.mockRestore()
+      await ws.close()
+    }
+  })
+
+  it('hands a filter its stream cannot run to the host', async () => {
+    // Whatever stops the stream, the host runs the statement. Only the
+    // walker's filter, opened with sed's whole configuration, fails.
+    const real = stream.openStreamSync
+    const open = vi.spyOn(stream, 'openStreamSync').mockImplementation((kind, config, movable) => {
+      if ('cwd' in config) throw new Error('no streams module')
+      return real(kind, config, movable)
+    })
+    const ws = new Workspace({})
+    try {
+      const [out, runs] = await hostRuns(ws, 'for i in a; do echo $i | sed s/a/b/; done')
+      expect(out).toBe('b\n')
+      expect(runs).toBe(1)
+    } finally {
+      open.mockRestore()
+      await ws.close()
+    }
+  })
+
+  it('runs a pipeline of filters itself', async () => {
+    // Each stage after the first runs as the stream its filter names, and
+    // the loop leaves the last pipeline's statuses in PIPESTATUS.
+    const ws = new Workspace({})
+    try {
+      const [out, runs] = await hostRuns(
+        ws,
+        'for i in a,1 b,21; do echo $i | cut -d, -f2 | sed s/1/x/ | tr x y; done; ' +
+          'echo "${PIPESTATUS[*]}"',
+      )
+      expect(out).toBe('y\n2y\n0 0 0 0\n')
+      expect(runs).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each([['ram'], [null]])(
+    'runs a filter a mount registers of its own on the host: %s',
+    async (vfs) => {
+      // The stream is the generic's, so a backend's own sed takes the stage
+      // back to the host, which runs it, whatever it says of its backend.
+      const own = command({
+        name: 'sed',
+        vfs,
+        spec: specOf('sed'),
+        fn: () => [new TextEncoder().encode('own\n'), new IOResult()],
+      })
+      const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
+      ws.mount('/').registerCommands(own)
+      try {
+        const [out, runs] = await hostRuns(ws, 'for i in 1; do echo $i | sed p; done')
+        expect(out).toBe('own\n')
+        expect(runs).toBe(1)
+      } finally {
+        await ws.close()
+      }
+    },
+  )
 })

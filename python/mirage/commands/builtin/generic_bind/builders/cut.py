@@ -13,7 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.base import Accessor
-from mirage.commands.builtin.generic.cut import cut_config, cut_generic
+from mirage.commands.builtin.generic.cut import (
+    cut_config,
+    cut_generic,
+    filter_stream,
+)
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
@@ -21,6 +25,8 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
 )
 from mirage.commands.config import Context
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -31,7 +37,7 @@ async def cut(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    config = cut_config(ctx.flags)
+    config = cut_config(FlagView(ctx.flags, spec=SPECS["cut"]))
     if isinstance(config, IOResult):
         return None, config
     files = command_files(ctx, paths)
@@ -45,4 +51,4 @@ async def cut(
     )
 
 
-BUILDER = GenericCommand("cut", cut, read=True)
+BUILDER = GenericCommand("cut", cut, read=True, filter_stream=filter_stream)

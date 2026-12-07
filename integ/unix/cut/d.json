@@ -110,7 +110,7 @@
       "expect": {
         "exit": 1,
         "stdout": "",
-        "stderr": "cut: the delimiter must be a single character\n"
+        "stderr": "cut: the delimiter must be a single character\nTry 'cut --help' for more information.\n"
       },
       "flags": [
         "d",

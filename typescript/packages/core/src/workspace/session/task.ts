@@ -12,11 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { type util } from 'zod'
 import { callerSignal, whilePaused } from '../../context/session_context.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { PolicyDenied } from '../../policy/index.ts'
+import { StreamRefusal } from '../../rs/errors.ts'
 import type { Item, Shell, ShellTask, ShellTreeNode } from '../../rs/shell.ts'
+import { openStreamSync } from '../../rs/stream.ts'
 import {
   ArithError,
   BadSubstitution,
@@ -25,9 +28,13 @@ import {
   ReadonlyVariableError,
   UnboundVariable,
 } from '../../shell/errors.ts'
+import type { FilterStream } from '../../types.ts'
+import { concat } from '../../utils/bytes.ts'
 import { systemNow } from '../../utils/clock.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import type { SessionState } from './session.ts'
+
+export const logger: { debug?: (message: string) => void } = {}
 
 // Microseconds in a second, the unit of the clock the shell reads.
 const MICROS = 1_000_000
@@ -77,7 +84,7 @@ export interface TaskHost {
     test: boolean,
     whole: boolean,
     start: number,
-    pending: readonly [number, number | null] | null,
+    pending: readonly [number, readonly number[] | null] | null,
     framed: boolean,
     said: readonly (string | Uint8Array)[],
     nodes: readonly ShellTreeNode[],
@@ -111,6 +118,20 @@ export interface TaskHost {
     words: readonly string[],
     node: ShellTreeNode | null,
   ): Promise<[string | null, boolean, number]>
+  /**
+   * The stream a pipeline stage the construct runs itself runs as there, on
+   * the shell the task lent: `name` is its command's name, `words` its words
+   * expanded and `node` its statement, null for one in a substitution the
+   * construct runs; null runs the statement on the host. And whether a
+   * policy watches the command: a stream none watches runs every stage of
+   * its name and words unasked, while the environment it was handed stays,
+   * until the host runs something.
+   */
+  stream(
+    name: string,
+    words: readonly string[],
+    node: ShellTreeNode | null,
+  ): Promise<[FilterStream | null, boolean]>
   /**
    * Read the next line of the construct's input when all of it has arrived,
    * running nothing; null for a `read` that waits for it.
@@ -162,6 +183,102 @@ export function faultError(fault: readonly Item[]): Error {
 }
 
 /**
+ * How a pipeline stage's filter, the stream `kind` opened from `config`,
+ * comes out over `input`, its standard input, run whole: its status and what
+ * it wrote, null for the host to run the statement. The shell's own module
+ * carries no stream, so the host runs the steps mirage-rs's `run_filter`
+ * runs, which answers the Python binding's: a read of `-` takes the input in
+ * one chunk and its end with the read after; any other request, a word on
+ * stderr, more than 64 KiB written, past 64 bounded steps, or a stop before
+ * the end of the input sends the stage back.
+ */
+function runFilter(
+  kind: string,
+  config: Uint8Array,
+  requests: boolean,
+  input: Uint8Array,
+): readonly [number, Uint8Array] | null {
+  const room = 64 * 1024
+  // Whatever stops the stream, the stage goes to the host, which runs it as
+  // it runs any statement and reports what it finds.
+  const handBack = (err: unknown): null => {
+    if (!(err instanceof StreamRefusal)) logger.debug?.(`filter ${kind}: ${String(err)}`)
+    return null
+  }
+  let engine: ReturnType<typeof openStreamSync>
+  try {
+    engine = openStreamSync(
+      kind,
+      JSON.parse(new TextDecoder().decode(config)) as Record<string, util.JSONType>,
+    )
+  } catch (err) {
+    return handBack(err)
+  }
+  const wrote: Uint8Array[] = []
+  let size = 0
+  let steps = 0
+  let ended = input.byteLength === 0
+  let opened: util.JSONType | null = null
+  const held = (piece: Uint8Array): boolean => {
+    wrote.push(piece)
+    size += piece.byteLength
+    return engine.takeStderr().byteLength === 0 && size <= room
+  }
+  const drained = (): boolean => {
+    while (engine.busy()) {
+      steps += 1
+      if (steps > 64 || !held(engine.drain())) return false
+    }
+    return true
+  }
+  const plain = (header: Record<string, util.JSONType>, keys: readonly string[]): boolean =>
+    Object.keys(header).every((key) => keys.includes(key))
+  try {
+    if (!requests) {
+      if (!held(engine.feed(input)) || (engine.done() && !ended)) return null
+      ended = true
+    }
+    for (;;) {
+      if (!drained()) return null
+      if (!requests) break
+      const taken = engine.request()
+      if (taken === null) break
+      const [header] = taken
+      let reply: Uint8Array
+      if (header.op === 'close' || header.op === 'unread') {
+        reply = engine.respond({}, [])
+      } else if (
+        header.op === 'read' &&
+        header.path === '-' &&
+        opened === null &&
+        plain(header, ['op', 'fd', 'path', 'least'])
+      ) {
+        opened = header.fd ?? null
+        reply = input.byteLength > 0 ? engine.respond({}, input) : engine.respond({ end: true }, [])
+      } else if (
+        header.op === 'read' &&
+        header.path === undefined &&
+        opened !== null &&
+        header.fd === opened &&
+        plain(header, ['op', 'fd', 'least'])
+      ) {
+        ended = true
+        reply = engine.respond({ end: true }, [])
+      } else {
+        return null
+      }
+      if (!held(reply)) return null
+    }
+    if (!held(engine.finish()) || !drained()) return null
+    return ended ? [engine.status(), concat(wrote)] : null
+  } catch (err) {
+    return handBack(err)
+  } finally {
+    engine.close()
+  }
+}
+
+/**
  * Run a task to its end, answering what it asks. A failure of the host's
  * stops the task and throws once the shell is back with its owner; so does
  * the task's own stop. Its warnings go to `diagnostics`, in order, whether it
@@ -188,9 +305,25 @@ export async function drive(
       task.answerRead(host.read())
       continue
     }
+    if (ask[0] === 'filter') {
+      // Every filter gets an answer, so the task always finishes: a stream
+      // that fails even as it closes hands the statement to the host.
+      let ran: readonly [number, Uint8Array] | null = null
+      try {
+        ran = runFilter(ask[1], ask[2], ask[3], ask[4])
+      } catch (err) {
+        logger.debug?.(`filter ${ask[1]}: ${String(err)}`)
+      }
+      task.answerFiltered(ran)
+      continue
+    }
     const held = records.shell
     const moved =
-      ask[0] === 'subscript' || ask[0] === 'run' || ask[0] === 'admit' || ask[0] === 'call'
+      ask[0] === 'subscript' ||
+      ask[0] === 'run' ||
+      ask[0] === 'admit' ||
+      ask[0] === 'call' ||
+      ask[0] === 'stream'
         ? ask[1]
         : null
     const lent = ask[0] === 'pause' || ask[0] === 'land' || moved !== null ? ask[1] : ask[1].fork()
@@ -202,6 +335,7 @@ export async function drive(
       // with the shell back.
       else if (ask[0] === 'admit') task.answerAdmitted(moved, null)
       else if (ask[0] === 'call') task.answerCalled(moved, null, true, 0, true)
+      else if (ask[0] === 'stream') task.answerStreamed(moved, null, true, true)
       else task.answerSubscript(null, moved)
     }
     let answer = giveUp
@@ -270,6 +404,22 @@ export async function drive(
           const [source, watched, outside] = await host.call(ask[2], ask[3], ask[4])
           answer = () => {
             task.answerCalled(ask[1], source, watched, outside)
+          }
+          break
+        }
+        case 'stream': {
+          const [stream, watched] = await host.stream(ask[2], ask[3], ask[4])
+          const answered =
+            stream === null
+              ? null
+              : ([
+                  stream.kind,
+                  // Encoded as the host's own streams open theirs.
+                  new TextEncoder().encode(JSON.stringify(stream.config)),
+                  stream.requests,
+                ] as const)
+          answer = () => {
+            task.answerStreamed(ask[1], answered, watched)
           }
           break
         }
