@@ -168,7 +168,12 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
     meta?.ticks ?? 0,
   )
   for (const row of counters) st.counters.set(row.kind, row.n)
-  for (const row of changes) st.changes.push([row.seq, row.fileId, row.time])
+  for (const row of changes) {
+    const at = [row.seq, row.fileId, row.time] as const
+    st.changes.push(
+      row.audience === '' ? [...at] : [...at, JSON.parse(row.audience) as Permission[]],
+    )
+  }
   for (const row of gmailChanges) {
     st.gmailChanges.push({
       seq: row.seq,
@@ -214,8 +219,10 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
         role: p.role,
         type: p.type,
         ...(p.emailAddress === null ? {} : { emailAddress: p.emailAddress }),
+        ...(p.domain === null ? {} : { domain: p.domain }),
       })),
       ...(row.driveId === null ? {} : { driveId: row.driveId }),
+      ...(row.modifiedBy === null ? {} : { modifiedBy: row.modifiedBy }),
     }
     st.files.set(item.id, item)
   }

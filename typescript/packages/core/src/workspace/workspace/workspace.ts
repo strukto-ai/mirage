@@ -212,8 +212,10 @@ import { makeStagingDir, removeDir } from '../snapshot/fs.ts'
 import {
   applyStateDict,
   buildMountArgs,
+  checkFormatVersion,
   checkRestoredSync,
   type CLIOverrides,
+  resolveCliOverrides,
   reusableClis,
   reusableMounts,
   toStateDict,
@@ -3237,6 +3239,7 @@ export class Workspace {
     cliOverrides: CLIOverrides = {},
     shared: ReadonlySet<string> = new Set(),
   ): Promise<InstanceType<T>> {
+    checkFormatVersion(state)
     const rebuilt = await withRebuiltMounts(state, overrides, (m) => this.buildSavedVfs(m))
     // The caller's own overrides, named before the rebuilds are merged
     // in: past this point the two are one map, and only these are a
@@ -3244,7 +3247,7 @@ export class Workspace {
     const args = buildMountArgs(
       state,
       rebuilt,
-      cliOverrides,
+      await resolveCliOverrides(state, cliOverrides, options.secrets),
       new Set(Object.keys(overrides).map(normDir)),
     )
     // The Mounts ride through whole; flattening them to [vfs, mode]

@@ -70,6 +70,10 @@ export interface Fake<C extends MinimalClient> {
   // rows, so a view built before it is stale either way. `sql` is the run's
   // node:sqlite connection, for a cache keyed by that instead.
   afterReset?: (db: C, tenants: readonly string[], sql: DatabaseSync) => void
+  // What a fake has to forget when PUT /_kit/rows has replaced some of a
+  // tenant's tables underneath it: what it caches of those rows, and nothing
+  // a reset would also clear, since every other table keeps its rows.
+  afterRows?: (db: C, tenants: readonly string[], sql: DatabaseSync) => void
   defaultTenants?: string[]
   requestToken?: (
     headers: Record<string, string | string[] | undefined>,
@@ -163,7 +167,11 @@ export class RunState {
     return this.tenants.get(tenant)
   }
 
+  // Marking makes the tenant's state too, keeping any it has, so a snapshot,
+  // which keeps the tenants `names` lists, keeps one whose rows came by
+  // `PUT /_kit/rows` before any request made its state.
   markSeeded(tenant: string): void {
+    this.of(tenant)
     this.seeded.add(tenant)
   }
 

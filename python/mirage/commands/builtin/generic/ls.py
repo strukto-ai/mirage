@@ -68,6 +68,7 @@ from mirage.utils.key_prefix import mount_prefix_of, rekey, under_path
 from mirage.utils.path import respell_one
 from mirage.utils.quote import quote_name
 from mirage.utils.stat_view import content_size
+from mirage.utils.timezone import zone_from_env
 from mirage.utils.width import text_width
 from mirage.view.namespace_view import followed_stat
 from mirage.view.types import ChildMounts, LinkView, MountView, StatPath
@@ -474,6 +475,7 @@ def parse_flags(
         time_kind=values.time_kind,
         time_style=values.time_style,
         block_size=values.block_size,
+        zone=zone_from_env(env),
     )
     shown = fl.typed_order("all", "almost_all", "f")[-1:]
     all_files = bool(shown)

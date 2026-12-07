@@ -37,6 +37,12 @@ from mirage import (
 )
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index import IndexConfig, RedisIndexConfig
+from mirage.commands.cli.specs import (
+    register_cli_spec,
+    unregister_cli_spec,
+)
+from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.spec.types import CommandSpec
 from mirage.errors.types import QuotaExceededError
 from mirage.execution.job.handle import JobHandle
 from mirage.io import IOResult
@@ -67,6 +73,7 @@ from mirage.vfs.secrets import REDACTED_SECRET
 from mirage.vfs.slack import SlackConfig, SlackVFS
 from mirage.workspace.snapshot.keys import (
     CacheKey,
+    CLIKey,
     JobKey,
     MountKey,
     StateKey,
@@ -76,6 +83,7 @@ from mirage.workspace.snapshot.state import (
     apply_state_dict,
     build_mount_args,
     requires_vfs_override,
+    resolve_cli_overrides,
     to_state_dict,
 )
 from mirage.workspace.store import RAMWorkspaceStateStore
@@ -171,6 +179,96 @@ def fresh_mounts(monkeypatch):
 
 async def _fetch(config: FakeConfig, ref: str) -> ResolvedSecret:
     return ResolvedSecret(fields={"TOKEN": "t0"})
+
+
+POINTER = {"from": "fake", "ref": "r", "key": "TOKEN"}
+
+
+class FxConfig(BaseModel):
+    token: str
+    team: str
+
+
+async def _echo(config, paths, texts, ctx):
+    return None, IOResult()
+
+
+@pytest.mark.asyncio
+async def test_a_cli_override_reads_its_pointer():
+    """A restored CLI's override config is read as a config's clis are:
+    unread, the pointer met the CLI's config model as a mapping in place
+    of the string credential it takes."""
+    register_secrets("fake", FakeConfig, _fetch)
+    register_cli_spec(
+        CLI(
+            spec=CommandSpec(name="fx-model"),
+            handlers={"": CLIHandler(fn=_echo)},
+            config_model=FxConfig,
+        )
+    )
+    state = {StateKey.CLIS: [{CLIKey.NAME: "fx", CLIKey.SPEC: "fx-model"}]}
+    try:
+        clis = await resolve_cli_overrides(
+            state, {"fx": {"token": POINTER, "team": "ops"}}, None
+        )
+    finally:
+        unregister_cli_spec("fx-model")
+
+    assert clis == {"fx": {"token": "t0", "team": "ops"}}
+
+
+@pytest.mark.asyncio
+async def test_a_modelless_cli_override_refuses_a_pointer():
+    """A CLI with no config model has its config written into every
+    snapshot as it is, as a script's is, so a pointer read into it would
+    land there in plain text."""
+    register_secrets("fake", FakeConfig, _fetch)
+    plain = CLI(
+        spec=CommandSpec(name="plain"), handlers={"": CLIHandler(fn=_echo)}
+    )
+    state = {StateKey.CLIS: [{CLIKey.NAME: "plain"}]}
+
+    with pytest.raises(ValueError, match="no model declares is opaque"):
+        await resolve_cli_overrides(
+            state, {"plain": (plain, {"token": POINTER})}, None
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_cli_override_names_a_saved_cli():
+    """The restore installs the snapshot's CLIs only, so an override for
+    any other name (a typo of one) would be dropped and the saved config
+    kept; it is refused instead."""
+    state = {StateKey.CLIS: [{CLIKey.NAME: "tok"}]}
+
+    with pytest.raises(ValueError, match=r"does not hold: \['tko'\]"):
+        await resolve_cli_overrides(state, {"tko": {"token": "t"}}, None)
+
+
+@pytest.mark.asyncio
+async def test_a_restore_checks_the_format_before_the_cli_entries():
+    """An unsupported snapshot is refused for its format, not for the
+    shape of a CLI entry the override was checked against."""
+    state = {StateKey.VERSION: -1, StateKey.MOUNTS: [], StateKey.CLIS: ["x"]}
+
+    with pytest.raises(ValueError, match="snapshot format v-1 not supported"):
+        await Workspace._from_state(state, clis={"x": {"token": "t"}})
+
+
+@pytest.mark.asyncio
+async def test_a_script_cli_override_refuses_a_pointer():
+    """A script's config is opaque and written into every snapshot as
+    it is, so a pointer read into it would land there in plain text."""
+    register_secrets("fake", FakeConfig, _fetch)
+    script = {"source": "print(1)", "language": "python", "module": "m"}
+    state = {
+        StateKey.CLIS: [
+            {CLIKey.NAME: "pager", CLIKey.SPEC: "pager", CLIKey.SCRIPT: script}
+        ]
+    }
+
+    with pytest.raises(ValueError, match="script's config is opaque"):
+        await resolve_cli_overrides(state, {"pager": {"token": POINTER}}, None)
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TICK_MS } from '../../kit/typescript/index.ts'
+import type { Clock } from '../../kit/typescript/index.ts'
 import type {
   CalendarEntry,
   CalendarEvent,
@@ -26,6 +27,7 @@ import type {
   GmailDraft,
   GmailLabel,
   GmailMessage,
+  Permission,
   Person,
   Presentation,
   Spreadsheet,
@@ -34,6 +36,12 @@ import type {
 export interface Account {
   emailAddress: string
   displayName: string
+}
+
+/** The name an address of the shape `first.last@` spells. */
+export function nameOf(address: string): string {
+  const words = (address.split('@')[0] ?? '').split('.')
+  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
 }
 
 export const SYSTEM_LABELS = [
@@ -109,21 +117,35 @@ export class GwsState {
   people = new Map<string, Person>()
   contactGroups = new Map<string, ContactGroup>()
   counters = new Map<string, number>()
-  // Each Drive change: its seq, the file, and when it happened.
-  changes: [number, string, string][] = []
+  // Each Drive change: its seq, the file, when it happened, and for a
+  // removal, who could read the file as it went.
+  changes: [number, string, string, Permission[]?][] = []
   gmailChanges: GmailChange[] = []
   calendarChanges: [number, string, string][] = []
   readonly epochMs: number
   ticks: number
+  // Both are the request's: the person whose key it carries, in a world
+  // several people share, and the run's clock while that runs on.
+  viewer: string | undefined
+  clock: Clock | undefined
 
   constructor(epochMs: number, ticks = 0) {
     this.epochMs = epochMs
     this.ticks = ticks
   }
 
-  // The account every call acts as: the one whose primary calendar this is.
-  // Google names that calendar by the account's address.
+  // The account a call acts as: the request's person, or the world's own.
   account(): Account {
+    if (this.viewer !== undefined) {
+      return { emailAddress: this.viewer, displayName: nameOf(this.viewer) }
+    }
+    return this.defaultAccount()
+  }
+
+  // The world's own account, which a call naming no person acts as and which
+  // owns what such calls made: the one whose primary calendar this is.
+  // Google names that calendar by the account's address.
+  defaultAccount(): Account {
     const own = [...this.calendars.values()].find((cal) => cal.primary === true)
     return own === undefined
       ? { emailAddress: 'integ@example.com', displayName: 'Integ User' }
@@ -132,9 +154,13 @@ export class GwsState {
 
   // Record that a Drive file was made, changed or removed, for changes.list,
   // at the time of the request's last tick: the change happened then, and
-  // reading the clock again would advance it.
-  noteChange(fileId: string): void {
-    this.changes.push([this.next('change'), fileId, this.current()])
+  // reading the clock again would advance it. A removal names who could
+  // read the file, the only people its change is then shown to.
+  noteChange(fileId: string, audience?: Permission[]): void {
+    const item = this.files.get(fileId)
+    if (item !== undefined) item.modifiedBy = this.account().emailAddress
+    const at = [this.next('change'), fileId, this.current()] as const
+    this.changes.push(audience === undefined ? [...at] : [...at, audience])
   }
 
   // Record a change to a mailbox, for history.list; its seq is the history id
@@ -183,6 +209,11 @@ export class GwsState {
   // arithmetic; only the storage differs.
   nowMs(): number {
     this.ticks += 1
+    return this.readMs()
+  }
+
+  private readMs(): number {
+    if (this.clock !== undefined) return Date.parse(this.clock.lastIso())
     return this.epochMs + this.ticks * TICK_MS
   }
 
@@ -192,6 +223,6 @@ export class GwsState {
 
   // The time of the last tick, without taking another.
   current(): string {
-    return new Date(this.epochMs + this.ticks * TICK_MS).toISOString()
+    return new Date(this.readMs()).toISOString()
   }
 }

@@ -62,6 +62,27 @@ export function forgetCounters(db: Db, tenants: readonly string[]): void {
   }
 }
 
+/** Moves each tenant's next UID and folder number past the rows a partial
+ * replacement loaded, keeping every number handed out before behind them. A
+ * counter not yet read is read from the rows when first needed. */
+export function advanceCounters(db: Db, tenants: readonly string[]): void {
+  const top = (table: string, tenant: string): number | null =>
+    one<{ top: number | null }>(db, `SELECT MAX(seq) AS top FROM ${table} WHERE tenant = ?`, tenant)
+      ?.top ?? null
+  for (const tenant of tenants) {
+    const uid = nextUid.get(db)?.get(tenant)
+    if (uid !== undefined) {
+      const seq = top('OutlookMessage', tenant)
+      nextUid.get(db)?.set(tenant, Math.max(uid, seq === null ? 1 : seq + 2))
+    }
+    const folder = nextFolder.get(db)?.get(tenant)
+    if (folder !== undefined) {
+      const seq = top('OutlookFolder', tenant)
+      nextFolder.get(db)?.set(tenant, Math.max(folder, seq === null ? 0 : seq + 1))
+    }
+  }
+}
+
 function folders(db: Db, tenant: string): FolderRow[] {
   return all<FolderRow>(db, `${FOLDER} WHERE tenant = ? ORDER BY seq`, tenant)
 }

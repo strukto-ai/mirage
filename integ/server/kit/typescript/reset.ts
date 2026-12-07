@@ -13,15 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { clearTenants } from './clear.ts'
+import { clearTables, clearTenants } from './clear.ts'
 import { ResetBodyError } from './errors.ts'
 import { DEFAULT_FIXTURE, DEFAULT_FIXTURE_ROOT, loadFixture } from './fixture.ts'
-import { seedFixture } from './seed.ts'
+import { planFixture, seedFixture, writePlan } from './seed.ts'
 import { checkName, DEFAULT_RUN, DEFAULT_TENANT } from './tenant.ts'
 import type { MinimalClient } from './db.ts'
 import type { Fake, RunState } from './base.ts'
 import type { ClientPool } from './db.ts'
 import type { JsonValue, ResetRequest, ResetResponse, SeedReport } from './types.ts'
+
+export const ROWS_PATH = '/_kit/rows'
 
 const KNOWN = new Set(['run', 'epoch', 'tenants', 'fixture', 'extras'])
 
@@ -187,6 +189,54 @@ export async function applyReset<C extends MinimalClient>(
       const message = err instanceof Error ? err.message : String(err)
       process.stderr.write(`${fake.config.service} fake: afterReset: ${message}\n`)
     }
+  }
+}
+
+// How long a replacement may hold the run's database: a company's worth of
+// rows, not a request's.
+const ROWS_TX_MS = 120_000
+
+// A client that runs a callback as one transaction, as Prisma's does.
+interface Transacting {
+  $transaction<T>(
+    fn: (tx: unknown) => Promise<T>,
+    opts: { maxWait: number; timeout: number },
+  ): Promise<T>
+}
+
+// A tenant's rows of the tables `rows` names, spelled as a fixture spells them,
+// in place of what those tables held, and of the tables its rows nest children
+// in, which those children replace too, an empty list of them clearing its
+// table as an empty top-level list does. Every other table keeps its own, so
+// callers that each hold a part of one world load it in any order. A row
+// naming another tenant is refused; a fake with no tenant column has its
+// tables replaced whole.
+export async function replaceRows<C extends MinimalClient>(
+  fake: Fake<C>,
+  pool: ClientPool<C>,
+  run: string,
+  tenant: string,
+  rows: Record<string, JsonValue>,
+): Promise<Record<string, number>> {
+  const { dmmf, seedRoots: roots = {} } = fake
+  const { tenantKind } = fake.config
+  const db = pool.client(run)
+  // Checked whole before anything goes, then cleared and written as one
+  // transaction: a bad row leaves the tables as they were.
+  const plan = planFixture(rows, { dmmf, tenant, tenantKind, roots, sameTenant: true })
+  const models = plan.named
+  const client = db as unknown as Transacting
+  try {
+    return await client.$transaction(
+      async (tx) => {
+        if (tenantKind === 'none') await clearTables(tx, dmmf, models)
+        else await clearTenants(tx, dmmf, [tenant], models)
+        return await writePlan(tx, plan)
+      },
+      { maxWait: ROWS_TX_MS, timeout: ROWS_TX_MS },
+    )
+  } finally {
+    fake.afterRows?.(db, [tenant], pool.sql(run))
   }
 }
 

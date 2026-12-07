@@ -15,6 +15,7 @@
 import importlib
 import logging
 import tempfile
+from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
@@ -29,6 +30,7 @@ from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.file.utils import token_or_none
 from mirage.commands.cli import mcp, openapi
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
+from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import run_blocking
@@ -76,6 +78,12 @@ from mirage.policy.profile import (
 )
 from mirage.runtime.constants import IN_PROCESS
 from mirage.runtime.types import Language, ScriptSource
+from mirage.secrets.config import SecretSource
+from mirage.secrets.sources import (
+    config_holds_pointer,
+    resolve_config_secrets,
+    resolve_sources_for,
+)
 from mirage.shell.console import (
     Channel,
     ConsoleChunk,
@@ -587,6 +595,81 @@ def check_format_version(state: dict[str, Any]) -> None:
             f"(loader expects v{FORMAT_VERSION}); "
             "regenerate via `mirage workspace snapshot`"
         )
+
+
+async def resolve_cli_overrides(
+    state: dict[str, Any],
+    clis: CLIOverrides | None,
+    declared: Mapping[str, SecretSource | Mapping[str, Any]] | None,
+) -> CLIOverrides | None:
+    """The CLI overrides a restore takes, each config's pointers read as a
+    config's ``clis`` are: against the declarations the restored workspace
+    runs with, which are built only when a config names a pointer.
+
+    An override names a CLI the snapshot holds; any other name would be
+    dropped by the restore, which installs the snapshot's CLIs only. A
+    config no model declares (a script's, or a CLI's with no
+    ``config_model``) is opaque and written into every snapshot as it
+    is, so a pointer in one is refused, as the config loader refuses it.
+    The model is read from the live spec where the override carries one,
+    else from the spec the snapshot's entry restores.
+
+    Args:
+        state (dict[str, Any]): the snapshot being restored.
+        clis (CLIOverrides | None): the per-name CLI overrides.
+        declared (Mapping[str, SecretSource | Mapping[str, Any]] | None):
+            the `secrets:` block the restored workspace runs with.
+
+    Raises:
+        ValueError: an override names a CLI the snapshot does not hold,
+            or holds a pointer in a config no model declares.
+    """
+    if not clis:
+        return clis
+    entries = {
+        entry[CLIKey.NAME]: entry for entry in state.get(StateKey.CLIS) or []
+    }
+    unknown = sorted(set(clis) - set(entries))
+    if unknown:
+        raise ValueError(
+            "Workspace.load: clis= names CLIs the snapshot does not hold: "
+            f"{unknown}"
+        )
+    holding: dict[str, dict[str, Any]] = {}
+    for name, override in clis.items():
+        spec, config = (
+            override if isinstance(override, tuple) else (None, override)
+        )
+        if config is None or not config_holds_pointer(config):
+            continue
+        cli = spec if spec is not None else cli_spec_from_entry(entries[name])
+        if isinstance(cli, str):
+            cli = cli_spec_for(cli)
+        if cli.config_model is None:
+            opaque = (
+                "a script's config"
+                if cli.script is not None
+                else "a config no model declares"
+            )
+            raise ValueError(
+                f"clis entry {name!r}: {opaque} is opaque and a pointer in "
+                "it would be written into every snapshot; read the "
+                "credential from a managed env var instead"
+            )
+        holding[name] = config
+    if not holding:
+        return clis
+    sources = await resolve_sources_for(declared, list(holding.values()))
+    resolved: CLIOverrides = dict(clis)
+    for name, config in holding.items():
+        read = await resolve_config_secrets(
+            config, sources, f"clis.{name}.config"
+        )
+        override = clis[name]
+        resolved[name] = (
+            (override[0], read) if isinstance(override, tuple) else read
+        )
+    return resolved
 
 
 def build_mount_args(

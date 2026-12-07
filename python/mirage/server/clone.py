@@ -20,12 +20,67 @@ from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import resolve_config_secrets, resolve_sources_for
 from mirage.shell.constants import BIN_PREFIX
 from mirage.types import Limit
+from mirage.utils.clock import parse_system_time
 from mirage.utils.path import norm_dir
 from mirage.vfs.history import HISTORY_PREFIX
 from mirage.vfs.registry import build_vfs
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.mount.write_policy import coerce_write_policy
 from mirage.workspace.snapshot import requires_vfs_override, to_state_dict
+from mirage.workspace.snapshot.state import reusable_clis
+
+
+def override_system_time(override: dict[str, Any] | None) -> str | None:
+    """The time an override starts the new workspace's clock at, None to
+    keep the one its source recorded.
+
+    Shared by the clone and load entry points, whose ``override`` takes
+    ``system_time`` as a config does.
+
+    Args:
+        override (dict[str, Any] | None): the partial workspace config,
+            as it arrived.
+
+    Raises:
+        ValueError: it is not an ISO 8601 instant with an offset.
+    """
+    value = (override or {}).get("system_time")
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("override system_time must be a string")
+    parse_system_time(value)
+    return value
+
+
+def override_clis(override: dict[str, Any] | None) -> dict[str, Any]:
+    """The configs an override gives CLIs, by name, in place of the ones
+    the source saved with their secrets redacted.
+
+    Shared by the clone and load entry points, whose ``override`` takes
+    ``clis`` entries as a config writes them (``{cli, machine,
+    config}``); the CLI itself is the source's, so only ``config`` is
+    read. A pointer in it is read by the restore, which knows whether
+    the CLI is a script.
+
+    Args:
+        override (dict[str, Any] | None): the partial workspace config,
+            as it arrived.
+
+    Raises:
+        ValueError: an entry carries no ``config`` mapping.
+    """
+    value = (override or {}).get("clis")
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not all(
+        isinstance(entry, dict) and isinstance(entry.get("config"), dict)
+        for entry in value.values()
+    ):
+        raise ValueError(
+            "override clis entries need a config, as a config's clis do"
+        )
+    return {name: entry["config"] for name, entry in value.items()}
 
 
 async def build_override_mounts(
@@ -124,12 +179,18 @@ async def clone_workspace_with_override(
         * If ``override`` supplies a fresh VFS for a prefix, that
           VFS replaces the reused one -- e.g. point the clone at
           a different S3 bucket.
+        * CLIs are reinstalled from the original's live installs, so
+          a config saved with its secrets redacted keeps them; an
+          ``override`` config for one replaces it.
+        * ``override``'s ``system_time`` starts the clone's clock
+          there, in place of the original's.
 
     Args:
         src_ws (Workspace): the source workspace.
         override (dict[str, Any] | None): partial workspace config
             with ``mounts: {<prefix>: {vfs, config, write, command_limits}}`` entries to
-            swap.
+            swap, ``clis`` entries whose ``config`` to use and
+            ``system_time``.
 
     Returns:
         Workspace: a new, independent workspace.
@@ -154,12 +215,21 @@ async def clone(
         src_ws, state, skip=set(override_mounts)
     )
     merged = {**existing, **override_mounts}
+    # The clone reinstalls the source's CLIs live, as a copy does, so a
+    # config saved with its secrets redacted keeps them; an override
+    # naming a CLI's config replaces that config on the same spec.
+    clis = reusable_clis(src_ws)
+    for name, config in override_clis(override).items():
+        live = clis.get(name)
+        clis[name] = (live[0], config) if isinstance(live, tuple) else config
     # The clone shares the source's remote mounts, whose clients run on
     # the source's clock, so it runs on that clock too.
     return await Workspace._from_state(
         state,
         mounts=merged,
+        clis=clis,
         secrets=secrets,
         ceilings=src_ws.registry.ceilings,
         clock=src_ws.clock,
+        system_time=override_system_time(override),
     )

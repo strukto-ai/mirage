@@ -20,6 +20,7 @@ from collections.abc import (
 )
 from contextlib import aclosing
 from dataclasses import dataclass, replace
+from datetime import tzinfo
 
 from mirage.commands.builtin.constants import EXEC_PLACEHOLDER
 from mirage.commands.builtin.find_printf import compile_printf, render_printf
@@ -69,6 +70,7 @@ from mirage.shell.join import shell_join
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import resolve_path
 from mirage.utils.quote import quote_arg, shell_quote_always
+from mirage.utils.timezone import zone_from_env
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
@@ -80,7 +82,7 @@ from mirage.workspace.lookup.lookup import lookup_all
 from mirage.workspace.lookup.search import on_path
 from mirage.workspace.lookup.types import Consumer, FoundFile, OffPath
 from mirage.workspace.mount import MountRegistry
-from mirage.workspace.session import SessionState
+from mirage.workspace.session import SessionState, env_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -544,7 +546,9 @@ async def _row_stat(
     return st
 
 
-def _ls_row(ps: PathSpec, st: FileStat, identity: Identity | None) -> bytes:
+def _ls_row(
+    ps: PathSpec, st: FileStat, identity: Identity | None, zone: tzinfo
+) -> bytes:
     """Render one accepted row in ``find -ls``'s own layout.
 
     Args:
@@ -552,9 +556,11 @@ def _ls_row(ps: PathSpec, st: FileStat, identity: Identity | None) -> bytes:
         st (FileStat): the row's facts.
         identity (Identity | None): who the session is, for the owner
             and group columns.
+        zone (tzinfo): the zone the session's ``TZ`` names, for the
+            time column.
     """
     path = ps.raw_path or ps.virtual
-    row = format_find_ls(replace(st, name=path), identity)
+    row = format_find_ls(replace(st, name=path), identity, zone)
     return encode_text(row + "\n")
 
 
@@ -1066,6 +1072,9 @@ async def _apply_find_actions(
     )
     caller = current_caller()
     session = get_current_session()
+    zone = zone_from_env(
+        env_snapshot(session) if session is not None else None
+    )
     once = SharedStdin(stdin) if stdin is not None else None
     links = reader_of(vfs) if vfs is not None else None
     kept = bytearray()
@@ -1249,7 +1258,7 @@ async def _apply_find_actions(
                             identity,
                         )
                         if isinstance(action, PrintfAction)
-                        else _ls_row(match, known, identity),
+                        else _ls_row(match, known, identity, zone),
                     )
                 elif isinstance(action, PrintfAction):
                     put(

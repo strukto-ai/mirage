@@ -321,6 +321,38 @@
       }
     },
     {
+      "id": "date_tz_name_in_another_case_is_no_zone",
+      "seq": 962405,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "TZ=asia/shanghai date -d @0 '+%H %Z %z'",
+      "expect": {
+        "exit": 0,
+        "stdout": "00 asia +0000\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "date_tz_leading_colon",
       "seq": 962350,
       "targets": [

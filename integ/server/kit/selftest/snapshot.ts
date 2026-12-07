@@ -127,12 +127,16 @@ export async function runSnapshotTests(): Promise<void> {
       clocked({ base_ms: 0, ticks: -1 }),
       clocked({ base_ms: 0, ticks: Number.MAX_SAFE_INTEGER }),
       clocked({ base_ms: 1e300, ticks: 0 }),
+      clocked({ base_ms: 8.639e15, ticks: 0, running: true }),
       'garbage',
     ]) {
       const res = await load('a', bad as JsonValue)
       assert.equal(res.status, 400, JSON.stringify(await res.json()))
     }
     assert.deepEqual(await titles('a'), before, 'a refused load leaves the run as it was')
+    const past = Date.parse('+010000-01-01T00:00:00.000Z')
+    const ran = await load('e', clocked({ base_ms: past, ticks: 0, running: true }))
+    assert.equal(ran.status, 200, 'a clock that ran past the year 9999 still loads')
 
     const armed = await send(`/_run/a${FAULTS_PATH}`, 'POST', {
       plans: [{ method: 'GET', route: '/boards/:board/cards', times: 2, status: 429 }],

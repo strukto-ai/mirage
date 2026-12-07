@@ -17,8 +17,9 @@ import { initialDocTab } from '../docs/body.ts'
 import { newSlide } from '../slides/page.ts'
 import { newTab } from '../sheets/grid.ts'
 import type { GwsState } from '../store/state.ts'
-import type { DriveItem } from '../store/types.ts'
+import type { DriveItem, Permission } from '../store/types.ts'
 import { DOC_MIME, FOLDER_MIME, FORM_MIME, SHEET_MIME, SLIDE_MIME } from '../wire/mime.ts'
+import { audienceOf } from './access.ts'
 import { ROOT } from './parents.ts'
 
 export function md5(data: Buffer): string {
@@ -104,7 +105,10 @@ export function createDriveItem(
     originalFilename: blob ? name : '',
     content,
     revisions: [],
-    permissions: [],
+    permissions:
+      st.viewer === undefined
+        ? []
+        : [{ id: st.nextId('perm'), role: 'owner', type: 'user', emailAddress: st.viewer }],
   }
   item.modifiedTime = item.createdTime
   const parentDrive = st.files.get(item.parents[0] ?? '')?.driveId
@@ -117,14 +121,22 @@ export function createDriveItem(
 }
 
 export function deleteTree(st: GwsState, id: string): void {
-  const doomed = [id]
-  while (doomed.length > 0) {
-    const current = doomed.pop() as string
-    for (const item of st.files.values()) {
-      if (item.parents.includes(current)) doomed.push(item.id)
+  // Each file's readers are judged before any file goes, while the folders
+  // that share it with them are still there.
+  const doomed = new Map<string, Permission[] | undefined>()
+  const pending = [id]
+  while (pending.length > 0) {
+    const current = pending.pop() as string
+    if (doomed.has(current)) continue
+    const item = st.files.get(current)
+    doomed.set(current, item === undefined ? undefined : audienceOf(st, item))
+    for (const child of st.files.values()) {
+      if (child.parents.includes(current)) pending.push(child.id)
     }
+  }
+  for (const [current, audience] of doomed) {
     st.files.delete(current)
-    st.noteChange(current)
+    st.noteChange(current, audience)
     unlinkEntity(st, current)
   }
 }

@@ -14,6 +14,8 @@
 
 import { createHash } from 'node:crypto'
 import type { JsonValue, Reply } from '../../kit/typescript/index.ts'
+import { nameOf } from '../store/state.ts'
+import { audienceOf, may } from './access.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission, Revision } from '../store/types.ts'
 import { FieldsError, checkFields, ordered, parseFields, selectFields } from '../wire/fields.ts'
@@ -163,6 +165,7 @@ const LIST_PERMISSION_ORDER = [
   'permissionDetails',
   'photoLink',
   'emailAddress',
+  'domain',
   'role',
   'deleted',
   'pendingOwner',
@@ -225,6 +228,35 @@ const FILE_CAPABILITIES: Readonly<Record<string, boolean>> = {
   canTrash: true,
   canUntrash: true,
   canStartApproval: false,
+}
+// The role each capability takes on top of reading the item, matching what the
+// routes allow: the owner's alone trash, delete and set how the item is
+// shared; a writer's change it. One not named takes reading alone.
+const CAPABILITY_ROLE: Readonly<Record<string, string>> = {
+  canComment: 'commenter',
+  canAddChildren: 'writer',
+  canEdit: 'writer',
+  canModifyContent: 'writer',
+  canModifyContentRestriction: 'writer',
+  canModifyEditorContentRestriction: 'writer',
+  canMoveChildrenWithinDrive: 'writer',
+  canMoveItemWithinDrive: 'writer',
+  canReadRevisions: 'writer',
+  canRemoveChildren: 'writer',
+  canRename: 'writer',
+  canShare: 'writer',
+  canChangeCopyRequiresWriterPermission: 'owner',
+  canChangeItemDownloadRestriction: 'owner',
+  canChangeViewersCanCopyContent: 'owner',
+  canDelete: 'owner',
+  canDisableInheritedPermissions: 'owner',
+  canEnableInheritedPermissions: 'owner',
+  canModifyOwnerContentRestriction: 'owner',
+  canMoveItemIntoTeamDrive: 'owner',
+  canMoveItemOutOfDrive: 'owner',
+  canRemoveMyDriveParent: 'owner',
+  canTrash: 'owner',
+  canUntrash: 'owner',
 }
 const FOLDER_CAPABILITIES: Readonly<Record<string, boolean>> = {
   ...FILE_CAPABILITIES,
@@ -441,17 +473,31 @@ export function driveUser(st: GwsState): JsonObj {
   }
 }
 
-/** The address of the colleague an item belongs to, undefined for the account's own. */
-export function colleague(item: DriveItem): string | undefined {
-  return item.permissions.find((p) => p.role === 'owner')?.emailAddress
+/** Who owns an item: its stored owner, else the world's own account. */
+function ownerOf(st: GwsState, item: DriveItem): string {
+  const stored = item.permissions.find((p) => p.role === 'owner')?.emailAddress
+  return stored ?? st.defaultAccount().emailAddress
 }
 
-/** The account's own permission on an item it owns, single-resource order. */
-function ownerPermission(st: GwsState): JsonObj {
+/** The address of the colleague an item belongs to, undefined for the account's own. */
+export function colleague(st: GwsState, item: DriveItem): string | undefined {
+  const owner = ownerOf(st, item)
+  return owner === st.account().emailAddress ? undefined : owner
+}
+
+/** Someone other than the account, as a user resource. */
+function otherUser(st: GwsState, address: string): JsonObj {
+  const { permissionId: _id, photoLink: _photo, ...rest } = driveUser(st)
+  return { ...rest, displayName: nameOf(address), emailAddress: address, me: false }
+}
+
+/** The account's own permission on an item it owns, single-resource order,
+ * under the id it is stored with, if it is. */
+function ownerPermission(st: GwsState, id = PERMISSION_ID): JsonObj {
   const user = driveUser(st)
   return {
     kind: 'drive#permission',
-    id: PERMISSION_ID,
+    id,
     type: 'user',
     emailAddress: user.emailAddress as string,
     role: 'owner',
@@ -473,6 +519,7 @@ export function permissionResource(p: Permission): JsonObj {
     id: p.id,
     type: p.type,
     ...(p.emailAddress === undefined ? {} : { emailAddress: p.emailAddress }),
+    ...(p.domain === undefined ? {} : { domain: p.domain }),
     role: p.role,
     permissionDetails: [{ permissionType: 'file', role: p.role, inherited: false }],
     deleted: false,
@@ -482,10 +529,12 @@ export function permissionResource(p: Permission): JsonObj {
 
 /** Every permission on an item, the owner's first, single-resource order. */
 export function permissionsOf(st: GwsState, item: DriveItem): JsonObj[] {
-  const granted = item.permissions.map(permissionResource)
-  return item.driveId === undefined && colleague(item) === undefined
-    ? [ownerPermission(st), ...granted]
-    : granted
+  if (item.driveId !== undefined || colleague(st, item) !== undefined) {
+    return item.permissions.map(permissionResource)
+  }
+  const granted = item.permissions.filter((p) => p.role !== 'owner')
+  const stored = item.permissions.find((p) => p.role === 'owner')
+  return [ownerPermission(st, stored?.id), ...granted.map(permissionResource)]
 }
 
 /** The permission `id` on an item, or undefined. */
@@ -521,7 +570,9 @@ export function fileResource(st: GwsState, item: DriveItem): JsonObj {
   const blob = !folder && !editor
   const shared = item.driveId !== undefined
   const user = driveUser(st)
-  const owner = colleague(item)
+  const owner = colleague(st, item)
+  const changer = item.modifiedBy ?? (user.emailAddress as string)
+  const mine = changer === user.emailAddress
   const out: JsonObj = {
     kind: 'drive#file',
     id: item.id,
@@ -545,17 +596,20 @@ export function fileResource(st: GwsState, item: DriveItem): JsonObj {
   if (editor) out.viewedByMeTime = item.createdTime
   out.createdTime = item.createdTime
   out.modifiedTime = item.modifiedTime
-  out.modifiedByMeTime = item.modifiedTime
-  out.modifiedByMe = true
+  if (mine) out.modifiedByMeTime = item.modifiedTime
+  out.modifiedByMe = mine
   if (shared) out.driveId = item.driveId as string
   else if (owner === undefined) out.owners = [user]
-  else {
-    const { permissionId: _id, photoLink: _photo, ...rest } = user
-    out.owners = [{ ...rest, displayName: owner, emailAddress: owner, me: false }]
-  }
-  out.lastModifyingUser = { ...user }
+  else out.owners = [otherUser(st, owner)]
+  out.lastModifyingUser = mine ? { ...user } : otherUser(st, changer)
   // Drive leaves `shared` out for an item in a shared drive.
-  if (!shared) out.shared = item.permissions.length > 0
+  // Shared once anyone but its owner reaches it, on it or on a folder above.
+  if (!shared) {
+    const own = ownerOf(st, item)
+    const reached = audienceOf(st, item) ?? []
+    out.shared =
+      owner !== undefined || reached.some((p) => p.role !== 'owner' || p.emailAddress !== own)
+  }
   if (!shared) out.ownedByMe = owner === undefined
   out.downloadRestrictions = {
     itemDownloadRestriction: { restrictedForReaders: false, restrictedForWriters: false },
@@ -564,7 +618,12 @@ export function fileResource(st: GwsState, item: DriveItem): JsonObj {
       restrictedForWriters: false,
     },
   }
-  out.capabilities = { ...(folder ? FOLDER_CAPABILITIES : FILE_CAPABILITIES) }
+  out.capabilities = Object.fromEntries(
+    Object.entries(folder ? FOLDER_CAPABILITIES : FILE_CAPABILITIES).map(([name, can]) => [
+      name,
+      can && may(st, item, CAPABILITY_ROLE[name] ?? 'reader'),
+    ]),
+  )
   out.viewersCanCopyContent = true
   out.copyRequiresWriterPermission = false
   out.writersCanShare = true

@@ -13,10 +13,37 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 export const TICK_MS = 1000
+export const CLOCK_PATH = '/_kit/clock'
+
+// The instants RFC 3339's four-digit years spell, which a running clock may
+// start from: running on from the last of them for longer than any run lasts
+// still reads inside the range a Date renders (to the year 275760), where a
+// start near that edge would make every reading after it throw.
+const EARLIEST_START_MS = Date.parse('0000-01-01T00:00:00.000Z')
+const LATEST_START_MS = Date.parse('9999-12-31T23:59:59.999Z')
+
+export function startable(ms: number): boolean {
+  return ms >= EARLIEST_START_MS && ms <= LATEST_START_MS
+}
+
+// The farthest a Date reaches either side of the epoch.
+export const DATE_MS = 8.64e15
+// How far a running clock must still be able to run before it leaves that
+// range: a century, which every clock started in the four-digit years keeps
+// for some 260,000 years of running.
+const RUN_ROOM_MS = 100 * 366 * 86_400_000
+
+// Whether a running clock reading `ms` (one a snapshot saved, which has run on
+// past its start) may run on from there.
+export function runnable(ms: number): boolean {
+  return Math.abs(ms) <= DATE_MS - RUN_ROOM_MS
+}
 
 export interface ClockState {
   baseMs: number
   ticks: number
+  // Whether it runs on at real speed from `baseMs`, rather than ticking.
+  running?: boolean
 }
 
 // Frozen at construction (i.e. per /reset) so `find -mtime` windows relative to
@@ -26,6 +53,7 @@ export interface ClockState {
 export class Clock {
   private baseMs: number
   private ticks = 0
+  private startedMs: number | null = null
 
   constructor(epoch?: string) {
     this.baseMs = epoch === undefined ? Date.now() : Date.parse(epoch)
@@ -34,22 +62,44 @@ export class Clock {
   setEpoch(epoch?: string): void {
     this.baseMs = epoch === undefined ? Date.now() : Date.parse(epoch)
     this.ticks = 0
+    this.startedMs = null
+  }
+
+  // Runs on from `nowMs` at real speed, as a simulated world's own clock does,
+  // rather than a second a touch. A reset stops it.
+  run(nowMs: number): void {
+    this.baseMs = nowMs
+    this.ticks = 0
+    this.startedMs = Date.now()
+  }
+
+  get running(): boolean {
+    return this.startedMs !== null
+  }
+
+  private readMs(): number {
+    if (this.startedMs !== null) return this.baseMs + Date.now() - this.startedMs
+    return this.baseMs + this.ticks * TICK_MS
   }
 
   // What a run's snapshot keeps of the clock, and what loading it puts back:
-  // the next tick after a load is the one the snapshot would have handed out.
+  // the next tick after a load is the one the snapshot would have handed out,
+  // and a running clock runs on from the time it was saved at.
   snapshot(): ClockState {
-    return { baseMs: this.baseMs, ticks: this.ticks }
+    return this.running
+      ? { baseMs: this.readMs(), ticks: 0, running: true }
+      : { baseMs: this.baseMs, ticks: this.ticks }
   }
 
   load(state: ClockState): void {
     this.baseMs = state.baseMs
     this.ticks = state.ticks
+    this.startedMs = state.running === true ? Date.now() : null
   }
 
   nowMs(): number {
     this.ticks += 1
-    return this.baseMs + this.ticks * TICK_MS
+    return this.readMs()
   }
 
   nowIso(millis = true): string {
@@ -60,7 +110,7 @@ export class Clock {
   // has to sort after the writes before it, where another tick would move
   // every later timestamp a fixture or golden already pins.
   lastIso(millis = true): string {
-    return iso(this.baseMs + this.ticks * TICK_MS, millis)
+    return iso(this.readMs(), millis)
   }
 }
 

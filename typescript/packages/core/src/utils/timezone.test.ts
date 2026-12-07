@@ -106,6 +106,9 @@ describe('resolveTz: GNU fallbacks', () => {
   // `Universal`, the one abbreviation here that differs).
   it.each([
     ['Bogus/Zone', '1970-01-01 00:00:00 +0000 Bogus'],
+    // A zone name in another case than tzdata's is no zone, though Intl
+    // takes any case.
+    ['asia/shanghai', '1970-01-01 00:00:00 +0000 asia'],
     ['XYZ', '1970-01-01 00:00:00 +0000 XYZ'],
     ['Z', '1970-01-01 00:00:00 +0000 '],
     ['', '1970-01-01 00:00:00 +0000 UTC'],
@@ -388,9 +391,9 @@ describe('tzAbbreviation: the table the generator wrote from zoneinfo', () => {
   })
 
   it('has no row for a zone tzdata names by its offset', () => {
-    expect(TZ_ABBREVS['Asia/Singapore']).toBeUndefined()
-    expect(TZ_ABBREVS['America/Sao_Paulo']).toBeUndefined()
-    expect(TZ_ABBREVS['Etc/GMT+5']).toBeUndefined()
+    expect(TZ_ABBREVS['Asia/Singapore']).toEqual([])
+    expect(TZ_ABBREVS['America/Sao_Paulo']).toEqual([])
+    expect(TZ_ABBREVS['Etc/GMT+5']).toEqual([])
   })
 
   it('dates every name an offset carried', () => {

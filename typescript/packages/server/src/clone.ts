@@ -13,9 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { vfsStateRequiresOverride } from '@struktoai/mirage-core/vfs/secrets'
-import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
+import { reusableClis, toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
+import type { CLIOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type { WorkspaceStateDict } from '@struktoai/mirage-core/workspace/snapshot/types'
 import { normDir } from '@struktoai/mirage-core/utils/path'
+import { isPlainObject } from '@struktoai/mirage-core/utils/records'
+import { parseSystemTime } from '@struktoai/mirage-core/utils/clock'
 import type { Workspace as CoreWorkspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
@@ -37,6 +40,51 @@ export interface OverrideShape {
   >
   /** `secrets:` declarations for the restored env pointers. */
   secrets?: SecretEntries
+  /** CLI entries as a config writes them, whose `config` replaces one saved redacted. */
+  clis?: Record<string, { cli?: string; machine?: string; config: Record<string, unknown> }>
+  /** The time the new workspace's clock starts at, in place of the recorded one. */
+  system_time?: string
+}
+
+/**
+ * The configs an override gives CLIs, by name, in place of the ones the
+ * source saved with their secrets redacted. Shared by the clone and load
+ * entry points, whose `override` takes `clis` entries as a config writes
+ * them (`{cli, machine, config}`); the CLI itself is the source's, so only
+ * `config` is read. A pointer in it is read by the restore, which knows
+ * whether the CLI is a script. Throws when an entry carries no `config`
+ * mapping. Mirrors Python's `override_clis`.
+ */
+export function overrideClis(override: OverrideShape | null | undefined): CLIOverrides {
+  const value: unknown = override?.clis
+  if (value === undefined || value === null) return {}
+  if (
+    !isPlainObject(value) ||
+    !Object.values(value).every((entry) => isPlainObject(entry) && isPlainObject(entry.config))
+  ) {
+    throw new Error("override clis entries need a config, as a config's clis do")
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([name, entry]) => [
+      name,
+      (entry as { config: Record<string, unknown> }).config,
+    ]),
+  )
+}
+
+/**
+ * The time an override starts the new workspace's clock at, undefined to
+ * keep the one its source recorded. Shared by the clone and load entry
+ * points, whose `override` takes `system_time` as a config does. Throws
+ * when it is not an ISO 8601 instant with an offset. Mirrors Python's
+ * `override_system_time`.
+ */
+export function overrideSystemTime(override: OverrideShape | null | undefined): string | undefined {
+  const value: unknown = override?.system_time
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') throw new Error('override system_time must be a string')
+  parseSystemTime(value)
+  return value
 }
 
 /**
@@ -123,9 +171,24 @@ async function clone(
   const merged = { ...existing, ...overrideMounts }
   // The clone shares the source's remote mounts, whose clients run on the
   // source's clock, so it runs on that clock too.
+  const systemTime = overrideSystemTime(override)
+  // The clone reinstalls the source's CLIs live, as a copy does, so a
+  // config saved with its secrets redacted keeps them; an override naming
+  // a CLI's config replaces that config on the same spec.
+  const clis = reusableClis(src)
+  for (const [name, config] of Object.entries(overrideClis(override))) {
+    const live = clis[name]
+    clis[name] = Array.isArray(live) ? [live[0], config as Record<string, unknown>] : config
+  }
   return host.Workspace.fromState(
     state,
-    { secrets, clock: src.clock, ceilings: src.registry.ceilings },
+    {
+      secrets,
+      clock: src.clock,
+      ceilings: src.registry.ceilings,
+      ...(systemTime !== undefined ? { systemTime } : {}),
+    },
     merged,
+    clis,
   )
 }

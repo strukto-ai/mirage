@@ -15,17 +15,20 @@
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import type { KitRoute, Reply } from '../../kit/typescript/index.ts'
+import { may } from '../drive/access.ts'
 import { createDriveItem, touchNative } from '../drive/item.ts'
 import type { C } from '../store/client.ts'
 import type { GwsState } from '../store/state.ts'
-import { asGrid, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
+import type { SheetTab } from '../store/types.ts'
+import { asGrid, asNum, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
+import type { JsonObj } from '../wire/json.ts'
 import { SHEET_MIME } from '../wire/mime.ts'
 import { NOT_FOUND, googleError, idVerbOf, ok, unknownRoute, verbOf } from '../wire/reply.ts'
 import type { Ctx } from '../../kit/typescript/index.ts'
 import { parseA1, rangeLabel, spanLabel } from './a1.ts'
 import type { A1Range } from './a1.ts'
 import { copySheetTo, sheetsBatchUpdate } from './batch.ts'
-import { clearRange, rangeLabelFor, rangeValues, tabExtent, writeValues } from './grid.ts'
+import { clearRange, newTab, rangeLabelFor, rangeValues, tabExtent, writeValues } from './grid.ts'
 import { badField, parseMask, pickMask } from './mask.ts'
 import { SPREADSHEET } from './fields.ts'
 import { fmtSpreadsheet } from './spreadsheet.ts'
@@ -82,8 +85,14 @@ function copyTo(ctx: GwsCtx): Reply {
   const sheetId = verbOf(ctx.params.sheet ?? '', 'copyTo')
   if (sheetId === null || !/^\d+$/.test(sheetId)) return unknownRoute('POST', ctx.url.pathname)
   const id = ctx.params.id ?? ''
-  const destination = asObj(ctx.json()).destinationSpreadsheetId
-  return copySheetTo(ctx.db, id, Number.parseInt(sheetId, 10), String(destination ?? id))
+  const destination = String(asObj(ctx.json()).destinationSpreadsheetId ?? id)
+  // Reading the source is enough to copy from it; the copy writes the
+  // destination, which its caller must be able to edit.
+  const target = ctx.db.files.get(destination)
+  if (target !== undefined && !may(ctx.db, target, 'writer')) {
+    return googleError(403, 'The caller does not have permission', 'PERMISSION_DENIED')
+  }
+  return copySheetTo(ctx.db, id, Number.parseInt(sheetId, 10), destination)
 }
 
 // A1 ranges legitimately contain ':' (Sheet1!A1:C1), so the :append and
@@ -181,14 +190,60 @@ function putValues(ctx: GwsCtx): Reply {
   })
 }
 
+// The tabs a new spreadsheet asks for, each keeping the id and title it gives.
+// A tab with no title, or an empty one, takes the first `SheetN` no other tab
+// holds, and a tab with no id the first number no other tab holds; two tabs
+// giving one title or one id are refused, as Sheets refuses them.
+function askedTabs(asked: JsonObj[]): SheetTab[] | Reply {
+  const props = asked.map((one) => asObj(one.properties))
+  const titles = props.map((one) => asStr(one.title) || undefined)
+  const ids = props.map((one) => asNum(one.sheetId))
+  for (const [i, title] of titles.entries()) {
+    if (title !== undefined && titles.indexOf(title) !== i) {
+      return googleError(
+        400,
+        `Invalid sheets[${String(i)}]: A sheet with the name "${title}" already exists. Please enter another name.`,
+        'INVALID_ARGUMENT',
+      )
+    }
+  }
+  for (const [i, id] of ids.entries()) {
+    if (id !== undefined && ids.indexOf(id) !== i) {
+      return googleError(
+        400,
+        `Invalid sheets[${String(i)}]: Sheet with id ${String(id)} already exists.`,
+        'INVALID_ARGUMENT',
+      )
+    }
+  }
+  const takenTitles = new Set(titles.filter((title) => title !== undefined))
+  const takenIds = new Set(ids.filter((id) => id !== undefined))
+  return props.map((_, i) => {
+    let title = titles[i]
+    for (let n = i + 1; title === undefined; n += 1) {
+      if (!takenTitles.has(`Sheet${String(n)}`)) title = `Sheet${String(n)}`
+    }
+    takenTitles.add(title)
+    let id = ids[i]
+    for (let n = i; id === undefined; n += 1) if (!takenIds.has(n)) id = n
+    takenIds.add(id)
+    return newTab(id, title)
+  })
+}
+
 export function sheetsRoutes(): KitRoute<C>[] {
   return [
     route(
       'POST',
       '/v4/spreadsheets',
       (ctx) => {
-        const properties = asObj(asObj(ctx.json()).properties)
-        const title = String(properties.title ?? 'Untitled spreadsheet')
+        const body = asObj(ctx.json())
+        const title = String(asObj(body.properties).title ?? 'Untitled spreadsheet')
+        // The tabs are checked before the file is made: a refused create
+        // leaves nothing in Drive, as Google's does.
+        const asked = asObjArr(body.sheets)
+        const tabs = asked.length > 0 ? askedTabs(asked) : null
+        if (tabs !== null && !Array.isArray(tabs)) return tabs
         const item = createDriveItem(
           ctx.db,
           title,
@@ -199,6 +254,10 @@ export function sheetsRoutes(): KitRoute<C>[] {
         )
         const sheet = ctx.db.sheets.get(item.id)
         if (sheet === undefined) return NOT_FOUND
+        if (tabs !== null) {
+          sheet.tabs = tabs
+          sheet.nextSheetId = Math.max(...tabs.map((tab) => tab.sheetId)) + 1
+        }
         return ok(fmtSpreadsheet(sheet, item.id))
       },
       { write: true },

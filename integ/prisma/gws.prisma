@@ -109,6 +109,8 @@ model DriveFile {
   version          Int     @default(1)
   originalFilename String  @default("")
   description      String  @default("")
+  // Who changed it last; null for the world's own account.
+  modifiedBy       String?
   content          Bytes   @default("")
   driveId          String?
   seq              Int     @default(0)
@@ -139,6 +141,9 @@ model DriveChange {
   fileId String
   // When the change happened, which changes.list reports as its time.
   time   String @default("")
+  // Who could read a removed file as it went, its permissions and its
+  // folders' as JSON; "" for a change shown to whoever sees the file.
+  audience String @default("")
 
   @@id([tenant, seq])
 }
@@ -216,6 +221,7 @@ model Permission {
   role         String
   type         String
   emailAddress String?
+  domain       String?
   seq          Int     @default(0)
 
   file DriveFile @relation(fields: [tenant, fileId], references: [tenant, id])

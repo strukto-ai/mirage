@@ -21,6 +21,7 @@ import { tokenOrNull } from '../../cache/file/utils.ts'
 import { buildCli as buildMcpCli } from '../../commands/cli/mcp/build.ts'
 import { buildCli as buildOpenapiCli } from '../../commands/cli/openapi/build.ts'
 import type { Location } from '../../core/openapi/types.ts'
+import { cliSpecFor } from '../../commands/cli/specs.ts'
 import { CLI } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOConfig } from '../../io/config.ts'
@@ -38,6 +39,11 @@ import { profileFromDict, profileToDict, type SessionProfile } from '../../polic
 import { statedProcesses, type ProcessPermissions } from '../../execution/process/config.ts'
 import { IN_PROCESS } from '../../runtime/constants.ts'
 import { ScriptSource } from '../../runtime/types.ts'
+import {
+  configHoldsPointer,
+  resolveConfigSecrets,
+  resolveSourcesFor,
+} from '../../secrets/sources.ts'
 import {
   Channel,
   type ConsoleChunk,
@@ -68,6 +74,7 @@ import {
   type WritePolicy,
 } from '../../types.ts'
 import { normDir } from '../../utils/path.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import { VERSION } from '../../version.ts'
 import { BaseVFS } from '../../vfs/base.ts'
 import { HISTORY_PREFIX } from '../../vfs/history/history.ts'
@@ -448,6 +455,65 @@ function savedName(value: unknown): string {
 /** Synced SQL snapshots omit the location of their persistent database. */
 function requiresVfsOverride(mount: MountSnapshot): boolean {
   return 'sync' in mount || vfsStateRequiresOverride(mount.vfs_state)
+}
+
+/**
+ * The CLI overrides a restore takes, each config's pointers read as a
+ * config's `clis` are: against the declarations the restored workspace runs
+ * with, which are built only when a config names a pointer.
+ *
+ * An override names a CLI the snapshot holds; any other name would be
+ * dropped by the restore, which installs the snapshot's CLIs only. A config
+ * no object model declares (a script's, a CLI's with no `configModel`, or
+ * one a function model returns) is opaque and written into every snapshot as
+ * it is, so a pointer in one is refused, as the config loader refuses it.
+ * The model is read from the live spec where the override carries one, else
+ * from the spec the snapshot's entry restores. Mirrors Python's
+ * `resolve_cli_overrides`.
+ */
+export async function resolveCliOverrides(
+  state: WorkspaceStateDict,
+  clis: CLIOverrides,
+  declared: unknown,
+): Promise<CLIOverrides> {
+  const entries = new Map((state.clis ?? []).map((entry) => [entry.name, entry]))
+  const unknown = Object.keys(clis)
+    .filter((name) => !entries.has(name))
+    .sort(compareCodePoints)
+  if (unknown.length > 0) {
+    throw new Error(
+      `Workspace.load: clis= names CLIs the snapshot does not hold: ${unknown.join(', ')}`,
+    )
+  }
+  const holding: [string, Record<string, unknown>][] = []
+  for (const [name, override] of Object.entries(clis)) {
+    const [spec, config] = Array.isArray(override) ? override : [null, override]
+    if (config === null || !configHoldsPointer(config)) continue
+    const entry = entries.get(name)
+    const restored = spec ?? (entry === undefined ? name : cliSpecFromEntry(entry))
+    const cli = typeof restored === 'string' ? cliSpecFor(restored) : restored
+    if (!(cli.configModel instanceof z.ZodObject)) {
+      const opaque = cli.script !== null ? "a script's config" : 'a config no model declares'
+      throw new Error(
+        `clis entry '${name}': ${opaque} is opaque and a pointer in it would be ` +
+          'written into every snapshot; read the credential from a managed env var instead',
+      )
+    }
+    holding.push([name, config])
+  }
+  if (holding.length === 0) return clis
+  const sources = await resolveSourcesFor(
+    declared,
+    holding.map(([, config]) => config),
+  )
+  const pairs: [string, CLIOverrides[string]][] = Object.entries(clis)
+  for (const [name, config] of holding) {
+    const read = await resolveConfigSecrets(config, sources, `clis.${name}.config`)
+    const override = clis[name]
+    const at = pairs.findIndex(([key]) => key === name)
+    pairs[at] = [name, Array.isArray(override) ? [override[0], read] : read]
+  }
+  return Object.fromEntries(pairs)
 }
 
 export function buildMountArgs(

@@ -323,7 +323,7 @@ function insertCells(rows: readonly Row[]): Statement[] {
 export interface Rows {
   meta: { tenant: string; epochMs: bigint; ticks: number }[]
   counters: { tenant: string; kind: string; n: number }[]
-  changes: { tenant: string; seq: number; fileId: string; time: string }[]
+  changes: { tenant: string; seq: number; fileId: string; time: string; audience: string }[]
   gmailChanges: {
     tenant: string
     seq: number
@@ -346,6 +346,7 @@ export interface Rows {
     version: number
     description: string
     originalFilename: string
+    modifiedBy: string | null
     content: Uint8Array<ArrayBuffer>
     driveId: string | null
     seq: number
@@ -369,6 +370,7 @@ export interface Rows {
     role: string
     type: string
     emailAddress: string | null
+    domain: string | null
     seq: number
   }[]
   docs: { tenant: string; id: string; title: string }[]
@@ -557,7 +559,10 @@ export function buildRows(tenant: string, st: GwsState): Rows {
     contactGroups: [],
   }
   for (const [kind, n] of st.counters) rows.counters.push({ tenant, kind, n })
-  for (const [seq, fileId, time] of st.changes) rows.changes.push({ tenant, seq, fileId, time })
+  for (const [seq, fileId, time, audience] of st.changes) {
+    const who = audience === undefined ? '' : JSON.stringify(audience)
+    rows.changes.push({ tenant, seq, fileId, time, audience: who })
+  }
   for (const c of st.gmailChanges) {
     rows.gmailChanges.push({
       tenant,
@@ -594,6 +599,7 @@ export function buildRows(tenant: string, st: GwsState): Rows {
       version: item.version,
       description: item.description,
       originalFilename: item.originalFilename,
+      modifiedBy: orNull(item.modifiedBy),
       content: blob(item.content),
       driveId: orNull(item.driveId),
       seq: (seq += 1),
@@ -622,6 +628,7 @@ export function buildRows(tenant: string, st: GwsState): Rows {
         role: permission.role,
         type: permission.type,
         emailAddress: orNull(permission.emailAddress),
+        domain: orNull(permission.domain),
         seq: (permissionSeq += 1),
       })
     }

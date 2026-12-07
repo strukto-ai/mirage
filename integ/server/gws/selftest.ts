@@ -2590,6 +2590,215 @@ async function testCredentialRuns(): Promise<void> {
   }
 }
 
+// Each tab's properties in a spreadsheet a create answered.
+function props(made: Obj): Obj[] {
+  return arr(made.sheets).map((one) => obj(obj(one).properties))
+}
+
+// The shared world's document's permission `id`.
+function perm(id: string): string {
+  return `/drive/v3/files/doc/permissions/${id}`
+}
+
+// A key that ends in an address makes its request that person's: they see what
+// is theirs or shared with them, and change only what they may.
+async function testSharedWorld(): Promise<void> {
+  const pattern = '^(?<run>default):\\S+@\\S+$'
+  const home = await start({
+    ...gwsFake,
+    config: { ...gwsFake.config, runTokenPattern: pattern },
+    routes: () => gwsRoutes(pattern),
+  })
+  const [ana, ben, eve] = ['ana.ruiz@acme.test', 'ben.low@acme.test', 'eve@other.test']
+  const as = async (
+    who: string,
+    method: string,
+    path: string,
+    body?: JsonValue,
+  ): Promise<{ status: number; body: Obj }> => {
+    const answer = await fetch(`${home.endpoint}${path}`, {
+      method,
+      headers: { Authorization: `Bearer default:${who}`, 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    const text = await answer.text()
+    return { status: answer.status, body: text === '' ? {} : (JSON.parse(text) as Obj) }
+  }
+  const names = async (who: string): Promise<string[]> =>
+    field((await as(who, 'GET', '/drive/v3/files')).body.files, 'name').sort()
+  try {
+    const times = { createdTime: '2026-01-01T00:00:00Z', modifiedTime: '2026-01-01T00:00:00Z' }
+    const rows = {
+      driveFiles: [
+        { id: 'fol', name: 'Plans', mimeType: 'application/vnd.google-apps.folder', ...times },
+        { id: 'doc', name: 'Budget', mimeType: 'application/vnd.google-apps.document', ...times },
+        { id: 'own', name: 'Diary', mimeType: 'text/plain', ...times },
+        { id: 'orphan', name: 'Orphan', mimeType: 'text/plain', ...times },
+      ],
+      driveParents: [
+        { childId: 'fol', parentId: 'root' },
+        { childId: 'doc', parentId: 'fol' },
+        { childId: 'own', parentId: 'root' },
+        { childId: 'orphan', parentId: 'root' },
+      ],
+      permissions: [
+        ...['fol', 'doc', 'own'].map((id) => ({
+          id: `o-${id}`,
+          fileId: id,
+          role: 'owner',
+          type: 'user',
+          emailAddress: ana,
+        })),
+        { id: 'd-fol', fileId: 'fol', role: 'reader', type: 'domain', domain: 'acme.test' },
+      ],
+      docs: [{ id: 'doc', title: 'Budget' }],
+      docTabs: [{ documentId: 'doc', tabId: 't.0', title: 'Tab 1', text: 'rent\n' }],
+    }
+    const loaded = await fetch(`${home.endpoint}/_kit/rows`, {
+      method: 'PUT',
+      body: JSON.stringify(rows),
+    })
+    assert.equal(loaded.status, 200, await loaded.text())
+    const integ = 'integ@example.com'
+    for (const who of [ana, ben, eve, integ]) {
+      const body = new URLSearchParams({ refresh_token: `default:${who}` })
+      assert.equal((await fetch(`${home.endpoint}/token`, { method: 'POST', body })).status, 200)
+    }
+
+    assert.deepEqual(await names(ana), ['Budget', 'Diary', 'Plans'])
+    assert.deepEqual(await names(ben), ['Budget', 'Plans'], 'a folder shares what is in it')
+    assert.deepEqual(await names(eve), [])
+    assert.equal((await as(ben, 'GET', '/drive/v3/files/own')).status, 404)
+    const orphan = await as(integ, 'GET', '/drive/v3/files/orphan?fields=ownedByMe')
+    assert.equal(orphan.body.ownedByMe, true, "an ownerless file is the world's own account's")
+    assert.equal((await as(eve, 'GET', '/drive/v3/files/orphan')).status, 404)
+    const folder = await as(ben, 'GET', '/drive/v3/files/fol?fields=capabilities')
+    const can = obj(folder.body.capabilities)
+    assert.deepEqual([can.canListChildren, can.canEdit, can.canTrash], [true, false, false])
+    assert.equal((await as(ben, 'GET', '/v1/documents/doc')).status, 200)
+    assert.equal((await as(eve, 'GET', '/v1/documents/doc')).status, 403)
+
+    const insert = { requests: [{ insertText: { location: { index: 1 }, text: 'July ' } }] }
+    const edit = '/v1/documents/doc:batchUpdate'
+    assert.equal((await as(ben, 'POST', edit, insert)).status, 403, 'a reader changes nothing')
+    assert.equal((await as(ben, 'POST', '/drive/v3/files/doc/copy', {})).status, 200)
+    const share = { role: 'writer', type: 'user', emailAddress: ben }
+    const shared = await as(ana, 'POST', '/drive/v3/files/doc/permissions', share)
+    assert.equal(shared.status, 200)
+    const bens = String(shared.body.id)
+    const now = '2026-07-01T17:00:00.000Z'
+    await fetch(`${home.endpoint}/_kit/clock`, { method: 'POST', body: JSON.stringify({ now }) })
+    assert.equal((await as(ben, 'POST', edit, insert)).status, 200)
+    assert.equal((await as(ben, 'DELETE', '/drive/v3/files/doc')).status, 403)
+    assert.equal((await as(ben, 'DELETE', '/drive/v3/files/%64oc')).status, 403, 'however spelled')
+
+    const { body } = await as(ana, 'GET', '/drive/v3/files/doc?fields=*')
+    assert.equal(obj(body.lastModifyingUser).displayName, 'Ben Low')
+    assert.equal(body.ownedByMe, true)
+    assert.equal(body.shared, true, "shared through its folder's domain permission")
+    assert.ok(String(body.modifiedTime) >= now, `on the kit's clock: ${String(body.modifiedTime)}`)
+    const made = await as(ben, 'POST', '/drive/v3/files', { name: 'Notes', mimeType: 'text/plain' })
+    assert.equal(made.status, 200)
+    assert.ok(!(await names(ana)).includes('Notes'), 'a new file is its maker alone')
+
+    const sheet = async (who: string): Promise<string> =>
+      String(
+        (await as(who, 'POST', '/v4/spreadsheets', { properties: { title: who } })).body
+          .spreadsheetId,
+      )
+    const [anas, benSheet] = [await sheet(ana), await sheet(ben)]
+    const copyTo = (id: string, to: string): Promise<{ status: number; body: Obj }> =>
+      as(ben, 'POST', `/v4/spreadsheets/${id}/sheets/0:copyTo`, { destinationSpreadsheetId: to })
+    assert.equal((await copyTo(benSheet, anas)).status, 403, "no copy lands in another's sheet")
+    const reader = { role: 'reader', type: 'user', emailAddress: ben }
+    assert.equal((await as(ana, 'POST', `/drive/v3/files/${anas}/permissions`, reader)).status, 200)
+    assert.equal((await copyTo(anas, benSheet)).status, 200, 'reading the source is enough')
+    const sneak = `/v4/spreadsheets/${anas}/values/Sheet1!A1:copyTo?valueInputOption=RAW`
+    assert.equal(
+      (await as(ben, 'PUT', sneak, { values: [['x']] })).status,
+      403,
+      'a write is no copy',
+    )
+
+    const tabs = async (sheets: JsonValue[]): Promise<{ status: number; body: Obj }> =>
+      as(ana, 'POST', '/v4/spreadsheets', { properties: { title: 'tabs' }, sheets })
+    const titled = await tabs([
+      { properties: { title: 'Sheet2' } },
+      { properties: {} },
+      { properties: { title: '' } },
+    ])
+    assert.deepEqual(
+      props(titled.body).map((one) => one.title),
+      ['Sheet2', 'Sheet3', 'Sheet4'],
+      'a tab with no title takes a name no other tab holds',
+    )
+    const kept = await tabs([
+      { properties: { sheetId: 42, title: 'A' } },
+      { properties: { title: 'B' } },
+    ])
+    assert.deepEqual(
+      props(kept.body).map((one) => one.sheetId),
+      [42, 1],
+    )
+    const sheetsNamedTabs = async (): Promise<number> =>
+      (await names(ana)).filter((name) => name === 'tabs').length
+    const before = await sheetsNamedTabs()
+    const twice = await tabs([{ properties: { title: 'A' } }, { properties: { title: 'A' } }])
+    assert.equal(twice.status, 400)
+    assert.equal(await sheetsNamedTabs(), before, 'a refused create leaves no file')
+
+    const token = String(
+      (await as(ana, 'GET', '/drive/v3/changes/startPageToken')).body.startPageToken,
+    )
+    assert.equal((await as(ana, 'PATCH', '/drive/v3/files/own', { trashed: true })).status, 200)
+    assert.equal((await as(ben, 'DELETE', '/drive/v3/files/trash')).status, 204)
+    assert.equal(
+      (await as(ana, 'GET', '/drive/v3/files/own')).status,
+      200,
+      "another's trash keeps it",
+    )
+    assert.equal((await as(ana, 'DELETE', '/drive/v3/files/trash')).status, 204)
+    assert.equal((await as(ana, 'GET', '/drive/v3/files/own')).status, 404)
+    const removed = async (who: string): Promise<string[]> =>
+      arr((await as(who, 'GET', `/drive/v3/changes?pageToken=${token}&fields=*`)).body.changes)
+        .filter((change) => obj(change).removed === true)
+        .map((change) => String(obj(change).fileId))
+    assert.deepEqual(await removed(ana), ['own'])
+    assert.deepEqual(await removed(ben), [], 'a removal shows only to who could read the file')
+
+    assert.equal((await as(ben, 'PATCH', perm(bens), { role: 'owner' })).status, 403, 'a writer')
+    assert.equal((await as(ana, 'PATCH', perm('o-doc'), { role: 'writer' })).status, 403)
+    assert.equal((await as(ana, 'DELETE', perm('o-doc'))).status, 403, 'the owner stays one')
+    assert.equal((await as(ana, 'PATCH', perm(bens), { role: 'owner' })).status, 200)
+    assert.equal((await as(ben, 'GET', perm(bens))).status, 200, "the new owner's id still reads")
+    const listed = await as(ben, 'GET', '/drive/v3/files/doc/permissions?fields=*')
+    const roles = Object.fromEntries(
+      arr(listed.body.permissions).map((p) => [String(obj(p).emailAddress), String(obj(p).role)]),
+    )
+    assert.deepEqual([roles[ana], roles[ben]], ['writer', 'owner'], 'one owner, handed on')
+
+    const handed = await as(integ, 'POST', '/drive/v3/files/orphan/permissions', {
+      role: 'owner',
+      type: 'user',
+      emailAddress: ben,
+    })
+    assert.equal(handed.status, 200)
+    const mine = await as(ben, 'GET', '/drive/v3/files/orphan?fields=ownedByMe')
+    assert.equal(mine.body.ownedByMe, true)
+    const stays = await as(integ, 'GET', '/drive/v3/files/orphan?fields=capabilities')
+    assert.equal(stays.status, 200, 'the implicit owner keeps the file it handed on')
+    assert.equal(obj(stays.body.capabilities).canEdit, true, 'as a writer')
+
+    const root = await as(ben, 'GET', '/drive/v3/files/root?fields=ownedByMe,owners,capabilities')
+    assert.equal(root.body.ownedByMe, true, "My Drive is the caller's own")
+    assert.deepEqual(field(root.body.owners, 'emailAddress'), [ben])
+    assert.equal(obj(root.body.capabilities).canEdit, true)
+    process.stdout.write('gws shared world regressions passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
 async function testAuthentication(): Promise<void> {
   const home = await start(gwsFake, 0)
   try {
@@ -2674,4 +2883,5 @@ async function testAuthentication(): Promise<void> {
 
 await main()
 await testCredentialRuns()
+await testSharedWorld()
 await testAuthentication()

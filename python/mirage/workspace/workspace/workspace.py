@@ -276,7 +276,9 @@ from mirage.workspace.snapshot.config import index_config_dump
 from mirage.workspace.snapshot.keys import StateKey
 from mirage.workspace.snapshot.state import (
     CLIOverrides,
+    check_format_version,
     check_restored_sync,
+    resolve_cli_overrides,
     reusable_clis,
     reusable_mounts,
 )
@@ -2425,6 +2427,7 @@ class Workspace:
         ids: IdSource | None = None,
         max_snapshot_bytes: int | None = None,
         max_snapshot_encoded_bytes: int | None = None,
+        system_time: str | None = None,
     ) -> "Workspace":
         """Reconstruct a Workspace from a tar.
 
@@ -2495,6 +2498,9 @@ class Workspace:
             ids (IdSource | None): where the restored workspace draws
                 its generated ids and random values; None means the
                 system source.
+            system_time (str | None): the time the restored workspace's
+                clock starts at, in place of the ``system_time`` the
+                snapshot recorded; None keeps the recorded one.
         """
         # Disk mount files are staged on disk, not held in memory, until
         # the restored mounts have copied them in.
@@ -2528,6 +2534,7 @@ class Workspace:
                 ceilings=ceilings,
                 clock=clock,
                 ids=ids,
+                system_time=system_time,
             )
         finally:
             await run_blocking(shutil.rmtree, staging, ignore_errors=True)
@@ -2550,6 +2557,7 @@ class Workspace:
         ceilings: Ceilings | None = None,
         clock: Clock | None = None,
         ids: IdSource | None = None,
+        system_time: str | None = None,
     ) -> "Workspace":
         """Reconstruct a Workspace directly from a state dict (no tar).
 
@@ -2601,6 +2609,9 @@ class Workspace:
             ids (IdSource | None): where the restored workspace draws
                 its generated ids and random values; None means the
                 system source.
+            system_time (str | None): the time the restored workspace's
+                clock starts at, in place of the state's ``system_time``;
+                None keeps the state's.
         """
         ws = await cls._from_state(
             state,
@@ -2615,6 +2626,7 @@ class Workspace:
             ceilings=ceilings,
             clock=clock,
             ids=ids,
+            system_time=system_time,
         )
         try:
             await install_fingerprints(
@@ -2699,8 +2711,12 @@ class Workspace:
         shared: frozenset[str] = frozenset(),
         clock: Clock | None = None,
         ids: IdSource | None = None,
+        system_time: str | None = None,
     ) -> "Workspace":
-        args = build_mount_args(state, mounts, clis)
+        check_format_version(state)
+        args = build_mount_args(
+            state, mounts, await resolve_cli_overrides(state, clis, secrets)
+        )
         # A caller's own profile table or default is a document the
         # state did not record, so the restored sessions keep the
         # narrowing it gives them, as a checkout's do.
@@ -2717,7 +2733,9 @@ class Workspace:
             max_body_bytes=args.max_body_bytes,
             max_env=args.max_env,
             network=args.network,
-            system_time=args.system_time,
+            system_time=(
+                args.system_time if system_time is None else system_time
+            ),
             cache=args.cache,
             mode=MountMode.READ,
             write=args.write_default,

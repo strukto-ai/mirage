@@ -17,8 +17,15 @@ import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.t
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import * as z from 'zod'
+import { registerCliSpec, unregisterCliSpec } from '../../commands/cli/specs.ts'
+import { CLI, CLIHandler } from '../../commands/cli/types.ts'
+import { CommandSpec } from '../../commands/spec/types.ts'
+import { IOResult } from '../../io/types.ts'
+import { registerSecrets } from '../../secrets/registry.ts'
 import { JobKey, StateKey } from './keys.ts'
-import { toStateDict } from './state.ts'
+import { resolveCliOverrides, toStateDict } from './state.ts'
+import type { WorkspaceStateDict } from './types.ts'
 
 describe('toStateDict', () => {
   // A snapshot keeps the finished lines and processes, with each finished
@@ -55,5 +62,99 @@ describe('toStateDict', () => {
       await src.close()
       await restored?.close()
     }
+  })
+})
+
+function echo(): Promise<[null, IOResult]> {
+  return Promise.resolve([null, new IOResult()])
+}
+
+function register(): void {
+  registerSecrets('fake-cli', z.strictObject({}), () =>
+    Promise.resolve({ fields: { TOKEN: 't0' } }),
+  )
+}
+
+describe('resolveCliOverrides', () => {
+  const pointer = { from: 'fake-cli', ref: 'r', key: 'TOKEN' }
+
+  it('reads a pointer in a CLI override config', async () => {
+    // Unread, the pointer met the CLI's config model as a mapping in place
+    // of the string credential it takes.
+    register()
+    registerCliSpec(
+      new CLI({
+        spec: new CommandSpec({ name: 'fx-model' }),
+        handlers: { '': new CLIHandler({ fn: echo }) },
+        configModel: z.object({ token: z.string(), team: z.string() }),
+      }),
+    )
+    const state = {
+      clis: [{ name: 'fx', spec: 'fx-model', config: null }],
+    } as unknown as WorkspaceStateDict
+
+    let clis
+    try {
+      clis = await resolveCliOverrides(state, { fx: { token: pointer, team: 'ops' } }, undefined)
+    } finally {
+      unregisterCliSpec('fx-model')
+    }
+
+    expect(clis).toEqual({ fx: { token: 't0', team: 'ops' } })
+  })
+
+  it('refuses a pointer in a config a function model returns', async () => {
+    // A function model declares no keys, so the config is written into every
+    // snapshot as it is, as a script's is, and a pointer read into it would
+    // land there in plain text.
+    register()
+    const plain = new CLI({
+      spec: new CommandSpec({ name: 'plain' }),
+      handlers: { '': new CLIHandler({ fn: echo }) },
+      configModel: (input: Record<string, unknown>) => input,
+    })
+    const state = {
+      clis: [{ name: 'plain', spec: 'plain', config: null }],
+    } as unknown as WorkspaceStateDict
+
+    await expect(
+      resolveCliOverrides(state, { plain: [plain, { token: pointer }] }, undefined),
+    ).rejects.toThrow('no model declares is opaque')
+  })
+
+  it('refuses an override naming a CLI the snapshot does not hold', async () => {
+    // The restore installs the snapshot's CLIs only, so an override for any
+    // other name (a typo of one) would be dropped and the saved config kept.
+    const state = {
+      clis: [{ name: 'tok', spec: 'tok', config: null }],
+    } as unknown as WorkspaceStateDict
+
+    await expect(resolveCliOverrides(state, { tko: { token: 't' } }, undefined)).rejects.toThrow(
+      'does not hold: tko',
+    )
+  })
+
+  it('checks the format before the CLI entries', async () => {
+    // An unsupported snapshot is refused for its format, not for the shape of
+    // a CLI entry the override was checked against.
+    const state = { version: -1, mounts: [], clis: ['x'] } as unknown as WorkspaceStateDict
+
+    await expect(Workspace.fromState(state, {}, {}, { x: { token: 't' } })).rejects.toThrow(
+      'snapshot format v-1 not supported',
+    )
+  })
+
+  it('refuses a pointer in a script CLI override config', async () => {
+    // A script's config is opaque and written into every snapshot as it is,
+    // so a pointer read into it would land there in plain text.
+    register()
+    const script = { source: 'print(1)', language: 'python', module: false }
+    const state = {
+      clis: [{ name: 'pager', spec: 'pager', config: null, script }],
+    } as unknown as WorkspaceStateDict
+
+    await expect(
+      resolveCliOverrides(state, { pager: { token: pointer } }, undefined),
+    ).rejects.toThrow("a script's config is opaque")
   })
 })

@@ -232,7 +232,7 @@ function holdsText(text: string, query: string): boolean {
 // drive's file belongs to the drive, so no one owns it.
 function people(st: GwsState, item: DriveItem, field: string): string[] {
   const owned = field !== 'owners' || item.driveId === undefined
-  const own = colleague(item) === undefined && owned ? [st.account().emailAddress] : []
+  const own = colleague(st, item) === undefined && owned ? [st.account().emailAddress] : []
   const granted = item.permissions.filter(
     (p) =>
       field === 'readers' || p.role === 'owner' || (field === 'writers' && p.role === 'writer'),
@@ -278,7 +278,7 @@ function matchClause(st: GwsState, item: DriveItem, clause: QueryClause): boolea
     case 'starred':
     case 'sharedWithMe': {
       const holds =
-        clause.field === 'sharedWithMe' ? colleague(item) !== undefined : item[clause.field]
+        clause.field === 'sharedWithMe' ? colleague(st, item) !== undefined : item[clause.field]
       return (clause.op === '=') === (holds === (clause.value === 'true'))
     }
     case 'createdTime':

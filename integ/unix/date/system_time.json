@@ -90,6 +90,97 @@
         "stdout": "2026-03-02 2026-03-02 9\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ls_system_time_reads_tz",
+      "seq": 995007,
+      "targets": [
+        "ram-system-time"
+      ],
+      "command": "touch /data/lt && TZ=Asia/Shanghai ls -l /data/lt | awk '{print $6, $7, substr($8, 1, 2)}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Mar 2 17\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ls_system_time_crosses_the_date_in_tz",
+      "seq": 995008,
+      "targets": [
+        "ram-system-time"
+      ],
+      "command": "touch /data/ld && TZ=Pacific/Honolulu ls -l /data/ld | awk '{print $6, $7, substr($8, 1, 2)}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Mar 1 23\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ls_system_time_is_utc_without_tz",
+      "seq": 995009,
+      "targets": [
+        "ram-system-time"
+      ],
+      "command": "touch /data/lu && ls -l /data/lu | awk '{print $6, $7, substr($8, 1, 2)}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Mar 2 09\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ls_system_time_full_iso_reads_tz",
+      "seq": 995010,
+      "targets": [
+        "ram-system-time"
+      ],
+      "command": "touch /data/li && TZ=Asia/Shanghai ls -l --time-style=full-iso /data/li | awk '{print $6, substr($7, 1, 2), $8}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "2026-03-02 17 +0800\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ls_system_time_format_reads_tz",
+      "seq": 995011,
+      "targets": [
+        "ram-system-time"
+      ],
+      "command": "touch /data/lp && TZ=Asia/Shanghai ls -l --time-style=+%F%H /data/lp | awk '{print $6}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "2026-03-0217\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "find_ls_system_time_reads_tz",
+      "seq": 995012,
+      "targets": [
+        "ram-system-time"
+      ],
+      "command": "touch /data/lf && TZ=Asia/Shanghai find /data/lf -ls | awk '{print $8, $9, substr($10, 1, 2)}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Mar 2 17\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "find_ls_system_time_skips_an_unexported_tz",
+      "seq": 995013,
+      "targets": [
+        "ram-system-time"
+      ],
+      "command": "unset TZ; TZ=Asia/Shanghai; touch /data/lx && find /data/lx -ls | awk '{print $8, $9, substr($10, 1, 2)}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Mar 2 09\n",
+        "stderr": ""
+      }
     }
   ]
 }

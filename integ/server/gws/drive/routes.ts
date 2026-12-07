@@ -35,6 +35,7 @@ import {
   noContent,
 } from '../wire/reply.ts'
 import type { Ctx } from '../../kit/typescript/index.ts'
+import { among, demoteOwner, may, notAllowed } from './access.ts'
 import { createDriveItem, deleteTree, pushRevision } from './item.ts'
 import { exportFile, listFiles } from './list.ts'
 import {
@@ -47,6 +48,7 @@ import {
 } from './parents.ts'
 import {
   DEFAULTS,
+  PERMISSION_ID,
   driveReply,
   driveUser,
   fileResource,
@@ -95,7 +97,7 @@ function fieldsFirst(schema: Schema, handler: (ctx: GwsCtx) => Reply): (ctx: Gws
 }
 
 // What files.get answers for `root`, the folder My Drive's top items name as
-// their parent: a folder of its own with no parent.
+// their parent: a folder of its own with no parent, the caller's own.
 function myDrive(st: GwsState): DriveItem {
   return {
     id: ROOT_ID,
@@ -111,7 +113,9 @@ function myDrive(st: GwsState): DriveItem {
     originalFilename: '',
     content: Buffer.alloc(0),
     revisions: [],
-    permissions: [],
+    permissions: [
+      { id: PERMISSION_ID, role: 'owner', type: 'user', emailAddress: st.account().emailAddress },
+    ],
   }
 }
 
@@ -120,15 +124,16 @@ function myDrive(st: GwsState): DriveItem {
 // which is all Drive sends for one.
 function listChanges(st: GwsState, query: URLSearchParams): Reply {
   const after = Number(query.get('pageToken') ?? '0')
-  const latest = new Map<string, [number, string]>()
-  for (const [seq, fileId, time] of st.changes) {
+  const latest = new Map<string, [number, string, Permission[] | undefined]>()
+  for (const [seq, fileId, time, audience] of st.changes) {
     if (seq <= after) continue
     latest.delete(fileId)
-    latest.set(fileId, [seq, time])
+    latest.set(fileId, [seq, time, audience])
   }
   const changes: JsonValue[] = []
-  for (const [fileId, [, time]] of latest) {
+  for (const [fileId, [, time, audience]] of latest) {
     const item = st.files.get(fileId)
+    if (item === undefined ? !among(st, audience) : !may(st, item, 'reader')) continue
     const entry: JsonObj = item === undefined ? {} : { file: listedFile(st, item) }
     changes.push({
       ...entry,
@@ -316,6 +321,8 @@ function patchFile(ctx: GwsCtx): Reply {
       'fieldNotWritable',
     )
   }
+  const trashed = asBool(body.trashed)
+  if (trashed !== undefined && !may(ctx.db, item, 'owner')) return notAllowed(item.id)
   // Judged before anything is applied: a refused parent leaves the whole
   // file as it was, name and trash state included.
   const parents = movedParents(
@@ -339,7 +346,6 @@ function patchFile(ctx: GwsCtx): Reply {
     if (pres !== undefined) pres.title = name
   }
   item.description = asStr(body.description) ?? item.description
-  const trashed = asBool(body.trashed)
   if (trashed !== undefined) item.trashed = trashed
   const starred = asBool(body.starred)
   if (starred !== undefined) item.starred = starred
@@ -355,7 +361,12 @@ function copyFile(ctx: GwsCtx): Reply {
   const src = fileOr404(ctx)
   if (isReply(src)) return src
   const body = asObj(ctx.json())
-  const parents = bodyParents(body.parents) ?? [...src.parents]
+  // Beside the original where its folder takes one, else in My Drive.
+  const beside = src.parents.filter((id) => {
+    const folder = ctx.db.files.get(id)
+    return folder !== undefined && may(ctx.db, folder, 'writer')
+  })
+  const parents = bodyParents(body.parents) ?? beside
   const refused = refuseParents(ctx.db, parents)
   if (refused !== null) return refused
   const copy = createDriveItem(
@@ -393,11 +404,17 @@ function addPermission(ctx: GwsCtx): Reply {
   if (isReply(item)) return item
   const body = asObj(ctx.json())
   const email = asStr(body.emailAddress)
+  const domain = asStr(body.domain)
   const permission: Permission = {
     id: ctx.db.nextId('perm'),
     role: String(body.role ?? 'reader'),
     type: String(body.type ?? 'user'),
     ...(email === undefined ? {} : { emailAddress: email }),
+    ...(domain === undefined ? {} : { domain }),
+  }
+  if (permission.role === 'owner') {
+    if (!may(ctx.db, item, 'owner')) return notAllowed(item.id)
+    demoteOwner(ctx.db, item, email)
   }
   item.permissions.push(permission)
   return driveReply(ctx.query, permissionResource(permission), PERMISSION, DEFAULTS.permission)
@@ -479,8 +496,11 @@ export function driveRoutes(): KitRoute<C>[] {
       'DELETE',
       '/drive/v3/files/trash',
       (ctx) => {
+        // Drive empties the caller's trash: the trashed files they own.
         for (const item of [...ctx.db.files.values()]) {
-          if (item.trashed) deleteTree(ctx.db, item.id)
+          if (item.trashed && ctx.db.files.has(item.id) && may(ctx.db, item, 'owner')) {
+            deleteTree(ctx.db, item.id)
+          }
         }
         return noContent()
       },
@@ -575,8 +595,20 @@ export function driveRoutes(): KitRoute<C>[] {
         // permissions.update takes only role (and expiration/expose flags a
         // mock has no model for); type is immutable on the live API.
         const role = asStr(asObj(ctx.json()).role)
-        if (role !== undefined) found[1].role = role
-        return driveReply(ctx.query, permissionResource(found[1]), PERMISSION, DEFAULTS.permission)
+        const [item, permission] = found
+        if (role !== undefined && (role === 'owner' || permission.role === 'owner')) {
+          // Only the owner hands ownership on, and the one owner stays one:
+          // the old owner becomes a writer, and no one demotes an owner.
+          if (!may(ctx.db, item, 'owner') || role !== 'owner') return notAllowed(item.id)
+          demoteOwner(ctx.db, item, permission.emailAddress)
+        }
+        if (role !== undefined) permission.role = role
+        return driveReply(
+          ctx.query,
+          permissionResource(permission),
+          PERMISSION,
+          DEFAULTS.permission,
+        )
       }),
       { write: true },
     ),
@@ -586,6 +618,8 @@ export function driveRoutes(): KitRoute<C>[] {
       (ctx) => {
         const found = findPermission(ctx)
         if (!Array.isArray(found)) return found
+        // An owner's permission goes only by handing ownership on.
+        if (found[1].role === 'owner') return notAllowed(found[0].id)
         found[0].permissions = found[0].permissions.filter((p) => p.id !== ctx.params.permissionId)
         return noContent()
       },
