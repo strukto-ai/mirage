@@ -134,6 +134,8 @@ can still be searched when the output shows no line numbers or context.
 ## VFS.md
 
 The [VFS.md](/home/setup/vfs-md) an agent reads with Airtable mounted at `/<path>`.
+The layout's last bullet, on the [`airtable`](/python/cli/airtable) CLI, appears
+only if `airtable` is installed.
 
 {/* generated: vfs-md airtable start */}
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
@@ -170,6 +172,9 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Airtable mounted at `/<path
       filter and sort.
     - A file over `max_read_records` records stops with `File too large`;
       `head -n N` fetches just N records.
+    - The `airtable` CLI adds server-side filters
+      (`airtable record list --formula` or `--view`), one record by id
+      (`airtable record get`) and comments (`airtable comment list`).
 
     **Supported Unix Commands for VFS**
 
@@ -227,6 +232,9 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Airtable mounted at `/<path
       filter and sort.
     - A file over `max_read_records` records stops with `File too large`;
       `head -n N` fetches just N records.
+    - The `airtable` CLI adds server-side filters
+      (`airtable record list --formula` or `--view`), one record by id
+      (`airtable record get`) and comments (`airtable comment list`).
 
     ## Supported Unix Commands for VFS
 

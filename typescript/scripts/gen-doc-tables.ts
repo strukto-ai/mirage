@@ -597,6 +597,9 @@ async function vfsMd(name: string, fields: Record<string, { required: boolean }>
     { [PLACEHOLDER]: [vfs, MountMode.WRITE] },
     { mode: MountMode.WRITE, ...(machines !== undefined ? { machines } : {}) },
   )
+  for (const program of Object.keys(vfs.cliMd)) {
+    ws.registerCli(program, cliSpecFor(program), CLI_SAMPLES[program] ?? null)
+  }
   // The scratch root, /dev and the machines' own folders a workspace adds
   // are no part of this VFS, and the agent's opening paragraph is no part of
   // a docs page.

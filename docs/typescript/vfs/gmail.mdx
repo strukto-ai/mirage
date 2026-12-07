@@ -137,6 +137,8 @@ messages are read. See [Integration](/home/integration/overview).
 
 The [VFS.md](/home/setup/vfs-md) an agent reads with Gmail mounted at
 `/<path>`.
+The layout's last bullet, on the [`gws`](/typescript/cli/gws) CLI, appears only
+if `gws` is installed.
 
 {/* generated: vfs-md gmail start */}
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
@@ -170,6 +172,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Gmail mounted at
       `.attachments[]`.
     - The sibling directory holds attachments only (`cat` one for its bytes)
       and is absent when there are none; `grep -r` skips its binary files.
+    - Triage and other changes go through the `gws gmail` CLI.
 
     **Supported Unix Commands for VFS**
 
@@ -224,6 +227,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Gmail mounted at
       `.attachments[]`.
     - The sibling directory holds attachments only (`cat` one for its bytes)
       and is absent when there are none; `grep -r` skips its binary files.
+    - Triage and other changes go through the `gws gmail` CLI.
 
     ## Supported Unix Commands for VFS
 

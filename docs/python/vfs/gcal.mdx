@@ -136,6 +136,8 @@ are read. See [Integration](/home/integration/overview).
 The [VFS.md](/home/setup/vfs-md) an agent reads with Google Calendar mounted at
 `/<path>`. `<mode>` is the mount's mode: `read`, `write` or `exec`. The
 commands shown are those of a `write` mount.
+The layout's last bullet, on the [`gws`](/python/cli/gws) CLI, appears only if
+`gws` is installed.
 
 {/* generated: vfs-md gcal start */}
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
@@ -175,6 +177,8 @@ commands shown are those of a `write` mount.
     - On a `write` path, `rm` an event file deletes it for every attendee.
 
     Time scope: `start_time=unbounded` (inclusive), `end_time=unbounded` (exclusive); explicit paths and globs cannot escape it.
+    - Event changes other than deleting one with `rm` go through the
+      `gws calendar` CLI, with explicit offsets or a `timeZone`.
 
     **Supported Unix Commands for VFS**
 
@@ -235,6 +239,8 @@ commands shown are those of a `write` mount.
     - On a `write` path, `rm` an event file deletes it for every attendee.
 
     Time scope: `start_time=unbounded` (inclusive), `end_time=unbounded` (exclusive); explicit paths and globs cannot escape it.
+    - Event changes other than deleting one with `rm` go through the
+      `gws calendar` CLI, with explicit offsets or a `timeZone`.
 
     ## Supported Unix Commands for VFS
 

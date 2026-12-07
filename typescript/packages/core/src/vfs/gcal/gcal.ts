@@ -50,8 +50,8 @@ export const VFS_MD = `\`\`\`text
   glob such as \`2027-03-*\` reaches past that.
 - On a \`write\` path, \`rm\` an event file deletes it for every attendee.`
 
-export const GWS_VFS_MD = `- Changes other than \`rm\` go through the \`{cli} calendar\` CLI, with
-  explicit offsets or a \`timeZone\`.`
+export const GWS_VFS_MD = `- Event changes other than deleting one with \`rm\` go through the
+  \`{cli} calendar\` CLI, with explicit offsets or a \`timeZone\`.`
 
 export const DAY_VFS_MD = `- A bucket is one local day. A file is
   \`<eventId>__<HHMM-HHMM>_<Title>.gcal.json\`, times clamped to the day; a
