@@ -16,6 +16,7 @@ import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectGuard, RedirectResult } from '../../../../context/session_context.ts'
 import { callerSignal, pinHead, setProgramInvocation } from '../../../../context/session_context.ts'
 import { enoent, isAborting, isEisdir, isMissingPath, strerrorOf } from '../../../../errors/fs.ts'
+import { SyncModeNotImplementedError } from '../../../../machine/sync/errors.ts'
 import { PipeInput, share, SharedInput } from '../../../../io/async_line_iterator.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
 import { asyncChain, discardStreams } from '../../../../io/stream.ts'
@@ -651,7 +652,12 @@ async function installDescriptor(
         bind(session, claimed, target.virtual, redirect.append, null, file)
     }
   } catch (error) {
-    if (error instanceof PipeClosed || isAborting(error)) throw error
+    if (
+      error instanceof PipeClosed ||
+      isAborting(error) ||
+      error instanceof SyncModeNotImplementedError
+    )
+      throw error
     return errorLine(scope.rawPath, error)
   }
   return null
@@ -799,7 +805,8 @@ async function append(dispatch: DispatchFn, target: string, data: ByteSource): P
   try {
     await dispatch('append', scope, [data])
   } catch (err) {
-    if (err instanceof PipeClosed || isAborting(err)) throw err
+    if (err instanceof PipeClosed || isAborting(err) || err instanceof SyncModeNotImplementedError)
+      throw err
     // Host diagnostics stay off stdout, which carries the shell's output.
     console.error(`exec write failed for ${target}: ${String(err)}`)
   }

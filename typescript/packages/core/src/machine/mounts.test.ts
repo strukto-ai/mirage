@@ -963,7 +963,7 @@ describe('servedPrefixes', () => {
               '/workspace': { vfs: 'sql', config: { path: db }, sync: mode },
               '/gdrive': { vfs: 'gdrive' },
               '/data': { vfs: 's3' },
-              '/guest': { vfs: 'machine', config: { root: '/guest' } },
+              '/guest': { vfs: 'machine', config: { root: '/guest' }, mode: 'write' },
             },
             machines: { e2b: { provider: 'e2b', mount_type: mountType } },
           },
@@ -996,6 +996,15 @@ describe('servedPrefixes', () => {
         await expect(blocked).rejects.toMatchObject(syncError)
         for (const lookup of ['which', 'type', 'command -v']) {
           await expect(ws.shell(`${lookup} unlikely_tool`)).rejects.toMatchObject(syncError)
+        }
+        for (const line of [
+          '>> /guest/note; echo continued',
+          'cat < /guest/note',
+          'echo body > /guest/note',
+          'exec >> /guest/note',
+          'set -C; > /guest/note',
+        ]) {
+          await expect(ws.shell(line)).rejects.toMatchObject(syncError)
         }
         const binding = admission.mock.calls[0]?.[1]
         if (binding == null) throw new Error('Expected the machine to receive a workspace binding')

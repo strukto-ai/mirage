@@ -48,6 +48,7 @@ from mirage.io.types import (
     UnreadableInput,
 )
 from mirage.io.writer import ByteWriter
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.shell.call_stack import CallStack
@@ -408,6 +409,8 @@ class PipeRecorder(Recorder):
     def _failed(
         self, file: FileDescription, writer: ByteWriter, exc: Exception
     ) -> None:
+        if isinstance(exc, SyncModeNotImplementedError):
+            raise exc
         self.broken.add(id(writer))
         if self.failure is None:
             self.failure, self.file = exc, file
@@ -1182,7 +1185,9 @@ class _Opened:
             except PipeClosed:
                 raise
             except Exception as exc:
-                if is_aborting(exc):
+                if isinstance(exc, SyncModeNotImplementedError) or is_aborting(
+                    exc
+                ):
                     raise
                 logger.debug("redirect error reporting failed: %s", exc)
         return stdout, io, node
@@ -2079,6 +2084,8 @@ def _redirect_failure(
         scope (PathSpec): The redirect target that could not be opened.
         exc (Exception): The error raised by the open.
     """
+    if isinstance(exc, SyncModeNotImplementedError):
+        raise exc
     _, io, node = _shell_failure(_redirect_error_line(scope, exc))
     node.unopened = True
     return None, io, node
@@ -2196,7 +2203,7 @@ async def _stat_type(dispatch: DispatchFn, scope: PathSpec) -> FileType | None:
     try:
         stat, _ = await dispatch("stat", scope)
     except Exception as exc:
-        if is_aborting(exc):
+        if isinstance(exc, SyncModeNotImplementedError) or is_aborting(exc):
             raise
         logger.debug(
             "redirect probe found nothing at %s: %s", scope.raw_path, exc

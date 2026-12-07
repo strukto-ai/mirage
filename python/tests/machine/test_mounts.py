@@ -746,7 +746,11 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
                     "config": {"access_token": "test"},
                 },
                 "/data": {"vfs": "s3", "config": {"bucket": "test"}},
-                "/guest": {"vfs": "machine", "config": {"root": "/guest"}},
+                "/guest": {
+                    "vfs": "machine",
+                    "config": {"root": "/guest"},
+                    "mode": "write",
+                },
             },
             "machines": {"e2b": {"provider": "e2b", "mount_type": mount_type}},
         }
@@ -777,6 +781,17 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
                 SyncModeNotImplementedError, match=str(captured.value)
             ):
                 await ws.shell(f"{lookup} unlikely_tool")
+        for line in (
+            ">> /guest/note; echo continued",
+            "cat < /guest/note",
+            "echo body > /guest/note",
+            "exec >> /guest/note",
+            "set -C; > /guest/note",
+        ):
+            with pytest.raises(
+                SyncModeNotImplementedError, match=str(captured.value)
+            ):
+                await ws.shell(line)
         with pytest.raises(
             SyncModeNotImplementedError, match=str(captured.value)
         ):
