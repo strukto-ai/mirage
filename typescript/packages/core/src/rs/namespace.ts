@@ -156,13 +156,14 @@ function readFloat(item: Item): number | null {
   return new DataView(bytes.buffer, bytes.byteOffset, 8).getFloat64(0, true)
 }
 
-// An owner or group: a number as its id, refused past the integers a
-// number holds exactly, or a name.
+// An owner or group: a whole number as its id, one past the integers a
+// number holds exactly as a bigint, refused past what an i64 holds as
+// Python's binding refuses it; or a name.
 function owner(value: number | string | null): Item {
-  if (typeof value === 'number' && !Number.isSafeInteger(value)) {
-    throw new RangeError(`not an owner id a number holds exactly: ${String(value)}`)
-  }
-  return typeof value === 'string' ? encode(value) : value
+  if (typeof value === 'string') return encode(value)
+  if (value === null || Number.isSafeInteger(value)) return value
+  if (Number.isInteger(value) && Math.abs(value) < 2 ** 63) return BigInt(value)
+  throw new RangeError(`not an owner id an i64 holds: ${String(value)}`)
 }
 
 function readOwner(item: Item): number | string | null {

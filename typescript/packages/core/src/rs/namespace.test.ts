@@ -79,9 +79,12 @@ describe('the node table', () => {
     expect(table.metaFor('/h')).toBeNull()
   })
 
-  it('refuses an owner id a number does not hold exactly', () => {
+  it('holds every owner id an i64 does and refuses the rest', () => {
     const table = new Namespace()
-    expect(() => table.setAttrs('/f', null, 2 ** 63, null, null, null)).toThrow(RangeError)
-    expect(table.metaFor('/f')).toBeNull()
+    table.load([['/f', { ...EMPTY, uid: 2 ** 60, gid: -1 }]], false, 0)
+    expect(table.metaFor('/f')).toEqual({ ...EMPTY, uid: 2 ** 60, gid: -1 })
+    expect(() => table.setAttrs('/g', null, 2 ** 63, null, null, null)).toThrow(RangeError)
+    expect(() => table.setAttrs('/g', null, null, 1.5, null, null)).toThrow(RangeError)
+    expect(table.metaFor('/g')).toBeNull()
   })
 })
