@@ -1,7 +1,9 @@
 examples/python/search/browsecomp.py takes BrowseComp's query template,
-grader template and dataset decryption from openai/simple-evals
+grader template, dataset decryption and seed-0 sample, and the grader's
+system message, from openai/simple-evals
 (https://github.com/openai/simple-evals, commit
-5e623c2b400af62a1278e23595f95b0853d7fe8a), browsecomp_eval.py.
+5e623c2b400af62a1278e23595f95b0853d7fe8a): browsecomp_eval.py and
+sampler/chat_completion_sampler.py.
 
 simple-evals carries this notice:
 

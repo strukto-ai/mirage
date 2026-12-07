@@ -2,57 +2,81 @@
 
 Agentic search usually gives the model structured tool calls: one to search,
 one to fetch a page, and each answer lands whole in its context. Here search
-is a command instead. The agent has one bash tool over a Mirage workspace,
+is a command instead. The agent has one shell tool over a Mirage workspace,
 where `tvly search` and `tvly extract` sit next to `grep`, `sed`, `head`,
 `jq` and an in-memory filesystem. It saves pages to files, reads only the
-lines it needs, pipes results through filters and keeps notes in `/work` for
-the whole task. No machine or container runs behind the shell.
+lines it needs, pipes results through filters and keeps notes for the whole
+task. No machine or container runs behind the shell.
 
 ## MCP vs CLI on BrowseComp
 
-`browsecomp.py` runs [BrowseComp](https://openai.com/index/browsecomp/),
+This example runs [BrowseComp](https://openai.com/index/browsecomp/),
 OpenAI's 1,266 multi-hop questions whose answers are short and easy to check
-but hard to find, through two arms with the same model, prompt, judge, turn
-budget and Tavily key:
+but hard to find, through two pairs of arms, one pair for Tavily and one
+for Jina. Every arm takes its tools from an MCP server, and the two arms of
+a pair differ only in what that server offers:
 
-| Arm | What the model gets |
-| --- | --- |
-| `mcp` | Tavily's hosted MCP server and its `tavily_search` and `tavily_extract` tools. Each result lands whole in the context. |
-| `cli` | One bash tool over a Mirage workspace with `tvly search` and `tvly extract`. A policy refuses `tvly`'s other verbs, the workspace's `network` lets only `api.tavily.com` through, and each output is cut at 8,000 characters. |
+| Arm        | What the model gets                                                                                                                                                                                                                                                                                                                                         |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mcp`      | Tavily's hosted MCP server and its `tavily_search` and `tavily_extract` tools. Each result lands whole in the context.                                                                                                                                                                                                                                      |
+| `cli`      | Mirage's MCP server over a workspace, and only its `shell` tool. The workspace has RAM at `/workspace` (the working directory and `HOME`) and `/tmp`, the default `/dev`, a profile that allows `tvly search` and `tvly extract` and no other `tvly` verb, and a `network` that lets only `api.tavily.com` through. Each output is cut at 8,000 characters. |
+| `jina-mcp` | Jina's hosted MCP server with only its `search_web` and `read_url` tools.                                                                                                                                                                                                                                                                                   |
+| `jina-cli` | The same workspace and `shell` tool, with that same Jina server installed as the `jina` command (`mcp_cli` with `flags`, so each tool argument is a flag) and a `network` that lets only `mcp.jina.ai` through.                                                                                                                                             |
 
-Each question gets a fresh MCP session or workspace. Claude Opus 5.5 (effort
-`high`, at most 40 requests a question, no fallback to another model)
-answers in BrowseComp's format, and Claude Sonnet 5.5 grades the answer with
-BrowseComp's grader prompt (OpenAI's own runs grade with an OpenAI model). The script downloads the encrypted test
-set and decrypts each question in memory; BrowseComp asks that its questions
-never appear in training data, so keep the output out of anything public.
+Both Jina prompts carry the same advice on how to work (fan independent
+queries out together, read several pages at once, pass a question to get
+only the passages needed), each in its own syntax; the terminal's adds that
+results can be kept in files and filtered with the shell.
 
-Set `ANTHROPIC_API_KEY` and `TAVILY_API_KEY` in `.env.development` at the
-repo root, then from the repo root:
+Each question gets a fresh MCP session or workspace. GPT-6 Luna (reasoning
+effort `max`, at most 40 requests a question) answers in BrowseComp's format.
+The questions are the sample simple-evals draws for `--examples`, and each
+answer is graded with BrowseComp's grader prompt and simple-evals' system
+message, on GPT-6 Luna (effort `medium`) rather than simple-evals' GPT-4.1.
+The script downloads the encrypted test set and decrypts each question in
+memory; BrowseComp asks that its questions never appear in training data, so
+keep the output out of anything public.
+
+Set `OPENAI_API_KEY`, and `TAVILY_API_KEY` or `JINA_API_KEY` for the arms
+you run, in `.env.development` at the repo root, then from the repo root:
 
 ```bash
-./python/.venv/bin/python examples/python/search/browsecomp.py --limit 10 --out runs.jsonl
+./python/.venv/bin/python -m examples.python.search.main --examples 10 --out runs.jsonl
 ```
 
-`--offset` and `--limit` pick rows in file order, `--arms` runs one arm
-(`cli` or `mcp`), `--max-turns` caps the requests per question,
+`--examples` sets how many questions to draw (default 10), `--arms` picks
+the arms, comma separated (default `cli,mcp`; `jina-cli,jina-mcp` for the
+Jina pair), `--max-turns` caps the requests per question,
 `--concurrency` sets how many run at once (default 4), `--model` swaps the
-agent's model and `--out` writes one JSON line per question and arm.
+agent's model (`cost.py` knows the prices of `gpt-6-luna`, `gpt-6.1-terra`,
+`gpt-6.2-sol` and `gpt-6.2-astra`) and `--out` writes one JSON line per
+question and arm.
 
-In the summary, `credits` counts the Tavily credits spent (a search query
-costs 1, every 5 extracted URLs cost 1, advanced depth doubles either; a URL
-that fails costs nothing, so extracts count as an upper bound), `tool chars`
-the characters of tool output sent to the model, `peak ctx` the input
-tokens of the largest single request, and `cost $` the agent's tokens at
-Claude Opus 5.5's prices plus the credits at Tavily's pay-as-you-go
-$0.008, the judge left out. Each JSON line also keeps every request's
-context size and every tool call's input and output size.
+The summary puts the arms side by side: results (correct answers, turns,
+tool calls, time), the model's tokens (input split into cache reads, cache
+writes and uncached; output with its reasoning; tool output by OpenAI's
+count; the largest single request), and cost. The model's cost prices each
+request at OpenAI's rates (long-context rates past 272,000 input tokens);
+Tavily's counts credits (a search query costs 1, every 5 extracted URLs cost
+1, advanced depth doubles either; a URL that fails costs nothing, so
+extracts count as an upper bound) at the pay-as-you-go $0.008. The judge is
+left out. Each JSON line also keeps every request's context size and every
+tool call's input, token count and error flag.
 
-## Results
+`main.py` runs the benchmark, `terminal.py` builds the Mirage terminal and
+serves its shell over MCP, `tavily_mcp.py` and `jina_mcp.py` connect to
+Tavily's and Jina's servers,
+`agent.py` is the model loop, `browsecomp.py` the test set and grader, and
+`cost.py` counts tokens, credits and dollars.
 
-BrowseComp rows 0 to 19, Claude Opus 5.5, one run per arm (2026-12-06; this
-run still let a refused request fall back to another model, and did not
-record whether one did):
+## Earlier run: Claude Opus 5.5
+
+Before the move to OpenAI, the script ran Claude Opus 5.5 (effort `high`)
+with Anthropic's own bash tool over the workspace rather than Mirage's MCP
+server, longer terminal instructions, BrowseComp rows 0 to 19 in file order
+and a Claude Sonnet 5.5 judge. One run per arm (2026-12-06; it still let a
+refused request fall back to another model, and did not record whether one
+did), with tool output counted in characters:
 
 ```
 arm    correct  turns  calls  credits  tool chars   input tok      cached   output  peak ctx  time s   cost $
@@ -64,21 +88,21 @@ both: 14, cli only: 1, mcp only: 1, neither: 4
 Both arms answer 15 of 20 and miss the same four, plus one each. Twenty
 questions run once are too few to separate them on accuracy.
 
-### Cost
+### Cost of that run
 
 This run predates the split between cache writes and plain input, so every
 input token not read from the cache is priced as a cache write ($5 per
 million rather than $4), which is what automatic caching does with it.
 
-| | cli | mcp |
-| --- | ---: | ---: |
-| Cache writes | $3.41 | $6.67 |
-| Cache reads | $1.79 | $2.86 |
-| Output | $4.04 | $3.66 |
-| Tavily credits | $3.58 (447) | $1.78 (222) |
-| Total | $12.81 | $14.96 |
-| Per correct answer | $0.85 | $1.00 |
-| Median question | $0.20 | $0.45 |
+|                    |         cli |         mcp |
+| ------------------ | ----------: | ----------: |
+| Cache writes       |       $3.41 |       $6.67 |
+| Cache reads        |       $1.79 |       $2.86 |
+| Output             |       $4.04 |       $3.66 |
+| Tavily credits     | $3.58 (447) | $1.78 (222) |
+| Total              |      $12.81 |      $14.96 |
+| Per correct answer |       $0.85 |       $1.00 |
+| Median question    |       $0.20 |       $0.45 |
 
 The terminal costs less on 16 of the 20 questions, and its model bill is
 30% lower, but it spends twice the Tavily credits. The totals rest on a few
