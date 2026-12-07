@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import TypeAlias
 
 from mirage.cache.index import IndexConfig
+from mirage.machine.sync.types import MountSyncConfig
 from mirage.types import Limit, MountBackend, MountMode, ReadSpec, WritePolicy
 from mirage.vfs.base import BaseVFS
 from mirage.workspace.mount.spec import Mount
@@ -47,3 +48,4 @@ class MountSpec:
     command_limits: dict[str, Limit] = field(default_factory=dict)
     vfs_ref: str | None = None
     index: IndexConfig | None = None
+    sync: MountSyncConfig | None = None

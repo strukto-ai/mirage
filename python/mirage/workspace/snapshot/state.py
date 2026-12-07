@@ -53,6 +53,7 @@ from mirage.execution.types import LineId, ProcessId
 from mirage.io.config import IOConfig
 from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY
 from mirage.io.network import NetworkSetting
+from mirage.machine.sync.config import check_mount_sync
 from mirage.observe.log_entry import (
     EVENT_CLEAR,
     EVENT_COMMAND,
@@ -419,6 +420,12 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
             MountKey.INDEX_CONFIG: index_config_dump(m.index_config),
             MountKey.VFS_STATE: vfs_state,
         }
+        if m.sync is not None:
+            row[MountKey.SYNC] = {
+                "mode": m.sync.mode,
+                "ignore": list(m.sync.ignore),
+                "include": list(m.sync.include),
+            }
         # The scratch root nobody mounted keeps its files across the
         # round trip, and a load marks it the scratch root again.
         if ws._implicit_root and m.prefix == "/":
@@ -711,6 +718,9 @@ def build_mount_args(
             write=write,
             command_limits=limits,
             vfs_ref=ref,
+            sync=check_mount_sync(m[MountKey.SYNC])
+            if MountKey.SYNC in m
+            else None,
             index=restore_index_config(
                 m.get(MountKey.INDEX_CONFIG),
                 override.index if isinstance(override, Mount) else None,

@@ -612,6 +612,8 @@ class MachineHandle:
                 serves.
             errors (OutputFn): where a refusal says why.
         """
+        if binding is not None and binding.check_machine_sync is not None:
+            binding.check_machine_sync()
         if self._mounts is None:
             return None
         return await self._mounts.local_refusal(

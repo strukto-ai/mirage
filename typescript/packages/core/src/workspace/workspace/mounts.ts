@@ -26,6 +26,7 @@ import { HISTORY_PREFIX } from '../../vfs/history/history.ts'
 import { LOCAL_PREFIXES, MACHINE_MARK } from '../../vfs/machine/constants.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
 import type { MountEntry } from '../mount/mount.ts'
+import type { MountSyncConfig } from '../../machine/sync/types.ts'
 import { checkReadCapability } from '../mount/read_policy.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import { Mount } from '../mount/spec.ts'
@@ -144,6 +145,7 @@ export function normalizeMounts(
   const indexes: Record<string, IndexConfig> = {}
   const read: Record<string, ReadSpec> = {}
   const write: Record<string, WritePolicy> = {}
+  const sync: Record<string, MountSyncConfig> = {}
   for (const [prefix, spec] of Object.entries(mounts)) {
     if (spec instanceof Mount) {
       bare[prefix] = spec.vfs
@@ -157,6 +159,7 @@ export function normalizeMounts(
         indexes[prefix] = normalizeIndexConfig(spec.options.index)
       if (spec.options.read !== undefined) read[prefix] = spec.options.read
       if (spec.options.write !== undefined) write[prefix] = coerceWritePolicy(spec.options.write)
+      if (spec.options.sync !== undefined) sync[prefix] = spec.options.sync
     } else if (Array.isArray(spec)) {
       const [vfs, mode, mountCommandLimits] = spec as readonly [
         BaseVFS,
@@ -186,7 +189,7 @@ export function normalizeMounts(
       defaults.caching && vfs.cachesReads,
     )
   }
-  return { bare, modes, commandLimits, refs, indexes, read, write }
+  return { bare, modes, commandLimits, refs, indexes, read, write, sync }
 }
 
 /** Drop mount cache state atomically with deferred file-cache fills. */

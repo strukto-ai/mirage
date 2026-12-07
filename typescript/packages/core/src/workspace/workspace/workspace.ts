@@ -105,6 +105,7 @@ import { MachineTable } from '../../execution/machine/table.ts'
 import type { MachineProcess } from '../../execution/machine/types.ts'
 import type { Machine, MachineFinding } from '../../execution/machine/types.ts'
 import type { MachineOwner } from '../../machine/types.ts'
+import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
 import {
   programMachine,
   splitMachines,
@@ -495,6 +496,7 @@ export class Workspace {
       {
         ...(index !== undefined ? { index } : {}),
         refs: normalized.refs,
+        sync: normalized.sync,
         indexes: normalized.indexes,
         defaultWrite: this.writeDefault,
         writes: normalized.write,
@@ -739,6 +741,9 @@ export class Workspace {
       this.registry.changes,
       (machine) => this.localPrefixes(machine),
       (sessionId) => this.watched(sessionId),
+      () => {
+        this.checkMachineSync()
+      },
     )
     this.machineTable = new MachineTable(
       handles,
@@ -1001,8 +1006,7 @@ export class Workspace {
   }
 
   /**
-   * The prefixes a machine holds itself: the machine mounts of its own files
-   * at the paths they have there.
+   * The prefixes reserved for local replicas or held by the machine at the same path.
    *
    * @param machine the machine's name under `machines:`.
    */
@@ -1010,9 +1014,19 @@ export class Workspace {
     return this.registry
       .allMounts()
       .filter(
-        (entry) => entry.vfs instanceof MachineVFS && entry.vfs.showsOwn(machine, entry.prefix),
+        (entry) =>
+          entry.sync !== null ||
+          (entry.vfs instanceof MachineVFS && entry.vfs.showsOwn(machine, entry.prefix)),
       )
       .map((entry) => entry.prefix)
+  }
+
+  private checkMachineSync(): void {
+    for (const entry of this.registry.allMounts()) {
+      if (entry.sync !== null) {
+        throw new SyncModeNotImplementedError(entry.sync.mode, rstripSlash(entry.prefix) || '/')
+      }
+    }
   }
 
   /**

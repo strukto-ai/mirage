@@ -27,6 +27,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { configToWorkspaceArgs, loadWorkspaceConfig } from '../config.ts'
 import { FIND } from '../core/posix/constants.ts'
 import {
   currentCaller,
@@ -36,8 +37,10 @@ import {
 } from '../context/session_context.ts'
 import { edquot, enoent } from '../errors/fs.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
+import { SqlVFS } from '../vfs/sql/sql.ts'
 import { Limit, MountMode } from '../types.ts'
 import { Workspace, type Session } from '../workspace/workspace/workspace.ts'
+import { buildMountArgs, toStateDict } from '../workspace/snapshot/state.ts'
 import { SessionProfile, type ProfileMount } from '../policy/profile.ts'
 import { Outcome, Scope, type Decision } from '../policy/types.ts'
 import type { SessionState } from '../workspace/session/session.ts'
@@ -48,6 +51,7 @@ import type { MachineConfig } from './config.ts'
 import type { ServedPrefix } from '../mount/types.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../runtime/types.ts'
 import { MachineHandle } from './handle.ts'
+import { SyncModeNotImplementedError } from './sync/errors.ts'
 import { PIPE_TRANSPORT, type PipeTransport } from './mixin.ts'
 import {
   DARWIN_ADMIN_STATUS,
@@ -86,6 +90,7 @@ import {
   type PipeServer,
 } from './mounts.ts'
 import { on } from '../../tests/fixtures/machine.ts'
+import { fileDriver } from '../../tests/workspace/fixtures/sqlite_driver.ts'
 import { SERVED_BY } from '../mount/changes.ts'
 import { ManualClock } from '../utils/clock.ts'
 
@@ -936,6 +941,66 @@ describe('servedPrefixes', () => {
     const prefixes = ['/', '/dev/', '/tmp/', '/tmp/cache/', '/data/', '/data/sub/']
     expect(servedPrefixes(prefixes, ['/tmp/'])).toEqual(['/data', '/tmp/cache'])
     expect(servedPrefixes(prefixes)).toEqual(['/data', '/tmp'])
+  })
+
+  it.each([
+    ['mirage', 'lifecycle'],
+    ['both', 'command'],
+  ] as const)('keeps synced mounts local under mount_type %s (%s)', async (mountType, mode) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-sync-'))
+    let ws: Workspace | undefined
+    try {
+      const db = join(dir, 'files.db')
+      const config = loadWorkspaceConfig(
+        {
+          mounts: {
+            '/workspace': { vfs: 'sql', config: { path: db }, sync: mode },
+            '/gdrive': { vfs: 'gdrive' },
+            '/data': { vfs: 's3' },
+          },
+          machines: { e2b: { provider: 'e2b', mount_type: mountType } },
+        },
+        null,
+      )
+      delete config.machines
+      const { mounts, options } = await configToWorkspaceArgs(config, {
+        buildVfs: (name) =>
+          Promise.resolve(
+            name === 'sql' ? new SqlVFS(fileDriver(db), { ownsDriver: true }) : new RAMVFS(),
+          ),
+        buildStateStore: () => undefined,
+        readScript: vi.fn(),
+        loadRef: vi.fn(),
+        watchNetwork: vi.fn(),
+        releaseNetwork: vi.fn(),
+      })
+      const sandbox = new FakeMachine(mountType, [], true, true, 'e2b')
+      const admission = vi.spyOn(sandbox, 'localRefusal')
+      ws = new Workspace(mounts, { ...options, ...on(sandbox) })
+      expect(ws.mount('/workspace').sync?.mode).toBe(mode)
+      expect((await ws.shell('echo host')).exitCode).toBe(0)
+      const blocked = ws.shell('python3 remote.py', { machine: 'e2b' })
+      await expect(blocked).rejects.toBeInstanceOf(SyncModeNotImplementedError)
+      await expect(blocked).rejects.toMatchObject({
+        code: 'sync_mode_not_implemented',
+        mode,
+        prefix: '/workspace',
+      })
+      const binding = admission.mock.calls[0]?.[1]
+      if (binding == null) throw new Error('Expected the machine to receive a workspace binding')
+      expect(servedPrefixes(binding.resolver.prefixes(), binding.machinePrefixes('e2b'))).toEqual([
+        '/data',
+        '/gdrive',
+      ])
+      expect(sandbox.commands).toEqual([])
+      expect(sandbox.pipes).toEqual([])
+      const overrides = Object.fromEntries(ws.mounts().map(({ prefix, vfs }) => [prefix, vfs]))
+      const restored = buildMountArgs(await toStateDict(ws), overrides)
+      expect(restored.mountArgs['/workspace/']?.options.sync).toEqual(ws.mount('/workspace').sync)
+    } finally {
+      await ws?.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

@@ -107,6 +107,7 @@ from mirage.machine.program import (
     signal_host,
     stop_host_run,
 )
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.observe.log_entry import EVENT_COMMAND, EVENT_RESULT, EVENT_VFS
 from mirage.observe.observer import Observer
 from mirage.observe.record import OpLog
@@ -721,6 +722,7 @@ class Workspace:
             self._registry.changes,
             self._local_prefixes,
             self._watched,
+            self._check_machine_sync,
         )
         self.machine_table = MachineTable(
             handles,
@@ -1597,8 +1599,8 @@ class Workspace:
         return self._registry.clis.items()
 
     def _local_prefixes(self, machine: str) -> list[str]:
-        """The prefixes a machine holds itself: the machine mounts of its
-        own files at the paths they have there.
+        """The prefixes reserved for local replicas or held by the machine
+        at the same path.
 
         Args:
             machine (str): the machine's name under ``machines:``.
@@ -1606,9 +1608,20 @@ class Workspace:
         return [
             entry.prefix
             for entry in self._registry.mounts()
-            if isinstance(entry.vfs, MachineVFS)
-            and entry.vfs.shows_own(machine, entry.prefix)
+            if entry.sync is not None
+            or (
+                isinstance(entry.vfs, MachineVFS)
+                and entry.vfs.shows_own(machine, entry.prefix)
+            )
         ]
+
+    def _check_machine_sync(self) -> None:
+        for entry in self._registry.mounts():
+            if entry.sync is not None:
+                raise SyncModeNotImplementedError(
+                    mode=entry.sync.mode,
+                    prefix=entry.prefix.rstrip("/") or "/",
+                )
 
     async def _watched(self, session_id: str) -> bool:
         """Whether a policy judges ``session_id``'s file calls

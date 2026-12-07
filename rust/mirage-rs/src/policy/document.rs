@@ -868,6 +868,7 @@ fn workspace_fields(raw: &Doc, kind: &str, at: &str) -> Answer {
                 "ttl",
                 "write",
                 "index",
+                "sync",
             ],
             at,
         )?,

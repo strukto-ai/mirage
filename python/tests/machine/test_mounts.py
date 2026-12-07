@@ -31,6 +31,7 @@ from collections.abc import Callable
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
+from mirage.config import load_config
 from mirage.context import (
     current_caller,
     get_admission,
@@ -76,6 +77,7 @@ from mirage.machine.mounts import (
     top_prefixes,
     unmount_line,
 )
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.machine.types import MachinePipe
 from mirage.mount.changes import SERVED_BY
 from mirage.mount.fsproto import encode_frame
@@ -84,6 +86,7 @@ from mirage.policy.types import CommandRule, Decision, Scope
 from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import Limit
 from mirage.utils.clock import ManualClock
+from mirage.workspace.snapshot.state import build_mount_args, to_state_dict
 from tests.fixtures.machine import on
 
 
@@ -714,6 +717,60 @@ def test_served_prefixes_leave_out_what_the_machine_holds_itself():
     prefixes = ["/", "/dev/", "/tmp/", "/tmp/cache/", "/data/", "/data/sub/"]
     assert served_prefixes(prefixes, ["/tmp/"]) == ["/data", "/tmp/cache"]
     assert served_prefixes(prefixes) == ["/data", "/tmp"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mount_type", "mode"), [("mirage", "lifecycle"), ("both", "command")]
+)
+async def test_synced_mounts_stay_local_and_guard_machine_execution(
+    tmp_path, mount_type, mode
+):
+    sandbox = FakeMachine(mount_type, name="e2b")
+    config = load_config(
+        {
+            "mounts": {
+                "/workspace": {
+                    "vfs": "sql",
+                    "config": {"path": str(tmp_path / "files.db")},
+                    "sync": mode,
+                },
+                "/gdrive": {
+                    "vfs": "gdrive",
+                    "config": {"access_token": "test"},
+                },
+                "/data": {"vfs": "s3", "config": {"bucket": "test"}},
+            },
+            "machines": {"e2b": {"provider": "e2b", "mount_type": mount_type}},
+        }
+    )
+    args = config.model_copy(update={"machines": None}).to_workspace_kwargs()
+    ws = Workspace(**args, **on(sandbox))
+    try:
+        binding = ws._runtime_binding
+        assert served_prefixes(
+            binding.resolver.prefixes(), binding.machine_prefixes("e2b")
+        ) == [
+            "/data",
+            "/gdrive",
+        ]
+        sync = ws.mount("/workspace").sync
+        assert sync is not None and sync.mode == mode
+        assert (await ws.shell("echo host")).exit_code == 0
+        with pytest.raises(SyncModeNotImplementedError) as captured:
+            await ws.shell("python3 remote.py", machine="e2b")
+        assert (
+            captured.value.code,
+            captured.value.mode,
+            captured.value.prefix,
+        ) == ("sync_mode_not_implemented", mode, "/workspace")
+        assert sandbox.commands == []
+        assert sandbox.pipes == []
+        saved = await to_state_dict(ws)
+        restored = build_mount_args(saved, mounts=args["mounts"])
+        assert restored.mount_args["/workspace/"].sync == sync
+    finally:
+        await ws.close()
 
 
 FAKE_SSHFS = """#!/bin/sh

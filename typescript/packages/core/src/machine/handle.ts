@@ -536,15 +536,16 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * @param binding the workspace the run serves.
    * @param errors where a refusal says why.
    */
-  localRefusal(
+  async localRefusal(
     ctx: Context,
     binding: WorkspaceBinding | null,
     errors: OutputFn,
   ): Promise<RunResult | null> {
+    binding?.checkMachineSync?.()
     // Served here rather than in the constructor, which runs before a
     // subclass names itself.
     if (this.mounts === null) this.serveMounts(this.config.mountType ?? null)
-    return this.mounts?.localRefusal(binding, ctx.cwd.virtual, errors) ?? Promise.resolve(null)
+    return this.mounts?.localRefusal(binding, ctx.cwd.virtual, errors) ?? null
   }
 
   /** `run`'s body, inside its work. */

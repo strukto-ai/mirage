@@ -16,6 +16,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { Readable } from 'node:stream'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { configToWorkspaceArgs, loadWorkspaceConfig } from '../../config.ts'
 import { Workspace } from '../../workspace.ts'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Limit, MountMode, PathSpec } from '@struktoai/mirage-core/types'
@@ -393,20 +394,26 @@ class FakeMachine {
   }
 }
 
+function fakeSdk() {
+  return {
+    Sandbox: FakeMachine,
+    CommandExitError: FakeExitError,
+    NotFoundError: FakeNotFoundError,
+    SandboxError: FakeSandboxError,
+    SandboxNotFoundError: FakeSandboxNotFoundError,
+    SandboxNotRunningError: FakeSandboxNotRunningError,
+    TimeoutError: FakeTimeoutError,
+    RateLimitError: FakeRateLimitError,
+    AuthenticationError: FakeAuthenticationError,
+    ServiceBusyError: FakeServiceBusyError,
+  }
+}
+
+vi.mock('e2b', () => fakeSdk())
+
 class FakedE2BMachine extends E2BMachine {
   protected override loadSdk(): Promise<E2bSdk> {
-    return Promise.resolve({
-      Sandbox: FakeMachine,
-      CommandExitError: FakeExitError,
-      NotFoundError: FakeNotFoundError,
-      SandboxError: FakeSandboxError,
-      SandboxNotFoundError: FakeSandboxNotFoundError,
-      SandboxNotRunningError: FakeSandboxNotRunningError,
-      TimeoutError: FakeTimeoutError,
-      RateLimitError: FakeRateLimitError,
-      AuthenticationError: FakeAuthenticationError,
-      ServiceBusyError: FakeServiceBusyError,
-    } as unknown as E2bSdk)
+    return Promise.resolve(fakeSdk() as unknown as E2bSdk)
   }
 }
 
@@ -910,6 +917,51 @@ describe('E2BMachine started by Mirage', () => {
       ['sb-new-1', { apiKey: 'k', timeoutMs: BUSY_TIMEOUT_SECONDS * 1000 }],
     ])
     expect(FakeMachine.timeouts.slice(before)).toEqual([['sb-new-1', IDLE_TIMEOUT_SECONDS * 1000]])
+  })
+  it('runs a disposable workspace without mount pipes before and after the idle pause', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    const config = loadWorkspaceConfig({
+      mode: 'exec',
+      mounts: { '/': '@e2b', '/workspace': '@e2b' },
+      machines: {
+        e2b: { provider: 'e2b', template: 'tpl', api_key: 'k', captures: ['native-probe'] },
+      },
+    })
+    const { mounts, options } = await configToWorkspaceArgs(config)
+    const workspace = new Workspace(mounts, options)
+    try {
+      const prefixes = () =>
+        workspace
+          .mounts()
+          .map((mount) => mount.prefix)
+          .sort()
+      const initialMounts = prefixes()
+      expect(initialMounts).toEqual(expect.arrayContaining(['/', '/workspace/']))
+      const run = () => workspace.shell('native-probe', { cwd: '/workspace', machine: 'e2b' })
+      const first = await run()
+      expect([first.exitCode, first.stderrText]).toEqual([0, 'warn'])
+      const started = FakeMachine.last
+      await settled()
+      expect(FakeMachine.created).toEqual([
+        ['tpl', expect.objectContaining({ lifecycle: { onTimeout: 'pause', autoResume: false } })],
+      ])
+      expect(FakeMachine.timeouts.at(-1)).toEqual(['sb-new-1', IDLE_TIMEOUT_SECONDS * 1000])
+      expect(FakeMachine.connected).toEqual([])
+
+      now.mockReturnValue(1_000 + IDLE_TIMEOUT_SECONDS * 1000)
+      const second = await run()
+      expect([second.exitCode, second.stderrText]).toEqual([0, 'warn'])
+      expect(FakeMachine.connected).toEqual([
+        ['sb-new-1', { apiKey: 'k', timeoutMs: BUSY_TIMEOUT_SECONDS * 1000 }],
+      ])
+      expect(prefixes()).toEqual(initialMounts)
+      for (const sandbox of [started, FakeMachine.last]) {
+        expect(sandbox.commands.handles.map(({ command }) => command)).toEqual(['native-probe'])
+        expect(sandbox.pty.created).toBeNull()
+      }
+    } finally {
+      await workspace.close()
+    }
   })
   it('resumes at a connect after the idle timeout, with no work', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)

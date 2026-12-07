@@ -22,6 +22,7 @@ import type { SharedInput } from '../../io/async_line_iterator.ts'
 import { type ByteSource, IOResult, type UnreadableInput } from '../../io/types.ts'
 import { materialize } from '../../io/types.ts'
 import { PipeClosed } from '../../io/errors.ts'
+import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
 import { formatFsError } from '../../errors/render.ts'
 import type { ExecutionNode, StatusWriter } from '../types.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
@@ -355,6 +356,7 @@ export async function failedRead(
   err: unknown,
   execNode: ExecutionNode | null,
 ): Promise<void> {
+  if (err instanceof SyncModeNotImplementedError) throw err
   if (!(err instanceof Error) || typeof (err as { code?: unknown }).code !== 'string') throw err
   const cmdName = execNode?.command?.split(' ')[0] ?? ''
   io.stderr = concat([

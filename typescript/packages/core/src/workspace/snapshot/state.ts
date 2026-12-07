@@ -28,6 +28,7 @@ import { MAX_BODY_BYTES, MAX_MEMORY } from '../../io/memory.ts'
 import { checkEnvFits } from '../session/budget.ts'
 import { MAX_ENV } from '../session/constants.ts'
 import type { NetworkSetting } from '../../io/network.ts'
+import { checkMountSync } from '../../machine/sync/config.ts'
 import { EVENT_CLEAR, EVENT_COMMAND, EVENT_DELETE, EVENT_RESULT } from '../../observe/log_entry.ts'
 import type { Observer } from '../../observe/observer.ts'
 import type { OpRecord } from '../../observe/record.ts'
@@ -173,6 +174,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
       write: m.write,
       vfs_class: m.vfs.name,
       vfs_ref: m.vfsRef,
+      ...(m.sync === null ? {} : { sync: m.sync }),
       // A scratch root saves only an index of its own, as Python's does.
       index_config: ws.syntheticRoot && m.prefix === '/' && m.inheritsIndex ? null : dumped,
       vfs_state: state,
@@ -566,6 +568,7 @@ export function buildMountArgs(
       commandLimits,
       ...(index === undefined ? {} : { index }),
       vfsRef,
+      ...('sync' in m ? { sync: checkMountSync(m.sync) } : {}),
     })
   }
   const cliEntries = state.clis ?? []

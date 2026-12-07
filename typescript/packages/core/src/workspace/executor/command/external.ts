@@ -16,6 +16,7 @@ import type { Context } from '../../../commands/config.ts'
 import type { ExecutionKind, OutputFn, RunResult } from '../../../runtime/types.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
+import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import { hasAborted } from '../../../utils/abort.ts'
 import { runOutput } from '../../../commands/builtin/general/interpreter.ts'
 import type { ByteSource, IOResult } from '../../../io/types.ts'
@@ -182,6 +183,7 @@ async function executeProgram(
   } catch (error) {
     if (
       error instanceof CommandTimeoutError ||
+      error instanceof SyncModeNotImplementedError ||
       (error instanceof Error && error.name === 'AbortError') ||
       hasAborted(ctx.signal)
     )

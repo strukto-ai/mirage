@@ -79,6 +79,7 @@ import { CLIRegistry } from '../cli/registry.ts'
 import { lineFacts } from '../lookup/constants.ts'
 import type { SessionState } from '../session/session.ts'
 import type { MountRow } from '../types.ts'
+import type { MountSyncConfig } from '../../machine/sync/types.ts'
 import { RecentChanges, SERVED_BY } from '../../mount/changes.ts'
 import { KERNEL_CACHE_SECONDS } from '../../mount/constants.ts'
 import { backendCommands } from './backends.ts'
@@ -443,6 +444,7 @@ export class MountRegistry {
       index?: IndexConfig
       indexes?: Record<string, IndexConfig>
       refs?: Record<string, string>
+      sync?: Record<string, MountSyncConfig>
       /** The write policy a mount takes when it names none. */
       defaultWrite?: WritePolicy
       /** Each mount's own write policy, keyed by raw prefix. */
@@ -506,6 +508,7 @@ export class MountRegistry {
           write: placements.writes?.[rawPrefix] ?? this.defaultWrite,
           index,
           vfsRef,
+          sync: placements.sync?.[rawPrefix] ?? null,
           indexConfig: placements.indexes?.[rawPrefix] ?? this.indexConfig,
           inheritsIndex: placements.indexes?.[rawPrefix] === undefined,
           ids: this.ids,

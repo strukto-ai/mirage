@@ -24,6 +24,7 @@ from mirage.execution.process.types import ProcessTraits
 from mirage.execution.types import MachineName
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
+from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.base import Runtime
 from mirage.runtime.constants import WORKSPACE_PROVIDERS
 from mirage.runtime.mixin import ProcessExecutorMixin
@@ -217,7 +218,11 @@ async def _execute_program(
         return await runtime.execute(
             [], texts, ctx, kind=kind, output=output, errors=errors
         )
-    except (CommandTimeoutError, MirageAbortError):
+    except (
+        CommandTimeoutError,
+        MirageAbortError,
+        SyncModeNotImplementedError,
+    ):
         raise
     except Exception as exc:
         logger.debug("external program failed", exc_info=True)

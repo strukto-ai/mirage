@@ -17,6 +17,7 @@ import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import parse_qsl, urlsplit
 
 import aiofiles
 from pydantic import (
@@ -54,6 +55,8 @@ from mirage.io.network import (
     run_with_network,
 )
 from mirage.machine.handle import MachineHandle
+from mirage.machine.sync.config import check_mount_sync
+from mirage.machine.sync.types import MountSyncConfig, MountSyncInput
 from mirage.policy.constants import METHODS
 from mirage.policy.profile import (
     ProfilePolicy,
@@ -67,10 +70,11 @@ from mirage.rs.document import validate_document
 from mirage.runtime.base import Runtime
 from mirage.runtime.table import build_entry
 from mirage.runtime.types import Language, ScriptSource
-from mirage.secrets.config import EnvVar, SecretSource
+from mirage.secrets.config import EnvVar, SecretRef, SecretSource
 from mirage.secrets.sources import (
     config_holds_pointer,
     fetched_values,
+    is_config_pointer,
     resolve_config_secrets,
     resolve_sources_for,
 )
@@ -87,13 +91,14 @@ from mirage.types import (
     parse_mount_mode,
 )
 from mirage.utils.clock import parse_system_time
+from mirage.utils.hidden import hidden_under, show_head
 from mirage.utils.loader import (
     is_module_path,
     load_attr,
     optional_attr,
     split_ref,
 )
-from mirage.utils.path import norm
+from mirage.utils.path import norm, norm_dir
 from mirage.utils.size import parse_limit
 from mirage.utils.yaml import parse_yaml
 from mirage.vfs.history.history import HISTORY_PREFIX
@@ -108,6 +113,7 @@ from mirage.workspace.mount.read_policy import (
 from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.mount.write_policy import coerce_write_policy
+from mirage.workspace.session.resolve import compile_profile
 from mirage.workspace.store import (
     DEFAULT_STATE_ROOT,
     DiskWorkspaceStateStore,
@@ -347,6 +353,13 @@ class MountBlock(BaseModel):
     write: WritePolicy | None = None
     # Replaces the workspace `index:` whole; nothing is inherited.
     index: IndexBlock | None = None
+    sync: MountSyncConfig | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    _v_sync = field_validator(
+        "sync", mode="before", json_schema_input_type=MountSyncInput
+    )(check_mount_sync)
 
     @field_validator("mode", mode="before")
     @classmethod
@@ -750,6 +763,78 @@ def check_mount_machines(
                 )
 
 
+def _is_memory_sqlite(path: str) -> bool:
+    if path in ("", ":memory:"):
+        return True
+    if path.startswith("file:"):
+        uri = urlsplit(path)
+        return uri.path == ":memory:" or ("mode", "memory") in parse_qsl(
+            uri.query
+        )
+    return False
+
+
+def _validate_sync_storage(prefix: str, config: Mapping[str, Any]) -> None:
+    driver = config.get("driver")
+    location = getattr(driver, "location", None)
+    path = (
+        getattr(driver, "path", None)
+        if driver is not None
+        else config.get("path")
+    )
+    if isinstance(path, os.PathLike):
+        path = os.fspath(path)
+    if driver is None:
+        if (
+            (isinstance(path, str) and not _is_memory_sqlite(path))
+            or isinstance(path, SecretRef)
+            or is_config_pointer(path)
+        ):
+            return
+    elif (
+        isinstance(location, str)
+        and not location.startswith(":memory:#")
+        and not _is_memory_sqlite(location)
+        and not (isinstance(path, str) and _is_memory_sqlite(path))
+    ):
+        return
+    raise ValueError(f"mount {prefix!r}: sync requires persistent SQL storage")
+
+
+def _validate_sync_profile(
+    name: str, profile: SessionProfile, prefixes: list[str]
+) -> None:
+    policy = profile.policy or {}
+    for method in ("pre_vfs", "post_vfs"):
+        if policy.get(method):
+            raise ValueError(
+                f"profile {name!r}: {method} is incompatible with synced mount "
+                f"{prefixes[0]!r}"
+            )
+    compiled = compile_profile(profile.model_copy(update={"policy": None}))
+    visibility = compiled.visibility
+    modes = compiled.policies.mount_modes or {}
+    shown_caps = [
+        norm_dir(show_head(entry.path))
+        for entry in (visibility.shown.entries if visibility.shown else ())
+        if entry.mode is not None
+    ]
+    for prefix in prefixes:
+        if hidden_under(visibility, prefix):
+            raise ValueError(
+                f"profile {name!r}: hide is incompatible with synced mount {prefix!r}"
+            )
+        root = norm_dir(prefix)
+        if prefix in modes or any(
+            root.startswith(head) or head.startswith(root)
+            for head in shown_caps
+        ):
+            raise ValueError(
+                f"profile {name!r}: mode cap is incompatible with synced mount "
+                f"{prefix!r}"
+            )
+
+
 class WorkspaceConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -922,6 +1007,38 @@ class WorkspaceConfig(BaseModel):
         check_mount_machines(self.mounts, self.machines)
         return self
 
+    @model_validator(mode="after")
+    def _v_mount_sync(self) -> "WorkspaceConfig":
+        self._check_sync_mounts()
+        return self
+
+    def _check_sync_mounts(self) -> None:
+        synced: list[str] = []
+        for raw_prefix, block in self.mounts.items():
+            if block.sync is None:
+                continue
+            prefix = norm(raw_prefix)
+            if block.vfs != VFSName.SQL.value:
+                raise ValueError(f"mount {prefix!r}: sync requires vfs: sql")
+            _validate_sync_storage(prefix, block.config)
+            root = norm_dir(prefix)
+            for other in synced:
+                peer = norm_dir(other)
+                if root.startswith(peer) or peer.startswith(root):
+                    raise ValueError(
+                        f"synced mounts {other!r} and {prefix!r} overlap"
+                    )
+            synced.append(prefix)
+        if synced:
+            for name, machine in (self.machines or {}).items():
+                if machine.get("mount_type") == "own":
+                    raise ValueError(
+                        f"machine {name!r}: mount_type own is incompatible with "
+                        "synced mounts"
+                    )
+            for name, profile in (self.profiles or {}).items():
+                _validate_sync_profile(name, profile, synced)
+
     def to_workspace_kwargs(
         self, source_clis: Mapping[str, CLI] | None = None
     ) -> dict[str, Any]:
@@ -948,6 +1065,8 @@ class WorkspaceConfig(BaseModel):
                 workspace-level settings, in the shape the
                 ``Workspace`` constructor expects.
         """
+        # Secret resolution can replace a mount's path or machine mount type.
+        self._check_sync_mounts()
         mounts: dict[str, Mount] = {}
         default_read = resolve_read_spec(self.read, None)
         for prefix, block in self.mounts.items():
@@ -974,6 +1093,7 @@ class WorkspaceConfig(BaseModel):
                     if block.index is not None
                     else None
                 ),
+                sync=block.sync,
             )
         kwargs: dict[str, Any] = {
             "mounts": mounts,

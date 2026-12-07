@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { checkWorkspaceConfig, loadWorkspaceConfig } from './config.ts'
+import { strictObject } from 'zod'
+import { checkWorkspaceConfig, configToWorkspaceArgs, loadWorkspaceConfig } from './config.ts'
+import type { ConfigHost } from './config.ts'
+import type { MountSyncInput } from './machine/sync/types.ts'
+import { registerSecrets } from './secrets/registry.ts'
 import type { MachineVFS } from './vfs/machine/machine.ts'
 import { buildVfs } from './vfs/registry.ts'
+import { SqlVFS } from './vfs/sql/sql.ts'
 import { Workspace } from './workspace/workspace/workspace.ts'
 
 describe('workspace max_body_bytes', () => {
@@ -122,5 +127,137 @@ describe('profile mounts keys', () => {
         agent: { mounts: { '/data/keep': { mode: 'read' }, '/later/x': { mode: 'read' } } },
       },
     })
+  })
+})
+
+describe('mount sync', () => {
+  const sql = { vfs: 'sql', config: { path: 'workspace.db' }, sync: 'lifecycle' }
+
+  const hostFor = (location: string, close: () => Promise<void>): ConfigHost => ({
+    buildVfs: () =>
+      Promise.resolve(
+        new SqlVFS(
+          {
+            location,
+            dialect: 'sqlite',
+            exclusive: true,
+            query: () => Promise.resolve([]),
+            batch: () => Promise.resolve(),
+            close,
+          },
+          { ownsDriver: true },
+        ),
+      ),
+    buildStateStore: () => undefined,
+    readScript: () => '',
+    loadRef: () => Promise.resolve(undefined),
+    watchNetwork: () => undefined,
+    releaseNetwork: () => Promise.resolve(),
+  })
+
+  it('keeps the wire spelling and attaches normalized metadata to the built mount', async () => {
+    const sync: MountSyncInput = { mode: 'command', ignore: ['data/raw/**'] }
+    const source = { mounts: { '/workspace': { ...sql, sync } } }
+    expect(checkWorkspaceConfig(source, null)).toEqual(source)
+    const config = loadWorkspaceConfig(source, null)
+    const args = await configToWorkspaceArgs(
+      config,
+      hostFor('workspace.db', () => Promise.resolve()),
+    )
+    const mount = args.mounts['/workspace']
+    expect(mount?.options.sync).toEqual({ ...sync, include: [] })
+    await mount?.vfs.close()
+  })
+
+  it.each([null, {}, { path: '' }, { path: ':memory:' }, { path: 'file:store?mode=memory' }])(
+    'refuses SQLite storage without a durable path or driver (%j)',
+    (config) => {
+      expect(() => loadWorkspaceConfig({ mounts: { '/workspace': { ...sql, config } } })).toThrow(
+        "mount '/workspace': sync requires persistent SQL storage",
+      )
+    },
+  )
+
+  it('validates the selected SQL driver before returning the mount', async () => {
+    const config = loadWorkspaceConfig({ mounts: { '/workspace': sql } })
+    let closed = false
+    const host = hostFor(':memory:#1', () => {
+      closed = true
+      return Promise.reject(new Error('close failed'))
+    })
+    await expect(configToWorkspaceArgs(config, host)).rejects.toThrow(/persistent SQL storage/)
+    expect(closed).toBe(true)
+  })
+
+  it.each(['ram', 'disk', 'machine', 'gdrive', 's3'])('refuses sync on %s', (vfs) => {
+    expect(() => loadWorkspaceConfig({ mounts: { '/workspace': { ...sql, vfs } } })).toThrow(
+      'sync requires vfs: sql',
+    )
+  })
+
+  it.each([
+    ['/workspace/', '/workspace'],
+    ['/workspace', '/workspace/sub'],
+    ['/', '/workspace'],
+  ])('refuses overlapping synced mounts %s and %s', (a, b) => {
+    expect(() => loadWorkspaceConfig({ mounts: { [a]: sql, [b]: sql } })).toThrow(/overlap/)
+  })
+
+  it('allows siblings and machines with live Mirage mounts', () => {
+    const mounts = { '/work': sql, '/workspace': sql }
+    const machines = { cli: { provider: 'ssh', host: 'remote', mount_type: 'both' } }
+    expect(() => loadWorkspaceConfig({ mounts, machines })).not.toThrow()
+    expect(() =>
+      loadWorkspaceConfig({ mounts, machines: { cli: { ...machines.cli, mount_type: 'own' } } }),
+    ).toThrow('mount_type own is incompatible with synced mounts')
+  })
+
+  it('refuses a machine whose resolved mount type is own', async () => {
+    registerSecrets('sync-test', strictObject({}), () =>
+      Promise.resolve({ fields: { mode: 'own' } }),
+    )
+    const config = loadWorkspaceConfig({
+      mounts: { '/workspace': sql },
+      machines: {
+        box: { provider: 'ssh', host: 'remote', mount_type: { from: 'sync-test', key: 'mode' } },
+      },
+    })
+    const host = hostFor('workspace.db', () => Promise.resolve())
+    await expect(configToWorkspaceArgs(config, host)).rejects.toThrow(
+      "machine 'box': mount_type own is incompatible with synced mounts",
+    )
+  })
+
+  const hook = [{ script: 'policy.py' }]
+  it.each([
+    [{ paths: { hide: ['/parent'] } }, 'hide'],
+    [{ paths: { hide: ['/parent/workspace/private'] } }, 'hide'],
+    [{ paths: { hide: ['*.pem'] } }, 'hide'],
+    [{ mounts: { '/parent': { paths: { hide: ['*.pem'] } } } }, 'hide'],
+    [{ mounts: { '/parent/workspace/': 'read' } }, 'mode cap'],
+    [{ paths: { show: { '/parent/workspace/private': 'read' } } }, 'mode cap'],
+    [{ policy: { pre_vfs: hook } }, 'pre_vfs'],
+    [{ policy: { post_vfs: hook } }, 'post_vfs'],
+  ])('refuses profiles that restrict paths on a sync mount (%j)', (agent, effect) => {
+    expect(() =>
+      loadWorkspaceConfig({
+        mounts: { '/parent': { vfs: 'ram' }, '/parent/workspace': sql },
+        profiles: { agent },
+      }),
+    ).toThrow(`profile 'agent': ${effect} is incompatible with synced mount '/parent/workspace'`)
+  })
+
+  it('allows disjoint path restrictions, visibility-only shows, and command policies', () => {
+    const agent = {
+      paths: { show: ['/workspace/public'], hide: ['/workspace-other/**'] },
+      mounts: { '/data': { mode: 'read', paths: { hide: ['*.pem'] } } },
+      policy: { pre_vfs: [], pre_command: hook },
+    }
+    expect(() =>
+      loadWorkspaceConfig({
+        mounts: { '/data': { vfs: 'ram' }, '/workspace': sql },
+        profiles: { agent },
+      }),
+    ).not.toThrow()
   })
 })

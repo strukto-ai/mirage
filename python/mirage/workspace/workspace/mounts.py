@@ -211,6 +211,7 @@ def normalize_mounts(
                     mountpoint=value.mountpoint,
                     command_limits=dict(value.command_limits or {}),
                     vfs_ref=value.vfs_ref,
+                    sync=value.sync,
                     index=value.index,
                     read=value.read
                     if value.read is not None
@@ -304,6 +305,7 @@ def install_mounts(
             write=spec.write,
             index=spec.index if spec.index is not None else index,
             vfs_ref=spec.vfs_ref,
+            sync=spec.sync,
         )
         if spec.command_limits:
             check_command_limits(

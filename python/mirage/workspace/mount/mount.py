@@ -113,6 +113,7 @@ from mirage.io.memory import check_memory, memory_room
 from mirage.io.spool import MEMORY_LIMIT, ByteSpool
 from mirage.io.stream import OutputStream, close_quietly, rechunk
 from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.machine.sync.types import MountSyncConfig
 from mirage.observe.context import (
     RecordingScope,
     command_records,
@@ -655,6 +656,7 @@ class MountEntry:
         index_config: IndexConfig | None = None,
         write: WritePolicy | str | None = None,
         ids: IdSource | None = None,
+        sync: MountSyncConfig | None = None,
     ) -> None:
         if not prefix.startswith("/"):
             raise ValueError(f"prefix must start with /: {prefix!r}")
@@ -710,6 +712,7 @@ class MountEntry:
         # The ``vfs:`` value the driver was built from, recorded for
         # snapshots; None for one constructed in code.
         self.vfs_ref = vfs_ref
+        self.sync = sync
         self.index_config = (
             index_config.model_copy(deep=True)
             if index_config is not None
