@@ -275,6 +275,7 @@ async def test_vfs_md_keeps_literal_braces():
         ("ntn", "mcp", None),
         ("ntn", "ntn", "`ntn pages get <page-id>`"),
         ("work", "ntn", "`work pages get <page-id>`"),
+        ("w{prefix}$&", "ntn", "`w{prefix}$& pages get <page-id>`"),
     ],
 )
 async def test_vfs_md_names_a_companion_cli_only_as_installed(
