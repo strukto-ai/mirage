@@ -36,7 +36,6 @@ from .constants import (
     JINA_MCP,
     JINA_NETWORK,
     NETWORK,
-    OUTPUT_CAP,
     PROFILE,
     PROFILES,
     SHELL_TOOLS,
@@ -150,8 +149,8 @@ async def call_shell(
     name: str,
     args: dict[str, JsonValue],
 ) -> tuple[str, bool]:
-    """Send one shell call to the workspace's MCP server and cut its
-    output at ``OUTPUT_CAP``.
+    """Send one shell call to the workspace's MCP server; its output
+    comes back whole, as an MCP tool's does.
 
     Args:
         session (ClientSession): the MCP session.
@@ -162,14 +161,7 @@ async def call_shell(
     print(f"{prefix} $ {args.get('command', '')}")
     if name not in SHELL_TOOLS:
         return f"{name} is not available in this task", True
-    text, is_error = await call_tool(session, prefix, name, args)
-    if len(text) > OUTPUT_CAP:
-        text = (
-            f"{text[:OUTPUT_CAP]}\n[cut at {OUTPUT_CAP:,} of "
-            f"{len(text):,} characters: redirect to a file and read it "
-            "in parts]"
-        )
-    return text, is_error
+    return await call_tool(session, prefix, name, args)
 
 
 async def jina_workspace(jina_key: str) -> Workspace:

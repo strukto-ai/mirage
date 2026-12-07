@@ -16,17 +16,19 @@ but hard to find, through two pairs of arms, one pair for Tavily and one
 for Jina. Every arm takes its tools from an MCP server, and the two arms of
 a pair differ only in what that server offers:
 
-| Arm        | What the model gets                                                                                                                                                                                                                                                                                                                                         |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mcp`      | Tavily's hosted MCP server and its `tavily_search` and `tavily_extract` tools. Each result lands whole in the context.                                                                                                                                                                                                                                      |
-| `cli`      | Mirage's MCP server over a workspace, and only its `shell` tool. The workspace has RAM at `/workspace` (the working directory and `HOME`) and `/tmp`, the default `/dev`, a profile that allows `tvly search` and `tvly extract` and no other `tvly` verb, and a `network` that lets only `api.tavily.com` through. Each output is cut at 8,000 characters. |
-| `jina-mcp` | Jina's hosted MCP server with only its `search_web` and `read_url` tools.                                                                                                                                                                                                                                                                                   |
-| `jina-cli` | The same workspace and `shell` tool, with that same Jina server installed as the `jina` command (`mcp_cli` with `flags`, so each tool argument is a flag) and a `network` that lets only `mcp.jina.ai` through.                                                                                                                                             |
+| Arm        | What the model gets                                                                                                                                                                                                                                                                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `mcp`      | Tavily's hosted MCP server and its `tavily_search` and `tavily_extract` tools. Each result lands whole in the context.                                                                                                                                                                                                                                                   |
+| `cli`      | Mirage's MCP server over a workspace, and only its `shell` tool. The workspace has RAM at `/workspace` (the working directory and `HOME`) and `/tmp`, the default `/dev`, a profile that allows `tvly search` and `tvly extract` and no other `tvly` verb, and a `network` that lets only `api.tavily.com` through. Each output comes back whole, as an MCP tool's does. |
+| `jina-mcp` | Jina's hosted MCP server with only its `search_web` and `read_url` tools.                                                                                                                                                                                                                                                                                                |
+| `jina-cli` | The same workspace and `shell` tool, with that same Jina server installed as the `jina` command (`mcp_cli` with `flags`, so each tool argument is a flag and a list repeats it: `--query a --query b`) and a `network` that lets only `mcp.jina.ai` through.                                                                                                             |
 
 Both Jina prompts carry the same advice on how to work (fan independent
 queries out together, read several pages at once, pass a question to get
 only the passages needed), each in its own syntax; the terminal's adds that
-results can be kept in files and filtered with the shell.
+results can be kept in files and filtered with the shell, and shows one
+worked fan-out: two searches run at once with `&`, then `grep` over their
+files.
 
 Each question gets a fresh MCP session or workspace. GPT-6 Luna (reasoning
 effort `max`, at most 40 requests a question) answers in BrowseComp's format.
