@@ -200,6 +200,37 @@ class View:
     now: str
 
 
+def reached(issue: dict, life: wire.Lifecycle, view: View) -> dict:
+    """The issue's state as its history reached it: the issue's own, read
+    before the history, may be older.
+
+    Args:
+        issue (dict): the issue as Linear's API answers it.
+        life (wire.Lifecycle): its lifecycle.
+        view (View): the answer's view.
+    """
+    state = issue.get("state") or {}
+    if life.state in view.states and life.state != state.get("id"):
+        return {"id": life.state, "name": view.states[life.state]}
+    return state
+
+
+def in_state(state: dict, wanted: str, view: View) -> bool:
+    """Whether a state is the one asked for, by its type, name or ID.
+
+    Args:
+        state (dict): the state, with its ID and name.
+        wanted (str): the type, name or ID asked for, lowercased.
+        view (View): the answer's view.
+    """
+    if wanted in STATE_TYPES:
+        return view.types.get(state.get("id")) == wanted
+    return wanted in (
+        str(state.get("name")).lower(),
+        str(state.get("id")).lower(),
+    )
+
+
 @environment_card(name="linear")
 class Linear(Service):
     """The company's Linear. Its tools answer in the rows of the
@@ -501,7 +532,13 @@ class Linear(Service):
         self.followed[issue["id"]] = max(applied, len(moves))
         return life
 
-    async def row(self, issue: dict, view: View, detail: bool) -> dict:
+    async def row(
+        self,
+        issue: dict,
+        view: View,
+        detail: bool,
+        life: wire.Lifecycle | None = None,
+    ) -> dict:
         """An issue as the benchmark's server answers it. A seeded issue
         keeps the identifier and labels its data names it by, as that
         server echoes them, until its labels change.
@@ -511,14 +548,15 @@ class Linear(Service):
             view (View): the answer's view.
             detail (bool): whether it carries its state history, as one
                 issue read or written does and a list row does not.
+            life (wire.Lifecycle | None): its lifecycle, when already
+                read; read here otherwise.
         """
         issue_id, uuid = self.wire_ids(issue["id"])
         seeded = self.published.get("issues", {}).get(issue["id"]) or {}
         identifier, title = issue["identifier"], issue["title"]
-        life = await self.lifecycle(issue, view)
-        state = issue.get("state") or {}
-        if life.state in view.states and life.state != state.get("id"):
-            state = {"id": life.state, "name": view.states[life.state]}
+        if life is None:
+            life = await self.lifecycle(issue, view)
+        state = reached(issue, life, view)
         held = issue["labels"]["nodes"]
         labels = [label["name"] for label in held]
         if seeded and {label["id"] for label in held} == set(
@@ -896,22 +934,6 @@ class Linear(Service):
                 for i in issues
                 if (i.get("parent") or {}).get("id") == parent["id"]
             ]
-        if state:
-            wanted = state.strip().lower()
-            view = await self.view()
-            issues = [
-                i
-                for i in issues
-                if (
-                    view.types.get((i.get("state") or {}).get("id")) == wanted
-                    if wanted in STATE_TYPES
-                    else wanted
-                    in (
-                        str((i.get("state") or {}).get("name")).lower(),
-                        str((i.get("state") or {}).get("id")).lower(),
-                    )
-                )
-            ]
         if label:
             issues = [
                 i
@@ -924,10 +946,20 @@ class Linear(Service):
             if value:
                 start = await self.since(value)
                 issues = [i for i in issues if wire.instant(i[key]) >= start]
+        view = await self.view()
+        lives: dict[str, wire.Lifecycle] = {}
+        if state:
+            wanted = state.strip().lower()
+            for i in issues:
+                lives[i["id"]] = await self.lifecycle(i, view)
+            issues = [
+                i
+                for i in issues
+                if in_state(reached(i, lives[i["id"]], view), wanted, view)
+            ]
         stamp = "createdAt" if orderBy == "createdAt" else "updatedAt"
         issues.sort(key=lambda i: wire.instant(i[stamp]), reverse=True)
         issues.sort(key=lambda i: -rank.get(i["id"], 0))
-        view = await self.view()
         rows = [
             self.kept(
                 wire.capped(
@@ -935,6 +967,7 @@ class Linear(Service):
                         i,
                         view,
                         detail=bool(fields and "stateHistory" in fields),
+                        life=lives.get(i["id"]),
                     ),
                     maxDescriptionChars,
                     wire.DESCRIPTION_PREFIX_CHARS,

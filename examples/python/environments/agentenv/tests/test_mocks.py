@@ -190,7 +190,9 @@ def leaf(operator: str, field: str, value: list) -> dict:
     return {"operator": operator, "operands": [field, value]}
 
 
-async def stub_row(issue: dict, view: None, detail: bool) -> dict:
+async def stub_row(
+    issue: dict, view: None, detail: bool, life: None = None
+) -> dict:
     return {"id": issue["id"], "description": ""}
 
 
@@ -711,6 +713,45 @@ async def test_a_linear_listing_leaves_out_an_archived_issue_unless_asked(
 
     assert [i["id"] for i in kept["issues"]] == ["u3", "u2"]
     assert [i["id"] for i in every["issues"]] == ["u3", "u2", "u1"]
+
+
+async def test_a_linear_state_filter_reads_the_state_its_history_reached(
+    monkeypatch,
+):
+    linear = Linear(mock=None)
+    types = {"todo": "unstarted", "done": "completed"}
+    view = View(types, {"todo": "Todo", "done": "Done"}, {}, None, None, "")
+    issues = [
+        {
+            "id": u,
+            "createdAt": "2026-07-01T10:00:00Z",
+            "updatedAt": f"2026-07-0{n}T10:00:00Z",
+            "priority": 0,
+            "state": {"id": "todo", "name": "Todo"},
+        }
+        for n, u in ((1, "u1"), (2, "u2"))
+    ]
+    history = {"u1": [move("todo", "done", "2026-07-03T12:00:00Z")], "u2": []}
+
+    async def under_teams(kind):
+        return issues
+
+    async def current_view():
+        return view
+
+    async def ask(operation, **variables):
+        nodes = history[variables["issueId"]]
+        return {"issue": {"history": {"nodes": nodes}}}
+
+    monkeypatch.setattr(linear, "under_teams", under_teams)
+    monkeypatch.setattr(linear, "view", current_view)
+    monkeypatch.setattr(linear, "ask", ask)
+    monkeypatch.setattr(linear, "row", stub_row)
+    unstarted = await linear.linear_list_issues(state="unstarted")
+    done = await linear.linear_list_issues(state="Done")
+
+    assert [i["id"] for i in unstarted["issues"]] == ["u2"]
+    assert [i["id"] for i in done["issues"]] == ["u1"]
 
 
 async def test_a_load_and_a_reset_put_the_mock_back_on_the_gateways_clock(
