@@ -380,6 +380,39 @@ def test_capture_finds_displaced_inode_in_traversed_scratch(
         assert captured["durable.bin"]["type"] == "remove"
 
 
+@pytest.mark.parametrize("at_root", [True, False], ids=["root", "child"])
+def test_apply_restores_mode_0400_directory(
+    helper: Helper, at_root: bool
+) -> None:
+    helper.hydrate([] if at_root else [(directory("parent"), b"")])
+    restricted = helper.replica if at_root else helper.replica / "parent"
+    target = restricted / "file"
+    path = target.relative_to(helper.replica).as_posix()
+    data = b"new"
+    restricted.chmod(0o400)
+    before = restricted.stat()
+    assert before.st_uid == os.geteuid()
+
+    try:
+        for base, entries in enumerate(([], [(regular(path, data), data)]), 1):
+            record = helper.call(
+                "apply",
+                root="main",
+                incarnation=INCARNATION,
+                base=base,
+                revision=base + 1,
+                archive=helper.archive("apply", entries, base=base),
+            )
+            assert record["cursor"] == base + 1 and record["pending"] is None
+            after = restricted.stat()
+            assert stat.S_IMODE(after.st_mode) == 0o400
+            assert after.st_mtime_ns == before.st_mtime_ns
+    finally:
+        restricted.chmod(0o700)
+
+    assert target.read_bytes() == data
+
+
 @pytest.mark.parametrize("mode", [0o555, 0o000])
 def test_apply_recovers_after_final_directory_chmod(
     helper: Helper, mode: int
