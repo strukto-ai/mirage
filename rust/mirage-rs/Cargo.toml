@@ -26,6 +26,7 @@ encoding_rs = "0.8.35"
 fancy-regex = { version = "0.20.0", default-features = false, features = ["std", "unicode", "perf", "variable-lookbehinds"] }
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
 foldhash = "0.1.5"
+hashbrown = { version = "0.15", default-features = false }
 grep-regex.workspace = true
 imara-diff.workspace = true
 jiff-tzdb = "0.1.9"

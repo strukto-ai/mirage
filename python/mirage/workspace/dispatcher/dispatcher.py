@@ -4765,11 +4765,12 @@ class Dispatcher:
             tree (dict[str, FileStat]): the answer, keyed below ``path``.
         """
         base = path.virtual.rstrip("/")
+        metas = self._namespace.meta_for_each(
+            [f"{base}/{rel}" for rel in tree]
+        )
         return {
-            rel: merge_overlay_stat(
-                self._namespace.meta_for(f"{base}/{rel}"), row
-            )
-            for rel, row in tree.items()
+            rel: merge_overlay_stat(meta, row)
+            for (rel, row), meta in zip(tree.items(), metas, strict=True)
         }
 
     async def _settle_write(

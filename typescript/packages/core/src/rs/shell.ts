@@ -17,7 +17,7 @@ import { decodeText, encodeText } from '../shell/bytes.ts'
 import type { Heredoc, ShellNode } from '../shell/types.ts'
 import { compileSync } from './stream.ts'
 
-interface Exports {
+export interface Exports {
   readonly memory: WebAssembly.Memory
   mirage_rs_args(len: number): number
   mirage_rs_shell_parse(len: number, aliasesLen: number, extglob: number): number
@@ -48,6 +48,8 @@ interface Exports {
   mirage_rs_engine(len: number): number
   mirage_rs_engine_output(): number
   mirage_rs_engine_output_len(): number
+  mirage_rs_namespace_nodes(handle: number, count: number, len: number): number
+  mirage_rs_namespace_reply(): number
 }
 
 /** The `u32`s one node takes in a parse's table: kind | field << 16 | flags << 24, then spans and links. */
@@ -72,7 +74,7 @@ function bytesAt(wasm: Exports, ptr: number, len: number): Uint8Array {
 // evaluator, small enough to instantiate synchronously anywhere) holds every
 // parse tree and every session's shell for the process's life, so it is never
 // swapped for a fresh one.
-function instance(): Exports {
+export function instance(): Exports {
   if (exports === undefined) {
     const imports = {
       mirage: {
@@ -729,7 +731,11 @@ function decodeItem(bytes: Uint8Array, view: DataView, at: { pos: number }): Ite
 const closing: number[] = []
 
 /** Run one engine request: its target, operation and arguments; its reply. */
-function engine(target: 'shell' | 'task', op: string, args: readonly Item[]): Item {
+export function engine(
+  target: 'shell' | 'task' | 'namespace',
+  op: string,
+  args: readonly Item[],
+): Item {
   return batch([[target, op, ...args]])
 }
 

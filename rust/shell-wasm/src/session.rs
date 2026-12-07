@@ -1241,6 +1241,7 @@ fn run(request: Vec<Item>) -> Reply {
     ENGINE.with_borrow_mut(|engine| match target.as_str() {
         "shell" => shell_call(engine, &op, &mut args),
         "task" => task_call(engine, &op, &mut args),
+        "namespace" => crate::namespace::call(&op, &mut args),
         other => Err(format!("no engine target {other}")),
     })
 }

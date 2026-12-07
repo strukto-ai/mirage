@@ -82,6 +82,31 @@ async def test_unlink_removes_link(namespace):
 
 
 @pytest.mark.asyncio
+async def test_link_map_follows_each_link_change_in_table_order(namespace):
+    # The map is edited in place, or copied first once a caller holds it,
+    # and always matches the links the table holds, in its order.
+    def agrees() -> bool:
+        held = list(namespace.symlink_targets().items())
+        return held == namespace.nodes.symlink_targets()
+
+    await namespace.set_attrs("/data/o", mode=0o600)
+    await namespace.symlink("/data/a", "/data/x", 1.0)
+    held = namespace.symlink_targets()
+    before = dict(held)
+    await namespace.symlink("/data/b", "/data/y", 1.0)
+    assert agrees()
+    await namespace.symlink("/data/a", "/data/z", 1.0)
+    await namespace.symlink("/data/c", "/data/v", 1.0)
+    assert agrees()
+    await namespace.symlink("/data/o", "/data/w", 1.0)
+    assert agrees()
+    await namespace.unlink("/data/a")
+    await namespace.unlink("/data/c")
+    assert agrees()
+    assert held == before
+
+
+@pytest.mark.asyncio
 async def test_rename_moves_link(namespace):
     await namespace.symlink("/data/a", "/data/hello.txt", 1.0)
     assert await namespace.rename("/data/a", "/data/b") is True

@@ -24,7 +24,8 @@ import {
 } from '../../../types.ts'
 import { decodeBase64, encodeBase64 } from '../../../utils/base64.ts'
 import { epochToIso } from '../../../utils/dates.ts'
-import { ancestors, globPrefixMatch, resolveSymlinks } from '../../../utils/path.ts'
+import { resolveSymlinks } from '../../../utils/path.ts'
+import * as rsNamespace from '../../../rs/namespace.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import type { MountEntry } from '../mount.ts'
 import { RAMNamespaceStore } from './ram.ts'
@@ -34,7 +35,7 @@ import type { MountRegistry } from '../registry.ts'
 import { boundSystemClock, type Clock } from '../../../utils/clock.ts'
 import { NamespaceReader } from '../../dispatcher/reader.ts'
 import { encodeText } from '../../../shell/bytes.ts'
-import { BIN_LINK, BIN_LINK_TARGET } from '../../../shell/constants.ts'
+import { BIN_LINK } from '../../../shell/constants.ts'
 import { getCurrentSession } from '../../../context/session_context.ts'
 import type { SessionState } from '../../session/session.ts'
 import type { MemoryBudget } from '../../../io/memory.ts'
@@ -96,6 +97,36 @@ function linkStat(name: string, meta: NodeMeta): FileStat {
   })
 }
 
+// A node from the row mirage-rs's table hands it back as, each field set
+// only where the row holds it. Mirrors Python's meta_of.
+function metaOf(row: rsNamespace.NodeRow): NodeMeta {
+  const out: NodeMeta = {}
+  if (row.target !== null) out.target = row.target
+  if (row.mtime !== null) out.mtime = row.mtime
+  if (row.mode !== null) out.mode = row.mode
+  if (row.uid !== null) out.uid = row.uid
+  if (row.gid !== null) out.gid = row.gid
+  if (row.atime !== null) out.atime = row.atime
+  if (row.observedMtime !== null) out.observedMtime = row.observedMtime
+  if (row.xattrs.length > 0) out.xattrs = new Map(row.xattrs)
+  return out
+}
+
+// A node as the row mirage-rs's table takes, the inverse of `metaOf`.
+// Mirrors Python's row_of.
+function rowOf(node: NodeMeta): rsNamespace.NodeRow {
+  return {
+    target: node.target ?? null,
+    mtime: node.mtime ?? null,
+    mode: node.mode ?? null,
+    uid: node.uid ?? null,
+    gid: node.gid ?? null,
+    atime: node.atime ?? null,
+    observedMtime: node.observedMtime ?? null,
+    xattrs: [...(node.xattrs ?? [])],
+  }
+}
+
 function atOrUnderBin(prefix: string): boolean {
   return `${prefix.replace(/\/+$/, '')}/`.startsWith(`${BIN_LINK}/`)
 }
@@ -141,21 +172,23 @@ export function metaFromFields(fields: RecordFields): NodeMeta {
 // cache and performs no backend I/O; op execution and caching live in the
 // Dispatcher, which calls this layer to locate the mount.
 //
-// The in-memory table is the working copy (reads stay synchronous on the
-// hot path); every mutation writes through to a NamespaceStore (RAM by
-// default, Redis for restart-durable namespaces), and the table hydrates
-// from the store once on first use.
+// The working copy is mirage-rs's node table (`rsNamespace`), which answers
+// every question of it synchronously on the hot path; every mutation writes
+// through to a NamespaceStore (RAM by default, Redis for restart-durable
+// namespaces), and the table hydrates from the store once on first use.
 export class Namespace {
   readonly registry: MountRegistry
   private readonly resolveFn: ResolveFn
   private readonly store: NamespaceStore
-  private nodeTable = new Map<string, NodeMeta>()
+  private readonly nodeTable = new rsNamespace.Namespace()
   private readonly nodeWrites = new Map<string | null, Promise<void>>()
   // Every link and its target, kept until the table next changes.
   private links: Map<string, string> | null = null
+  // Whether a caller may hold the link map, so a change copies it rather than
+  // editing it in place.
+  private linksLent = false
   private loaded = false
   private loading: Promise<void> | null = null
-  private seededBin: NodeMeta | null = null
 
   constructor(registry: MountRegistry, resolveFn: ResolveFn, store?: NamespaceStore) {
     this.registry = registry
@@ -163,7 +196,8 @@ export class Namespace {
     this.store = store ?? new RAMNamespaceStore()
   }
 
-  get nodes(): Map<string, NodeMeta> {
+  /** The node table: its size, and its paths in table order. */
+  get nodes(): rsNamespace.Namespace {
     return this.nodeTable
   }
 
@@ -173,11 +207,7 @@ export class Namespace {
    * restore seeds again. Mirrors Python's stored_nodes.
    */
   storedNodes(): Map<string, NodeMeta> {
-    const out = new Map<string, NodeMeta>()
-    for (const [path, meta] of this.nodeTable) {
-      if (meta !== this.seededBin) out.set(path, meta)
-    }
-    return out
+    return new Map(this.nodeTable.storedNodes().map(([path, row]) => [path, metaOf(row)]))
   }
 
   /**
@@ -200,28 +230,25 @@ export class Namespace {
       if (this.loaded) return
       const table = new Map<string, NodeMeta>()
       for (const [path, fields] of entries) table.set(path, metaFromFields(fields))
-      this.nodeTable = table
-      this.seedBin()
-      this.links = null
+      this.load(table)
       this.loaded = true
     })
     await this.loading
   }
 
-  // Add Debian's `/bin` link to `usr/bin` when no node sits there and the
-  // workspace owns `/bin` (`binIsFree`). Mirrors Python's _seed_bin.
-  private seedBin(): void {
-    this.seededBin = null
-    if (!this.nodeTable.has(BIN_LINK) && this.binIsFree()) {
-      this.seededBin = { target: BIN_LINK_TARGET, mtime: this.clock.now() }
-      this.nodeTable.set(BIN_LINK, this.seededBin)
-    }
-  }
-
-  // Make the seeded `/bin` link the user's once a change to it is stored: it
-  // then stays under a new mount and in a snapshot. Mirrors Python's _adopt.
-  private adopt(meta: NodeMeta): void {
-    if (meta === this.seededBin) this.seededBin = null
+  // Take `entries` as the table, Debian's `/bin` link to `usr/bin` seeded
+  // where no node sits there and the workspace owns `/bin` (`binIsFree`); a
+  // change to it stored makes it the user's, so it stays under a new mount
+  // and in a snapshot. Mirrors Python's _load.
+  private load(entries: ReadonlyMap<string, NodeMeta>): void {
+    const free = !entries.has(BIN_LINK) && this.binIsFree()
+    const now = free ? this.clock.now() : 0
+    this.nodeTable.load(
+      [...entries].map(([path, node]) => [path, rowOf(node)] as const),
+      free,
+      now,
+    )
+    this.links = null
   }
 
   // Whether the workspace owns `/bin`, read from the mount table alone so no
@@ -241,11 +268,8 @@ export class Namespace {
   // changed there stays. Mirrors Python's mount_added.
   mountAdded(prefix: string): void {
     if (!atOrUnderBin(prefix)) return
-    if (this.seededBin !== null && this.nodeTable.get(BIN_LINK) === this.seededBin) {
-      this.nodeTable.delete(BIN_LINK)
-      this.links = null
-    }
-    this.seededBin = null
+    this.nodeTable.mountAdded(prefix)
+    this.links = null
   }
 
   /**
@@ -253,9 +277,7 @@ export class Namespace {
    * link again where the snapshot holds none. Mirrors Python's replace_nodes.
    */
   async replaceNodes(entries: Map<string, NodeMeta>): Promise<void> {
-    this.nodeTable = new Map(entries)
-    this.seedBin()
-    this.links = null
+    this.load(entries)
     this.loaded = true
     const out = new Map<string, NodeFields>()
     for (const [path, meta] of entries) out.set(path, metaToFields(meta))
@@ -294,10 +316,20 @@ export class Namespace {
     }
   }
 
-  private writeNode(path: string, meta: NodeMeta): Promise<void> {
-    this.adopt(meta)
-    const fields = metaToFields(meta)
+  private writeNode(path: string, row: rsNamespace.NodeRow): Promise<void> {
+    const fields = metaToFields(metaOf(row))
     return this.writeNodes([path], () => this.store.set(path, fields))
+  }
+
+  // Write what a change left of a node: nothing, its removal, or the node.
+  // Mirrors Python's _settle.
+  private async settle(path: string, [done, row]: rsNamespace.Changed): Promise<void> {
+    if (!done) return
+    if (row === null) {
+      await this.deleteNodes([path])
+      return
+    }
+    await this.writeNode(path, row)
   }
 
   private deleteNodes(paths: readonly string[]): Promise<void> {
@@ -309,37 +341,62 @@ export class Namespace {
   }
 
   // Every link and its target. Every op follows through this map, so it
-  // is built once per change rather than once per follow.
+  // is built once per change rather than once per follow. A link set or
+  // unlinked edits it with that one change rather than building it again
+  // from the table, copying it first where a caller may hold it. It keeps
+  // table order, a new path last and a replaced link in its place, so only
+  // an overlay that becomes a link builds it again.
   symlinkTargets(): ReadonlyMap<string, string> {
+    const links = this.linkMap()
+    this.linksLent = true
+    return links
+  }
+
+  private linkMap(): Map<string, string> {
     if (this.links === null) {
-      const out = new Map<string, string>()
-      for (const [path, meta] of this.nodeTable) {
-        if (meta.target !== undefined) out.set(path, meta.target)
-      }
-      this.links = out
+      this.links = new Map(this.nodeTable.symlinkTargets())
+      this.linksLent = false
     }
     return this.links
   }
 
+  // The link map to change, copied first where a caller may hold it.
+  private editLinks(links: Map<string, string>): Map<string, string> {
+    if (!this.linksLent) return links
+    this.links = new Map(links)
+    this.linksLent = false
+    return this.links
+  }
+
   isLink(path: string): boolean {
-    return this.nodeTable.get(path)?.target !== undefined
+    return this.linkMap().has(path)
   }
 
   readlink(path: string): string | null {
-    return this.nodeTable.get(path)?.target ?? null
+    return this.linkMap().get(path) ?? null
   }
 
   async symlink(link: string, target: string, mtime: number): Promise<void> {
-    const meta = this.nodeTable.get(link) ?? {}
-    meta.target = target
-    meta.mtime = mtime
-    this.nodeTable.set(link, meta)
-    this.links = null
-    await this.writeNode(link, meta)
+    const held = this.nodeTable.size
+    const row = this.nodeTable.symlink(link, target, mtime)
+    if (this.links !== null && (this.links.has(link) || this.nodeTable.size > held))
+      this.editLinks(this.links).set(link, target)
+    else this.links = null
+    await this.writeNode(link, row)
   }
 
+  // A path's node, or null. A table of links alone holds no node for a
+  // path that is not a link, which the link map answers without asking.
   metaFor(path: string): NodeMeta | null {
-    return this.nodeTable.get(path) ?? null
+    const links = this.linkMap()
+    if (!links.has(path) && this.nodeTable.size === links.size) return null
+    const row = this.nodeTable.metaFor(path)
+    return row === null ? null : metaOf(row)
+  }
+
+  /** Each path's node, or null, asked of the table in one call: a tree read merges the overlay of every entry at once. */
+  metaForEach(paths: readonly string[]): (NodeMeta | null)[] {
+    return this.nodeTable.metaForEach(paths).map((row) => (row === null ? null : metaOf(row)))
   }
 
   // Write overlay attributes for a path (setattr fallback). Used for
@@ -349,46 +406,36 @@ export class Namespace {
     path: string,
     fields: Pick<NodeMeta, 'mode' | 'uid' | 'gid' | 'atime' | 'mtime'>,
   ): Promise<void> {
-    const meta = this.nodeTable.get(path) ?? {}
-    if (fields.mode !== undefined) meta.mode = fields.mode
-    if (fields.uid !== undefined) meta.uid = fields.uid
-    if (fields.gid !== undefined) meta.gid = fields.gid
-    if (fields.atime !== undefined) meta.atime = fields.atime
-    if (fields.mtime !== undefined) meta.mtime = fields.mtime
-    this.nodeTable.set(path, meta)
-    await this.writeNode(path, meta)
+    const row = this.nodeTable.setAttrs(
+      path,
+      fields.mode ?? null,
+      fields.uid ?? null,
+      fields.gid ?? null,
+      fields.atime ?? null,
+      fields.mtime ?? null,
+    )
+    await this.writeNode(path, row)
   }
 
   // The extended attributes a caller set on a path, by name.
   xattrs(path: string): Map<string, Uint8Array> {
-    return new Map(this.nodeTable.get(path)?.xattrs ?? [])
+    return new Map(this.nodeTable.xattrs(path))
   }
 
   // Whether a caller set an extended attribute on a path.
   hasXattrs(path: string): boolean {
-    return (this.nodeTable.get(path)?.xattrs?.size ?? 0) > 0
+    return this.nodeTable.hasXattrs(path)
   }
 
   // Store one extended attribute on a path's node.
   async setXattr(path: string, name: string, value: Uint8Array): Promise<void> {
-    const meta = this.nodeTable.get(path) ?? {}
-    meta.xattrs ??= new Map()
-    meta.xattrs.set(name, Uint8Array.from(value))
-    this.nodeTable.set(path, meta)
-    await this.writeNode(path, meta)
+    const row = this.nodeTable.setXattr(path, name, Uint8Array.from(value))
+    await this.writeNode(path, row)
   }
 
   // Drop one extended attribute, and the node once it holds nothing.
   async removeXattr(path: string, name: string): Promise<void> {
-    const meta = this.nodeTable.get(path)
-    if (meta?.xattrs?.delete(name) !== true) return
-    if (meta.xattrs.size === 0) delete meta.xattrs
-    if (Object.keys(meta).length === 0) {
-      this.nodeTable.delete(path)
-      await this.deleteNodes([path])
-      return
-    }
-    await this.writeNode(path, meta)
+    await this.settle(path, this.nodeTable.removeXattr(path, name))
   }
 
   // Drop overlay fields that a backend has applied natively. A
@@ -397,20 +444,7 @@ export class Namespace {
   // (chmod 000 then chmod 644 must not keep showing 000). Symlink
   // entries keep their target.
   async dropAttrs(path: string, fields: readonly string[]): Promise<void> {
-    const meta = this.nodeTable.get(path)
-    if (meta === undefined) return
-    for (const field of fields) {
-      if (field !== 'target') {
-        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-        delete meta[field as keyof NodeMeta]
-      }
-    }
-    if (Object.keys(meta).length === 0) {
-      this.nodeTable.delete(path)
-      await this.deleteNodes([path])
-      return
-    }
-    await this.writeNode(path, meta)
+    await this.settle(path, this.nodeTable.dropAttrs(path, fields))
   }
 
   // Drop a metadata overlay whose backend file is gone (orphan GC). When a
@@ -419,9 +453,7 @@ export class Namespace {
   // have no backend file), so they are left intact; only a target-less
   // overlay node is removed.
   async dropOverlay(path: string): Promise<boolean> {
-    const meta = this.nodeTable.get(path)
-    if (meta === undefined || meta.target !== undefined) return false
-    this.nodeTable.delete(path)
+    if (!this.nodeTable.dropOverlay(path)) return false
     await this.deleteNodes([path])
     return true
   }
@@ -430,20 +462,7 @@ export class Namespace {
     paths: readonly string[],
     excluded: readonly string[] = [],
   ): Promise<number> {
-    const roots = new Set(paths.map((path) => rstripSlash(path) || '/'))
-    const protectedPaths = new Set(excluded.map((path) => rstripSlash(path) || '/'))
-    const doomed: string[] = []
-    for (const [key, meta] of this.nodeTable) {
-      if (meta.target !== undefined) continue
-      const lineage = ['/', ...ancestors(key), rstripSlash(key) || '/']
-      if (
-        lineage.some((path) => roots.has(path)) &&
-        !lineage.some((path) => protectedPaths.has(path))
-      ) {
-        doomed.push(key)
-      }
-    }
-    for (const key of doomed) this.nodeTable.delete(key)
+    const doomed = this.nodeTable.dropOverlaysUnder(paths, excluded)
     if (doomed.length > 0) await this.deleteNodes(doomed)
     return doomed.length
   }
@@ -454,34 +473,14 @@ export class Namespace {
   // keeps its own times. Under a system_time the write's time is the
   // file's mtime, over the backend's, which the host's clock stamped.
   async clearTimes(path: string, observed: number | null = null): Promise<void> {
-    let meta = this.nodeTable.get(path)
-    if (meta === undefined && observed !== null) {
-      meta = {}
-      this.nodeTable.set(path, meta)
-    }
-    if (meta === undefined || meta.target !== undefined) return
-    if (observed !== null && boundSystemClock() !== null) meta.mtime = observed
-    else delete meta.mtime
-    delete meta.atime
-    // null (a removal) also drops any prior observed time, so a
-    // deleted path's meta does not linger.
-    if (observed === null) delete meta.observedMtime
-    else meta.observedMtime = observed
-    if (Object.keys(meta).length === 0) {
-      this.nodeTable.delete(path)
-      await this.deleteNodes([path])
-      return
-    }
-    await this.writeNode(path, meta)
+    await this.settle(path, this.nodeTable.clearTimes(path, observed, boundSystemClock() !== null))
   }
 
   async unlink(path: string): Promise<boolean> {
-    const removed = this.nodeTable.delete(path)
-    if (removed) {
-      this.links = null
-      await this.deleteNodes([path])
-    }
-    return removed
+    if (!this.nodeTable.unlink(path)) return false
+    if (this.links?.has(path) === true) this.editLinks(this.links).delete(path)
+    await this.deleteNodes([path])
+    return true
   }
 
   // Drop node entries matching an unexpanded glob operand. `rm` receives
@@ -489,11 +488,7 @@ export class Namespace {
   // the node table must match it here. Drops matched entries and
   // everything under a matched directory, save the entries in `keep`.
   async unlinkGlob(pattern: string, keep: ReadonlySet<string> = new Set()): Promise<number> {
-    const doomed: string[] = []
-    for (const path of this.nodeTable.keys()) {
-      if (globPrefixMatch(path, pattern) && !keep.has(path)) doomed.push(path)
-    }
-    for (const path of doomed) this.nodeTable.delete(path)
+    const doomed = this.nodeTable.unlinkGlob(pattern, keep)
     if (doomed.length > 0) {
       this.links = null
       await this.deleteNodes(doomed)
@@ -502,13 +497,10 @@ export class Namespace {
   }
 
   async rename(src: string, dst: string): Promise<boolean> {
-    const meta = this.nodeTable.get(src)
-    if (meta === undefined) return false
-    this.adopt(meta)
-    this.nodeTable.delete(src)
-    this.nodeTable.set(dst, meta)
+    const row = this.nodeTable.rename(src, dst)
+    if (row === null) return false
     this.links = null
-    const fields = metaToFields(meta)
+    const fields = metaToFields(metaOf(row))
     await this.writeNodes([src, dst], async () => {
       await this.store.set(dst, fields)
       await this.store.delete([src])
@@ -519,7 +511,7 @@ export class Namespace {
   // Return `path` with all symlink prefixes resolved; identity when the
   // table is empty or nothing matches. Throws CycleError on ELOOP.
   follow(path: string): string {
-    const targets = this.symlinkTargets()
+    const targets = this.linkMap()
     if (targets.size === 0) return path
     return resolveSymlinks(path, targets)
   }
@@ -546,8 +538,9 @@ export class Namespace {
   // authority for it.
   linkStatAt(path: string): FileStat | null {
     const key = rstripSlash(path) || path
-    const meta = this.nodeTable.get(key)
-    if (meta?.target === undefined) return null
+    if (!this.linkMap().has(key)) return null
+    const meta = this.metaFor(key)
+    if (meta === null) return null
     return linkStat(key.split('/').pop() ?? key, meta)
   }
 
@@ -556,13 +549,12 @@ export class Namespace {
   // which wants one level.
   linkStatsBelow(directory: string): [string, FileStat][] {
     const base = rstripSlash(directory) + '/'
+    const paths = [...this.linkMap().keys()].filter((path) => path.startsWith(base))
     const out: [string, FileStat][] = []
-    for (const path of this.symlinkTargets().keys()) {
-      const meta = this.nodeTable.get(path)
-      if (meta !== undefined && path.startsWith(base)) {
-        out.push([path, linkStat(path.split('/').pop() ?? path, meta)])
-      }
-    }
+    this.metaForEach(paths).forEach((meta, index) => {
+      const path = paths[index] ?? ''
+      if (meta !== null) out.push([path, linkStat(path.split('/').pop() ?? path, meta)])
+    })
     return out
   }
 
@@ -577,20 +569,13 @@ export class Namespace {
   // every link inside an aliased directory reads as whatever its
   // followed stat said.
   linkNamesUnder(directory: string): Set<string> {
-    return new Set(this.linksUnder(this.follow(directory)).map(([name]) => name))
-  }
-
-  // The links living directly under a directory, as (name, meta).
-  private linksUnder(directory: string): [string, NodeMeta][] {
-    const base = rstripSlash(directory) + '/'
-    const out: [string, NodeMeta][] = []
-    for (const path of this.symlinkTargets().keys()) {
-      const meta = this.nodeTable.get(path)
-      if (meta !== undefined && path.startsWith(base) && !path.slice(base.length).includes('/')) {
-        out.push([path.slice(base.length), meta])
-      }
+    const base = rstripSlash(this.follow(directory)) + '/'
+    const names = new Set<string>()
+    for (const path of this.linkMap().keys()) {
+      const name = path.slice(base.length)
+      if (path.startsWith(base) && !name.includes('/')) names.add(name)
     }
-    return out
+    return names
   }
 
   /**
@@ -605,32 +590,18 @@ export class Namespace {
    * mounted. Mirrors Python's `rename_under`.
    */
   async renameUnder(src: string, dst: string): Promise<number> {
-    const base = rstripSlash(src) + '/'
     const roots = this.registry.descendantMounts(src).map((m) => rstripSlash(m.prefix))
-    const moved: [string, NodeMeta][] = []
-    for (const [path, meta] of this.nodeTable) {
-      if (!path.startsWith(base)) continue
-      if (roots.some((r) => path === r || path.startsWith(r + '/'))) continue
-      moved.push([path, meta])
-    }
-    if (moved.length === 0) return 0
-    const landing = rstripSlash(dst)
-    const landed = moved.map(([path, meta]): [string, NodeMeta] => [
-      `${landing}/${path.slice(base.length)}`,
-      meta,
-    ])
     // The table moves whole before the store is awaited: a read in between
     // rebuilds the link map, which nothing clears again.
-    for (const [path] of moved) this.nodeTable.delete(path)
-    for (const [path, meta] of landed) this.nodeTable.set(path, meta)
+    const [sources, landed] = this.nodeTable.renameUnder(src, dst, roots)
+    if (sources.length === 0) return 0
     this.links = null
-    const sources = moved.map(([path]) => path)
-    const fields = new Map(landed.map(([path, meta]) => [path, metaToFields(meta)]))
+    const fields = new Map(landed.map(([path, row]) => [path, metaToFields(metaOf(row))]))
     await this.writeNodes([...sources, ...fields.keys()], async () => {
       await this.store.setMany(fields)
       await this.store.delete(sources)
     })
-    return moved.length
+    return sources.length
   }
 
   // Drop every node entry under a directory (`rm -r` semantics), except
@@ -641,15 +612,8 @@ export class Namespace {
     directory: string,
     keep: ReadonlySet<string> = new Set<string>(),
   ): Promise<number> {
-    const base = rstripSlash(directory) + '/'
     const roots = this.registry.descendantMounts(directory).map((m) => rstripSlash(m.prefix))
-    const doomed: string[] = []
-    for (const path of this.nodeTable.keys()) {
-      if (!path.startsWith(base) || keep.has(path)) continue
-      if (roots.some((r) => path === r || path.startsWith(r + '/'))) continue
-      doomed.push(path)
-    }
-    for (const path of doomed) this.nodeTable.delete(path)
+    const doomed = this.nodeTable.purgeUnder(directory, keep, roots)
     if (doomed.length > 0) {
       this.links = null
       await this.deleteNodes(doomed)

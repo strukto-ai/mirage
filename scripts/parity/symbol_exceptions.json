@@ -1439,6 +1439,36 @@
     "unescapeBasicString": "TypeScript reads config.toml with its own line reader, which decodes a basic string's escapes (a PEM's \\n) itself; Python's tomllib decodes them."
    }
   },
+  "rs/namespace": {
+   "typescript_only": {
+    "CHUNK": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "MODE": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none.",
+    "MTIME": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none.",
+    "NODE": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none.",
+    "Namespace": "Python re-exports the PyO3 class from mirage._rs (mirage/_rs.pyi); TypeScript wraps the shell module's engine handle in a class of its own.",
+    "OBSERVED_MTIME": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none.",
+    "RARE": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none.",
+    "ROW": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none.",
+    "TARGET": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none.",
+    "call": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "decode": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "encode": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "encodeInto": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "float": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "heap": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none.",
+    "maybeText": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "memory": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none.",
+    "owner": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "readFloat": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "readOwner": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "row": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "rowItem": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "tables": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "text": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "texts": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
+    "words": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none."
+   }
+  },
   "rs/session": {
    "python_only": {
     "Managed": "TypeScript declares the record shapes beside the Shell class in rs/shell, whose Python twin is the PyO3 module (mirage/_rs.pyi).",

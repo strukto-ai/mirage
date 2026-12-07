@@ -1,0 +1,385 @@
+use std::collections::HashSet;
+
+use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyIterator, PyList, PyTuple};
+use streams::workspace::mount::namespace::{Change, Namespace as Inner, NodeMeta, Owner};
+
+use crate::text::{from_utf8, utf8_of};
+
+fn owner_of(value: &Bound<'_, PyAny>) -> PyResult<Option<Owner>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    if let Ok(id) = value.extract::<i64>() {
+        return Ok(Some(Owner::Id(id)));
+    }
+    Ok(Some(Owner::Name(utf8_of(value)?.into_owned())))
+}
+
+fn owner_py<'py>(py: Python<'py>, owner: &Option<Owner>) -> PyResult<Bound<'py, PyAny>> {
+    match owner {
+        None => Ok(py.None().into_bound(py)),
+        Some(Owner::Id(id)) => Ok(id.into_pyobject(py)?.into_any()),
+        Some(Owner::Name(name)) => from_utf8(py, name),
+    }
+}
+
+fn texts_of(values: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<u8>>> {
+    values
+        .try_iter()?
+        .map(|value| Ok(utf8_of(&value?)?.into_owned()))
+        .collect()
+}
+
+fn maybe_text<'py>(py: Python<'py>, value: Option<&[u8]>) -> PyResult<Bound<'py, PyAny>> {
+    match value {
+        Some(value) => from_utf8(py, value),
+        None => Ok(py.None().into_bound(py)),
+    }
+}
+
+/// A node from its row: `(target, mtime, mode, uid, gid, atime,
+/// observed_mtime, xattrs)`, the xattrs a list of `(name, value)`.
+fn meta_of(row: &Bound<'_, PyAny>) -> PyResult<NodeMeta> {
+    let row = row.cast::<PyTuple>()?;
+    let text = |at: usize| -> PyResult<Option<Vec<u8>>> {
+        let item = row.get_item(at)?;
+        if item.is_none() {
+            Ok(None)
+        } else {
+            Ok(Some(utf8_of(&item)?.into_owned()))
+        }
+    };
+    let xattrs = row
+        .get_item(7)?
+        .try_iter()?
+        .map(|pair| {
+            let (name, value): (Bound<'_, PyAny>, Vec<u8>) = pair?.extract()?;
+            Ok((utf8_of(&name)?.into_owned(), value))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(NodeMeta {
+        target: text(0)?,
+        mtime: row.get_item(1)?.extract()?,
+        mode: row.get_item(2)?.extract()?,
+        uid: owner_of(&row.get_item(3)?)?,
+        gid: owner_of(&row.get_item(4)?)?,
+        atime: text(5)?,
+        observed_mtime: row.get_item(6)?.extract()?,
+        xattrs,
+    })
+}
+
+/// A node as its row, the inverse of `meta_of`.
+fn row_of<'py>(py: Python<'py>, meta: &NodeMeta) -> PyResult<Bound<'py, PyTuple>> {
+    row_with(py, maybe_text(py, meta.target.as_deref())?, meta)
+}
+
+/// A node as its row, `target` the string standing for its target.
+fn row_with<'py>(
+    py: Python<'py>,
+    target: Bound<'py, PyAny>,
+    meta: &NodeMeta,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let xattrs = PyList::empty(py);
+    for (name, value) in &meta.xattrs {
+        xattrs.append((from_utf8(py, name)?, PyBytes::new(py, value)))?;
+    }
+    PyTuple::new(
+        py,
+        [
+            target,
+            meta.mtime.into_pyobject(py)?.into_any(),
+            meta.mode.into_pyobject(py)?.into_any(),
+            owner_py(py, &meta.uid)?,
+            owner_py(py, &meta.gid)?,
+            maybe_text(py, meta.atime.as_deref())?,
+            meta.observed_mtime.into_pyobject(py)?.into_any(),
+            xattrs.into_any(),
+        ],
+    )
+}
+
+/// A change as `(changed, row)`: unchanged, deleted (no row), or stored.
+fn change_of<'py>(
+    py: Python<'py>,
+    change: Change,
+) -> PyResult<(bool, Option<Bound<'py, PyTuple>>)> {
+    Ok(match change {
+        Change::Unchanged => (false, None),
+        Change::Deleted => (true, None),
+        Change::Stored(meta) => (true, Some(row_of(py, &meta)?)),
+    })
+}
+
+fn paths_py<'py>(py: Python<'py>, paths: &[impl AsRef<[u8]>]) -> PyResult<Bound<'py, PyList>> {
+    let list = PyList::empty(py);
+    for path in paths {
+        list.append(from_utf8(py, path.as_ref())?)?;
+    }
+    Ok(list)
+}
+
+/// Whether the glob `pattern` matches `path` or one of its ancestors,
+/// segment by segment.
+#[pyfunction]
+pub(crate) fn glob_prefix_match(
+    path: &Bound<'_, PyAny>,
+    pattern: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    Ok(streams::workspace::mount::namespace::glob_prefix_match(
+        &utf8_of(path)?,
+        &utf8_of(pattern)?,
+    ))
+}
+
+/// The node table mirage-rs keeps (`Namespace` in mirage-rs), asked by the
+/// workspace's namespace, which keeps its store.
+#[pyclass(module = "mirage._rs")]
+pub(crate) struct Namespace(Inner);
+
+#[pymethods]
+impl Namespace {
+    #[new]
+    fn new() -> Self {
+        Self(Inner::new())
+    }
+
+    fn load(&mut self, entries: &Bound<'_, PyAny>, bin_free: bool, now: f64) -> PyResult<()> {
+        let entries = entries
+            .try_iter()?
+            .map(|pair| {
+                let (path, row): (Bound<'_, PyAny>, Bound<'_, PyAny>) = pair?.extract()?;
+                Ok((utf8_of(&path)?.into_owned(), meta_of(&row)?))
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        self.0.load(entries, bin_free, now);
+        Ok(())
+    }
+
+    fn mount_added(&mut self, prefix: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.0.mount_added(&utf8_of(prefix)?);
+        Ok(())
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.len()
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        paths_py(py, &self.0.paths())?.try_iter()
+    }
+
+    fn stored_nodes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let list = PyList::empty(py);
+        for (path, meta) in self.0.stored_nodes() {
+            list.append((from_utf8(py, &path)?, row_of(py, &meta)?))?;
+        }
+        Ok(list)
+    }
+
+    fn symlink_targets<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let list = PyList::empty(py);
+        for (path, target) in self.0.symlink_targets() {
+            list.append((from_utf8(py, path)?, from_utf8(py, target)?))?;
+        }
+        Ok(list)
+    }
+
+    fn meta_for<'py>(
+        &self,
+        py: Python<'py>,
+        path: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.0
+            .node(&utf8_of(path)?)
+            .map(|node| row_of(py, &node.meta()))
+            .transpose()
+    }
+
+    /// Each path's node as its row, or None, in one call.
+    fn meta_for_each<'py>(
+        &self,
+        py: Python<'py>,
+        paths: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let list = PyList::empty(py);
+        for path in paths.try_iter()? {
+            match self.0.node(&utf8_of(&path?)?) {
+                Some(node) => list.append(row_of(py, &node.meta())?)?,
+                None => list.append(py.None())?,
+            }
+        }
+        Ok(list)
+    }
+
+    fn symlink<'py>(
+        &mut self,
+        py: Python<'py>,
+        link: &Bound<'py, PyAny>,
+        target: &Bound<'py, PyAny>,
+        mtime: f64,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let meta = self.0.symlink(&utf8_of(link)?, &utf8_of(target)?, mtime);
+        row_with(py, target.clone(), &meta)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn set_attrs<'py>(
+        &mut self,
+        py: Python<'py>,
+        path: &Bound<'py, PyAny>,
+        mode: Option<i64>,
+        uid: &Bound<'py, PyAny>,
+        gid: &Bound<'py, PyAny>,
+        atime: &Bound<'py, PyAny>,
+        mtime: Option<f64>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let atime = if atime.is_none() {
+            None
+        } else {
+            Some(utf8_of(atime)?.into_owned())
+        };
+        let meta = self.0.set_attrs(
+            &utf8_of(path)?,
+            mode,
+            owner_of(uid)?,
+            owner_of(gid)?,
+            atime,
+            mtime,
+        );
+        row_of(py, &meta)
+    }
+
+    fn xattrs<'py>(
+        &self,
+        py: Python<'py>,
+        path: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let list = PyList::empty(py);
+        for (name, value) in self.0.xattrs(&utf8_of(path)?) {
+            list.append((from_utf8(py, name)?, PyBytes::new(py, value)))?;
+        }
+        Ok(list)
+    }
+
+    fn has_xattrs(&self, path: &Bound<'_, PyAny>) -> PyResult<bool> {
+        Ok(self.0.has_xattrs(&utf8_of(path)?))
+    }
+
+    fn set_xattr<'py>(
+        &mut self,
+        py: Python<'py>,
+        path: &Bound<'py, PyAny>,
+        name: &Bound<'py, PyAny>,
+        value: &[u8],
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let meta = self.0.set_xattr(&utf8_of(path)?, &utf8_of(name)?, value);
+        row_of(py, &meta)
+    }
+
+    fn remove_xattr<'py>(
+        &mut self,
+        py: Python<'py>,
+        path: &Bound<'py, PyAny>,
+        name: &Bound<'py, PyAny>,
+    ) -> PyResult<(bool, Option<Bound<'py, PyTuple>>)> {
+        let change = self.0.remove_xattr(&utf8_of(path)?, &utf8_of(name)?);
+        change_of(py, change)
+    }
+
+    fn drop_attrs<'py>(
+        &mut self,
+        py: Python<'py>,
+        path: &Bound<'py, PyAny>,
+        fields: Vec<String>,
+    ) -> PyResult<(bool, Option<Bound<'py, PyTuple>>)> {
+        let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
+        let change = self.0.drop_attrs(&utf8_of(path)?, &fields);
+        change_of(py, change)
+    }
+
+    fn drop_overlay(&mut self, path: &Bound<'_, PyAny>) -> PyResult<bool> {
+        Ok(self.0.drop_overlay(&utf8_of(path)?))
+    }
+
+    fn drop_overlays_under<'py>(
+        &mut self,
+        py: Python<'py>,
+        roots: &Bound<'py, PyAny>,
+        excluded: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let roots = texts_of(roots)?;
+        let excluded = texts_of(excluded)?;
+        let roots: Vec<&[u8]> = roots.iter().map(Vec::as_slice).collect();
+        let excluded: Vec<&[u8]> = excluded.iter().map(Vec::as_slice).collect();
+        paths_py(py, &self.0.drop_overlays_under(&roots, &excluded))
+    }
+
+    fn clear_times<'py>(
+        &mut self,
+        py: Python<'py>,
+        path: &Bound<'py, PyAny>,
+        observed: Option<f64>,
+        system_time: bool,
+    ) -> PyResult<(bool, Option<Bound<'py, PyTuple>>)> {
+        let change = self.0.clear_times(&utf8_of(path)?, observed, system_time);
+        change_of(py, change)
+    }
+
+    fn unlink(&mut self, path: &Bound<'_, PyAny>) -> PyResult<bool> {
+        Ok(self.0.unlink(&utf8_of(path)?))
+    }
+
+    fn unlink_glob<'py>(
+        &mut self,
+        py: Python<'py>,
+        pattern: &Bound<'py, PyAny>,
+        keep: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let keep: HashSet<Vec<u8>> = texts_of(keep)?.into_iter().collect();
+        paths_py(py, &self.0.unlink_glob(&utf8_of(pattern)?, &keep))
+    }
+
+    fn rename<'py>(
+        &mut self,
+        py: Python<'py>,
+        src: &Bound<'py, PyAny>,
+        dst: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.0
+            .rename(&utf8_of(src)?, &utf8_of(dst)?)
+            .map(|meta| row_of(py, &meta))
+            .transpose()
+    }
+
+    fn rename_under<'py>(
+        &mut self,
+        py: Python<'py>,
+        src: &Bound<'py, PyAny>,
+        dst: &Bound<'py, PyAny>,
+        roots: &Bound<'py, PyAny>,
+    ) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyList>)> {
+        let roots = texts_of(roots)?;
+        let roots: Vec<&[u8]> = roots.iter().map(Vec::as_slice).collect();
+        let (moved, landed) = self.0.rename_under(&utf8_of(src)?, &utf8_of(dst)?, &roots);
+        let rows = PyList::empty(py);
+        for (path, meta) in landed {
+            rows.append((from_utf8(py, &path)?, row_of(py, &meta)?))?;
+        }
+        Ok((paths_py(py, &moved)?, rows))
+    }
+
+    fn purge_under<'py>(
+        &mut self,
+        py: Python<'py>,
+        directory: &Bound<'py, PyAny>,
+        keep: &Bound<'py, PyAny>,
+        roots: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let keep: HashSet<Vec<u8>> = texts_of(keep)?.into_iter().collect();
+        let roots = texts_of(roots)?;
+        let roots: Vec<&[u8]> = roots.iter().map(Vec::as_slice).collect();
+        paths_py(py, &self.0.purge_under(&utf8_of(directory)?, &keep, &roots))
+    }
+}

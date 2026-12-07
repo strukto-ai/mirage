@@ -1,4 +1,5 @@
 #[cfg(target_arch = "wasm32")]
+mod namespace;
 #[cfg(target_arch = "wasm32")]
 mod session;
 

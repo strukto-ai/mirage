@@ -528,7 +528,7 @@ it('batches a thousand vanished children in one cleanup', async () => {
     const manager = mount.cacheManager
     if (manager === null) throw new Error('mount has no cache manager')
     const lock = vi.spyOn(manager, 'mutation')
-    const scans = vi.spyOn(ws.namespace.nodes, Symbol.iterator)
+    const scans = vi.spyOn(ws.namespace, 'dropOverlaysUnder')
     await mount.index.setDir('/data', [])
     expect(lock).toHaveBeenCalledTimes(1)
     expect(scans).toHaveBeenCalledTimes(1)

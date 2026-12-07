@@ -22,8 +22,9 @@ from functools import partial
 
 from mirage.concurrency.limiter import owned_task, settle
 from mirage.context.session_context import get_current_session
+from mirage.rs import namespace as rs_namespace
 from mirage.shell.bytes import encode_text
-from mirage.shell.constants import BIN_LINK, BIN_LINK_TARGET
+from mirage.shell.constants import BIN_LINK
 from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
@@ -33,7 +34,7 @@ from mirage.types import (
 )
 from mirage.utils.clock import Clock, bound_system_clock
 from mirage.utils.dates import epoch_to_iso
-from mirage.utils.path import ancestors, glob_prefix_match, resolve_symlinks
+from mirage.utils.path import resolve_symlinks
 from mirage.vfs.base import BaseVFS
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.mount.mount import MountEntry
@@ -134,6 +135,44 @@ class NodeMeta:
         )
 
 
+def meta_of(row: rs_namespace.NodeRow) -> NodeMeta:
+    """A node from the row mirage-rs's table hands it back as.
+
+    Args:
+        row (NodeRow): ``(target, mtime, mode, uid, gid, atime,
+            observed_mtime, xattrs)``.
+    """
+    target, mtime, mode, uid, gid, atime, observed, xattrs = row
+    return NodeMeta(
+        target=target,
+        mtime=mtime,
+        mode=mode,
+        uid=uid,
+        gid=gid,
+        atime=atime,
+        observed_mtime=observed,
+        xattrs=dict(xattrs),
+    )
+
+
+def row_of(meta: NodeMeta) -> rs_namespace.NodeRow:
+    """A node as the row mirage-rs's table takes, the inverse of ``meta_of``.
+
+    Args:
+        meta (NodeMeta): the node.
+    """
+    return (
+        meta.target,
+        meta.mtime,
+        meta.mode,
+        meta.uid,
+        meta.gid,
+        meta.atime,
+        meta.observed_mtime,
+        list(meta.xattrs.items()),
+    )
+
+
 def link_stat(name: str, meta: NodeMeta) -> FileStat:
     """Render a symlink node as a stat row.
 
@@ -179,10 +218,11 @@ class Namespace:
     execution and caching live in the Dispatcher, which calls this layer
     to locate the mount.
 
-    The in-memory table is the working copy (reads stay synchronous on
-    the hot path); every mutation writes through to a ``NamespaceStore``
-    (RAM by default, Redis for restart-durable namespaces), and the
-    table hydrates from the store once on first use.
+    The working copy is mirage-rs's node table (``rs_namespace``), which
+    answers every question of it synchronously on the hot path; every
+    mutation writes through to a ``NamespaceStore`` (RAM by default, Redis
+    for restart-durable namespaces), and the table hydrates from the store
+    once on first use.
 
     Symlinks are stored verbatim as typed: the target string is kept exactly
     as the user wrote it (relative targets are resolved lazily against the
@@ -196,12 +236,14 @@ class Namespace:
     ) -> None:
         self._registry = registry
         self._store = store if store is not None else RAMNamespaceStore()
-        self._nodes: dict[str, NodeMeta] = {}
+        self._nodes = rs_namespace.Namespace()
         self._links: dict[str, str] | None = None
+        # Whether a caller may hold the link map, so a change copies it
+        # rather than editing it in place.
+        self._links_lent = False
         self._loaded = False
         self._load_lock = asyncio.Lock()
         self._node_writes: dict[str | None, asyncio.Future[None]] = {}
-        self._seeded_bin: NodeMeta | None = None
 
     @property
     def registry(self) -> MountRegistry:
@@ -254,18 +296,15 @@ class Namespace:
         )(None if bound is None else bound.session_id)
 
     @property
-    def nodes(self) -> dict[str, NodeMeta]:
+    def nodes(self) -> rs_namespace.Namespace:
+        """The node table: its length, and its paths in table order."""
         return self._nodes
 
     def stored_nodes(self) -> dict[str, NodeMeta]:
         """The table as the store holds it: every node but the ``/bin``
         link this table seeded and nobody has changed, which a snapshot
         leaves out and a restore seeds again."""
-        return {
-            path: meta
-            for path, meta in self._nodes.items()
-            if meta is not self._seeded_bin
-        }
+        return {path: meta_of(row) for path, row in self._nodes.stored_nodes()}
 
     async def ensure_loaded(self) -> None:
         """Hydrate the working copy from the store, once.
@@ -283,33 +322,29 @@ class Namespace:
                 entries = await self._store.load()
                 if self._loaded:
                     return
-                self._nodes = {
-                    path: NodeMeta.from_fields(entry)
-                    for path, entry in entries.items()
-                }
-                self._seed_bin()
-                self._links = None
+                self._load(
+                    {
+                        path: NodeMeta.from_fields(entry)
+                        for path, entry in entries.items()
+                    }
+                )
                 self._loaded = True
 
-    def _seed_bin(self) -> None:
-        """Add Debian's ``/bin`` link to ``usr/bin`` when no node sits
-        there and the workspace owns ``/bin`` (``_bin_is_free``)."""
-        self._seeded_bin = None
-        if BIN_LINK not in self._nodes and self._bin_is_free():
-            self._seeded_bin = NodeMeta(
-                target=BIN_LINK_TARGET, mtime=self.clock.now()
-            )
-            self._nodes[BIN_LINK] = self._seeded_bin
-
-    def _adopt(self, meta: NodeMeta) -> None:
-        """Make the seeded ``/bin`` link the user's once a change to it is
-        stored: it then stays under a new mount and in a snapshot.
+    def _load(self, entries: dict[str, NodeMeta]) -> None:
+        """Take ``entries`` as the table, Debian's ``/bin`` link to
+        ``usr/bin`` seeded where no node sits there and the workspace owns
+        ``/bin`` (``_bin_is_free``); a change to it stored makes it the
+        user's, so it stays under a new mount and in a snapshot.
 
         Args:
-            meta (NodeMeta): the node being written.
+            entries (dict[str, NodeMeta]): the nodes, in table order.
         """
-        if meta is self._seeded_bin:
-            self._seeded_bin = None
+        free = BIN_LINK not in entries and self._bin_is_free()
+        now = self.clock.now() if free else 0.0
+        self._nodes.load(
+            [(path, row_of(meta)) for path, meta in entries.items()], free, now
+        )
+        self._links = None
 
     def _bin_is_free(self) -> bool:
         """Whether the workspace owns ``/bin``, read from the mount table
@@ -331,13 +366,8 @@ class Namespace:
         """
         if not _at_or_under_bin(prefix):
             return
-        if (
-            self._seeded_bin is not None
-            and self._nodes.get(BIN_LINK) is self._seeded_bin
-        ):
-            del self._nodes[BIN_LINK]
-            self._links = None
-        self._seeded_bin = None
+        self._nodes.mount_added(prefix)
+        self._links = None
 
     async def replace_nodes(self, entries: dict[str, NodeMeta]) -> None:
         """Install a snapshot's nodes as the table and the store, seeding
@@ -346,9 +376,7 @@ class Namespace:
         Args:
             entries (dict[str, NodeMeta]): the snapshot's nodes.
         """
-        self._nodes = dict(entries)
-        self._seed_bin()
-        self._links = None
+        self._load(entries)
         self._loaded = True
         fields = {path: meta.to_fields() for path, meta in entries.items()}
         await self._write_nodes(None, partial(self._store.replace_all, fields))
@@ -401,11 +429,26 @@ class Namespace:
                 )
             raise
 
-    async def _write_node(self, path: str, meta: NodeMeta) -> None:
-        self._adopt(meta)
+    async def _write_node(self, path: str, row: rs_namespace.NodeRow) -> None:
         await self._write_nodes(
-            [path], partial(self._store.set, path, meta.to_fields())
+            [path], partial(self._store.set, path, meta_of(row).to_fields())
         )
+
+    async def _settle(self, path: str, changed: rs_namespace.Changed) -> None:
+        """Write what a change left of a node: nothing, its removal, or
+        the node.
+
+        Args:
+            path (str): the node's path.
+            changed (Changed): ``(changed, row)`` as the table reports it.
+        """
+        done, row = changed
+        if not done:
+            return
+        if row is None:
+            await self._delete_nodes([path])
+            return
+        await self._write_node(path, row)
 
     async def _delete_nodes(self, paths: list[str]) -> None:
         await self._write_nodes(paths, partial(self._store.delete, paths))
@@ -417,33 +460,78 @@ class Namespace:
         """Every link and its target, kept until the table next changes.
 
         Every op follows through this map, so it is built once per change
-        rather than once per follow.
+        rather than once per follow. A link set or unlinked edits it with
+        that one change rather than building it again from the table,
+        copying it first where a caller may hold it. It keeps table order,
+        a new path last and a replaced link in its place, so only an
+        overlay that becomes a link builds it again.
         """
+        links = self._link_map()
+        self._links_lent = True
+        return links
+
+    def _link_map(self) -> dict[str, str]:
         if self._links is None:
-            self._links = {
-                path: meta.target
-                for path, meta in self._nodes.items()
-                if meta.target is not None
-            }
+            self._links = dict(self._nodes.symlink_targets())
+            self._links_lent = False
         return self._links
 
+    def _edit_links(self, links: dict[str, str]) -> dict[str, str]:
+        """The link map to change, copied first where a caller may hold it.
+
+        Args:
+            links (dict[str, str]): the map held.
+        """
+        if self._links_lent:
+            links = dict(links)
+            self._links = links
+            self._links_lent = False
+        return links
+
     def is_link(self, path: str) -> bool:
-        meta = self._nodes.get(path)
-        return meta is not None and meta.target is not None
+        return path in self._link_map()
 
     def readlink(self, path: str) -> str | None:
-        meta = self._nodes.get(path)
-        return meta.target if meta is not None else None
+        return self._link_map().get(path)
 
     async def symlink(self, link: str, target: str, mtime: float) -> None:
-        meta = self._nodes.setdefault(link, NodeMeta())
-        meta.target = target
-        meta.mtime = mtime
-        self._links = None
-        await self._write_node(link, meta)
+        held = len(self._nodes)
+        row = self._nodes.symlink(link, target, mtime)
+        if self._links is not None and (
+            link in self._links or len(self._nodes) > held
+        ):
+            self._edit_links(self._links)[link] = target
+        else:
+            self._links = None
+        await self._write_node(link, row)
 
     def meta_for(self, path: str) -> NodeMeta | None:
-        return self._nodes.get(path)
+        """A path's node, or None.
+
+        A table of links alone holds no node for a path that is not a
+        link, which the link map answers without asking the table.
+
+        Args:
+            path (str): absolute virtual path.
+        """
+        links = self._link_map()
+        if path not in links and len(self._nodes) == len(links):
+            return None
+        row = self._nodes.meta_for(path)
+        return None if row is None else meta_of(row)
+
+    def meta_for_each(self, paths: list[str]) -> list[NodeMeta | None]:
+        """Each path's node, or None, asked of the table in one call.
+
+        A tree read merges the overlay of every entry at once.
+
+        Args:
+            paths (list[str]): absolute virtual paths.
+        """
+        return [
+            None if row is None else meta_of(row)
+            for row in self._nodes.meta_for_each(paths)
+        ]
 
     async def set_attrs(
         self,
@@ -468,18 +556,8 @@ class Namespace:
             atime (str | None): ISO access time.
             mtime (float | None): modification time (epoch seconds).
         """
-        meta = self._nodes.setdefault(path, NodeMeta())
-        if mode is not None:
-            meta.mode = mode
-        if uid is not None:
-            meta.uid = uid
-        if gid is not None:
-            meta.gid = gid
-        if atime is not None:
-            meta.atime = atime
-        if mtime is not None:
-            meta.mtime = mtime
-        await self._write_node(path, meta)
+        row = self._nodes.set_attrs(path, mode, uid, gid, atime, mtime)
+        await self._write_node(path, row)
 
     def xattrs(self, path: str) -> dict[str, bytes]:
         """The extended attributes a caller set on a path, by name.
@@ -487,8 +565,7 @@ class Namespace:
         Args:
             path (str): absolute virtual path.
         """
-        meta = self._nodes.get(path)
-        return dict(meta.xattrs) if meta is not None else {}
+        return dict(self._nodes.xattrs(path))
 
     def has_xattrs(self, path: str) -> bool:
         """Whether a caller set an extended attribute on a path.
@@ -496,8 +573,7 @@ class Namespace:
         Args:
             path (str): absolute virtual path.
         """
-        meta = self._nodes.get(path)
-        return meta is not None and bool(meta.xattrs)
+        return self._nodes.has_xattrs(path)
 
     async def set_xattr(self, path: str, name: str, value: bytes) -> None:
         """Store one extended attribute on a path's node.
@@ -507,9 +583,8 @@ class Namespace:
             name (str): attribute name.
             value (bytes): attribute value.
         """
-        meta = self._nodes.setdefault(path, NodeMeta())
-        meta.xattrs[name] = bytes(value)
-        await self._write_node(path, meta)
+        row = self._nodes.set_xattr(path, name, bytes(value))
+        await self._write_node(path, row)
 
     async def remove_xattr(self, path: str, name: str) -> None:
         """Drop one extended attribute, and the node once it holds nothing.
@@ -518,14 +593,7 @@ class Namespace:
             path (str): absolute virtual path.
             name (str): attribute name.
         """
-        meta = self._nodes.get(path)
-        if meta is None or meta.xattrs.pop(name, None) is None:
-            return
-        if meta.is_empty():
-            del self._nodes[path]
-            await self._delete_nodes([path])
-            return
-        await self._write_node(path, meta)
+        await self._settle(path, self._nodes.remove_xattr(path, name))
 
     async def drop_attrs(self, path: str, fields: Iterable[str]) -> None:
         """Drop overlay fields that a backend has applied natively.
@@ -539,17 +607,7 @@ class Namespace:
             path (str): absolute virtual path.
             fields (Iterable[str]): NodeMeta field names to drop.
         """
-        meta = self._nodes.get(path)
-        if meta is None:
-            return
-        for key in fields:
-            if key != str(NodeMetaKey.TARGET):
-                setattr(meta, key, None)
-        if meta.is_empty():
-            del self._nodes[path]
-            await self._delete_nodes([path])
-            return
-        await self._write_node(path, meta)
+        await self._settle(path, self._nodes.drop_attrs(path, list(fields)))
 
     async def drop_overlay(self, path: str) -> bool:
         """Drop a metadata overlay whose backend file is gone (orphan GC).
@@ -565,10 +623,8 @@ class Namespace:
         Returns:
             bool: True when an overlay node was dropped.
         """
-        meta = self._nodes.get(path)
-        if meta is None or meta.target is not None:
+        if not self._nodes.drop_overlay(path):
             return False
-        del self._nodes[path]
         await self._delete_nodes([path])
         return True
 
@@ -584,17 +640,7 @@ class Namespace:
         Returns:
             int: number of overlay nodes dropped.
         """
-        roots = {path.rstrip("/") or "/" for path in paths}
-        protected = {path.rstrip("/") or "/" for path in excluded}
-        doomed = []
-        for key, meta in self._nodes.items():
-            if meta.target is not None:
-                continue
-            lineage = ["/", *ancestors(key), key.rstrip("/") or "/"]
-            if not roots.isdisjoint(lineage) and protected.isdisjoint(lineage):
-                doomed.append(key)
-        for key in doomed:
-            del self._nodes[key]
+        doomed = self._nodes.drop_overlays_under(paths, excluded)
         if doomed:
             await self._delete_nodes(doomed)
         return len(doomed)
@@ -618,33 +664,18 @@ class Namespace:
             observed (float | None): epoch seconds of a content write
                 to record; None for removal ops.
         """
-        meta = self._nodes.get(path)
-        if meta is None and observed is not None:
-            meta = self._nodes.setdefault(path, NodeMeta())
-        if meta is None or meta.target is not None:
-            return
-        meta.mtime = (
-            observed
-            if observed is not None and bound_system_clock() is not None
-            else None
+        changed = self._nodes.clear_times(
+            path, observed, bound_system_clock() is not None
         )
-        meta.atime = None
-        # None (a removal) also drops any prior observed time, so a
-        # deleted path's meta does not linger.
-        meta.observed_mtime = observed
-        if meta.is_empty():
-            del self._nodes[path]
-            await self._delete_nodes([path])
-            return
-        await self._write_node(path, meta)
+        await self._settle(path, changed)
 
     async def unlink(self, path: str) -> bool:
-        if path in self._nodes:
-            del self._nodes[path]
-            self._links = None
-            await self._delete_nodes([path])
-            return True
-        return False
+        if not self._nodes.unlink(path):
+            return False
+        if self._links is not None and path in self._links:
+            del self._edit_links(self._links)[path]
+        await self._delete_nodes([path])
+        return True
 
     async def unlink_glob(
         self, pattern: str, keep: frozenset[str] = frozenset()
@@ -662,26 +693,18 @@ class Namespace:
         Returns:
             int: number of entries dropped.
         """
-        doomed = [
-            path
-            for path in self._nodes
-            if glob_prefix_match(path, pattern) and path not in keep
-        ]
-        for path in doomed:
-            del self._nodes[path]
+        doomed = self._nodes.unlink_glob(pattern, keep)
         if doomed:
             self._links = None
             await self._delete_nodes(doomed)
         return len(doomed)
 
     async def rename(self, src: str, dst: str) -> bool:
-        meta = self._nodes.pop(src, None)
-        if meta is None:
+        row = self._nodes.rename(src, dst)
+        if row is None:
             return False
-        self._adopt(meta)
-        self._nodes[dst] = meta
         self._links = None
-        fields = meta.to_fields()
+        fields = meta_of(row).to_fields()
 
         async def persist() -> None:
             await self._store.set(dst, fields)
@@ -701,7 +724,7 @@ class Namespace:
         Raises:
             CycleError: when resolution exceeds the hop limit (ELOOP).
         """
-        targets = self.symlink_targets()
+        targets = self._link_map()
         if not targets:
             return path
         return resolve_symlinks(path, targets)
@@ -741,8 +764,11 @@ class Namespace:
         Args:
             path (str): absolute virtual path.
         """
-        meta = self._nodes.get(path.rstrip("/") or path)
-        if meta is None or meta.target is None:
+        key = path.rstrip("/") or path
+        if key not in self._link_map():
+            return None
+        meta = self.meta_for(key)
+        if meta is None:
             return None
         return link_stat(path.rstrip("/").rsplit("/", 1)[-1], meta)
 
@@ -756,10 +782,13 @@ class Namespace:
             directory (str): absolute virtual directory path.
         """
         base = directory.rstrip("/") + "/"
+        paths = [path for path in self._link_map() if path.startswith(base)]
         return [
-            (path, link_stat(path.rsplit("/", 1)[-1], self._nodes[path]))
-            for path in self.symlink_targets()
-            if path.startswith(base)
+            (path, link_stat(path.rsplit("/", 1)[-1], meta))
+            for path, meta in zip(
+                paths, self.meta_for_each(paths), strict=True
+            )
+            if meta is not None
         ]
 
     def link_names_under(self, directory: str) -> set[str]:
@@ -779,20 +808,12 @@ class Namespace:
         Args:
             directory (str): absolute virtual directory path.
         """
-        return {name for name, _ in self._links_under(self.follow(directory))}
-
-    def _links_under(self, directory: str) -> list[tuple[str, NodeMeta]]:
-        """The links living directly under a directory, as (name, meta).
-
-        Args:
-            directory (str): absolute virtual directory path.
-        """
-        base = directory.rstrip("/") + "/"
-        return [
-            (path[len(base) :], self._nodes[path])
-            for path in self.symlink_targets()
+        base = self.follow(directory).rstrip("/") + "/"
+        return {
+            path[len(base) :]
+            for path in self._link_map()
             if path.startswith(base) and "/" not in path[len(base) :]
-        ]
+        }
 
     async def rename_under(self, src: str, dst: str) -> int:
         """Re-anchor every node below one directory onto another.
@@ -813,37 +834,23 @@ class Namespace:
         Returns:
             int: number of entries re-anchored.
         """
-        base = src.rstrip("/") + "/"
         roots = [
             m.prefix.rstrip("/") for m in self.registry.descendant_mounts(src)
         ]
-        moved = [
-            (path, meta)
-            for path, meta in self._nodes.items()
-            if path.startswith(base)
-            and not any(path == r or path.startswith(r + "/") for r in roots)
-        ]
-        if not moved:
-            return 0
-        landing = dst.rstrip("/")
-        landed = [
-            (f"{landing}/{path[len(base) :]}", meta) for path, meta in moved
-        ]
         # The table moves whole before the store is awaited: a read in
         # between rebuilds the link map, which nothing clears again.
-        for path, _meta in moved:
-            del self._nodes[path]
-        self._nodes.update(landed)
+        sources, landed = self._nodes.rename_under(src, dst, roots)
+        if not sources:
+            return 0
         self._links = None
-        sources = [path for path, _meta in moved]
-        fields = {path: meta.to_fields() for path, meta in landed}
+        fields = {path: meta_of(row).to_fields() for path, row in landed}
 
         async def persist() -> None:
             await self._store.set_many(fields)
             await self._store.delete(sources)
 
         await self._write_nodes([*sources, *fields], persist)
-        return len(moved)
+        return len(sources)
 
     async def purge_under(
         self, directory: str, keep: frozenset[str] = frozenset()
@@ -860,20 +867,11 @@ class Namespace:
         Returns:
             int: number of entries dropped.
         """
-        base = directory.rstrip("/") + "/"
         roots = [
             m.prefix.rstrip("/")
             for m in self.registry.descendant_mounts(directory)
         ]
-        doomed = [
-            path
-            for path in self._nodes
-            if path.startswith(base)
-            and path not in keep
-            and not any(path == r or path.startswith(r + "/") for r in roots)
-        ]
-        for path in doomed:
-            del self._nodes[path]
+        doomed = self._nodes.purge_under(directory, keep, roots)
         if doomed:
             self._links = None
             await self._delete_nodes(doomed)

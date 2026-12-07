@@ -78,6 +78,32 @@ describe('Namespace symlink table', () => {
     await ws.close()
   })
 
+  // The map is edited in place, or copied first once a caller holds it, and
+  // always matches the links the table holds, in its order.
+  it('the link map follows each link change in table order', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() })
+    const ns = ws.namespace
+    const agrees = (): void => {
+      expect([...ns.symlinkTargets()]).toEqual(ns.nodes.symlinkTargets())
+    }
+    await ns.setAttrs('/data/o', { mode: 0o600 })
+    await ns.symlink('/data/a', '/data/x', 1)
+    const held = ns.symlinkTargets()
+    const before = new Map(held)
+    await ns.symlink('/data/b', '/data/y', 1)
+    agrees()
+    await ns.symlink('/data/a', '/data/z', 1)
+    await ns.symlink('/data/c', '/data/v', 1)
+    agrees()
+    await ns.symlink('/data/o', '/data/w', 1)
+    agrees()
+    await ns.unlink('/data/a')
+    await ns.unlink('/data/c')
+    agrees()
+    expect(held).toEqual(before)
+    await ws.close()
+  })
+
   it('rename moves the link entry', async () => {
     const ws = new Workspace({ '/data': new RAMVFS() })
     await ws.namespace.symlink('/data/a', '/data/hello.txt', 1)

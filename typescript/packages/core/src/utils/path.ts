@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { fnmatch } from './fnmatch.ts'
+import * as rsNamespace from '../rs/namespace.ts'
 import { rstripSlash, stripSlash } from './slash.ts'
 
 export function norm(path: string): string {
@@ -53,12 +53,10 @@ export function ownerPrefix(prefixes: Iterable<string>, path: string): string | 
 // Whether a glob pattern matches `path` or one of its ancestors.
 // Segment-wise fnmatch, so `*` does not cross `/` (shell glob semantics,
 // not fnmatch's flat matching). An ancestor match covers entries living
-// under a matched directory.
+// under a matched directory. The match is mirage-rs's, the one the
+// namespace drops nodes by.
 export function globPrefixMatch(path: string, pattern: string): boolean {
-  const patSegs = stripSlash(pattern).split('/')
-  const pathSegs = stripSlash(path).split('/')
-  if (pathSegs.length < patSegs.length) return false
-  return patSegs.every((pat, i) => fnmatch(pathSegs[i] ?? '', pat))
+  return rsNamespace.globPrefixMatch(path, pattern)
 }
 
 // Resolve a relative path against cwd; absolute paths are only

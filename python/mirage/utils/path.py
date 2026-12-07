@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import TypeAlias
 
-from mirage.utils.fnmatch import fnmatch
+from mirage.rs import namespace as rs_namespace
 
 
 def glob_prefix_match(path: str, pattern: str) -> bool:
@@ -27,7 +27,8 @@ def glob_prefix_match(path: str, pattern: str) -> bool:
 
     Segment-wise fnmatch, so ``*`` does not cross ``/`` (shell glob
     semantics, not fnmatch's flat matching). An ancestor match covers
-    entries living under a matched directory.
+    entries living under a matched directory. The match is mirage-rs's,
+    the one the namespace drops nodes by.
 
     Args:
         path (str): absolute virtual path.
@@ -39,14 +40,7 @@ def glob_prefix_match(path: str, pattern: str) -> bool:
         glob_prefix_match("/a/d/x.log", "/a/*.log")  → False
         glob_prefix_match("/a/d/x.log", "/a/d*")     → True
     """
-    pat_segs = pattern.strip("/").split("/")
-    path_segs = path.strip("/").split("/")
-    if len(path_segs) < len(pat_segs):
-        return False
-    return all(
-        fnmatch(seg, pat)
-        for seg, pat in zip(path_segs[: len(pat_segs)], pat_segs)
-    )
+    return rs_namespace.glob_prefix_match(path, pattern)
 
 
 def norm(path: str) -> str:
