@@ -1091,7 +1091,7 @@ def request_fields(request):
 
 
 def root_record(root):
-    public = {key: root[key] for key in ("root", "path", "incarnation", "cursor", "scratch_reset")}
+    public = {key: root[key] for key in ("root", "path", "incarnation", "cursor")}
     public.update(pending=None, sealed=None)
     if pending := root["pending"]:
         public["pending"] = pending["revision"]
@@ -1261,7 +1261,6 @@ class Guest:
         record = dict(
             root=root, path=str(path), incarnation=incarnation, cursor=None, pending=None,
             sealed=None, ack=None, baseline={}, tokens=None, last_apply=None, hydrated=None,
-            scratch_reset=False,
         )
         with self.stage_input(first, archive, tokens, path, record) as (stage, entries):
             with suppress(FileExistsError):

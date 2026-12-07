@@ -90,7 +90,6 @@ const Root = z.object({
   cursor: Counter.nullable(),
   pending: Counter.nullable(),
   sealed: Sealed.nullable(),
-  scratch_reset: z.boolean(),
 })
 const Cgroup = z.object({
   v2: z.boolean(),
