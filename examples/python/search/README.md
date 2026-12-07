@@ -57,9 +57,10 @@ tool calls, time), the model's tokens (input split into cache reads, cache
 writes and uncached; output with its reasoning; tool output by OpenAI's
 count; the largest single request), and cost. The model's cost prices each
 request at OpenAI's rates (long-context rates past 272,000 input tokens);
-Tavily's counts credits (a search query costs 1, every 5 extracted URLs cost
-1, advanced depth doubles either; a URL that fails costs nothing, so
-extracts count as an upper bound) at the pay-as-you-go $0.008. The judge is
+Tavily's counts the credits of each `tvly` command that exits 0 (a search
+query costs 1, every 5 extracted URLs cost 1, advanced depth doubles
+either; a URL that fails inside an extract costs nothing, so extracts count
+as an upper bound) at the pay-as-you-go $0.008. The judge is
 left out. Each JSON line also keeps every request's context size and every
 tool call's input, token count and error flag.
 

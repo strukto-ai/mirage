@@ -24,7 +24,7 @@ from pydantic import SecretStr
 from mirage import MountMode, Workspace, mcp_cli
 from mirage.commands.cli.builtin.tvly import TVLY
 from mirage.core.tavily.config import TavilyConfig
-from mirage.policy import CommandContext, Deny, Policy
+from mirage.policy import CommandContext, CommandResultContext, Deny, Policy
 from mirage.server.mcp import MirageMcpServer
 from mirage.types import JsonValue
 from mirage.vfs.ram import RAMVFS
@@ -69,8 +69,10 @@ def option_value(ctx: CommandContext, flag: str) -> str:
 
 
 class TavilyCredits(Policy):
-    """Counts the Tavily credits each tvly search and extract spends. The
-    workspace's profile refuses tvly's other verbs before this sees them.
+    """Counts the Tavily credits each tvly search and extract spends, once
+    it exits 0: a command tvly refuses or whose request fails costs
+    nothing. The workspace's profile refuses tvly's other verbs before
+    this sees them.
 
     Args:
         run (Run): the counters to fill.
@@ -79,9 +81,9 @@ class TavilyCredits(Policy):
     def __init__(self, run: Run) -> None:
         self.run = run
 
-    async def pre_command(self, ctx: CommandContext) -> Deny | None:
+    async def post_command(self, ctx: CommandResultContext) -> Deny | None:
         verb = next((w.text for w in ctx.words if w.kind == "subcommand"), "")
-        if ctx.command != "tvly" or verb not in TVLY_VERBS:
+        if ctx.command != "tvly" or verb not in TVLY_VERBS or ctx.exit_code:
             return None
         if any(w.text in ("-h", "--help") for w in ctx.words):
             return None
