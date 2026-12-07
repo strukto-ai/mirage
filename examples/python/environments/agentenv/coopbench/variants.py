@@ -17,8 +17,8 @@ import json
 from pathlib import Path
 
 PROMPT = (
-    ("slack_send_message", "slack-send-message"),
-    ("slack_conversations_history", "slack-conversations-history"),
+    ("slack_send_message", "gateway slack-send-message"),
+    ("slack_conversations_history", "gateway slack-conversations-history"),
     ("gdrive_read_file", "pdftotext"),
     ("gdrive_search query", "gws drive files list name contains"),
     ("gdrive_search fullText", "gws drive files list fullText contains"),

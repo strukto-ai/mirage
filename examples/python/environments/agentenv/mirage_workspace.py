@@ -24,7 +24,7 @@ from services import CLIS, GATEWAY_TOOLS, MOUNTED, NOT_OURS, account
 
 
 def command_word(tool: str) -> str:
-    """The command a flat MCP CLI installs a tool as, as Mirage names it.
+    """The subcommand an MCP CLI makes of a tool, as Mirage names it.
 
     Args:
         tool (str): the tool's MCP name.
@@ -63,16 +63,16 @@ class MirageWorkspace:
         self.lock = asyncio.Lock()
 
     def clis(self, user: str) -> dict:
-        """The ``clis`` entries: the gateway's MCP CLI, flat, so each
-        tool is a command of its own taking one option per argument, and
-        the services' own CLIs, all calling as ``user``.
+        """The ``clis`` entries: the gateway's MCP CLI, each tool a
+        subcommand taking one option per argument, and the services' own
+        CLIs, all calling as ``user``.
 
         Args:
             user (str): the agent-env role they call as.
         """
         auth = {"type": "header", "name": ROLE_HEADER, "token": user}
         config = {"url": self.gateway_url, "auth": auth, "flags": True}
-        entry = {"cli": "mcp", "flat": True, "machine": "in_process"}
+        entry = {"cli": "mcp", "machine": "in_process"}
         own = {
             CLIS.get(name, name): {
                 "cli": CLIS.get(name, name),
@@ -128,11 +128,12 @@ class MirageWorkspace:
                 ]
             },
         }
-        refused: dict = {
+        gateway = {
             command_word(name): "deny"
             for service in self.services
             for name in GATEWAY_TOOLS.get(service, ())
         }
+        refused: dict = {GATEWAY: gateway} if gateway else {}
         if "gdrive" in self.services:
             refused["gws"] = dict.fromkeys(NOT_OURS, "deny")
         if refused:

@@ -42,6 +42,7 @@ from agentenv_protocol.types import FileWithBytes
 from constants import ACTING_USER, CLOCK, LOGIN, SNAPSHOT
 from daemon import Daemon
 from mcp.server.fastmcp import Context, FastMCP
+from services import GATEWAY_TOOLS
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from vfs_environment import VFSEnvironment
@@ -66,6 +67,16 @@ def greet(message: str, ctx: Context) -> str:
 def linear_get_issue(id: str) -> str:
     """The issue, as the benchmark's Linear server answers."""
     return f"issue {id}"
+
+
+def linear_tool() -> str:
+    """Another of the tools the benchmark's Linear server serves."""
+    return ""
+
+
+for name in GATEWAY_TOOLS["linear"]:
+    if name != "linear_get_issue":
+        gateway.add_tool(linear_tool, name=name)
 
 
 @gateway.custom_route("/clock/time", methods=["GET"])
@@ -147,7 +158,7 @@ def file_part(path: str, data: bytes) -> FilePart:
 
 
 async def test_shell_calls_the_gateway_as_the_caller(env: str) -> None:
-    assert await shell(env, "greet --message hi") == "solver: hi"
+    assert await shell(env, "gateway greet --message hi") == "solver: hi"
 
 
 async def test_set_acting_user_calls_the_gateway_as_that_user(
@@ -155,7 +166,7 @@ async def test_set_acting_user_calls_the_gateway_as_that_user(
 ) -> None:
     await extension(env, ACTING_USER, {"user_email": USER})
 
-    said = await shell(env, "greet --message hi")
+    said = await shell(env, "gateway greet --message hi")
 
     assert said == f"{USER}: hi"
 
@@ -219,8 +230,8 @@ async def test_the_skill_is_the_workspace_skill_md(env: str) -> None:
 async def test_a_mocked_services_gateway_tool_is_refused_and_others_kept(
     linear_env: str,
 ) -> None:
-    refused = await shell(linear_env, "linear-get-issue --id OPS-1")
-    kept = await shell(linear_env, "greet --message hi")
+    refused = await shell(linear_env, "gateway linear-get-issue --id OPS-1")
+    kept = await shell(linear_env, "gateway greet --message hi")
     skill = await extension(
         linear_env, SKILL_EXTENSION_URI, {"name": "vfs"}, method="get"
     )

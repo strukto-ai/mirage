@@ -284,7 +284,7 @@ def test_a_mocked_services_gateway_commands_are_refused_and_others_kept():
         "http://gateway:18765/mcp", None, GatewayClock(), ("linear",)
     )
     refused = workspace.config("pat@example.com", None)["profiles"]
-    commands = refused["default"]["commands"]
+    commands = refused["default"]["commands"]["gateway"]
     assert commands["linear-create-comment"] == "deny"
     assert len(commands) == len(GATEWAY_TOOLS["linear"])
     assert "search-records" not in commands
