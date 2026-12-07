@@ -67,6 +67,7 @@ from mirage.vfs.secrets import REDACTED_SECRET
 from mirage.vfs.slack import SlackConfig, SlackVFS
 from mirage.workspace.snapshot.keys import (
     CacheKey,
+    CLIKey,
     JobKey,
     MountKey,
     StateKey,
@@ -76,6 +77,7 @@ from mirage.workspace.snapshot.state import (
     apply_state_dict,
     build_mount_args,
     requires_vfs_override,
+    resolve_cli_overrides,
     to_state_dict,
 )
 from mirage.workspace.store import RAMWorkspaceStateStore
@@ -171,6 +173,36 @@ def fresh_mounts(monkeypatch):
 
 async def _fetch(config: FakeConfig, ref: str) -> ResolvedSecret:
     return ResolvedSecret(fields={"TOKEN": "t0"})
+
+
+POINTER = {"from": "fake", "ref": "r", "key": "TOKEN"}
+
+
+@pytest.mark.asyncio
+async def test_a_cli_override_reads_its_pointer():
+    """A restored CLI's override config is read as a config's clis are:
+    unread, the pointer met the CLI's config model as a mapping in place
+    of the string credential it takes."""
+    register_secrets("fake", FakeConfig, _fetch)
+    state = {StateKey.CLIS: [{CLIKey.NAME: "fx"}]}
+
+    clis = await resolve_cli_overrides(
+        state, {"fx": {"token": POINTER, "team": "ops"}}, None
+    )
+
+    assert clis == {"fx": {"token": "t0", "team": "ops"}}
+
+
+@pytest.mark.asyncio
+async def test_a_script_cli_override_refuses_a_pointer():
+    """A script's config is opaque and written into every snapshot as
+    it is, so a pointer read into it would land there in plain text."""
+    register_secrets("fake", FakeConfig, _fetch)
+    script = {"source": "print(1)", "language": "python", "module": "m"}
+    state = {StateKey.CLIS: [{CLIKey.NAME: "pager", CLIKey.SCRIPT: script}]}
+
+    with pytest.raises(ValueError, match="script's config is opaque"):
+        await resolve_cli_overrides(state, {"pager": {"token": POINTER}}, None)
 
 
 @pytest.mark.asyncio

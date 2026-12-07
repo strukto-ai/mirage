@@ -214,6 +214,7 @@ import {
   buildMountArgs,
   checkRestoredSync,
   type CLIOverrides,
+  resolveCliOverrides,
   reusableClis,
   reusableMounts,
   toStateDict,
@@ -3241,7 +3242,7 @@ export class Workspace {
     const args = buildMountArgs(
       state,
       rebuilt,
-      cliOverrides,
+      await resolveCliOverrides(state, cliOverrides, options.secrets),
       new Set(Object.keys(overrides).map(normDir)),
     )
     // The Mounts ride through whole; flattening them to [vfs, mode]

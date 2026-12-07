@@ -17,8 +17,11 @@ import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.t
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import * as z from 'zod'
+import { registerSecrets } from '../../secrets/registry.ts'
 import { JobKey, StateKey } from './keys.ts'
-import { toStateDict } from './state.ts'
+import { resolveCliOverrides, toStateDict } from './state.ts'
+import type { WorkspaceStateDict } from './types.ts'
 
 describe('toStateDict', () => {
   // A snapshot keeps the finished lines and processes, with each finished
@@ -55,5 +58,45 @@ describe('toStateDict', () => {
       await src.close()
       await restored?.close()
     }
+  })
+})
+
+describe('resolveCliOverrides', () => {
+  const pointer = { from: 'fake-cli', ref: 'r', key: 'TOKEN' }
+  const register = (): void => {
+    registerSecrets('fake-cli', z.strictObject({}), () =>
+      Promise.resolve({ fields: { TOKEN: 't0' } }),
+    )
+  }
+
+  it('reads a pointer in a CLI override config', async () => {
+    // Unread, the pointer met the CLI's config model as a mapping in place
+    // of the string credential it takes.
+    register()
+    const state = {
+      clis: [{ name: 'fx', spec: 'fx', config: null }],
+    } as unknown as WorkspaceStateDict
+
+    const clis = await resolveCliOverrides(
+      state,
+      { fx: { token: pointer, team: 'ops' } },
+      undefined,
+    )
+
+    expect(clis).toEqual({ fx: { token: 't0', team: 'ops' } })
+  })
+
+  it('refuses a pointer in a script CLI override config', async () => {
+    // A script's config is opaque and written into every snapshot as it is,
+    // so a pointer read into it would land there in plain text.
+    register()
+    const script = { source: 'print(1)', language: 'python', module: false }
+    const state = {
+      clis: [{ name: 'pager', spec: 'pager', config: null, script }],
+    } as unknown as WorkspaceStateDict
+
+    await expect(
+      resolveCliOverrides(state, { pager: { token: pointer } }, undefined),
+    ).rejects.toThrow("a script's config is opaque")
   })
 })

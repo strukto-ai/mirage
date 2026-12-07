@@ -1134,9 +1134,7 @@ async def load_workspace(request: Request) -> WorkspaceDetail:
                 rule, build_override_mounts(req.override, secrets)
             )
             system_time = override_system_time(req.override)
-            clis = await run_with_network(
-                rule, override_clis(req.override, secrets)
-            )
+            clis = override_clis(req.override)
         except (KeyError, TypeError, ValueError, SecretsError) as e:
             # An override naming a VFS the daemon cannot build (an
             # unknown name, an unloadable ref, a ref that is not a VFS,

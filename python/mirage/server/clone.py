@@ -53,25 +53,19 @@ def override_system_time(override: dict[str, Any] | None) -> str | None:
     return value
 
 
-async def override_clis(
-    override: dict[str, Any] | None,
-    declared: Mapping[str, "SecretSource | Mapping[str, Any]"] | None,
-) -> dict[str, Any]:
+def override_clis(override: dict[str, Any] | None) -> dict[str, Any]:
     """The configs an override gives CLIs, by name, in place of the ones
-    the source saved with their secrets redacted, each pointer read
-    against the declarations the new workspace will run with.
+    the source saved with their secrets redacted.
 
     Shared by the clone and load entry points, whose ``override`` takes
     ``clis`` entries as a config writes them (``{cli, machine,
     config}``); the CLI itself is the source's, so only ``config`` is
-    read. A pointer in it is read the way a yaml CLI's is, and the
-    declared sources are built only when a config names one.
+    read. A pointer in it is read by the restore, which knows whether
+    the CLI is a script.
 
     Args:
         override (dict[str, Any] | None): the partial workspace config,
             as it arrived.
-        declared (Mapping[str, SecretSource | Mapping[str, Any]] | None):
-            the `secrets:` block the new workspace will run with.
 
     Raises:
         ValueError: an entry carries no ``config`` mapping.
@@ -86,14 +80,7 @@ async def override_clis(
         raise ValueError(
             "override clis entries need a config, as a config's clis do"
         )
-    configs = {name: entry["config"] for name, entry in value.items()}
-    sources = await resolve_sources_for(declared, list(configs.values()))
-    return {
-        name: await resolve_config_secrets(
-            config, sources, f"clis.{name}.config"
-        )
-        for name, config in configs.items()
-    }
+    return {name: entry["config"] for name, entry in value.items()}
 
 
 async def build_override_mounts(
@@ -232,7 +219,7 @@ async def clone(
     # config saved with its secrets redacted keeps them; an override
     # naming a CLI's config replaces that config on the same spec.
     clis = reusable_clis(src_ws)
-    for name, config in (await override_clis(override, secrets)).items():
+    for name, config in override_clis(override).items():
         live = clis.get(name)
         clis[name] = (live[0], config) if isinstance(live, tuple) else config
     # The clone shares the source's remote mounts, whose clients run on

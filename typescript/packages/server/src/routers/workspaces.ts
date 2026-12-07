@@ -837,7 +837,7 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
         ),
       )
       systemTime = overrideSystemTime(override)
-      clis = await runWithNetwork(rule, () => overrideClis(override ?? null, override?.secrets))
+      clis = overrideClis(override)
     } catch (e) {
       throw refusedBuild(e, 'override could not be built')
     }

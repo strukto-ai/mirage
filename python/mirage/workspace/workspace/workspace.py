@@ -277,6 +277,7 @@ from mirage.workspace.snapshot.keys import StateKey
 from mirage.workspace.snapshot.state import (
     CLIOverrides,
     check_restored_sync,
+    resolve_cli_overrides,
     reusable_clis,
     reusable_mounts,
 )
@@ -2711,7 +2712,9 @@ class Workspace:
         ids: IdSource | None = None,
         system_time: str | None = None,
     ) -> "Workspace":
-        args = build_mount_args(state, mounts, clis)
+        args = build_mount_args(
+            state, mounts, await resolve_cli_overrides(state, clis, secrets)
+        )
         # A caller's own profile table or default is a document the
         # state did not record, so the restored sessions keep the
         # narrowing it gives them, as a checkout's do.

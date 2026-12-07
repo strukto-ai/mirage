@@ -15,6 +15,7 @@
 import importlib
 import logging
 import tempfile
+from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
@@ -76,6 +77,12 @@ from mirage.policy.profile import (
 )
 from mirage.runtime.constants import IN_PROCESS
 from mirage.runtime.types import Language, ScriptSource
+from mirage.secrets.config import SecretSource
+from mirage.secrets.sources import (
+    config_holds_pointer,
+    resolve_config_secrets,
+    resolve_sources_for,
+)
 from mirage.shell.console import (
     Channel,
     ConsoleChunk,
@@ -587,6 +594,70 @@ def check_format_version(state: dict[str, Any]) -> None:
             f"(loader expects v{FORMAT_VERSION}); "
             "regenerate via `mirage workspace snapshot`"
         )
+
+
+async def resolve_cli_overrides(
+    state: dict[str, Any],
+    clis: CLIOverrides | None,
+    declared: Mapping[str, SecretSource | Mapping[str, Any]] | None,
+) -> CLIOverrides | None:
+    """The CLI overrides a restore takes, each config's pointers read as a
+    config's ``clis`` are: against the declarations the restored workspace
+    runs with, which are built only when a config names a pointer.
+
+    A script CLI's config is opaque and written into every snapshot as it
+    is, so a pointer in one is refused, as the config loader refuses it.
+    Whether a CLI is a script is read from its live spec where the
+    override carries one, else from the snapshot's entry.
+
+    Args:
+        state (dict[str, Any]): the snapshot being restored.
+        clis (CLIOverrides | None): the per-name CLI overrides.
+        declared (Mapping[str, SecretSource | Mapping[str, Any]] | None):
+            the `secrets:` block the restored workspace runs with.
+
+    Raises:
+        ValueError: a script CLI's override config holds a pointer.
+    """
+    if not clis:
+        return clis
+    scripts = {
+        entry[CLIKey.NAME]
+        for entry in state.get(StateKey.CLIS) or []
+        if isinstance(entry.get(CLIKey.SCRIPT), dict)
+    }
+    holding: dict[str, dict[str, Any]] = {}
+    for name, override in clis.items():
+        spec, config = (
+            override if isinstance(override, tuple) else (None, override)
+        )
+        if config is None or not config_holds_pointer(config):
+            continue
+        script = (
+            spec.script is not None
+            if isinstance(spec, CLI)
+            else name in scripts
+        )
+        if script:
+            raise ValueError(
+                f"clis entry {name!r}: a script's config is opaque and a "
+                "pointer in it would be written into every snapshot; read "
+                "the credential from a managed env var instead"
+            )
+        holding[name] = config
+    if not holding:
+        return clis
+    sources = await resolve_sources_for(declared, list(holding.values()))
+    resolved: CLIOverrides = dict(clis)
+    for name, config in holding.items():
+        read = await resolve_config_secrets(
+            config, sources, f"clis.{name}.config"
+        )
+        override = clis[name]
+        resolved[name] = (
+            (override[0], read) if isinstance(override, tuple) else read
+        )
+    return resolved
 
 
 def build_mount_args(
