@@ -79,15 +79,16 @@ interface FileEntry {
   readonly path: string
 }
 
-type FileStream = ReadableStream<Uint8Array>
-
 interface Files {
   exists(path: string, options?: RequestOptions): Promise<boolean>
   write(path: string, data: ArrayBuffer, options?: RequestOptions): Promise<FileEntry>
   rename(source: string, destination: string, options?: RequestOptions): Promise<FileEntry>
   makeDir(path: string, options?: RequestOptions): Promise<boolean>
   remove(path: string, options?: RequestOptions): Promise<void>
-  read(path: string, options: RequestOptions & { format: 'stream' }): Promise<FileStream>
+  read(
+    path: string,
+    options: RequestOptions & { format: 'stream' },
+  ): Promise<ReadableStream<Uint8Array>>
 }
 
 interface Sandbox {

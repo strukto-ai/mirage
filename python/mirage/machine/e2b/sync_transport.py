@@ -16,9 +16,11 @@ import asyncio
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol, overload
+
+import httpx
 
 from mirage.machine.constants import SYNC_HOME, SYNC_PART_BYTES, SYNC_TRANSFERS
 from mirage.machine.e2b.constants import BUSY_TIMEOUT_SECONDS
@@ -104,20 +106,12 @@ class _FileEntry(Protocol):
     def path(self) -> str: ...
 
 
-class _FileStream(Protocol):
-    def __aiter__(self) -> AsyncIterator[bytes]: ...
-    async def aclose(self) -> None: ...
-
-
 class _Files(Protocol):
     async def exists(self, path: str, /) -> bool: ...
     async def write(self, path: str, data: bytes, /) -> _FileEntry: ...
     async def rename(self, source: str, destination: str, /) -> _FileEntry: ...
     async def make_dir(self, path: str, /) -> bool: ...
     async def remove(self, path: str, /) -> None: ...
-    async def read(
-        self, path: str, /, *, format: Literal["stream"]
-    ) -> _FileStream: ...
 
 
 class _Sandbox(Protocol):
@@ -129,6 +123,8 @@ class _Sandbox(Protocol):
 
     @property
     def files(self) -> _Files: ...
+
+    def download_url(self, path: str, /) -> str: ...
 
 
 class E2BSyncProvider(Protocol):
@@ -206,7 +202,9 @@ def _part_path(transfer_id: str, part: int) -> str:
 class E2BSyncTransport(GuestSyncTransport):
     """Sync the recorded E2B sandbox through the helper's command stdin/stdout stream.
 
-    Archive parts go through envd's file API so a bulk retry rewrites only one part.
+    Archive parts go through envd's file API. Python streams downloads over
+    HTTP/1.1 because the SDK's HTTP/2 reader can reject large parts with
+    ``too_many_data_frames``. The SDK signs the download URL for secured sandboxes.
 
     Args:
         sandbox_id (str): The workspace's recorded sandbox ID.
@@ -339,25 +337,25 @@ class E2BSyncTransport(GuestSyncTransport):
                 await self._require_termination()
                 sandbox = await self._connection()
                 home = await self._sync_home(sandbox)
-                stream = await sandbox.files.read(
-                    f"{home}/{path}", format="stream"
-                )
-                data = bytearray()
-                try:
-                    async for chunk in stream:
+                url = sandbox.download_url(f"{home}/{path}")
+                async with (
+                    httpx.AsyncClient(
+                        http2=False, timeout=START_TIMEOUT_SECONDS
+                    ) as client,
+                    client.stream(
+                        "GET", url, headers={"Accept-Encoding": "identity"}
+                    ) as response,
+                ):
+                    if not response.is_success:
+                        raise RuntimeError(
+                            f"E2B part download returned HTTP {response.status_code}"
+                        )
+                    data = bytearray()
+                    async for chunk in response.aiter_raw():
                         if len(data) + len(chunk) > SYNC_PART_BYTES:
                             raise ValueError("Invalid sync transfer part size")
                         data.extend(chunk)
                     return bytes(data)
-                finally:
-                    try:
-                        async with asyncio.timeout(CLEANUP_TIMEOUT_SECONDS):
-                            await stream.aclose()
-                    except Exception:
-                        logger.debug(
-                            "Sync transfer stream was not closed",
-                            exc_info=True,
-                        )
             except Exception:
                 self._sandbox = None
                 raise
