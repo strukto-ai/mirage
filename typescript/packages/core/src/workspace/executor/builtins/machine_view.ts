@@ -51,9 +51,9 @@ export interface MachineScope {
   readonly engines: readonly string[]
 }
 
-/** The process scan's filter for this view. */
-export function scanMachine(scope: MachineScope): string | undefined {
-  return scope.ids.length > 1 ? undefined : (scope.ids[0] ?? WORKSPACE_MACHINE)
+/** Scan the machines `scope` includes. Mirrors Python's `scan_scope`. */
+export async function scanScope(processes: ProcessTable, scope: MachineScope): Promise<void> {
+  if (scope.ids.length > 0) await processes.scan(scope.ids.length === 1 ? scope.ids[0] : undefined)
 }
 
 /**

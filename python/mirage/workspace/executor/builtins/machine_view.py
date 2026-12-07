@@ -69,15 +69,15 @@ class MachineScope:
         return len(self.ids) + self.workspace + len(self.engines) > 1
 
 
-def scan_machine(scope: MachineScope) -> str | None:
-    """The process scan's filter for this view.
+async def scan_scope(processes: ProcessTable, scope: MachineScope) -> None:
+    """Scan the machines ``scope`` includes.
 
     Args:
+        processes (ProcessTable): the workspace's processes.
         scope (MachineScope): the machines the view includes.
     """
-    if len(scope.ids) > 1:
-        return None
-    return scope.ids[0] if scope.ids else WORKSPACE_MACHINE
+    if scope.ids:
+        await processes.scan(scope.ids[0] if len(scope.ids) == 1 else None)
 
 
 def in_scope(scope: MachineScope, machine: str) -> bool:

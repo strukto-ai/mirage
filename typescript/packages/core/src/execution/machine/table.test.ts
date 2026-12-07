@@ -787,10 +787,13 @@ describe('MachineTable scans', () => {
     try {
       await ws.shell('train 1 &', { machine: 'mirage' })
       await started(guest)
-      const before = other.scans
+      const beforeGuest = guest.scans
+      const beforeOther = other.scans
+      await ws.shell('pgrep --machine mirage train')
+      expect([guest.scans, other.scans]).toEqual([beforeGuest, beforeOther])
       expect(DEC.decode((await ws.shell('ps --machine mirage -o pid')).stdout)).toContain('413')
-      expect(guest.scans).toBeGreaterThan(0)
-      expect(other.scans).toBe(before)
+      expect(guest.scans).toBeGreaterThan(beforeGuest)
+      expect(other.scans).toBe(beforeOther)
       guest.rows = guest.rows.slice(0, 1)
       expect(DEC.decode((await ws.shell('ps --machine mirage -o pid')).stdout)).not.toContain('413')
     } finally {

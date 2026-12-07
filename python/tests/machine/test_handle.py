@@ -292,6 +292,43 @@ async def test_cancelling_the_last_connect_waiter_unblocks_close():
         await box.close()
 
 
+@pytest.mark.asyncio
+async def test_a_new_connect_during_cancelled_cleanup_does_not_inherit_cancellation():
+    connecting, cleaning, finish_cleanup = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+
+    class CleanupMachine(RecordingMachine):
+        attempts = 0
+
+        async def connect(self):
+            self.attempts += 1
+            if self.attempts == 1:
+                connecting.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cleaning.set()
+                    await finish_cleanup.wait()
+                    raise
+
+    box = CleanupMachine()
+    first = asyncio.create_task(box.ensure_connected())
+    await connecting.wait()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await cleaning.wait()
+    retry = asyncio.create_task(box.ensure_connected())
+    await asyncio.sleep(0)
+    finish_cleanup.set()
+    async with asyncio.timeout(1):
+        await retry
+    assert box.attempts == 2
+
+
 # Whatever answers a connect after a disconnect may be another machine,
 # a sandbox started anew, so its cgroups are asked again.
 @pytest.mark.asyncio

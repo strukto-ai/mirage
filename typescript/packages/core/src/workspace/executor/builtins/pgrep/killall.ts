@@ -29,13 +29,7 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { grantsOf, jobResult, scanningWhile, sessionOf } from '../jobspec.ts'
 import { signalOne } from '../kill/kill.ts'
-import {
-  optionRefusal,
-  permutedOptions,
-  processScope,
-  scanMachine,
-  usagePage,
-} from '../machine_view.ts'
+import { optionRefusal, permutedOptions, processScope, usagePage } from '../machine_view.ts'
 import { NAME_WIDTH, processName, programOf, running } from './shared.ts'
 
 const SIGNAL_NAMES =
@@ -167,12 +161,16 @@ export async function handleKillall(
       if (!quiet) errors.push(`${name}: no process found\n`)
     }
   }
-  if (flags.w === true && gone.length > 0)
-    await scanningWhile(
-      processes,
-      Promise.all(gone.map((handle) => handle.task)),
-      gone.every((handle) => isProgram(handle.record)) ? scanMachine(scope) : null,
-    )
+  if (flags.w === true && gone.length > 0) {
+    const waiting = Promise.all(gone.map((handle) => handle.task))
+    if (gone.every((handle) => isProgram(handle.record))) {
+      if (scope.ids.length > 0)
+        await scanningWhile(processes, waiting, scope.ids.length === 1 ? scope.ids[0] : null)
+      else await waiting
+    } else {
+      await scanningWhile(processes, waiting)
+    }
+  }
   const code = missed ? 1 : 0
   const err = errors.length === 0 ? null : encodeText(errors.join(''))
   return [

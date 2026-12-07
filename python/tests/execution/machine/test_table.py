@@ -589,10 +589,12 @@ async def test_a_mirage_selector_still_scans_a_guest_named_mirage():
     try:
         assert (await ws.shell("train 1", machine="mirage")).exit_code == 0
         assert (await ws.shell("train 2", machine="other")).exit_code == 0
-        before = other.scans
+        before_guest, before_other = guest.scans, other.scans
+        await ws.shell("pgrep --machine mirage daemon")
+        assert (guest.scans, other.scans) == (before_guest, before_other)
         scoped = await ws.shell("ps --machine mirage -o pid=,args=")
         assert "413 daemon" in (await scoped.stdout_str()).strip()
-        assert other.scans == before
+        assert other.scans == before_other
     finally:
         await ws.close()
 
