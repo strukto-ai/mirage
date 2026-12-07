@@ -28,9 +28,9 @@ const HOME = `${USER_HOME}/${SYNC_HOME}`
 class SandboxNotFoundError extends Error {}
 
 class FakeCommand {
-  private end?: (result: { stdout: undefined }) => void
+  private end?: (result: Awaited<ReturnType<Process['wait']>>) => void
   private fail?: (error: Error) => void
-  private readonly exit = new Promise<{ stdout: undefined }>((resolve, reject) => {
+  private readonly exit = new Promise<Awaited<ReturnType<Process['wait']>>>((resolve, reject) => {
     this.end = resolve
     this.fail = reject
   })
@@ -62,7 +62,7 @@ class FakeCommand {
     })
   }
 
-  wait(): Promise<{ stdout: undefined }> {
+  wait(): ReturnType<Process['wait']> {
     return this.exit
   }
 
@@ -73,7 +73,7 @@ class FakeCommand {
   finish(): void {
     this.running = false
     this.exitCode = 0
-    this.end?.({ stdout: undefined })
+    this.end?.({ exitCode: 0, stdout: undefined, stderr: undefined })
   }
 
   drop(error: Error): void {
@@ -81,18 +81,10 @@ class FakeCommand {
   }
 }
 
-interface RequestOptions {
-  signal?: AbortSignal | undefined
-  requestTimeoutMs?: number
-}
-
-interface StartOptions extends RequestOptions {
-  background: true
-  stdin: true
-  timeoutMs: number
-  retainOutput: false
-  onStdout: (data: string) => void
-}
+type Connection = Awaited<ReturnType<E2BSyncProvider['connect']>>
+type RequestOptions = NonNullable<Parameters<E2BSyncProvider['connect']>[1]>
+type StartOptions = Parameters<Connection['commands']['run']>[1]
+type Process = Awaited<ReturnType<Connection['commands']['run']>>
 
 class FakeCommands {
   readonly processes: FakeCommand[] = []
@@ -101,9 +93,7 @@ class FakeCommands {
     process.stdout(line.slice(0, 1), line.slice(1, -1), '\n')
   }
 
-  list(): Promise<FakeCommand[]> {
-    return Promise.resolve(this.processes.filter((process) => process.running))
-  }
+  readonly list = vi.fn(() => Promise.resolve(this.processes.filter((process) => process.running)))
 
   kill(pid: number): Promise<boolean> {
     return this.processes[pid]?.kill() ?? Promise.resolve(false)
@@ -167,7 +157,7 @@ class FakeFiles {
     return Promise.resolve()
   })
 
-  readonly read = vi.fn((path: string, options: RequestOptions & { format: 'stream' }) => {
+  readonly read = vi.fn((path: string, options: Parameters<Connection['files']['read']>[1]) => {
     expect(options.format).toBe('stream')
     const data = this.stored.get(path)
     if (data === undefined) return Promise.reject(new Error('Missing file'))
@@ -570,6 +560,85 @@ describe('E2BSyncTransport', () => {
       expect(provider.connect.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
       await transport.stop()
       expect(provider.kill).toHaveBeenCalledExactlyOnceWith(ID, expect.anything())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('polls for exit while the watcher is stalled', async () => {
+    vi.useFakeTimers()
+    try {
+      const provider = new FakeProvider()
+      const transport = new E2BSyncTransport(ID, provider)
+      await transport.exchange('{}\n')
+      const process = provider.commands.processes[0]
+      if (process === undefined) throw new Error('Expected transport to start the helper')
+      process.closeStdin.mockResolvedValueOnce(undefined)
+      provider.commands.list.mockResolvedValueOnce([process]).mockImplementationOnce(() => {
+        process.running = false
+        return Promise.resolve([])
+      })
+
+      const paused = transport.pause()
+      await vi.advanceTimersByTimeAsync(250)
+      expect(provider.pause).toHaveBeenCalledExactlyOnceWith(ID, expect.anything())
+      await paused
+      expect(provider.commands.list).toHaveBeenCalledTimes(2)
+      expect(process.exitCode).toBeUndefined()
+      expect(process.closeStdin).toHaveBeenCalledOnce()
+      expect(process.kill).not.toHaveBeenCalled()
+      expect(process.disconnect).toHaveBeenCalledOnce()
+      process.finish()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives replay a fresh startup budget after retirement', async () => {
+    vi.useFakeTimers()
+    try {
+      const provider = new FakeProvider()
+      const transport = new E2BSyncTransport(ID, provider)
+      provider.commands.afterSend = (process) => {
+        process.closeStdin.mockResolvedValueOnce(undefined)
+        process.kill.mockResolvedValueOnce(true)
+        process.drop(new Error('Stream dropped'))
+      }
+      const failed = expect(transport.exchange('{}\n')).rejects.toBeInstanceOf(GuestChannelLost)
+      await vi.advanceTimersByTimeAsync(35_000)
+      await failed
+      const process = provider.commands.processes[0]
+      if (process === undefined) throw new Error('Expected transport to start the helper')
+      expect(process.running).toBe(true)
+
+      process.closeStdin.mockImplementationOnce(() => new Promise(() => undefined))
+      provider.commands.list
+        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              setTimeout(() => {
+                process.running = false
+                resolve([])
+              }, 4_000)
+            }),
+        )
+      provider.commands.afterSend = (next, line) => {
+        next.stdout(line)
+      }
+      const connect = provider.connect.getMockImplementation()
+      if (connect === undefined) throw new Error('Missing fake connection')
+      provider.connect.mockImplementationOnce(async (id, options) => {
+        await new Promise((resolve) => setTimeout(resolve, 2_000))
+        return connect(id, options)
+      })
+
+      const replayed = expect(transport.exchange('{}\n')).resolves.toBe('{}\n')
+      await vi.advanceTimersByTimeAsync(16_000)
+      await replayed
+      expect(provider.commands.processes).toHaveLength(2)
+      process.finish()
+      await transport.stop()
     } finally {
       vi.useRealTimers()
     }

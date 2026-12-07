@@ -30,13 +30,14 @@ from pydantic import (
     ValidationError,
 )
 
+from mirage.io.stream import close_quietly, rechunk
 from mirage.machine.constants import SYNC_PART_BYTES
 from mirage.machine.sync.types import ScratchPolicy
 from mirage.types import JsonObject, JsonValue
 
 logger = logging.getLogger(__name__)
 
-_FRAME_BYTES = 65_536
+FRAME_BYTES = 65_536
 _ATTEMPTS = 3
 
 HELPER_BYTES = (
@@ -281,12 +282,17 @@ _reply = TypeAdapter(_Reply)
 _failure: TypeAdapter[_Failure] = TypeAdapter(_Failure)
 
 
-def _check_frame(line: str) -> None:
+def valid_frame(line: str) -> bool:
+    if not line or len(line) > FRAME_BYTES or line.find("\n") != len(line) - 1:
+        return False
     try:
-        size = len(line.encode("utf-8"))
-    except UnicodeEncodeError as exc:
-        raise GuestProtocolError("guest control frame is not UTF-8") from exc
-    if not line or line.find("\n") != len(line) - 1 or size > _FRAME_BYTES:
+        return len(line.encode("utf-8")) <= FRAME_BYTES
+    except UnicodeEncodeError:
+        return False
+
+
+def _check_frame(line: str) -> None:
+    if not valid_frame(line):
         raise GuestProtocolError(
             "guest control frame must be one line of at most 65536 UTF-8 bytes"
         )
@@ -305,13 +311,13 @@ def _decode_reply(line: str, id: str) -> JsonObject:
         value: JsonValue = json.loads(line, parse_constant=int)
     except (ValueError, RecursionError) as exc:
         raise GuestProtocolError("invalid guest control JSON") from exc
+    if not isinstance(value, dict):
+        raise GuestProtocolError("invalid guest control reply")
     reply = _decode(_reply, value)
     if reply.id != id or reply.v != 1:
         raise GuestProtocolError(
             "guest control reply has the wrong id or version"
         )
-    if not isinstance(value, dict):
-        raise GuestProtocolError("invalid guest control reply")
     if not reply.ok:
         raise GuestHelperError(_decode(_failure, value.get("error")))
     return value
@@ -524,43 +530,34 @@ class GuestHelper:
     async def upload(self, source: AsyncIterable[bytes]) -> GuestTransfer:
         id = str(uuid4())
         digest = sha256()
-        buffer = bytearray()
         parts = 0
         size = 0
         staged = False
-
-        async def send(part: bytes) -> None:
-            nonlocal parts, staged
-            digest.update(part)
-            staged = True
-            await _retry(lambda: self._transport.upload(id, parts, part))
-            parts += 1
-
+        chunks = rechunk(aiter(source), SYNC_PART_BYTES)
         try:
-            async for chunk in source:
-                size += len(chunk)
+            async for part in chunks:
+                size += len(part)
                 if size >= 1 << 53:
                     raise GuestProtocolError("guest transfer is too large")
-                view = memoryview(chunk)
-                offset = 0
-                while offset < len(view):
-                    length = min(
-                        SYNC_PART_BYTES - len(buffer), len(view) - offset
-                    )
-                    buffer.extend(view[offset : offset + length])
-                    offset += length
-                    if len(buffer) == SYNC_PART_BYTES:
-                        await send(bytes(buffer))
-                        buffer.clear()
+                digest.update(part)
+                staged = True
+                await _retry(lambda: self._transport.upload(id, parts, part))
+                parts += 1
             if size == 0:
                 raise GuestProtocolError("guest transfer is empty")
-            if buffer:
-                await send(bytes(buffer))
         except (Exception, asyncio.CancelledError):
+            try:
+                await close_quietly(chunks)
+            except asyncio.CancelledError:
+                logger.debug(
+                    "could not close guest transfer source %s",
+                    id,
+                    exc_info=True,
+                )
             if staged:
                 try:
                     await self.drop_transfer(id)
-                except Exception:
+                except (Exception, asyncio.CancelledError):
                     logger.debug(
                         "could not drop guest transfer %s", id, exc_info=True
                     )

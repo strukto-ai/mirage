@@ -14,8 +14,8 @@
 import asyncio
 import json
 import re
-from collections.abc import AsyncIterator, Callable, Iterator
-from dataclasses import asdict
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from dataclasses import asdict, is_dataclass
 from hashlib import sha256
 from unittest.mock import AsyncMock
 
@@ -23,6 +23,7 @@ import pytest
 
 from mirage.machine.constants import SYNC_PART_BYTES
 from mirage.machine.sync.guest_helper import (
+    FRAME_BYTES,
     HELPER_BYTES,
     HELPER_NAME,
     HELPER_SHA256,
@@ -34,9 +35,8 @@ from mirage.machine.sync.guest_helper import (
     GuestTransfer,
 )
 from mirage.machine.sync.types import MountSyncConfig, ScratchPolicy
-from mirage.types import JsonObject
+from mirage.types import JsonObject, JsonValue
 
-FRAME_BYTES = 65_536
 INCARNATION = "1" * 32
 SHA256 = sha256().hexdigest()
 TRANSFER = GuestTransfer("xfer", 1, 1, SHA256)
@@ -121,166 +121,165 @@ async def test_decodes_every_control_operation_and_omits_optional_fields() -> (
         "noop": False,
     }
     admit_open: JsonObject = {"state": "open", "generation": 2}
-    expected: Iterator[tuple[JsonObject, JsonObject]] = iter(
-        [
-            ({"op": "probe"}, probe),
-            ({"op": "state"}, STATE),
-            ({"op": "state", "root": "data"}, STATE),
-            (
-                {"op": "close_admission", "generation": 1},
-                {"admission": ADMISSION},
-            ),
-            (
-                {"op": "open_admission", "generation": 2},
-                {"admission": admit_open},
-            ),
-            ({"op": "freeze"}, {"group": GROUP}),
-            ({"op": "freeze", "timeout_ms": 123}, {"group": GROUP}),
-            ({"op": "thaw"}, {"group": GROUP}),
-            (
-                {
-                    "op": "hydrate",
-                    "root": "data",
-                    "incarnation": INCARNATION,
-                    "path": "/data",
-                    "revision": 0,
-                    "archive": asdict(TRANSFER),
-                },
-                ROOT,
-            ),
-            (
-                {
-                    "op": "apply",
-                    "root": "data",
-                    "incarnation": INCARNATION,
-                    "base": 0,
-                    "revision": 1,
-                    "archive": asdict(TRANSFER),
-                    "tokens": asdict(TRANSFER),
-                },
-                ROOT,
-            ),
-            (
-                {
-                    "op": "capture",
-                    "root": "data",
-                    "incarnation": INCARNATION,
-                    "epoch": 1,
-                    "attempt": "attempt",
-                    "base": 0,
-                    "scratch": {"ignore": ["*.tmp"], "include": []},
-                },
-                capture,
-            ),
-            (
-                {
-                    "op": "ack",
-                    "root": "data",
-                    "incarnation": INCARNATION,
-                    "attempt": "attempt",
-                    "sha256": SHA256,
-                    "revision": 1,
-                },
-                ROOT,
-            ),
-            (
-                {
-                    "op": "export_tokens",
-                    "root": "data",
-                    "incarnation": INCARNATION,
-                },
-                {"tokens": asdict(TRANSFER)},
-            ),
-            (
-                {
-                    "op": "export_tokens",
-                    "root": "data",
-                    "incarnation": INCARNATION,
-                },
-                {"tokens": None},
-            ),
-            ({"op": "drop_transfer", "id": "xfer"}, {}),
-        ]
-    )
-
-    def exchange(line: str) -> str:
-        fields, result = next(expected)
-        request = json.loads(line)
-        assert request.pop("v") == 1
-        assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request["id"])
-        if request["op"] != "drop_transfer":
-            del request["id"]
-        assert request == fields
-        return _reply(line, result)
-
-    wire = _Transport(exchange)
+    wire = _Transport()
     helper = GuestHelper(wire)
-    capability = await helper.probe()
-    assert json.loads(json.dumps(asdict(capability))) == probe
+
+    async def check[T](
+        invoke: Callable[[], Awaitable[T]],
+        request: JsonObject,
+        response: JsonObject,
+        expected: JsonValue,
+    ) -> T:
+        wire.exchange.reset_mock()
+
+        def exchange(line: str) -> str:
+            sent = json.loads(line)
+            assert sent.pop("v") == 1
+            assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", sent["id"])
+            if "id" not in request:
+                del sent["id"]
+            assert sent == request
+            return _reply(line, response)
+
+        wire.exchange.side_effect = exchange
+        result = await invoke()
+        wire.exchange.assert_awaited_once()
+        if result is None:
+            assert expected is None
+        else:
+            assert is_dataclass(result)
+            assert json.loads(json.dumps(asdict(result))) == expected
+        return result
+
+    capability = await check(helper.probe, {"op": "probe"}, probe, probe)
     assert capability.cgroup.freezer is False
-    assert json.loads(json.dumps(asdict(await helper.state()))) == STATE
-    assert json.loads(json.dumps(asdict(await helper.state("data")))) == STATE
-    assert asdict(await helper.close_admission(1)) == ADMISSION
-    assert asdict(await helper.open_admission(2)) == admit_open
-    assert json.loads(json.dumps(asdict(await helper.freeze()))) == GROUP
-    assert json.loads(json.dumps(asdict(await helper.freeze(123)))) == GROUP
-    assert json.loads(json.dumps(asdict(await helper.thaw()))) == GROUP
-    assert (
-        asdict(
-            await helper.hydrate(
-                root="data",
-                incarnation=INCARNATION,
-                path="/data",
-                revision=0,
-                archive=TRANSFER,
-            )
-        )
-        == ROOT
+    await check(helper.state, {"op": "state"}, STATE, STATE)
+    await check(
+        lambda: helper.state("data"),
+        {"op": "state", "root": "data"},
+        STATE,
+        STATE,
     )
-    assert (
-        asdict(
-            await helper.apply(
-                root="data",
-                incarnation=INCARNATION,
-                base=0,
-                revision=1,
-                archive=TRANSFER,
-                tokens=TRANSFER,
-            )
-        )
-        == ROOT
+    await check(
+        lambda: helper.close_admission(1),
+        {"op": "close_admission", "generation": 1},
+        {"admission": ADMISSION},
+        ADMISSION,
     )
-    assert (
-        asdict(
-            await helper.capture(
-                root="data",
-                incarnation=INCARNATION,
-                epoch=1,
-                attempt="attempt",
-                base=0,
-                scratch=MountSyncConfig(
-                    mode="lifecycle", ignore=("*.tmp",), include=()
-                ),
-            )
-        )
-        == capture
+    await check(
+        lambda: helper.open_admission(2),
+        {"op": "open_admission", "generation": 2},
+        {"admission": admit_open},
+        admit_open,
     )
-    assert (
-        asdict(
-            await helper.ack(
-                root="data",
-                incarnation=INCARNATION,
-                attempt="attempt",
-                sha256=SHA256,
-                revision=1,
-            )
-        )
-        == ROOT
+    await check(helper.freeze, {"op": "freeze"}, {"group": GROUP}, GROUP)
+    await check(
+        lambda: helper.freeze(123),
+        {"op": "freeze", "timeout_ms": 123},
+        {"group": GROUP},
+        GROUP,
     )
-    assert await helper.export_tokens("data", INCARNATION) == TRANSFER
-    assert await helper.export_tokens("data", INCARNATION) is None
-    await helper.drop_transfer("xfer")
-    assert next(expected, None) is None
+    await check(helper.thaw, {"op": "thaw"}, {"group": GROUP}, GROUP)
+    await check(
+        lambda: helper.hydrate(
+            root="data",
+            incarnation=INCARNATION,
+            path="/data",
+            revision=0,
+            archive=TRANSFER,
+        ),
+        {
+            "op": "hydrate",
+            "root": "data",
+            "incarnation": INCARNATION,
+            "path": "/data",
+            "revision": 0,
+            "archive": asdict(TRANSFER),
+        },
+        ROOT,
+        ROOT,
+    )
+    await check(
+        lambda: helper.apply(
+            root="data",
+            incarnation=INCARNATION,
+            base=0,
+            revision=1,
+            archive=TRANSFER,
+            tokens=TRANSFER,
+        ),
+        {
+            "op": "apply",
+            "root": "data",
+            "incarnation": INCARNATION,
+            "base": 0,
+            "revision": 1,
+            "archive": asdict(TRANSFER),
+            "tokens": asdict(TRANSFER),
+        },
+        ROOT,
+        ROOT,
+    )
+    await check(
+        lambda: helper.capture(
+            root="data",
+            incarnation=INCARNATION,
+            epoch=1,
+            attempt="attempt",
+            base=0,
+            scratch=MountSyncConfig(
+                mode="lifecycle", ignore=("*.tmp",), include=()
+            ),
+        ),
+        {
+            "op": "capture",
+            "root": "data",
+            "incarnation": INCARNATION,
+            "epoch": 1,
+            "attempt": "attempt",
+            "base": 0,
+            "scratch": {"ignore": ["*.tmp"], "include": []},
+        },
+        capture,
+        capture,
+    )
+    await check(
+        lambda: helper.ack(
+            root="data",
+            incarnation=INCARNATION,
+            attempt="attempt",
+            sha256=SHA256,
+            revision=1,
+        ),
+        {
+            "op": "ack",
+            "root": "data",
+            "incarnation": INCARNATION,
+            "attempt": "attempt",
+            "sha256": SHA256,
+            "revision": 1,
+        },
+        ROOT,
+        ROOT,
+    )
+    await check(
+        lambda: helper.export_tokens("data", INCARNATION),
+        {"op": "export_tokens", "root": "data", "incarnation": INCARNATION},
+        {"tokens": asdict(TRANSFER)},
+        asdict(TRANSFER),
+    )
+    await check(
+        lambda: helper.export_tokens("data", INCARNATION),
+        {"op": "export_tokens", "root": "data", "incarnation": INCARNATION},
+        {"tokens": None},
+        None,
+    )
+    await check(
+        lambda: helper.drop_transfer("xfer"),
+        {"op": "drop_transfer", "id": "xfer"},
+        {},
+        None,
+    )
 
 
 @pytest.mark.asyncio
@@ -450,6 +449,7 @@ async def test_malformed_reply_is_rejected_without_retry(
         lambda _: "[\n",
         lambda _: "[]\n",
         lambda _: '{"v":NaN}\n',
+        lambda _: "\ud800\n",
     ],
 )
 async def test_malformed_frames_are_rejected_without_retry(
@@ -624,6 +624,64 @@ async def test_drops_partial_upload_after_a_later_part_exhausts_retries() -> (
         await anext(helper.download(TRANSFER))
     assert exc.value is failure
     assert wire.download.await_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cancel", [False, True], ids=["failed-write", "cancelled"]
+)
+@pytest.mark.parametrize(
+    "cleanup_error", [RuntimeError, asyncio.CancelledError]
+)
+async def test_closes_the_owned_iterator_after_upload_stops(
+    cancel: bool, cleanup_error: type[RuntimeError | asyncio.CancelledError]
+) -> None:
+    wire = _Transport()
+    helper = GuestHelper(wire)
+    failure = RuntimeError("file transport failed")
+    uploading = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def chunks() -> AsyncIterator[bytes]:
+        try:
+            yield bytes(SYNC_PART_BYTES)
+        finally:
+            closed.set()
+            raise cleanup_error("source cleanup failed")
+
+    iterator = chunks()
+
+    class Source:
+        def __aiter__(self) -> AsyncIterator[bytes]:
+            return iterator
+
+    async def stalled_upload(*_: str | int | bytes) -> None:
+        uploading.set()
+        await asyncio.Event().wait()
+
+    wire.exchange.side_effect = cleanup_error("drop failed")
+    if cancel:
+        wire.upload.side_effect = stalled_upload
+        task = asyncio.create_task(helper.upload(Source()))
+        await uploading.wait()
+        task.cancel("stop upload")
+        with pytest.raises(asyncio.CancelledError, match="stop upload"):
+            await task
+        wire.upload.assert_awaited_once()
+    else:
+        wire.upload.side_effect = failure
+        with pytest.raises(RuntimeError) as exc:
+            await helper.upload(Source())
+        assert exc.value is failure
+        assert wire.upload.await_count == 3
+
+    assert closed.is_set()
+    wire.exchange.assert_awaited_once()
+    assert json.loads(wire.exchange.await_args_list[0].args[0]) == {
+        "v": 1,
+        "id": wire.upload.await_args_list[0].args[0],
+        "op": "drop_transfer",
+    }
 
 
 @pytest.mark.asyncio

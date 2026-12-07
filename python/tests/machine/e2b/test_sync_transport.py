@@ -597,9 +597,7 @@ async def test_interrupted_http_body_replays_the_same_part(
 
 @pytest.mark.asyncio
 async def test_stalled_startup_is_bounded(monkeypatch):
-    monkeypatch.setattr(
-        sync_transport, "START_TIMEOUT_SECONDS", 0.01, raising=False
-    )
+    monkeypatch.setattr(sync_transport, "START_TIMEOUT_SECONDS", 0.01)
     provider = FakeProvider()
     transport = E2BSyncTransport(ID, provider)
 
@@ -615,14 +613,79 @@ async def test_stalled_startup_is_bounded(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_retirement_polls_for_exit_while_the_watcher_is_stalled(
+    monkeypatch,
+):
+    monkeypatch.setattr(sync_transport, "EXIT_POLL_SECONDS", 0)
+    provider = FakeProvider()
+    transport = E2BSyncTransport(ID, provider)
+    await transport.exchange("{}\n")
+    process = provider.commands.processes[0]
+
+    async def list_after_eof(**_options):
+        if provider.commands.list.await_count == 1:
+            return [process]
+        process.running = False
+        return []
+
+    provider.commands.list = AsyncMock(side_effect=list_after_eof)
+    process.close_stdin.side_effect = None
+    async with asyncio.timeout(1):
+        await transport.pause()
+
+    assert provider.commands.list.await_count == 2
+    assert process.exit_code is None
+    process.close_stdin.assert_awaited_once()
+    process.kill.assert_not_awaited()
+    process.disconnect.assert_awaited_once()
+    provider.pause.assert_awaited_once_with(ID)
+
+
+@pytest.mark.asyncio
+async def test_replay_gets_a_fresh_startup_budget_after_retirement(
+    monkeypatch,
+):
+    monkeypatch.setattr(sync_transport, "GRACE_SECONDS", 0)
+    monkeypatch.setattr(sync_transport, "START_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(sync_transport, "CLEANUP_TIMEOUT_SECONDS", 0.05)
+    provider = FakeProvider()
+    transport = E2BSyncTransport(ID, provider)
+
+    def drop(process, _line):
+        process.close_stdin.side_effect = None
+        process.kill.side_effect = None
+        process.kill.return_value = True
+        process.drop(RuntimeError("Stream dropped"))
+
+    provider.commands.after_send = drop
+    with pytest.raises(GuestChannelLost):
+        await transport.exchange("{}\n")
+    process = provider.commands.processes[0]
+    assert process.running
+
+    list_running = provider.commands.list
+
+    async def list_after_drop(**options):
+        if provider.commands.list.await_count == 1:
+            await asyncio.Future()
+        return await list_running(**options)
+
+    provider.commands.list = AsyncMock(side_effect=list_after_drop)
+    process.close_stdin.side_effect = process._close_stdin
+    provider.commands.after_send = provider.commands.echo
+    async with asyncio.timeout(1):
+        assert await transport.exchange("{}\n") == "{}\n"
+        await transport.stop()
+    assert len(provider.commands.processes) == 2
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kill_acknowledged", [False, True])
 async def test_uncertain_termination_fences_replay_but_allows_exact_id_stop(
     monkeypatch, kill_acknowledged
 ):
-    monkeypatch.setattr(sync_transport, "GRACE_SECONDS", 0.01, raising=False)
-    monkeypatch.setattr(
-        sync_transport, "CLEANUP_TIMEOUT_SECONDS", 0.01, raising=False
-    )
+    monkeypatch.setattr(sync_transport, "GRACE_SECONDS", 0.01)
+    monkeypatch.setattr(sync_transport, "CLEANUP_TIMEOUT_SECONDS", 0.01)
     provider = FakeProvider()
     transport = E2BSyncTransport(ID, provider)
 

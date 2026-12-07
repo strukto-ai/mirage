@@ -13,11 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createHash } from 'node:crypto'
-import { expect, it, vi } from 'vitest'
+import { assert, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { ConcurrencyLimiter } from '../../concurrency/limiter.ts'
 import { SYNC_PART_BYTES } from '../constants.ts'
 import {
+  FRAME_BYTES,
   GuestChannelLost,
   GuestHelper,
   GuestHelperError,
@@ -29,7 +30,6 @@ import {
   logger,
 } from './guest_helper.ts'
 
-const FRAME_BYTES = 65_536
 const INCARNATION = '1'.repeat(32)
 const SHA256 = createHash('sha256').digest('hex')
 const TRANSFER = { id: 'xfer', parts: 1, size: 1, sha256: SHA256 }
@@ -90,114 +90,89 @@ it('decodes every control operation and omits optional request fields', async ()
     admission: ADMISSION,
     roots: [ROOT],
   }
-  wire.exchange
-    .mockImplementationOnce(respond(probe))
-    .mockImplementationOnce(respond(STATE))
-    .mockImplementationOnce(respond(STATE))
-    .mockImplementationOnce(respond({ admission: ADMISSION }))
-    .mockImplementationOnce(respond({ admission: { ...ADMISSION, state: 'open' } }))
-    .mockImplementationOnce(respond({ group: GROUP }))
-    .mockImplementationOnce(respond({ group: GROUP }))
-    .mockImplementationOnce(respond({ group: GROUP }))
-    .mockImplementationOnce(respond(ROOT))
-    .mockImplementationOnce(respond(ROOT))
-    .mockImplementationOnce(respond({ archive: TRANSFER, entries: 1, noop: false }))
-    .mockImplementationOnce(respond(ROOT))
-    .mockImplementationOnce(respond({ tokens: TRANSFER }))
-    .mockImplementationOnce(respond({ tokens: null }))
-    .mockImplementationOnce(respond({}))
+  const openAdmission = { state: 'open', generation: 2 }
+  const captured = { archive: TRANSFER, entries: 1, noop: false }
 
-  expect(await helper.probe()).toEqual(probe)
-  expect(await helper.state()).toEqual(STATE)
-  expect(await helper.state('data')).toEqual(STATE)
-  expect(await helper.closeAdmission(1)).toEqual(ADMISSION)
-  expect(await helper.openAdmission(2)).toEqual({ ...ADMISSION, state: 'open' })
-  expect(await helper.freeze()).toEqual(GROUP)
-  expect(await helper.freeze(123)).toEqual(GROUP)
-  expect(await helper.thaw()).toEqual(GROUP)
-  expect(
-    await helper.hydrate({
-      root: 'data',
-      incarnation: INCARNATION,
-      path: '/data',
-      revision: 0,
-      archive: TRANSFER,
-    }),
-  ).toEqual(ROOT)
-  expect(
-    await helper.apply({
-      root: 'data',
-      incarnation: INCARNATION,
-      base: 0,
-      revision: 1,
-      archive: TRANSFER,
-      tokens: TRANSFER,
-    }),
-  ).toEqual(ROOT)
-  const scratch = { mode: 'lifecycle', ignore: ['*.tmp'], include: [] }
-  expect(await helper.capture({ ...CAPTURE, scratch })).toEqual({
-    archive: TRANSFER,
-    entries: 1,
-    noop: false,
-  })
-  expect(
-    await helper.ack({
-      root: 'data',
-      incarnation: INCARNATION,
-      attempt: 'attempt',
-      sha256: SHA256,
-      revision: 1,
-    }),
-  ).toEqual(ROOT)
-  expect(await helper.exportTokens('data', INCARNATION)).toEqual(TRANSFER)
-  expect(await helper.exportTokens('data', INCARNATION)).toBeNull()
-  await helper.dropTransfer('xfer')
+  async function check(
+    invoke: () => Promise<unknown>,
+    request: Record<string, unknown>,
+    response: Record<string, unknown>,
+    expected: unknown,
+  ): Promise<void> {
+    wire.exchange.mockClear().mockImplementation((line) => {
+      const { id, v, ...fields } = Request.parse(JSON.parse(line))
+      expect(v).toBe(1)
+      expect(id).toMatch(/^[A-Za-z0-9_-]{1,64}$/u)
+      expect(Object.hasOwn(request, 'id') ? { ...fields, id } : fields).toEqual(request)
+      return Promise.resolve(reply(line, response))
+    })
+    expect(await invoke()).toEqual(expected)
+    expect(wire.exchange).toHaveBeenCalledOnce()
+  }
 
-  const operations = wire.exchange.mock.calls.map(([line]) => {
-    const { id, v, ...fields } = Request.parse(JSON.parse(line))
-    expect(v).toBe(1)
-    expect(id).toMatch(/^[A-Za-z0-9_-]{1,64}$/u)
-    return fields.op === 'drop_transfer' ? { id, ...fields } : fields
-  })
-  expect(operations).toEqual([
-    { op: 'probe' },
-    { op: 'state' },
-    { op: 'state', root: 'data' },
+  await check(() => helper.probe(), { op: 'probe' }, probe, probe)
+  await check(() => helper.state(), { op: 'state' }, STATE, STATE)
+  await check(() => helper.state('data'), { op: 'state', root: 'data' }, STATE, STATE)
+  await check(
+    () => helper.closeAdmission(1),
     { op: 'close_admission', generation: 1 },
+    { admission: ADMISSION },
+    ADMISSION,
+  )
+  await check(
+    () => helper.openAdmission(2),
     { op: 'open_admission', generation: 2 },
-    { op: 'freeze' },
-    { op: 'freeze', timeout_ms: 123 },
-    { op: 'thaw' },
-    {
-      op: 'hydrate',
-      root: 'data',
-      incarnation: INCARNATION,
-      path: '/data',
-      revision: 0,
-      archive: TRANSFER,
-    },
-    {
-      op: 'apply',
-      root: 'data',
-      incarnation: INCARNATION,
-      base: 0,
-      revision: 1,
-      archive: TRANSFER,
-      tokens: TRANSFER,
-    },
+    { admission: openAdmission },
+    openAdmission,
+  )
+  await check(() => helper.freeze(), { op: 'freeze' }, { group: GROUP }, GROUP)
+  await check(() => helper.freeze(123), { op: 'freeze', timeout_ms: 123 }, { group: GROUP }, GROUP)
+  await check(() => helper.thaw(), { op: 'thaw' }, { group: GROUP }, GROUP)
+  const hydrate = {
+    root: 'data',
+    incarnation: INCARNATION,
+    path: '/data',
+    revision: 0,
+    archive: TRANSFER,
+  }
+  await check(() => helper.hydrate(hydrate), { op: 'hydrate', ...hydrate }, ROOT, ROOT)
+  const apply = {
+    root: 'data',
+    incarnation: INCARNATION,
+    base: 0,
+    revision: 1,
+    archive: TRANSFER,
+    tokens: TRANSFER,
+  }
+  await check(() => helper.apply(apply), { op: 'apply', ...apply }, ROOT, ROOT)
+  const scratch = { mode: 'lifecycle', ignore: ['*.tmp'], include: [] }
+  await check(
+    () => helper.capture({ ...CAPTURE, scratch }),
     { op: 'capture', ...CAPTURE, scratch: { ignore: ['*.tmp'], include: [] } },
-    {
-      op: 'ack',
-      root: 'data',
-      incarnation: INCARNATION,
-      attempt: 'attempt',
-      sha256: SHA256,
-      revision: 1,
-    },
+    captured,
+    captured,
+  )
+  const ack = {
+    root: 'data',
+    incarnation: INCARNATION,
+    attempt: 'attempt',
+    sha256: SHA256,
+    revision: 1,
+  }
+  await check(() => helper.ack(ack), { op: 'ack', ...ack }, ROOT, ROOT)
+  await check(
+    () => helper.exportTokens('data', INCARNATION),
     { op: 'export_tokens', root: 'data', incarnation: INCARNATION },
+    { tokens: TRANSFER },
+    TRANSFER,
+  )
+  await check(
+    () => helper.exportTokens('data', INCARNATION),
     { op: 'export_tokens', root: 'data', incarnation: INCARNATION },
-    { op: 'drop_transfer', id: 'xfer' },
-  ])
+    { tokens: null },
+    null,
+  )
+  await check(() => helper.dropTransfer('xfer'), { op: 'drop_transfer', id: 'xfer' }, {}, undefined)
 })
 
 it('replays the exact request after a dropped reply and gives up after three attempts', async () => {
@@ -436,12 +411,10 @@ it('splits arbitrary chunks, retries individual parts, and verifies the streamed
   let partIndex = 0
   for await (const part of helper.download(transfer)) {
     const expected = stored.get(partIndex++)
-    expect(expected).toBeDefined()
-    expect(part.byteLength).toBe(expected?.byteLength)
+    assert(expected !== undefined)
+    expect(part.byteLength).toBe(expected.byteLength)
     expect(createHash('sha256').update(part).digest('hex')).toBe(
-      createHash('sha256')
-        .update(expected ?? new Uint8Array())
-        .digest('hex'),
+      createHash('sha256').update(expected).digest('hex'),
     )
   }
   expect(partIndex).toBe(2)
