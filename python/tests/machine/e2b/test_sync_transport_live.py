@@ -56,7 +56,7 @@ INCARNATION = "0" * 32
 REPLICA = "/tmp/mirage-sync-live/replica"
 BULK_PART_COUNTS = (2, 10)
 BULK_TAIL = b"short final part"
-PEAK_PARTS = 8
+PEAK_PARTS = 10
 
 CAPABILITIES = f"""
 printf 'uid=%s ' "$(id -u)"
