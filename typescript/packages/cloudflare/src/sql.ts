@@ -32,6 +32,14 @@ export interface DurableObjectStorageLike {
     }
   }
   transactionSync<T>(fn: () => T): T
+  /** Confirm prior committed storage writes are durable before returning. */
+  sync?(): Promise<void>
+}
+
+/** A Durable Object storage that guarantees outer durability confirmation via `sync()`. */
+export interface DurableObjectSyncStorageLike extends DurableObjectStorageLike {
+  /** Confirm prior committed storage writes are durable before returning. */
+  sync(): Promise<void>
 }
 
 interface D1StatementLike {

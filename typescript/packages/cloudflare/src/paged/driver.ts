@@ -18,9 +18,11 @@ import {
   type SqlRow,
   type SqlStatement,
   type SqlValue,
+  type SyncSqlDriver,
 } from '@struktoai/mirage-core/vfs/sql/types'
-import type { DurableObjectStorageLike } from '../sql.ts'
+import type { DurableObjectStorageLike, DurableObjectSyncStorageLike } from '../sql.ts'
 import { PagedDatabase } from './database.ts'
+import { DEFAULT_PAGE_LOG_TABLE, pageLogTableName } from './log.ts'
 
 // A turn of the event loop is due after this many statements, or sooner once
 // the statements since the last turn carried this many bytes of BLOBs, and
@@ -31,6 +33,8 @@ const SLOW_STRETCH_MS = 300
 
 /** How a paged driver is opened. */
 export interface PagedSqlOptions {
+  /** Optional isolated namespace so one Durable Object can host independent paged databases. */
+  readonly namespace?: string
   /** The SQLite build to run, for a bundler that cannot import the packaged one. */
   readonly wasm?: WebAssembly.Module
   /** The most bytes of the storage's rows kept in memory; 8 MB when unset. */
@@ -41,21 +45,46 @@ export interface PagedSqlOptions {
   readonly pageCacheBytes?: number
 }
 
-// The storages a driver is open on: two would each write rows the other
-// knows nothing of.
-const opened = new WeakSet<DurableObjectStorageLike>()
+interface StorageState {
+  readonly label: string
+  readonly tables: Set<string>
+}
 
-// One location a storage, as `DurableObjectSqlDriver` labels its own: the
-// database inside is not the storage's, so it takes another name.
-const labels = new WeakMap<DurableObjectStorageLike, string>()
+// One state entry per backing SQL object when `storage.sql` has stable object
+// identity (so distinct facades sharing one SQL share a guard and a facade
+// switching storages cannot overwrite another's guard); falls back to keying
+// on `storage` when `storage.sql` returns a fresh wrapper on every access.
+const storages = new WeakMap<object, StorageState>()
 let labelled = 0
-function labelOf(storage: DurableObjectStorageLike): string {
-  let label = labels.get(storage)
-  if (label === undefined) {
-    label = `durable-object-paged#${String(++labelled)}`
-    labels.set(storage, label)
+
+function stateOf(
+  storage: DurableObjectStorageLike,
+): readonly [StorageState, DurableObjectStorageLike, (() => void) | null] {
+  const sql = storage.sql
+  const stable = storage.sql === sql
+  const key: object = stable ? sql : storage
+  let state = storages.get(key)
+  if (state === undefined) {
+    state = { label: `durable-object-paged#${String(++labelled)}`, tables: new Set() }
+    storages.set(key, state)
   }
-  return label
+  const checkBacking = (): void => {
+    if (storage.sql !== sql) {
+      throw new Error('the paged database storage backing changed')
+    }
+  }
+  const verifyBacking = stable ? checkBacking : null
+  const tx = storage.transactionSync.bind(storage)
+  const pinned: DurableObjectStorageLike = stable
+    ? {
+        sql,
+        transactionSync: <T>(fn: () => T): T => {
+          checkBacking()
+          return tx(fn)
+        },
+      }
+    : storage
+  return [state, pinned, verifyBacking]
 }
 
 /**
@@ -79,7 +108,6 @@ function labelOf(storage: DurableObjectStorageLike): string {
  */
 export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStorageLike {
   readonly dialect = SqlDialect.SQLITE
-  readonly exclusive = true
   readonly sql = {
     exec: (
       query: string,
@@ -89,6 +117,12 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
       return { toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() }
     },
   }
+  /**
+   * Flush uncommitted pages to Durable Object storage and wait for outer
+   * storage confirmation (`ctx.storage.sync()`). Defined only when the
+   * backing storage exposes `sync()`.
+   */
+  readonly sync?: () => Promise<void>
   private statements = 0
   private budget = TURN_STATEMENTS
   private blobBytes = 0
@@ -96,33 +130,85 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
   private turning: Promise<void> | null = null
   private closed = false
 
+  get exclusive(): boolean {
+    return !this.closed
+  }
+
   private constructor(
     private readonly database: PagedDatabase,
-    private readonly storage: DurableObjectStorageLike,
+    private readonly state: StorageState,
+    private readonly table: string,
     readonly location: string,
-  ) {}
+    confirm?: () => Promise<void>,
+  ) {
+    if (confirm !== undefined) {
+      this.sync = async (): Promise<void> => {
+        if (this.closed) throw new Error('the paged database is closed')
+        this.flush()
+        await confirm()
+      }
+    }
+  }
 
   /**
    * Open the database a Durable Object's storage holds, made when it holds none.
    *
    * @param storage the object's `ctx.storage`.
-   * @param options the SQLite build and the memory the driver may hold.
-   * @throws when a driver is open on `storage` already.
+   * @param options the namespace, SQLite build, and memory limits.
+   * @throws when a driver is already open on `storage` for the same namespace.
    */
+  static open(
+    storage: DurableObjectSyncStorageLike,
+    options?: PagedSqlOptions,
+  ): Promise<DurableObjectPagedSqlDriver & SyncSqlDriver>
+  static open(
+    storage: DurableObjectStorageLike,
+    options?: PagedSqlOptions,
+  ): Promise<DurableObjectPagedSqlDriver>
   static async open(
     storage: DurableObjectStorageLike,
     options: PagedSqlOptions = {},
   ): Promise<DurableObjectPagedSqlDriver> {
-    if (opened.has(storage)) {
-      throw new Error('a paged sql driver is already open on this storage: close it first')
+    // Read each declared option once before awaiting so prototype getters run
+    // at most once and mid-open option mutation cannot redirect the database.
+    const { namespace, wasm: wasmOption, cacheBytes, spillBytes, pageCacheBytes } = options
+    const snapshot: PagedSqlOptions = {
+      ...(namespace !== undefined ? { namespace } : {}),
+      ...(wasmOption !== undefined ? { wasm: wasmOption } : {}),
+      ...(cacheBytes !== undefined ? { cacheBytes } : {}),
+      ...(spillBytes !== undefined ? { spillBytes } : {}),
+      ...(pageCacheBytes !== undefined ? { pageCacheBytes } : {}),
     }
-    opened.add(storage)
+    const table = pageLogTableName(namespace)
+    const [state, pinnedStorage, verifyBacking] = stateOf(storage)
+    if (state.tables.has(table)) {
+      const scope = namespace === undefined ? '' : ` for namespace "${namespace}"`
+      throw new Error(`a paged sql driver${scope} is already open on this storage: close it first`)
+    }
+    const location = table === DEFAULT_PAGE_LOG_TABLE ? state.label : `${state.label}:${table}`
+    const boundSync = typeof storage.sync === 'function' ? storage.sync.bind(storage) : null
+    const confirm =
+      boundSync !== null
+        ? (): Promise<void> => {
+            verifyBacking?.()
+            const pending: unknown = boundSync()
+            if (
+              typeof pending !== 'object' ||
+              pending === null ||
+              typeof (pending as PromiseLike<unknown>).then !== 'function'
+            ) {
+              return Promise.reject(new Error('storage.sync() must return a Promise'))
+            }
+            return Promise.resolve(pending as PromiseLike<void>)
+          }
+        : undefined
+    state.tables.add(table)
     try {
-      const wasm = options.wasm ?? (await import('./wasm.ts')).default
-      const database = await PagedDatabase.open(storage, wasm, options)
-      return new DurableObjectPagedSqlDriver(database, storage, labelOf(storage))
+      const wasm = wasmOption ?? (await import('./wasm.ts')).default
+      const database = await PagedDatabase.open(pinnedStorage, wasm, snapshot)
+      return new DurableObjectPagedSqlDriver(database, state, table, location, confirm)
     } catch (e) {
-      opened.delete(storage)
+      state.tables.delete(table)
       throw e
     }
   }
@@ -167,7 +253,7 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
     try {
       this.database.close()
     } finally {
-      opened.delete(this.storage)
+      this.state.tables.delete(this.table)
     }
     return Promise.resolve()
   }

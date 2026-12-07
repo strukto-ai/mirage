@@ -29,6 +29,7 @@ export {
   DurableObjectSqlDriver,
   type D1DatabaseLike,
   type DurableObjectStorageLike,
+  type DurableObjectSyncStorageLike,
 } from './sql.ts'
 export { createApp, type CloudflareApp, type CloudflareAppOptions } from './app.ts'
 export { Workspace } from './host.ts'

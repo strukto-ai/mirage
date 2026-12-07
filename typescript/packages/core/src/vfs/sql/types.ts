@@ -63,3 +63,15 @@ export interface SqlDriver {
   batch(statements: readonly SqlStatement[]): Promise<void>
   close(): Promise<void>
 }
+
+/**
+ * A `SqlDriver` with a required durability confirmation barrier.
+ *
+ * Sync-activated mounts require this surface so callers can wait until prior
+ * committed batches are durable before exposing state or acknowledging a guest.
+ * Mirrors Python's `SyncSqlDriver`.
+ */
+export interface SyncSqlDriver extends SqlDriver {
+  /** Confirm that all prior committed batches are durable on storage. */
+  sync(): Promise<void>
+}

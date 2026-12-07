@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { ObjectStorage } from '../../tests/object_storage.ts'
-import { PAGE_BYTES, PageLog, type PageLogOptions } from './log.ts'
+import { PAGE_BYTES, PageLog, pageLogTableName, type PageLogOptions } from './log.ts'
 
 // Rows of six pages and budgets of a few pages, so a short run spills, reuses
 // rows, compacts and reads past its cache many times over.
@@ -265,5 +265,18 @@ describe('the page log of a paged database', () => {
     new PageLog(storage, SMALL).write(0, page(1))
     storage.sql.exec('INSERT INTO mirage_page_log (id, head) VALUES (?, ?)', 9, new ArrayBuffer(4))
     expect(() => new PageLog(storage, SMALL)).toThrow('mirage_page_log row 9 is not a page log row')
+  })
+
+  it('derives injective table names for paged log namespaces', () => {
+    expect(pageLogTableName()).toBe('mirage_page_log')
+    expect(pageLogTableName('/work')).not.toBe(pageLogTableName('/Work'))
+    expect(pageLogTableName('/a/b')).not.toBe(pageLogTableName('/a_b'))
+    expect(() => pageLogTableName('')).toThrow('namespace must not be empty')
+    expect(() => pageLogTableName({ toString: () => '/x' } as unknown as string)).toThrow(
+      'namespace must be a string',
+    )
+    expect(() => pageLogTableName('\ud800')).toThrow('well-formed Unicode')
+    expect(() => pageLogTableName('\udc00')).toThrow('well-formed Unicode')
+    expect(() => pageLogTableName('a'.repeat(257))).toThrow('exceeds 256 UTF-8 bytes')
   })
 })
