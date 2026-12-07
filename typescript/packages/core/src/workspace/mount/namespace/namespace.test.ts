@@ -437,11 +437,13 @@ describe('Namespace + NamespaceStore', () => {
     const store = new RAMNamespaceStore()
     await store.set('/data/link', { target: '/t1', mtime: 1 })
     await store.set('/data/f.txt', { mode: 0o601, uid: 500 })
+    await store.set('/data/far.txt', { uid: 2 ** 60, gid: -(2 ** 63) })
     const ws = new Workspace({ '/data': new RAMVFS() }, { namespaceStore: store })
     expect(ws.namespace.metaFor('/data/f.txt')).toBeNull()
     await ws.namespace.ensureLoaded()
     expect(ws.namespace.readlink('/data/link')).toBe('/t1')
     expect(ws.namespace.metaFor('/data/f.txt')).toEqual({ mode: 0o601, uid: 500 })
+    expect(ws.namespace.metaFor('/data/far.txt')).toEqual({ uid: 2 ** 60, gid: -(2 ** 63) })
     await ws.close()
   })
 

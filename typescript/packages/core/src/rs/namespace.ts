@@ -162,7 +162,7 @@ function readFloat(item: Item): number | null {
 function owner(value: number | string | null): Item {
   if (typeof value === 'string') return encode(value)
   if (value === null || Number.isSafeInteger(value)) return value
-  if (Number.isInteger(value) && Math.abs(value) < 2 ** 63) return BigInt(value)
+  if (Number.isInteger(value) && value >= -(2 ** 63) && value < 2 ** 63) return BigInt(value)
   throw new RangeError(`not an owner id an i64 holds: ${String(value)}`)
 }
 

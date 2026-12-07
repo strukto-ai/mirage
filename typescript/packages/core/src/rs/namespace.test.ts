@@ -81,8 +81,8 @@ describe('the node table', () => {
 
   it('holds every owner id an i64 does and refuses the rest', () => {
     const table = new Namespace()
-    table.load([['/f', { ...EMPTY, uid: 2 ** 60, gid: -1 }]], false, 0)
-    expect(table.metaFor('/f')).toEqual({ ...EMPTY, uid: 2 ** 60, gid: -1 })
+    table.load([['/f', { ...EMPTY, uid: 2 ** 60, gid: -(2 ** 63) }]], false, 0)
+    expect(table.metaFor('/f')).toEqual({ ...EMPTY, uid: 2 ** 60, gid: -(2 ** 63) })
     expect(() => table.setAttrs('/g', null, 2 ** 63, null, null, null)).toThrow(RangeError)
     expect(() => table.setAttrs('/g', null, null, 1.5, null, null)).toThrow(RangeError)
     expect(table.metaFor('/g')).toBeNull()

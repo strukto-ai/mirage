@@ -396,12 +396,15 @@ async def test_ensure_loaded_hydrates_from_store(registry):
     store = RAMNamespaceStore()
     await store.set("/data/link", {"target": "/t1", "mtime": 1.0})
     await store.set("/data/f.txt", {"mode": 0o601, "uid": 500})
+    await store.set("/data/far.txt", {"uid": 2**60, "gid": -(2**63)})
     namespace = Namespace(registry, store=store)
     assert namespace.meta_for("/data/f.txt") is None
     await namespace.ensure_loaded()
     assert namespace.readlink("/data/link") == "/t1"
     assert namespace.meta_for("/data/f.txt").mode == 0o601
     assert namespace.meta_for("/data/f.txt").uid == 500
+    far = namespace.meta_for("/data/far.txt")
+    assert (far.uid, far.gid) == (2**60, -(2**63))
 
 
 @pytest.mark.asyncio
