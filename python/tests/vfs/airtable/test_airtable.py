@@ -127,7 +127,7 @@ def test_vfs_md_maps_every_file_and_the_record_shape():
 
 
 def test_vfs_md_points_at_the_cli_for_what_a_file_cannot_do():
-    rendered = VFS_MD.replace("{prefix}", "/airtable")
+    rendered = AirtableVFS.cli_md["airtable"].replace("{cli}", "airtable")
     assert "`airtable record list --formula` or `--view`" in rendered
     assert "airtable record get" in rendered
     assert "airtable comment list" in rendered

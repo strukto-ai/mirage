@@ -46,9 +46,10 @@ export const VFS_MD = `\`\`\`text
                   comments.jsonl
 \`\`\`
 
-- A named segment is \`<name>__<id>\`; \`ls\` the parent for exact names.
-- To create, update, move, assign, label or comment on cards, use the
-  \`trello\` CLI if installed (\`trello --help\`).`
+- A named segment is \`<name>__<id>\`; \`ls\` the parent for exact names.`
+
+export const TRELLO_VFS_MD = `- To create, update, move, assign, label or comment on cards, use the
+  \`{cli}\` CLI (\`{cli} --help\`).`
 
 export class TrelloVFS extends BaseVFS {
   override readonly handed = {
@@ -60,6 +61,7 @@ export class TrelloVFS extends BaseVFS {
   override readonly name: string = VFSName.TRELLO
   override readonly cachesReads: boolean = true
   override vfsMd: string = VFS_MD
+  override cliMd: Readonly<Record<string, string>> = { trello: TRELLO_VFS_MD }
   override readonly wholeWordSearch: boolean = true
   override readonly searchNeedsWalkLimit: boolean = true
   readonly config: TrelloConfig

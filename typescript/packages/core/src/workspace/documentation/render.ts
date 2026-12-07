@@ -383,6 +383,22 @@ function limitations(
 }
 
 /**
+ * The mount's notes on a companion CLI whose program is installed, each
+ * naming the head it is installed under (the first by name when it is
+ * installed twice). An MCP or OpenAPI tree is its own program, whatever its
+ * head, so it never takes a builtin's note.
+ */
+function companions(registry: MountRegistry, mount: MountEntry): string[] {
+  const installed = [...registry.clis.items()].sort(([a], [b]) => compareCodePoints(a, b))
+  const notes: string[] = []
+  for (const [program, note] of Object.entries(mount.vfs.cliMd)) {
+    const found = installed.find(([, install]) => install.cli.spec.name === program)
+    if (found !== undefined) notes.push(note.replaceAll('{cli}', found[0]))
+  }
+  return notes
+}
+
+/**
  * Describe the current namespace without enumerating backend data: each
  * path, its layout, and the Unix commands it supports.
  */
@@ -407,7 +423,11 @@ export function vfsMd(registry: MountRegistry, session: SessionState): string {
       mode === mount.mode &&
       mount.vfs.vfsMd.trim() !== ''
     ) {
-      const layout = mount.vfs.vfsMd.replaceAll('{prefix}', prefix).replace(/^\n+/, '').trimEnd()
+      const layout = [mount.vfs.vfsMd.replace(/^\n+/, '').trimEnd(), ...companions(registry, mount)]
+        .join('\n')
+        .replaceAll('{prefix}', prefix)
+        .replace(/^\n+/, '')
+        .trimEnd()
       // A backtick or line break in the prefix could close a code span or
       // fence it is put in, so such a layout stays text.
       layouts.push(

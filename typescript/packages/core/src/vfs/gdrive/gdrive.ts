@@ -53,9 +53,10 @@ export const VFS_MD = `\`\`\`text
 \`\`\`
 
 - The full Drive view, folders mirrored, with files shared into My Drive;
-  there is no \`owned/\` and \`shared/\` split.
-- Changes by id (create, export, permissions) go through the \`gws drive\`
-  CLI.`
+  there is no \`owned/\` and \`shared/\` split.`
+
+export const GWS_VFS_MD = `- Changes by id (create, export, permissions) go through the
+  \`{cli} drive\` CLI.`
 
 export class GoogleDriveVFS extends BaseVFS {
   override readonly name: string = VFSName.GDRIVE
@@ -84,6 +85,7 @@ export class GoogleDriveVFS extends BaseVFS {
     filesContaining: ['entry'],
   } as const
   override vfsMd: string = VFS_MD
+  override cliMd: Readonly<Record<string, string>> = { gws: GWS_VFS_MD }
   override readonly wholeWordSearch: boolean = true
   override readonly searchNeedsWalkLimit: boolean = true
   readonly config: GoogleDriveConfig

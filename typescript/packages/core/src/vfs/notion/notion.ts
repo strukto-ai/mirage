@@ -46,16 +46,18 @@ export const VFS_MD = `\`\`\`text
   \`path\` below the data source directory. Row directories are not
   listed; open one by that \`path\`.
 - Titles are sanitized: \`ls\` the parent or take a row's \`path\` instead of
-  building paths.
-- \`ntn\` takes ids as positional operands: \`ntn pages get <page-id>\`,
-  \`ntn datasources query <data-source-id>\`,
-  \`ntn datasources resolve <database-id>\`.`
+  building paths.`
+
+export const NTN_VFS_MD = `- \`{cli}\` takes ids as positional operands: \`{cli} pages get <page-id>\`,
+  \`{cli} datasources query <data-source-id>\`,
+  \`{cli} datasources resolve <database-id>\`.`
 
 /**
  * Notion's functions over its accessor, which the node and browser
  * packages build over their own transport.
  */
 export class NotionVFS extends BaseVFS<NotionAccessor> {
+  override cliMd: Readonly<Record<string, string>> = { ntn: NTN_VFS_MD }
   override readonly handed = {
     readdir: ['entry', 'parent'],
     read: ['parent'],

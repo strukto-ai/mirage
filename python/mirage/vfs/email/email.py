@@ -35,9 +35,11 @@ VFS_MD = """\
 ```
 
 - `<subject>` is sanitized: `ls` the date directory rather than
-  construct it.
-- To list, search, read, compose, reply or forward, use the `himalaya`
-  CLI if installed (`himalaya --help`)."""
+  construct it."""
+
+HIMALAYA_VFS_MD = """\
+- To list, search, read, compose, reply or forward, use the `{cli}`
+  CLI (`{cli} --help`)."""
 
 
 class EmailVFS(BaseVFS):
@@ -53,6 +55,7 @@ class EmailVFS(BaseVFS):
     # VFS.
     index_ttl: float = 86_400
     vfs_md: str = VFS_MD
+    cli_md = {"himalaya": HIMALAYA_VFS_MD}
     search_needs_walk_limit: bool = True
     # IMAP search names messages; an attachment is read as usual.
     searchable = ("*/*/*.email.json",)

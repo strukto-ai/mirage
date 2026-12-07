@@ -34,9 +34,10 @@ export const VFS_MD = `\`\`\`text
 \`\`\`
 
 - \`<subject>\` is sanitized: \`ls\` the date directory rather than
-  construct it.
-- To list, search, read, compose, reply or forward, use the \`himalaya\`
-  CLI if installed (\`himalaya --help\`).`
+  construct it.`
+
+export const HIMALAYA_VFS_MD = `- To list, search, read, compose, reply or forward, use the \`{cli}\`
+  CLI (\`{cli} --help\`).`
 
 export class EmailVFS extends BaseVFS {
   override readonly name: string = VFSName.EMAIL
@@ -47,6 +48,7 @@ export class EmailVFS extends BaseVFS {
   override readonly sizesAlwaysKnown: boolean = true
   override readonly indexTtl: number = 86_400
   override vfsMd: string = VFS_MD
+  override cliMd: Readonly<Record<string, string>> = { himalaya: HIMALAYA_VFS_MD }
   // IMAP search names messages; an attachment is read as usual.
   override readonly searchNeedsWalkLimit: boolean = true
   override readonly searchable: readonly string[] = ['*/*/*.email.json']

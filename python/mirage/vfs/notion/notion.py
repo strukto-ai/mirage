@@ -47,10 +47,12 @@ VFS_MD = """\
   `path` below the data source directory. Row directories are not
   listed; open one by that `path`.
 - Titles are sanitized: `ls` the parent or take a row's `path` instead of
-  building paths.
-- `ntn` takes ids as positional operands: `ntn pages get <page-id>`,
-  `ntn datasources query <data-source-id>`,
-  `ntn datasources resolve <database-id>`."""
+  building paths."""
+
+NTN_VFS_MD = """\
+- `{cli}` takes ids as positional operands: `{cli} pages get <page-id>`,
+  `{cli} datasources query <data-source-id>`,
+  `{cli} datasources resolve <database-id>`."""
 
 
 class NotionVFS(BaseVFS):
@@ -58,6 +60,7 @@ class NotionVFS(BaseVFS):
     name: str = VFSName.NOTION
     caches_reads: bool = True
     vfs_md: str = VFS_MD
+    cli_md = {"ntn": NTN_VFS_MD}
 
     def __init__(self, config: NotionConfig) -> None:
         super().__init__()

@@ -48,9 +48,10 @@ export const VFS_MD = `\`\`\`text
   location, start and end with offsets).
 - A listing runs through today +90 days unless \`end_time\` is set; a date
   glob such as \`2027-03-*\` reaches past that.
-- On a \`write\` path, \`rm\` an event file deletes it for every attendee.
-  Other changes go through the \`gws calendar\` CLI, with explicit offsets
-  or a \`timeZone\`.`
+- On a \`write\` path, \`rm\` an event file deletes it for every attendee.`
+
+export const GWS_VFS_MD = `- Changes other than \`rm\` go through the \`{cli} calendar\` CLI, with
+  explicit offsets or a \`timeZone\`.`
 
 export const DAY_VFS_MD = `- A bucket is one local day. A file is
   \`<eventId>__<HHMM-HHMM>_<Title>.gcal.json\`, times clamped to the day; a
@@ -87,6 +88,7 @@ export class GCalVFS extends BaseVFS {
   // already moved.
   override readonly indexTtl: number = 300
   override vfsMd: string
+  override cliMd: Readonly<Record<string, string>> = { gws: GWS_VFS_MD }
   override readonly wholeWordSearch: boolean = true
   override readonly searchNeedsWalkLimit: boolean = true
   // Calendar's search answers for events; calendar.json is always read.

@@ -50,10 +50,11 @@ export const VFS_MD = `\`\`\`text
 - \`records.jsonl\` keeps the API's order; a view file applies the view's
   filter and sort.
 - A file over \`max_read_records\` records stops with \`File too large\`;
-  \`head -n N\` fetches just N records.
-- The \`airtable\` CLI, if installed, adds server-side filters
-  (\`airtable record list --formula\` or \`--view\`), one record by id
-  (\`airtable record get\`) and comments (\`airtable comment list\`).`
+  \`head -n N\` fetches just N records.`
+
+export const AIRTABLE_VFS_MD = `- The \`{cli}\` CLI adds server-side filters
+  (\`{cli} record list --formula\` or \`--view\`), one record by id
+  (\`{cli} record get\`) and comments (\`{cli} comment list\`).`
 
 /**
  * Airtable bases as directories, tables as records.jsonl files. Records are
@@ -69,6 +70,7 @@ export class AirtableVFS extends BaseVFS {
   override readonly sizesAlwaysKnown: boolean = false
   override readonly supportsSnapshot: boolean = false
   override vfsMd: string = VFS_MD
+  override cliMd: Readonly<Record<string, string>> = { airtable: AIRTABLE_VFS_MD }
   override readonly accessor: AirtableAccessor
   override readonly handed = {
     readdir: ['entry'],

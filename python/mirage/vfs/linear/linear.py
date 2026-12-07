@@ -49,9 +49,11 @@ VFS_MD = """\
   `state_name`, `assignee_email`, `label_names`), not Linear's GraphQL
   shape. `comments.jsonl` holds one comment per line.
 - `team.json` lists the team's workflow states; a project file lists its
-  issues with their state.
+  issues with their state."""
+
+LINEAR_VFS_MD = """\
 - To create, update, assign, transition or comment on issues, use the
-  `linear` CLI if installed (`linear --help`)."""
+  `{cli}` CLI (`{cli} --help`)."""
 
 
 class LinearVFS(BaseVFS):
@@ -63,6 +65,7 @@ class LinearVFS(BaseVFS):
     # the rendered byte length and fskit mounts serve exact reads.
     sizes_always_known: bool = True
     vfs_md: str = VFS_MD
+    cli_md = {"linear": LINEAR_VFS_MD}
     # Linear's search answers for issues; comments and the team's other
     # files are always read.
     searchable = (

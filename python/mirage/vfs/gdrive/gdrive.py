@@ -60,9 +60,11 @@ VFS_MD = """\
 ```
 
 - The full Drive view, folders mirrored, with files shared into My Drive;
-  there is no `owned/` and `shared/` split.
-- Changes by id (create, export, permissions) go through the `gws drive`
-  CLI."""
+  there is no `owned/` and `shared/` split."""
+
+GWS_VFS_MD = """\
+- Changes by id (create, export, permissions) go through the
+  `{cli} drive` CLI."""
 
 
 class GoogleDriveVFS(BaseVFS):
@@ -74,6 +76,7 @@ class GoogleDriveVFS(BaseVFS):
     # VFS.
     index_ttl: float = 86_400
     vfs_md: str = VFS_MD
+    cli_md = {"gws": GWS_VFS_MD}
     whole_word_search: bool = True
     search_needs_walk_limit: bool = True
     supports_snapshot: bool = True

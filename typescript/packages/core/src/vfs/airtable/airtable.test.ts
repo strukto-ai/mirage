@@ -133,7 +133,10 @@ describe('VFS_MD', () => {
 
 describe('VFS_MD and the CLI', () => {
   it('points at the CLI for what a file cannot do', () => {
-    const rendered = VFS_MD.replace(/\{prefix\}/g, '/airtable')
+    const rendered = (new AirtableVFS({ token: 'k' }).cliMd.airtable ?? '').replaceAll(
+      '{cli}',
+      'airtable',
+    )
     expect(rendered).toContain('`airtable record list --formula` or `--view`')
     expect(rendered).toContain('airtable record get')
     expect(rendered).toContain('airtable comment list')
