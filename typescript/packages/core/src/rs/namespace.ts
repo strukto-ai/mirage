@@ -38,7 +38,8 @@ const CHUNK = 4096
 
 // The flags word that opens a path's row in a batch read, one bit for each
 // field set; RARE marks an owner, a group, an access time or an extended
-// attribute, which only the full row carries, and NODE a node at the path.
+// attribute, after which the owner, the group and the access time follow
+// the target, and NODE a node at the path.
 const TARGET = 1
 const MTIME = 2
 const MODE = 4
@@ -155,7 +156,12 @@ function readFloat(item: Item): number | null {
   return new DataView(bytes.buffer, bytes.byteOffset, 8).getFloat64(0, true)
 }
 
+// An owner or group: a number as its id, refused past the integers a
+// number holds exactly, or a name.
 function owner(value: number | string | null): Item {
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) {
+    throw new RangeError(`not an owner id a number holds exactly: ${String(value)}`)
+  }
   return typeof value === 'string' ? encode(value) : value
 }
 
@@ -203,11 +209,6 @@ function texts(item: Item): string[] {
 
 function call(op: string, args: readonly Item[]): Item {
   return engine('namespace', op, args)
-}
-
-/** Whether the glob `pattern` matches `path` or one of its ancestors, segment by segment. */
-export function globPrefixMatch(path: string, pattern: string): boolean {
-  return call('glob_prefix_match', [encode(path), encode(pattern)]) === true
 }
 
 const tables = new FinalizationRegistry<number>((handle) => {
@@ -275,10 +276,10 @@ export class Namespace {
   }
 
   /**
-   * Each path's node, or null, in one call: the paths written into the
-   * instance and the rows read where it laid them out, which a tree read
-   * takes over one engine request per entry. A node holding a field only
-   * the full row carries is asked for again in full.
+   * Each path's node, or null, in one call, its extended attributes left
+   * out (`xattrs` reads them, and a stat never shows them): the paths
+   * written into the instance and the rows read where it laid them out,
+   * which a tree read takes over one engine request per entry.
    */
   metaForEach(paths: readonly string[]): (NodeRow | null)[] {
     const wasm = instance()
@@ -296,36 +297,44 @@ export class Namespace {
     if (size < 0) throw new Error(`no namespace ${String(this.handle)}`)
     const reply = wasm.mirage_rs_namespace_reply()
     bytes = memory(wasm)
-    const out: (NodeRow | null)[] = []
-    const rare: number[] = []
-    let target = reply + ROW * paths.length
-    for (let index = 0; index < paths.length; index++) {
+    let tail = reply + ROW * paths.length
+    // A rare field after a row's target, as the engine's lay_owner and
+    // lay_text write it: a tag, then an id or a text.
+    const field = (): number | string | null => {
+      const tag = bytes[tail]
+      tail += 1
+      if (tag === 1) {
+        tail += 8
+        return Number(words.getBigInt64(tail - 8, true))
+      }
+      if (tag !== 2) return null
+      const end = tail + 4 + words.getUint32(tail, true)
+      const value = decode(bytes.subarray(tail + 4, end))
+      tail = end
+      return value
+    }
+    return paths.map((_, index) => {
       const row = reply + ROW * index
       const flags = words.getUint32(row, true)
-      const end = target + words.getUint32(row + 4, true)
-      if ((flags & RARE) !== 0) rare.push(index)
-      out.push(
-        (flags & NODE) === 0 || (flags & RARE) !== 0
-          ? null
-          : {
-              target: (flags & TARGET) !== 0 ? decode(bytes.subarray(target, end)) : null,
-              mtime: (flags & MTIME) !== 0 ? words.getFloat64(row + 8, true) : null,
-              mode: (flags & MODE) !== 0 ? words.getFloat64(row + 24, true) : null,
-              uid: null,
-              gid: null,
-              atime: null,
-              observedMtime:
-                (flags & OBSERVED_MTIME) !== 0 ? words.getFloat64(row + 16, true) : null,
-              xattrs: [],
-            },
-      )
-      target = end
-    }
-    for (const index of rare) {
-      const held = this.ask('meta_for', [encode(paths[index] ?? '')])
-      out[index] = held === null ? null : row(held)
-    }
-    return out
+      if ((flags & NODE) === 0) return null
+      const end = tail + words.getUint32(row + 4, true)
+      const target = (flags & TARGET) !== 0 ? decode(bytes.subarray(tail, end)) : null
+      tail = end
+      const rare = (flags & RARE) !== 0
+      const uid = rare ? field() : null
+      const gid = rare ? field() : null
+      const atime = rare ? field() : null
+      return {
+        target,
+        mtime: (flags & MTIME) !== 0 ? words.getFloat64(row + 8, true) : null,
+        mode: (flags & MODE) !== 0 ? words.getFloat64(row + 24, true) : null,
+        uid,
+        gid,
+        atime: typeof atime === 'string' ? atime : null,
+        observedMtime: (flags & OBSERVED_MTIME) !== 0 ? words.getFloat64(row + 16, true) : null,
+        xattrs: [],
+      }
+    })
   }
 
   metaFor(path: string): NodeRow | null {
@@ -377,7 +386,8 @@ export class Namespace {
   }
 
   dropAttrs(path: string, fields: readonly string[]): Changed {
-    return changed(this.change('drop_attrs', [encode(path), [...fields]]))
+    const names = fields.map((field) => (field === 'observedMtime' ? 'observed_mtime' : field))
+    return changed(this.change('drop_attrs', [encode(path), names]))
   }
 
   dropOverlay(path: string): boolean {

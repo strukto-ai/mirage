@@ -164,16 +164,24 @@ impl Node {
 
     /// The node's fields in full.
     pub fn meta(&self) -> NodeMeta {
-        let rare = self.rare.as_deref().cloned().unwrap_or_default();
+        NodeMeta {
+            xattrs: self.xattrs().to_vec(),
+            ..self.stat()
+        }
+    }
+
+    /// The node's fields a stat reads: all but its extended attributes.
+    pub fn stat(&self) -> NodeMeta {
+        let rare = self.rare.as_deref();
         NodeMeta {
             target: self.target().map(<[u8]>::to_vec),
             mtime: self.mtime(),
             mode: self.mode(),
-            uid: rare.uid,
-            gid: rare.gid,
-            atime: rare.atime,
+            uid: rare.and_then(|rare| rare.uid.clone()),
+            gid: rare.and_then(|rare| rare.gid.clone()),
+            atime: rare.and_then(|rare| rare.atime.clone()),
             observed_mtime: self.observed_mtime(),
-            xattrs: rare.xattrs,
+            xattrs: Vec::new(),
         }
     }
 
@@ -260,9 +268,6 @@ impl Namespace {
             .is_some_and(|node| node.seeded())
         {
             self.remove(BIN_LINK.as_bytes());
-        }
-        for node in &mut self.nodes {
-            node.set &= !SEEDED;
         }
     }
 
@@ -389,6 +394,7 @@ impl Namespace {
                     "gid" => meta.gid = None,
                     "atime" => meta.atime = None,
                     "observed_mtime" => meta.observed_mtime = None,
+                    "xattrs" => meta.xattrs.clear(),
                     _ => {}
                 }
             }
@@ -507,6 +513,7 @@ impl Namespace {
         let mut held = Vec::with_capacity(moved.len());
         for path in &moved {
             if let Some(mut node) = self.remove(path) {
+                node.set &= !SEEDED;
                 let mut to = landing.to_vec();
                 to.push(SLASH);
                 to.extend_from_slice(&path[base.len()..]);
@@ -545,9 +552,6 @@ impl Namespace {
     }
 
     fn seed_bin(&mut self, bin_free: bool, now: f64) {
-        for node in &mut self.nodes {
-            node.set &= !SEEDED;
-        }
         if self.node(BIN_LINK.as_bytes()).is_none() && bin_free {
             self.insert(
                 BIN_LINK.as_bytes(),
@@ -604,8 +608,7 @@ impl Namespace {
     }
 
     fn insert(&mut self, path: &[u8], meta: NodeMeta) {
-        let order = self.take_order();
-        self.place(Box::new(Node::new(path, order, meta)));
+        self.put(Box::new(Node::new(path, 0, meta)));
     }
 
     /// Hold `node` at its path, over any node standing there.
@@ -763,7 +766,21 @@ mod tests {
     }
 
     #[test]
+    fn a_seeded_link_a_subtree_rename_moves_is_the_users() {
+        let mut table = loaded(&[], true);
+        table.rename_under(&text("/"), &text("/copy"), &[]);
+        assert_eq!(texts(table.paths()), ["/copy/bin"]);
+        assert_eq!(table.stored_nodes().len(), 1);
+    }
+
+    #[test]
     fn the_table_keeps_the_order_paths_were_first_set() {
+        let table = loaded(
+            &[("/a", link("x")), ("/b", link("y")), ("/a", link("z"))],
+            false,
+        );
+        assert_eq!(texts(table.paths()), ["/a", "/b"]);
+        assert_eq!(table.node(&text("/a")).unwrap().target(), Some(&b"z"[..]));
         let mut table = loaded(&[("/b", link("x")), ("/a", link("y"))], false);
         table.symlink(&text("/b"), &text("z"), 1.0);
         table.symlink(&text("/c"), &text("w"), 1.0);
@@ -779,6 +796,9 @@ mod tests {
         let mut table = loaded(&[], false);
         table.set_xattr(&text("/f"), &text("user.a"), b"1");
         assert!(table.has_xattrs(&text("/f")));
+        let node = table.node(&text("/f")).unwrap();
+        assert_eq!(node.meta().xattrs.len(), 1);
+        assert!(node.stat().is_empty());
         assert_eq!(
             table.remove_xattr(&text("/f"), &text("user.b")),
             Change::Unchanged
@@ -789,6 +809,8 @@ mod tests {
         );
         table.set_attrs(&text("/g"), Some(0o600), None, None, None, None);
         assert_eq!(table.drop_attrs(&text("/g"), &["mode"]), Change::Deleted);
+        table.set_xattr(&text("/h"), &text("user.a"), b"1");
+        assert_eq!(table.drop_attrs(&text("/h"), &["xattrs"]), Change::Deleted);
         table.symlink(&text("/l"), &text("t"), 3.0);
         let Change::Stored(meta) = table.drop_attrs(&text("/l"), &["target", "mtime"]) else {
             panic!("a link keeps its target");

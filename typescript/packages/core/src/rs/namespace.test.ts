@@ -46,28 +46,42 @@ describe('the node table', () => {
     expect(table.keys()).toEqual([link])
   })
 
-  // A read made once per file lays the node out in fixed fields; an owner,
-  // a group, an access time or an xattr only the full row carries.
-  it('reads every field of a node, its rare ones in full', () => {
+  // A read made once per file lays the node out in one reply, an owner, a
+  // group and an access time after its target. A stat never shows an
+  // extended attribute, so a node read leaves its values in the table,
+  // where xattrs reads them.
+  it('reads every field a stat reads and leaves xattrs behind', () => {
     const table = new Namespace()
-    table.setAttrs('/f', 0o600, 'root', 7, '2026-12-07', 3)
-    table.setXattr('/f', 'user.k', Uint8Array.of(1))
+    table.setAttrs('/f', 0o600, 'r\u{f6}\udc80t', 7, '2026-12-07', 3)
+    expect(table.setXattr('/f', 'user.k', Uint8Array.of(1)).xattrs).toEqual([
+      ['user.k', Uint8Array.of(1)],
+    ])
     expect(table.metaFor('/f')).toEqual({
       ...EMPTY,
       mtime: 3,
       mode: 0o600,
-      uid: 'root',
+      uid: 'r\u{f6}\udc80t',
       gid: 7,
       atime: '2026-12-07',
-      xattrs: [['user.k', Uint8Array.of(1)]],
     })
+    expect(table.xattrs('/f')).toEqual([['user.k', Uint8Array.of(1)]])
     table.clearTimes('/g', 5, false)
+    table.setXattr('/x', 'user.k', Uint8Array.of(2))
+    table.symlink('/l', 'there', 1)
     expect(table.metaFor('/g')).toEqual({ ...EMPTY, observedMtime: 5 })
-    expect(table.metaForEach(['/g', '/f', '/h']).map((row) => row?.uid ?? null)).toEqual([
+    expect(table.metaForEach(['/x', '/l', '/f', '/h', '/g'])).toEqual([
+      EMPTY,
+      { ...EMPTY, target: 'there', mtime: 1 },
+      { ...EMPTY, mtime: 3, mode: 0o600, uid: 'r\u{f6}\udc80t', gid: 7, atime: '2026-12-07' },
       null,
-      'root',
-      null,
+      { ...EMPTY, observedMtime: 5 },
     ])
     expect(table.metaFor('/h')).toBeNull()
+  })
+
+  it('refuses an owner id a number does not hold exactly', () => {
+    const table = new Namespace()
+    expect(() => table.setAttrs('/f', null, 2 ** 63, null, null, null)).toThrow(RangeError)
+    expect(table.metaFor('/f')).toBeNull()
   })
 })

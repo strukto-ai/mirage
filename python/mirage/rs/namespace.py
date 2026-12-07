@@ -15,7 +15,6 @@
 from typing import TypeAlias
 
 from mirage._rs import Namespace
-from mirage._rs import glob_prefix_match as _glob_prefix_match
 
 NodeRow: TypeAlias = tuple[
     str | None,
@@ -29,15 +28,4 @@ NodeRow: TypeAlias = tuple[
 ]
 Changed: TypeAlias = tuple[bool, NodeRow | None]
 
-__all__ = ["Changed", "Namespace", "NodeRow", "glob_prefix_match"]
-
-
-def glob_prefix_match(path: str, pattern: str) -> bool:
-    """Whether the glob ``pattern`` matches ``path`` or one of its
-    ancestors, segment by segment.
-
-    Args:
-        path (str): absolute virtual path.
-        pattern (str): absolute glob pattern.
-    """
-    return _glob_prefix_match(path, pattern)
+__all__ = ["Changed", "Namespace", "NodeRow"]

@@ -506,22 +506,29 @@ class Namespace:
         await self._write_node(link, row)
 
     def meta_for(self, path: str) -> NodeMeta | None:
-        """A path's node, or None.
+        """A path's node, or None, its extended attributes left out:
+        ``xattrs`` reads them, and a stat never shows them.
 
         A table of links alone holds no node for a path that is not a
-        link, which the link map answers without asking the table.
+        link, which a link map already built answers without asking the
+        table.
 
         Args:
             path (str): absolute virtual path.
         """
-        links = self._link_map()
-        if path not in links and len(self._nodes) == len(links):
+        links = self._links
+        if (
+            links is not None
+            and path not in links
+            and len(self._nodes) == len(links)
+        ):
             return None
         row = self._nodes.meta_for(path)
         return None if row is None else meta_of(row)
 
     def meta_for_each(self, paths: list[str]) -> list[NodeMeta | None]:
-        """Each path's node, or None, asked of the table in one call.
+        """Each path's node, or None, asked of the table in one call, its
+        extended attributes left out as in ``meta_for``.
 
         A tree read merges the overlay of every entry at once.
 

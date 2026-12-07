@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import pytest
+
 from mirage.rs.namespace import Namespace
 
 
@@ -41,10 +43,13 @@ def test_lone_surrogates_and_astral_characters_come_back_as_they_went_in():
     assert list(table) == [link]
 
 
-def test_every_field_of_a_node_reads_back():
+def test_every_field_a_stat_reads_comes_back_and_xattrs_stay_behind():
+    # A stat never shows an extended attribute, so a node read leaves its
+    # values in the table, where xattrs reads them.
     table = Namespace()
     table.set_attrs("/f", 0o600, "root", 7, "2026-12-07", 3.0)
-    table.set_xattr("/f", "user.k", b"\x01")
+    row = table.set_xattr("/f", "user.k", b"\x01")
+    assert row[7] == [("user.k", b"\x01")]
     assert table.meta_for("/f") == (
         None,
         3.0,
@@ -53,8 +58,9 @@ def test_every_field_of_a_node_reads_back():
         7,
         "2026-12-07",
         None,
-        [("user.k", b"\x01")],
+        [],
     )
+    assert table.xattrs("/f") == [("user.k", b"\x01")]
     table.clear_times("/g", 5.0, False)
     assert table.meta_for("/g") == (
         None,
@@ -69,3 +75,10 @@ def test_every_field_of_a_node_reads_back():
     rows = table.meta_for_each(["/g", "/f", "/h"])
     assert [row and row[3] for row in rows] == [None, "root", None]
     assert table.meta_for("/h") is None
+
+
+def test_an_owner_id_past_what_the_table_holds_is_refused():
+    table = Namespace()
+    with pytest.raises(OverflowError):
+        table.set_attrs("/f", None, 2**63, None, None, None)
+    assert table.meta_for("/f") is None

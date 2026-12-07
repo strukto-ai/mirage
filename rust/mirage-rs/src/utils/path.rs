@@ -7,15 +7,11 @@ pub type Text = Vec<u8>;
 
 const SLASH: u8 = b'/';
 
-/// Whether a glob pattern matches `path` or one of its ancestors, segment
+/// Whether a glob pattern matches a path or one of its ancestors, segment
 /// by segment, so `*` never crosses a `/`: `/a/*.log` matches `/a/x.log`,
-/// not `/a/d/x.log`, and `/a/d*` matches `/a/d/x.log`.
-pub fn glob_prefix_match(path: &[u8], pattern: &[u8]) -> bool {
-    glob_prefix_matcher(pattern)(path)
-}
-
-/// `glob_prefix_match` for one pattern, compiled once to ask of many paths.
-pub fn glob_prefix_matcher(pattern: &[u8]) -> impl Fn(&[u8]) -> bool {
+/// not `/a/d/x.log`, and `/a/d*` matches `/a/d/x.log`. The pattern is
+/// compiled once, to ask of many paths.
+pub fn glob_prefix_matcher(pattern: &[u8]) -> impl Fn(&[u8]) -> bool + use<> {
     let patterns: Vec<CompiledGlob> = trim_slashes(pattern)
         .split(|c| *c == SLASH)
         .map(|segment| CompiledGlob::new(points(segment)))
@@ -100,16 +96,17 @@ mod tests {
         link.push(SLASH);
         assert_eq!(points(&link[5..]), [0xD800, u32::from(SLASH)]);
         assert_eq!(points("é😀".as_bytes()), [0xE9, 0x1F600]);
-        assert!(glob_prefix_match(&link, &text("/link?")));
-        assert!(!glob_prefix_match(&link, &text("/link??")));
+        assert!(glob_prefix_matcher(&text("/link?"))(&link));
+        assert!(!glob_prefix_matcher(&text("/link??"))(&link));
     }
 
     #[test]
     fn a_glob_matches_a_path_or_an_ancestor_segment_by_segment() {
-        assert!(glob_prefix_match(&text("/a/x.log"), &text("/a/*.log")));
-        assert!(!glob_prefix_match(&text("/a/d/x.log"), &text("/a/*.log")));
-        assert!(glob_prefix_match(&text("/a/d/x.log"), &text("/a/d*")));
-        assert!(!glob_prefix_match(&text("/a"), &text("/a/*")));
+        let logs = glob_prefix_matcher(&text("/a/*.log"));
+        assert!(logs(&text("/a/x.log")));
+        assert!(!logs(&text("/a/d/x.log")));
+        assert!(glob_prefix_matcher(&text("/a/d*"))(&text("/a/d/x.log")));
+        assert!(!glob_prefix_matcher(&text("/a/*"))(&text("/a")));
     }
 
     #[test]

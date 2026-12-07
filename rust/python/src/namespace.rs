@@ -1,17 +1,19 @@
 use std::collections::HashSet;
 
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyIterator, PyList, PyTuple};
+use pyo3::types::{PyBytes, PyInt, PyIterator, PyList, PyTuple};
 use streams::workspace::mount::namespace::{Change, Namespace as Inner, NodeMeta, Owner};
 
 use crate::text::{from_utf8, utf8_of};
 
+/// An owner or group: a number as its id, refused past what an `i64`
+/// holds, or a name.
 fn owner_of(value: &Bound<'_, PyAny>) -> PyResult<Option<Owner>> {
     if value.is_none() {
         return Ok(None);
     }
-    if let Ok(id) = value.extract::<i64>() {
-        return Ok(Some(Owner::Id(id)));
+    if value.is_instance_of::<PyInt>() {
+        return Ok(Some(Owner::Id(value.extract::<i64>()?)));
     }
     Ok(Some(Owner::Name(utf8_of(value)?.into_owned())))
 }
@@ -120,19 +122,6 @@ fn paths_py<'py>(py: Python<'py>, paths: &[impl AsRef<[u8]>]) -> PyResult<Bound<
     Ok(list)
 }
 
-/// Whether the glob `pattern` matches `path` or one of its ancestors,
-/// segment by segment.
-#[pyfunction]
-pub(crate) fn glob_prefix_match(
-    path: &Bound<'_, PyAny>,
-    pattern: &Bound<'_, PyAny>,
-) -> PyResult<bool> {
-    Ok(streams::workspace::mount::namespace::glob_prefix_match(
-        &utf8_of(path)?,
-        &utf8_of(pattern)?,
-    ))
-}
-
 /// The node table mirage-rs keeps (`Namespace` in mirage-rs), asked by the
 /// workspace's namespace, which keeps its store.
 #[pyclass(module = "mirage._rs")]
@@ -186,6 +175,8 @@ impl Namespace {
         Ok(list)
     }
 
+    /// A path's node as its row, or None, its extended attributes left
+    /// out: `xattrs` reads them, and a stat never shows them.
     fn meta_for<'py>(
         &self,
         py: Python<'py>,
@@ -193,11 +184,12 @@ impl Namespace {
     ) -> PyResult<Option<Bound<'py, PyTuple>>> {
         self.0
             .node(&utf8_of(path)?)
-            .map(|node| row_of(py, &node.meta()))
+            .map(|node| row_of(py, &node.stat()))
             .transpose()
     }
 
-    /// Each path's node as its row, or None, in one call.
+    /// Each path's node as its row, or None, in one call, its extended
+    /// attributes left out as in `meta_for`.
     fn meta_for_each<'py>(
         &self,
         py: Python<'py>,
@@ -206,7 +198,7 @@ impl Namespace {
         let list = PyList::empty(py);
         for path in paths.try_iter()? {
             match self.0.node(&utf8_of(&path?)?) {
-                Some(node) => list.append(row_of(py, &node.meta())?)?,
+                Some(node) => list.append(row_of(py, &node.stat())?)?,
                 None => list.append(py.None())?,
             }
         }

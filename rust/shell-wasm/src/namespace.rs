@@ -2,9 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use mirage_rs::workspace::executor::codec::{Args, Item, one};
-use mirage_rs::workspace::mount::namespace::{
-    Change, Namespace, Node, NodeMeta, Owner, glob_prefix_match,
-};
+use mirage_rs::workspace::mount::namespace::{Change, Namespace, Node, NodeMeta, Owner};
 
 use crate::ARGS;
 
@@ -142,12 +140,8 @@ fn slices(paths: &[Vec<u8>]) -> Vec<&[u8]> {
 }
 
 /// One operation on a node table, the handle its first argument but for
-/// `new` and the table-free `glob_prefix_match`.
+/// `new`.
 pub(crate) fn call(op: &str, args: &mut Args) -> Reply {
-    if op == "glob_prefix_match" {
-        let path = read_text(args)?;
-        return Ok(Item::Bool(glob_prefix_match(&path, &read_text(args)?)));
-    }
     TABLES.with_borrow_mut(|tables| {
         if op == "new" {
             tables.next = tables.next.wrapping_add(1).max(1);
@@ -204,9 +198,6 @@ fn table_call(table: &mut Namespace, op: &str, args: &mut Args) -> Reply {
                 .iter()
                 .map(|(path, target)| Item::tuple([text(path), text(target)])),
         ),
-        "meta_for" => table
-            .node(&read_text(args)?)
-            .map_or(Item::Nil, |node| row(&node.meta())),
         "symlink" => {
             let link = read_text(args)?;
             let target = read_text(args)?;
@@ -319,7 +310,7 @@ pub extern "C" fn mirage_rs_namespace_reply() -> *const u8 {
 /// The node at each of `count` paths in the args buffer's first `len`
 /// bytes, each a `u32` byte length and its UTF-8: one row of `ROW` bytes
 /// per path at `mirage_rs_namespace_reply`, as `lay_out` writes it, then
-/// the links' targets in path order. The reply's length, or -2 for no
+/// each node's target and rare fields in path order. The reply's length, or -2 for no
 /// table `handle`. A tree read asks it once for all its entries, so the
 /// overlay costs one call for the tree, not one per entry.
 #[unsafe(no_mangle)]
@@ -353,9 +344,11 @@ pub extern "C" fn mirage_rs_namespace_nodes(handle: u32, count: usize, len: usiz
 /// The row of the `at`th path, its node as fixed fields: a `u32` of flags
 /// (`NODE`, then `TARGET`, `MTIME`, `MODE`, `OBSERVED_MTIME` for each field
 /// set, and `RARE` where an owner, a group, an access time or an extended
-/// attribute is, which only the full row carries), the target's length as a
-/// `u32`, then mtime, observed mtime and mode as `f64`s; the target goes
-/// after the rows.
+/// attribute is), the target's length as a `u32`, then mtime, observed
+/// mtime and mode as `f64`s. The target goes after the rows, then where
+/// `RARE` the owner, the group and the access time, as `lay_owner` and
+/// `lay_text` write them; extended attributes stay out, since a stat
+/// never shows them.
 fn lay_out(reply: &mut Vec<u8>, at: usize, node: &Node) {
     let target = node.target().unwrap_or_default();
     let flags = [
@@ -381,4 +374,35 @@ fn lay_out(reply: &mut Vec<u8>, at: usize, node: &Node) {
     row[16..24].copy_from_slice(&node.observed_mtime().unwrap_or_default().to_le_bytes());
     row[24..32].copy_from_slice(&mode.to_le_bytes());
     reply.extend_from_slice(target);
+    if node.has_rare() {
+        let stat = node.stat();
+        lay_owner(reply, stat.uid.as_ref());
+        lay_owner(reply, stat.gid.as_ref());
+        lay_text(reply, stat.atime.as_deref());
+    }
+}
+
+/// An owner or a group after a row's target: a tag, 0 for none, 1 for an
+/// id, which an `i64` follows, or 2 for a name, as `lay_text` writes it.
+fn lay_owner(reply: &mut Vec<u8>, owner: Option<&Owner>) {
+    match owner {
+        Some(Owner::Id(id)) => {
+            reply.push(1);
+            reply.extend_from_slice(&id.to_le_bytes());
+        }
+        Some(Owner::Name(name)) => lay_text(reply, Some(name)),
+        None => reply.push(0),
+    }
+}
+
+/// Text after a row's target: a tag, 0 for none or 2 for text, which its
+/// length as a `u32` and its bytes follow.
+fn lay_text(reply: &mut Vec<u8>, text: Option<&[u8]>) {
+    let Some(text) = text else {
+        reply.push(0);
+        return;
+    };
+    reply.push(2);
+    reply.extend_from_slice(&u32::try_from(text.len()).unwrap_or(u32::MAX).to_le_bytes());
+    reply.extend_from_slice(text);
 }

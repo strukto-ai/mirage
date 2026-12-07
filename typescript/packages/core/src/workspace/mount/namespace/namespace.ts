@@ -385,16 +385,18 @@ export class Namespace {
     await this.writeNode(link, row)
   }
 
-  // A path's node, or null. A table of links alone holds no node for a
-  // path that is not a link, which the link map answers without asking.
+  // A path's node, or null, its extended attributes left out: xattrs()
+  // reads them, and a stat never shows them. A table of links alone holds
+  // no node for a path that is not a link, which a link map already built
+  // answers without asking.
   metaFor(path: string): NodeMeta | null {
-    const links = this.linkMap()
-    if (!links.has(path) && this.nodeTable.size === links.size) return null
+    const links = this.links
+    if (links !== null && !links.has(path) && this.nodeTable.size === links.size) return null
     const row = this.nodeTable.metaFor(path)
     return row === null ? null : metaOf(row)
   }
 
-  /** Each path's node, or null, asked of the table in one call: a tree read merges the overlay of every entry at once. */
+  /** Each path's node, or null, asked of the table in one call, its extended attributes left out as in metaFor: a tree read merges the overlay of every entry at once. */
   metaForEach(paths: readonly string[]): (NodeMeta | null)[] {
     return this.nodeTable.metaForEach(paths).map((row) => (row === null ? null : metaOf(row)))
   }

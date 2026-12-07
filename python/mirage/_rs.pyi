@@ -381,8 +381,6 @@ NodeRow: TypeAlias = tuple[
 ]
 Changed: TypeAlias = tuple[bool, NodeRow | None]
 
-def glob_prefix_match(path: str, pattern: str) -> bool: ...
-
 class Namespace:
     def __init__(self) -> None: ...
     def load(

@@ -237,7 +237,6 @@ fn mirage_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<shell::ShellNode>()?;
     m.add_class::<shell::ShellHeredoc>()?;
     m.add_class::<namespace::Namespace>()?;
-    m.add_function(wrap_pyfunction!(namespace::glob_prefix_match, m)?)?;
     m.add("StreamError", m.py().get_type::<StreamError>())?;
     Ok(())
 }
