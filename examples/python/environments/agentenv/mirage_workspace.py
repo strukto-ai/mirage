@@ -226,9 +226,18 @@ class MirageWorkspace:
                 await self.drop(old)
 
     async def close(self) -> None:
-        """Delete every workspace, after any clone or load under way."""
+        """Delete every workspace, after any clone or load under way. One
+        the daemon did not delete stays for the next ``close``, which tries
+        every other first, and the first failure is raised."""
         async with self.lock:
-            held, self.held, self.marks = self.held, {}, {}
-            stale, self.stale = self.stale, set()
-            for workspace_id in [*held.values(), *stale]:
-                await self.daemon.delete(workspace_id)
+            pending = [*self.held.values(), *self.stale]
+            self.held, self.marks, self.stale = {}, {}, set()
+            failed: httpx.HTTPError | None = None
+            for workspace_id in pending:
+                try:
+                    await self.daemon.delete(workspace_id)
+                except httpx.HTTPError as exc:
+                    self.stale.add(workspace_id)
+                    failed = failed or exc
+            if failed is not None:
+                raise failed

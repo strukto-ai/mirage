@@ -88,6 +88,7 @@ class Service(AgentEnvEnvironment):
         self.mock = mock
         self.clock = GatewayClock()
         self.mark: tuple[float, float] | None = None
+        self.clock_lock = asyncio.Lock()
         self.following: asyncio.Task[None] | None = None
         self.acting_user = ""
 
@@ -176,13 +177,16 @@ class Service(AgentEnvEnvironment):
         return answer.json()
 
     async def tick(self) -> None:
-        """Set the mock's clock by the gateway's when the two are apart."""
-        now = await self.clock.now()
-        if now is None:
-            return
-        if self.mark is None or self.clock.drifted(self.mark, now):
-            await self.mock.run_clock(now)
-            self.mark = self.clock.mark(now)
+        """Set the mock's clock by the gateway's when the two are apart,
+        reading and writing it one at a time with ``retime``, so an older
+        reading never lands after a newer one."""
+        async with self.clock_lock:
+            now = await self.clock.now()
+            if now is None:
+                return
+            if self.mark is None or self.clock.drifted(self.mark, now):
+                await self.mock.run_clock(now)
+                self.mark = self.clock.mark(now)
 
     async def follow(self) -> None:
         """Keep the mock's clock on the gateway's: an agent's own CLI
@@ -247,12 +251,13 @@ class Service(AgentEnvEnvironment):
         back to the host's, before the next call can write. A gateway that
         does not answer is left to the next ``follow`` round; a mock that
         refuses the time fails the load or reset."""
-        self.mark = None
-        try:
-            now = await self.clock.now()
-        except UNREAD as exc:
-            logger.debug("the gateway's clock did not answer (%r)", exc)
-            return
-        if now is not None:
-            await self.mock.run_clock(now)
-            self.mark = self.clock.mark(now)
+        async with self.clock_lock:
+            self.mark = None
+            try:
+                now = await self.clock.now()
+            except UNREAD as exc:
+                logger.debug("the gateway's clock did not answer (%r)", exc)
+                return
+            if now is not None:
+                await self.mock.run_clock(now)
+                self.mark = self.clock.mark(now)

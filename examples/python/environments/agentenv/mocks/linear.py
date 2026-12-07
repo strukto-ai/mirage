@@ -517,6 +517,8 @@ class Linear(Service):
         identifier, title = issue["identifier"], issue["title"]
         life = await self.lifecycle(issue, view)
         state = issue.get("state") or {}
+        if life.state in view.states and life.state != state.get("id"):
+            state = {"id": life.state, "name": view.states[life.state]}
         held = issue["labels"]["nodes"]
         labels = [label["name"] for label in held]
         if seeded and {label["id"] for label in held} == set(

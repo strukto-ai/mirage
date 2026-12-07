@@ -165,7 +165,8 @@ class ClockMock:
 
     async def run_clock(self, now: str) -> None:
         if self.refusing:
-            raise Refused(503, "busy")
+            request = httpx.Request("POST", "http://mock/_kit/clock")
+            httpx.Response(503, request=request).raise_for_status()
         self.started.append(now)
 
 
@@ -383,6 +384,38 @@ async def test_a_linear_issue_moves_through_every_state_the_mock_recorded(
     ]
     assert stale.stamps["completed"] is None
     assert stale.stamps["started"] is None
+
+
+async def test_a_linear_row_shows_the_state_its_history_reached(
+    monkeypatch,
+):
+    linear = Linear(mock=None)
+
+    async def ask(operation, **variables):
+        moved = move("todo", "done", "2026-07-01T12:00:00Z")
+        return {"issue": {"history": {"nodes": [moved]}}}
+
+    monkeypatch.setattr(linear, "ask", ask)
+    types = {"todo": "unstarted", "done": "completed"}
+    states = {"todo": "Todo", "done": "Done"}
+    view = View(types, states, {}, None, None, "2026-07-01T13:00:00Z")
+    issue = {
+        "id": "u1",
+        "identifier": "OPS-1",
+        "title": "Ship",
+        "description": "",
+        "priority": 0,
+        "createdAt": "2026-07-01T10:00:00Z",
+        "updatedAt": "2026-07-01T10:00:00Z",
+        "dueDate": None,
+        "state": {"id": "todo", "name": "Todo"},
+        "labels": {"nodes": []},
+    }
+
+    row = await linear.row(issue, view, detail=False)
+
+    assert (row["status"], row["statusType"]) == ("Done", "completed")
+    assert row["completedAt"] == "2026-07-01T12:00:00Z"
 
 
 async def test_a_linear_reply_joins_the_thread_of_the_comment_it_answers(
@@ -707,7 +740,7 @@ async def test_a_reset_fails_when_the_mock_refuses_the_gateways_time(
     monkeypatch.setattr(linear, "load", nothing)
     monkeypatch.setattr(linear.clock, "now", july_fifth)
 
-    with pytest.raises(Refused, match="busy"):
+    with pytest.raises(httpx.HTTPStatusError, match="503"):
         await linear.reset()
 
 
@@ -995,6 +1028,13 @@ def test_an_airtable_choice_id_names_an_option_of_its_own_field():
     assert formula(leaf("isAnyOf", "Risk", ["sel0"]), names) == (
         "OR({Risk} = 'Blocked')"
     )
+    named_like_an_id = [
+        *fields,
+        {"id": "fldC", "name": "fldA", "type": "text"},
+    ]
+    assert formula(
+        leaf("isAnyOf", "fldA", ["sel0"]), choice_names(named_like_an_id)
+    ) == ("OR({fldA} = 'Open')")
 
 
 def test_an_airtable_select_answers_with_its_choice():

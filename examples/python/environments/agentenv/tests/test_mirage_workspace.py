@@ -15,6 +15,7 @@
 import asyncio
 
 import httpx
+import pytest
 from clock import GatewayClock
 from mirage_workspace import MirageWorkspace
 
@@ -58,6 +59,24 @@ async def test_a_replacement_is_held_before_its_predecessor_goes() -> None:
     assert held.stale == {"w1"}
     await held.close()
     assert sorted(daemon.deleted) == ["w1", "w2"]
+
+
+async def test_a_close_keeps_what_it_could_not_delete_and_tries_the_rest() -> (
+    None
+):
+    daemon = FlakyDaemon()
+    daemon.lost = {"w2"}
+    held = workspaces(daemon)
+    held.hold("pat@example.com", "w2", None)
+    held.stale = {"w1"}
+
+    with pytest.raises(httpx.ReadError):
+        await held.close()
+
+    assert daemon.deleted == ["w1"]
+    assert held.stale == {"w2"}
+    await held.close()
+    assert daemon.deleted == ["w1", "w2"]
 
 
 async def test_a_reset_waits_for_a_load_under_way() -> None:

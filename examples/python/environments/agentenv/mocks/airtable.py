@@ -121,14 +121,33 @@ def members(fields: list[dict], records: list[dict]) -> dict[str, dict]:
         fields (list[dict]): the table's fields.
         records (list[dict]): every record, as Airtable's API answers it.
     """
-    found: dict[str, dict] = {}
-    for field in fields:
-        if field["type"] in MULTIPLE:
-            cells = {
+    return by_field(
+        fields,
+        {
+            field["id"]: {
                 r["id"]: held(r["fields"].get(field["name"])) for r in records
             }
-            found[field["id"]] = found[field["name"]] = cells
-    return found
+            for field in fields
+            if field["type"] in MULTIPLE
+        },
+    )
+
+
+def by_field(fields: list[dict], values: dict[str, dict]) -> dict[str, dict]:
+    """Values kept by field ID, reachable by the field's name too, unless
+    that name is some field's ID, which then names that field alone.
+
+    Args:
+        fields (list[dict]): the table's fields.
+        values (dict[str, dict]): each field's value, by its ID.
+    """
+    ids = {field["id"] for field in fields}
+    named = {
+        field["name"]: values[field["id"]]
+        for field in fields
+        if field["id"] in values and field["name"] not in ids
+    }
+    return {**named, **values}
 
 
 def membership(operator: str, cells: dict[str, list[str]], wanted: set) -> str:
@@ -154,19 +173,23 @@ def membership(operator: str, cells: dict[str, list[str]], wanted: set) -> str:
 
 
 def choice_names(fields: list[dict]) -> dict[str, dict[str, str]]:
-    """Each select field's option names by their IDs, by the field's ID and
-    by its name: two fields may give their options the same IDs.
+    """Each field's option names by their IDs (none for a field that is no
+    select), by the field, as ``by_field`` keys it: two fields may give
+    their options the same IDs.
 
     Args:
         fields (list[dict]): the table's fields.
     """
-    found: dict[str, dict[str, str]] = {}
-    for field in fields:
-        options = field.get("options") or {}
-        chosen = {c["id"]: c["name"] for c in options.get("choices", [])}
-        if chosen:
-            found[field["id"]] = found[field["name"]] = chosen
-    return found
+    return by_field(
+        fields,
+        {
+            field["id"]: {
+                c["id"]: c["name"]
+                for c in (field.get("options") or {}).get("choices", [])
+            }
+            for field in fields
+        },
+    )
 
 
 def formula(
