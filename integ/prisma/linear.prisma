@@ -235,8 +235,29 @@ model Comment {
   createdAt String?
   updatedAt String?
   userId    String?
+  // The comment this one answers, as Linear's commentCreate takes parentId.
+  parentId  String?
   seq       Int
   issue     Issue   @relation(fields: [tenant, issueId], references: [tenant, id])
+
+  @@id([tenant, id])
+  @@index([tenant, issueId])
+}
+
+// One move of an issue's state, as Linear's issue.history lists it: every
+// write that changes the state adds one, an update or a duplicate relation
+// made or deleted, whoever made it. The id is the issue's and its place in
+// that issue's history, so recording a move mints nothing and the ids the
+// shared counter gives later issues and comments stay as they were.
+model IssueHistory {
+  tenant      String
+  id          String
+  issueId     String
+  fromStateId String?
+  toStateId   String?
+  actorId     String?
+  createdAt   String?
+  seq         Int
 
   @@id([tenant, id])
   @@index([tenant, issueId])

@@ -2922,6 +2922,13 @@ jobs:
         working-directory: integ
         run: pnpm run airtable:selftest
 
+      # Mirage's linear client never replies to a comment or reads an issue's
+      # history, so the battery reaches neither: a reply's parent, a comment
+      # read by id, and the move each state change records.
+      - name: Assert the linear fake (replies, comment reads, state history)
+        working-directory: integ
+        run: pnpm run linear:selftest
+
       # github's corpus coverage is the `gh` porcelain, which never builds
       # history: a client that does calls POST /git/trees then /git/commits, and
       # that is the only path on which a commit can state its own author and
