@@ -412,6 +412,7 @@ version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "agentenv-framework-protocol" },
+    { name = "anyio" },
     { name = "asyncpg" },
     { name = "httpx" },
     { name = "mcp" },
@@ -429,6 +430,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "agentenv-framework-protocol", specifier = "==0.1.690" },
+    { name = "anyio", specifier = ">=4.16" },
     { name = "asyncpg", specifier = ">=0.32.0" },
     { name = "httpx" },
     { name = "mcp", specifier = ">=1.25,<2" },

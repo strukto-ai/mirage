@@ -34,6 +34,9 @@ OURS = {
 }
 SERVICES = '["linear", "airtable", "hubspot", "gdrive"]'
 SSH_PORT = 2222
+# The name the agent knows the vfs env's SSH host key by, whatever address
+# it reaches it at (mirage-ssh's HostKeyAlias).
+HOST_ALIAS = "mirage-vfs"
 REF_ARG = "ARG MIRAGE_REF=main"
 BESIDE = '"coopbench-star-pm-v2-quickbooks-server",'
 
@@ -90,19 +93,13 @@ def env(bundle: Path, name: str, environment: str, dockerfile: str) -> Path:
     return target
 
 
-def agent(bundle: Path) -> Path:
-    """The benchmark's Codex as the bundle's agent ``codex-mirage``, its
-    tools in the acting user's workspace over the vfs env's SSH server,
-    with a key pair of its own, made once.
+def keypair(key: Path) -> Path:
+    """An ed25519 key at ``key``, made once, and its public half beside
+    it, which is returned.
 
     Args:
-        bundle (Path): the bundle.
+        key (Path): where the private key lives.
     """
-    target = bundle / "agents" / AGENT
-    target.mkdir(parents=True, exist_ok=True)
-    for f in CODEX.iterdir():
-        shutil.copy2(f, target / f.name)
-    key = target / "agent_key"
     if not key.exists():
         subprocess.run(
             ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
@@ -117,7 +114,36 @@ def agent(bundle: Path) -> Path:
             text=True,
         )
         public.write_text(derived.stdout)
+    return public
+
+
+def agent(bundle: Path) -> Path:
+    """The benchmark's Codex as the bundle's agent ``codex-mirage``, its
+    tools in the acting user's workspace over the vfs env's SSH server,
+    with a key pair of its own, made once.
+
+    Args:
+        bundle (Path): the bundle.
+    """
+    target = bundle / "agents" / AGENT
+    target.mkdir(parents=True, exist_ok=True)
+    for f in CODEX.iterdir():
+        shutil.copy2(f, target / f.name)
+    key = target / "agent_key"
+    keypair(key)
     return key
+
+
+def host_key(vfs: Path, agent_dir: Path) -> None:
+    """Give the vfs env an SSH host key, and the agent the line that
+    trusts it and no other.
+
+    Args:
+        vfs (Path): the vfs env's folder.
+        agent_dir (Path): the agent's folder.
+    """
+    kind, body = keypair(vfs / "host_key").read_text().split()[:2]
+    (agent_dir / "known_hosts").write_text(f"{HOST_ALIAS} {kind} {body}\n")
 
 
 def multi(bundle: Path) -> None:
@@ -156,13 +182,16 @@ def lay(bundle: Path, ref: str) -> list[str]:
     vfs = env(bundle, VFS, "vfs", "Dockerfile")
     pinned(vfs / "Dockerfile", ref)
     shutil.copy(key.with_suffix(".pub"), vfs / "authorized_keys")
+    host_key(vfs, key.parent)
     dockerfile = vfs / "Dockerfile"
     head, cmd = dockerfile.read_text().rsplit("CMD ", 1)
     dockerfile.write_text(
         f"{head}COPY authorized_keys /app/authorized_keys\n"
+        "COPY --chmod=0600 host_key /app/host_key\n"
         f"ENV VFS_SERVICES='{SERVICES}' \\\n"
         f"    VFS_SSH_PORT={SSH_PORT} \\\n"
-        "    VFS_SSH_AUTHORIZED_KEYS=/app/authorized_keys\n"
+        "    VFS_SSH_AUTHORIZED_KEYS=/app/authorized_keys \\\n"
+        "    VFS_SSH_HOST_KEY=/app/host_key\n"
         f"CMD {cmd}"
     )
     for service in OURS.values():

@@ -815,6 +815,13 @@ class Linear(Service):
         ID; createdAt and updatedAt a date or a span back such as -P2D.
         Long descriptions are cut; linear_get_issue has the whole."""
         issues = await self.under_teams("issues")
+        if not includeArchived:
+            seeded = self.published.get("issues", {})
+            issues = [
+                i
+                for i in issues
+                if not (seeded.get(i["id"]) or {}).get("is_archived")
+            ]
         rank: dict[str, int] = {}
         if query:
             whole = IDENTIFIER.fullmatch(query.strip())

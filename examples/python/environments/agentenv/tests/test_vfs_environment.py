@@ -38,13 +38,14 @@ from agentenv_protocol.client import (
     invoke_extension,
     reset_data,
 )
-from agentenv_protocol.types import FileWithBytes
+from agentenv_protocol.types import FileWithBytes, FileWithUri
 from constants import ACTING_USER, CLOCK, LOGIN, SNAPSHOT
 from daemon import Daemon
 from mcp.server.fastmcp import Context, FastMCP
 from services import GATEWAY_TOOLS
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from starlette.types import ASGIApp
 from vfs_environment import VFSEnvironment
 
 MIRAGE_PYTHON = os.environ.get(
@@ -91,7 +92,7 @@ def free_port() -> int:
 
 
 @asynccontextmanager
-async def served(app: object) -> AsyncIterator[str]:
+async def served(app: ASGIApp) -> AsyncIterator[str]:
     port = free_port()
     config = uvicorn.Config(app, port=port, log_level="warning")
     server = uvicorn.Server(config)
@@ -201,6 +202,34 @@ async def test_data_add_and_get_carry_the_acting_users_files(env: str) -> None:
         DATA_OBJECTS_EXTENSION_URI: {"path": "inbox/seed.txt"}
     }
     assert base64.b64decode(part.file.bytes) == b"seed\n"
+
+
+async def test_data_add_reads_a_file_part_at_a_uri(
+    env: str, tmp_path: Path
+) -> None:
+    await extension(env, ACTING_USER, {"user_email": USER})
+    source = tmp_path / "seed.txt"
+    source.write_bytes(b"from a uri\n")
+    marker = {DATA_OBJECTS_EXTENSION_URI: {"path": "inbox/uri.txt"}}
+
+    await add_data(
+        env, [FilePart(file=FileWithUri(uri=source.as_uri()), metadata=marker)]
+    )
+
+    assert await shell(env, "cat /inbox/uri.txt") == "from a uri"
+
+
+async def test_data_get_keeps_a_newline_in_a_file_name(env: str) -> None:
+    await extension(env, ACTING_USER, {"user_email": USER})
+    await shell(env, "mkdir /inbox; echo two > \"$(printf '/inbox/a\\nb')\"")
+
+    got = await get_data(env, paths=["inbox"])
+
+    [part] = got.parts
+    assert part.metadata == {
+        DATA_OBJECTS_EXTENSION_URI: {"path": "inbox/a\nb"}
+    }
+    assert base64.b64decode(part.file.bytes) == b"two\n"
 
 
 async def test_data_get_and_add_carry_the_acting_users_workspace_as_a_snapshot(

@@ -24,6 +24,7 @@ def main() -> None:
         settings.mirage_python,
         ssh_port=settings.ssh_port,
         authorized_keys=settings.ssh_authorized_keys,
+        host_key=settings.ssh_host_key,
     ) as daemon:
         env = VFSEnvironment(daemon, settings.gateway_url, settings.services)
         if settings.ssh_port is not None:

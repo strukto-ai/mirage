@@ -70,6 +70,7 @@ The benchmark's other servers stay. Slack and Gmail have to for now, as the task
 | `VFS_SERVICES`            | `[]`                                 | the services on Mirage's mocks, a JSON list                                                                                                      |
 | `VFS_SSH_PORT`            | unset: no SSH                        | where the daemon serves SSH, a workspace's id as the login name, and the env answers `GET /mirage/login` with the acting user's workspace and it |
 | `VFS_SSH_AUTHORIZED_KEYS` | unset                                | the public keys that SSH server takes, a file; needed with `VFS_SSH_PORT`                                                                        |
+| `VFS_SSH_HOST_KEY`        | unset                                | the private host key that SSH server answers with, a file, for an agent to pin; unset, the daemon mints one at each start                        |
 
 ## Deploy
 
@@ -116,7 +117,9 @@ cd path/to/cooperation-bench
 agent-env run . --task rz-h02-vfs --agent codex-mirage --model gpt-6.2-sol
 ```
 
-`--ref` is the Mirage the images build, on GitHub; it defaults to this checkout's commit, which has to be pushed. The agent gets a key pair of its own on the first run, kept in `agents/codex-mirage`. A variant refuses a published prompt that no longer names a tool it renames.
+`--ref` is the Mirage the images build, on GitHub; it defaults to this checkout's commit, which has to be pushed. The agent gets a key pair of its own on the first run, kept in `agents/codex-mirage`. Each run of `bundle.py` gives the vfs env an SSH host key and the agent a `known_hosts` that trusts it and no other. A variant refuses a published prompt that no longer names a tool it renames.
+
+Codex starts again for each turn (`codex exec`, then `codex exec resume`), and each start logs in: the login brings the acting user's workspace onto the gateway's clock, and the session's clock runs on from there at real speed. Each task moves the gateway's clock only before its prompt (the rewind and the warmups) and after it (the clock stop), so the two agree while the solver works. Mirage can't move a running workspace's clock, so a gateway that moved its clock during a turn would leave that turn's clock behind.
 
 ## Test
 

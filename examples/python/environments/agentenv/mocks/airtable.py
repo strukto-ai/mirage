@@ -38,6 +38,10 @@ DATES = {
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 USER = re.compile(r"usr[A-Za-z0-9]{14}")
 SELECTS = ("singleSelect", "multipleSelects")
+# The fields whose cell holds several values, and the filters that ask
+# which of them it holds.
+MULTIPLE = ("multipleSelects", "multipleCollaborators", "multipleRecordLinks")
+MEMBERSHIP = ("isAnyOf", "hasAnyOf", "hasAllOf", "isNoneOf")
 COLLABORATORS = ("singleCollaborator", "multipleCollaborators")
 # What the benchmark's Airtable server searches, and how it reads a search.
 SEARCHABLE = {
@@ -94,8 +98,64 @@ def literal(value: Any) -> str:
     return f"'{text}'"
 
 
+def held(value: Any) -> list[str]:
+    """What a multi-valued cell holds: each option's name, each linked
+    record's ID, each person's ID.
+
+    Args:
+        value (Any): the cell, as Airtable's API answers it.
+    """
+    rows = (
+        [] if value is None else value if isinstance(value, list) else [value]
+    )
+    return [str(r["id"]) if isinstance(r, dict) else str(r) for r in rows]
+
+
+def members(fields: list[dict], records: list[dict]) -> dict[str, dict]:
+    """What each record holds in each multi-valued field, by the field's
+    ID and by its name.
+
+    Args:
+        fields (list[dict]): the table's fields.
+        records (list[dict]): every record, as Airtable's API answers it.
+    """
+    found: dict[str, dict] = {}
+    for field in fields:
+        if field["type"] in MULTIPLE:
+            cells = {
+                r["id"]: held(r["fields"].get(field["name"])) for r in records
+            }
+            found[field["id"]] = found[field["name"]] = cells
+    return found
+
+
+def membership(operator: str, cells: dict[str, list[str]], wanted: set) -> str:
+    """The formula of a membership filter on a multi-valued field: the
+    records it keeps, by ID, as the benchmark's server picks them from
+    what each cell holds rather than from the cell's text.
+
+    Args:
+        operator (str): ``isAnyOf``, ``hasAnyOf``, ``hasAllOf`` or
+            ``isNoneOf``.
+        cells (dict[str, list[str]]): what each record holds, by its ID.
+        wanted (set): the values the filter names.
+    """
+    if operator == "hasAllOf":
+        kept = [r for r, got in cells.items() if wanted <= set(got)]
+    else:
+        hit = {r for r, got in cells.items() if wanted & set(got)}
+        none = operator == "isNoneOf"
+        kept = [r for r in cells if (r in hit) != none]
+    if not kept:
+        return "FALSE()"
+    return f"OR({', '.join(f'RECORD_ID() = {literal(r)}' for r in kept)})"
+
+
 def formula(
-    node: dict, names: dict[str, str], today: date | None = None
+    node: dict,
+    names: dict[str, str],
+    today: date | None = None,
+    cells: dict[str, dict] | None = None,
 ) -> str:
     """The formula of a filter.
 
@@ -107,10 +167,14 @@ def formula(
         names (dict[str, str]): each select option's name by its ID.
         today (date | None): the world's date in the env's zone, which an
             ``isWithin`` window counts from.
+        cells (dict[str, dict] | None): what each record holds in each
+            multi-valued field, by ``members``.
     """
     operator, operands = node.get("operator", "and"), node["operands"]
     if operator in ("and", "or"):
-        parts = ", ".join(formula(part, names, today) for part in operands)
+        parts = ", ".join(
+            formula(part, names, today, cells) for part in operands
+        )
         return f"{operator.upper()}({parts})"
     field, value = "{" + operands[0] + "}", (*operands, "")[1]
     if operator == "isWithin":
@@ -120,6 +184,9 @@ def formula(
     if isinstance(value, dict):
         value = value.get("exactDate", "")
     values = value if isinstance(value, list) else [value]
+    if operator in MEMBERSHIP and operands[0] in (cells or {}):
+        wanted = {str(names.get(str(v), v)) for v in values}
+        return membership(operator, (cells or {})[operands[0]], wanted)
     spelled = [literal(names.get(str(v), v)) for v in values]
     if operator in DATES and DATE.match(str(value)):
         return DATES[operator].format(field, spelled[0])
@@ -163,7 +230,7 @@ def cell(field: dict, value: Any) -> Any:
         field (dict): the field.
         value (Any): the value as the benchmark publishes it.
     """
-    if value in (None, "", [], False):
+    if value is None or value == "" or value == [] or value is False:
         return None
     kind = field["type"]
     if kind in ("singleCollaborator", "multipleCollaborators"):
@@ -172,6 +239,9 @@ def cell(field: dict, value: Any) -> Any:
         return people[0] if kind == "singleCollaborator" else people
     if kind == "singleSelect":
         return value["name"] if isinstance(value, dict) else value
+    if kind == "multipleSelects":
+        rows = value if isinstance(value, list) else [value]
+        return [r["name"] if isinstance(r, dict) else r for r in rows]
     if kind in ("currency", "number"):
         return float(value)
     if kind == "checkbox":
@@ -204,10 +274,15 @@ def options(field: dict, values: list[Any]) -> dict:
         values (list[Any]): its cells.
     """
     kind = field["type"]
-    if kind == "singleSelect":
-        choices = list(field["options"].get("choices", []))
+    if kind in SELECTS:
+        choices = list((field.get("options") or {}).get("choices", []))
         known = {choice["name"] for choice in choices}
-        for name in dict.fromkeys(values):
+        used = (
+            name
+            for value in values
+            for name in (value if isinstance(value, list) else [value])
+        )
+        for name in dict.fromkeys(used):
             if name is not None and name not in known:
                 choice_id = f"sel{len(choices):014d}"
                 choices.append({"id": choice_id, "name": name})
@@ -643,8 +718,15 @@ class Airtable(Service):
             for field in table["fields"]
             for choice in field.get("options", {}).get("choices", [])
         }
+        cells = (
+            members(found["fields"], await self.every(baseId, found["id"]))
+            if filters and any(f["type"] in MULTIPLE for f in found["fields"])
+            else {}
+        )
         asked = (
-            [formula(filters, names, await self.today())] if filters else []
+            [formula(filters, names, await self.today(), cells)]
+            if filters
+            else []
         )
         if recordIds:
             ids = ", ".join(f"RECORD_ID() = {literal(r)}" for r in recordIds)

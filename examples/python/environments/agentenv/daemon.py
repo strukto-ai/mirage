@@ -14,6 +14,7 @@
 
 import base64
 import json
+import logging
 import os
 import secrets
 import subprocess
@@ -25,6 +26,8 @@ from contextlib import contextmanager
 
 import httpx
 from constants import DAEMON_PORT, DOCUMENTS, SNAPSHOT, STARTUP_SECONDS
+
+logger = logging.getLogger(__name__)
 
 
 class Daemon:
@@ -50,6 +53,7 @@ class Daemon:
         port: int = DAEMON_PORT,
         ssh_port: int | None = None,
         authorized_keys: str | None = None,
+        host_key: str | None = None,
     ) -> Iterator["Daemon"]:
         """Run a Mirage daemon on a loopback ``port`` while the context
         lasts, in a home and with a token of its own. It never exits
@@ -64,6 +68,8 @@ class Daemon:
                 it serves none.
             authorized_keys (str | None): the file of public keys its
                 SSH server takes.
+            host_key (str | None): the private host key its SSH server
+                answers with; unset, it mints one in its home.
         """
         token = secrets.token_hex(16)
         url = f"http://127.0.0.1:{port}"
@@ -74,6 +80,11 @@ class Daemon:
                 "MIRAGE_SSH_PORT": str(ssh_port),
                 "MIRAGE_SSH_HOST": "0.0.0.0",
                 "MIRAGE_SSH_AUTHORIZED_KEYS": authorized_keys or "",
+                **(
+                    {"MIRAGE_SSH_HOST_KEY_FILE": host_key}
+                    if host_key is not None
+                    else {}
+                ),
             }
         )
         with tempfile.TemporaryDirectory(prefix="mirage-") as home:
@@ -123,7 +134,8 @@ class Daemon:
         """
         try:
             return httpx.get(f"{url}/v1/health").is_success
-        except httpx.TransportError:
+        except httpx.TransportError as exc:
+            logger.debug("no Mirage daemon answered at %s yet (%s)", url, exc)
             return False
 
     @staticmethod

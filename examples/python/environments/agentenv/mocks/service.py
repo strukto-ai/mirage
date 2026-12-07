@@ -13,15 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-import base64
 import json
 import logging
 from abc import abstractmethod
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, ClassVar
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -37,30 +34,13 @@ from agentenv_protocol import (
 from clock import GatewayClock
 from constants import ACTING_USER, CLOCK
 from mocks.mock import Mock
+from parts import content
 from services import key
 
 logger = logging.getLogger(__name__)
 
 # How often the mock's clock is checked against the gateway's.
 CLOCK_SECONDS = 5.0
-
-
-async def content(part: FilePart) -> bytes:
-    """The bytes of a file part, which are inline or at a URL.
-
-    Args:
-        part (FilePart): the part agent-env hands over.
-    """
-    inline = getattr(part.file, "bytes", None)
-    if inline is not None:
-        return base64.b64decode(inline)
-    url = urlparse(part.file.uri)
-    if url.scheme not in ("http", "https"):
-        return Path(url.path).read_bytes()
-    async with httpx.AsyncClient() as http:
-        response = await http.get(part.file.uri)
-    response.raise_for_status()
-    return response.content
 
 
 def wire_time(value: str | None, zone: str | None) -> str | None:
@@ -250,10 +230,20 @@ class Service(AgentEnvEnvironment):
                 await self.load(part.data)
             elif isinstance(part, FilePart):
                 await self.load(self.parse(await content(part)))
-            self.mark = None
+        await self.retime()
 
     @reset_data
     async def reset(self) -> None:
         """Forget the company's data."""
         await self.load({})
+        await self.retime()
+
+    async def retime(self) -> None:
+        """Put the mock back on the gateway's clock, which a load sets
+        back to the host's, before the next call can write; a gateway that
+        does not answer is left to the next ``follow`` round."""
         self.mark = None
+        try:
+            await self.tick()
+        except httpx.HTTPError as exc:
+            logger.debug("the gateway's clock did not answer (%s)", exc)

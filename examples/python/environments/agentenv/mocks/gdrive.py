@@ -151,6 +151,7 @@ class GDrive(Google):
         self.names: dict[str, str] = {}
         self.published: dict[str, dict] = {}
         self.texts: dict[str, tuple[str, str]] = {}
+        self.lengths: dict[str, int] = {}
         self.root: str | None = None
 
     async def ready(self) -> None:
@@ -178,6 +179,11 @@ class GDrive(Google):
         }
         self.published = {f["id"]: f for f in data.get("drive_files", [])}
         contents = data.get("contents", {})
+        self.lengths = {
+            f["id"]: len(contents[f["content_path"]])
+            for f in data.get("drive_files", [])
+            if f.get("content_path") in contents
+        }
         self.texts = {
             f["id"]: (
                 f["modified_time"],
@@ -261,13 +267,11 @@ class GDrive(Google):
             )
         seeded = self.published.get(file["id"])
         native = file["mimeType"].startswith(NATIVE)
-        size = (
-            seeded.get("size")
-            if seeded
-            else None
-            if native
-            else file.get("size")
-        )
+        loaded = self.lengths.get(file["id"], 0)
+        if seeded and (native or str(file.get("size")) == str(loaded)):
+            size = seeded.get("size")
+        else:
+            size = None if native else file.get("size")
         top = ("root", self.root)
         row = {
             "id": file["id"],
@@ -298,12 +302,7 @@ class GDrive(Google):
             if seeded
             else file.get("webViewLink"),
             "iconLink": seeded.get("icon_link") if seeded else None,
-            "description": (
-                seeded.get("description")
-                if seeded
-                else file.get("description")
-            )
-            or None,
+            "description": file.get("description") or None,
         }
         return {k: v for k, v in row.items() if v is not None}
 

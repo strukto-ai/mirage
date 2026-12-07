@@ -32,3 +32,17 @@ def test_ssh_takes_its_port_and_keys_together(
         2222,
         "/app/authorized_keys",
     )
+
+
+def test_an_ssh_host_key_needs_the_ssh_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VFS_MIRAGE_PYTHON", "python3")
+    monkeypatch.setenv("VFS_SSH_HOST_KEY", "/app/host_key")
+    with pytest.raises(ValidationError, match="needs VFS_SSH_PORT"):
+        Settings(_env_file=None)
+
+    monkeypatch.setenv("VFS_SSH_PORT", "2222")
+    monkeypatch.setenv("VFS_SSH_AUTHORIZED_KEYS", "/app/authorized_keys")
+
+    assert Settings(_env_file=None).ssh_host_key == "/app/host_key"

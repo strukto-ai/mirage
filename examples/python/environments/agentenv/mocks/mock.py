@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import logging
 import os
 import subprocess
 import tempfile
@@ -21,9 +22,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+import anyio
 import httpx
 from constants import STARTUP_SECONDS
 from services import GOOGLE_KEY, MOCK_PORT
+
+logger = logging.getLogger(__name__)
 
 # Where the image keeps the mocks: integ/ of the Mirage repo.
 MOCKS = Path(os.environ.get("MIRAGE_MOCKS", "/mocks"))
@@ -100,7 +104,8 @@ class Mock:
         """
         try:
             return httpx.get(f"{url}/_kit/health").is_success
-        except httpx.TransportError:
+        except httpx.TransportError as exc:
+            logger.debug("no mock answered at %s yet (%s)", url, exc)
             return False
 
     async def load(self, fixture: dict) -> None:
@@ -111,7 +116,8 @@ class Mock:
         """
         if self.fixtures is None:
             raise ValueError("another env runs this mock and loads its data")
-        (self.fixtures / "company.json").write_text(json.dumps(fixture))
+        path = anyio.Path(self.fixtures / "company.json")
+        await path.write_text(json.dumps(fixture))
         response = await self.http.post("/reset", json={"fixture": "company"})
         response.raise_for_status()
 

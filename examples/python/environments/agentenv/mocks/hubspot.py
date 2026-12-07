@@ -529,7 +529,7 @@ class HubSpot(Service):
         those ownerIds names."""
         rows = await self.owners()
         words = searchQuery.lower()
-        wanted = {str(i) for i in ownerIds or []}
+        wanted = {str(self.owner(i)) for i in ownerIds or []}
         found = [
             row
             for row in rows

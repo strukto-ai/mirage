@@ -36,6 +36,9 @@ class Settings(BaseSettings):
         ssh_authorized_keys (str | None): the file of public keys that
             SSH server takes (``VFS_SSH_AUTHORIZED_KEYS``), needed with
             ``ssh_port``.
+        ssh_host_key (str | None): the private host key that SSH server
+            answers with (``VFS_SSH_HOST_KEY``), so an agent can pin it;
+            unset, the daemon mints one of its own at each start.
     """
 
     model_config = SettingsConfigDict(
@@ -47,6 +50,7 @@ class Settings(BaseSettings):
     services: list[Literal["linear", "airtable", "hubspot", "gdrive"]] = []
     ssh_port: int | None = None
     ssh_authorized_keys: str | None = None
+    ssh_host_key: str | None = None
 
     @model_validator(mode="after")
     def _keys_with_port(self) -> "Settings":
@@ -54,4 +58,6 @@ class Settings(BaseSettings):
             raise ValueError(
                 "VFS_SSH_PORT and VFS_SSH_AUTHORIZED_KEYS go together"
             )
+        if self.ssh_host_key is not None and self.ssh_port is None:
+            raise ValueError("VFS_SSH_HOST_KEY needs VFS_SSH_PORT")
         return self

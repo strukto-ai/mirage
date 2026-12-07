@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssh-client 
 COPY --chmod=0755 mirage-ssh /usr/local/bin/mirage-ssh
 COPY --chown=agent:agent environments.toml /home/agent/.codex/environments.toml
 COPY --chown=agent:agent --chmod=0600 agent_key /home/agent/mirage_key
+COPY --chown=agent:agent known_hosts /home/agent/mirage_known_hosts
 ENV CODEX_WORKSPACE_DIR=/
 # The SDK's peer_agents tools as the stock agent has them, and no other MCP server: the company is reached through the
 # workspace's commands instead of the env gateway's MCP tools.

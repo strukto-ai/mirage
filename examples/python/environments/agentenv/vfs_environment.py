@@ -38,6 +38,7 @@ from constants import ACTING_USER, CLOCK, LOGIN, SKILL_LEAD, SNAPSHOT
 from daemon import Daemon
 from mcp.types import CallToolResult, TextContent
 from mirage_workspace import MirageWorkspace
+from parts import content
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -180,9 +181,7 @@ class VFSEnvironment(AgentEnvEnvironment):
         """
         user = self.user()
         for part in parts:
-            if not isinstance(part, FilePart) or not isinstance(
-                part.file, FileWithBytes
-            ):
+            if not isinstance(part, FilePart):
                 continue
             marker = (part.metadata or {}).get(DATA_OBJECTS_EXTENSION_URI)
             if marker is not None:
@@ -192,10 +191,10 @@ class VFSEnvironment(AgentEnvEnvironment):
                 await self.daemon.shell(
                     workspace_id, f"mkdir -p {shlex.quote(parent)}"
                 )
-                await self.daemon.write(workspace_id, path, part.file.bytes)
+                data = base64.b64encode(await content(part)).decode()
+                await self.daemon.write(workspace_id, path, data)
             elif part.file.mimeType == SNAPSHOT:
-                tar = base64.b64decode(part.file.bytes)
-                await self.workspace.load(user, tar)
+                await self.workspace.load(user, await content(part))
 
     @get_data
     async def get(self, paths: list[str] | None = None) -> list:
@@ -218,11 +217,12 @@ class VFSEnvironment(AgentEnvEnvironment):
         for path in paths:
             found = await self.daemon.shell(
                 workspace_id,
-                f"find {shlex.quote('/' + path.lstrip('/'))} -type f",
+                f"find {shlex.quote('/' + path.lstrip('/'))} -type f -print0",
             )
-            for line in found["stdout"].splitlines():
-                data = await self.daemon.read(workspace_id, line)
-                parts.append(file_part(line, data))
+            for name in found["stdout"].split("\0"):
+                if name:
+                    data = await self.daemon.read(workspace_id, name)
+                    parts.append(file_part(name, data))
         return parts or [DataPart(data={})]
 
     @reset_data

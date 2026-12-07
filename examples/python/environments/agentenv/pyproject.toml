@@ -4,6 +4,7 @@ version = "0.0.0"
 requires-python = ">=3.12"
 dependencies = [
   "agentenv-framework-protocol==0.1.690",
+  "anyio>=4.16",
   "asyncpg>=0.32.0",
   "httpx",
   "mcp>=1.25,<2",
@@ -20,7 +21,7 @@ package = false
 
 [tool.pytest.ini_options]
 addopts = "-q"
-pythonpath = ["."]
+pythonpath = [".", "coopbench"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "module"

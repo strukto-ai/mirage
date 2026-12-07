@@ -18,17 +18,20 @@ import zipfile
 from datetime import date
 
 import pytest
-from agentenv_protocol import EnvironmentTool
+from agentenv_protocol import DataPart, EnvironmentTool
 from clock import GatewayClock
 from mirage_workspace import MirageWorkspace
 from mocks import hubspot_pipelines, roster
 from mocks import linear_wire as wire
 from mocks.airtable import (
     Airtable,
+    cell,
     choices_of,
     decode_offset,
     encode_offset,
     formula,
+    members,
+    options,
     ranked,
     rendered,
     search_tokens,
@@ -132,19 +135,27 @@ def test_a_person_gets_hubspots_own_name_properties():
     }
 
 
+async def july_fifth() -> str:
+    return "2026-07-05T10:00:00-05:00"
+
+
 async def test_a_span_counts_back_from_the_worlds_time(monkeypatch):
     linear = Linear(mock=None)
-
-    async def now():
-        return "2026-07-05T10:00:00-05:00"
-
-    monkeypatch.setattr(linear.clock, "now", now)
+    monkeypatch.setattr(linear.clock, "now", july_fifth)
     assert (await linear.since("-P2D")).isoformat() == (
         "2026-07-03T10:00:00-05:00"
     )
     assert (await linear.since("2026-07-01")).isoformat() == (
         "2026-07-01T00:00:00+00:00"
     )
+
+
+def leaf(operator: str, field: str, value: list) -> dict:
+    return {"operator": operator, "operands": [field, value]}
+
+
+def stub_row(issue: dict, view: None, detail: bool) -> dict:
+    return {"id": issue["id"], "description": ""}
 
 
 def published(**file):
@@ -439,6 +450,154 @@ def test_a_drive_read_of_part_of_a_file_carries_its_paging():
         "text": "cde",
     }
     assert indexed(b"Rent\x00 roll", "text/plain") == "Rent roll"
+
+
+def test_a_drive_file_shows_its_own_description_and_a_size_its_bytes_keep():
+    drive = GDrive(mock=None)
+    drive.published = {"f1": published(size=999, description="old")}
+    drive.lengths = {"f1": 4}
+    file = {
+        "id": "f1",
+        "name": "Lease",
+        "mimeType": "text/plain",
+        "size": "4",
+        "description": "new",
+    }
+
+    assert drive.shown(file)["description"] == "new"
+    assert drive.shown(file)["size"] == "999"
+    assert drive.shown({**file, "size": "12"})["size"] == "12"
+    assert "description" not in drive.shown({**file, "description": ""})
+
+
+async def test_a_hubspot_owner_is_found_by_the_slug_the_data_names(
+    monkeypatch,
+):
+    hubspot = HubSpot(mock=None)
+    hubspot.ids = {"owner:owner_ana": "81"}
+    rows = [
+        {"id": "81", "firstName": "Ana", "lastName": "Ruiz", "email": "a@x"},
+        {"id": "82", "firstName": "Ben", "lastName": "Ode", "email": "b@x"},
+    ]
+
+    async def owners():
+        return rows
+
+    monkeypatch.setattr(hubspot, "owners", owners)
+    found = await hubspot.search_owners(ownerIds=["owner_ana"])
+    numbered = await hubspot.search_owners(ownerIds=[82])
+
+    assert [o["ownerId"] for o in found["owners"]] == [81]
+    assert [o["ownerId"] for o in numbered["owners"]] == [82]
+
+
+async def test_a_linear_listing_leaves_out_an_archived_issue_unless_asked(
+    monkeypatch,
+):
+    linear = Linear(mock=None)
+    linear.published = {
+        "issues": {"u1": {"is_archived": True}, "u2": {"is_archived": False}}
+    }
+    issues = [
+        {"id": u, "updatedAt": f"2026-07-0{n}T00:00:00Z", "priority": 0}
+        for n, u in ((1, "u1"), (2, "u2"), (3, "u3"))
+    ]
+
+    async def under_teams(kind):
+        return issues
+
+    async def view():
+        return None
+
+    monkeypatch.setattr(linear, "under_teams", under_teams)
+    monkeypatch.setattr(linear, "view", view)
+    monkeypatch.setattr(linear, "row", stub_row)
+    kept = await linear.linear_list_issues()
+    every = await linear.linear_list_issues(includeArchived=True)
+
+    assert [i["id"] for i in kept["issues"]] == ["u3", "u2"]
+    assert [i["id"] for i in every["issues"]] == ["u3", "u2", "u1"]
+
+
+async def test_a_load_and_a_reset_put_the_mock_back_on_the_gateways_clock(
+    monkeypatch,
+):
+    linear = Linear(mock=None)
+    linear.mark = (1.0, 2.0)
+    seen = []
+
+    async def load(data):
+        seen.append(("load", data))
+
+    async def tick():
+        seen.append(("tick", linear.mark))
+
+    monkeypatch.setattr(linear, "load", load)
+    monkeypatch.setattr(linear, "tick", tick)
+    await linear.add([DataPart(data={"issues": []})])
+    await linear.reset()
+
+    assert seen == [
+        ("load", {"issues": []}),
+        ("tick", None),
+        ("load", {}),
+        ("tick", None),
+    ]
+
+
+def test_an_airtable_load_keeps_a_zero_and_a_multiple_selection():
+    number = {"type": "number"}
+    picks = {
+        "type": "multipleSelects",
+        "options": {"choices": [{"id": "selA", "name": "backend"}]},
+    }
+    held = [cell(picks, ["backend", "infra"]), cell(picks, [{"name": "ux"}])]
+
+    assert cell(number, 0) == 0.0
+    assert cell(number, None) is None
+    assert cell({"type": "checkbox"}, False) is None
+    assert held == [["backend", "infra"], ["ux"]]
+    assert options(picks, [*held, None]) == {
+        "choices": [
+            {"id": "selA", "name": "backend"},
+            {"id": "sel00000000000001", "name": "infra"},
+            {"id": "sel00000000000002", "name": "ux"},
+        ]
+    }
+
+
+def test_an_airtable_membership_filter_reads_what_each_cell_holds():
+    fields = [
+        {"id": "fldL", "name": "Blocks", "type": "multipleRecordLinks"},
+        {"id": "fldT", "name": "Tags", "type": "multipleSelects"},
+        {"id": "fldN", "name": "Name", "type": "singleLineText"},
+    ]
+    records = [
+        {"id": "rec1", "fields": {"Blocks": ["recA", "recB"], "Tags": ["x"]}},
+        {"id": "rec2", "fields": {"Blocks": ["recC"]}},
+        {"id": "rec3", "fields": {}},
+    ]
+    cells = members(fields, records)
+
+    assert set(cells) == {"fldL", "Blocks", "fldT", "Tags"}
+    assert formula(leaf("hasAnyOf", "fldL", ["recB"]), {}, None, cells) == (
+        "OR(RECORD_ID() = 'rec1')"
+    )
+    assert formula(leaf("isNoneOf", "fldL", ["recB"]), {}, None, cells) == (
+        "OR(RECORD_ID() = 'rec2', RECORD_ID() = 'rec3')"
+    )
+    assert formula(
+        leaf("hasAllOf", "Blocks", ["recA", "recB"]), {}, None, cells
+    ) == ("OR(RECORD_ID() = 'rec1')")
+    assert formula(
+        leaf("hasAnyOf", "fldT", ["selX"]), {"selX": "x"}, None, cells
+    ) == ("OR(RECORD_ID() = 'rec1')")
+    assert formula(leaf("hasAnyOf", "fldL", ["recZ"]), {}, None, cells) == (
+        "FALSE()"
+    )
+    assert formula(leaf("isAnyOf", "fldN", ["a"]), {}, None, cells) == (
+        "OR({fldN} = 'a')"
+    )
 
 
 def test_an_airtable_cursor_counts_the_records_before_its_page():
