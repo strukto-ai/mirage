@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -24,17 +25,31 @@ from mocks.notice import (
     body,
     sender_name,
     shared_link,
+    snippet,
     subject,
 )
-from sqlalchemy import text
+from sqlalchemy import (
+    Column,
+    MetaData,
+    String,
+    Table,
+    Text,
+    create_engine,
+    select,
+    text,
+)
 from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.orm import Session
 
 SHEET = "application/vnd.google-apps.spreadsheet"
+DOC = "application/vnd.google-apps.document"
+FOLDER = "application/vnd.google-apps.folder"
 # When a real share email in May 2025 was sent: its link's ts, in hex.
 SENT = datetime(2025, 5, 17, 23, 55, 57, tzinfo=UTC)
 TRACKER = Share(
     actor="brooke.phillips@starpm.com",
     grantee="alicia.vega@starpm.com",
+    role="writer",
     title="Availability tracker",
     mime_type=SHEET,
     link="https://docs.google.com/spreadsheets/d/S1/edit",
@@ -54,7 +69,7 @@ class Notification:
 
 @dataclass
 class Clock:
-    provider: object = None
+    provider: Callable[[], datetime] | None = None
     tokens: list = field(default_factory=list)
 
     def set_now_provider(self, provider):
@@ -71,8 +86,28 @@ class WorkspaceUnavailable(RuntimeError):
     pass
 
 
+# The two tables of the benchmark's Gmail a delivery writes a preview to.
+TABLES = MetaData()
+MESSAGES = Table(
+    "gmail_messages",
+    TABLES,
+    Column("id", String, primary_key=True),
+    Column("thread_id", String),
+    Column("snippet", Text),
+)
+THREADS = Table(
+    "gmail_threads",
+    TABLES,
+    Column("id", String, primary_key=True),
+    Column("snippet", Text),
+)
+
+
 def stand_in_mail(clock: Clock, delivered: list) -> SimpleNamespace:
     class Mailbox:
+        messages = MESSAGES
+        threads = THREADS
+
         def __init__(self, engine, *, component):
             assert component == "gdrive"
 
@@ -83,7 +118,22 @@ def stand_in_mail(clock: Clock, delivered: list) -> SimpleNamespace:
 
         def deliver(self, session, notification, recipients):
             delivered.append((notification, recipients, clock.provider()))
-            return SimpleNamespace(delivered=list(recipients))
+            ids = [f"m{n}" for n, _ in enumerate(recipients)]
+            for message_id in ids:
+                thread = f"t-{message_id}"
+                session.execute(
+                    THREADS.insert().values(
+                        id=thread, snippet=notification.body
+                    )
+                )
+                session.execute(
+                    MESSAGES.insert().values(
+                        id=message_id,
+                        thread_id=thread,
+                        snippet=notification.body,
+                    )
+                )
+            return SimpleNamespace(delivered=list(recipients), message_ids=ids)
 
     return SimpleNamespace(
         Mailbox=Mailbox,
@@ -116,7 +166,7 @@ def stand_in_mail(clock: Clock, delivered: list) -> SimpleNamespace:
 def test_a_share_email_is_named_as_drive_names_the_files_kind(
     mime_type, noun, product
 ):
-    share = Share("a@x", "b@x", "Lease", mime_type, "https://x")
+    share = Share("a@x", "b@x", "writer", "Lease", mime_type, "https://x")
 
     assert subject(share) == f'{noun} shared with you: "Lease"'
     assert sender_name("Ana Ruiz", share) == f"Ana Ruiz (via {product})"
@@ -161,12 +211,80 @@ def test_a_share_emails_link_trades_the_files_usp_for_sharing(link, shared):
     assert shared_link(link, SENT) == shared
 
 
+@pytest.mark.parametrize(
+    "share, name, preview",
+    [
+        (
+            Share(
+                "ruth.okonkwo@starpm.com",
+                "b@x",
+                "writer",
+                "Agent Memory Panelist",
+                DOC,
+                "https://x",
+            ),
+            "Ruth Okonkwo",
+            "Ruth Okonkwo shared a document Ruth Okonkwo"
+            " (ruth.okonkwo@starpm.com) has invited you to edit the following"
+            " document: Agent Memory Panelist Open Does this item look"
+            " suspicious? Block sender Google LLC,",
+        ),
+        (
+            Share(
+                "m.delgado@starpm.com",
+                "b@x",
+                "writer",
+                "Kumo Letterhead",
+                DOC,
+                "https://x",
+            ),
+            "Maria Delgado",
+            "Maria Delgado shared a document Maria Delgado"
+            " (m.delgado@starpm.com) has invited you to edit the following"
+            " document: Kumo Letterhead Open Does this item look suspicious?"
+            " Block sender Google LLC, 1600",
+        ),
+    ],
+)
+def test_a_share_emails_preview_is_its_html_parts_text_cut_at_a_word(
+    share, name, preview
+):
+    assert snippet(share, name) == preview
+
+
+@pytest.mark.parametrize(
+    "role, mime_type, invited",
+    [
+        ("commenter", DOC, "to comment on the following document:"),
+        ("reader", DOC, "to view the following document:"),
+        ("reader", FOLDER, "to view the following shared folder:"),
+        ("writer", FOLDER, "to contribute to the following shared folder:"),
+    ],
+)
+def test_a_share_emails_preview_says_what_the_role_lets_one_do(
+    role, mime_type, invited
+):
+    share = Share("a@x", "b@x", role, "Lease", mime_type, "https://x")
+
+    assert invited in snippet(share, "Ana")
+
+
 def test_a_share_lands_from_drive_with_reply_to_the_sharer_on_the_worlds_clock():
     clock, delivered = Clock(), []
-    engine = SimpleNamespace(sync_engine=object())
-    notices = Notices(engine, stand_in_mail(clock, delivered), clock)
+    engine = create_engine("sqlite://")
+    TABLES.create_all(engine)
+    notices = Notices(
+        SimpleNamespace(sync_engine=engine),
+        stand_in_mail(clock, delivered),
+        clock,
+    )
 
-    landed = notices.write(object(), TRACKER, SENT)
+    with Session(engine) as session:
+        landed = notices.write(session, TRACKER, SENT)
+        previews = session.execute(
+            select(MESSAGES.c.snippet).union_all(select(THREADS.c.snippet))
+        ).scalars()
+        assert set(previews) == {snippet(TRACKER, "Brooke Anne Phillips")}
 
     notification, recipients, now = delivered[0]
     assert landed == ["alicia.vega@starpm.com"]
@@ -220,5 +338,13 @@ async def test_a_gmail_that_cannot_take_a_share_costs_the_email_not_the_share(
 
 def test_outside_an_env_no_gmail_is_written_to(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    assert Notices.opened() is None
+
+
+def test_an_env_laid_without_the_benchmarks_mail_writes_no_email(
+    monkeypatch,
+):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db:5432/agentenv")
 
     assert Notices.opened() is None

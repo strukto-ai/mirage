@@ -21,6 +21,7 @@ from types import ModuleType
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from mocks.roster import database
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -41,6 +42,7 @@ STORED_ONLINE = (
     "It's not an attachment -- it's stored online. To open this item, "
     "just click\nthe link above."
 )
+FOLDER = "application/vnd.google-apps.folder"
 DOCUMENT = ("Document", "Google Docs")
 SPREADSHEET = ("Spreadsheet", "Google Sheets")
 PRESENTATION = ("Presentation", "Google Slides")
@@ -60,9 +62,20 @@ KINDS = {
     "application/vnd.ms-powerpoint": PRESENTATION,
     "application/vnd.openxmlformats-officedocument.presentationml"
     ".presentation": PRESENTATION,
-    "application/vnd.google-apps.folder": ("Folder", "Google Drive"),
+    FOLDER: ("Folder", "Google Drive"),
 }
 OTHER_KIND = ("File", "Google Drive")
+# What the email invites the grantee to do, by role; a folder's writer is
+# invited to contribute.
+VERBS = {"writer": "edit", "commenter": "comment on", "reader": "view"}
+FOLDER_WRITER_VERB = "contribute to"
+# Gmail's preview is the HTML part's text, cut after the last whole word
+# that fits.
+SNIPPET_LENGTH = 201
+SUSPICIOUS = (
+    "Does this item look suspicious? Block sender Google LLC, 1600 "
+    "Amphitheatre Parkway, Mountain View, CA 94043, USA"
+)
 # The link's own parameters the email drops for its own ``usp``.
 DROPPED_PARAMS = ("usp", "ouid")
 # The benchmark's own delivery into Gmail, which bundle.py copies from its
@@ -78,6 +91,8 @@ class Share:
     Args:
         actor (str): who shared, by address.
         grantee (str): who it was shared with, by address.
+        role (str): the role granted (``writer``, ``commenter``,
+            ``reader``).
         title (str): the file's name.
         mime_type (str): the file's type.
         link (str): the file's ``webViewLink``.
@@ -86,6 +101,7 @@ class Share:
 
     actor: str
     grantee: str
+    role: str
     title: str
     mime_type: str
     link: str
@@ -100,6 +116,37 @@ def subject(share: Share) -> str:
     """
     noun = KINDS.get(share.mime_type, OTHER_KIND)[0]
     return f'{noun} shared with you: "{share.title}"'
+
+
+def snippet(share: Share, name: str) -> str:
+    """The preview Gmail shows, the text of the email's HTML part, such as
+    ``Ana Ruiz shared a document Ana Ruiz (ana@x.com) has invited you to
+    edit the following document: Lease Open Does this item ...``.
+
+    Args:
+        share (Share): the share.
+        name (str): the sharer's name.
+    """
+    noun, product = KINDS.get(share.mime_type, OTHER_KIND)
+    noun = noun.lower()
+    folder = share.mime_type == FOLDER
+    verb = VERBS.get(share.role, VERBS["reader"])
+    if folder and share.role == "writer":
+        verb = FOLDER_WRITER_VERB
+    item = "shared folder" if folder else noun
+    text = (
+        f"{name} shared a {noun} {name} ({share.actor}) has invited you to "
+        f"{verb} the following {item}: {share.title} Open {SUSPICIOUS} You "
+        f"have received this email because {share.actor} shared a {noun} "
+        f"with you from {product}."
+    )
+    kept = ""
+    for word in text.split():
+        longer = f"{kept} {word}" if kept else word
+        if len(longer) > SNIPPET_LENGTH:
+            break
+        kept = longer
+    return kept
 
 
 def shared_link(link: str, at: datetime) -> str:
@@ -164,10 +211,17 @@ class Notices:
     @classmethod
     def opened(cls) -> "Notices | None":
         """The env's notices, or None outside an env, where no Gmail
-        shares a database with this mock."""
+        shares a database with this mock, or in an env laid without the
+        benchmark's mail (``bundle.py`` copies it)."""
         url = os.environ.get("DATABASE_URL")
         if not url:
             logger.debug("no DATABASE_URL: no Gmail to email a share to")
+            return None
+        try:
+            mail = importlib.import_module(MAIL)
+            clock = importlib.import_module(CLOCK)
+        except ModuleNotFoundError as exc:
+            logger.debug("no benchmark mail in this env (%r)", exc)
             return None
         dsn, schema = database(url)
         path = f'"{schema.replace(chr(34), chr(34) * 2)}",public'
@@ -175,11 +229,7 @@ class Notices:
             dsn.replace("postgresql://", "postgresql+asyncpg://", 1),
             connect_args={"server_settings": {"search_path": path}},
         )
-        return cls(
-            engine,
-            importlib.import_module(MAIL),
-            importlib.import_module(CLOCK),
-        )
+        return cls(engine, mail, clock)
 
     async def deliver(self, share: Share, at: datetime) -> list[str]:
         """Email ``share``'s grantee, in one transaction; the mailboxes
@@ -227,8 +277,20 @@ class Notices:
         )
         token = self.clock.set_now_provider(lambda: at)
         try:
-            return mailbox.deliver(
-                session, notification, [share.grantee]
-            ).delivered
+            delivery = mailbox.deliver(session, notification, [share.grantee])
         finally:
             self.clock.reset_now_provider(token)
+        preview = snippet(share, name)
+        messages, threads = mailbox.messages, mailbox.threads
+        landed = messages.c.id.in_(delivery.message_ids)
+        session.execute(
+            messages.update().where(landed).values(snippet=preview)
+        )
+        session.execute(
+            threads.update()
+            .where(
+                threads.c.id.in_(select(messages.c.thread_id).where(landed))
+            )
+            .values(snippet=preview)
+        )
+        return delivery.delivered

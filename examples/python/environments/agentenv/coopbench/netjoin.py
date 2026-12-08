@@ -96,28 +96,27 @@ def networks_of(container: str) -> list[str] | None:
     return None if found is None else found.split()
 
 
-def left(agent: str, network: str) -> bool:
-    """Take ``agent`` off ``network``; whether it is off, which it also is
-    when the network went with its task.
+def task_networks(listing: str) -> set[str]:
+    """The network of every running task's vfs env.
 
     Args:
-        agent (str): the agent's container.
-        network (str): the network it was put on.
+        listing (str): ``docker ps`` lines of project and ports.
     """
-    if docker("network", "disconnect", network, agent) is not None:
-        return True
-    still = networks_of(agent)
-    return still is not None and network not in still
+    projects = {line.partition("\t")[0] for line in listing.splitlines()}
+    found = (vfs_network(project) for project in projects - {""})
+    return {network for network in found if network}
 
 
 def join(joined: dict[str, str]) -> list[str]:
     """Put each running agent on the network of the vfs env its own task
-    deployed, the one whose gateway it was given, off the one it was on
-    before when that changed; the agents moved are returned. A docker
-    that fails leaves the records as they were, to try again.
+    deployed, the one whose gateway it was given, and off every other
+    task's, as docker says it is on them, so a restart that lost the
+    records still moves it; the agents moved are returned. A docker that
+    fails leaves an agent unsettled, to try again.
 
     Args:
-        joined (dict[str, str]): each agent's network so far, updated.
+        joined (dict[str, str]): the network each agent is settled on,
+            updated.
     """
     listed = docker("ps", "-q", "--filter", f"label={AGENT_LABEL}")
     if listed is None:
@@ -126,6 +125,7 @@ def join(joined: dict[str, str]) -> list[str]:
     for gone in set(joined) - set(agents):
         del joined[gone]
     listing = docker("ps", "--format", LISTING) or ""
+    managed: set[str] | None = None
     moved = []
     for agent in agents:
         port = gateway_port(agent)
@@ -133,10 +133,19 @@ def join(joined: dict[str, str]) -> list[str]:
         network = vfs_network(project) if project else None
         if network is None or joined.get(agent) == network:
             continue
-        if agent in joined and not left(agent, joined[agent]):
+        on = networks_of(agent)
+        if on is None:
             continue
-        joined.pop(agent, None)
-        if docker("network", "connect", network, agent) is not None:
+        if managed is None:
+            managed = task_networks(listing)
+        stale = [n for n in on if n != network and n in managed]
+        if any(
+            docker("network", "disconnect", n, agent) is None for n in stale
+        ):
+            continue
+        if network in on:
+            joined[agent] = network
+        elif docker("network", "connect", network, agent) is not None:
             joined[agent] = network
             moved.append(agent)
     return moved

@@ -38,6 +38,9 @@ DROPPED = frozenset(
     }
 )
 
+# The statuses whose answer carries no Content-Length.
+BODILESS = frozenset({204, 304})
+
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[Message]]
@@ -117,12 +120,13 @@ class Proxy:
         size = str(len(content))
         if scope["method"] == "HEAD":
             size = answer.headers.get("content-length", size)
-        length = (b"content-length", size.encode())
+        if answer.status_code not in BODILESS:
+            kept.append((b"content-length", size.encode()))
         await send(
             {
                 "type": "http.response.start",
                 "status": answer.status_code,
-                "headers": [*kept, length],
+                "headers": kept,
             }
         )
         await send({"type": "http.response.body", "body": content})

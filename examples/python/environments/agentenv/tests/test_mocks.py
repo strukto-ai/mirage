@@ -784,14 +784,16 @@ class Delivered:
         return [share.grantee]
 
 
-def drive_with_tracker() -> GDrive:
-    def answer(request: httpx.Request) -> httpx.Response:
-        assert request.headers["authorization"] == BROOKE
-        return httpx.Response(200, json=TRACKER)
+def tracker_as_brooke(request: httpx.Request) -> httpx.Response:
+    assert request.headers["authorization"] == BROOKE
+    return httpx.Response(200, json=TRACKER)
 
+
+def drive_with_tracker() -> GDrive:
     mock = Mock("http://gdrive")
     mock.http = httpx.AsyncClient(
-        base_url="http://gdrive", transport=httpx.MockTransport(answer)
+        base_url="http://gdrive",
+        transport=httpx.MockTransport(tracker_as_brooke),
     )
     drive = GDrive(mock)
     drive.notices = Delivered()
@@ -818,6 +820,7 @@ async def test_a_drive_share_emails_the_grantee_the_benchmarks_link(
             Share(
                 actor="brooke@starpm.com",
                 grantee="ali@starpm.com",
+                role="writer",
                 title="Availability tracker",
                 mime_type="application/vnd.google-apps.spreadsheet",
                 link=link,
@@ -850,6 +853,10 @@ async def test_a_drive_share_that_names_no_one_to_email_sends_none(
     assert drive.notices.shares == []
 
 
+async def bare_file(file_id: str) -> dict:
+    return {"id": file_id}
+
+
 async def test_the_share_tool_passes_on_whether_to_email(monkeypatch):
     drive = GDrive(mock=None)
     sent = []
@@ -858,11 +865,8 @@ async def test_the_share_tool_passes_on_whether_to_email(monkeypatch):
         sent.append(params)
         return {"id": "p1"}
 
-    async def file(file_id):
-        return {"id": file_id}
-
     monkeypatch.setattr(drive, "call", call)
-    monkeypatch.setattr(drive, "file", file)
+    monkeypatch.setattr(drive, "file", bare_file)
     await drive.gdrive_share_file("f1", "a@x", sendNotificationEmail=False)
     await drive.gdrive_share_file("f1", "a@x")
 

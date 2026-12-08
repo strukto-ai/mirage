@@ -425,6 +425,7 @@ class GDrive(Google):
         share = Share(
             actor=authorization.removeprefix(self.scheme).partition(":")[2],
             grantee=grantee,
+            role=permission["role"],
             title=file["name"],
             mime_type=file["mimeType"],
             link=self.link(file) or file["webViewLink"],

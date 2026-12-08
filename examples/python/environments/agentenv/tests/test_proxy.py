@@ -30,6 +30,8 @@ class Upstream:
         self.seen.append(request)
         if request.method == "HEAD":
             return httpx.Response(200, headers={"content-length": "3"})
+        if request.method == "DELETE":
+            return httpx.Response(204)
         body = {"kind": "drive#permission", "id": "p1", "type": "user"}
         return httpx.Response(self.status, json=body)
 
@@ -127,6 +129,16 @@ async def test_a_head_keeps_the_length_of_what_a_get_would_send():
 
     assert answer.status_code == 200
     assert answer.headers["content-length"] == "3"
+
+
+async def test_a_deletions_204_goes_back_with_no_length():
+    upstream, told = Upstream(), Told()
+    client = proxied(upstream, told)
+
+    answer = await client.delete("/drive/v3/files/f1")
+
+    assert answer.status_code == 204
+    assert "content-length" not in answer.headers
 
 
 async def test_an_upload_its_client_dropped_never_reaches_the_mock():
