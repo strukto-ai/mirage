@@ -1586,6 +1586,1326 @@
     {
       "source": "/typescript/agents/openai",
       "destination": "/typescript/agents/openai-agents"
+    },
+    {
+      "source": "/home/access/fuse",
+      "destination": "/home/setup/fuse"
+    },
+    {
+      "source": "/home/architecture",
+      "destination": "/home/introduction"
+    },
+    {
+      "source": "/home/auth",
+      "destination": "/home/service-credentials"
+    },
+    {
+      "source": "/home/authentication",
+      "destination": "/home/service-credentials"
+    },
+    {
+      "source": "/home/bash",
+      "destination": "/home/core/shell"
+    },
+    {
+      "source": "/home/cache",
+      "destination": "/home/infrastructure/file-cache"
+    },
+    {
+      "source": "/home/cli",
+      "destination": "/home/access/cli"
+    },
+    {
+      "source": "/home/concepts",
+      "destination": "/home/introduction"
+    },
+    {
+      "source": "/home/credentials",
+      "destination": "/home/service-credentials"
+    },
+    {
+      "source": "/home/design/arm",
+      "destination": "/home/introduction"
+    },
+    {
+      "source": "/home/design/commands",
+      "destination": "/home/core/shell"
+    },
+    {
+      "source": "/home/design/commandspec",
+      "destination": "/home/core/shell"
+    },
+    {
+      "source": "/home/design/eyes",
+      "destination": "/home/introduction"
+    },
+    {
+      "source": "/home/design/file_cache",
+      "destination": "/home/infrastructure/file-cache"
+    },
+    {
+      "source": "/home/design/fingers",
+      "destination": "/home/introduction"
+    },
+    {
+      "source": "/home/design/fuse",
+      "destination": "/home/setup/fuse"
+    },
+    {
+      "source": "/home/design/gestures",
+      "destination": "/home/introduction"
+    },
+    {
+      "source": "/home/design/hands",
+      "destination": "/home/introduction"
+    },
+    {
+      "source": "/home/design/handshakes",
+      "destination": "/home/introduction"
+    },
+    {
+      "source": "/home/design/index_cache",
+      "destination": "/home/infrastructure/file-index"
+    },
+    {
+      "source": "/home/design/internals",
+      "destination": "/home/infrastructure/overview"
+    },
+    {
+      "source": "/home/design/limitations",
+      "destination": "/home/limits"
+    },
+    {
+      "source": "/home/design/mount",
+      "destination": "/home/core/data"
+    },
+    {
+      "source": "/home/design/pipeline",
+      "destination": "/home/core/shell"
+    },
+    {
+      "source": "/home/design/recall",
+      "destination": "/home/introduction"
+    },
+    {
+      "source": "/home/design/session",
+      "destination": "/home/configuration/session"
+    },
+    {
+      "source": "/home/design/snapshot",
+      "destination": "/home/configuration/workspace"
+    },
+    {
+      "source": "/home/design/vfs",
+      "destination": "/home/policy/vfs"
+    },
+    {
+      "source": "/home/design/workspace",
+      "destination": "/home/policy/workspace"
+    },
+    {
+      "source": "/home/docs-mcp",
+      "destination": "/home/access/mcp"
+    },
+    {
+      "source": "/home/events",
+      "destination": "/home/notifications"
+    },
+    {
+      "source": "/home/events-matrix",
+      "destination": "/home/notifications"
+    },
+    {
+      "source": "/home/examples/embedded-terminal",
+      "destination": "/home/examples/in-process-terminal"
+    },
+    {
+      "source": "/home/examples/in-process-terminal/co-work",
+      "destination": "/home/examples/in-process-terminal/cowork"
+    },
+    {
+      "source": "/home/examples/in-process-terminal/release-notes",
+      "destination": "/home/examples/in-process-terminal"
+    },
+    {
+      "source": "/home/explain",
+      "destination": "/home/policy/explain"
+    },
+    {
+      "source": "/home/infrastructure",
+      "destination": "/home/infrastructure/overview"
+    },
+    {
+      "source": "/home/infrastructure/history",
+      "destination": "/home/infrastructure/command-logs"
+    },
+    {
+      "source": "/home/infrastructure/server",
+      "destination": "/home/configuration/server"
+    },
+    {
+      "source": "/home/infrastructure/tracing",
+      "destination": "/home/infrastructure/command-logs"
+    },
+    {
+      "source": "/home/mcp",
+      "destination": "/home/setup/cli/mcp"
+    },
+    {
+      "source": "/home/observer",
+      "destination": "/home/infrastructure/command-logs"
+    },
+    {
+      "source": "/home/permissions",
+      "destination": "/home/policy/overview"
+    },
+    {
+      "source": "/home/policy-engine",
+      "destination": "/home/policy/overview"
+    },
+    {
+      "source": "/home/policy/route-policy",
+      "destination": "/home/policy/route-machine"
+    },
+    {
+      "source": "/home/policy/route-runtime",
+      "destination": "/home/policy/route-machine"
+    },
+    {
+      "source": "/home/profiles",
+      "destination": "/home/policy/overview"
+    },
+    {
+      "source": "/home/python",
+      "destination": "/python/quickstart"
+    },
+    {
+      "source": "/home/resource-matrix",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/route-policy",
+      "destination": "/home/policy/route-machine"
+    },
+    {
+      "source": "/home/search",
+      "destination": "/home/integration/search"
+    },
+    {
+      "source": "/home/security",
+      "destination": "/home/policy/overview"
+    },
+    {
+      "source": "/home/setup/cli/search",
+      "destination": "/home/integration/search"
+    },
+    {
+      "source": "/home/setup/github_ci",
+      "destination": "/home/setup/github"
+    },
+    {
+      "source": "/home/setup/local-fuse",
+      "destination": "/home/setup/fuse"
+    },
+    {
+      "source": "/home/setup/machine/worker",
+      "destination": "/home/setup/machine/overview"
+    },
+    {
+      "source": "/home/setup/paperclip",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/resources",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/runtime/host",
+      "destination": "/home/setup/machine/host"
+    },
+    {
+      "source": "/home/setup/runtime/javascript",
+      "destination": "/home/setup/machine/overview"
+    },
+    {
+      "source": "/home/setup/runtime/local",
+      "destination": "/home/setup/machine/overview"
+    },
+    {
+      "source": "/home/setup/runtime/python",
+      "destination": "/home/setup/machine/overview"
+    },
+    {
+      "source": "/home/setup/runtime/sandbox",
+      "destination": "/home/setup/machine/overview"
+    },
+    {
+      "source": "/home/setup/runtime/sandbox/apple_container",
+      "destination": "/home/setup/machine/apple_container"
+    },
+    {
+      "source": "/home/setup/runtime/sandbox/daytona",
+      "destination": "/home/setup/machine/daytona"
+    },
+    {
+      "source": "/home/setup/runtime/sandbox/docker",
+      "destination": "/home/setup/machine/docker"
+    },
+    {
+      "source": "/home/setup/runtime/sandbox/e2b",
+      "destination": "/home/setup/machine/e2b"
+    },
+    {
+      "source": "/home/setup/runtime/sandbox/microsandbox",
+      "destination": "/home/setup/machine/microsandbox"
+    },
+    {
+      "source": "/home/setup/runtime/sandbox/sandlock",
+      "destination": "/home/setup/machine/overview"
+    },
+    {
+      "source": "/home/setup/runtime/sandbox/smolvm",
+      "destination": "/home/setup/machine/smolvm"
+    },
+    {
+      "source": "/home/setup/runtime/sandbox/ssh",
+      "destination": "/home/setup/machine/ssh"
+    },
+    {
+      "source": "/home/setup/runtime/sandlock",
+      "destination": "/home/setup/machine/overview"
+    },
+    {
+      "source": "/home/setup/sscholar",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/setup/telegram",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/shell",
+      "destination": "/home/core/shell"
+    },
+    {
+      "source": "/home/snapshot",
+      "destination": "/home/configuration/workspace"
+    },
+    {
+      "source": "/home/ssh",
+      "destination": "/home/setup/ssh"
+    },
+    {
+      "source": "/home/vfs-matrix",
+      "destination": "/home/setup/vfs"
+    },
+    {
+      "source": "/home/watch",
+      "destination": "/home/notifications"
+    },
+    {
+      "source": "/home/watch-matrix",
+      "destination": "/home/notifications"
+    },
+    {
+      "source": "/home/workspace",
+      "destination": "/home/policy/workspace"
+    },
+    {
+      "source": "/home/yaml",
+      "destination": "/home/configuration"
+    },
+    {
+      "source": "/python/agents/camel",
+      "destination": "/python/agents"
+    },
+    {
+      "source": "/python/agents/claude-code",
+      "destination": "/home/agents/claude-code"
+    },
+    {
+      "source": "/python/agents/codex",
+      "destination": "/home/agents/codex"
+    },
+    {
+      "source": "/python/agents/grok-build",
+      "destination": "/home/agents/grok-build"
+    },
+    {
+      "source": "/python/agents/openhands",
+      "destination": "/python/agents"
+    },
+    {
+      "source": "/python/cli/search",
+      "destination": "/home/integration/search"
+    },
+    {
+      "source": "/python/resource/aliyun",
+      "destination": "/python/vfs/aliyun"
+    },
+    {
+      "source": "/python/resource/backblaze",
+      "destination": "/python/vfs/backblaze"
+    },
+    {
+      "source": "/python/resource/box",
+      "destination": "/python/vfs/box"
+    },
+    {
+      "source": "/python/resource/ceph",
+      "destination": "/python/vfs/ceph"
+    },
+    {
+      "source": "/python/resource/chroma",
+      "destination": "/python/vfs/chroma"
+    },
+    {
+      "source": "/python/resource/databricks_volume",
+      "destination": "/home/setup/databricks"
+    },
+    {
+      "source": "/python/resource/dify",
+      "destination": "/python/vfs/dify"
+    },
+    {
+      "source": "/python/resource/digitalocean",
+      "destination": "/python/vfs/digitalocean"
+    },
+    {
+      "source": "/python/resource/discord",
+      "destination": "/python/vfs/discord"
+    },
+    {
+      "source": "/python/resource/disk",
+      "destination": "/python/vfs/disk"
+    },
+    {
+      "source": "/python/resource/dropbox",
+      "destination": "/python/vfs/dropbox"
+    },
+    {
+      "source": "/python/resource/email",
+      "destination": "/python/vfs/email"
+    },
+    {
+      "source": "/python/resource/gcs",
+      "destination": "/python/vfs/gcs"
+    },
+    {
+      "source": "/python/resource/gdocs",
+      "destination": "/python/vfs/gdocs"
+    },
+    {
+      "source": "/python/resource/gdrive",
+      "destination": "/python/vfs/gdrive"
+    },
+    {
+      "source": "/python/resource/github",
+      "destination": "/python/vfs/github"
+    },
+    {
+      "source": "/python/resource/github_ci",
+      "destination": "/python/vfs/github"
+    },
+    {
+      "source": "/python/resource/gmail",
+      "destination": "/python/vfs/gmail"
+    },
+    {
+      "source": "/python/resource/gridfs",
+      "destination": "/python/vfs/gridfs"
+    },
+    {
+      "source": "/python/resource/gsheets",
+      "destination": "/python/vfs/gsheets"
+    },
+    {
+      "source": "/python/resource/gslides",
+      "destination": "/python/vfs/gslides"
+    },
+    {
+      "source": "/python/resource/hf_buckets",
+      "destination": "/python/vfs/hf_buckets"
+    },
+    {
+      "source": "/python/resource/hf_datasets",
+      "destination": "/python/vfs/hf_datasets"
+    },
+    {
+      "source": "/python/resource/hf_models",
+      "destination": "/python/vfs/hf_models"
+    },
+    {
+      "source": "/python/resource/hf_spaces",
+      "destination": "/python/vfs/hf_spaces"
+    },
+    {
+      "source": "/python/resource/index",
+      "destination": "/python/vfs"
+    },
+    {
+      "source": "/python/resource/lancedb",
+      "destination": "/python/vfs/lancedb"
+    },
+    {
+      "source": "/python/resource/langfuse",
+      "destination": "/python/vfs/langfuse"
+    },
+    {
+      "source": "/python/resource/linear",
+      "destination": "/python/vfs/linear"
+    },
+    {
+      "source": "/python/resource/mem0",
+      "destination": "/python/vfs/mem0"
+    },
+    {
+      "source": "/python/resource/minio",
+      "destination": "/python/vfs/minio"
+    },
+    {
+      "source": "/python/resource/mongodb",
+      "destination": "/python/vfs/mongodb"
+    },
+    {
+      "source": "/python/resource/new",
+      "destination": "/python/vfs/new"
+    },
+    {
+      "source": "/python/resource/nextcloud",
+      "destination": "/python/vfs/nextcloud"
+    },
+    {
+      "source": "/python/resource/notion",
+      "destination": "/python/vfs/notion"
+    },
+    {
+      "source": "/python/resource/oci",
+      "destination": "/python/vfs/oci"
+    },
+    {
+      "source": "/python/resource/onedrive",
+      "destination": "/python/vfs/onedrive"
+    },
+    {
+      "source": "/python/resource/paperclip",
+      "destination": "/python/vfs"
+    },
+    {
+      "source": "/python/resource/postgres",
+      "destination": "/python/vfs/postgres"
+    },
+    {
+      "source": "/python/resource/qdrant",
+      "destination": "/python/vfs/qdrant"
+    },
+    {
+      "source": "/python/resource/qingstor",
+      "destination": "/python/vfs/qingstor"
+    },
+    {
+      "source": "/python/resource/r2",
+      "destination": "/python/vfs/r2"
+    },
+    {
+      "source": "/python/resource/ram",
+      "destination": "/python/vfs/ram"
+    },
+    {
+      "source": "/python/resource/redis",
+      "destination": "/python/vfs/redis"
+    },
+    {
+      "source": "/python/resource/s3",
+      "destination": "/python/vfs/s3"
+    },
+    {
+      "source": "/python/resource/scaleway",
+      "destination": "/python/vfs/scaleway"
+    },
+    {
+      "source": "/python/resource/seaweedfs",
+      "destination": "/python/vfs/seaweedfs"
+    },
+    {
+      "source": "/python/resource/sharepoint",
+      "destination": "/python/vfs/sharepoint"
+    },
+    {
+      "source": "/python/resource/slack",
+      "destination": "/python/vfs/slack"
+    },
+    {
+      "source": "/python/resource/ssh",
+      "destination": "/python/vfs/ssh"
+    },
+    {
+      "source": "/python/resource/supabase",
+      "destination": "/python/vfs/supabase"
+    },
+    {
+      "source": "/python/resource/telegram",
+      "destination": "/python/vfs"
+    },
+    {
+      "source": "/python/resource/tencent",
+      "destination": "/python/vfs/tencent"
+    },
+    {
+      "source": "/python/resource/trello",
+      "destination": "/python/vfs/trello"
+    },
+    {
+      "source": "/python/resource/wasabi",
+      "destination": "/python/vfs/wasabi"
+    },
+    {
+      "source": "/python/runtime/javascript",
+      "destination": "/python/machine/overview"
+    },
+    {
+      "source": "/python/runtime/sandbox",
+      "destination": "/python/machine/overview"
+    },
+    {
+      "source": "/python/runtime/sandbox/apple_container",
+      "destination": "/python/machine/apple_container"
+    },
+    {
+      "source": "/python/runtime/sandbox/daytona",
+      "destination": "/python/machine/daytona"
+    },
+    {
+      "source": "/python/runtime/sandbox/docker",
+      "destination": "/python/machine/docker"
+    },
+    {
+      "source": "/python/runtime/sandbox/e2b",
+      "destination": "/python/machine/e2b"
+    },
+    {
+      "source": "/python/runtime/sandbox/sandlock",
+      "destination": "/python/machine/overview"
+    },
+    {
+      "source": "/python/runtime/sandbox/smolvm",
+      "destination": "/python/machine/smolvm"
+    },
+    {
+      "source": "/python/runtime/sandbox/ssh",
+      "destination": "/python/machine/ssh"
+    },
+    {
+      "source": "/python/setup/chroma",
+      "destination": "/python/vfs/chroma"
+    },
+    {
+      "source": "/python/setup/databricks",
+      "destination": "/home/setup/databricks"
+    },
+    {
+      "source": "/python/setup/dify",
+      "destination": "/python/vfs/dify"
+    },
+    {
+      "source": "/python/setup/discord",
+      "destination": "/python/vfs/discord"
+    },
+    {
+      "source": "/python/setup/email",
+      "destination": "/python/vfs/email"
+    },
+    {
+      "source": "/python/setup/gcs",
+      "destination": "/python/vfs/gcs"
+    },
+    {
+      "source": "/python/setup/github",
+      "destination": "/python/vfs/github"
+    },
+    {
+      "source": "/python/setup/github_ci",
+      "destination": "/python/vfs/github"
+    },
+    {
+      "source": "/python/setup/google",
+      "destination": "/home/setup/google"
+    },
+    {
+      "source": "/python/setup/lancedb",
+      "destination": "/python/vfs/lancedb"
+    },
+    {
+      "source": "/python/setup/langfuse",
+      "destination": "/python/vfs/langfuse"
+    },
+    {
+      "source": "/python/setup/linear",
+      "destination": "/python/vfs/linear"
+    },
+    {
+      "source": "/python/setup/mem0",
+      "destination": "/python/vfs/mem0"
+    },
+    {
+      "source": "/python/setup/mongodb",
+      "destination": "/python/vfs/mongodb"
+    },
+    {
+      "source": "/python/setup/notion",
+      "destination": "/python/vfs/notion"
+    },
+    {
+      "source": "/python/setup/oci",
+      "destination": "/python/vfs/oci"
+    },
+    {
+      "source": "/python/setup/onedrive",
+      "destination": "/python/vfs/onedrive"
+    },
+    {
+      "source": "/python/setup/paperclip",
+      "destination": "/python/vfs"
+    },
+    {
+      "source": "/python/setup/qdrant",
+      "destination": "/python/vfs/qdrant"
+    },
+    {
+      "source": "/python/setup/r2",
+      "destination": "/python/vfs/r2"
+    },
+    {
+      "source": "/python/setup/slack",
+      "destination": "/python/vfs/slack"
+    },
+    {
+      "source": "/python/setup/telegram",
+      "destination": "/python/vfs"
+    },
+    {
+      "source": "/python/setup/trello",
+      "destination": "/python/vfs/trello"
+    },
+    {
+      "source": "/python/watch",
+      "destination": "/home/notifications"
+    },
+    {
+      "source": "/python/watch-matrix",
+      "destination": "/home/notifications"
+    },
+    {
+      "source": "/typescript/agents/claude-code",
+      "destination": "/home/agents/claude-code"
+    },
+    {
+      "source": "/typescript/agents/codex",
+      "destination": "/home/agents/codex"
+    },
+    {
+      "source": "/typescript/agents/grok-build",
+      "destination": "/home/agents/grok-build"
+    },
+    {
+      "source": "/typescript/box",
+      "destination": "/typescript/vfs/box"
+    },
+    {
+      "source": "/typescript/cli/search",
+      "destination": "/home/integration/search"
+    },
+    {
+      "source": "/typescript/discord",
+      "destination": "/typescript/vfs/discord"
+    },
+    {
+      "source": "/typescript/dropbox",
+      "destination": "/typescript/vfs/dropbox"
+    },
+    {
+      "source": "/typescript/edge-quickstart",
+      "destination": "/typescript/cloudflare-quickstart"
+    },
+    {
+      "source": "/typescript/python",
+      "destination": "/typescript/runtime/pyodide"
+    },
+    {
+      "source": "/typescript/python-fs",
+      "destination": "/typescript/runtime/pyodide"
+    },
+    {
+      "source": "/typescript/resource/new",
+      "destination": "/typescript/vfs/new"
+    },
+    {
+      "source": "/typescript/runtime/javascript",
+      "destination": "/typescript/machine/overview"
+    },
+    {
+      "source": "/typescript/runtime/sandbox",
+      "destination": "/typescript/machine/overview"
+    },
+    {
+      "source": "/typescript/runtime/sandbox/apple_container",
+      "destination": "/typescript/machine/apple_container"
+    },
+    {
+      "source": "/typescript/runtime/sandbox/daytona",
+      "destination": "/typescript/machine/daytona"
+    },
+    {
+      "source": "/typescript/runtime/sandbox/docker",
+      "destination": "/typescript/machine/docker"
+    },
+    {
+      "source": "/typescript/runtime/sandbox/e2b",
+      "destination": "/typescript/machine/e2b"
+    },
+    {
+      "source": "/typescript/runtime/sandbox/sandlock",
+      "destination": "/typescript/machine/overview"
+    },
+    {
+      "source": "/typescript/runtime/sandbox/smolvm",
+      "destination": "/typescript/machine/smolvm"
+    },
+    {
+      "source": "/typescript/runtime/sandbox/ssh",
+      "destination": "/typescript/machine/ssh"
+    },
+    {
+      "source": "/typescript/server-and-cli",
+      "destination": "/typescript/access/server"
+    },
+    {
+      "source": "/typescript/setup/github_ci",
+      "destination": "/typescript/vfs/github"
+    },
+    {
+      "source": "/typescript/setup/posthog",
+      "destination": "/typescript/vfs"
+    },
+    {
+      "source": "/typescript/setup/resources",
+      "destination": "/typescript/vfs"
+    },
+    {
+      "source": "/typescript/setup/sscholar",
+      "destination": "/typescript/vfs"
+    },
+    {
+      "source": "/typescript/setup/vercel",
+      "destination": "/typescript/agents/vercel"
+    },
+    {
+      "source": "/typescript/slack",
+      "destination": "/typescript/cli/slack"
+    },
+    {
+      "source": "/typescript/watch",
+      "destination": "/home/notifications"
+    },
+    {
+      "source": "/typescript/watch-matrix",
+      "destination": "/home/notifications"
+    },
+    {
+      "source": "/api/operations/asks/answer-an-ask",
+      "destination": "/api/operations/asks/respond-to-ask"
+    },
+    {
+      "source": "/api/operations/auth/read-oauth-protected-resource-metadata",
+      "destination": "/home/access/cli#log-in"
+    },
+    {
+      "source": "/api/operations/daemon/shut-down-the-server",
+      "destination": "/api/operations/daemon/shut-down-server"
+    },
+    {
+      "source": "/api/operations/documents/read-a-sessions-skillmd",
+      "destination": "/api/operations/documents/read-skillmd"
+    },
+    {
+      "source": "/api/operations/documents/read-a-sessions-vfsmd",
+      "destination": "/api/operations/documents/read-vfsmd"
+    },
+    {
+      "source": "/api/operations/documents/read-the-workspaces-skillmd",
+      "destination": "/api/operations/documents/read-skillmd"
+    },
+    {
+      "source": "/api/operations/documents/read-the-workspaces-vfsmd",
+      "destination": "/api/operations/documents/read-vfsmd"
+    },
+    {
+      "source": "/api/operations/documents/write-a-sessions-skillmd",
+      "destination": "/api/operations/documents/write-skillmd"
+    },
+    {
+      "source": "/api/operations/documents/write-a-sessions-vfsmd",
+      "destination": "/api/operations/documents/write-vfsmd"
+    },
+    {
+      "source": "/api/operations/documents/write-the-workspaces-skillmd",
+      "destination": "/api/operations/documents/write-skillmd"
+    },
+    {
+      "source": "/api/operations/documents/write-the-workspaces-vfsmd",
+      "destination": "/api/operations/documents/write-vfsmd"
+    },
+    {
+      "source": "/api/operations/jobs/get-a-job",
+      "destination": "/api/operations/jobs/get-job"
+    },
+    {
+      "source": "/api/operations/lines/close-stdin-of-a-running-line",
+      "destination": "/api/operations/lines/close-stdin"
+    },
+    {
+      "source": "/api/operations/lines/get-a-line",
+      "destination": "/api/operations/lines/get-command"
+    },
+    {
+      "source": "/api/operations/lines/list-lines",
+      "destination": "/api/operations/lines/list-commands"
+    },
+    {
+      "source": "/api/operations/lines/write-to-a-running-line",
+      "destination": "/api/operations/lines/write-stdin"
+    },
+    {
+      "source": "/api/operations/machines/get-a-machine",
+      "destination": "/api/operations/machines/get-machine"
+    },
+    {
+      "source": "/api/operations/policies/create-a-policy",
+      "destination": "/api/operations/policies/create-policy"
+    },
+    {
+      "source": "/api/operations/policies/delete-a-policy",
+      "destination": "/api/operations/policies/delete-policy"
+    },
+    {
+      "source": "/api/operations/policies/get-a-policy",
+      "destination": "/api/operations/policies/get-policy"
+    },
+    {
+      "source": "/api/operations/policies/update-a-policy",
+      "destination": "/api/operations/policies/update-policy"
+    },
+    {
+      "source": "/api/operations/processes/get-a-process",
+      "destination": "/api/operations/processes/get-process"
+    },
+    {
+      "source": "/api/operations/saved-clis/create-a-cli-config",
+      "destination": "/api/operations/saved-clis/create-cli"
+    },
+    {
+      "source": "/api/operations/saved-clis/delete-a-cli-config",
+      "destination": "/api/operations/saved-clis/delete-cli"
+    },
+    {
+      "source": "/api/operations/saved-clis/get-a-cli-config",
+      "destination": "/api/operations/saved-clis/get-cli"
+    },
+    {
+      "source": "/api/operations/saved-clis/list-cli-config-types",
+      "destination": "/api/operations/saved-clis/list-cli-types"
+    },
+    {
+      "source": "/api/operations/saved-clis/list-cli-configs",
+      "destination": "/api/operations/saved-clis/list-clis"
+    },
+    {
+      "source": "/api/operations/saved-clis/update-a-cli-config",
+      "destination": "/api/operations/saved-clis/update-cli"
+    },
+    {
+      "source": "/api/operations/saved-machines/create-a-machine-config",
+      "destination": "/api/operations/saved-machines/create-machine"
+    },
+    {
+      "source": "/api/operations/saved-machines/delete-a-machine-config",
+      "destination": "/api/operations/saved-machines/delete-machine"
+    },
+    {
+      "source": "/api/operations/saved-machines/get-a-machine-config",
+      "destination": "/api/operations/saved-machines/get-machine"
+    },
+    {
+      "source": "/api/operations/saved-machines/list-machine-config-types",
+      "destination": "/api/operations/saved-machines/list-machine-types"
+    },
+    {
+      "source": "/api/operations/saved-machines/list-machine-configs",
+      "destination": "/api/operations/saved-machines/list-machines"
+    },
+    {
+      "source": "/api/operations/saved-machines/update-a-machine-config",
+      "destination": "/api/operations/saved-machines/update-machine"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/create-a-runtime-config",
+      "destination": "/api/operations/saved-machines/create-machine"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/create-runtime",
+      "destination": "/api/operations/saved-machines/create-machine"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/delete-a-runtime-config",
+      "destination": "/api/operations/saved-machines/delete-machine"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/delete-runtime",
+      "destination": "/api/operations/saved-machines/delete-machine"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/get-a-runtime-config",
+      "destination": "/api/operations/saved-machines/get-machine"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/get-runtime",
+      "destination": "/api/operations/saved-machines/get-machine"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/list-runtime-config-types",
+      "destination": "/api/operations/saved-machines/list-machine-types"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/list-runtime-configs",
+      "destination": "/api/operations/saved-machines/list-machines"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/list-runtime-types",
+      "destination": "/api/operations/saved-machines/list-machine-types"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/list-runtimes",
+      "destination": "/api/operations/saved-machines/list-machines"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/update-a-runtime-config",
+      "destination": "/api/operations/saved-machines/update-machine"
+    },
+    {
+      "source": "/api/operations/saved-runtimes/update-runtime",
+      "destination": "/api/operations/saved-machines/update-machine"
+    },
+    {
+      "source": "/api/operations/saved-vfs/create-a-vfs-config",
+      "destination": "/api/operations/saved-vfs/create-vfs"
+    },
+    {
+      "source": "/api/operations/saved-vfs/delete-a-vfs-config",
+      "destination": "/api/operations/saved-vfs/delete-vfs"
+    },
+    {
+      "source": "/api/operations/saved-vfs/get-a-vfs-config",
+      "destination": "/api/operations/saved-vfs/get-vfs"
+    },
+    {
+      "source": "/api/operations/saved-vfs/list-vfs-config-types",
+      "destination": "/api/operations/saved-vfs/list-vfs-types"
+    },
+    {
+      "source": "/api/operations/saved-vfs/list-vfs-configs",
+      "destination": "/api/operations/saved-vfs/list-vfs"
+    },
+    {
+      "source": "/api/operations/saved-vfs/update-a-vfs-config",
+      "destination": "/api/operations/saved-vfs/update-vfs"
+    },
+    {
+      "source": "/api/operations/server/check-health",
+      "destination": "/api/operations/service/check-health"
+    },
+    {
+      "source": "/api/operations/server/check-readiness",
+      "destination": "/api/operations/daemon/check-readiness"
+    },
+    {
+      "source": "/api/operations/server/shut-down-the-server",
+      "destination": "/api/operations/daemon/shut-down-server"
+    },
+    {
+      "source": "/api/operations/sessions/cancel-a-sessions-lines",
+      "destination": "/home/access/cli#sessions"
+    },
+    {
+      "source": "/api/operations/sessions/change-a-sessions-profile",
+      "destination": "/home/access/cli#sessions"
+    },
+    {
+      "source": "/api/operations/sessions/create-a-session",
+      "destination": "/home/access/cli#sessions"
+    },
+    {
+      "source": "/api/operations/sessions/delete-a-session",
+      "destination": "/home/access/cli#sessions"
+    },
+    {
+      "source": "/api/operations/sessions/kill-a-sessions-jobs",
+      "destination": "/home/access/cli#sessions"
+    },
+    {
+      "source": "/api/operations/sessions/list-sessions",
+      "destination": "/home/access/cli#sessions"
+    },
+    {
+      "source": "/api/operations/shell/match-paths",
+      "destination": "/api/operations/vfs/list-file-names"
+    },
+    {
+      "source": "/api/operations/shell/run-a-shell-line",
+      "destination": "/api/operations/shell/run-shell-command"
+    },
+    {
+      "source": "/api/operations/snapshots/clone-a-workspace",
+      "destination": "/home/access/cli#workspaces"
+    },
+    {
+      "source": "/api/operations/snapshots/download-a-snapshot",
+      "destination": "/home/access/cli#workspaces"
+    },
+    {
+      "source": "/api/operations/snapshots/load-a-snapshot",
+      "destination": "/home/access/cli#workspaces"
+    },
+    {
+      "source": "/api/operations/snapshots/snapshot-a-workspace",
+      "destination": "/home/access/cli#workspaces"
+    },
+    {
+      "source": "/api/operations/templates/create-a-template",
+      "destination": "/api/operations/workspaces/create-workspace"
+    },
+    {
+      "source": "/api/operations/templates/create-template",
+      "destination": "/api/operations/workspaces/create-workspace"
+    },
+    {
+      "source": "/api/operations/templates/delete-a-template",
+      "destination": "/api/operations/workspaces/delete-workspace"
+    },
+    {
+      "source": "/api/operations/templates/delete-template",
+      "destination": "/api/operations/workspaces/delete-workspace"
+    },
+    {
+      "source": "/api/operations/templates/get-a-template",
+      "destination": "/api/operations/workspaces/get-workspace"
+    },
+    {
+      "source": "/api/operations/templates/get-template",
+      "destination": "/api/operations/workspaces/get-workspace"
+    },
+    {
+      "source": "/api/operations/templates/list-templates",
+      "destination": "/api/operations/workspaces/list-workspaces"
+    },
+    {
+      "source": "/api/operations/templates/restore-a-template",
+      "destination": "/api/operations/workspaces/create-workspace"
+    },
+    {
+      "source": "/api/operations/templates/restore-template",
+      "destination": "/api/operations/workspaces/create-workspace"
+    },
+    {
+      "source": "/api/operations/tools/edit-tool",
+      "destination": "/api/operations/vfs/write-file"
+    },
+    {
+      "source": "/api/operations/tools/glob-tool",
+      "destination": "/api/operations/vfs/list-file-names"
+    },
+    {
+      "source": "/api/operations/tools/grep-tool",
+      "destination": "/api/operations/shell/run-shell-command"
+    },
+    {
+      "source": "/api/operations/tools/ls-tool",
+      "destination": "/api/operations/vfs/list-directory-entries"
+    },
+    {
+      "source": "/api/operations/tools/read-tool",
+      "destination": "/api/operations/vfs/read-file"
+    },
+    {
+      "source": "/api/operations/tools/shell-tool",
+      "destination": "/api/operations/shell/run-shell-command"
+    },
+    {
+      "source": "/api/operations/tools/write-tool",
+      "destination": "/api/operations/vfs/write-file"
+    },
+    {
+      "source": "/api/operations/vfs/call-any-vfs-function",
+      "destination": "/api/operations/vfs/call-vfs-function"
+    },
+    {
+      "source": "/api/operations/vfs/find-paths",
+      "destination": "/api/operations/vfs/list-file-names"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-append",
+      "destination": "/api/operations/vfs/append-to-file"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-create",
+      "destination": "/api/operations/vfs/create-empty-file"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-exists",
+      "destination": "/api/operations/vfs/check-path-exists"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-getxattr",
+      "destination": "/api/operations/vfs/get-extended-attribute"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-is-dir",
+      "destination": "/api/operations/vfs/check-path-is-directory"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-is-file",
+      "destination": "/api/operations/vfs/check-path-is-file"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-list-files",
+      "destination": "/api/operations/vfs/list-file-names"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-listxattr",
+      "destination": "/api/operations/vfs/list-extended-attributes"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-mkdir",
+      "destination": "/api/operations/vfs/create-directory"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-pwrite",
+      "destination": "/api/operations/vfs/write-at-file-offset"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-read",
+      "destination": "/api/operations/vfs/read-file"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-readdir",
+      "destination": "/api/operations/vfs/list-directory-entries"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-readlink",
+      "destination": "/api/operations/vfs/read-symbolic-link"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-removexattr",
+      "destination": "/api/operations/vfs/remove-extended-attribute"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-rename",
+      "destination": "/api/operations/vfs/rename-path"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-rmdir",
+      "destination": "/api/operations/vfs/delete-empty-directory"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-setattr",
+      "destination": "/api/operations/vfs/update-path-attributes"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-setxattr",
+      "destination": "/api/operations/vfs/set-extended-attribute"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-stat",
+      "destination": "/api/operations/vfs/get-path-metadata"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-symlink",
+      "destination": "/api/operations/vfs/create-symbolic-link"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-truncate",
+      "destination": "/api/operations/vfs/resize-file"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-unlink",
+      "destination": "/api/operations/vfs/delete-file"
+    },
+    {
+      "source": "/api/operations/vfs/vfs-write",
+      "destination": "/api/operations/vfs/write-file"
+    },
+    {
+      "source": "/api/operations/workspaces/cancel-a-workspaces-lines",
+      "destination": "/api/operations/workspaces/cancel-all-commands"
+    },
+    {
+      "source": "/api/operations/workspaces/close-a-workspace",
+      "destination": "/api/operations/workspaces/stop-workspace"
+    },
+    {
+      "source": "/api/operations/workspaces/create-a-workspace",
+      "destination": "/api/operations/workspaces/create-workspace"
+    },
+    {
+      "source": "/api/operations/workspaces/delete-a-workspace",
+      "destination": "/api/operations/workspaces/delete-workspace"
+    },
+    {
+      "source": "/api/operations/workspaces/get-a-workspace",
+      "destination": "/api/operations/workspaces/get-workspace"
+    },
+    {
+      "source": "/api/operations/workspaces/install-an-mcp-cli",
+      "destination": "/home/setup/cli/mcp"
+    },
+    {
+      "source": "/api/operations/workspaces/kill-a-workspaces-jobs",
+      "destination": "/api/operations/workspaces/stop-all-background-jobs"
+    },
+    {
+      "source": "/api/operations/workspaces/read-a-workspaces-history",
+      "destination": "/api/operations/workspaces/list-workspace-logs"
+    },
+    {
+      "source": "/api/operations/workspaces/read-a-workspaces-logs",
+      "destination": "/api/operations/workspaces/list-workspace-logs"
+    },
+    {
+      "source": "/api/operations/workspaces/remove-an-mcp-cli",
+      "destination": "/home/setup/cli/mcp"
+    },
+    {
+      "source": "/api/operations/workspaces/set-a-profile",
+      "destination": "/api/operations/workspaces/get-workspace"
+    },
+    {
+      "source": "/api/operations/workspaces/set-profile",
+      "destination": "/api/operations/workspaces/get-workspace"
+    },
+    {
+      "source": "/api/operations/workspaces/start-a-workspace",
+      "destination": "/api/operations/workspaces/start-workspace"
+    },
+    {
+      "source": "/api/operations/workspaces/stop-a-workspace",
+      "destination": "/api/operations/workspaces/stop-workspace"
+    },
+    {
+      "source": "/home/examples/in-process-terminal/alert-triage",
+      "destination": "/home/examples/in-process-terminal"
+    },
+    {
+      "source": "/home/examples/in-process-terminal/log-triage",
+      "destination": "/home/examples/in-process-terminal"
     }
   ],
   "navbar": {

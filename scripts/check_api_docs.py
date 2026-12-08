@@ -172,6 +172,20 @@ def operation_links(node: Any) -> list[str]:
     )
 
 
+def guide_target(destination: str) -> bool:
+    """Whether a redirect lands on a guide page and, if named, its heading.
+
+    Args:
+        destination (str): a redirect destination such as ``/home/x#y``.
+    """
+    path, _, anchor = destination.partition("#")
+    page = ROOT / f"docs{path}.mdx"
+    if path.startswith("/api/operations/") or not page.is_file():
+        return False
+    headings = re.findall(r"^#+ (.+)$", page.read_text(), re.M)
+    return not anchor or anchor in {slug(title) for title in headings}
+
+
 def main() -> None:
     source = yaml.safe_load((ROOT / "docs/openapi.yaml").read_text())
     original = json.dumps(source)
@@ -203,8 +217,8 @@ def main() -> None:
             assert redirect_source not in targets, (
                 f"Redirect shadows endpoint {redirect_source}"
             )
-            assert destination in targets, (
-                f"Redirect points to missing endpoint {destination}"
+            assert destination in targets or guide_target(destination), (
+                f"Redirect points to missing endpoint or guide {destination}"
             )
     for group in api["groups"]:
         if "openapi" in group:
