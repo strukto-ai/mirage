@@ -1,449 +1,871 @@
 [
   {
     "name": "hydrate_empty",
-    "control": {
-      "type": "control",
-      "purpose": "hydrate",
-      "root": "main",
-      "incarnation": "00000000000000000000000000000000",
-      "epoch": null,
-      "attempt": null,
-      "base": null,
-      "target": 42
-    },
-    "entries": [],
-    "end": {
-      "type": "end",
-      "count": 0,
-      "bytes": 0,
-      "sha256": "c426c7be158eeb4d99df5056ebe71ce24c8485f41835f1ae166104b3eeb6d740"
-    }
+    "sha256": "02032ee8b82a05e3c89bc0a3e1cf53b49cddd6e5acef98369391fbc3ba3d573b",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":null,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"hydrate\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":0,\"sha256\":\"c426c7be158eeb4d99df5056ebe71ce24c8485f41835f1ae166104b3eeb6d740\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "hydrate_tree",
-    "control": {
-      "type": "control",
-      "purpose": "hydrate",
-      "root": "main",
-      "incarnation": "00000000000000000000000000000000",
-      "epoch": null,
-      "attempt": null,
-      "base": null,
-      "target": 42
-    },
-    "entries": [
+    "sha256": "478fb6ca41d56943e5465cdbfd7e70976e5f6e56edb180914f32cc04de71fa24",
+    "parts": [
+      "MSYNC1\n",
       {
-        "header": {
-          "type": "file",
-          "path": "empty",
-          "mode": 416,
-          "mtimeNs": "9223372036854775807",
-          "size": 0,
-          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        },
-        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        "frame": "{\"attempt\":null,\"base\":null,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"hydrate\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
       },
       {
-        "header": {
-          "type": "directory",
-          "path": "étage",
-          "mode": 489,
-          "mtimeNs": "1700000000123456789"
-        },
-        "body_sha256": null
+        "frame": "{\"mode\":416,\"mtimeNs\":\"9223372036854775807\",\"path\":\"empty\",\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"size\":0,\"type\":\"file\"}"
       },
       {
-        "header": {
-          "type": "symlink",
-          "path": "étage/連結",
-          "target": "../empty"
-        },
-        "body_sha256": null
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"étage\",\"type\":\"directory\"}"
       },
       {
-        "header": {
-          "type": "file",
-          "path": "étage/雪",
-          "mode": 416,
-          "mtimeNs": "9223372036854775807",
-          "size": 4,
-          "sha256": "dc1114cd074914bd872cc1f9a23ec910ea2203bc79779ab2e17da25782a624fc"
-        },
-        "body_sha256": "dc1114cd074914bd872cc1f9a23ec910ea2203bc79779ab2e17da25782a624fc"
+        "frame": "{\"path\":\"étage/連結\",\"target\":\"../empty\",\"type\":\"symlink\"}"
+      },
+      {
+        "frame": "{\"mode\":416,\"mtimeNs\":\"9223372036854775807\",\"path\":\"étage/雪\",\"sha256\":\"dc1114cd074914bd872cc1f9a23ec910ea2203bc79779ab2e17da25782a624fc\",\"size\":4,\"type\":\"file\"}"
+      },
+      "abc\u0000",
+      {
+        "frame": "{\"bytes\":4,\"count\":4,\"sha256\":\"f5b88498d47971fa049bfadb4193aec5e0266db16f423d1a5287128ce0ff97f0\",\"type\":\"end\"}"
       }
-    ],
-    "end": {
-      "type": "end",
-      "count": 4,
-      "bytes": 4,
-      "sha256": "f5b88498d47971fa049bfadb4193aec5e0266db16f423d1a5287128ce0ff97f0"
-    }
+    ]
   },
   {
     "name": "apply_replacements",
-    "control": {
-      "type": "control",
-      "purpose": "apply",
-      "root": "main",
-      "incarnation": "00000000000000000000000000000000",
-      "epoch": null,
-      "attempt": null,
-      "base": 41,
-      "target": 42
-    },
-    "entries": [
+    "sha256": "90f8b19b58278c505b55150b485cd6f3816aa6d40cb0ee751dd4c5900ccee685",
+    "parts": [
+      "MSYNC1\n",
       {
-        "header": {
-          "type": "remove",
-          "path": "a"
-        },
-        "body_sha256": null
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
       },
       {
-        "header": {
-          "type": "directory",
-          "path": "a-",
-          "mode": 489,
-          "mtimeNs": "1700000000123456789"
-        },
-        "body_sha256": null
+        "frame": "{\"path\":\"a\",\"type\":\"remove\"}"
       },
       {
-        "header": {
-          "type": "directory",
-          "path": "a-/sub",
-          "mode": 489,
-          "mtimeNs": "1700000000123456789"
-        },
-        "body_sha256": null
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"a-\",\"type\":\"directory\"}"
       },
       {
-        "header": {
-          "type": "file",
-          "path": "a-/sub/body",
-          "mode": 416,
-          "mtimeNs": "9223372036854775807",
-          "size": 131328,
-          "sha256": "91f86bc16210e6eab1715b5e77465cc1a906243e758bcecb884060dbe9a26fe3"
-        },
-        "body_sha256": "91f86bc16210e6eab1715b5e77465cc1a906243e758bcecb884060dbe9a26fe3"
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"a-/sub\",\"type\":\"directory\"}"
       },
       {
-        "header": {
-          "type": "symlink",
-          "path": "replace",
-          "target": "/literal/../target"
-        },
-        "body_sha256": null
+        "frame": "{\"mode\":416,\"mtimeNs\":\"9223372036854775807\",\"path\":\"a-/sub/body\",\"sha256\":\"91f86bc16210e6eab1715b5e77465cc1a906243e758bcecb884060dbe9a26fe3\",\"size\":131328,\"type\":\"file\"}"
+      },
+      {
+        "repeat": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "count": 513
+      },
+      {
+        "frame": "{\"path\":\"replace\",\"target\":\"/literal/../target\",\"type\":\"symlink\"}"
+      },
+      {
+        "frame": "{\"bytes\":131328,\"count\":5,\"sha256\":\"ea57dc181c0ca5fce837fcec70060fd17ef429f139c37b5689d3db849ea1231f\",\"type\":\"end\"}"
       }
-    ],
-    "end": {
-      "type": "end",
-      "count": 5,
-      "bytes": 131328,
-      "sha256": "ea57dc181c0ca5fce837fcec70060fd17ef429f139c37b5689d3db849ea1231f"
-    }
+    ]
   },
   {
     "name": "capture_delta",
-    "control": {
-      "type": "control",
-      "purpose": "capture",
-      "root": "main",
-      "incarnation": "00000000000000000000000000000000",
-      "epoch": 7,
-      "attempt": "attempt_1",
-      "base": 41,
-      "target": null
-    },
-    "entries": [
+    "sha256": "005c2dbc6e4d18fe4185d33c89f9232adbebe400866376d009ba9eece07b30fa",
+    "parts": [
+      "MSYNC1\n",
       {
-        "header": {
-          "type": "remove",
-          "path": "gone"
-        },
-        "body_sha256": null
+        "frame": "{\"attempt\":\"attempt_1\",\"base\":41,\"epoch\":7,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"capture\",\"root\":\"main\",\"target\":null,\"type\":\"control\"}"
       },
       {
-        "header": {
-          "type": "file",
-          "path": "new",
-          "mode": 416,
-          "mtimeNs": "9223372036854775807",
-          "size": 1,
-          "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
-        },
-        "body_sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+        "frame": "{\"path\":\"gone\",\"type\":\"remove\"}"
+      },
+      {
+        "frame": "{\"mode\":416,\"mtimeNs\":\"9223372036854775807\",\"path\":\"new\",\"sha256\":\"2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881\",\"size\":1,\"type\":\"file\"}"
+      },
+      "x",
+      {
+        "frame": "{\"bytes\":1,\"count\":2,\"sha256\":\"db6278e014904f372d99b07c810b859c1f58a3f9275efc9ade9a1287ae8d1a1a\",\"type\":\"end\"}"
       }
-    ],
-    "end": {
-      "type": "end",
-      "count": 2,
-      "bytes": 1,
-      "sha256": "db6278e014904f372d99b07c810b859c1f58a3f9275efc9ade9a1287ae8d1a1a"
-    }
+    ]
   },
   {
     "name": "bad_magic",
-    "reason": "magic"
+    "reason": "magic",
+    "sha256": "0f27fc447594a343c8c5230ba119977aa71baced43d0c68b757b977c504659d9",
+    "parts": [
+      "MSYNC0\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":0,\"sha256\":\"2ad0ecbbf70fa9f0eea7f7ba772c015006866985d1c401ece23e600f9f1c03f4\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "partial_magic",
-    "reason": "truncated"
+    "reason": "truncated",
+    "sha256": "86b7aad99ebcc686d25ea316f5532394229693203ab72b2d73d50aac0724b6ef",
+    "parts": [
+      "MSYNC1"
+    ]
   },
   {
     "name": "partial_length",
-    "reason": "truncated"
+    "reason": "truncated",
+    "sha256": "b1d25542f51d32bb1943f4169536462ccd30326958e420c7b81e2e4d816179f7",
+    "parts": [
+      "MSYNC1\n",
+      "\u0000\u0000"
+    ]
   },
   {
     "name": "partial_header",
-    "reason": "truncated"
+    "reason": "truncated",
+    "sha256": "0658af740c7ab72aea7c45f06e684d5f049ff38128678d203c4164005d2ae78f",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "hex": "00000095"
+      },
+      "{\"attempt\":nu"
+    ]
   },
   {
     "name": "partial_body",
-    "reason": "truncated"
+    "reason": "truncated",
+    "sha256": "58d9af6e2914c88dd4b1488a764ecdc22d6b8a4832cac4037e85140379283a38",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":416,\"mtimeNs\":\"9223372036854775807\",\"path\":\"f\",\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\",\"size\":3,\"type\":\"file\"}"
+      },
+      "ab"
+    ]
   },
   {
     "name": "length_zero",
-    "reason": "header_length"
+    "reason": "header_length",
+    "sha256": "ee5fbd0e86840c4820871bb606fbecf270853ac2599972151592eeec4c85d9c9",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "hex": "00000000"
+      }
+    ]
   },
   {
     "name": "length_large",
-    "reason": "header_length"
+    "reason": "header_length",
+    "sha256": "43e825362db8c92508d3e63c3ff0a278ec0be565bb85fe461807fac83639b1b9",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "hex": "00010001"
+      }
+    ]
   },
   {
     "name": "invalid_utf8",
-    "reason": "json"
+    "reason": "json",
+    "sha256": "6def5da01ed9ee0355c77e684be50a4d6829bdb77be270c9e3bd1dde8869a365",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "hex": "0000000c"
+      },
+      {
+        "hex": "7b2274797065223a22ff227d"
+      }
+    ]
   },
   {
     "name": "non_object",
-    "reason": "json"
+    "reason": "json",
+    "sha256": "4d86494cd88b1fa4d57873f56368a6776bd41a7c1f2978f3d34c9eb6e80e2bf1",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "[]"
+      }
+    ]
   },
   {
     "name": "bad_json",
-    "reason": "json"
+    "reason": "json",
+    "sha256": "892d86aa5aa9aa0fa7b6665bc6b0910e0cca7b514182124c4ce159e51e9eb08e",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{,}"
+      }
+    ]
   },
   {
     "name": "non_finite",
-    "reason": "json"
+    "reason": "json",
+    "sha256": "1c25c920ea1cb613bfca305acb320d7541f3de6afdaf22f3bbd394729e60b8cb",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"type\":\"file\",\"size\":NaN}"
+      }
+    ]
   },
   {
     "name": "duplicate_key",
-    "reason": "duplicate_key"
+    "reason": "duplicate_key",
+    "sha256": "908765a2eee17ef0afa44b0e9927ebbc552c1abaa28dc2ea0a5c833bc748b0f9",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"type\":\"control\",\"type\":\"control\"}"
+      }
+    ]
   },
   {
     "name": "control_missing_field",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "c2b1b41dccc70dca24d03b865df813d9b1e0cdcfb9a3352d33fdfd67e425ea18",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":0,\"sha256\":\"0cd5af3ac1ddbb7efb90929127142d0a9da8465b1bd7bb3661d45b1df72cd597\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "control_unused_field_not_null",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "e48b4aed7adf56f3b358ef404abde2f0a256a4dc8916efc1fc79823a541f95fe",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":1,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":0,\"sha256\":\"5681ad636695140e8ff6184bbcf0620b2f406719d94af575e8b52ad66f1b9d0d\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "extra_field",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "c5e7d7ffebe9ccfb39ffb01498157bc5e4e15a2b536ff3dbfb2d9497ecae00ea",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"extra\":\"x\",\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"38885aea16ce1a316f5f7afdfa899c312fdf942e0ed2f9a88b0679562da741d0\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "bool_integer",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "93e721d03907a123961fdfd6f479e96b6b2d246f4040024480db3e0abfe1754e",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":true,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"dec92c6a790670dda71ebc283e81b40f19804593158c8d72a719cc3bca96df89\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "float_integer",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "2ffa07260fb5be904cdc0acb46cd46ed64107d8709ab6fc5a32bcd15d6a470b4",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":1.0,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"216426204a6521286bf1d5833a7d0aeb696dcb142f7cc0807595f341fab71225\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "mode_range",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "d2114cda2d113a8dd0cee7275f876064fa409657ce3c165dcf61477e646955d6",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":4096,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"693f93181bf73c2fa4e769bf352132197fcfde6e9e59354dd6731e3bcb8091e9\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "size_range",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "89e04d27b4f0e45de928e39dbd33645415971bf4e3e4dc2bc87aba6f882bca95",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":416,\"mtimeNs\":\"9223372036854775807\",\"path\":\"x\",\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"size\":9007199254740992,\"type\":\"file\"}"
+      },
+      "\u0000\u0000\u0000n{\"bytes\":0,\"count\":1,\"sha256\":\"e028a8c0dd25a43d716af0275e7ba359881e270973ea4e9b463e9446790b6ec8\",\"type\":\"end\"}"
+    ]
   },
   {
     "name": "mtime_range",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "3e89240e7aa5fb84d5127718593aab11e4b77303b7d04a741b75de8f665ecad8",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"9223372036854775808\",\"path\":\"x\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"a9d6b7e46d7498ce4d8005e7166e4cf071421d129d123974911cd4e994797c66\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "mtime_leading_zero",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "165105ae49f721c68799230c0834450a4518358e5bd5ac9f355107319fb996da",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"01\",\"path\":\"x\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"bb71b550c846c8619c33da03676abd1ad271c801f8f75052b7f3519e378e6ce5\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "digest_case",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "5346623a0ae54c21a91b36e7828140f6c1e38bc3b4eebde1dcb4c62879fba5e0",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":416,\"mtimeNs\":\"9223372036854775807\",\"path\":\"x\",\"sha256\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"size\":0,\"type\":\"file\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"0cb74c87ca7dec4aea7edba101766fb563c75a70d5f54d671dfb7244f4fa9c25\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "target_nul",
-    "reason": "field"
+    "reason": "field",
+    "sha256": "2fa25a4fc464de6b414a9733adaae78adb96b8bcee820ade6b3ff48ffc4f037e",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"path\":\"x\",\"target\":\"a\\u0000b\",\"type\":\"symlink\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"1147c8d177a0094c4cc37fe5a909054c6ce44b0398e4997c791de4bdf58877c7\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "absolute_path",
-    "reason": "path"
+    "reason": "path",
+    "sha256": "077f9c4927e6a61a38841cd5df87d11e2212c934779e100d38e5cd3f3f3f7eb3",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"/x\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"4bb4f8cb3bae1c464c431241dfe8501d6cc6e2eba73e2dacb6df0bed6088c59f\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "trailing_separator",
-    "reason": "path"
+    "reason": "path",
+    "sha256": "63635cad1bdcb6eea51929ea4882005a973ebf18129c5bdfa0b26821930268cc",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x/\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"5c2023bbe2e894ccbeea11575be6cf51bed04e20b17dfbdb50877f88f80999e2\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "empty_path",
-    "reason": "path"
+    "reason": "path",
+    "sha256": "6e40459172487e96c25332a07463faf8f5f08a9a1243f2960917281224cd3423",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"1f1dc2f69860700fc64b9fafb9490acca603b03ef93795c41fa9727420fcf5cf\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "empty_component",
-    "reason": "path"
+    "reason": "path",
+    "sha256": "68b7f7aca4dbc19cd5534061b3f8efb886b49073d16760c22dafe8c6a1aa85bc",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x//y\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"a1d5c5dc912b9d815a1baa8c1bc3723bbf8258f71b4da4ad58aa48b2f4f73ca2\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "dot_component",
-    "reason": "path"
+    "reason": "path",
+    "sha256": "dc14faea5f32317c3f5276746b2134df48a31d4fe58d1f0b5688e055e31f97d5",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"./x\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"546a7e51f18121f31292420827f69ab54fe7c0795b292071ee43129e61ab4a08\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "dotdot_component",
-    "reason": "path"
+    "reason": "path",
+    "sha256": "8913bf6079ba3e29e2ef241d3d0c992d58c324fc1e782d18275f1d6e574c5677",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x/../y\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"4cedc96ba341df7e0b2567d59f89adf16fc8d1aba48c73c78d296f0395591a27\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "nul_path",
-    "reason": "path"
+    "reason": "path",
+    "sha256": "e3c4f31885ef14d83c51aab9dfc219b395269ac9b360ce1c5acf7885f9fb8289",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"a\\u0000b\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"e6e4bb8475f190466fbd451f775643f40eeb8688536b02959b2d9c7bc4388715\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "path_byte_limit",
-    "reason": "path"
+    "reason": "path",
+    "sha256": "9c25813d3dc926c551896c775c45288660fceb9f1198e595b39159a2eedbc86d",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"d218e74e5e936cc27df09a88f6a5d69957474815ba8b5ba0b2d4ccb0d6df737b\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "wrong_order",
-    "reason": "order"
+    "reason": "order",
+    "sha256": "8e70bc478edebb37a3578367655365e000c8cd1af32b0bef250ce9c14b44310a",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"a-z\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"a\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"a/z\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":3,\"sha256\":\"d11cf024afd3a85c2b25d977f472c63d107eb8a5d42e473f7dfa761bdf328499\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "duplicate_path",
-    "reason": "order"
+    "reason": "order",
+    "sha256": "34a47ceaaf65e45d0f8e50e781d2349e5f723ba0c381e9ee2a0f0569d88e6e40",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":2,\"sha256\":\"8f00e620b75ca64ee7f1e4ba7a422a49ac45c127f8f5af17a6576fa55ead6598\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "descendant_of_remove",
-    "reason": "contradiction"
+    "reason": "contradiction",
+    "sha256": "f18a84955c6628618890dccd5e4b7e70fbd86433cbca753131f4834eecd7fdbb",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"path\":\"x\",\"type\":\"remove\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x/y\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":2,\"sha256\":\"fad6703d30b93c8c584aa9095aee5a69793ca0a9004e1052206dfceb36a8d542\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "descendant_of_file",
-    "reason": "contradiction"
+    "reason": "contradiction",
+    "sha256": "9e5105303f91327e9d9abdcec8da694c1e03bf4d37dadf256cc053cee897a670",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":416,\"mtimeNs\":\"9223372036854775807\",\"path\":\"x\",\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"size\":0,\"type\":\"file\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x/y\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":2,\"sha256\":\"e79360430b95f986a486fde1fd5c18e6fa7c950dc6ee43b141b2ec6aca348149\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "descendant_of_symlink",
-    "reason": "contradiction"
+    "reason": "contradiction",
+    "sha256": "9d9951e07da736431f83d007be2fe49574933bca3252f15b0eba421ec178023b",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"path\":\"x\",\"target\":\"y\",\"type\":\"symlink\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x/y\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":2,\"sha256\":\"1eb3972de262c28c80f69b0aa772932e2d2f47570921d364eef5e93ef5769f36\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "hydrate_missing_parent",
-    "reason": "contradiction"
+    "reason": "contradiction",
+    "sha256": "8bb09a4aca15efc6b6633cc4ea483217783790dfdcdf8bc567d14b493a367d10",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":null,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"hydrate\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":489,\"mtimeNs\":\"1700000000123456789\",\"path\":\"x/y\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"1403f8903e3f8010083f04855ec8eada49cfd75a298059cea9f5a5b89c81bcb6\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "hydrate_remove",
-    "reason": "contradiction"
+    "reason": "contradiction",
+    "sha256": "d4fc0cd12abd396fad510bdaf2bbc976dfaac60f93697287325621f16a653af5",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":null,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"hydrate\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"path\":\"x\",\"type\":\"remove\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"2f18f91e3758b94bccf10f78aad14ea05d7e9532b53c54825e3e339e0dc3d5ea\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "unsupported_kind",
-    "reason": "kind"
+    "reason": "kind",
+    "sha256": "c5337a5f929cc9a35fc2e2697018a4ea187655c7e1c232c533c01c77c817381c",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"path\":\"x\",\"type\":\"socket\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"7e7304c941683df9b94f962c6c81be0fd517552c0b0644de4dd1a18402ea9505\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "end_count",
-    "reason": "size"
+    "reason": "size",
+    "sha256": "e49b9e66f7f19736fab1d4aa3ed435c00ecf51cf4dcf57d79d2d5a3a595fa72a",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":\"attempt_1\",\"base\":41,\"epoch\":7,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"capture\",\"root\":\"main\",\"target\":null,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":1,\"sha256\":\"0fba5c351e29dcf44097ec2bd7390fa3cfc02426f50b2b143e7970edd5d50e7b\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "end_bytes",
-    "reason": "size"
+    "reason": "size",
+    "sha256": "b0dde5dba8d53f55f1a4c72915156e84ca8c648a33751559a986e6fdf2366405",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":\"attempt_1\",\"base\":41,\"epoch\":7,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"capture\",\"root\":\"main\",\"target\":null,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"bytes\":1,\"count\":0,\"sha256\":\"0fba5c351e29dcf44097ec2bd7390fa3cfc02426f50b2b143e7970edd5d50e7b\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "end_digest",
-    "reason": "digest"
+    "reason": "digest",
+    "sha256": "bbea5a30d1bb6c2f340e453abb15d340f4be111388146a655a279ee0fb32b6e1",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":\"attempt_1\",\"base\":41,\"epoch\":7,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"capture\",\"root\":\"main\",\"target\":null,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":0,\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "file_digest",
-    "reason": "digest"
+    "reason": "digest",
+    "sha256": "3e86ebeaaa0c3aa6f9d34587a8a65499fa85168b7686d82318e5c5517db3c8ae",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":416,\"mtimeNs\":\"9223372036854775807\",\"path\":\"f\",\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\",\"size\":3,\"type\":\"file\"}"
+      },
+      "abd",
+      {
+        "frame": "{\"bytes\":3,\"count\":1,\"sha256\":\"04dbf4ce2cc16a5e57281e0f09be1dd55a060a1f186e1f0a4a2d40137cd9e426\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "trailing",
-    "reason": "trailing"
+    "reason": "trailing",
+    "sha256": "5ead7640eb80e937f46d510e95555293d7b1d00d2db0e1e06b6fb31e3d50ec19",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":0,\"sha256\":\"2ad0ecbbf70fa9f0eea7f7ba772c015006866985d1c401ece23e600f9f1c03f4\",\"type\":\"end\"}"
+      },
+      "x"
+    ]
   },
   {
     "name": "entry_limit",
-    "reason": "limit"
+    "reason": "limit",
+    "sha256": "a20dd5d931dc862989aa0fe5e6308ec2697d4f381f56c3a5daf14a635d1925b9",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":41,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"apply\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"path\":\"{index}\",\"type\":\"remove\"}",
+        "count": 50001,
+        "width": 5
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":50001,\"sha256\":\"0622b429d436f44e3a4c1e7bf7e940bb8ae824354a78b309fa41343677ead985\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "component_utf8_order",
-    "control": {
-      "type": "control",
-      "purpose": "hydrate",
-      "root": "main",
-      "incarnation": "00000000000000000000000000000000",
-      "epoch": null,
-      "attempt": null,
-      "base": null,
-      "target": 42
-    },
-    "entries": [
+    "sha256": "a1968872bd4d86e82d871e3fe4344d09a47043dd4b0e7f54e503f20675de03a6",
+    "parts": [
+      "MSYNC1\n",
       {
-        "header": {
-          "type": "directory",
-          "path": "a",
-          "mode": 493,
-          "mtimeNs": "0"
-        },
-        "body_sha256": null
+        "frame": "{\"attempt\":null,\"base\":null,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"hydrate\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
       },
       {
-        "header": {
-          "type": "directory",
-          "path": "a/b",
-          "mode": 493,
-          "mtimeNs": "0"
-        },
-        "body_sha256": null
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"a\",\"type\":\"directory\"}"
       },
       {
-        "header": {
-          "type": "directory",
-          "path": "a-b",
-          "mode": 493,
-          "mtimeNs": "0"
-        },
-        "body_sha256": null
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"a/b\",\"type\":\"directory\"}"
       },
       {
-        "header": {
-          "type": "directory",
-          "path": "a.b",
-          "mode": 493,
-          "mtimeNs": "0"
-        },
-        "body_sha256": null
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"a-b\",\"type\":\"directory\"}"
       },
       {
-        "header": {
-          "type": "directory",
-          "path": "Ａ",
-          "mode": 493,
-          "mtimeNs": "0"
-        },
-        "body_sha256": null
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"a.b\",\"type\":\"directory\"}"
       },
       {
-        "header": {
-          "type": "directory",
-          "path": "𐀀",
-          "mode": 493,
-          "mtimeNs": "0"
-        },
-        "body_sha256": null
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"Ａ\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"𐀀\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":6,\"sha256\":\"39cfad95594530abb26b082d846497976fd906260c73df73d70762553d562d22\",\"type\":\"end\"}"
       }
-    ],
-    "end": {
-      "type": "end",
-      "count": 6,
-      "bytes": 0,
-      "sha256": "39cfad95594530abb26b082d846497976fd906260c73df73d70762553d562d22"
-    }
+    ]
   },
   {
     "name": "raw_string_order",
-    "reason": "order"
+    "reason": "order",
+    "sha256": "01a6db9abb862dcc05cf7872275b91c45f4e626d1f77013b428c0ff3465bd54a",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":null,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"hydrate\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"a\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"a-b\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"a.b\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"a/b\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":4,\"sha256\":\"60df9dea7ec1f615e80b647fd9499e82616be18be3eaad3fea1f4434281c27b3\",\"type\":\"end\"}"
+      }
+    ]
   },
   {
     "name": "utf16_code_unit_order",
-    "reason": "order"
+    "reason": "order",
+    "sha256": "8f794427f702f8dbfed4ecdd2b59692f51bdbd217ffc29ca2870f35e1d540653",
+    "parts": [
+      "MSYNC1\n",
+      {
+        "frame": "{\"attempt\":null,\"base\":null,\"epoch\":null,\"incarnation\":\"00000000000000000000000000000000\",\"purpose\":\"hydrate\",\"root\":\"main\",\"target\":42,\"type\":\"control\"}"
+      },
+      {
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"𐀀\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"mode\":493,\"mtimeNs\":\"0\",\"path\":\"Ａ\",\"type\":\"directory\"}"
+      },
+      {
+        "frame": "{\"bytes\":0,\"count\":2,\"sha256\":\"06d7d8f045c3f2b9b2f38b0dae6da1f1f948b2c1dc52c7ee055516c85dbcf382\",\"type\":\"end\"}"
+      }
+    ]
   }
 ]

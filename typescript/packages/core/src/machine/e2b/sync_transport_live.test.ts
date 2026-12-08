@@ -65,6 +65,52 @@ rmdir "$group"
 
 const WRITER = readFileSync(new URL('sync_double_fork_writer.py', FIXTURES), 'utf8')
 
+type CorpusPart =
+  | string
+  | { frame: string; count?: number; width?: number }
+  | { hex: string }
+  | { repeat: string; count: number }
+
+interface CorpusCase {
+  name: string
+  sha256: string
+  parts: CorpusPart[]
+}
+
+const CORPUS = JSON.parse(
+  readFileSync(new URL('sync_archive/cases.json', FIXTURES), 'utf8'),
+) as CorpusCase[]
+
+// Assembles a case of the shared MSYNC1 corpus; python/tests/fixtures/sync_corpus.py
+// documents the parts. It only concatenates, and the case's digest pins the bytes.
+function corpusArchive(name: string): Buffer {
+  const found = CORPUS.find((item) => item.name === name)
+  if (found === undefined) throw new Error(`no corpus case ${name}`)
+  const out: Buffer[] = []
+  for (const part of found.parts) {
+    if (typeof part === 'string') out.push(Buffer.from(part, 'utf8'))
+    else if ('hex' in part) out.push(Buffer.from(part.hex, 'hex'))
+    else if ('repeat' in part) out.push(Buffer.from(part.repeat.repeat(part.count), 'hex'))
+    else {
+      for (let index = 0; index < (part.count ?? 1); index++) {
+        const text =
+          part.count === undefined
+            ? part.frame
+            : part.frame.replace('{index}', String(index).padStart(part.width ?? 0, '0'))
+        const raw = Buffer.from(text, 'utf8')
+        const length = Buffer.alloc(4)
+        length.writeUInt32BE(raw.length)
+        out.push(length, raw)
+      }
+    }
+  }
+  const packed = Buffer.concat(out)
+  if (createHash('sha256').update(packed).digest('hex') !== found.sha256) {
+    throw new Error(`corpus case ${name} does not match its digest`)
+  }
+  return packed
+}
+
 class InjectedDrop extends Error {}
 
 type Connection = Awaited<ReturnType<E2BSyncProvider['connect']>>
@@ -255,8 +301,7 @@ async function* chunks(data: Uint8Array): AsyncGenerator<Uint8Array> {
 }
 
 async function exerciseArchive(sandbox: Sandbox, helper: GuestHelper, provider: LiveProvider) {
-  const fixture = new URL('sync_archive/component_utf8_order.msync', FIXTURES)
-  const archive = await helper.upload(chunks(readFileSync(fixture)))
+  const archive = await helper.upload(chunks(corpusArchive('component_utf8_order')))
   const root = await helper.hydrate({
     root: 'main',
     path: REPLICA,
@@ -519,7 +564,7 @@ async function exerciseStrict(
     }
     const cursor = (await helper.state('main')).roots[0]?.cursor
     if (cursor !== 43) throw new Error(`expected cursor 43, got ${String(cursor)}`)
-    const fixture = readFileSync(new URL('sync_archive/apply_replacements.msync', FIXTURES))
+    const fixture = corpusArchive('apply_replacements')
     // The cursor fields keep their width, so only the end digest changes.
     const controlStart = Buffer.byteLength('MSYNC1\n')
     const controlEnd = controlStart + 4 + fixture.readUInt32BE(controlStart)
@@ -605,6 +650,11 @@ async function exerciseStrict(
   expect((await helper.state()).group.populated).toBe(false)
   return 44
 }
+
+it('assembles every shared corpus case to its digest', () => {
+  expect(CORPUS).toHaveLength(52)
+  for (const { name } of CORPUS) corpusArchive(name)
+})
 
 it.skipIf(!process.env.E2B_API_KEY)(
   'syncs through the guest helper and fences sandbox writers across exact-ID lifecycle changes',

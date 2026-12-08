@@ -31,7 +31,6 @@ from mirage.machine.constants import SYNC_PART_BYTES, SYNC_TRANSFERS
 GUEST = (
     Path(__file__).resolve().parents[2] / "mirage/machine/sync/guest.py.txt"
 )
-CORPUS = Path(__file__).with_name("sync_archive")
 CODEC = runpy.run_path(str(GUEST))
 INCARNATION = "1234567890abcdef" * 2
 MTIME = 1_700_000_000_123_456_789

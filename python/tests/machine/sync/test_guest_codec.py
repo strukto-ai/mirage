@@ -27,9 +27,9 @@ from mirage.machine.constants import (
     SYNC_PART_BYTES,
     SYNC_TRANSFERS,
 )
+from tests.fixtures.sync_corpus import CASES, corpus_archive
 from tests.fixtures.sync_guest import (
     CODEC,
-    CORPUS,
     GUEST,
     INCARNATION,
     Helper,
@@ -39,30 +39,25 @@ from tests.fixtures.sync_guest import (
 )
 
 
-@pytest.mark.parametrize(
-    "case",
-    json.loads((CORPUS / "cases.json").read_bytes()),
-    ids=lambda case: case["name"],
-)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case["name"])
 def test_archive_corpus(case: dict, tmp_path: Path) -> None:
-    packed = (CORPUS / f"{case['name']}.msync").read_bytes()
+    packed = corpus_archive(case["name"])
     if "reason" in case:
         with pytest.raises(CODEC["Failure"]) as error:
             CODEC["decode"](io.BytesIO(packed), tmp_path)
         assert error.value.error["reason"] == case["reason"]
         return
+    headers = [
+        json.loads(part["frame"])
+        for part in case["parts"]
+        if isinstance(part, dict) and "frame" in part
+    ]
     control, entries, end = CODEC["decode"](io.BytesIO(packed), tmp_path)
-    assert control == case["control"]
-    assert entries == [item["header"] for item in case["entries"]]
-    assert end == case["end"]
-    for index, item in enumerate(case["entries"]):
-        if item["body_sha256"] is not None:
-            assert (
-                hashlib.sha256(
-                    (tmp_path / str(index)).read_bytes()
-                ).hexdigest()
-                == item["body_sha256"]
-            )
+    assert [control, *entries, end] == headers
+    for index, entry in enumerate(entries):
+        if entry["type"] == "file":
+            body = (tmp_path / str(index)).read_bytes()
+            assert hashlib.sha256(body).hexdigest() == entry["sha256"]
     result = io.BytesIO()
     assert CODEC["encode"](result, control, entries, tmp_path) == end
     assert result.getvalue() == packed

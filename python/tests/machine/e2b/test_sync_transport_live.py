@@ -49,6 +49,7 @@ from mirage.machine.e2b.sync_transport import E2BSyncTransport
 from mirage.machine.sync.guest_helper import GuestHelper, GuestHelperError
 from mirage.machine.sync.types import ScratchPolicy
 from mirage.utils.quote import single_quote
+from tests.fixtures.sync_corpus import corpus_archive
 
 LEASE_SECONDS = 240
 REQUEST_SECONDS = 15
@@ -310,8 +311,9 @@ async def exercise_archive(
     helper: GuestHelper,
     provider: LiveProvider,
 ) -> None:
-    fixture = FIXTURES / "sync_archive/component_utf8_order.msync"
-    archive = await helper.upload(chunks(fixture.read_bytes()))
+    archive = await helper.upload(
+        chunks(corpus_archive("component_utf8_order"))
+    )
     root = await helper.hydrate(
         root="main",
         path=REPLICA,
@@ -568,9 +570,7 @@ async def exercise_strict(
                 await run(sandbox, f"{restore} || sudo -n {restore}")
         cursor = (await helper.state("main")).roots[0].cursor
         assert cursor == 43
-        fixture = (
-            FIXTURES / "sync_archive/apply_replacements.msync"
-        ).read_bytes()
+        fixture = corpus_archive("apply_replacements")
         # The cursor fields keep their width, so only the end digest changes.
         control_start = len(b"MSYNC1\n")
         control_size = int.from_bytes(
