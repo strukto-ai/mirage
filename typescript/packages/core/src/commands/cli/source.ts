@@ -172,9 +172,11 @@ function flagType(schema: unknown): [FlagKind, boolean, string[]] {
 function optionsOf(keys: readonly string[], taken: Set<string>): string[] {
   const dashed = keys.map((key) => `--${slug(key)}`)
   const dests = dashed.map((option) => flagKwargName(option))
+  const counts = new Map<string, number>()
+  for (const dest of dests) counts.set(dest, (counts.get(dest) ?? 0) + 1)
   const options = keys.map((key, index) => {
     const dest = dests[index] ?? ''
-    const once = dests.filter((other) => other === dest).length === 1
+    const once = counts.get(dest) === 1
     return dest !== '' && !taken.has(dest) && once ? (dashed[index] ?? '') : `--${key}`
   })
   keys.forEach((key, index) => {
