@@ -312,6 +312,15 @@ impl MirageFs {
         Ok((fh, opened))
     }
 
+    /// Whether a handle holds the upper file at `path`: removed, its bytes
+    /// stay on disk, and charged, until the last one lets go.
+    fn held_open(&self, path: &str) -> bool {
+        self.st()
+            .opens
+            .values()
+            .any(|open| open.path == path && !open.detached && open.local.is_some())
+    }
+
     /// Whether the store holds an entry at `path` that the upper layer's
     /// view lets show through: one an upper entry shadows, or one in view.
     fn lower_has(&self, view: &View, path: &str) -> Result<bool, Errno> {
@@ -524,7 +533,11 @@ impl MirageFs {
         let mut steps = Vec::new();
         if let View::Upper { ref meta, .. } = view {
             steps.push(Step::Remove { path: rel.clone() });
-            let size = if meta.is_file() { meta.len() } else { 0 };
+            let size = if meta.is_file() && !self.held_open(path) {
+                meta.len()
+            } else {
+                0
+            };
             let _ = layer.upper.quota.reserve(-(size as i64), -1);
         }
         if self.lower_has(&view, path)? {
@@ -610,7 +623,8 @@ impl MirageFs {
         if let Some(replaced) = target.filter(|t| t.is(S_IFREG) || t.is(S_IFLNK))
             && let Ok(View::Upper { .. }) = layer.upper.view(&self.rel(to)?)
         {
-            let _ = layer.upper.quota.reserve(-(replaced.size as i64), -1);
+            let size = if self.held_open(to) { 0 } else { replaced.size };
+            let _ = layer.upper.quota.reserve(-(size as i64), -1);
         }
         layer.upper.commit(steps).map_err(os)?;
         let mut notes = Vec::new();
@@ -1105,6 +1119,25 @@ mod tests {
             false
         )));
         assert!(layer(&fs).upper.tree("d/f").exists());
+        host.idle();
+    }
+
+    #[test]
+    fn a_removed_file_stays_charged_until_its_last_handle_lets_go() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/n", 0o644, libc::O_CREAT | libc::O_RDWR)
+        });
+        host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/n"]), b"");
+        let (ino, _, fh, _) = creating.join().unwrap().unwrap();
+        fs.write_local(layer(&fs), &local(&fs, fh), 0, b"abc").unwrap();
+        let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/n", false));
+        host.answer("getattr", missing(), b"");
+        removing.join().unwrap().unwrap();
+        assert_eq!(layer(&fs).upper.quota.used(), (3, 0));
+        fs.release_open(ino, fh);
+        assert_eq!(layer(&fs).upper.quota.used(), (0, 0));
         host.idle();
     }
 

@@ -1988,6 +1988,12 @@ impl MirageFs {
             let mut st = self.st();
             st.forget_open(fh);
             let written = st.written.remove(&fh);
+            let removed = st.opens.remove(&fh);
+            if let (Some(layer), Some(file)) =
+                (&self.layer, removed.as_ref().and_then(|o| o.local.as_ref()))
+            {
+                Self::let_go_of(&st, layer, file);
+            }
             if let Some(Open {
                 host: Some(_),
                 path,
@@ -1995,7 +2001,7 @@ impl MirageFs {
                 detached,
                 watched,
                 ..
-            }) = st.opens.remove(&fh)
+            }) = removed
             {
                 MirageFs::changed_in(&mut st, &path);
                 MirageFs::rewritten_in(&mut st, &path, None, |st| st.paths.get(&ino).cloned());
@@ -2009,6 +2015,28 @@ impl MirageFs {
             }
         }
         self.shared.arrived.notify_all();
+    }
+
+    /// Give back the bytes of an upper file removed while a handle held it,
+    /// once `file`, released, was the last open of it in `st`: they stayed
+    /// on disk and charged until then.
+    fn let_go_of(st: &State, layer: &Layer, file: &std::fs::File) {
+        let Ok(meta) = file.metadata() else {
+            return;
+        };
+        let same = |other: &std::fs::File| {
+            other
+                .metadata()
+                .is_ok_and(|m| m.dev() == meta.dev() && m.ino() == meta.ino())
+        };
+        let held = st
+            .opens
+            .values()
+            .filter_map(|open| open.local.as_deref())
+            .any(same);
+        if meta.nlink() == 0 && !held {
+            let _ = layer.upper.quota.reserve(-(meta.len() as i64), 0);
+        }
     }
 
     /// Rename `from` to `to` on the host, carrying cached content across
