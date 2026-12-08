@@ -183,9 +183,6 @@ async function authenticate(
 }
 
 /** Decides a login: the profile and account it runs as, or null once refused. */
-/** A request's accept or reject, which ssh2 passes only when the client asked for a reply. */
-type Reply = (() => void) | undefined
-
 type Admit = (ctx: AuthContext) => Promise<Pick<AuthorizedKey, 'profile' | 'account'> | null>
 
 /**
@@ -270,22 +267,32 @@ function serveConnection(
       // A request that asks no reply, as OpenSSH sends env, window-change
       // and signal, gets no accept or reject from ssh2: calling the missing
       // one would throw in ssh2's parser, which then drops the connection.
-      session.on('pty', (acceptPty: Reply, _reject: Reply, info: PseudoTtyInfo) => {
-        term = (info as PseudoTtyInfo & { term?: string }).term ?? ''
-        acceptPty?.()
-      })
-      session.on('env', (acceptEnv: Reply, rejectEnv: Reply, info: SetEnvInfo) => {
-        if (!(ENV_TRACE_CONTEXT as readonly string[]).includes(info.key)) {
-          rejectEnv?.()
-          return
-        }
-        env[info.key] = info.val
-        acceptEnv?.()
-      })
-      session.on('window-change', (acceptResize: Reply) => {
+      session.on(
+        'pty',
+        (acceptPty: (() => void) | undefined, _reject: unknown, info: PseudoTtyInfo) => {
+          term = (info as PseudoTtyInfo & { term?: string }).term ?? ''
+          acceptPty?.()
+        },
+      )
+      session.on(
+        'env',
+        (
+          acceptEnv: (() => void) | undefined,
+          rejectEnv: (() => void) | undefined,
+          info: SetEnvInfo,
+        ) => {
+          if (!(ENV_TRACE_CONTEXT as readonly string[]).includes(info.key)) {
+            rejectEnv?.()
+            return
+          }
+          env[info.key] = info.val
+          acceptEnv?.()
+        },
+      )
+      session.on('window-change', (acceptResize: (() => void) | undefined) => {
         acceptResize?.()
       })
-      session.on('signal', (acceptSignal: Reply) => {
+      session.on('signal', (acceptSignal: (() => void) | undefined) => {
         acceptSignal?.()
         shell?.signal()
       })
