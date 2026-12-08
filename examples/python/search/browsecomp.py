@@ -81,15 +81,15 @@ def prompt_for(question: str) -> str:
     return QUERY_TEMPLATE.format(Question=question)
 
 
-def decrypt(ciphertext: str, password: str) -> str:
+def decrypt(ciphertext: str, canary: str) -> str:
     """XOR a base64 field with the SHA-256 of the row's canary.
 
     Args:
         ciphertext (str): the base64 field.
-        password (str): the row's canary string.
+        canary (str): the row's canary string.
     """
     data = base64.b64decode(ciphertext)
-    digest = hashlib.sha256(password.encode()).digest()
+    digest = hashlib.sha256(canary.encode()).digest()
     key = digest * (len(data) // len(digest))
     key += digest[: len(data) % len(digest)]
     return bytes(a ^ b for a, b in zip(data, key)).decode()
