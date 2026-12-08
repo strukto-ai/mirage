@@ -712,7 +712,7 @@ fn times(atime: Option<f64>, mtime: Option<f64>) -> [libc::timespec; 2] {
             tv_nsec: libc::UTIME_OMIT,
         },
         Some(ms) => libc::timespec {
-            tv_sec: (ms / 1000.0).floor() as libc::time_t,
+            tv_sec: (ms / 1000.0).floor() as _,
             tv_nsec: ((ms.rem_euclid(1000.0)) * 1e6) as _,
         },
     };
