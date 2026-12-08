@@ -18,6 +18,7 @@
 
 import { asyncContextIsolatesTasks, createAsyncContext } from '../../utils/async_context.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
+import type { MountMode } from '../../types.ts'
 import { DirtyOnMachineError } from './errors.ts'
 
 // The machine whose own client is reading the store under its mount, while
@@ -72,8 +73,14 @@ export class MachineChanges {
   lease: UpperLease | null = null
   private epoch = 0
 
-  /** @param prefix the mount's prefix, ending in `/`. */
-  constructor(prefix: string) {
+  /**
+   * @param prefix the mount's prefix, ending in `/`.
+   * @param mode the mount's mode, the most a machine may change under it.
+   */
+  constructor(
+    prefix: string,
+    readonly mode: MountMode,
+  ) {
     this.root = prefix.replace(/\/+$/, '') || '/'
   }
 

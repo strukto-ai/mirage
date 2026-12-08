@@ -871,12 +871,15 @@ async def test_what_the_client_asked_is_told_once_with_the_barrier_s_trip():
     await end.end(serving)
 
 
-async def served_never(tmp_path, run=None):
-    """A ``sync: never`` mount at ``/notes`` served to machine ``dev``,
-    whose client keeps an upper layer; ``run`` runs each request."""
+async def served_never(tmp_path, run=None, mode=MountMode.WRITE):
+    """A ``sync: never`` mount at ``/notes`` in ``mode`` served to machine
+    ``dev``, whose client keeps an upper layer; ``run`` runs each
+    request."""
     vfs = SqlVFS(path=str(tmp_path / "notes.db"))
-    ws = Workspace({"/notes": Mount(vfs, sync="never")}, mode=MountMode.WRITE)
-    await ws.vfs.write("/notes/plan.txt", b"plan")
+    await vfs.write(PathSpec.from_str_path("/plan.txt"), b"plan")
+    ws = Workspace(
+        {"/notes": Mount(vfs, sync="never", mode=mode)}, mode=MountMode.WRITE
+    )
     await ws.session("agent")
     changes = ws._machine_changes("/notes")
     assert changes is not None
@@ -968,6 +971,23 @@ async def test_a_path_the_machine_changed_refuses_the_host_but_not_its_client(
         {"op": "dirty", "epoch": epoch + 1, "paths": ["/notes/other.txt"]}
     )
     assert stale.head["errno"] == "ESTALE"
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_read_only_never_prefix_lets_its_machine_change_nothing(
+    tmp_path,
+):
+    ws, server, end, serving = await served_never(
+        tmp_path, mode=MountMode.READ
+    )
+    epoch = await _hello_bind(end)
+    refused = await end.call(
+        {"op": "dirty", "epoch": epoch, "paths": ["/notes/new.txt"]}
+    )
+    assert refused.head["errno"] == "EROFS"
+    assert ws._machine_changes("/notes").holder("/notes/new.txt") is None
     await end.end(serving)
     await ws.close()
 

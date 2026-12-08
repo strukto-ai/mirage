@@ -36,7 +36,7 @@ describe('MachineChanges', () => {
   })
 
   it('refuses the host a dirty path until a new layer is bound', () => {
-    const changes = new MachineChanges('/notes/')
+    const changes = new MachineChanges('/notes/', MountMode.WRITE)
     const [epoch, covered] = changes.bind('box', 'layer-1', false)
     expect(covered).toEqual([])
     expect(changes.dirty('box', epoch, ['/notes/a'])).toEqual(['/notes/a'])
@@ -60,13 +60,13 @@ describe('MachineChanges', () => {
   })
 
   it('covers the mount root for a layer the host never saw that holds changes', () => {
-    const changes = new MachineChanges('/notes/')
+    const changes = new MachineChanges('/notes/', MountMode.WRITE)
     expect(changes.bind('box', 'layer-1', true)[1]).toEqual(['/notes'])
     expect(changes.holder('/notes/anything')).toBe('box')
   })
 
   it('lets one machine hold the mount while it has changes', () => {
-    const changes = new MachineChanges('/notes/')
+    const changes = new MachineChanges('/notes/', MountMode.WRITE)
     const [first] = changes.bind('box', 'layer-1', false)
     const [second] = changes.bind('other', 'layer-9', false)
     expect(() => changes.dirty('box', first, ['/notes/a'])).toThrow(
@@ -80,7 +80,7 @@ describe('MachineChanges', () => {
   })
 
   it('refuses a stale epoch and a path outside the mount', () => {
-    const changes = new MachineChanges('/notes/')
+    const changes = new MachineChanges('/notes/', MountMode.WRITE)
     const [epoch] = changes.bind('box', 'layer-1', false)
     expect(() => changes.dirty('box', epoch + 1, ['/notes/a'])).toThrow(
       expect.objectContaining({ code: 'ESTALE' }),
@@ -91,7 +91,7 @@ describe('MachineChanges', () => {
   })
 
   it("lets only the changing machine's own reads of the store pass", async () => {
-    const changes = new MachineChanges('/notes/')
+    const changes = new MachineChanges('/notes/', MountMode.WRITE)
     const [epoch] = changes.bind('box', 'layer-1', false)
     changes.dirty('box', epoch, ['/notes/a'])
     const inside = await runLowerOnly('box', () => {

@@ -16,7 +16,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { type FileStat, MountMode, type PathSpec } from '../types.ts'
+import { type FileStat, MountMode, PathSpec } from '../types.ts'
 import { ManualClock } from '../utils/clock.ts'
 import type { Action } from '../policy/types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
@@ -783,14 +783,14 @@ describe('FsprotoServer', () => {
  * A `sync: never` mount at `/notes` served to machine `dev`, whose client
  * keeps an upper layer.
  */
-async function servedNever() {
+async function servedNever(mode: MountMode = MountMode.WRITE) {
   const dir = mkdtempSync(join(tmpdir(), 'mirage-never-'))
   const vfs = new SqlVFS(fileDriver(join(dir, 'notes.db')), { ownsDriver: true })
+  await vfs.write(PathSpec.fromStrPath('/plan.txt'), new TextEncoder().encode('plan'))
   const ws = new Workspace(
-    { '/notes': new Mount(vfs, { sync: 'never' }) },
+    { '/notes': new Mount(vfs, { sync: 'never', mode }) },
     { mode: MountMode.WRITE },
   )
-  await ws.vfs.write('/notes/plan.txt', 'plan')
   await ws.session('agent')
   const changes = ws.machineChanges('/notes')
   if (changes === null) throw new Error('Expected machine changes for /notes')
@@ -861,6 +861,15 @@ describe('FsprotoServer under sync: never', () => {
     expect(DEC.decode(copied.body)).toBe('plan')
     const stale = await end.call({ op: 'dirty', epoch: epoch + 1, paths: ['/notes/other.txt'] })
     expect(stale.head.errno).toBe('ESTALE')
+    await close()
+  })
+
+  it('lets the machine of a read-only never prefix change nothing', async () => {
+    const { ws, end, close } = await servedNever(MountMode.READ)
+    const epoch = await helloBind(end)
+    const refused = await end.call({ op: 'dirty', epoch, paths: ['/notes/new.txt'] })
+    expect(refused.head.errno).toBe('EROFS')
+    expect(ws.machineChanges('/notes')?.holder('/notes/new.txt')).toBeNull()
     await close()
   })
 

@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import TypeVar
 
 from mirage.machine.sync.errors import DirtyOnMachineError
+from mirage.types import MountMode
 
 T = TypeVar("T")
 
@@ -87,10 +88,13 @@ class MachineChanges:
 
     Args:
         prefix (str): the mount's prefix, ending in ``/``.
+        mode (MountMode): the mount's mode, the most a machine may change
+            under it.
     """
 
-    def __init__(self, prefix: str) -> None:
+    def __init__(self, prefix: str, mode: MountMode) -> None:
         self.root = prefix.rstrip("/") or "/"
+        self.mode = mode
         self.lease: UpperLease | None = None
         self._epoch = 0
 

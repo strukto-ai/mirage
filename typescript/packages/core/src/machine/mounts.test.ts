@@ -951,7 +951,7 @@ describe('servedPrefixes', () => {
   })
 
   it("gives a never prefix an upper layer of its workspace's own", () => {
-    const changes = new MachineChanges('/notes')
+    const changes = new MachineChanges('/notes', MountMode.WRITE)
     const binding = {
       machineChanges: (p: string) => (p.replace(/\/+$/, '') === '/notes' ? changes : null),
     } as unknown as WorkspaceBinding

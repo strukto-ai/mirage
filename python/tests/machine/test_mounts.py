@@ -722,7 +722,7 @@ def test_top_prefixes_leave_out_the_root_devices_and_nested_mounts():
 
 
 def test_a_never_prefix_gets_an_upper_layer_of_its_workspace_s_own():
-    changes = MachineChanges("/notes")
+    changes = MachineChanges("/notes", MountMode.WRITE)
     binding = SimpleNamespace(
         machine_changes=lambda p: (
             changes if p.rstrip("/") == "/notes" else None

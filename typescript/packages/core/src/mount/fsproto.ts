@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { effectivePathMode, sessionAccess } from '../context/session_context.ts'
 import { classify } from '../errors/classify.ts'
 import { eacces, ebadf, eexist, efbig, enoent, erofs } from '../errors/fs.ts'
 import { runLowerOnly } from '../machine/sync/upper.ts'
@@ -20,6 +21,7 @@ import { PolicyDenied } from '../policy/errors.ts'
 import { READ, type OpenMode } from '../runtime/handles/index.ts'
 import type { PipeWriter } from '../runtime/types.ts'
 import { concat } from '../utils/bytes.ts'
+import { MountMode } from '../types.ts'
 import { getExtension } from '../utils/filetype.ts'
 import { CycleError, posixNormpath } from '../utils/path.ts'
 import { S_IFDIR, S_IFMT } from '../utils/stat_view.ts'
@@ -227,7 +229,7 @@ export class FsprotoServer {
    */
   constructor(
     files: Files,
-    session: SessionState,
+    private readonly session: SessionState,
     private readonly run: (op: () => Promise<void>) => Promise<void> = (op) => op(),
     private readonly served: ServedPrefix | null = null,
   ) {
@@ -888,8 +890,9 @@ export class FsprotoServer {
   }
 
   /**
-   * Record the paths the client is about to change, before it changes them.
-   * Mirrors Python's `_dirty`.
+   * Record the paths the client is about to change, before it changes them;
+   * one this session may only read is refused as EROFS, as a write there
+   * would be. Mirrors Python's `_dirty`.
    */
   private dirty(h: Head): Head {
     const served = this.served
@@ -901,8 +904,14 @@ export class FsprotoServer {
       })
     }
     const named = (h.paths as unknown[]).map((p) => this.inside(workspacePath(p)))
+    const changes = served.upper.changes
+    const access = sessionAccess(this.session)
+    for (const path of named) {
+      if (effectivePathMode(path, changes.root, changes.mode, access) === MountMode.READ)
+        throw erofs(path)
+    }
     try {
-      const covered = served.upper.changes.dirty(served.machine, Math.trunc(epoch), named)
+      const covered = changes.dirty(served.machine, Math.trunc(epoch), named)
       return { epoch: Math.trunc(epoch), covered }
     } catch (err) {
       // ESTALE is outside the shared condition vocabulary; the client

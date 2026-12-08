@@ -25,6 +25,7 @@ from dataclasses import dataclass, field, replace
 from time import monotonic
 from typing import Any
 
+from mirage.context.session_context import effective_path_mode, session_access
 from mirage.errors.fs import eacces, ebadf, eexist, efbig, enoent, erofs
 from mirage.machine.sync.upper import run_lower_only
 from mirage.mount.constants import (
@@ -40,7 +41,7 @@ from mirage.mount.errors import classify_error
 from mirage.mount.types import MountAttrs, ServedPrefix
 from mirage.runtime.handles.mode import READ, OpenMode
 from mirage.runtime.types import ByteReader, PipeWriter
-from mirage.types import JsonValue
+from mirage.types import JsonValue, MountMode
 from mirage.utils.filetype import get_extension
 from mirage.utils.path import CycleError
 from mirage.workspace.files import Files, reader_of
@@ -266,6 +267,7 @@ class FsprotoServer:
     ) -> None:
         self._core = MountCore(files, session=session)
         self._files = files._for_session(session.session_id)
+        self._session = session
         self._session_id = session.session_id
         self._run = run
         self._served = served
@@ -976,7 +978,8 @@ class FsprotoServer:
 
     def _dirty(self, h: Head) -> Head:
         """Record the paths the client is about to change, before it
-        changes them.
+        changes them; one this session may only read is refused as EROFS,
+        as a write there would be.
 
         Args:
             h (Head): ``{epoch, paths}``.
@@ -990,7 +993,15 @@ class FsprotoServer:
                 errno.EINVAL, "dirty names no epoch or paths", served.prefix
             )
         named = [self._inside(workspace_path(p)) for p in paths]
-        covered = served.upper.changes.dirty(served.machine, int(epoch), named)
+        changes = served.upper.changes
+        access = session_access(self._session)
+        for path in named:
+            mode = effective_path_mode(
+                path, changes.root, changes.mode, access
+            )
+            if mode == MountMode.READ:
+                raise erofs(path)
+        covered = changes.dirty(served.machine, int(epoch), named)
         return {"epoch": int(epoch), "covered": covered}
 
     async def _setattr(self, path: str, h: Head) -> tuple[Head, bytes]:
