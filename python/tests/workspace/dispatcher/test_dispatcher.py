@@ -2344,6 +2344,43 @@ async def test_an_argument_is_judged_when_a_link_moves_under_a_probe():
 
 
 @pytest.mark.asyncio
+async def test_a_dot_walk_asks_again_where_a_link_moves_under_a_probe():
+    # The link in front of the first dot leads elsewhere once its probe is
+    # answered. That answer proves only the directory it was asked of, so
+    # the walk asks where the link now leads and finds it missing; taken
+    # as proof of the new target it let the op reach the file beside it.
+    ws = Workspace(
+        {"/data/": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE
+    )
+    await ws.shell(
+        "mkdir -p /data/a/good /data/b/x && echo f > /data/b/f && "
+        "ln -s /data/a/good /data/l"
+    )
+    dispatcher = ws._dispatcher
+    probe = dispatcher._walk_stat
+    asked: list[str] = []
+
+    async def moving(
+        caller: Caller, path: PathSpec, fresh: bool = False
+    ) -> FileStat:
+        asked.append(path.virtual)
+        if len(asked) == 1:
+            await ws.namespace.symlink("/data/l", "/data/b/missing", 0.0)
+        return await probe(caller, path, fresh)
+
+    dispatcher._walk_stat = moving  # type: ignore[method-assign]
+    dotted = replace(
+        _path("/data/f"), raw_path="l/../x/../f", dotted="/data/l/../x/../f"
+    )
+    try:
+        with pytest.raises(FileNotFoundError):
+            await ws.dispatch("stat", dotted)
+        assert asked == ["/data/a/good", "/data/b/missing", "/data/b"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_commands_unlink_of_a_link_is_judged_on_the_link_entry():
     # The link table answers unlink of a link: a rule on the link name
     # holds before that answer, and one on the referent is never asked.

@@ -36,6 +36,7 @@ import { MountEntry } from '../mount/mount.ts'
 import { Mount } from '../mount/spec.ts'
 import { Unshared } from '../../cache/errors.ts'
 import { answered, Dispatcher } from './dispatcher.ts'
+import { WalkEvent } from '../../rs/namespace.ts'
 import type { ReadBatch } from './read_batch.ts'
 import { BatchedRAM, HeldRAM, dispatched, render } from '../../test-utils.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
@@ -1915,6 +1916,46 @@ describe("a command's own op is judged on the paths the dispatcher reaches", () 
       ).rejects.toThrow('sealed')
       expect(rounds).toBeGreaterThan(2)
       expect(asked.at(-1)).toBe('/data/f')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // The link in front of the first dot leads elsewhere once its probe is
+  // answered. That answer proves only the directory it was asked of, so the
+  // walk asks where the link now leads and finds it missing; taken as proof
+  // of the new target it let the op reach the file beside it.
+  it('asks a dot walk again where a link moves under a probe', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell(
+        'mkdir -p /data/a/good /data/b/x && echo f > /data/b/f && ln -s /data/a/good /data/l',
+      )
+      const nodes = ws.namespace.nodes
+      const walk = nodes.walk.bind(nodes)
+      const asked: string[] = []
+      const moved: Promise<void>[] = []
+      nodes.walk = (...args: Parameters<typeof walk>) => {
+        if (args[6].length === 1 && moved.length === 0) {
+          moved.push(ws.namespace.symlink('/data/l', '/data/b/missing', 0))
+        }
+        const events = walk(...args)
+        const last = events.at(-1)
+        if (last?.[0] === WalkEvent.PROBE) asked.push(last[1] as string)
+        return events
+      }
+      const dotted = new PathSpec({
+        virtual: '/data/f',
+        directory: '/data/',
+        vfsPath: 'f',
+        rawPath: 'l/../x/../f',
+        dotted: '/data/l/../x/../f',
+      })
+      const dispatcher = (ws as unknown as { dispatcher: { dispatch: CallerDispatchFn } })
+        .dispatcher
+      await expect(dispatcher.dispatch('stat', dotted)).rejects.toMatchObject({ code: 'ENOENT' })
+      await Promise.all(moved)
+      expect(asked).toEqual(['/data/a/good', '/data/b/missing', '/data/b'])
     } finally {
       await ws.close()
     }

@@ -384,7 +384,7 @@ Spelling: TypeAlias = tuple[str, str, str | None, bool]
 Subject: TypeAlias = tuple[int, int] | tuple[int, str]
 WalkEventRow: TypeAlias = (
     tuple[int]
-    | tuple[int, str]
+    | tuple[int, str, int]
     | tuple[int, list[Subject]]
     | tuple[int, int, Subject]
     | tuple[int, int, str]
@@ -411,7 +411,7 @@ class Namespace:
         operands: Sequence[Spelling],
         nofollow: bool,
         vis: bytes | None,
-        probed: Sequence[tuple[bool, bool]],
+        probed: Sequence[tuple[str, bool, bool]],
     ) -> list[WalkEventRow]: ...
     def follow_later(
         self,
@@ -421,7 +421,7 @@ class Namespace:
         operands: Sequence[Spelling],
         walked: tuple[str, str | None, bool, bool] | None,
         vis: bytes | None,
-        probed: Sequence[tuple[bool, bool]],
+        probed: Sequence[tuple[str, bool, bool]],
     ) -> list[WalkEventRow]: ...
     def meta_for(self, path: str) -> NodeRow | None: ...
     def meta_for_each(self, paths: Iterable[str]) -> list[NodeRow | None]: ...

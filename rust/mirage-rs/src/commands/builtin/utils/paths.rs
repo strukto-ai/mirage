@@ -109,16 +109,29 @@ pub fn hidden_walk(
     }
 }
 
+/// The answer to the probe of `path`, taken from the front of `answers`
+/// when it was asked of that path. A link changed under a probe moves the
+/// paths a walk asks, so an answer about another path proves nothing.
+fn answer(answers: &mut &[(Text, bool, bool)], path: &[u8]) -> Option<(bool, bool)> {
+    let ((asked, exists, is_dir), rest) = answers.split_first()?;
+    if asked.as_slice() != path {
+        return None;
+    }
+    *answers = rest;
+    Some((*exists, *is_dir))
+}
+
 /// What the operand's dot components answer: each name in front of a dot
 /// proved a directory in walk order, a miss judged by its nearest existing
-/// ancestor, and a trailing slash a final `.`. `answers` yields the answers
-/// to the probes asked so far, in the order they were asked; the walk asks
-/// the next one, exactly the probes the host's walk made, repeats and all.
+/// ancestor, and a trailing slash a final `.`. `answers` holds the probes
+/// asked so far, each with its answer, in the order they were asked; the
+/// walk takes them while they answer the probes it asks and asks the next
+/// one, exactly the probes the host's walk made, repeats and all.
 pub fn dot_refusal(
     spec: PathSpec<'_>,
     follow: impl Fn(&[u8]) -> Result<Text, Cycle>,
     creates: bool,
-    answers: &mut impl Iterator<Item = (bool, bool)>,
+    answers: &mut &[(Text, bool, bool)],
 ) -> DotWalk {
     let Some(dotted) = walked_dots(&spec, &follow) else {
         return DotWalk::Clear;
@@ -135,7 +148,7 @@ pub fn dot_refusal(
         {
             continue;
         }
-        let Some((exists, is_dir)) = answers.next() else {
+        let Some((exists, is_dir)) = answer(answers, prefix) else {
             return DotWalk::Probe(prefix.clone());
         };
         if exists && is_dir {
@@ -146,7 +159,7 @@ pub fn dot_refusal(
             let mut node = parent(&posix_normpath(prefix));
             let mut ancestor_dir = true;
             while node != b"/" {
-                let Some((exists, is_dir)) = answers.next() else {
+                let Some((exists, is_dir)) = answer(answers, &node) else {
                     return DotWalk::Probe(node);
                 };
                 if exists {
@@ -162,7 +175,7 @@ pub fn dot_refusal(
         return DotWalk::Refused(DotRefusal::NotDir(name));
     }
     if dotted.last() == Some(&b'/') {
-        let Some((exists, is_dir)) = answers.next() else {
+        let Some((exists, is_dir)) = answer(answers, spec.path) else {
             return DotWalk::Probe(spec.path.to_vec());
         };
         if exists && !is_dir {
@@ -215,11 +228,15 @@ mod tests {
         let mut probed = Vec::new();
         let mut asked = Vec::new();
         loop {
-            match dot_refusal(spec, &follow, creates, &mut probed.iter().copied()) {
+            match dot_refusal(spec, &follow, creates, &mut &probed[..]) {
                 DotWalk::Probe(path) => {
                     let path = String::from_utf8(path).unwrap();
                     let dir = dirs.contains(&path.as_str());
-                    probed.push((dir || files.contains(&path.as_str()), dir));
+                    probed.push((
+                        path.as_bytes().to_vec(),
+                        dir || files.contains(&path.as_str()),
+                        dir,
+                    ));
                     asked.push(path);
                 }
                 done => return (done, asked),
@@ -337,5 +354,24 @@ mod tests {
             DotWalk::Refused(DotRefusal::Missing(b"d/e/../x/../f".to_vec()))
         );
         assert_eq!(asked, ["/d/e", "/d/x", "/d"]);
+    }
+
+    #[test]
+    fn an_answer_proves_only_the_path_it_was_asked_of() {
+        let dotted = spec("/f", "l/../x/../f", "/l/../x/../f");
+        let moved = follow_in(&[("/l", "/b/missing")]);
+        let asked = [(b"/a/good".to_vec(), true, true)];
+        let mut answers = &asked[..];
+        assert_eq!(
+            dot_refusal(dotted, &moved, false, &mut answers),
+            DotWalk::Probe(b"/b/missing".to_vec())
+        );
+        assert_eq!(answers.len(), 1);
+        let (done, asked) = walk(dotted, &[("/l", "/b/missing")], &["/b", "/b/x"], &[], false);
+        assert_eq!(
+            done,
+            DotWalk::Refused(DotRefusal::Missing(b"l/../x/../f".to_vec()))
+        );
+        assert_eq!(asked, ["/b/missing", "/b"]);
     }
 }

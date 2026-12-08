@@ -520,9 +520,10 @@ fn errno_code(errno: Errno) -> u8 {
 fn lay_events(reply: &mut Vec<u8>, events: &[Event]) {
     for event in events {
         match event {
-            Event::Probe(path) => {
+            Event::Probe(path, kept) => {
                 reply.push(0);
                 lay_path(reply, path);
+                reply.extend_from_slice(&u32::try_from(*kept).unwrap_or(u32::MAX).to_le_bytes());
             }
             Event::Judge(subjects) => {
                 reply.push(1);
@@ -556,8 +557,8 @@ fn lay_events(reply: &mut Vec<u8>, events: &[Event]) {
 
 /// The walk of an op, or with `later` set the follow its walk left for
 /// later, from the args buffer's first `len` bytes: the op's sets as a
-/// `u32`, its `nofollow` byte, the visibility config, the probes answered
-/// so far (a count, then a byte each: 1 exists, 2 a directory), the path,
+/// `u32`, its `nofollow` byte, the visibility config, the probes asked so
+/// far (a count, then each path and a byte: 1 exists, 2 a directory), the path,
 /// a destination byte and the destination, the other path arguments (a
 /// count, then each), and for the follow the walked state. The events go
 /// to `mirage_rs_namespace_reply` as `lay_events` writes them. The reply's
@@ -579,13 +580,13 @@ pub extern "C" fn mirage_rs_namespace_walk(handle: u32, later: u32, len: usize) 
             return -1;
         };
         let Some(count) = wire.word() else { return -1 };
-        let Some(probes) = wire.take(count as usize) else {
-            return -1;
-        };
-        let probed: Vec<(bool, bool)> = probes
-            .iter()
-            .map(|probe| (probe & 1 != 0, probe & 2 != 0))
-            .collect();
+        let mut probed = Vec::new();
+        for _ in 0..count {
+            let (Some(path), Some(probe)) = (wire.text(), wire.byte()) else {
+                return -1;
+            };
+            probed.push((path.to_vec(), probe & 1 != 0, probe & 2 != 0));
+        }
         let Some(path) = wire.spec() else { return -1 };
         let dst = match wire.byte() {
             Some(0) => None,

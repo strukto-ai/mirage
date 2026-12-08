@@ -35,7 +35,7 @@ Spelling: TypeAlias = tuple[str, str, str | None, bool]
 Subject: TypeAlias = tuple[int, int] | tuple[int, str]
 WalkEventRow: TypeAlias = (
     tuple[int]
-    | tuple[int, str]
+    | tuple[int, str, int]
     | tuple[int, list[Subject]]
     | tuple[int, int, Subject]
     | tuple[int, int, str]

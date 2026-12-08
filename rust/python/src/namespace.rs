@@ -205,8 +205,14 @@ impl Args {
     }
 }
 
-fn probes_of(probed: &Bound<'_, PyAny>) -> PyResult<Vec<(bool, bool)>> {
-    probed.try_iter()?.map(|item| item?.extract()).collect()
+fn probes_of(probed: &Bound<'_, PyAny>) -> PyResult<Vec<(Vec<u8>, bool, bool)>> {
+    probed
+        .try_iter()?
+        .map(|item| {
+            let (path, exists, is_dir): (Bound<'_, PyAny>, bool, bool) = item?.extract()?;
+            Ok((utf8_of(&path)?.into_owned(), exists, is_dir))
+        })
+        .collect()
 }
 
 fn visibility(vis: Option<&[u8]>) -> PyResult<Option<std::rc::Rc<dispatcher::VisibilityMatcher>>> {
@@ -254,7 +260,7 @@ fn events_py<'py>(py: Python<'py>, events: &[Event]) -> PyResult<Bound<'py, PyLi
     let list = PyList::empty(py);
     for event in events {
         let item = match event {
-            Event::Probe(path) => (0, from_utf8(py, path)?).into_pyobject(py)?,
+            Event::Probe(path, kept) => (0, from_utf8(py, path)?, *kept).into_pyobject(py)?,
             Event::Judge(subjects) => {
                 let named = PyList::empty(py);
                 for subject in subjects {
@@ -317,7 +323,8 @@ impl Namespace {
 
     /// The walk of an op and, where it needs no probe, its follow, as event
     /// tuples; `vis` is the session's visibility in the policy stream's
-    /// shape, None for none, and `probed` the answers to the probes asked.
+    /// shape, None for none, and `probed` the probes asked, each as
+    /// `(path, exists, is_dir)`.
     #[allow(clippy::too_many_arguments)]
     fn walk<'py>(
         &self,

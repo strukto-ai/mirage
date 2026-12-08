@@ -2272,6 +2272,7 @@ export class Dispatcher {
     let events = nodes.walk(ops, spelled, spelledDst, spelledOthers, nofollow, config, [])
     if (events[events.length - 1]?.[0] === WalkEvent.PROBE) {
       events = await this.probed(
+        events,
         (probed) => nodes.walk(ops, spelled, spelledDst, spelledOthers, nofollow, config, probed),
         fresh,
       )
@@ -2333,24 +2334,27 @@ export class Dispatcher {
   }
 
   /**
-   * Ask the walk until it needs no more probes, answering each with the
-   * dispatcher's own stat, as a chain walk reads one. Mirrors Python's
-   * Dispatcher._probed.
+   * Ask the walk again from its first round's `events` until it needs no
+   * more probes, answering each with the dispatcher's own stat, as a chain
+   * walk reads one. Mirrors Python's Dispatcher._probed.
    */
   private async probed(
-    ask: (probed: readonly (readonly [boolean, boolean])[]) => WalkEventRow[],
+    events: WalkEventRow[],
+    ask: (probed: readonly (readonly [string, boolean, boolean])[]) => WalkEventRow[],
     fresh: boolean,
   ): Promise<WalkEventRow[]> {
     const walkStat = dispatchStat(
       fresh ? (op, p, a, k, r) => this.dispatch(op, p, a, { ...k, fresh: true }, r) : this.dispatch,
     )
-    const probed: (readonly [boolean, boolean])[] = []
+    const probed: (readonly [string, boolean, boolean])[] = []
     for (;;) {
-      const events = ask(probed)
       const last = events.at(-1)
       if (last?.[0] !== WalkEvent.PROBE) return events
-      const kind = await entryKind(walkStat, PathSpec.fromStrPath(last[1] as string))
-      probed.push([kind.exists, kind.isDir])
+      const [, probe, kept] = last as readonly [number, string, number]
+      probed.length = kept
+      const kind = await entryKind(walkStat, PathSpec.fromStrPath(probe))
+      probed.push([probe, kind.exists, kind.isDir])
+      events = ask(probed)
     }
   }
 
@@ -2466,7 +2470,7 @@ export class Dispatcher {
         [],
       ]
       const walkStat = dispatchStat(this.dispatch)
-      let probed: (readonly [boolean, boolean])[] = []
+      let probed: (readonly [string, boolean, boolean])[] = []
       let applied: string[] = []
       for (;;) {
         const round = nodes.followLater(
@@ -2486,20 +2490,22 @@ export class Dispatcher {
           applied = []
           continue
         }
-        let probe: string | null = null
+        let probe: readonly [number, string, number] | null = null
         for (let at = applied.length; at < round.length; at++) {
           const event = round[at]
           if (event === undefined) break
           if (event[0] === WalkEvent.PROBE) {
-            probe = event[1] as string
+            probe = event as readonly [number, string, number]
             break
           }
           applyEvent(event, slots, call.ruleGate)
           applied.push(JSON.stringify(event))
         }
         if (probe === null) break
-        const kind = await entryKind(walkStat, PathSpec.fromStrPath(probe))
-        probed.push([kind.exists, kind.isDir])
+        const [, path, kept] = probe
+        probed.length = kept
+        const kind = await entryKind(walkStat, PathSpec.fromStrPath(path))
+        probed.push([path, kind.exists, kind.isDir])
       }
     }
     ;(call.operands ?? []).forEach(([at], position) => {

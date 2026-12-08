@@ -93,8 +93,10 @@ pub enum Errno {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// Answer `(exists, is_dir)` for a dispatcher stat of this path, then
-    /// walk again with every answer so far.
-    Probe(Text),
+    /// walk again with the answers so far, keeping only the first `usize`
+    /// of the earlier ones: a link changed under a probe moves the paths
+    /// the walk asks, and the answers past those were asked of others.
+    Probe(Text, usize),
     /// Ask the command's gate about each distinct path, in order.
     Judge(Vec<Subject>),
     /// Raise this error; nothing after it runs.
@@ -145,6 +147,8 @@ struct Walker<'t> {
     vis: Option<&'t VisibilityMatcher>,
     classes: u32,
     out: Vec<Event>,
+    /// How many probes the host answered.
+    answered: usize,
 }
 
 /// The walk stopped: a refusal or a probe ended the events.
@@ -218,7 +222,7 @@ impl Walker<'_> {
         path: PathSpec<'_>,
         dst: Option<PathSpec<'_>>,
         nofollow: bool,
-        answers: &mut impl Iterator<Item = (bool, bool)>,
+        answers: &mut &[(Text, bool, bool)],
     ) -> Result<Walk, Stop> {
         let hidden = !self.visible(path.path);
         if hidden || self.leads_hidden(path.path) {
@@ -267,7 +271,8 @@ impl Walker<'_> {
             }
             match walked {
                 DotWalk::Probe(probe) => {
-                    self.out.push(Event::Probe(probe));
+                    let kept = self.answered - answers.len();
+                    self.out.push(Event::Probe(probe, kept));
                     return Err(Stop);
                 }
                 DotWalk::Refused(found) => refusal = Some(found),
@@ -379,11 +384,7 @@ impl Walker<'_> {
 
     /// The walk and follow of each other path argument, after the follow
     /// of the op's own path.
-    fn operands(
-        &mut self,
-        op: &Op<'_>,
-        answers: &mut impl Iterator<Item = (bool, bool)>,
-    ) -> Result<(), Stop> {
+    fn operands(&mut self, op: &Op<'_>, answers: &mut &[(Text, bool, bool)]) -> Result<(), Stop> {
         self.out.push(Event::Operands);
         for (at, operand) in op.operands.iter().enumerate() {
             let which = Which::Operand(at);
@@ -397,21 +398,22 @@ impl Walker<'_> {
 /// The walk of an op, as the kernel walks a path before a call sees it,
 /// then the follow of its final name, which the host applies once the op
 /// gets there, then the walk and follow of the other path arguments, or
-/// `FollowLater` where one needs a probe. `probed` holds the answers to
-/// the probes asked so far.
+/// `FollowLater` where one needs a probe. `probed` holds the probes asked
+/// so far, each with its answer.
 pub fn walk(
     table: &Namespace,
     vis: Option<&VisibilityMatcher>,
     op: &Op<'_>,
-    probed: &[(bool, bool)],
+    probed: &[(Text, bool, bool)],
 ) -> Vec<Event> {
     let mut walker = Walker {
         table,
         vis,
         classes: op.classes,
         out: Vec::new(),
+        answered: probed.len(),
     };
-    let mut answers = probed.iter().copied();
+    let mut answers = probed;
     let Ok(walk) = walker.walk(Which::Path, op.path, op.dst, op.nofollow, &mut answers) else {
         return walker.out;
     };
@@ -420,8 +422,8 @@ pub fn walk(
         return walker.out;
     }
     let mark = walker.out.len();
-    let mut none = std::iter::empty();
-    if walker.operands(op, &mut none).is_err() && matches!(walker.out.last(), Some(Event::Probe(_)))
+    if walker.operands(op, &mut &[][..]).is_err()
+        && matches!(walker.out.last(), Some(Event::Probe(..)))
     {
         walker.out.truncate(mark);
         walker.out.extend([Event::Operands, Event::FollowLater]);
@@ -431,22 +433,24 @@ pub fn walk(
 
 /// The follow of an op's final name from where its walk left it, when
 /// `walk` is given, then the walk and follow of the other path arguments.
-/// `probed` holds the answers to the probes those walks asked so far.
+/// `probed` holds the probes those walks asked so far, each with its
+/// answer.
 pub fn follow(
     table: &Namespace,
     vis: Option<&VisibilityMatcher>,
     op: &Op<'_>,
     walk: Option<&Walk>,
-    probed: &[(bool, bool)],
+    probed: &[(Text, bool, bool)],
 ) -> Vec<Event> {
     let mut walker = Walker {
         table,
         vis,
         classes: op.classes,
         out: Vec::new(),
+        answered: probed.len(),
     };
     if walk.is_none_or(|walk| walker.follow_final(Which::Path, walk).is_ok()) {
-        let _ = walker.operands(op, &mut probed.iter().copied());
+        let _ = walker.operands(op, &mut &probed[..]);
     }
     walker.out
 }
@@ -570,14 +574,14 @@ mod tests {
         let empty = table(&[]);
         assert_eq!(
             walk(&empty, None, &op(0, dotted), &[]),
-            [Event::Probe(text("/d"))]
+            [Event::Probe(text("/d"), 0)]
         );
-        let events = walk(&empty, None, &op(0, dotted), &[(true, true)]);
+        let events = walk(&empty, None, &op(0, dotted), &[(text("/d"), true, true)]);
         assert_eq!(
             events,
             [Event::Follow, followed_judge(Which::Path), Event::Operands]
         );
-        let events = walk(&empty, None, &op(0, dotted), &[(false, false)]);
+        let events = walk(&empty, None, &op(0, dotted), &[(text("/d"), false, false)]);
         assert_eq!(
             events,
             [Event::Refuse(
@@ -595,10 +599,15 @@ mod tests {
         };
         assert_eq!(
             follow(&empty, None, &late, Some(&walked), &[]).last(),
-            Some(&Event::Probe(text("/d")))
+            Some(&Event::Probe(text("/d"), 0))
         );
-        let events = follow(&empty, None, &late, None, &[(true, true)]);
+        let events = follow(&empty, None, &late, None, &[(text("/d"), true, true)]);
         assert_eq!(events.last(), Some(&followed_judge(Which::Operand(0))));
+        let moved = [(text("/gone"), true, true), (text("/d"), true, true)];
+        assert_eq!(
+            follow(&empty, None, &late, None, &moved).last(),
+            Some(&Event::Probe(text("/d"), 0))
+        );
     }
 
     #[test]

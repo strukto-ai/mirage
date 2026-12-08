@@ -87,8 +87,9 @@ describe('the node table', () => {
     const table = new Namespace()
     table.symlink('/d/l', '/real', 1)
     const dotted = ['/f', 'x/../f', '/x/../f', false] as const
-    expect(table.walk(0, dotted, null, [], false, null, [])).toEqual([[0, '/x']])
-    expect(table.walk(0, dotted, null, [], false, null, [[true, true]])).toEqual([
+    expect(table.walk(0, dotted, null, [], false, null, [])).toEqual([[0, '/x', 0]])
+    const answered = [['/x', true, true]] as const
+    expect(table.walk(0, dotted, null, [], false, null, answered)).toEqual([
       [7],
       [
         1,
@@ -107,14 +108,23 @@ describe('the node table', () => {
     expect(table.walk(0, hidden, null, [], false, hides, [])).toEqual([[2, 0, [3, '/s/\ud800x']]])
     const plain = ['/f', '/f', null, false] as const
     expect(table.walk(0, plain, null, [dotted], false, null, []).slice(-2)).toEqual([[10], [8]])
-    expect(table.followLater(0, plain, null, [dotted], null, null, [])).toEqual([[10], [0, '/x']])
-    expect(table.followLater(0, plain, null, [dotted], null, null, [[true, true]]).at(-1)).toEqual([
+    expect(table.followLater(0, plain, null, [dotted], null, null, [])).toEqual([
+      [10],
+      [0, '/x', 0],
+    ])
+    expect(table.followLater(0, plain, null, [dotted], null, null, answered).at(-1)).toEqual([
       1,
       [
         [0, 0],
         [1, 0],
         [2, 0],
       ],
+    ])
+    const moved = [['/y', true, true]] as const
+    expect(table.followLater(0, plain, null, [dotted], null, null, moved).at(-1)).toEqual([
+      0,
+      '/x',
+      0,
     ])
   })
 

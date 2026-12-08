@@ -2624,6 +2624,7 @@ class Dispatcher:
         events = nodes.walk(*args, nofollow, config, [])
         if events and events[-1][0] == WalkEvent.PROBE:
             events = await self._probed(
+                events,
                 lambda probed: nodes.walk(*args, nofollow, config, probed),
                 caller,
                 fresh,
@@ -2671,29 +2672,34 @@ class Dispatcher:
 
     async def _probed(
         self,
-        ask: Callable[[list[tuple[bool, bool]]], list[WalkEventRow]],
+        events: list[WalkEventRow],
+        ask: Callable[[list[tuple[str, bool, bool]]], list[WalkEventRow]],
         caller: Caller,
         fresh: bool,
     ) -> list[WalkEventRow]:
-        """Ask the walk until it needs no more probes, answering each with
-        the dispatcher's own stat, as a chain walk reads one.
+        """Ask the walk again from its first round's events until it
+        needs no more probes, answering each with the dispatcher's own
+        stat, as a chain walk reads one.
 
         Args:
-            ask (Callable[[list[tuple[bool, bool]]], list[WalkEventRow]]):
-                the walk, handed every probe's answer so far.
+            events (list[WalkEventRow]): the first round's events.
+            ask (Callable[[list[tuple[str, bool, bool]]],
+                list[WalkEventRow]]): the walk, handed every probe so far
+                with its answer; a probe keeps the answers still asked.
             caller (Caller): who walks.
             fresh (bool): ask the backend past the mount's index.
         """
         stat = functools.partial(self._walk_stat, caller, fresh=fresh)
-        probed: list[tuple[bool, bool]] = []
-        while True:
-            events = ask(probed)
-            if not events or events[-1][0] != WalkEvent.PROBE:
-                return events
-            probe = cast(tuple[int, str], events[-1])[1]
-            probed.append(
-                await entry_kind(stat, PathSpec.from_str_path(probe))
+        probed: list[tuple[str, bool, bool]] = []
+        while events and events[-1][0] == WalkEvent.PROBE:
+            _, probe, kept = cast(tuple[int, str, int], events[-1])
+            del probed[kept:]
+            exists, is_dir = await entry_kind(
+                stat, PathSpec.from_str_path(probe)
             )
+            probed.append((probe, exists, is_dir))
+            events = ask(probed)
+        return events
 
     async def _refuse_rename(self, call: _Call) -> None:
         """Refuse a rename the namespace forbids before any backend runs.
@@ -2790,7 +2796,7 @@ class Dispatcher:
             # under a probe, so no argument's refusal is passed over.
             nodes = self._namespace.nodes
             stat = functools.partial(self._walk_stat, call.caller)
-            probed: list[tuple[bool, bool]] = []
+            probed: list[tuple[str, bool, bool]] = []
             applied: list[WalkEventRow] = []
             while True:
                 events = nodes.follow_later(
@@ -2801,18 +2807,21 @@ class Dispatcher:
                         call.slots[at] = [typed, typed, typed]
                     probed, applied = [], []
                     continue
-                probe: str | None = None
+                probe: tuple[int, str, int] | None = None
                 for event in events[len(applied) :]:
                     if event[0] == WalkEvent.PROBE:
-                        probe = cast(tuple[int, str], event)[1]
+                        probe = cast(tuple[int, str, int], event)
                         break
                     _apply_event(event, call.slots, call.rule_gate)
                     applied.append(event)
                 if probe is None:
                     break
-                probed.append(
-                    await entry_kind(stat, PathSpec.from_str_path(probe))
+                _, path, kept = probe
+                del probed[kept:]
+                exists, is_dir = await entry_kind(
+                    stat, PathSpec.from_str_path(path)
                 )
+                probed.append((path, exists, is_dir))
         for at, (key, _) in enumerate(call.operands):
             call.kwargs[key] = call.slots[at][2]
 

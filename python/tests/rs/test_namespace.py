@@ -92,8 +92,9 @@ def test_a_walk_names_what_the_host_does_in_order():
     table = Namespace()
     table.symlink("/d/l", "/real", 1.0)
     dotted = ("/f", "x/../f", "/x/../f", False)
-    assert table.walk(0, dotted, None, [], False, None, []) == [(0, "/x")]
-    assert table.walk(0, dotted, None, [], False, None, [(True, True)]) == [
+    assert table.walk(0, dotted, None, [], False, None, []) == [(0, "/x", 0)]
+    answered = [("/x", True, True)]
+    assert table.walk(0, dotted, None, [], False, None, answered) == [
         (7,),
         (1, [(0, -1), (1, -1), (2, -1)]),
         (10,),
@@ -113,8 +114,9 @@ def test_a_walk_names_what_the_host_does_in_order():
     events = table.walk(0, plain, None, [dotted], False, None, [])
     assert events[-2:] == [(10,), (8,)]
     later = table.follow_later(0, plain, None, [dotted], None, None, [])
-    assert later == [(10,), (0, "/x")]
-    later = table.follow_later(
-        0, plain, None, [dotted], None, None, [(True, True)]
-    )
+    assert later == [(10,), (0, "/x", 0)]
+    later = table.follow_later(0, plain, None, [dotted], None, None, answered)
     assert later[-1] == (1, [(0, 0), (1, 0), (2, 0)])
+    moved = [("/y", True, True)]
+    later = table.follow_later(0, plain, None, [dotted], None, None, moved)
+    assert later[-1] == (0, "/x", 0)

@@ -38,7 +38,7 @@ export type Spelling = readonly [string, string, string | null, boolean]
 export type Subject = readonly [number, number] | readonly [number, string]
 export type WalkEventRow =
   | readonly [number]
-  | readonly [number, string]
+  | readonly [number, string, number]
   | readonly [number, readonly Subject[]]
   | readonly [number, number, Subject]
   | readonly [number, number, string]
@@ -331,9 +331,12 @@ function walkEvents(reply: number, size: number): WalkEventRow[] {
     const tag = heap[cursor] ?? 0
     cursor += 1
     switch (tag) {
-      case WalkEvent.PROBE:
-        out.push([tag, takeText()])
+      case WalkEvent.PROBE: {
+        const path = takeText()
+        out.push([tag, path, words.getUint32(cursor, true)])
+        cursor += 4
         break
+      }
       case WalkEvent.JUDGE: {
         const count = heap[cursor] ?? 0
         cursor += 1
@@ -419,7 +422,8 @@ export class Namespace {
   /**
    * The walk of an op and, where it needs no probe, its follow, as event
    * rows; `vis` is the session's visibility in the policy stream's shape,
-   * null for none, and `probed` the answers to the probes asked.
+   * null for none, and `probed` the probes asked, each as
+   * `[path, exists, isDir]`.
    */
   walk(
     classes: number,
@@ -428,7 +432,7 @@ export class Namespace {
     operands: readonly Spelling[],
     nofollow: boolean,
     vis: string | null,
-    probed: readonly (readonly [boolean, boolean])[],
+    probed: readonly (readonly [string, boolean, boolean])[],
   ): WalkEventRow[] {
     return this.walked(0, classes, path, dst, operands, nofollow, vis, probed, null)
   }
@@ -445,7 +449,7 @@ export class Namespace {
     operands: readonly Spelling[],
     walked: readonly [string, string | null, boolean, boolean] | null,
     vis: string | null,
-    probed: readonly (readonly [boolean, boolean])[],
+    probed: readonly (readonly [string, boolean, boolean])[],
   ): WalkEventRow[] {
     return this.walked(1, classes, path, dst, operands, false, vis, probed, walked)
   }
@@ -460,14 +464,14 @@ export class Namespace {
     operands: readonly Spelling[],
     nofollow: boolean,
     vis: string | null,
-    probed: readonly (readonly [boolean, boolean])[],
+    probed: readonly (readonly [string, boolean, boolean])[],
     walked: readonly [string, string | null, boolean, boolean] | null,
   ): WalkEventRow[] {
     const wasm = instance()
     let room =
       22 +
       room4(vis) +
-      probed.length +
+      probed.reduce((sum, [held]) => sum + 1 + room4(held), 0) +
       roomOf(path) +
       operands.reduce((sum, operand) => sum + roomOf(operand), 0)
     if (dst !== null) room += roomOf(dst)
@@ -479,7 +483,10 @@ export class Namespace {
     putByte(nofollow ? 1 : 0)
     putText(vis)
     putWord(probed.length)
-    for (const [exists, isDir] of probed) putByte((exists ? 1 : 0) | (isDir ? 2 : 0))
+    for (const [held, exists, isDir] of probed) {
+      putText(held)
+      putByte((exists ? 1 : 0) | (isDir ? 2 : 0))
+    }
     putSpelling(path)
     putByte(dst === null ? 0 : 1)
     if (dst !== null) putSpelling(dst)
