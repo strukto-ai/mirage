@@ -208,8 +208,9 @@ def render(doc: dict[str, Any]) -> str:
         doc (dict[str, Any]): the OpenAPI document.
     """
     header = """---
-title: API Reference
-description: Find endpoints by resource, path, parameter, or response field.
+title: "Mirage HTTP API Endpoint Reference"
+sidebarTitle: "API Reference"
+description: "Search every Mirage HTTP API endpoint by resource, path, parameter or response field, with request fields, response schemas and examples from openapi.yaml."
 icon: list
 ---
 
