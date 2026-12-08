@@ -1,5 +1,6 @@
 use crate::link::{Failure, Link, REPLY_WAIT, Sent};
 use crate::proto::Frame;
+use crate::upper::Upper;
 use fuser::{
     AccessFlags, Errno, FileAttr, FileHandle, FileType, Filesystem, FopenFlags, Generation,
     INodeNo, InitFlags, KernelConfig, LockOwner, OpenFlags, RenameFlags, ReplyAttr, ReplyCreate,
@@ -7,16 +8,16 @@ use fuser::{
     ReplyWrite, ReplyXattr, Request, TimeOrNow, WriteFlags,
 };
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::Metadata;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod layered;
-pub use layered::Layer;
 
 /// A mode's file-type bits as fsproto carries them: POSIX's, on every
 /// platform, though macOS's `mode_t` is 16 bits and Linux's 32.
@@ -588,6 +589,95 @@ impl State {
             }
         }
     }
+}
+
+/// The upper layer a mount writes to, the paths the host confirmed as
+/// changed on this machine at `epoch`, and the paths a change holds.
+pub struct Layer {
+    pub upper: Arc<Upper>,
+    coverage: Mutex<Coverage>,
+    held: Mutex<HashSet<String>>,
+    freed: Condvar,
+}
+
+/// The markers the host holds for this layer at `epoch`; each covers its
+/// path and what is under it.
+struct Coverage {
+    epoch: u64,
+    paths: BTreeSet<String>,
+}
+
+impl Coverage {
+    fn covers(&self, path: &str) -> bool {
+        self.paths.iter().any(|marker| reaches(marker, path))
+    }
+}
+
+/// Paths a change holds until it drops this.
+pub struct Held<'a> {
+    layer: &'a Layer,
+    paths: Vec<String>,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut held = locked(&self.layer.held);
+        for path in &self.paths {
+            held.remove(path);
+        }
+        self.layer.freed.notify_all();
+    }
+}
+
+impl Layer {
+    pub fn new(upper: Arc<Upper>, epoch: u64, covered: Vec<String>) -> Layer {
+        Layer {
+            upper,
+            coverage: Mutex::new(Coverage {
+                epoch,
+                paths: covered.into_iter().collect(),
+            }),
+            held: Mutex::new(HashSet::new()),
+            freed: Condvar::new(),
+        }
+    }
+
+    /// Hold `paths` once no other change holds any of them.
+    fn hold(&self, paths: &[&str]) -> Held<'_> {
+        let mut held = locked(&self.held);
+        while paths.iter().any(|path| held.contains(*path)) {
+            held = self
+                .freed
+                .wait(held)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        let paths: Vec<String> = paths.iter().map(|path| path.to_string()).collect();
+        held.extend(paths.iter().cloned());
+        Held { layer: self, paths }
+    }
+}
+
+/// The attributes of an upper entry: kept, as nothing but this machine
+/// changes it.
+pub fn attrs_of(meta: &Metadata) -> Attrs {
+    let ms = |s: i64, ns: i64| s as f64 * 1000.0 + ns as f64 / 1e6;
+    Attrs {
+        mode: meta.mode(),
+        size: meta.size(),
+        atime: ms(meta.atime(), meta.atime_nsec()),
+        mtime: ms(meta.mtime(), meta.mtime_nsec()),
+        ctime: ms(meta.ctime(), meta.ctime_nsec()),
+        nlink: meta.nlink() as u32,
+        rdev: 0,
+        kept: true,
+        watched: false,
+        xattrs: false,
+        sized: true,
+    }
+}
+
+fn os(err: std::io::Error) -> Errno {
+    Errno::from_i32(err.raw_os_error().unwrap_or(libc::EIO))
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -2075,8 +2165,8 @@ impl Filesystem for MirageFs {
         let open = fh.and_then(|fh| self.st().opens.get(&fh.0).cloned());
         if let Some(file) = open.as_ref().and_then(|o| o.local.clone()) {
             return match file.metadata() {
-                Ok(meta) => reply.attr(&LONG, &self.attr(ino.0, &layered::attrs_of(&meta))),
-                Err(err) => reply.error(layered::os(err)),
+                Ok(meta) => reply.attr(&LONG, &self.attr(ino.0, &attrs_of(&meta))),
+                Err(err) => reply.error(os(err)),
             };
         }
         let Some(path) = self
@@ -2211,12 +2301,12 @@ impl Filesystem for MirageFs {
                     let rel = self.rel(&path).unwrap_or_default();
                     return match std::fs::read_link(layer.upper.tree(&rel)) {
                         Ok(target) => reply.data(target.as_os_str().as_encoded_bytes()),
-                        Err(err) => reply.error(layered::os(err)),
+                        Err(err) => reply.error(os(err)),
                     };
                 }
                 Ok(Ok(crate::upper::View::Lower)) => {}
                 Ok(Ok(_)) => return reply.error(Errno::ENOENT),
-                Ok(Err(err)) => return reply.error(layered::os(err)),
+                Ok(Err(err)) => return reply.error(os(err)),
                 Err(err) => return reply.error(err),
             }
         }
@@ -2538,7 +2628,7 @@ impl Filesystem for MirageFs {
                 ) {
                     Ok(0) => break,
                     Ok(n) => got += n,
-                    Err(err) => return reply.error(layered::os(err)),
+                    Err(err) => return reply.error(os(err)),
                 }
             }
             return reply.data(&data[..got]);
@@ -2626,7 +2716,7 @@ impl Filesystem for MirageFs {
         if let Some(file) = self.st().opens.get(&fh.0).and_then(|o| o.local.clone()) {
             return match file.sync_data() {
                 Ok(()) => reply.ok(),
-                Err(err) => reply.error(layered::os(err)),
+                Err(err) => reply.error(os(err)),
             };
         }
         let host = self
