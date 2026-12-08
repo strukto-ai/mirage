@@ -65,10 +65,11 @@ page shows its VFS.md, such as [Gmail](/python/vfs/gmail). The CLIs are in
 - **Mode**: `read`, `write` or `exec`. A path whose VFS cannot change files
   shows `read`, whatever mode it is mounted with.
 - **Layout**: how its files are organized and what they hold, for a VFS that
-  has one. A VFS sets it with [`vfs_md`](/home/setup/vfs/new#write-one).
+  has one. A VFS sets it with [`vfs_md`](/home/setup/vfs/new#write-one). When
+  the mount's CLI is installed, a note at the end names it. The layout is left
+  out when the profile hides a path or a command, or changes the mount's mode.
 - **Supported commands**: the Unix commands that work there, and which of them
-  ask the service which files may match. CLIs such as
-  [`gh`](/home/setup/cli/gh) are in SKILL.md, not here.
+  ask the service which files may match.
 - **Limitations**: where it differs from a local filesystem, such as being
   read only, or the [`walk_limit`](/home/integration/search#walk_limit) on
   large folders.
