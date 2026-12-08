@@ -115,6 +115,26 @@ impl Overlay {
         })
     }
 
+    /// Whether anything hides the store at `at` or under it.
+    fn holds_under(&self, at: &str) -> bool {
+        self.whiteouts.keys().any(|dir| within(at, dir))
+            || self.opaque.iter().any(|dir| within(at, dir))
+    }
+
+    /// Whether `steps` change what hides the store, so they go through the
+    /// journal: a change that only places, moves or removes upper entries
+    /// is one rename or removal, which the filesystem makes whole.
+    fn changed_by(&self, steps: &[Step]) -> bool {
+        steps.iter().any(|step| match step {
+            Step::Place { .. } => false,
+            Step::Hide { path } => !self.hidden(path),
+            Step::Unhide { path } => self.hidden(path),
+            Step::Opaque { path } => !self.opaque.contains(path),
+            Step::Move { from, to } => self.holds_under(from) || self.holds_under(to),
+            Step::Remove { path } => self.holds_under(path),
+        })
+    }
+
     fn drop_under(&mut self, at: &str) {
         self.whiteouts.retain(|dir, _| !within(at, dir));
         self.opaque.retain(|dir| !within(at, dir));
@@ -279,9 +299,10 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The overlay and the journal it is kept in, under one lock: a change to
-/// the namespace appends its record and applies it before the next one, so
-/// only the last record can be left half applied.
+/// The overlay and the journal it is kept in, under one lock: a change
+/// that alters the overlay appends its record, applies it, then appends an
+/// empty record saying it is done, before the next change, so only a last
+/// record with nothing after it can be left half applied.
 struct Namespace {
     overlay: Overlay,
     journal: File,
@@ -304,6 +325,9 @@ pub struct Upper {
 /// entries it holds.
 pub const MAX_BYTES: u64 = 10 << 30;
 pub const MAX_ENTRIES: u64 = 1_000_000;
+
+/// How large the journal grows before a change rewrites it.
+const JOURNAL_BYTES: u64 = 1 << 20;
 
 const TREE: &str = "tree";
 const WORK: &str = "work";
@@ -400,15 +424,26 @@ impl Upper {
         (name, at)
     }
 
-    /// Record `steps` as one change and make it: once the record is in
-    /// the journal the change is made, even if this process dies before
-    /// the steps are applied, as the next open finishes them.
+    /// Make `steps` as one change. One that alters the overlay is made
+    /// once its record is in the journal, even if this process dies before
+    /// the steps are applied, as the next open finishes them. A journal
+    /// past JOURNAL_BYTES is rewritten as the overlay it holds.
     pub fn commit(&self, steps: Vec<Step>) -> io::Result<()> {
-        let mut namespace = locked(&self.namespace);
-        append(&mut namespace.journal, &steps)?;
+        let mut guard = locked(&self.namespace);
+        let namespace = &mut *guard;
+        let recorded = namespace.overlay.changed_by(&steps);
+        if recorded {
+            append(&mut namespace.journal, &steps)?;
+        }
         for step in &steps {
             namespace.overlay.apply(step);
             apply(&self.dir, step)?;
+        }
+        if recorded {
+            append(&mut namespace.journal, &[])?;
+            if namespace.journal.metadata()?.len() > JOURNAL_BYTES {
+                namespace.journal = compact(&self.dir, &namespace.overlay)?;
+            }
         }
         Ok(())
     }
@@ -645,6 +680,7 @@ fn compact(dir: &Path, overlay: &Overlay) -> io::Result<File> {
         let steps = overlay.steps();
         if !steps.is_empty() {
             append(&mut file, &steps)?;
+            append(&mut file, &[])?;
         }
         file.sync_all()?;
     }
@@ -941,7 +977,37 @@ mod tests {
         let again = opened(&scratch);
         assert_eq!(again.overlay_steps(), before);
         let lines = fs::read_to_string(scratch.0.join(JOURNAL)).unwrap();
-        assert_eq!(lines.lines().count(), 1);
+        assert_eq!(lines.lines().count(), 2);
+    }
+
+    #[test]
+    fn a_change_that_hides_nothing_writes_no_record() {
+        let scratch = Scratch::new();
+        let upper = opened(&scratch);
+        create(&upper, "a", b"");
+        mkdir(&upper, "d", false);
+        assert_eq!(fs::metadata(scratch.0.join(JOURNAL)).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_finished_change_is_not_made_again_over_the_ones_after_it() {
+        let scratch = Scratch::new();
+        let upper = opened(&scratch);
+        create(&upper, "a", b"first");
+        upper
+            .commit(vec![
+                Step::Move {
+                    from: "a".into(),
+                    to: "b".into(),
+                },
+                Step::Hide { path: "z".into() },
+            ])
+            .unwrap();
+        create(&upper, "a", b"second");
+        drop(upper);
+        let again = opened(&scratch);
+        assert_eq!(fs::read(again.tree("a")).unwrap(), b"second");
+        assert_eq!(fs::read(again.tree("b")).unwrap(), b"first");
     }
 
     #[test]

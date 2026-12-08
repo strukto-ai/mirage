@@ -2397,6 +2397,15 @@ impl Filesystem for MirageFs {
                 Err(err) => return reply.error(err),
             }
         }
+        // On a layered mount the store's pages never enter the kernel's
+        // cache, which a copy-up would leave the upper file sharing.
+        let cache = |mode: FopenFlags| {
+            if self.layer.is_some() {
+                FopenFlags::FOPEN_DIRECT_IO
+            } else {
+                mode
+            }
+        };
         let writes = flags.0 & libc::O_ACCMODE != libc::O_RDONLY || flags.0 & libc::O_TRUNC != 0;
         let (watches, epoch) = {
             let st = self.st();
@@ -2417,7 +2426,7 @@ impl Filesystem for MirageFs {
                     true,
                     unwatched(watches, epoch),
                 );
-                return reply.opened(FileHandle(fh), FopenFlags::FOPEN_KEEP_CACHE);
+                return reply.opened(FileHandle(fh), cache(FopenFlags::FOPEN_KEEP_CACHE));
             }
             let held = match self.whole(&path, attrs) {
                 Ok((data, now)) if now.kept => Some((data, now)),
@@ -2434,7 +2443,7 @@ impl Filesystem for MirageFs {
                     true,
                     unwatched(watches, epoch),
                 );
-                return reply.opened(FileHandle(fh), FopenFlags::empty());
+                return reply.opened(FileHandle(fh), cache(FopenFlags::empty()));
             }
         }
         let args = json!({
@@ -2479,7 +2488,7 @@ impl Filesystem for MirageFs {
                 } else {
                     FopenFlags::FOPEN_DIRECT_IO
                 };
-                reply.opened(FileHandle(fh), mode)
+                reply.opened(FileHandle(fh), cache(mode))
             }
             Err(err) => reply.error(err),
         }

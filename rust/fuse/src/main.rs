@@ -162,6 +162,7 @@ fn bind(
     if dir.starts_with(mountpoint) {
         return Err(format!("{} is under the mountpoint", dir.display()));
     }
+    refuse_volatile(dir)?;
     let mut upper = upper::Upper::open(dir, upper::MAX_BYTES, upper::MAX_ENTRIES)
         .map_err(|err| format!("opening {}: {err}", dir.display()))?;
     for _ in 0..2 {
@@ -186,6 +187,38 @@ fn bind(
         return Ok(fs::Layer::new(Arc::new(upper), epoch, covered));
     }
     Err("the host asked for a second reset".into())
+}
+
+/// Refuse an upper folder whose nearest existing folder is on a
+/// filesystem that keeps it in memory or elsewhere: tmpfs, FUSE or NFS.
+#[cfg(target_os = "linux")]
+fn refuse_volatile(dir: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+
+    const TMPFS: i64 = 0x0102_1994;
+    const FUSE: i64 = 0x6573_5546;
+    const NFS: i64 = 0x6969;
+    let at = dir
+        .ancestors()
+        .find(|at| at.exists())
+        .unwrap_or(std::path::Path::new("/"));
+    let path = std::ffi::CString::new(at.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(path.as_ptr(), &mut fs) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    match fs.f_type as i64 {
+        TMPFS | FUSE | NFS => Err(format!(
+            "{} is on a filesystem an upper layer cannot live on",
+            dir.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn refuse_volatile(_dir: &std::path::Path) -> Result<(), String> {
+    Ok(())
 }
 
 /// The session for `mountpoint`, and whether this process mounted it

@@ -487,7 +487,8 @@ impl MirageFs {
     }
 
     /// Make the upper folder or symlink `path`, staged by `make`: a folder
-    /// hides the store's entries under it.
+    /// hides the store's entries under it, so the store is never asked
+    /// about what is in it.
     pub(super) fn layered_make(
         &self,
         layer: &Layer,
@@ -555,7 +556,11 @@ impl MirageFs {
             steps.push(Step::Hide { path: rel });
         }
         layer.upper.commit(steps).map_err(os)?;
-        MirageFs::detach(&mut self.st(), path);
+        {
+            let mut st = self.st();
+            MirageFs::detach(&mut st, path);
+            st.inodes.retain(|p, _| !reaches(path, p));
+        }
         self.changed(path);
         Ok(())
     }
