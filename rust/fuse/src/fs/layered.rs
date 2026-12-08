@@ -793,6 +793,23 @@ mod tests {
     }
 
     #[test]
+    fn a_change_waits_for_one_that_holds_a_folder_above_or_a_path_under_it() {
+        let (fs, _host, _scratch) = layered(1 << 20);
+        for (first, then) in [("/w/d", "/w/d/f"), ("/w/d/f", "/w/d")] {
+            let held = layer(&fs).hold(&[first]);
+            let waiting = on(&fs, move |fs| {
+                let _held = layer(fs).hold(&[then]);
+                std::time::Instant::now()
+            });
+            drop(on(&fs, |fs| layer(fs).hold(&["/w/e"]).paths.len()).join());
+            std::thread::sleep(Duration::from_millis(100));
+            let let_go = std::time::Instant::now();
+            drop(held);
+            assert!(waiting.join().unwrap() >= let_go, "{then} after {first}");
+        }
+    }
+
+    #[test]
     fn a_path_a_confirmed_marker_covers_needs_no_second_one() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {

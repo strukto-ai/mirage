@@ -642,10 +642,17 @@ impl Layer {
         }
     }
 
-    /// Hold `paths` once no other change holds any of them.
+    /// Hold `paths` once no other change holds any of them, a folder
+    /// above them or a path under them.
     fn hold(&self, paths: &[&str]) -> Held<'_> {
         let mut held = locked(&self.held);
-        while paths.iter().any(|path| held.contains(*path)) {
+        let overlaps = |held: &HashSet<String>| {
+            paths.iter().any(|path| {
+                held.iter()
+                    .any(|other| reaches(other, path) || reaches(path, other))
+            })
+        };
+        while overlaps(&held) {
             held = self
                 .freed
                 .wait(held)
