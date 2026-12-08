@@ -68,7 +68,8 @@ work from its shell tool: built-in CLIs such as `gh`, and MCP servers turned
 into commands with [`cli: mcp`](/home/setup/cli/mcp).
 Add them to `workspace.yaml` before you create the workspace. To add one
 later, stop the workspace (`mirage workspace stop demo`) and run the create
-command again; the workspace keeps its sessions and history:
+command again. The workspace keeps its sessions and history, but its `ram`
+mounts start empty:
 
 ```yaml workspace.yaml
 clis:
