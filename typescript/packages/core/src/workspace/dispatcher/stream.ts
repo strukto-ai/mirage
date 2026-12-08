@@ -52,12 +52,14 @@ export function served(
  * that fails at its start fails at the call, where the dispatcher handles it, rather
  * than in the hands of whoever pulls it later. A live pipe's first byte may wait
  * on the very reader about to ask for it, so its read is framed unpulled
- * (`pull` false). Mirrors Python's `_primed`.
+ * (`pull` false). `source` names who answers when not the owning mount: RAM
+ * for a read that joined another's stream. Mirrors Python's `_primed`.
  */
 export async function primed(
   stream: AsyncIterable<Uint8Array>,
   report: OpReport | undefined,
   pull = true,
+  source: string | null = null,
 ): Promise<AsyncIterable<Uint8Array>> {
   const iterator = stream[Symbol.asyncIterator]()
   let head: Uint8Array[] = []
@@ -71,7 +73,7 @@ export async function primed(
     }
     if (first.done !== true) head = [first.value]
   }
-  const rest = resumed(head, iterator, report)
+  const rest = resumed(head, iterator, report, source)
   await rest.next()
   return rest
 }
@@ -87,6 +89,7 @@ async function* resumed(
   head: readonly Uint8Array[],
   iterator: AsyncIterator<Uint8Array>,
   report: OpReport | undefined,
+  source: string | null,
 ): AsyncGenerator<Uint8Array> {
   let moved = head.reduce((sum, chunk) => sum + chunk.byteLength, 0)
   try {
@@ -100,7 +103,7 @@ async function* resumed(
     }
   } finally {
     await iterator.return?.()
-    report?.served(null, moved)
+    report?.served(source, moved)
   }
 }
 

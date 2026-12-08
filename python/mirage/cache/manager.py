@@ -17,11 +17,13 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import TypeVar
+from typing import TypeVar, cast
 
-from mirage.cache.context import capture_read
+from mirage.cache.context import capture_read, publish_read
+from mirage.cache.errors import Unshared
 from mirage.cache.file.io import latest_fingerprint, mutation_lock
 from mirage.cache.file.mixin import FileCacheMixin
+from mirage.cache.flight import Fill, StreamFlight
 from mirage.cache.index.config import Evicted
 from mirage.cache.index.constants import (
     CHECKED_LIMIT,
@@ -38,7 +40,7 @@ from mirage.cache.index.view import IndexView
 from mirage.cache.types import Measured, OwnRead
 from mirage.cache.versions import VersionScope
 from mirage.context.session_context import Caller, current_caller
-from mirage.io.stream import close_quietly
+from mirage.errors.fs import is_aborting
 from mirage.observe.context import line_version
 from mirage.observe.record import OpRecord
 from mirage.types import DEFAULT_READ_TTL, FileChangeKind, FileStat, PathSpec
@@ -126,6 +128,8 @@ class CacheManager:
         self._probe_bound = PROBED_LIMIT
         self._read_generation = 0
         self._view: IndexView | None = None
+        self._fills: dict[str, Fill] = {}
+        self._streams: dict[str, StreamFlight] = {}
 
     @asynccontextmanager
     async def mutation(self) -> AsyncIterator[None]:
@@ -712,18 +716,46 @@ class CacheManager:
                 out[i] = token
         return out
 
+    def _joinable(self, generation: int, sent: int, fresh: bool) -> bool:
+        """Whether a cold read in progress may answer another reader.
+
+        Only one that no write has retired since it began. Under the
+        ``fresh`` read policy, only one sent after the reader's command
+        started, since one sent before may predate a change the command
+        must see.
+
+        Args:
+            generation (int): the read generation it began in.
+            sent (int): the tick it was sent at.
+            fresh (bool): the reader's mount reads under ``fresh``.
+        """
+        if generation != self._read_generation:
+            return False
+        if not fresh:
+            return True
+        started = command_started()
+        return started is not None and sent > started
+
     async def fill(
         self,
         path: PathSpec,
         fetch: Callable[[], Awaitable[T]],
         keep: Callable[[], bool] | None = None,
+        *,
+        fresh: bool = False,
+        joined: Callable[[bytes, str | None], None] | None = None,
     ) -> T:
         """Run a cold whole-file read and keep its bytes for the next one.
 
-        For the dispatcher, which probed the cache itself. A write that
-        lands while the fetch runs retires the generation, so the bytes it
-        read are not kept; an answer that is not bytes is returned and
-        kept nowhere.
+        For the dispatcher, which probed the cache itself. A cold read of
+        the same file already in progress answers instead, when it may
+        (``_joinable``): its bytes, with its token published to this
+        reader's captures and handed to ``joined``. Its error is this
+        reader's too, unless it answered no bytes or its reader was
+        cancelled, when this reader fetches its own. A write that lands
+        while the fetch runs retires the generation, so the bytes it read
+        are not kept; an answer that is not bytes is returned and kept
+        nowhere.
         ``keep``, when given, is asked after the fetch with the cache's
         mutation lock held and has the last say over whether the bytes
         are kept; the dispatcher passes "no renderer resolves for the
@@ -734,84 +766,133 @@ class CacheManager:
             fetch (Callable): cold whole-file reader.
             keep (Callable[[], bool] | None): whether the bytes may still
                 be kept once fetched; None keeps them.
+            fresh (bool): the mount reads under the ``fresh`` policy.
+            joined (Callable[[bytes, str | None], None] | None): told the
+                bytes and token when another read answered this one.
         """
+        key = self._cache_key(path)
+        flight = self._fills.get(key)
+        if flight is not None and self._joinable(
+            flight.generation, flight.sent, fresh
+        ):
+            try:
+                shared, token = await asyncio.shield(flight.answer)
+            except Unshared:
+                logger.debug(
+                    "%s fetched again: its shared read had no bytes", key
+                )
+            else:
+                publish_read(key, shared, token)
+                if joined is not None:
+                    joined(shared, token)
+                return cast(T, shared)
         generation = self._read_generation
         recorder = current_caller().recorder
         start = len(recorder.sink) if recorder is not None else 0
-        key = self._cache_key(path)
-        data, facts = await capture_read(key, fetch)
-        if not isinstance(data, bytes):
-            return data
-
-        def token() -> str | None:
+        flight = Fill(
+            generation, tick(), asyncio.get_running_loop().create_future()
+        )
+        self._fills[key] = flight
+        try:
+            data, facts = await capture_read(key, fetch)
+            if not isinstance(data, bytes):
+                flight.fail(Unshared())
+                return data
             if facts:
                 same = all(fp == facts[0] for fp in facts)
-                return facts[0] if same else None
-            records = recorder.sink[start:] if recorder is not None else None
-            return latest_fingerprint(records, key)
-
-        await self._keep(key, data, token, self._admits(generation, keep))
-        return data
+                token = facts[0] if same else None
+            else:
+                records = (
+                    recorder.sink[start:] if recorder is not None else None
+                )
+                token = latest_fingerprint(records, key)
+            await self._keep(
+                key, data, lambda: token, self._admits(generation, keep)
+            )
+            flight.done(data, token)
+            return data
+        except Exception as exc:
+            flight.fail(Unshared() if is_aborting(exc) else exc)
+            raise
+        except BaseException:
+            flight.fail(Unshared())
+            raise
+        finally:
+            if self._fills.get(key) is flight:
+                del self._fills[key]
 
     def fill_stream(
         self,
         path: PathSpec,
-        source: AsyncIterator[bytes],
-        records: list[OpRecord],
+        opener: Callable[[], tuple[AsyncIterator[bytes], list[OpRecord]]],
         keep: Callable[[], bool] | None = None,
-    ) -> AsyncIterator[bytes]:
-        """Pass a cold streamed read through and keep its bytes for the next.
+        *,
+        fresh: bool = False,
+    ) -> tuple[AsyncIterator[bytes], list[OpRecord], bool]:
+        """Open a cold streamed read that keeps its bytes for the next.
 
-        The streamed twin of ``fill``: the bytes are kept once the last
-        chunk is pulled, under the same rules (a write that lands while
-        the stream runs retires the generation, and ``keep`` has the last
-        say), labelled with the token this stream's backend recorded. A
-        stream closed early, or larger than the cache's drain budget,
-        keeps nothing, so the cache never reads past what the caller
-        pulled and never holds more than it could.
+        A cold stream of the same file already in progress answers
+        instead, when it may (``_joinable``) and still holds every chunk:
+        this reader replays what it buffered, then follows, and nothing is
+        opened. Otherwise ``opener`` opens the source, and readers that
+        come while it runs share it. The bytes are kept once the last
+        chunk is pulled, under the rules ``fill`` keeps by (a write that
+        lands while the stream runs retires the generation, and ``keep``
+        has the last say), labelled with the token its backend recorded.
+        A stream every reader closed early, or larger than the cache's
+        drain budget, keeps nothing, so the cache never reads past what
+        a reader pulled and never holds more than it could.
 
         Args:
             path (PathSpec): file being read.
-            source (AsyncIterator[bytes]): the cold stream.
-            records (list[OpRecord]): what this stream's backend records.
+            opener (Callable): opens the cold stream, with the records
+                its backend will record into.
             keep (Callable[[], bool] | None): whether the bytes may still
                 be kept once read; None keeps them.
+            fresh (bool): the mount reads under the ``fresh`` policy.
+
+        Returns:
+            tuple: the reader's stream, the records its backend records
+                into, and whether it joined a stream already open.
         """
         key = self._cache_key(path)
         cache = self._readable_cache(key)
         if cache is None:
-            return source
-        return self._filling(cache, key, source, records, keep)
-
-    async def _filling(
-        self,
-        cache: FileCacheMixin,
-        key: str,
-        source: AsyncIterator[bytes],
-        records: list[OpRecord],
-        keep: Callable[[], bool] | None,
-    ) -> AsyncIterator[bytes]:
+            stream, records = opener()
+            return stream, records, False
+        held = self._streams.get(key)
+        if (
+            held is not None
+            and held.joinable
+            and self._joinable(held.generation, held.sent, fresh)
+        ):
+            return held.reader(), held.records, True
         generation = self._read_generation
-        budget = cache.drain_budget
-        chunks: list[bytes] | None = []
-        size = 0
-        try:
-            async for chunk in source:
-                if chunks is not None:
-                    size += len(chunk)
-                    chunks = chunks if size <= budget else None
-                    if chunks is not None:
-                        chunks.append(chunk)
-                yield chunk
-        finally:
-            await close_quietly(source)
-        if chunks is not None:
+        stream, records = opener()
+
+        async def kept(data: bytes) -> None:
             await self._keep(
                 key,
-                b"".join(chunks),
+                data,
                 lambda: latest_fingerprint(records, key),
                 self._admits(generation, keep),
             )
+
+        def leave() -> None:
+            if self._streams.get(key) is flight:
+                del self._streams[key]
+
+        flight = StreamFlight(
+            stream,
+            records,
+            generation,
+            tick(),
+            cache.drain_budget,
+            kept,
+            leave,
+        )
+        self._streams[key] = flight
+        return flight.reader(), records, False
 
     def _admits(
         self, generation: int, keep: Callable[[], bool] | None

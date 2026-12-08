@@ -66,7 +66,10 @@ def _served(
 
 
 async def _primed(
-    stream: AsyncIterator[bytes], report: OpReport | None, pull: bool = True
+    stream: AsyncIterator[bytes],
+    report: OpReport | None,
+    pull: bool = True,
+    source: str | None = None,
 ) -> AsyncIterator[bytes]:
     """Pull a stream's first chunk now and answer the stream from there.
 
@@ -80,6 +83,8 @@ async def _primed(
         stream (AsyncIterator[bytes]): the streamed read.
         report (OpReport | None): the caller's report.
         pull (bool): pull the first chunk now; False for a live pipe.
+        source (str | None): who answers, None for the owning mount;
+            ``VFSName.RAM`` for a read that joined another's stream.
     """
     iterator = stream.__aiter__()
     head: list[bytes] = []
@@ -91,7 +96,7 @@ async def _primed(
         except BaseException:
             await close_quietly(iterator)
             raise
-    resumed = _resumed(head, iterator, report)
+    resumed = _resumed(head, iterator, report, source)
     await resumed.__anext__()
     return resumed
 
@@ -100,6 +105,7 @@ async def _resumed(
     head: list[bytes],
     iterator: AsyncIterator[bytes],
     report: OpReport | None,
+    source: str | None,
 ) -> AsyncIterator[bytes]:
     """The chunks already pulled, then the rest of the stream.
 
@@ -113,6 +119,7 @@ async def _resumed(
         head (list[bytes]): what was pulled before the caller asked.
         iterator (AsyncIterator[bytes]): the stream after them.
         report (OpReport | None): the caller's report.
+        source (str | None): who answers, None for the owning mount.
     """
     moved = sum(len(chunk) for chunk in head)
     try:
@@ -125,7 +132,7 @@ async def _resumed(
     finally:
         await close_quietly(iterator)
         if report is not None:
-            report.served(None, moved)
+            report.served(source, moved)
 
 
 class _LentPayload:

@@ -153,7 +153,8 @@ them, including the Node Redis store. Live session version history lives in
 writes (`cache/write_batch` and each store's `batch_write`), which the write
 and edit tools' lists use; mirrored unit tests cover those. Staged writes
 (`cache/staged`) use the same filters, with shell cases in
-`unix/write/staged.json`. The optional
+`unix/write/staged.json`, as does the shared cold read (`cache/flight`),
+which mirrored unit tests cover. The optional
 `session` on a scenario command selects a session in the reader workspace;
 `unix/write/conditional.json` uses it to test peers sharing one byte cache. The shared `fixtures/write/move_recovery.json` also checks S3 rollback on both hosts through deterministic driver and workspace hooks.
 

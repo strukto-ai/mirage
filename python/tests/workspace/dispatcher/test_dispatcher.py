@@ -55,7 +55,13 @@ from mirage.io.spool import MEMORY_LIMIT
 from mirage.io.stream import yield_bytes
 from mirage.io.types import ByteSource
 from mirage.mount.changes import SERVED_BY
-from mirage.observe.context import RecordingScope, record, start_op
+from mirage.observe.context import (
+    RecordingScope,
+    record,
+    record_stream,
+    start_op,
+)
+from mirage.observe.record import OpRecord
 from mirage.policy import (
     Action,
     Decision,
@@ -79,8 +85,11 @@ from mirage.types import (
     MountMode,
     OnExceed,
     PathSpec,
+    ReadPolicy,
+    ReadSpec,
     SearchQuery,
     Visibility,
+    WritePolicy,
 )
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import ManualClock
@@ -96,6 +105,7 @@ from mirage.workspace.dispatcher.constants import POLICY_WRITE_OPS
 from mirage.workspace.dispatcher.dispatcher import Dispatcher, _MountChannel
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.mount.mount import MountEntry
+from mirage.workspace.mount.spec import Mount
 from mirage.workspace.session import SessionState
 from tests.fixtures.vfs_io import (
     BatchedRAM,
@@ -2736,6 +2746,160 @@ async def test_a_stream_past_the_drain_budget_keeps_nothing():
         assert len(b"".join([chunk async for chunk in stream])) == 50
         await ws.dispatch("read", TAPE)
         assert tape.reads == 2
+
+
+class _RecordedTape(Tape):
+    """A Tape whose stream records itself with a token, as a backend's
+    does."""
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> AsyncIterator[bytes]:
+        stream = await super().read(path, offset, size)
+        return self._recorded(stream, path)
+
+    async def _recorded(
+        self, stream: AsyncIterator[bytes], path: PathSpec
+    ) -> AsyncIterator[bytes]:
+        rec = record_stream("read", path.virtual, "tape", fingerprint="v1")
+        async for chunk in stream:
+            if rec is not None:
+                rec.bytes += len(chunk)
+            yield chunk
+        if rec is not None:
+            rec.complete = True
+
+
+class _HeldTape(_RecordedTape):
+    """A Tape whose read waits for its gate after it is counted."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = asyncio.Event()
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> AsyncIterator[bytes]:
+        stream = await super().read(path, offset, size)
+        await self.gate.wait()
+        return stream
+
+
+async def _drain(stream: AsyncIterator[bytes]) -> bytes:
+    return b"".join([chunk async for chunk in stream])
+
+
+def _observed(ws: Workspace) -> list[OpRecord]:
+    manager = ws.namespace.mount_for("/tape/a.txt").cache_manager
+    seen: list[OpRecord] = []
+    observe = manager.observe
+
+    def spy(rec: OpRecord, owner: Caller | None = None) -> None:
+        if rec.complete:
+            seen.append(rec)
+        observe(rec, owner)
+
+    manager.observe = spy
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_concurrent_cold_streamed_reads_share_one_backend_read():
+    tape = _RecordedTape()
+    with Workspace(
+        {
+            "/tape/": Mount(
+                tape, mode=MountMode.WRITE, write=WritePolicy.STAGED
+            )
+        },
+        mode=MountMode.WRITE,
+        cache=CacheConfig(),
+    ) as ws:
+        seen = _observed(ws)
+        reports = [OpReport(), OpReport()]
+        first, _ = await ws.dispatch(
+            "read", TAPE, stream=True, report=reports[0]
+        )
+        second, _ = await ws.dispatch(
+            "read", TAPE, stream=True, report=reports[1]
+        )
+        got = await asyncio.gather(_drain(first), _drain(second))
+        assert got == [b"0123456789" * 5] * 2
+        assert (tape.reads, tape.pulled) == (1, 5)
+        assert [report.source for report in reports] == [None, "ram"]
+        assert len(seen) >= 2
+        assert {rec.fingerprint for rec in seen} == {"v1"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", [ReadPolicy.BOUNDED, ReadPolicy.FRESH])
+async def test_a_cold_read_tells_the_cache_its_mount_read_policy(policy):
+    tape = _RecordedTape()
+    tape.read_revalidatable = True
+    with Workspace(
+        {"/tape/": tape},
+        mode=MountMode.WRITE,
+        cache=CacheConfig(),
+        read=ReadSpec(policy=policy),
+    ) as ws:
+        manager = ws.namespace.mount_for("/tape/a.txt").cache_manager
+        told: list[bool] = []
+        fill, fill_stream = manager.fill, manager.fill_stream
+
+        async def whole(*args: Any, **kwargs: Any) -> Any:
+            told.append(kwargs["fresh"])
+            return await fill(*args, **kwargs)
+
+        def streamed(*args: Any, **kwargs: Any) -> Any:
+            told.append(kwargs["fresh"])
+            return fill_stream(*args, **kwargs)
+
+        manager.fill, manager.fill_stream = whole, streamed
+        await ws.dispatch("read", TAPE)
+        await ws.cache.remove("/tape/a.txt")
+        stream, _ = await ws.dispatch("read", TAPE, stream=True)
+        await _drain(stream)
+        assert told == [policy is ReadPolicy.FRESH] * 2
+
+
+@pytest.mark.asyncio
+async def test_concurrent_cold_whole_reads_share_one_backend_read():
+    tape = _HeldTape()
+    with Workspace(
+        {
+            "/tape/": Mount(
+                tape, mode=MountMode.WRITE, write=WritePolicy.STAGED
+            )
+        },
+        mode=MountMode.WRITE,
+        cache=CacheConfig(),
+    ) as ws:
+        seen = _observed(ws)
+        manager = ws.namespace.mount_for("/tape/a.txt").cache_manager
+        fill, entered = manager.fill, asyncio.Semaphore(0)
+
+        async def spy(*args: Any, **kwargs: Any) -> Any:
+            entered.release()
+            return await fill(*args, **kwargs)
+
+        manager.fill = spy
+        reports = [OpReport(), OpReport()]
+        reads = [
+            asyncio.ensure_future(ws.dispatch("read", TAPE, report=report))
+            for report in reports
+        ]
+        await entered.acquire()
+        await entered.acquire()
+        tape.gate.set()
+        got = await asyncio.gather(*reads)
+        assert [data for data, _ in got] == [b"0123456789" * 5] * 2
+        assert tape.reads == 1
+        assert sorted(str(report.source) for report in reports) == [
+            "None",
+            "ram",
+        ]
+        assert len(seen) >= 2
+        assert {rec.fingerprint for rec in seen} == {"v1"}
 
 
 @pytest.mark.asyncio

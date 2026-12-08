@@ -125,6 +125,9 @@ export interface Caller {
   readonly lineAbort: LineAbortFrame | null
   // The signal of a file API call made outside a shell invocation.
   readonly fileSignal: AbortSignal | null
+  // The one signal a cold read several callers share answers to, in place
+  // of the signals of the caller that opened it.
+  readonly readSignal: AbortSignal | null
   readonly session: SessionState | null
   readonly owner: SessionOwner | null
   readonly evaluation: EvaluationContext | null
@@ -242,6 +245,7 @@ const UNBOUND: Caller = {
   versionReads: true,
   lineAbort: null,
   fileSignal: null,
+  readSignal: null,
   recording: null,
   revisions: null,
   history: null,
@@ -511,7 +515,9 @@ export function lineSignal(session: SessionState): AbortSignal | undefined {
 /**
  * The signal the current call answers to: its evaluation frame's and its
  * line's, which withdraw a pipe read or copy that waits; Python cancels the
- * awaiting task instead. None in a landing (`runLanding`). Without task
+ * awaiting task instead. None in a landing (`runLanding`). A cold read other
+ * callers share answers only to its own signal (`readSignal`), where async
+ * context isolates tasks; Python pulls one in a task of its own. Without task
  * isolation the newest frame can be a job's, whose fork keeps its shell's
  * session id, and a line must not read as its own the signal of a job it just
  * killed; there it is the signals `evaluation` names, when the caller knows
@@ -520,6 +526,8 @@ export function lineSignal(session: SessionState): AbortSignal | undefined {
  */
 export function callerSignal(evaluation?: EvaluationContext): AbortSignal | undefined {
   if (inLanding()) return undefined
+  const shared = asyncContextIsolatesTasks ? currentCaller().readSignal : null
+  if (shared !== null) return shared
   const file = asyncContextIsolatesTasks ? currentCaller().fileSignal : null
   const session = evaluation?.session ?? getCurrentSession()
   if (asyncContextIsolatesTasks || session === null) {

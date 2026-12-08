@@ -2098,6 +2098,11 @@
    "python_only": {
     "_zone_names": "Every tzdata name, which resolve_tz takes in its own case; Python lists them from zoneinfo once, and TypeScript looks a name up in TZ_ABBREVS, which the generator keys by every one of them."
    }
+  },
+  "cache/manager": {
+   "typescript_only": {
+    "Opening": "A cold stream being opened, held in the map so a reader arriving during the open joins it. Python's fill_stream opens synchronously and registers the flight itself."
+   }
   }
  }
 }

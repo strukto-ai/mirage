@@ -25,8 +25,15 @@ import type { IOResult } from '../../io/types.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { materialize, OpReport, type ByteSource } from '../../io/types.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
-import { record, revisionFor, recordingScope, startOp } from '../../observe/context.ts'
+import {
+  record,
+  recordStream,
+  revisionFor,
+  recordingScope,
+  startOp,
+} from '../../observe/context.ts'
 import { MountEntry } from '../mount/mount.ts'
+import { Mount } from '../mount/spec.ts'
 import { Dispatcher } from './dispatcher.ts'
 import type { ReadBatch } from './read_batch.ts'
 import { BatchedRAM, HeldRAM, dispatched, render } from '../../test-utils.ts'
@@ -57,12 +64,17 @@ import { stripSlash } from '../../utils/slash.ts'
 import {
   DirListing,
   FileStat,
+  FileChangeKind,
   FileType,
   Limit,
   MountMode,
   OnExceed,
   PathSpec,
+  ReadPolicy,
+  VFSName,
+  WritePolicy,
 } from '../../types.ts'
+import type { OpRecord } from '../../observe/record.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { SessionProfile } from '../../policy/profile.ts'
@@ -2074,6 +2086,158 @@ async function pullAll(stream: unknown): Promise<string[]> {
   for await (const chunk of stream as AsyncIterable<Uint8Array>) chunks.push(DEC.decode(chunk))
   return chunks
 }
+
+describe('concurrent cold reads of one file', () => {
+  class RecordedTape extends Tape {
+    override async read(path: PathSpec): Promise<ByteSource> {
+      return this.recorded((await super.read(path)) as AsyncIterable<Uint8Array>, path)
+    }
+
+    private async *recorded(
+      stream: AsyncIterable<Uint8Array>,
+      path: PathSpec,
+    ): AsyncIterable<Uint8Array> {
+      const rec = recordStream('read', path.virtual, 'tape', { fingerprint: 'v1' })
+      for await (const chunk of stream) {
+        if (rec !== null) rec.bytes += chunk.byteLength
+        yield chunk
+      }
+      if (rec !== null) rec.complete = true
+    }
+  }
+  const staged = (tape: Tape): Workspace =>
+    new Workspace(
+      { '/tape': new Mount(tape, { mode: MountMode.WRITE, write: WritePolicy.STAGED }) },
+      { cache: {}, mode: MountMode.WRITE },
+    )
+  const observed = (ws: Workspace): OpRecord[] => {
+    const manager = ws.namespace.mountFor(TAPE).cacheManager
+    if (manager === null) throw new Error('no cache manager')
+    const seen: OpRecord[] = []
+    const observe = manager.observe.bind(manager)
+    manager.observe = (rec, owner) => {
+      if (rec.complete) seen.push(rec)
+      observe(rec, owner)
+    }
+    return seen
+  }
+  const dispatcherOf = (ws: Workspace): DispatchFn =>
+    (ws as unknown as { dispatcher: { dispatch: DispatchFn } }).dispatcher.dispatch.bind(
+      (ws as unknown as { dispatcher: object }).dispatcher,
+    )
+
+  it.each([ReadPolicy.BOUNDED, ReadPolicy.FRESH])(
+    'tell the cache a %s mount read policy',
+    async (policy) => {
+      const tape = new RecordedTape()
+      Object.assign(tape, { readRevalidatable: true })
+      const ws = new Workspace(
+        { '/tape': tape },
+        { cache: {}, mode: MountMode.WRITE, read: { policy, ttl: 600 } },
+      )
+      try {
+        const manager = ws.namespace.mountFor(TAPE).cacheManager
+        if (manager === null) throw new Error('no cache manager')
+        const told: boolean[] = []
+        const fill = manager.fill.bind(manager)
+        const fillStream = manager.fillStream.bind(manager)
+        manager.fill = ((...args: Parameters<typeof fill>) => {
+          told.push(args[3]?.fresh === true)
+          return fill(...args)
+        }) as typeof manager.fill
+        manager.fillStream = ((...args: Parameters<typeof fillStream>) => {
+          told.push(args[3]?.fresh === true)
+          return fillStream(...args)
+        }) as typeof manager.fillStream
+        await ws.dispatch('read', TAPE)
+        await manager.invalidate(PathSpec.fromStrPath(TAPE), FileChangeKind.UPDATE)
+        await pullAll(await ws.dispatch('read', TAPE, [], { stream: true }))
+        expect(told).toEqual([policy === ReadPolicy.FRESH, policy === ReadPolicy.FRESH])
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
+  it('share one backend read when streamed', async () => {
+    const tape = new RecordedTape()
+    const ws = staged(tape)
+    try {
+      const seen = observed(ws)
+      const dispatch = dispatcherOf(ws)
+      const reports = [new OpReport(), new OpReport()]
+      const [first] = await dispatch(
+        'read',
+        PathSpec.fromStrPath(TAPE),
+        [],
+        { stream: true },
+        reports[0],
+      )
+      const [second] = await dispatch(
+        'read',
+        PathSpec.fromStrPath(TAPE),
+        [],
+        { stream: true },
+        reports[1],
+      )
+      const got = await Promise.all([pullAll(first), pullAll(second)])
+      expect(got.map((chunks) => chunks.join(''))).toEqual([WHOLE, WHOLE])
+      expect([tape.reads, tape.pulled]).toEqual([1, 5])
+      expect(reports.map((report) => report.source)).toEqual([null, VFSName.RAM])
+      expect(seen.length).toBeGreaterThanOrEqual(2)
+      expect(new Set(seen.map((rec) => rec.fingerprint))).toEqual(new Set(['v1']))
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('share one backend read when read whole', async () => {
+    let open = (): void => undefined
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    class HeldTape extends RecordedTape {
+      override async read(path: PathSpec): Promise<ByteSource> {
+        const stream = await super.read(path)
+        await gate
+        return stream
+      }
+    }
+    const tape = new HeldTape()
+    const ws = staged(tape)
+    try {
+      const seen = observed(ws)
+      const manager = ws.namespace.mountFor(TAPE).cacheManager
+      if (manager === null) throw new Error('no cache manager')
+      const fill = manager.fill.bind(manager)
+      let entered = 0
+      let both = (): void => undefined
+      const bothEntered = new Promise<void>((resolve) => {
+        both = resolve
+      })
+      manager.fill = ((...args: Parameters<typeof fill>) => {
+        entered += 1
+        if (entered === 2) both()
+        return fill(...args)
+      }) as typeof manager.fill
+      const dispatch = dispatcherOf(ws)
+      const reports = [new OpReport(), new OpReport()]
+      const reads = reports.map((report) =>
+        dispatch('read', PathSpec.fromStrPath(TAPE), [], {}, report),
+      )
+      await bothEntered
+      open()
+      const got = await Promise.all(reads)
+      expect(got.map(([data]) => DEC.decode(data as Uint8Array))).toEqual([WHOLE, WHOLE])
+      expect(tape.reads).toBe(1)
+      expect(reports.map((report) => String(report.source)).sort()).toEqual(['null', VFSName.RAM])
+      expect(seen.length).toBeGreaterThanOrEqual(2)
+      expect(new Set(seen.map((rec) => rec.fingerprint))).toEqual(new Set(['v1']))
+    } finally {
+      await ws.close()
+    }
+  })
+})
 
 describe('a streamed read', () => {
   it('arrives as it is pulled and fills the cache', async () => {

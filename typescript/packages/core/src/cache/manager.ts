@@ -12,18 +12,28 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type Caller, currentCaller, liveCallers } from '../context/session_context.ts'
-import { enotsup } from '../errors/fs.ts'
+import {
+  bindCaller,
+  type Caller,
+  callerSignal,
+  currentCaller,
+  liveCallers,
+  withCaller,
+} from '../context/session_context.ts'
+import { abortable } from '../utils/abort.ts'
+import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
+import { enotsup, isAborting } from '../errors/fs.ts'
 import { activeRecords, lineVersion, lostPaths, recordIndex } from '../observe/context.ts'
 import type { OpRecord } from '../observe/record.ts'
 import { DEFAULT_READ_TTL, FileChangeKind, type FileStat, PathSpec } from '../types.ts'
-import { concat } from '../utils/bytes.ts'
 import { type Clock, SystemClock } from '../utils/clock.ts'
 import { mountKey } from '../utils/key_prefix.ts'
 import { rstripSlash } from '../utils/slash.ts'
-import { captureRead } from './context.ts'
+import { captureRead, publishRead } from './context.ts'
 import { latestFingerprint, mutationLock } from './file/io.ts'
 import { drainBudget, type FileCacheMixin } from './file/mixin.ts'
+import { Unshared } from './errors.ts'
+import { Fill, StreamFlight } from './flight.ts'
 import type { Evicted } from './index/config.ts'
 import { CHECKED_LIMIT, LISTING_TRUST_WINDOW, PROBED_LIMIT } from './index/constants.ts'
 import { commandStarted, soleCommandStarted, tick } from './index/scope.ts'
@@ -31,6 +41,16 @@ import type { IndexCacheStore } from './index/store.ts'
 import { IndexView } from './index/view.ts'
 import { type Measured, OwnRead } from './types.ts'
 import { type VersionHistory, VersionScope } from './versions.ts'
+
+/** Opt-in sink for the debug lines a shared cold read logs. */
+export const logger: { debug?: (message: string) => void } = {}
+
+/** A cold stream being opened, joinable before its source is in hand. */
+interface Opening {
+  readonly generation: number
+  readonly sent: number
+  readonly flight: Promise<StreamFlight>
+}
 
 /**
  * Post-mutation cache coherence for one mount.
@@ -72,6 +92,9 @@ export class CacheManager {
   // The newest check in flight per key, with its tick and send time.
   private readonly checking = new Map<string, [number, number, Promise<string | null>]>()
   private checkBound = CHECKED_LIMIT
+  // The cold reads in progress per cache key, which later readers share.
+  private readonly fills = new Map<string, Fill>()
+  private readonly streams = new Map<string, Opening>()
 
   constructor(
     fileCache: FileCacheMixin | null,
@@ -586,88 +609,172 @@ export class CacheManager {
   }
 
   /**
+   * Whether a cold read in progress may answer another reader: only one that
+   * no write has retired since it began, and under the `fresh` read policy only one
+   * sent after the reader's command started, since one sent before may
+   * predate a change the command must see. Mirrors Python's `_joinable`.
+   */
+  private joinable(generation: number, sent: number, fresh: boolean): boolean {
+    if (generation !== this.readGeneration) return false
+    if (!fresh) return true
+    const started = commandStarted()
+    return started !== null && sent > started
+  }
+
+  /**
    * Run a cold whole-file read and keep its bytes for the next one.
    *
-   * For the dispatcher, which probed the cache itself. A write that lands
-   * while the fetch runs
-   * retires the generation, so the bytes it read are not kept; an answer
-   * that is not bytes is returned and kept nowhere. `keep`, when given, is
-   * asked after the fetch with the cache's mutation lock held and has the
-   * last say over whether the bytes are kept; the dispatcher passes "no
-   * renderer resolves for the read". It must be synchronous; omitted, the
-   * bytes are kept. Mirrors Python's `CacheManager.fill`.
+   * For the dispatcher, which probed the cache itself. A cold read of the
+   * same file already in progress answers instead, when it may (`joinable`):
+   * its bytes, with its token published to this reader's captures and handed
+   * to `options.joined`. Its error is this reader's too, unless it answered
+   * no bytes or its reader was aborted, when this reader fetches its own. A
+   * write that lands while the fetch runs retires the generation, so the
+   * bytes it read are not kept; an answer that is not bytes is returned and
+   * kept nowhere. `keep`, when given, is asked after the fetch with the
+   * cache's mutation lock held and has the last say over whether the bytes
+   * are kept; the dispatcher passes "no renderer resolves for the read". It
+   * must be synchronous; omitted, the bytes are kept. Mirrors Python's
+   * `CacheManager.fill`.
+   *
+   * @param options.fresh the mount reads under the `fresh` policy.
+   * @param options.joined told the bytes and token when another read
+   *   answered this one.
    */
-  async fill<T>(path: PathSpec, fetch: () => Promise<T>, keep?: () => boolean): Promise<T> {
+  async fill<T>(
+    path: PathSpec,
+    fetch: () => Promise<T>,
+    keep?: () => boolean,
+    options: { fresh?: boolean; joined?: (data: Uint8Array, token: string | null) => void } = {},
+  ): Promise<T> {
+    const key = this.cacheKey(path)
+    const held = this.fills.get(key)
+    if (held !== undefined && this.joinable(held.generation, held.sent, options.fresh === true)) {
+      try {
+        const [data, token] = await abortable(held.answer, callerSignal())
+        publishRead(key, data, token)
+        options.joined?.(data, token)
+        return data as T
+      } catch (err) {
+        if (!(err instanceof Unshared)) throw err
+        logger.debug?.(`${key} fetched again: its shared read had no bytes`)
+      }
+    }
     const generation = this.readGeneration
     const records = activeRecords()
     const start = records?.length ?? 0
-    const key = this.cacheKey(path)
-    const [data, facts] = await captureRead(key, fetch)
-    if (!(data instanceof Uint8Array)) return data
-    await this.keep(
-      key,
-      data,
-      () =>
+    const flight = new Fill(generation, tick())
+    this.fills.set(key, flight)
+    try {
+      const [data, facts] = await captureRead(key, fetch)
+      if (!(data instanceof Uint8Array)) {
+        flight.fail(new Unshared())
+        return data
+      }
+      const token =
         facts.length > 0
           ? facts.every((fp) => fp === facts[0])
             ? (facts[0] ?? null)
             : null
-          : latestFingerprint(records?.slice(start), key),
-      this.admits(generation, keep),
-    )
-    return data
+          : latestFingerprint(records?.slice(start), key)
+      await this.keep(key, data, () => token, this.admits(generation, keep))
+      flight.done(data, token)
+      return data
+    } catch (err) {
+      flight.fail(isAborting(err) ? new Unshared() : err)
+      throw err
+    } finally {
+      if (this.fills.get(key) === flight) this.fills.delete(key)
+    }
   }
 
   /**
-   * Pass a cold streamed read through and keep its bytes for the next one.
+   * Open a cold streamed read that keeps its bytes for the next one.
    *
-   * The streamed twin of `fill`: the bytes are kept once the last chunk is
-   * pulled, under the same rules (a write that lands while the stream runs
+   * A cold stream of the same file already in progress answers instead, when
+   * it may (`joinable`) and still holds every chunk: this reader replays what
+   * it buffered, then follows, and nothing is opened. Otherwise `open` opens
+   * the source under the flight's own signal, and readers that come while it
+   * runs share it. The bytes are kept once the last chunk is pulled, under
+   * the rules `fill` keeps by (a write that lands while the stream runs
    * retires the generation, and `keep` has the last say), labelled with the
-   * token this stream's backend recorded (`records`). A stream closed early,
-   * or larger than the cache's drain budget, keeps nothing, so the cache never
-   * reads past what the caller pulled and never holds more than it could.
-   * Mirrors Python's `fill_stream`.
+   * token its backend recorded. A stream every reader closed early, or larger
+   * than the cache's drain budget, keeps nothing, so the cache never reads
+   * past what a reader pulled and never holds more than it could. A host
+   * whose async context does not isolate tasks joins none: there a source
+   * answers to every line of its shell, so one reader's kill would end the
+   * others'. Mirrors Python's `fill_stream`.
+   *
+   * @param open opens the cold stream, with the records its backend records
+   *   into.
+   * @param options.fresh the mount reads under the `fresh` policy.
+   * @param options.signal the reader's own signal, which ends only its read.
+   * @returns the reader's stream, its backend's records, and whether it
+   *   joined a stream already open.
    */
-  fillStream(
+  async fillStream(
     path: PathSpec,
-    source: AsyncIterable<Uint8Array>,
-    records: readonly OpRecord[],
+    open: () => Promise<readonly [AsyncIterable<Uint8Array>, OpRecord[]]>,
     keep?: () => boolean,
-  ): AsyncIterable<Uint8Array> {
+    options: { fresh?: boolean; signal?: AbortSignal | undefined } = {},
+  ): Promise<[AsyncIterable<Uint8Array>, OpRecord[], boolean]> {
     const key = this.cacheKey(path)
     const cache = this.readableCache(key)
-    if (cache === null) return source
-    return this.filling(cache, key, source, records, keep)
-  }
-
-  private async *filling(
-    cache: FileCacheMixin,
-    key: string,
-    source: AsyncIterable<Uint8Array>,
-    records: readonly OpRecord[],
-    keep: (() => boolean) | undefined,
-  ): AsyncGenerator<Uint8Array> {
-    const generation = this.readGeneration
-    const budget = drainBudget(cache)
-    let chunks: Uint8Array[] | null = []
-    let size = 0
-    for await (const chunk of source) {
-      if (chunks !== null) {
-        size += chunk.byteLength
-        chunks = size <= budget ? chunks : null
-        chunks?.push(chunk)
+    if (cache === null) return [...(await open()), false]
+    const held = this.streams.get(key)
+    if (
+      asyncContextIsolatesTasks &&
+      held !== undefined &&
+      this.joinable(held.generation, held.sent, options.fresh === true)
+    ) {
+      const flight = await held.flight.catch((err: unknown) => {
+        logger.debug?.(`${key} opened again: its shared stream failed to open: ${String(err)}`)
+        return null
+      })
+      if (
+        flight?.joinable === true &&
+        this.joinable(held.generation, held.sent, options.fresh === true)
+      ) {
+        return [flight.reader(options.signal), flight.records, true]
       }
-      yield chunk
     }
-    if (chunks !== null) {
-      await this.keep(
-        key,
-        concat(chunks),
-        () => latestFingerprint(records, key),
-        this.admits(generation, keep),
-      )
+    const generation = this.readGeneration
+    const sent = tick()
+    const stop = new AbortController()
+    const caller = { ...currentCaller(), readSignal: stop.signal }
+    const leave = (): void => {
+      if (this.streams.get(key) === opening) this.streams.delete(key)
     }
+    const opening: Opening = {
+      generation,
+      sent,
+      flight: bindCaller(caller, open).then(
+        ([source, records]) =>
+          new StreamFlight(
+            withCaller(source, caller),
+            records,
+            generation,
+            sent,
+            drainBudget(cache),
+            (data) =>
+              this.keep(
+                key,
+                data,
+                () => latestFingerprint(records, key),
+                this.admits(generation, keep),
+              ),
+            leave,
+            stop,
+          ),
+        (err: unknown) => {
+          leave()
+          throw err
+        },
+      ),
+    }
+    this.streams.set(key, opening)
+    const flight = await opening.flight
+    return [flight.reader(options.signal), flight.records, false]
   }
 
   // A cold read's last say: no write landed since it began, and `keep` agrees.

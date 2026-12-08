@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import gc
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
@@ -20,7 +22,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fakeredis.aioredis import FakeRedis
 
-from mirage.cache.context import publish_read
+from mirage.cache.context import publish_read, read_versioned
 from mirage.cache.file.io import mutation_lock
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.index import NULL_INDEX
@@ -31,6 +33,7 @@ from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.cache.index.view import IndexView
 from mirage.cache.manager import CacheManager
+from mirage.errors.types import CommandTimeoutError
 from mirage.observe.context import (
     RecordingScope,
     active_records,
@@ -1233,3 +1236,511 @@ async def test_ancestor_mutation_preserves_unrelated_branches():
     assert (await index.get("/data/dir")).entry is None
     assert (await index.get("/data/keep")).entry == sibling
     assert (await index.list_dir("/data")).partial_entries == ["/data/keep"]
+
+
+class _Fetches:
+    """A cold read that waits for its release and counts its calls."""
+
+    def __init__(self, *answers: bytes, token: str | None = None) -> None:
+        self.answers = list(answers)
+        self.token = token
+        self.calls = 0
+        self.release = asyncio.Event()
+
+    async def __call__(self) -> bytes:
+        answer = self.answers[min(self.calls, len(self.answers) - 1)]
+        self.calls += 1
+        await self.release.wait()
+        publish_read("/data/a", answer, self.token)
+        return answer
+
+
+@pytest.mark.asyncio
+async def test_concurrent_cold_fills_of_one_file_share_one_fetch():
+    cache = RAMFileCacheStore()
+    manager = CacheManager(cache, RAMIndexCacheStore(ttl=600), "/data/", True)
+    fetch = _Fetches(b"payload")
+    fills = [
+        asyncio.ensure_future(manager.fill(_spec("/data/a"), fetch))
+        for _ in range(3)
+    ]
+    await asyncio.sleep(0)
+    fetch.release.set()
+    assert await asyncio.gather(*fills) == [b"payload"] * 3
+    assert fetch.calls == 1
+    assert await cache.get("/data/a") == b"payload"
+
+
+@pytest.mark.asyncio
+async def test_a_joined_fill_carries_the_token_its_fetch_kept():
+    manager = CacheManager(
+        RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", True
+    )
+    fetch = _Fetches(b"payload", token="etag")
+    told: list[tuple[str, bytes, str | None]] = []
+    leader = asyncio.ensure_future(
+        manager.fill(
+            _spec("/data/a"),
+            fetch,
+            joined=lambda data, token: told.append(("leader", data, token)),
+        )
+    )
+    await asyncio.sleep(0)
+    joiner = asyncio.ensure_future(
+        read_versioned(
+            _spec("/data/a"),
+            lambda: manager.fill(
+                _spec("/data/a"),
+                fetch,
+                joined=lambda data, token: told.append(
+                    ("joiner", data, token)
+                ),
+            ),
+        )
+    )
+    await asyncio.sleep(0)
+    fetch.release.set()
+    assert await leader == b"payload"
+    assert await joiner == (b"payload", "etag")
+    assert told == [("joiner", b"payload", "etag")]
+
+
+@pytest.mark.asyncio
+async def test_a_read_after_a_write_does_not_join_the_fetch_before_it():
+    cache = RAMFileCacheStore()
+    manager = CacheManager(cache, RAMIndexCacheStore(ttl=600), "/data/", True)
+    old = _Fetches(b"old")
+    leader = asyncio.ensure_future(manager.fill(_spec("/data/a"), old))
+    await asyncio.sleep(0)
+    await manager.invalidate(_spec("/data/a"), FileChangeKind.UPDATE)
+    new = _Fetches(b"new")
+    follower = asyncio.ensure_future(manager.fill(_spec("/data/a"), new))
+    new.release.set()
+    old.release.set()
+    assert await follower == b"new"
+    assert await leader == b"old"
+    assert (old.calls, new.calls) == (1, 1)
+    assert await cache.get("/data/a") == b"new"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_shared_fetch_fails_every_reader_and_keeps_nothing():
+    cache = RAMFileCacheStore()
+    manager = CacheManager(cache, RAMIndexCacheStore(ttl=600), "/data/", True)
+    release = asyncio.Event()
+    calls = 0
+
+    async def failing() -> bytes:
+        nonlocal calls
+        calls += 1
+        await release.wait()
+        raise ValueError("backend down")
+
+    fills = [
+        asyncio.ensure_future(manager.fill(_spec("/data/a"), failing))
+        for _ in range(2)
+    ]
+    await asyncio.sleep(0)
+    release.set()
+    for outcome in await asyncio.wait_for(
+        asyncio.gather(*fills, return_exceptions=True), 1
+    ):
+        assert isinstance(outcome, ValueError)
+    assert calls == 1
+    assert not await cache.exists("/data/a")
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_leader_leaves_its_joiners_to_fetch_their_own():
+    manager = CacheManager(
+        RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", True
+    )
+    stuck = asyncio.Event()
+    calls = 0
+
+    async def fetch() -> bytes:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await stuck.wait()
+        return b"payload"
+
+    leader = asyncio.ensure_future(manager.fill(_spec("/data/a"), fetch))
+    await asyncio.sleep(0)
+    joiner = asyncio.ensure_future(manager.fill(_spec("/data/a"), fetch))
+    await asyncio.sleep(0)
+    leader.cancel()
+    assert await asyncio.wait_for(joiner, 1) == b"payload"
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_leader_leaves_its_joiners_to_fetch_their_own():
+    manager = CacheManager(
+        RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", True
+    )
+    stuck = asyncio.Event()
+    calls = 0
+
+    async def fetch() -> bytes:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await stuck.wait()
+            raise CommandTimeoutError("cat", 1)
+        return b"payload"
+
+    leader = asyncio.ensure_future(manager.fill(_spec("/data/a"), fetch))
+    await asyncio.sleep(0)
+    joiner = asyncio.ensure_future(manager.fill(_spec("/data/a"), fetch))
+    await asyncio.sleep(0)
+    stuck.set()
+    with pytest.raises(CommandTimeoutError):
+        await leader
+    assert await joiner == b"payload"
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_a_fill_that_answers_no_bytes_is_not_shared():
+    manager = CacheManager(
+        RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", True
+    )
+    release = asyncio.Event()
+    calls = 0
+
+    async def fetch() -> list[str]:
+        nonlocal calls
+        calls += 1
+        await release.wait()
+        return [f"answer {calls}"]
+
+    fills = [
+        asyncio.ensure_future(manager.fill(_spec("/data/a"), fetch))
+        for _ in range(2)
+    ]
+    await asyncio.sleep(0)
+    release.set()
+    assert sorted(await asyncio.gather(*fills)) == [["answer 1"], ["answer 2"]]
+
+
+@pytest.mark.asyncio
+async def test_under_fresh_a_fetch_sent_before_the_command_is_not_joined():
+    manager = CacheManager(
+        RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", True
+    )
+    fetch = _Fetches(b"payload")
+    leader = asyncio.ensure_future(
+        manager.fill(_spec("/data/a"), fetch, fresh=True)
+    )
+    await asyncio.sleep(0)
+    async with command_scope():
+        fetch.release.set()
+        assert (
+            await manager.fill(_spec("/data/a"), fetch, fresh=True)
+            == b"payload"
+        )
+    await leader
+    assert fetch.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_under_fresh_a_fetch_sent_after_the_command_started_is_joined():
+    manager = CacheManager(
+        RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", True
+    )
+    fetch = _Fetches(b"payload")
+    async with command_scope():
+        fills = [
+            asyncio.ensure_future(
+                manager.fill(_spec("/data/a"), fetch, fresh=True)
+            )
+            for _ in range(2)
+        ]
+        await asyncio.sleep(0)
+        fetch.release.set()
+        assert await asyncio.gather(*fills) == [b"payload", b"payload"]
+    assert fetch.calls == 1
+
+
+class _Chunks:
+    """A cold stream of chunks, each after its gate opens; counts opens."""
+
+    def __init__(
+        self, *chunks: bytes, fail: bool = False, token: str | None = None
+    ) -> None:
+        self.chunks = chunks
+        self.fail = fail
+        self.token = token
+        self.opened = 0
+        self.closed = 0
+        self.gates = [asyncio.Event() for _ in chunks]
+        for gate in self.gates:
+            gate.set()
+
+    def open(self) -> tuple[AsyncIterator[bytes], list[OpRecord]]:
+        self.opened += 1
+        if self.token is None:
+            return self._pull(), []
+        read = OpRecord(
+            op="read",
+            path="/data/a",
+            source="s3",
+            bytes=0,
+            timestamp=0,
+            duration_ms=0,
+            fingerprint=self.token,
+        )
+        return self._pull(), [read]
+
+    async def _pull(self) -> AsyncIterator[bytes]:
+        try:
+            for gate, chunk in zip(self.gates, self.chunks):
+                await gate.wait()
+                yield chunk
+            if self.fail:
+                raise ValueError("backend down")
+        finally:
+            self.closed += 1
+
+
+async def _drain(stream: AsyncIterator[bytes]) -> bytes:
+    return b"".join([chunk async for chunk in stream])
+
+
+def _stream_manager(budget: int | None = None) -> CacheManager:
+    return CacheManager(
+        RAMFileCacheStore(max_drain_bytes=budget),
+        RAMIndexCacheStore(ttl=600),
+        "/data/",
+        True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_shared_stream_keeps_the_token_its_backend_recorded():
+    cache = RAMFileCacheStore()
+    manager = CacheManager(cache, RAMIndexCacheStore(ttl=600), "/data/", True)
+    source = _Chunks(b"ab", b"cd", token="v1")
+    leader, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    joiner, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    assert (
+        await asyncio.gather(_drain(leader), _drain(joiner)) == [b"abcd"] * 2
+    )
+    assert await cache.get_versioned("/data/a") == (b"abcd", "v1")
+
+
+@pytest.mark.asyncio
+async def test_under_fresh_a_stream_opened_before_the_command_is_not_joined():
+    manager = _stream_manager()
+    source = _Chunks(b"ab", b"cd")
+    source.gates[1] = asyncio.Event()
+    stream, _, _ = manager.fill_stream(
+        _spec("/data/a"), source.open, fresh=True
+    )
+    assert await anext(stream) == b"ab"
+    async with command_scope():
+        again, _, joined = manager.fill_stream(
+            _spec("/data/a"), source.open, fresh=True
+        )
+        assert not joined
+        source.gates[1].set()
+        assert await _drain(again) == b"abcd"
+    await stream.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_stream_with_no_readable_cache_opens_its_own():
+    manager = CacheManager(
+        RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", False
+    )
+    source = _Chunks(b"ab")
+    opened = [
+        manager.fill_stream(_spec("/data/a"), source.open) for _ in range(2)
+    ]
+    assert [joined for _, _, joined in opened] == [False, False]
+    assert [await _drain(stream) for stream, _, _ in opened] == [b"ab"] * 2
+    assert source.opened == 2
+
+
+@pytest.mark.asyncio
+async def test_a_stream_opened_after_a_write_does_not_join_the_one_before_it():
+    manager = _stream_manager()
+    source = _Chunks(b"ab", b"cd")
+    source.gates[1] = asyncio.Event()
+    stream, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    assert await anext(stream) == b"ab"
+    await manager.invalidate(_spec("/data/a"), FileChangeKind.UPDATE)
+    again, _, joined = manager.fill_stream(_spec("/data/a"), source.open)
+    assert not joined
+    source.gates[1].set()
+    assert await _drain(again) == b"abcd"
+    await stream.aclose()
+    assert source.opened == 2
+
+
+@pytest.mark.asyncio
+async def test_a_stream_closed_mid_pull_keeps_nothing_when_its_source_ends():
+    cache = RAMFileCacheStore()
+    manager = CacheManager(cache, RAMIndexCacheStore(ttl=600), "/data/", True)
+    reached = asyncio.Event()
+
+    async def source() -> AsyncIterator[bytes]:
+        yield b"ab"
+        reached.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            return
+
+    stream, _, _ = manager.fill_stream(
+        _spec("/data/a"), lambda: (source(), [])
+    )
+    assert await anext(stream) == b"ab"
+    pulling = asyncio.ensure_future(anext(stream))
+    await reached.wait()
+    pulling.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pulling
+    assert await cache.get("/data/a") is None
+
+
+@pytest.mark.asyncio
+async def test_a_stream_whose_source_is_cancelled_fails_its_readers():
+    manager = _stream_manager()
+
+    async def cancelled() -> AsyncIterator[bytes]:
+        raise asyncio.CancelledError
+        yield b""
+
+    stream, _, _ = manager.fill_stream(
+        _spec("/data/a"), lambda: (cancelled(), [])
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(_drain(stream), 1)
+
+
+@pytest.mark.asyncio
+async def test_a_stream_opened_as_the_last_reader_leaves_does_not_join_it():
+    manager = _stream_manager()
+    source = _Chunks(b"ab", b"cd")
+    stream, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    assert await anext(stream) == b"ab"
+    leaving = asyncio.ensure_future(stream.aclose())
+    await asyncio.sleep(0)
+    again, _, joined = manager.fill_stream(_spec("/data/a"), source.open)
+    assert not joined
+    assert await _drain(again) == b"abcd"
+    await leaving
+    assert source.opened == 2
+
+
+@pytest.mark.asyncio
+async def test_a_stream_dropped_before_its_first_pull_leaves_no_flight():
+    manager = _stream_manager()
+    source = _Chunks(b"ab", b"cd")
+    stream, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    del stream
+    gc.collect()
+    again, _, joined = manager.fill_stream(_spec("/data/a"), source.open)
+    assert not joined
+    assert await _drain(again) == b"abcd"
+
+
+@pytest.mark.asyncio
+async def test_a_stream_joiner_reads_on_after_its_leader_closes():
+    manager = _stream_manager()
+    source = _Chunks(b"ab", b"cd", b"ef")
+    leader, _, led = manager.fill_stream(_spec("/data/a"), source.open)
+    assert await anext(leader) == b"ab"
+    joiner, _, joined = manager.fill_stream(_spec("/data/a"), source.open)
+    assert (led, joined) == (False, True)
+    await leader.aclose()
+    assert await _drain(joiner) == b"abcdef"
+    assert await manager._file_cache.get("/data/a") == b"abcdef"
+    assert (source.opened, source.closed) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_stream_joiner_gets_its_first_chunk_without_waiting_for_eof():
+    manager = _stream_manager()
+    source = _Chunks(b"ab", b"cd")
+    source.gates[1].clear()
+    leader, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    reading = asyncio.ensure_future(_drain(leader))
+    await asyncio.sleep(0)
+    joiner, _, joined = manager.fill_stream(_spec("/data/a"), source.open)
+    assert joined
+    assert await asyncio.wait_for(anext(joiner), 1) == b"ab"
+    await joiner.aclose()
+    source.gates[1].set()
+    assert await reading == b"abcd"
+    assert source.opened == 1
+
+
+@pytest.mark.asyncio
+async def test_a_stream_past_the_budget_takes_no_new_joiner_and_keeps_nothing():
+    manager = _stream_manager(budget=2)
+    source = _Chunks(b"ab", b"cd", b"ef")
+    leader, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    assert await anext(leader) == b"ab"
+    joiner, _, joined = manager.fill_stream(_spec("/data/a"), source.open)
+    assert joined
+    assert await anext(leader) == b"cd"
+    later, _, late_joined = manager.fill_stream(_spec("/data/a"), source.open)
+    assert not late_joined
+    assert await _drain(leader) == b"ef"
+    assert await _drain(joiner) == b"abcdef"
+    assert await _drain(later) == b"abcdef"
+    assert not await manager._file_cache.exists("/data/a")
+    assert source.opened == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_shared_stream_fails_every_reader():
+    manager = _stream_manager()
+    source = _Chunks(b"ab", fail=True)
+    leader, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    joiner, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    for stream in (leader, joiner):
+        with pytest.raises(ValueError, match="backend down"):
+            await asyncio.wait_for(_drain(stream), 1)
+    assert not await manager._file_cache.exists("/data/a")
+    again, _, joined = manager.fill_stream(_spec("/data/a"), source.open)
+    assert not joined
+    await again.aclose()
+    assert source.opened == 2
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_stream_leader_leaves_its_joiner_reading():
+    manager = _stream_manager()
+    source = _Chunks(b"ab", b"cd")
+    source.gates[1].clear()
+    leader, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    reading = asyncio.ensure_future(_drain(leader))
+    await asyncio.sleep(0)
+    joiner, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    assert await anext(joiner) == b"ab"
+    rest = asyncio.ensure_future(_drain(joiner))
+    await asyncio.sleep(0)
+    reading.cancel()
+    await asyncio.sleep(0)
+    source.gates[1].set()
+    assert await asyncio.wait_for(rest, 1) == b"cd"
+    assert (source.opened, source.closed) == (1, 1)
+    assert await manager._file_cache.get("/data/a") == b"abcd"
+
+
+@pytest.mark.asyncio
+async def test_the_last_stream_reader_closing_early_closes_the_source():
+    manager = _stream_manager()
+    source = _Chunks(b"ab", b"cd")
+    leader, _, _ = manager.fill_stream(_spec("/data/a"), source.open)
+    assert await anext(leader) == b"ab"
+    await leader.aclose()
+    assert source.closed == 1
+    assert not await manager._file_cache.exists("/data/a")
+    again, _, joined = manager.fill_stream(_spec("/data/a"), source.open)
+    assert not joined
+    await again.aclose()

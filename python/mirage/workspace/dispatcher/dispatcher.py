@@ -141,6 +141,7 @@ from mirage.types import (
     FileType,
     MountMode,
     PathSpec,
+    ReadPolicy,
     VFSName,
     Visibility,
     WritePolicy,
@@ -1062,6 +1063,29 @@ class _Call:
             else get_extension(self.path.virtual)
         )
         return mount.renders(filetype)
+
+
+def _joined(call: _Call, data: bytes, token: str | None) -> None:
+    """Answer a whole read another cold read of its file fetched as a
+    warm hit is answered: from memory, recorded with the token that read
+    kept, so the reader's session holds the version it read.
+
+    Args:
+        call (_Call): the read that joined.
+        data (bytes): the bytes the other read fetched.
+        token (str | None): the token it kept them with.
+    """
+    _memory_answered(call.report)
+    call.read_records = [
+        finish_record(
+            "read",
+            call.path.virtual,
+            VFSName.RAM,
+            len(data),
+            start_op(),
+            fingerprint=token,
+        )
+    ]
 
 
 def _names(call: _Call) -> bool:
@@ -3099,6 +3123,8 @@ class Dispatcher:
                         ),
                     ),
                     keep=lambda: not call.renders_read(mount),
+                    fresh=mount.read.policy is ReadPolicy.FRESH,
+                    joined=functools.partial(_joined, call),
                 )
                 result = (
                     kept
@@ -3385,17 +3411,34 @@ class Dispatcher:
     ) -> AsyncIterator[bytes]:
         """Open a streamed read, its first chunk pulled before it returns.
 
-        A cold read fills the cache as it is pulled. A live pipe's read is
-        neither pulled nor cached: it answers as a ``PipeStream``.
+        A cold read fills the cache as it is pulled; one of a file another
+        cold stream is reading joins it, answered from memory with that
+        stream's records. A live pipe's read is neither pulled nor cached:
+        it answers as a ``PipeStream``.
 
         Args:
             call (_Call): the admitted read.
             mount (MountEntry): the mount serving its path.
             filler (CacheManager | None): the manager a cold read fills.
         """
-        with command_records() as records:
-            stream = mount.read_stream(call.path.virtual)
-        call.read_records = records
+
+        def opener() -> tuple[AsyncIterator[bytes], list[OpRecord]]:
+            with command_records() as records:
+                return mount.read_stream(call.path.virtual), records
+
+        if filler is not None and mount.live_pipe(call.path.virtual) is None:
+            stream, call.read_records, joined = filler.fill_stream(
+                call.path,
+                opener,
+                keep=lambda: not call.renders_read(mount),
+                fresh=mount.read.policy is ReadPolicy.FRESH,
+            )
+            if joined:
+                _memory_answered(call.report)
+            return await _primed(
+                stream, call.report, source=VFSName.RAM if joined else None
+            )
+        stream, call.read_records = opener()
         pipe = mount.live_pipe(call.path.virtual)
         if pipe is not None:
             live = PipeStream(
@@ -3403,13 +3446,6 @@ class Dispatcher:
             )
             pipe.readers.add(live)
             return live
-        if filler is not None:
-            stream = filler.fill_stream(
-                call.path,
-                stream,
-                records,
-                keep=lambda: not call.renders_read(mount),
-            )
         return await _primed(stream, call.report)
 
     async def _serial_write(self, call: _Call, mount: MountEntry) -> Any:

@@ -162,7 +162,8 @@ async def main() -> None:
         assert io.exit_code == 0
         await consume(output)
     elif cache is not None:
-        await consume(manager.fill_stream(INPUT, source(), []))
+        stream, _, _ = manager.fill_stream(INPUT, lambda: (source(), []))
+        await consume(stream)
         state["cached_bytes"] = cache.cache_size
         state["drain_budget"] = cache.drain_budget
     else:
