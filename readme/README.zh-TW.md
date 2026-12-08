@@ -42,16 +42,8 @@
 </p>
 
 <p align="center">
-  <a href="https://trendshift.io/repositories/27587">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/trendshift-daily-all-dark.svg">
-      <img src="../assets/trendshift-daily-all-light.svg" width="250" height="55" alt="Trendshift：當日第 5 名儲存庫" />
-    </picture></a>
-  <a href="https://trendshift.io/repositories/27587">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/trendshift-daily-typescript-dark.svg">
-      <img src="../assets/trendshift-daily-typescript-light.svg" width="250" height="55" alt="Trendshift：當日 TypeScript 第 2 名儲存庫" />
-    </picture></a>
+  <a href="https://trendshift.io/repositories/27587"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/trendshift-daily-all-dark.svg"><img src="../assets/trendshift-daily-all-light.svg" width="250" height="55" alt="Trendshift：當日第 5 名儲存庫" /></picture></a>
+  <a href="https://trendshift.io/repositories/27587"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/trendshift-daily-typescript-dark.svg"><img src="../assets/trendshift-daily-typescript-light.svg" width="250" height="55" alt="Trendshift：當日 TypeScript 第 2 名儲存庫" /></picture></a>
 </p>
 
 <p align="center">
