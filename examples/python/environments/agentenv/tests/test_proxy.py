@@ -28,6 +28,8 @@ class Upstream:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"content-length": "3"})
         body = {"kind": "drive#permission", "id": "p1", "type": "user"}
         return httpx.Response(self.status, json=body)
 
@@ -115,6 +117,49 @@ async def test_a_share_the_mock_refused_tells_no_one():
 
     assert answer.status_code == 403
     assert told.shares == []
+
+
+async def test_a_head_keeps_the_length_of_what_a_get_would_send():
+    upstream, told = Upstream(), Told()
+    client = proxied(upstream, told)
+
+    answer = await client.head("/drive/v3/files/f1", params={"alt": "media"})
+
+    assert answer.status_code == 200
+    assert answer.headers["content-length"] == "3"
+
+
+async def test_an_upload_its_client_dropped_never_reaches_the_mock():
+    upstream, told = Upstream(), Told()
+    mock = httpx.AsyncClient(
+        base_url="http://127.0.0.1:8091",
+        transport=httpx.MockTransport(upstream),
+    )
+    messages = iter(
+        [
+            {"type": "http.request", "body": b"par", "more_body": True},
+            {"type": "http.disconnect"},
+        ]
+    )
+    answered: list[dict] = []
+
+    async def receive() -> dict:
+        return next(messages)
+
+    async def send(message: dict) -> None:
+        answered.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "PATCH",
+        "path": "/upload/drive/v3/files/f1",
+        "query_string": b"uploadType=media",
+        "headers": [],
+    }
+    await Proxy(mock, told)(scope, receive, send)
+
+    assert upstream.seen == []
+    assert answered == []
 
 
 async def test_a_share_whose_email_fails_is_still_answered():

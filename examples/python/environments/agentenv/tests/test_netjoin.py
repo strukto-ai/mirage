@@ -29,30 +29,51 @@ LISTED = (
     "agent-env-local-bbb\t127.0.0.1:20114->18765/tcp\n"
     "\t127.0.0.1:20120->8000/tcp\n"
 )
+TASK_B = "http://host.docker.internal:20114/mcp"
+NETWORK_A = "agent-env-local-aaa_env-network"
 
 
 class Docker:
     """A stand-in docker that answers the commands ``join`` runs from a
     table, keeps the network changes it was asked for, and fails a
     command the table doesn't hold, as `docker exec` does before the
-    agent's first turn."""
+    agent's first turn, or a network change it was told to fail.
 
-    def __init__(self, gateways: dict[str, str]) -> None:
+    Args:
+        gateways (dict[str, str]): each agent's gateway address.
+        listed (bool): whether listing the agents works.
+        failing (tuple): the network changes that fail.
+        on (dict[str, str]): the networks each agent is on, as inspected.
+    """
+
+    def __init__(
+        self,
+        gateways: dict[str, str],
+        listed: bool = True,
+        failing: tuple = (),
+        on: dict[str, str] | None = None,
+    ) -> None:
         self.gateways = gateways
+        self.listed = listed
+        self.failing = set(failing)
+        self.on = on or {}
         self.changes: list[tuple[str, ...]] = []
 
     def __call__(self, *args: str) -> str | None:
         if args[0] == "network":
+            if args[1:] in self.failing:
+                return None
             self.changes.append(args[1:])
             return ""
         return self.table().get(args)
 
     def table(self) -> dict[tuple[str, ...], str]:
-        agents = ("ps", "-q", "--filter", f"label={AGENT_LABEL}")
-        answers = {
-            agents: " ".join(self.gateways),
-            ("ps", "--format", LISTING): LISTED,
-        }
+        answers = {("ps", "--format", LISTING): LISTED}
+        if self.listed:
+            agents = ("ps", "-q", "--filter", f"label={AGENT_LABEL}")
+            answers[agents] = " ".join(self.gateways)
+        for agent, networks in self.on.items():
+            answers[("inspect", "-f", NETWORKS, agent)] = networks
         vfs = "label=com.docker.compose.service=vfs"
         for task in ("aaa", "bbb"):
             project = (
@@ -111,4 +132,44 @@ def test_an_agent_given_another_gateway_leaves_the_old_vfs_env(monkeypatch):
     assert docker.changes == [
         ("disconnect", "agent-env-local-aaa_env-network", "agent-1"),
         ("connect", "agent-env-local-bbb_env-network", "agent-1"),
+    ]
+
+
+def test_a_listing_docker_fails_keeps_every_agents_record(monkeypatch):
+    docker = Docker({"agent-1": TASK_B}, listed=False)
+    monkeypatch.setattr(netjoin, "docker", docker)
+    joined = {"agent-1": NETWORK_A}
+
+    assert join(joined) == []
+    assert joined == {"agent-1": NETWORK_A}
+    assert docker.changes == []
+
+
+def test_an_agent_still_on_its_old_vfs_env_waits_to_move(monkeypatch):
+    docker = Docker(
+        {"agent-1": TASK_B},
+        failing=(("disconnect", NETWORK_A, "agent-1"),),
+        on={"agent-1": f"{NETWORK_A} "},
+    )
+    monkeypatch.setattr(netjoin, "docker", docker)
+    joined = {"agent-1": NETWORK_A}
+
+    assert join(joined) == []
+    assert joined == {"agent-1": NETWORK_A}
+    assert docker.changes == []
+
+
+def test_an_agent_whose_old_vfs_env_went_moves_on(monkeypatch):
+    docker = Docker(
+        {"agent-1": TASK_B},
+        failing=(("disconnect", NETWORK_A, "agent-1"),),
+        on={"agent-1": "bridge "},
+    )
+    monkeypatch.setattr(netjoin, "docker", docker)
+    joined = {"agent-1": NETWORK_A}
+
+    assert join(joined) == ["agent-1"]
+    assert joined == {"agent-1": "agent-env-local-bbb_env-network"}
+    assert docker.changes == [
+        ("connect", "agent-env-local-bbb_env-network", "agent-1")
     ]

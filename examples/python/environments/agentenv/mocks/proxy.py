@@ -47,6 +47,22 @@ Send = Callable[[Message], Awaitable[None]]
 OnShare = Callable[[str, str, dict, dict[str, str]], Awaitable[None]]
 
 
+async def received(receive: Receive) -> bytes | None:
+    """A request's whole body, None when its client went away first.
+
+    Args:
+        receive (Receive): the body's messages.
+    """
+    chunks = []
+    while True:
+        message = await receive()
+        if message["type"] == "http.disconnect":
+            return None
+        chunks.append(message.get("body", b""))
+        if not message.get("more_body", False):
+            return b"".join(chunks)
+
+
 class Proxy:
     """The mock's address for every caller (an agent's CLI and mount, the
     Docs and Sheets envs, this env's own tools): each request goes on to
@@ -74,12 +90,9 @@ class Proxy:
         """
         if scope["type"] != "http":
             return
-        sent = b""
-        while True:
-            message = await receive()
-            sent += message.get("body", b"")
-            if not message.get("more_body", False):
-                break
+        sent = await received(receive)
+        if sent is None:
+            return
         raw = scope.get("raw_path") or quote(scope["path"]).encode()
         path = raw.split(b"?", 1)[0].decode("latin-1")
         query = scope["query_string"].decode("latin-1")
@@ -101,7 +114,10 @@ class Proxy:
         kept = [
             (k, v) for k, v in answer.headers.raw if k.lower() not in DROPPED
         ]
-        length = (b"content-length", str(len(content)).encode())
+        size = str(len(content))
+        if scope["method"] == "HEAD":
+            size = answer.headers.get("content-length", size)
+        length = (b"content-length", size.encode())
         await send(
             {
                 "type": "http.response.start",

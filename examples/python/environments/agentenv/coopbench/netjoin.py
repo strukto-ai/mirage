@@ -82,21 +82,47 @@ def vfs_network(project: str) -> str | None:
     containers = (found or "").split()
     if not containers:
         return None
-    networks = (docker("inspect", "-f", NETWORKS, containers[0]) or "").split()
+    networks = networks_of(containers[0]) or []
     return networks[0] if networks else None
+
+
+def networks_of(container: str) -> list[str] | None:
+    """The networks ``container`` is on, None when docker can't say.
+
+    Args:
+        container (str): the container.
+    """
+    found = docker("inspect", "-f", NETWORKS, container)
+    return None if found is None else found.split()
+
+
+def left(agent: str, network: str) -> bool:
+    """Take ``agent`` off ``network``; whether it is off, which it also is
+    when the network went with its task.
+
+    Args:
+        agent (str): the agent's container.
+        network (str): the network it was put on.
+    """
+    if docker("network", "disconnect", network, agent) is not None:
+        return True
+    still = networks_of(agent)
+    return still is not None and network not in still
 
 
 def join(joined: dict[str, str]) -> list[str]:
     """Put each running agent on the network of the vfs env its own task
     deployed, the one whose gateway it was given, off the one it was on
-    before when that changed; the agents moved are returned.
+    before when that changed; the agents moved are returned. A docker
+    that fails leaves the records as they were, to try again.
 
     Args:
         joined (dict[str, str]): each agent's network so far, updated.
     """
-    agents = (
-        docker("ps", "-q", "--filter", f"label={AGENT_LABEL}") or ""
-    ).split()
+    listed = docker("ps", "-q", "--filter", f"label={AGENT_LABEL}")
+    if listed is None:
+        return []
+    agents = listed.split()
     for gone in set(joined) - set(agents):
         del joined[gone]
     listing = docker("ps", "--format", LISTING) or ""
@@ -107,8 +133,9 @@ def join(joined: dict[str, str]) -> list[str]:
         network = vfs_network(project) if project else None
         if network is None or joined.get(agent) == network:
             continue
-        if agent in joined:
-            docker("network", "disconnect", joined[agent], agent)
+        if agent in joined and not left(agent, joined[agent]):
+            continue
+        joined.pop(agent, None)
         if docker("network", "connect", network, agent) is not None:
             joined[agent] = network
             moved.append(agent)
