@@ -158,7 +158,19 @@ export interface WorkspaceLike {
   processes(): Promise<Process[]>
 }
 
+/**
+ * Refuse a snapshot or restore while a machine holds changes under a
+ * `sync: never` mount: the store's copy of those paths is stale, and a
+ * restore would write under them. Mirrors Python's `_refuse_machine_changes`.
+ *
+ * @throws DirtyOnMachineError a machine changed something under a mount.
+ */
+function refuseMachineChanges(ws: WorkspaceLike): void {
+  for (const entry of ws.registry.allMounts()) entry.machineChanges?.check(entry.prefix)
+}
+
 export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict> {
+  refuseMachineChanges(ws)
   const skip = new Set(['/dev/', normDir(HISTORY_PREFIX), normDir(BIN_PREFIX)])
   const mounted = [...ws.registry.allMounts()]
   for (const mount of mounted) await mount.ensureReady()
@@ -838,6 +850,7 @@ export async function applyStateDict(
   } = {},
 ): Promise<void> {
   checkFormatVersion(state)
+  refuseMachineChanges(ws)
   const [sessions, seed] = readRestoredState(state)
   const manager = ws.sessionManager
   const prefixes = ws.registry

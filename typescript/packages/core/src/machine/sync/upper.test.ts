@@ -150,3 +150,30 @@ describe('the host gate behind a link', () => {
     }
   })
 })
+
+describe('snapshots under sync: never', () => {
+  it('waits until the machine holds no changes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-upper-'))
+    const ws = new Workspace(
+      {
+        '/notes': new Mount(new SqlVFS(fileDriver(join(dir, 'n.db')), { ownsDriver: true }), {
+          sync: 'never',
+        }),
+      },
+      { mode: MountMode.WRITE },
+    )
+    try {
+      await ws.vfs.write('/notes/a', 'old')
+      const changes = ws.machineChanges('/notes')
+      if (changes === null) throw new Error('Expected machine changes for /notes')
+      const [epoch] = changes.bind('box', 'layer-1', false)
+      changes.dirty('box', epoch, ['/notes/a'])
+      await expect(ws.copy()).rejects.toBeInstanceOf(DirtyOnMachineError)
+      changes.bind('box', 'layer-2', false)
+      await (await ws.copy()).close()
+    } finally {
+      await ws.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

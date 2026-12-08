@@ -160,3 +160,15 @@ async def test_a_link_to_a_changed_path_is_refused_as_the_path_is(
             LOWER_ONLY.reset(token)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_waits_until_the_machine_holds_no_changes(tmp_path):
+    ws = await _changed_workspace(tmp_path)
+    try:
+        with pytest.raises(DirtyOnMachineError):
+            await ws.copy()
+        ws._machine_changes("/notes").bind("box", "layer-2", nonempty=False)
+        await (await ws.copy()).close()
+    finally:
+        await ws.close()
