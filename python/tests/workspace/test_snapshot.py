@@ -1073,3 +1073,44 @@ async def test_a_json_mode_cli_loads_back_taking_one_object(tmp_path):
     assert (added.exit_code, added.stdout) == (0, b"added pear\n")
     assert called.exit_code == 0
     assert json.loads(called.stdout)["body"] == "id=x"
+
+
+@pytest.mark.asyncio
+async def test_a_cli_saved_without_flags_loads_back_taking_flags(tmp_path):
+    path = tmp_path / "snap.tar"
+    stripped = tmp_path / "stripped.tar"
+    async with served_mcp() as mcp_fake, served_openapi() as api_fake:
+        mcp_config = {
+            "url": mcp_fake.url,
+            "auth": {"type": "bearer", "token": TOKEN},
+        }
+        api_config = {"spec": api_fake.spec_url, "base_url": api_fake.url}
+        ws = Workspace({"/data": RAMVFS()})
+        ws.register_cli("fx", await mcp_cli(mcp_config), mcp_config)
+        ws.register_cli("items", await openapi_cli(api_config), api_config)
+        await ws.snapshot(str(path))
+        await ws.close()
+        with tarfile.open(path) as src, tarfile.open(stripped, "w") as dst:
+            for member in src.getmembers():
+                data = src.extractfile(member).read()
+                if member.name == "manifest.json":
+                    manifest = json.loads(data)
+                    for entry in manifest[StateKey.CLIS]:
+                        for key in (CLIKey.MCP, CLIKey.OPENAPI):
+                            entry.get(key, {}).pop("flags", None)
+                    data = json.dumps(manifest).encode()
+                    member.size = len(data)
+                dst.addfile(member, io.BytesIO(data))
+        restored = await Workspace.load(
+            str(stripped), clis={"fx": mcp_config, "items": api_config}
+        )
+        try:
+            added = await restored.shell("fx add-item --name pear")
+            called = await restored.shell(
+                "items replace-item --id-path a --id x"
+            )
+        finally:
+            await restored.close()
+    assert (added.exit_code, added.stdout) == (0, b"added pear\n")
+    assert called.exit_code == 0
+    assert json.loads(called.stdout)["body"] == "id=x"

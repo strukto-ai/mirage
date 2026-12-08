@@ -290,7 +290,7 @@ describe('buildCli with flags', () => {
       inputSchema: { type: 'object', allOf: [{ properties: { query: { type: 'string' } } }] },
       annotations: {},
     }
-    const cli = buildCli({ title: 'Items', tools: [search, tool('add_item')], flags: true })
+    const cli = buildCli({ title: 'Items', tools: [search, tool('add_item')] })
     const leaf = cli.spec.subcommands[0]
     expect(leaf?.arguments.map((a) => [a.names, a.nargs])).toEqual([[['JSON'], '?']])
     expect(cli.spec.epilog).toBe(
@@ -306,7 +306,7 @@ describe('buildCli with flags', () => {
       inputSchema: { properties: { '': { type: 'string' } } },
       annotations: {},
     }
-    expect(() => buildCli({ title: 'Items', tools: [odd], flags: true })).toThrow(
+    expect(() => buildCli({ title: 'Items', tools: [odd] })).toThrow(
       "tool 'odd': property '' has no option name of its own",
     )
   })
