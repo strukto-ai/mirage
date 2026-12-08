@@ -183,6 +183,9 @@ async function authenticate(
 }
 
 /** Decides a login: the profile and account it runs as, or null once refused. */
+/** A request's accept or reject, which ssh2 passes only when the client asked for a reply. */
+type Reply = (() => void) | undefined
+
 type Admit = (ctx: AuthContext) => Promise<Pick<AuthorizedKey, 'profile' | 'account'> | null>
 
 /**
@@ -264,32 +267,26 @@ function serveConnection(
           shell = s
         })
       }
-      session.on('pty', (acceptPty, _reject, info) => {
+      // A request that asks no reply, as OpenSSH sends env, window-change
+      // and signal, gets no accept or reject from ssh2: calling the missing
+      // one would throw in ssh2's parser, which then drops the connection.
+      session.on('pty', (acceptPty: Reply, _reject: Reply, info: PseudoTtyInfo) => {
         term = (info as PseudoTtyInfo & { term?: string }).term ?? ''
-        acceptPty()
+        acceptPty?.()
       })
-      // OpenSSH asks no reply to an env request, and ssh2 then passes no
-      // accept or reject.
-      session.on(
-        'env',
-        (
-          acceptEnv: (() => void) | undefined,
-          rejectEnv: (() => void) | undefined,
-          info: SetEnvInfo,
-        ) => {
-          if (!(ENV_TRACE_CONTEXT as readonly string[]).includes(info.key)) {
-            rejectEnv?.()
-            return
-          }
-          env[info.key] = info.val
-          acceptEnv?.()
-        },
-      )
-      session.on('window-change', (acceptResize) => {
-        acceptResize()
+      session.on('env', (acceptEnv: Reply, rejectEnv: Reply, info: SetEnvInfo) => {
+        if (!(ENV_TRACE_CONTEXT as readonly string[]).includes(info.key)) {
+          rejectEnv?.()
+          return
+        }
+        env[info.key] = info.val
+        acceptEnv?.()
       })
-      session.on('signal', (acceptSignal) => {
-        acceptSignal()
+      session.on('window-change', (acceptResize: Reply) => {
+        acceptResize?.()
+      })
+      session.on('signal', (acceptSignal: Reply) => {
+        acceptSignal?.()
         shell?.signal()
       })
       session.on('shell', (acceptShell) => {
