@@ -35,6 +35,8 @@ from .constants import (
     JINA_CLI_SYSTEM,
     JINA_MCP,
     JINA_NETWORK,
+    JINA_PYTHON_SYSTEM,
+    MACHINES,
     NETWORK,
     PROFILE,
     PROFILES,
@@ -164,21 +166,24 @@ async def call_shell(
     return await call_tool(session, prefix, name, args)
 
 
-async def jina_workspace(jina_key: str) -> Workspace:
+async def jina_workspace(jina_key: str, python: bool = False) -> Workspace:
     """The Jina terminal for one question: the same mounts as
     ``workspace``, with Jina's MCP server installed as the ``jina`` CLI,
     its tools taken as flags, and the network shut to all but that server.
 
     Args:
         jina_key (str): the key the jina CLI carries.
+        python (bool): whether ``python3`` runs too, on Monty, which needs
+            the mounts in EXEC mode.
     """
     ws = Workspace(
         {WORKSPACE: RAMVFS(), TMP: RAMVFS()},
-        mode=MountMode.WRITE,
+        mode=MountMode.EXEC if python else MountMode.WRITE,
         network=JINA_NETWORK,
         env=ENV,
         profiles=PROFILES,
         profile=PROFILE,
+        machines=MACHINES if python else None,
     )
     config: dict[str, JsonValue] = {
         "url": JINA_MCP,
@@ -244,4 +249,21 @@ async def open_jina_terminal(
     """
     ws = await jina_workspace(jina_key)
     async with open_shell(ws, JINA_CLI_SYSTEM, prefix) as arm:
+        yield arm
+
+
+@asynccontextmanager
+async def open_jina_python_terminal(
+    jina_key: str, run: Run, prefix: str
+) -> AsyncIterator[Arm]:
+    """The Jina CLI arm with ``python3`` beside ``jina``, on the same
+    files.
+
+    Args:
+        jina_key (str): the key the jina CLI carries.
+        run (Run): the counters to fill.
+        prefix (str): the log prefix of this question and arm.
+    """
+    ws = await jina_workspace(jina_key, python=True)
+    async with open_shell(ws, JINA_PYTHON_SYSTEM, prefix) as arm:
         yield arm

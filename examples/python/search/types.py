@@ -60,6 +60,15 @@ class Step:
 
 
 @dataclass
+class CodeCall:
+    turn: int
+    tool: str
+    input: dict[str, JsonValue]
+    chars: int
+    error: bool
+
+
+@dataclass
 class Run:
     index: int
     topic: str
@@ -81,6 +90,7 @@ class Run:
     error: str = ""
     contexts: list[int] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
+    code_calls: list[CodeCall] = field(default_factory=list)
 
 
 @dataclass

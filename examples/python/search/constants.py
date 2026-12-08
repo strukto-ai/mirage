@@ -97,6 +97,10 @@ passages you need."""
 JINA_TOOLS = ("search_web", "read_url")
 JINA_MCP = f"https://mcp.jina.ai/v1?include_tools={','.join(JINA_TOOLS)}"
 JINA_NETWORK: dict[str, list[str]] = {"allowed_domains": ["mcp.jina.ai"]}
+MACHINES: dict[str, dict[str, str]] = {
+    "py": {"provider": "in_process", "runtime": "monty"}
+}
+CODE_TOOLS = ("python",)
 
 JINA_CLI_SYSTEM = f"""You research questions in a virtual terminal, through \
 the shell tool. Its jina command is your only way to the web:
@@ -116,6 +120,9 @@ only the passages you need.
 It starts in {WORKSPACE}, which is also HOME, and files there last for the \
 whole task."""
 
+JINA_PYTHON_SYSTEM = f"""{JINA_CLI_SYSTEM} python3 runs Python on those \
+files, with no network and no third-party packages."""
+
 JINA_MCP_SYSTEM = """You research questions with Jina's tools, search_web \
 and read_url. They are your only way to the web.
 
@@ -133,6 +140,28 @@ How to work:
 - Fan out: send independent queries together, up to 5 in one search_web call.
 - Read in batches: read several pages at once, up to 5 in one read_url call, \
 and pass question to get only the passages you need."""
+
+JINA_CODE_SYSTEM = """You research questions with Python, through the python \
+tool. Its async functions search_web and read_url call Jina's tools of the \
+same names, take the same arguments and are your only way to the web.
+
+How to work:
+- Fan out: send independent queries together, in one call or several calls \
+in one program.
+- Read in batches: read several pages at once, and pass question to get only \
+the passages you need.
+
+Variables last for the whole task, and only what the code prints comes \
+back."""
+
+CODE_TOOL_DESCRIPTION = """Run Python (Monty: a subset of the standard \
+library, top-level await allowed). Variables last between calls, and what \
+the code prints comes back. Await these functions: each calls the Jina tool \
+of its name with the arguments given by keyword (the first may be \
+positional), returns the tool's text, and raises an exception when the call \
+fails.
+
+"""
 
 LAST_TURN = (
     "This is your last turn: no more tool calls. Give your final answer "

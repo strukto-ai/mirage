@@ -28,6 +28,15 @@ A fifth arm, `jina-mcp-one-call`, is a control: `jina-mcp` with OpenAI's
 that says a call's `query` or `url` can list up to 5. That is the pace the
 terminal agent keeps on its own, one command of up to 5 queries a request.
 
+Two more arms test what code adds. `jina-cli-python` is `jina-cli` with
+`python3` (Mirage's Monty runtime, so the mounts are in EXEC mode) on the
+same files, and one more sentence in its prompt saying so. `jina-code` calls
+the same Jina server from code: one `python` tool over a Monty session that
+lasts the question, whose async `search_web` and `read_url` send the MCP
+calls, with only what the code prints coming back. Its tool description
+carries Jina's own tool descriptions and schemas, and its prompt the same
+advice as the others.
+
 The two prompts of a pair carry the same advice on how to work (fan
 independent queries out together, read several pages at once, pass a
 question to get only the passages needed), each in its own syntax, and no
