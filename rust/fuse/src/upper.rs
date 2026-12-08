@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 /// One step of a namespace change, as the journal records it. A path is
 /// relative to the mount root, `""` the root itself, and names an entry of
@@ -316,10 +317,14 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The overlay and the journal it is kept in, under one lock: a change
 /// that alters the overlay appends its record, applies it, then appends an
 /// empty record saying it is done, before the next change, so only a last
-/// record with nothing after it can be left half applied.
+/// record with nothing after it can be left half applied. The overlay
+/// takes a change once its steps are made on disk.
 struct Namespace {
     overlay: Overlay,
     journal: File,
+    // A recorded change did not finish: the next open finishes it, and no
+    // other change is made over it until then.
+    unfinished: bool,
 }
 
 /// A machine's own layer over a mount: files, folders and symlinks under
@@ -329,6 +334,8 @@ struct Namespace {
 /// folder holds none.
 pub struct Upper {
     dir: PathBuf,
+    // The folder, locked for as long as this process keeps the layer.
+    _lock: File,
     id: String,
     namespace: Mutex<Namespace>,
     staged: AtomicU64,
@@ -340,6 +347,10 @@ pub struct Upper {
 pub const MAX_BYTES: u64 = 10 << 30;
 pub const MAX_ENTRIES: u64 = 1_000_000;
 
+/// How long an open waits for another process to let go of the layer: a
+/// client the host replaced lets go when it dies.
+const LOCK_WAIT: Duration = Duration::from_secs(30);
+
 /// How large the journal grows before a change rewrites it.
 const JOURNAL_BYTES: u64 = 1 << 20;
 
@@ -349,14 +360,20 @@ const JOURNAL: &str = "journal";
 const ID: &str = "id";
 
 impl Upper {
-    /// Open the layer in `dir`, making it when absent: replay its journal,
-    /// finish the change the last record names, drop what `work/` holds,
-    /// and keep the journal as the overlay it rebuilt.
+    /// Open the layer in `dir`, making it when absent, once no other
+    /// process holds it: replay its journal, finish the change the last
+    /// record names, drop what `work/` holds, and keep the journal as the
+    /// overlay it rebuilt.
     pub fn open(dir: &Path, max_bytes: u64, max_entries: u64) -> io::Result<Upper> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
+        let lock = lock(dir, LOCK_WAIT)?;
+        Upper::load(dir, lock, max_bytes, max_entries)
+    }
+
+    fn load(dir: &Path, lock: File, max_bytes: u64, max_entries: u64) -> io::Result<Upper> {
         for sub in [TREE, WORK] {
             fs::DirBuilder::new()
                 .recursive(true)
@@ -379,8 +396,13 @@ impl Upper {
         let (bytes, entries) = held(&dir.join(TREE))?;
         Ok(Upper {
             dir: dir.to_path_buf(),
+            _lock: lock,
             id,
-            namespace: Mutex::new(Namespace { overlay, journal }),
+            namespace: Mutex::new(Namespace {
+                overlay,
+                journal,
+                unfinished: false,
+            }),
             staged: AtomicU64::new(0),
             quota: Quota {
                 max_bytes,
@@ -390,11 +412,12 @@ impl Upper {
         })
     }
 
-    /// Empty the layer and give it a new `id`.
+    /// Empty the layer and give it a new `id`, holding it throughout.
     pub fn reset(self) -> io::Result<Upper> {
         let (max_bytes, max_entries) = self.quota.limits();
-        let dir = self.dir.clone();
-        drop(self);
+        let Upper {
+            dir, _lock: lock, ..
+        } = self;
         for sub in [TREE, WORK] {
             match fs::remove_dir_all(dir.join(sub)) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
@@ -407,7 +430,7 @@ impl Upper {
                 _ => {}
             }
         }
-        Upper::open(&dir, max_bytes, max_entries)
+        Upper::load(&dir, lock, max_bytes, max_entries)
     }
 
     pub fn id(&self) -> &str {
@@ -441,23 +464,31 @@ impl Upper {
     /// Make `steps` as one change. One that alters the overlay is made
     /// once its record is in the journal, even if this process dies before
     /// the steps are applied, as the next open finishes them. A journal
-    /// past JOURNAL_BYTES is rewritten as the overlay it holds.
+    /// past JOURNAL_BYTES is rewritten as the overlay it holds. After a
+    /// recorded change fails partway, every change fails with EIO.
     pub fn commit(&self, steps: Vec<Step>) -> io::Result<()> {
         let mut guard = locked(&self.namespace);
         let namespace = &mut *guard;
+        if namespace.unfinished {
+            return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
         let recorded = namespace.overlay.changed_by(&steps);
         if recorded {
+            namespace.unfinished = true;
             append(&mut namespace.journal, &steps)?;
         }
         for step in &steps {
-            namespace.overlay.apply(step);
             apply(&self.dir, step)?;
+        }
+        for step in &steps {
+            namespace.overlay.apply(step);
         }
         if recorded {
             append(&mut namespace.journal, &[])?;
             if namespace.journal.metadata()?.len() > JOURNAL_BYTES {
                 namespace.journal = compact(&self.dir, &namespace.overlay)?;
             }
+            namespace.unfinished = false;
         }
         Ok(())
     }
@@ -592,6 +623,26 @@ impl Upper {
             .iter()
             .map(|s| s.encode().to_string())
             .collect()
+    }
+}
+
+/// `dir`, locked against every other open of it, waiting up to `wait` for
+/// the one that holds it to let go.
+fn lock(dir: &Path, wait: Duration) -> io::Result<File> {
+    let file = File::open(dir)?;
+    let deadline = Instant::now() + wait;
+    loop {
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(file);
+        }
+        let err = io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(libc::EWOULDBLOCK) | Some(libc::EINTR) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Some(libc::EWOULDBLOCK) => return Err(io::Error::from_raw_os_error(libc::EBUSY)),
+            _ => return Err(err),
+        }
     }
 }
 
@@ -848,6 +899,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_second_open_waits_until_the_first_lets_go() {
+        let scratch = Scratch::new();
+        let first = opened(&scratch);
+        assert_eq!(
+            lock(&scratch.0, Duration::from_millis(50))
+                .unwrap_err()
+                .raw_os_error(),
+            Some(libc::EBUSY)
+        );
+        let dir = scratch.0.clone();
+        let second = std::thread::spawn(move || {
+            Upper::open(&dir, 1 << 20, 100).unwrap();
+            Instant::now()
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let let_go = Instant::now();
+        drop(first);
+        assert!(second.join().unwrap() >= let_go);
+    }
+
+    #[test]
     fn the_store_answers_a_path_the_layer_holds_nothing_at() {
         let scratch = Scratch::new();
         let upper = opened(&scratch);
@@ -975,6 +1047,34 @@ pub(crate) mod tests {
         assert_eq!(kind(&again.view("a").unwrap()), "gone");
         assert_eq!(fs::read(again.tree("b")).unwrap(), b"two");
         assert_eq!(fs::read_dir(scratch.0.join(WORK)).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_recorded_change_that_fails_partway_shows_nothing_and_holds_the_layer() {
+        let scratch = Scratch::new();
+        let upper = opened(&scratch);
+        upper
+            .commit(vec![Step::Hide { path: "d/a".into() }])
+            .unwrap();
+        let (staged, at) = upper.stage();
+        fs::write(at, b"new").unwrap();
+        let place = vec![
+            Step::Unhide { path: "d/a".into() },
+            Step::Place {
+                staged,
+                path: "d/a".into(),
+            },
+        ];
+        assert!(upper.commit(place).is_err());
+        assert_eq!(kind(&upper.view("d/a").unwrap()), "gone");
+        let later = upper.commit(vec![Step::Hide { path: "b".into() }]);
+        assert_eq!(later.unwrap_err().raw_os_error(), Some(libc::EIO));
+        drop(upper);
+        fs::create_dir(scratch.0.join(TREE).join("d")).unwrap();
+        let again = opened(&scratch);
+        assert_eq!(fs::read(again.tree("d/a")).unwrap(), b"new");
+        assert_eq!(kind(&again.view("b").unwrap()), "lower");
+        again.commit(vec![Step::Hide { path: "b".into() }]).unwrap();
     }
 
     #[test]
