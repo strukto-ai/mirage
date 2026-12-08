@@ -28,7 +28,7 @@ from .agent import solve
 from .browsecomp import decrypt, exact_answer, judge, load_rows, prompt_for
 from .constants import CREDIT_USD, MODEL, PRICES
 from .cost import TokenCounter, run_cost
-from .jina_mcp import open_jina
+from .jina_mcp import open_jina, open_jina_one_call
 from .tavily_mcp import open_tavily
 from .terminal import open_jina_terminal, open_terminal
 from .types import Run
@@ -38,12 +38,14 @@ ARMS = {
     "mcp": open_tavily,
     "jina-cli": open_jina_terminal,
     "jina-mcp": open_jina,
+    "jina-mcp-one-call": open_jina_one_call,
 }
 KEYS = {
     "cli": "TAVILY_API_KEY",
     "mcp": "TAVILY_API_KEY",
     "jina-cli": "JINA_API_KEY",
     "jina-mcp": "JINA_API_KEY",
+    "jina-mcp-one-call": "JINA_API_KEY",
 }
 
 

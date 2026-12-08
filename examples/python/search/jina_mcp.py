@@ -15,6 +15,7 @@
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from functools import partial
 
 import httpx2
@@ -23,7 +24,12 @@ from mcp.client.streamable_http import streamable_http_client
 
 from mirage.types import JsonValue
 
-from .constants import JINA_MCP, JINA_MCP_SYSTEM, JINA_TOOLS
+from .constants import (
+    JINA_MCP,
+    JINA_MCP_ONE_CALL_SYSTEM,
+    JINA_MCP_SYSTEM,
+    JINA_TOOLS,
+)
 from .mcp_client import call_tool, function_tools
 from .types import Arm, Run
 
@@ -75,3 +81,21 @@ async def open_jina(
                     function_tools(listed.tools, JINA_TOOLS),
                     partial(call_jina, session, prefix),
                 )
+
+
+@asynccontextmanager
+async def open_jina_one_call(
+    jina_key: str, run: Run, prefix: str
+) -> AsyncIterator[Arm]:
+    """The Jina MCP arm held to one tool call a request, the pace the
+    terminal arm keeps, with a prompt that says so.
+
+    Args:
+        jina_key (str): the key sent to the server.
+        run (Run): the counters to fill.
+        prefix (str): the log prefix of this question and arm.
+    """
+    async with open_jina(jina_key, run, prefix) as arm:
+        yield replace(
+            arm, system=JINA_MCP_ONE_CALL_SYSTEM, parallel_tool_calls=False
+        )

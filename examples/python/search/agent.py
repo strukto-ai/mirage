@@ -60,6 +60,7 @@ async def solve(
             input=items,
             tools=arm.tools,
             tool_choice="none" if last else "auto",
+            parallel_tool_calls=arm.parallel_tool_calls,
             reasoning={"effort": EFFORT},
             max_output_tokens=MAX_OUTPUT_TOKENS,
             previous_response_id=previous,

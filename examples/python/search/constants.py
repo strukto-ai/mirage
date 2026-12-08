@@ -125,6 +125,15 @@ calls in one turn.
 - Read in batches: read several pages at once, and pass question to get only \
 the passages you need."""
 
+JINA_MCP_ONE_CALL_SYSTEM = """You research questions with Jina's tools, \
+search_web and read_url. They are your only way to the web. Each turn takes \
+one tool call, and its query or url can list up to 5.
+
+How to work:
+- Fan out: send independent queries together, up to 5 in one search_web call.
+- Read in batches: read several pages at once, up to 5 in one read_url call, \
+and pass question to get only the passages you need."""
+
 LAST_TURN = (
     "This is your last turn: no more tool calls. Give your final answer "
     "now, in the format the question asks for."

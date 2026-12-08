@@ -88,3 +88,4 @@ class Arm:
     system: str
     tools: list[FunctionToolParam]
     call: Callable[[str, dict[str, JsonValue]], Awaitable[tuple[str, bool]]]
+    parallel_tool_calls: bool = True

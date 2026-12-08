@@ -23,6 +23,11 @@ a pair differ only in what that server offers:
 | `jina-mcp` | Jina's hosted MCP server with only its `search_web` and `read_url` tools.                                                                                                                                                                                                                                                                                                |
 | `jina-cli` | The same workspace and `shell` tool, with that same Jina server installed as the `jina` command (`mcp_cli` with `flags`, so each tool argument is a flag and a list repeats it: `--query a --query b`) and a `network` that lets only `mcp.jina.ai` through.                                                                                                             |
 
+A fifth arm, `jina-mcp-one-call`, is a control: `jina-mcp` with OpenAI's
+`parallel_tool_calls` off, so each request makes one tool call, and a prompt
+that says a call's `query` or `url` can list up to 5. That is the pace the
+terminal agent keeps on its own, one command of up to 5 queries a request.
+
 The two prompts of a pair carry the same advice on how to work (fan
 independent queries out together, read several pages at once, pass a
 question to get only the passages needed), each in its own syntax, and no
