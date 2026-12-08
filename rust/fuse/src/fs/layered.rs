@@ -306,6 +306,9 @@ impl MirageFs {
             View::Lower => true,
             _ => return Err(Errno::ENOENT),
         };
+        if crossed && flags & libc::O_ACCMODE != libc::O_RDONLY && !writable(&attrs) {
+            return Err(Errno::EACCES);
+        }
         if writes {
             self.mark(layer, &[path])?;
         }
@@ -632,6 +635,9 @@ impl MirageFs {
         }
         let _held = layer.hold(&[path]);
         let (attrs, view) = self.merged(layer, path)?;
+        if size.is_some() && !matches!(view, View::Upper { .. }) && !writable(&attrs) {
+            return Err(Errno::EACCES);
+        }
         self.mark(layer, &[path])?;
         if !matches!(view, View::Upper { .. }) {
             if attrs.is(S_IFDIR) {
@@ -696,6 +702,12 @@ impl MirageFs {
 /// epoch, without following a symlink.
 fn set_times(at: &Path, atime: f64, mtime: f64) -> Result<(), Errno> {
     set_times_opt(at, Some(atime), Some(mtime))
+}
+
+/// Whether this process may write the store's entry with `attrs`, which
+/// the mount shows as its own: as its upper copy will let it.
+fn writable(attrs: &Attrs) -> bool {
+    attrs.mode & 0o200 != 0 || unsafe { libc::geteuid() } == 0
 }
 
 /// A time a setattr asks for, in milliseconds since the epoch.
@@ -909,6 +921,20 @@ mod tests {
         local(&fs, reader).read_exact_at(&mut seen, 0).unwrap();
         assert_eq!(&seen, b"Xbc");
         host.idle();
+    }
+
+    #[test]
+    fn a_write_open_of_a_read_only_store_file_is_refused_before_it_marks() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let opening = on(&fs, |fs| fs.layered_open(layer(fs), "/w/a", libc::O_RDWR));
+        let read_only = json!({"a": {"m": 0o100444, "s": 3, "t": 1000.0}, "k": true});
+        host.answer("getattr", read_only, b"");
+        assert_eq!(opening.join().unwrap().unwrap_err(), Errno::EACCES);
+        host.idle();
+        assert!(!layer(&fs).upper.nonempty().unwrap());
     }
 
     #[test]
