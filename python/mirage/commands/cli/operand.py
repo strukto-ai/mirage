@@ -140,7 +140,8 @@ def flag_object(
 
     A boolean is true by its option and false by its ``--no-`` option,
     the last one typed winning, or reads ``true`` or ``false`` where it
-    has no ``--no-`` option; a repeated option is a list.
+    has no ``--no-`` option; a repeated option is a list, but typed once
+    it sends its value alone where its schema also takes one value.
 
     Args:
         inputs (Sequence[FlagInput]): the leaf's options.
@@ -172,7 +173,8 @@ def flag_object(
             values = [_flag_value(flag.kind, word) for word in words]
         except ValueError as error:
             raise ValueError(f"{flag.option}: {error}") from None
-        arguments[flag.key] = values if flag.many else values[-1]
+        listed = flag.many and not (flag.bare_when_one and len(values) == 1)
+        arguments[flag.key] = values if listed else values[-1]
     return arguments
 
 

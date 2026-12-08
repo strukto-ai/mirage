@@ -81,7 +81,8 @@ function flagValue(kind: FlagKind, text: string): JsonValue {
  * each property; an option left out sets nothing. A boolean is true by its
  * option and false by its `--no-` option, the last one typed winning, or reads
  * `true` or `false` where it has no `--no-` option; a repeated option is a
- * list. Throws an Error whose message is the reason
+ * list, but typed once it sends its value alone where its schema also takes
+ * one value. Throws an Error whose message is the reason
  * alone: an operand, a required boolean given neither way, or a value its
  * kind cannot read.
  */
@@ -113,7 +114,8 @@ export function flagObject(
     } catch (error) {
       throw new Error(`${flag.option}: ${(error as Error).message}`)
     }
-    args[flag.key] = flag.many ? values : (values[values.length - 1] ?? null)
+    const listed = flag.many && !(flag.bareWhenOne && values.length === 1)
+    args[flag.key] = listed ? values : (values[values.length - 1] ?? null)
   }
   return args
 }

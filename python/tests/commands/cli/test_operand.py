@@ -191,6 +191,23 @@ def test_flag_object_reads_each_kind_under_its_property():
     }
 
 
+@pytest.mark.parametrize(
+    "words, value",
+    [
+        (['a "b" c'], 'a "b" c'),
+        (["a", "b"], ["a", "b"]),
+    ],
+)
+def test_flag_object_sends_one_value_alone_where_the_schema_takes_either(
+    words: list[str], value: JsonValue
+):
+    inputs = (
+        FlagInput("--tags", "tags", "str", many=True, bare_when_one=True),
+    )
+    view = _view(*(("tags", word) for word in words))
+    assert flag_object(inputs, view, []) == {"tags": value}
+
+
 def test_flag_object_leaves_out_what_was_not_typed():
     assert flag_object(INPUTS, _view(), []) == {}
 

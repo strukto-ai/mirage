@@ -106,7 +106,7 @@ describe('flagLeaf', () => {
       [['--either'], 'str', 'store', [], false, 'JSON'],
       [['--rows'], 'str', 'store', [], false, 'JSON'],
     ])
-    const plain = { many: false, negation: null, required: false }
+    const plain = { many: false, bareWhenOne: false, negation: null, required: false }
     expect(inputs).toEqual([
       { ...plain, option: '--pull-number', key: 'pull_number', kind: 'int' },
       { ...plain, option: '--ratio', key: 'ratio', kind: 'float' },
@@ -119,6 +119,7 @@ describe('flagLeaf', () => {
         key: 'draft',
         kind: 'bool',
         many: false,
+        bareWhenOne: false,
         negation: '--no-draft',
         required: true,
       },
@@ -150,6 +151,42 @@ describe('flagLeaf', () => {
     expect(flagLeaf('x', 'One.', { properties: { a: { type: 'string' } } })[0].epilog).toBeNull()
   })
 
+  it('repeats a scalar that may also come as a list', () => {
+    const [spec, inputs] = flagLeaf('search', 'Search.', {
+      properties: {
+        query: {
+          anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+          description: 'One query or several.',
+        },
+        ids: {
+          oneOf: [
+            { type: 'array', items: { type: 'integer' } },
+            { type: 'integer' },
+            { type: 'null' },
+          ],
+        },
+        mixed: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'integer' } }] },
+        on: { anyOf: [{ type: 'boolean' }, { type: 'array', items: { type: 'boolean' } }] },
+      },
+      required: ['query'],
+    })
+    expect(
+      spec.arguments.map((a) => [a.names, a.type, a.action, a.required, a.metavar, a.help]),
+    ).toEqual([
+      [['--query'], 'str', 'append', true, null, 'One query or several.'],
+      [['--ids'], 'int', 'append', false, null, null],
+      [['--mixed'], 'str', 'store', false, 'JSON', null],
+      [['--on'], 'str', 'store', false, 'JSON', null],
+    ])
+    const plain = { negation: null, required: false }
+    expect(inputs).toEqual([
+      { ...plain, option: '--query', key: 'query', kind: 'str', many: true, bareWhenOne: true },
+      { ...plain, option: '--ids', key: 'ids', kind: 'int', many: true, bareWhenOne: true },
+      { ...plain, option: '--mixed', key: 'mixed', kind: 'json', many: false, bareWhenOne: false },
+      { ...plain, option: '--on', key: 'on', kind: 'json', many: false, bareWhenOne: false },
+    ])
+  })
+
   it('names clashing properties as the schema does', () => {
     const [spec, inputs] = flagLeaf('x', 'X.', {
       properties: {
@@ -179,6 +216,7 @@ describe('flagLeaf', () => {
       key: 'draft',
       kind: 'bool',
       many: false,
+      bareWhenOne: false,
       negation: null,
       required: false,
     })

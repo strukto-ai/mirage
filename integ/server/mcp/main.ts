@@ -57,6 +57,23 @@ const TOOLS: Tool[] = [
     description: 'Answer with x repeated count times.',
     inputSchema: { type: 'object', properties: { count: { type: 'integer' } } },
   },
+  {
+    name: 'echo_query',
+    description: 'Echo one query or several back.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          anyOf: [
+            { type: 'string' },
+            { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 5 },
+          ],
+          description: 'One query, or up to 5.',
+        },
+      },
+      required: ['query'],
+    },
+  },
 ]
 
 function text(value: string, isError = false): CallToolResult {

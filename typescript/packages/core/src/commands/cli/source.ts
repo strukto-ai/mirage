@@ -140,6 +140,39 @@ function nonNull(schema: unknown): JsonObject | null {
 }
 
 /**
+ * The value's own schema where a property takes one scalar or a list of that
+ * scalar (`anyOf` or `oneOf` of `T` and an array of `T`, null set aside); null
+ * for any other schema.
+ */
+function valueOrList(schema: unknown): JsonObject | null {
+  if (!isRecord(schema)) return null
+  const branches = schema.anyOf ?? schema.oneOf
+  if (
+    !Array.isArray(branches) ||
+    ['allOf', 'type', '$ref', 'enum'].some((key) => key in schema) ||
+    ('anyOf' in schema && 'oneOf' in schema)
+  ) {
+    return null
+  }
+  const rest = branches
+    .filter((branch) => !(isRecord(branch) && branch.type === 'null'))
+    .map((branch) => nonNull(branch))
+  const plain = rest.filter((branch): branch is JsonObject => branch !== null)
+  if (rest.length !== 2 || plain.length !== 2) return null
+  const lists = plain.filter((branch) => branch.type === 'array')
+  const values = plain.filter((branch) => branch.type !== 'array')
+  const [list] = lists
+  const [value] = values
+  if (lists.length !== 1 || values.length !== 1 || list === undefined || value === undefined) {
+    return null
+  }
+  const [kind, many] = flagType(value)
+  const [item, itemMany] = flagType(list.items)
+  if (many || kind === 'bool' || kind === 'json' || item !== kind || itemMany) return null
+  return value
+}
+
+/**
  * How a property becomes an option: the kind its value reads as, whether it
  * repeats (a list of scalars), and its choices (an enum of strings).
  * Anything else, an object or a union, reads as JSON.
@@ -212,8 +245,9 @@ function flagHelp(schema: unknown): string | null {
  * `pullNumber` read `--pull-number`), or, where two would read as one
  * option, each its own name.
  * A boolean also takes `--no-<name>`, or `true` or `false` where another
- * property holds that name; a list of scalars repeats, and an object or a
- * union takes JSON text, whose schemas the epilog shows. Long options are
+ * property holds that name; a list of scalars repeats, as does a scalar
+ * that may also come as a list of it, and an object or any other union
+ * takes JSON text, whose schemas the epilog shows. Long options are
  * never abbreviated. Throws when a property has no usable
  * option name.
  */
@@ -239,7 +273,9 @@ export function flagLeaf(
   const shown: Record<string, JsonValue> = {}
   entries.forEach(([key, prop], index) => {
     const option = options[index] ?? ''
-    const [kind, many, choices] = flagType(prop)
+    const either = valueOrList(prop)
+    const [kind, repeats, choices] = flagType(either ?? prop)
+    const many = repeats || either !== null
     const help = flagHelp(prop)
     const negation = `--no-${option.slice(2)}`
     if (kind === 'bool' && !taken.has(flagKwargName(negation))) {
@@ -249,7 +285,15 @@ export function flagLeaf(
         : help
       args.push(new Argument(option, { action: 'store_true', help: text }))
       args.push(new Argument(negation, { action: 'store_true', help: `set ${option} to false` }))
-      inputs.push({ option, key, kind, many: false, negation, required: required.has(key) })
+      inputs.push({
+        option,
+        key,
+        kind,
+        many: false,
+        bareWhenOne: false,
+        negation,
+        required: required.has(key),
+      })
       return
     }
     if (kind === 'json') shown[option] = prop
@@ -264,7 +308,15 @@ export function flagLeaf(
         help,
       }),
     )
-    inputs.push({ option, key, kind, many, negation: null, required: false })
+    inputs.push({
+      option,
+      key,
+      kind,
+      many,
+      bareWhenOne: either !== null,
+      negation: null,
+      required: false,
+    })
   })
   const any = Object.keys(shown).length > 0
   for (const defs of ['$defs', 'definitions']) {

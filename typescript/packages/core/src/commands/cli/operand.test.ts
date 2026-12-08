@@ -137,7 +137,16 @@ describe('jsonObject', () => {
 })
 
 function input(option: string, key: string, kind: FlagInput['kind'], extra = {}): FlagInput {
-  return { option, key, kind, many: false, negation: null, required: false, ...extra }
+  return {
+    option,
+    key,
+    kind,
+    many: false,
+    bareWhenOne: false,
+    negation: null,
+    required: false,
+    ...extra,
+  }
 }
 
 const INPUTS: FlagInput[] = [
@@ -179,6 +188,18 @@ describe('flagObject', () => {
       meta: { k: [1, null] },
       isDraft: true,
     })
+  })
+
+  it.each([
+    [['a "b" c'], 'a "b" c'],
+    [
+      ['a', 'b'],
+      ['a', 'b'],
+    ],
+  ])('sends one value alone where the schema takes either (%j)', (words, value) => {
+    const inputs = [input('--tags', 'tags', 'str', { many: true, bareWhenOne: true })]
+    const flags = view(...words.map((word): [string, ParsedFlagValue] => ['tags', word]))
+    expect(flagObject(inputs, flags, [])).toEqual({ tags: value })
   })
 
   it('leaves out what was not typed', () => {

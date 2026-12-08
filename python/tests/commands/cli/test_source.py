@@ -153,6 +153,60 @@ def test_flag_leaf_shows_only_the_json_options_schema():
     assert plain.epilog is None
 
 
+def test_flag_leaf_repeats_a_scalar_that_may_also_come_as_a_list():
+    spec, inputs = flag_leaf(
+        "search",
+        "Search.",
+        {
+            "properties": {
+                "query": {
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "array", "items": {"type": "string"}},
+                    ],
+                    "description": "One query or several.",
+                },
+                "ids": {
+                    "oneOf": [
+                        {"type": "array", "items": {"type": "integer"}},
+                        {"type": "integer"},
+                        {"type": "null"},
+                    ]
+                },
+                "mixed": {
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "array", "items": {"type": "integer"}},
+                    ]
+                },
+                "on": {
+                    "anyOf": [
+                        {"type": "boolean"},
+                        {"type": "array", "items": {"type": "boolean"}},
+                    ]
+                },
+            },
+            "required": ["query"],
+        },
+    )
+    shapes = [
+        (a.names, a.type, a.action, a.required, a.metavar, a.help)
+        for a in spec.arguments
+    ]
+    assert shapes == [
+        (("--query",), "str", "append", True, None, "One query or several."),
+        (("--ids",), "int", "append", False, None, None),
+        (("--mixed",), "str", "store", False, "JSON", None),
+        (("--on",), "str", "store", False, "JSON", None),
+    ]
+    assert inputs == (
+        FlagInput("--query", "query", "str", many=True, bare_when_one=True),
+        FlagInput("--ids", "ids", "int", many=True, bare_when_one=True),
+        FlagInput("--mixed", "mixed", "json"),
+        FlagInput("--on", "on", "json"),
+    )
+
+
 def test_flag_leaf_names_a_clashing_property_as_the_schema_does():
     spec, inputs = flag_leaf(
         "x",
