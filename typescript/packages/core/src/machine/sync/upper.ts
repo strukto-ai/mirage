@@ -12,10 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// What the host knows of each machine's upper layer under one `sync: never`
-// mount: the layer's id, the epoch its markers are fenced by, and the paths
-// the machine changed, each covering what is under it.
-
 import { asyncContextIsolatesTasks, createAsyncContext } from '../../utils/async_context.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { MountMode } from '../../types.ts'

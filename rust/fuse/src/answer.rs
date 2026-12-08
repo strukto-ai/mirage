@@ -1,8 +1,3 @@
-//! The host's `read_upper` requests, answered from the upper layer alone on
-//! a thread of their own: what it holds at a path, a page of a folder's
-//! upper side, or a chunk of an upper file. No answer asks the host for
-//! anything, so none can wait on a request the host makes meanwhile.
-
 use crate::proto::Frame;
 use crate::upper::{Upper, View, relative};
 use serde_json::{Map, Value, json};
@@ -25,7 +20,11 @@ pub const IDLE: Duration = Duration::from_secs(30);
 
 type Head = Map<String, Value>;
 
-/// The upper layer the answers come from, if one is bound, and the files
+/// The host's `read_upper` requests, answered from the upper layer alone on
+/// a thread of their own: what it holds at a path, a page of a folder's
+/// upper side, or a chunk of an upper file. No answer asks the host for
+/// anything, so none can wait on a request the host makes meanwhile. Holds
+/// the upper layer the answers come from, if one is bound, and the files
 /// the host is reading in chunks.
 pub struct Answers {
     root: String,
@@ -86,7 +85,7 @@ impl Answers {
         let rel = relative(&self.root, path).ok_or(code(libc::ENOENT))?;
         let view = upper.view(&rel)?;
         match frame.str("what") {
-            Some("stat") => Ok((self.state(&upper, &view)?, Vec::new())),
+            Some("stat") => Ok((self.state(&upper, &rel, &view)?, Vec::new())),
             Some("list") => Ok((
                 self.page(&upper, &rel, &view, frame.str("cursor"))?,
                 Vec::new(),
@@ -102,7 +101,7 @@ impl Answers {
     /// what), or an upper entry with its attributes, its target when it is
     /// a symlink, and for a folder whether the store's entries under it are
     /// hidden (`opaque`).
-    fn state(&self, upper: &Upper, view: &View) -> io::Result<Head> {
+    fn state(&self, upper: &Upper, rel: &str, view: &View) -> io::Result<Head> {
         let mut head = Head::new();
         let state = match view {
             View::Lower => "lower",
@@ -119,6 +118,9 @@ impl Answers {
                 opaque,
             } => {
                 head.insert("a".into(), attrs(meta));
+                if meta.file_type().is_symlink() {
+                    head.insert("target".into(), target(upper, rel)?.into());
+                }
                 if meta.is_dir() {
                     head.insert("opaque".into(), (*opaque || !lower).into());
                 }
@@ -139,7 +141,7 @@ impl Answers {
         view: &View,
         cursor: Option<&str>,
     ) -> io::Result<Head> {
-        let mut head = self.state(upper, view)?;
+        let mut head = self.state(upper, rel, view)?;
         match view {
             View::Upper { meta, .. } if !meta.is_dir() => return Err(code(libc::ENOTDIR)),
             View::Upper { .. } | View::Lower => {}
@@ -181,12 +183,11 @@ impl Answers {
         view: &View,
         frame: &Frame,
     ) -> io::Result<(Head, Vec<u8>)> {
-        let mut head = self.state(upper, view)?;
+        let mut head = self.state(upper, rel, view)?;
         let View::Upper { meta, .. } = view else {
             return Ok((head, Vec::new()));
         };
         if meta.file_type().is_symlink() {
-            head.insert("target".into(), target(upper, rel)?.into());
             return Ok((head, Vec::new()));
         }
         let file = upper.open_file(rel)?;
@@ -464,6 +465,8 @@ mod tests {
         assert!(at.get("eof").is_none() && body.is_empty());
         let (under, _) = ask(&mut answers, json!({"what": "read", "path": "/w/l/x"}));
         assert_eq!(under["state"], "symlink");
+        let (stat, _) = ask(&mut answers, json!({"what": "stat", "path": "/w/l"}));
+        assert_eq!(stat["target"], "/etc/passwd");
     }
 
     #[test]

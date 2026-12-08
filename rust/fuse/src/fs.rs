@@ -646,13 +646,7 @@ impl Layer {
     /// above them or a path under them.
     fn hold(&self, paths: &[&str]) -> Held<'_> {
         let mut held = locked(&self.held);
-        let overlaps = |held: &HashSet<String>| {
-            paths.iter().any(|path| {
-                held.iter()
-                    .any(|other| reaches(other, path) || reaches(path, other))
-            })
-        };
-        while overlaps(&held) {
+        while overlapping(&held, paths) {
             held = self
                 .freed
                 .wait(held)
@@ -662,6 +656,14 @@ impl Layer {
         held.extend(paths.iter().cloned());
         Held { layer: self, paths }
     }
+}
+
+/// Whether any of `paths` is a path in `held`, under one, or above one.
+fn overlapping(held: &HashSet<String>, paths: &[&str]) -> bool {
+    paths.iter().any(|path| {
+        held.iter()
+            .any(|other| reaches(other, path) || reaches(path, other))
+    })
 }
 
 /// The attributes of an upper entry: kept, as nothing but this machine
@@ -2608,14 +2610,11 @@ impl Filesystem for MirageFs {
         let Some(path) = self.path(ino) else {
             return reply.error(Errno::ENOENT);
         };
-        if let Some(layer) = &self.layer {
-            match self.layered_open(layer, &path, flags.0) {
-                Ok(Some((fh, mode))) => return reply.opened(FileHandle(fh), mode),
-                Ok(None) => {}
-                Err(err) => return reply.error(err),
-            }
-        }
-        match self.open_store(ino, &path, flags.0) {
+        let opened = match &self.layer {
+            Some(layer) => self.layered_open(layer, ino, &path, flags.0),
+            None => self.open_store(ino, &path, flags.0),
+        };
+        match opened {
             Ok((fh, mode)) => reply.opened(FileHandle(fh), mode),
             Err(err) => reply.error(err),
         }

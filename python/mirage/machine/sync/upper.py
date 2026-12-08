@@ -11,10 +11,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""What the host knows of each machine's upper layer under one ``sync:
-never`` mount: the layer's id, the epoch its markers are fenced by, and
-the paths the machine changed, each covering what is under it."""
-
 import errno
 from collections.abc import Awaitable
 from contextvars import ContextVar

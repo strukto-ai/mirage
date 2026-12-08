@@ -351,6 +351,9 @@ pub const MAX_ENTRIES: u64 = 1_000_000;
 /// client the host replaced lets go when it dies.
 const LOCK_WAIT: Duration = Duration::from_secs(30);
 
+/// How long an open waiting for the layer pauses between tries.
+const LOCK_RETRY: Duration = Duration::from_millis(20);
+
 /// How large the journal grows before a change rewrites it.
 const JOURNAL_BYTES: u64 = 1 << 20;
 
@@ -369,7 +372,7 @@ impl Upper {
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
-        let lock = lock(dir, LOCK_WAIT)?;
+        let lock = lock(dir, LOCK_WAIT, || std::thread::sleep(LOCK_RETRY))?;
         Upper::load(dir, lock, max_bytes, max_entries)
     }
 
@@ -627,8 +630,8 @@ impl Upper {
 }
 
 /// `dir`, locked against every other open of it, waiting up to `wait` for
-/// the one that holds it to let go.
-fn lock(dir: &Path, wait: Duration) -> io::Result<File> {
+/// the one that holds it to let go, with `pause` between tries.
+fn lock(dir: &Path, wait: Duration, mut pause: impl FnMut()) -> io::Result<File> {
     let file = File::open(dir)?;
     let deadline = Instant::now() + wait;
     loop {
@@ -637,9 +640,7 @@ fn lock(dir: &Path, wait: Duration) -> io::Result<File> {
         }
         let err = io::Error::last_os_error();
         match err.raw_os_error() {
-            Some(libc::EWOULDBLOCK) | Some(libc::EINTR) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            Some(libc::EWOULDBLOCK) | Some(libc::EINTR) if Instant::now() < deadline => pause(),
             Some(libc::EWOULDBLOCK) => return Err(io::Error::from_raw_os_error(libc::EBUSY)),
             _ => return Err(err),
         }
@@ -974,22 +975,20 @@ pub(crate) mod tests {
     #[test]
     fn a_second_open_waits_until_the_first_lets_go() {
         let scratch = Scratch::new();
-        let first = opened(&scratch);
+        let mut first = Some(opened(&scratch));
         assert_eq!(
-            lock(&scratch.0, Duration::from_millis(50))
+            lock(&scratch.0, Duration::ZERO, || {})
                 .unwrap_err()
                 .raw_os_error(),
             Some(libc::EBUSY)
         );
-        let dir = scratch.0.clone();
-        let second = std::thread::spawn(move || {
-            Upper::open(&dir, 1 << 20, 100).unwrap();
-            Instant::now()
-        });
-        std::thread::sleep(Duration::from_millis(200));
-        let let_go = Instant::now();
-        drop(first);
-        assert!(second.join().unwrap() >= let_go);
+        let mut tries = 0;
+        lock(&scratch.0, LOCK_WAIT, || {
+            tries += 1;
+            first = None;
+        })
+        .unwrap();
+        assert_eq!(tries, 1);
     }
 
     #[test]

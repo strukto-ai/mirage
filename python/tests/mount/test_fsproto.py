@@ -899,6 +899,11 @@ async def served_never(tmp_path, run=None, mode=MountMode.WRITE):
     return ws, server, end, serving
 
 
+def _in_own_task(work):
+    """Answer ``work`` in a task of its own, with a fresh context."""
+    return asyncio.create_task(work, context=contextvars.Context())
+
+
 async def _hello_bind(end: Client, nonempty: bool = False) -> int:
     hello = await end.call(
         {"op": "hello", "proto": FSPROTO_VERSION, "caps": ["upper"]}
@@ -945,11 +950,7 @@ async def test_a_never_prefix_takes_no_change_through_the_host(tmp_path):
 async def test_a_path_the_machine_changed_refuses_the_host_but_not_its_client(
     tmp_path,
 ):
-    # A runner that answers in a task of its own, with a fresh context.
-    def run(work):
-        return asyncio.create_task(work, context=contextvars.Context())
-
-    ws, server, end, serving = await served_never(tmp_path, run)
+    ws, server, end, serving = await served_never(tmp_path, _in_own_task)
     await ws.vfs.write("/notes/other.txt", b"other")
     epoch = await _hello_bind(end)
     marked = await end.call(

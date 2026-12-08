@@ -292,6 +292,26 @@ impl MirageFs {
         Ok(())
     }
 
+    /// Open the store's file at `path` to read. A copy-up moves only the
+    /// opens it finds, so one that finished while this open was on its way
+    /// is caught after: the open moves onto the upper copy then.
+    fn open_lower(
+        &self,
+        layer: &Layer,
+        ino: INodeNo,
+        path: &str,
+        flags: i32,
+    ) -> Result<(u64, FopenFlags), Errno> {
+        let (fh, opened) = self.open_store(ino, path, flags)?;
+        let rel = self.rel(path)?;
+        let raced = matches!(layer.upper.view(&rel), Ok(View::Upper { .. }));
+        if raced && let Err(err) = self.read_up(path, &layer.upper.tree(&rel)) {
+            self.release_open(ino.0, fh);
+            return Err(err);
+        }
+        Ok((fh, opened))
+    }
+
     /// Whether the store holds an entry at `path` that the upper layer's
     /// view lets show through: one an upper entry shadows, or one in view.
     fn lower_has(&self, view: &View, path: &str) -> Result<bool, Errno> {
@@ -303,20 +323,21 @@ impl MirageFs {
 
     /// Open `path` through the upper layer: a write open of the store's
     /// file brings it up first, and the kernel drops what it held of the
-    /// inode. None leaves a read-only open of the store's file to the host.
+    /// inode; a read-only open of the store's file is the host's.
     pub(super) fn layered_open(
         &self,
         layer: &Layer,
+        ino: INodeNo,
         path: &str,
         flags: i32,
-    ) -> Result<Option<(u64, FopenFlags)>, Errno> {
+    ) -> Result<(u64, FopenFlags), Errno> {
         let writes = flags & libc::O_ACCMODE != libc::O_RDONLY || flags & libc::O_TRUNC != 0;
         let truncate = flags & libc::O_TRUNC != 0;
         let _held = writes.then(|| layer.hold(&[path]));
         let (attrs, view) = self.merged(layer, path)?;
         let crossed = match view {
             View::Upper { .. } => false,
-            View::Lower if !writes => return Ok(None),
+            View::Lower if !writes => return self.open_lower(layer, ino, path, flags),
             View::Lower => true,
             _ => return Err(Errno::ENOENT),
         };
@@ -342,7 +363,7 @@ impl MirageFs {
             self.rewritten(path, |_| None);
         }
         let fh = self.opened_local(path, file, writes);
-        Ok(Some((fh, FopenFlags::empty())))
+        Ok((fh, FopenFlags::empty()))
     }
 
     /// Register an open of the upper file `file` at `path`.
@@ -405,10 +426,7 @@ impl MirageFs {
                 drop(held);
                 let flags = flags & !libc::O_CREAT;
                 let ino = self.lookup_ino(path);
-                let (fh, opened) = match self.layered_open(layer, path, flags)? {
-                    Some(opened) => opened,
-                    None => self.open_store(INodeNo(ino), path, flags)?,
-                };
+                let (fh, opened) = self.layered_open(layer, INodeNo(ino), path, flags)?;
                 let (attrs, _) = self.merged(layer, path)?;
                 return Ok((ino, attrs, fh, opened));
             }
@@ -879,7 +897,14 @@ mod tests {
     #[test]
     fn a_write_open_of_a_store_file_is_marked_first_then_copied_up() {
         let (fs, mut host, _scratch) = layered(1 << 20);
-        let opening = on(&fs, |fs| fs.layered_open(layer(fs), "/w/a", libc::O_RDWR));
+        let opening = on(&fs, |fs| {
+            fs.layered_open(
+                layer(fs),
+                INodeNo(fs.lookup_ino("/w/a")),
+                "/w/a",
+                libc::O_RDWR,
+            )
+        });
         host.answer("getattr", file(3), b"");
         let marked = host.answer("dirty", covered(&["/w/a"]), b"");
         assert_eq!(marked.head["paths"], json!(["/w/a"]));
@@ -887,7 +912,7 @@ mod tests {
         host.answer("open", json!({"fh": 9}), b"");
         host.answer("read", json!({}), b"abc");
         host.answer("release", json!({}), b"");
-        let (fh, mode) = opening.join().unwrap().unwrap().unwrap();
+        let (fh, mode) = opening.join().unwrap().unwrap();
         assert_eq!(mode, FopenFlags::empty());
         fs.write_local(layer(&fs), &local(&fs, fh), 3, b"d")
             .unwrap();
@@ -899,19 +924,22 @@ mod tests {
 
     #[test]
     fn a_change_waits_for_one_that_holds_a_folder_above_or_a_path_under_it() {
+        let held: HashSet<String> = ["/w/d".to_string()].into();
+        assert!(super::super::overlapping(&held, &["/w/d"]));
+        assert!(super::super::overlapping(&held, &["/w/d/f"]));
+        assert!(super::super::overlapping(&held, &["/w"]));
+        assert!(!super::super::overlapping(&held, &["/w/e", "/w/dd"]));
         let (fs, _host, _scratch) = layered(1 << 20);
-        for (first, then) in [("/w/d", "/w/d/f"), ("/w/d/f", "/w/d")] {
-            let held = layer(&fs).hold(&[first]);
-            let waiting = on(&fs, move |fs| {
-                let _held = layer(fs).hold(&[then]);
-                std::time::Instant::now()
-            });
-            drop(on(&fs, |fs| layer(fs).hold(&["/w/e"]).paths.len()).join());
-            std::thread::sleep(Duration::from_millis(100));
-            let let_go = std::time::Instant::now();
-            drop(held);
-            assert!(waiting.join().unwrap() >= let_go, "{then} after {first}");
-        }
+        let first = layer(&fs).hold(&["/w/d"]);
+        let (started, start) = channel();
+        let waiting = on(&fs, move |fs| {
+            started.send(()).unwrap();
+            layer(fs).hold(&["/w/d/f"]).paths.len()
+        });
+        start.recv().unwrap();
+        drop(on(&fs, |fs| layer(fs).hold(&["/w/e"]).paths.len()).join());
+        drop(first);
+        assert_eq!(waiting.join().unwrap(), 1);
     }
 
     #[test]
@@ -925,13 +953,20 @@ mod tests {
         host.answer("getattr", unkept, b"");
         host.answer("open", json!({"fh": 7}), b"");
         let (reader, _) = reading.join().unwrap().unwrap();
-        let opening = on(&fs, |fs| fs.layered_open(layer(fs), "/w/a", libc::O_RDWR));
+        let opening = on(&fs, |fs| {
+            fs.layered_open(
+                layer(fs),
+                INodeNo(fs.lookup_ino("/w/a")),
+                "/w/a",
+                libc::O_RDWR,
+            )
+        });
         host.answer("dirty", covered(&["/w/a"]), b"");
         host.answer("open", json!({"fh": 9}), b"");
         host.answer("read", json!({}), b"abc");
         assert_eq!(host.answer("release", json!({}), b"").u64("fh"), Some(9));
         assert_eq!(host.answer("release", json!({}), b"").u64("fh"), Some(7));
-        let (writer, _) = opening.join().unwrap().unwrap().unwrap();
+        let (writer, _) = opening.join().unwrap().unwrap();
         fs.write_local(layer(&fs), &local(&fs, writer), 0, b"X")
             .unwrap();
         let mut seen = [0u8; 3];
@@ -946,7 +981,14 @@ mod tests {
             return;
         }
         let (fs, mut host, _scratch) = layered(1 << 20);
-        let opening = on(&fs, |fs| fs.layered_open(layer(fs), "/w/a", libc::O_RDWR));
+        let opening = on(&fs, |fs| {
+            fs.layered_open(
+                layer(fs),
+                INodeNo(fs.lookup_ino("/w/a")),
+                "/w/a",
+                libc::O_RDWR,
+            )
+        });
         let read_only = json!({"a": {"m": 0o100444, "s": 3, "t": 1000.0}, "k": true});
         host.answer("getattr", read_only, b"");
         assert_eq!(opening.join().unwrap().unwrap_err(), Errno::EACCES);
@@ -980,6 +1022,25 @@ mod tests {
         local(&fs, reader).read_exact_at(&mut seen, 0).unwrap();
         assert_eq!(&seen, b"Xbc");
         assert_eq!(fs.st().opens[&reader].path, "/w/c");
+        host.idle();
+    }
+
+    #[test]
+    fn a_reader_whose_file_came_up_while_it_opened_reads_the_copy() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let unkept = json!({"a": {"m": 0o100644, "s": 3, "t": 1000.0}, "k": false});
+        let reading = on(&fs, |fs| {
+            let ino = INodeNo(fs.lookup_ino("/w/a"));
+            fs.layered_open(layer(fs), ino, "/w/a", libc::O_RDONLY)
+        });
+        host.answer("getattr", unkept, b"");
+        crate::upper::tests::create(&layer(&fs).upper, "a", b"Xbc");
+        host.answer("open", json!({"fh": 7}), b"");
+        assert_eq!(host.answer("release", json!({}), b"").u64("fh"), Some(7));
+        let (reader, _) = reading.join().unwrap().unwrap();
+        let mut seen = [0u8; 3];
+        local(&fs, reader).read_exact_at(&mut seen, 0).unwrap();
+        assert_eq!(&seen, b"Xbc");
         host.idle();
     }
 
