@@ -62,8 +62,8 @@ the file `/srv/files/reports/q1.csv`.
 
 ## Behavior
 
-- **Root boundary:** a path such as `../../etc/passwd` is rejected; every path
-  resolves inside `root`.
+- **Root boundary:** a path that leads outside `root`, such as
+  `../../etc/passwd`, is rejected.
 - **One mount per folder:** a second disk mount whose `root` resolves to a
   folder already mounted is refused; a folder inside one is fine.
 - **Folder versions:** a version is the folder's device, inode, change and
