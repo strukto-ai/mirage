@@ -14,6 +14,7 @@
 
 import { keepVersions } from '../../cache/file/io.ts'
 import { drainBudget, type FileCacheMixin } from '../../cache/file/mixin.ts'
+import { Unshared } from '../../cache/errors.ts'
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { type KeyHold, KeyLock } from '../../cache/lock.ts'
 import { KEPT_TTL } from '../../cache/staged/constants.ts'
@@ -291,13 +292,21 @@ function fitsReadAhead(entry: FileStat | null, batched: boolean): boolean {
 
 /**
  * The bytes a batch read answered for `virtual`, null when it left the file
- * out. Mirrors Python's `_answered`.
+ * out. A failed batch is `Unshared`: a read of the file that joined the
+ * read-ahead fetches its own, since the file's own read can succeed where the
+ * batch failed. Mirrors Python's `_answered`.
  */
-async function answered(
+export async function answered(
   batch: Promise<Map<string, Uint8Array>>,
   virtual: string,
 ): Promise<Uint8Array | null> {
-  return (await batch).get(virtual) ?? null
+  let answers: Map<string, Uint8Array>
+  try {
+    answers = await batch
+  } catch (err) {
+    throw new Unshared(`read-ahead batch failed: ${String(err)}`)
+  }
+  return answers.get(virtual) ?? null
 }
 
 /**
@@ -768,13 +777,14 @@ interface Call {
 
 /**
  * Answer a whole read another cold read of its file fetched as a warm hit is
- * answered: from memory, recorded with the token that read kept, so the
- * reader's session holds the version it read. Mirrors Python's `_joined`.
+ * answered: from memory, counting the window it asked for (`served`),
+ * recorded with the token that read kept, so the reader's session holds the
+ * version it read. Mirrors Python's `_joined`.
  */
-function joined(call: Call, data: Uint8Array, token: string | null): void {
-  memoryAnswered(call.report)
+function joined(call: Call, served: Uint8Array, token: string | null): void {
+  memoryAnswered(call.report, served.byteLength)
   call.readRecords = [
-    finishRecord('read', call.path.virtual, VFSName.RAM, data.byteLength, startOp(), {
+    finishRecord('read', call.path.virtual, VFSName.RAM, served.byteLength, startOp(), {
       fingerprint: token,
     }),
   ]
@@ -1965,6 +1975,9 @@ export class Dispatcher {
         const answers = new Promise<Map<string, Uint8Array>>((resolve) => {
           settle = resolve
         })
+        answers.catch((err: unknown) => {
+          console.debug(`read-ahead batch failed: ${String(err)}`)
+        })
         // Each fill takes its generation, and the place its records start,
         // before the one request goes out: a write landing while it runs
         // keeps none of it.
@@ -2622,8 +2635,9 @@ export class Dispatcher {
         { fresh: mount.read.policy === ReadPolicy.FRESH, signal: callerSignal() },
       )
       call.readRecords = records
+      const answer = await primed(stream, call.report, true, joined ? VFSName.RAM : null)
       if (joined) memoryAnswered(call.report)
-      return await primed(stream, call.report, true, joined ? VFSName.RAM : null)
+      return answer
     }
     const [source, records] = await open()
     call.readRecords = records
@@ -2983,7 +2997,7 @@ export class Dispatcher {
             {
               fresh: mount.read.policy === ReadPolicy.FRESH,
               joined: (data, token) => {
-                joined(call, data, token)
+                joined(call, whole ? data : sliceWindow(data, readOffset, readSize), token)
               },
             },
           ),

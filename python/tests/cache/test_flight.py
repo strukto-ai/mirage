@@ -75,12 +75,14 @@ async def test_a_late_reader_replays_what_is_buffered_and_the_file_is_kept():
 
 @pytest.mark.asyncio
 async def test_past_the_budget_it_takes_no_reader_and_keeps_nothing():
-    source = _Source(b"aa", b"bb")
+    chunks = [bytes([c]) * 2 for c in b"abcdefgh"]
+    source = _Source(*chunks)
     flight, kept, left = _flight(source, budget=3)
-    stream = flight.reader()
+    fast, slow = flight.reader(), flight.reader()
     for gate in source.gates:
         gate.set()
-    assert await _drain(stream) == b"aabb"
+    assert await _drain(fast) == b"".join(chunks)
+    assert await _drain(slow) == b"".join(chunks)
     assert kept == []
     assert left
     assert not flight.joinable

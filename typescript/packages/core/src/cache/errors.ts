@@ -18,8 +18,8 @@
  * `Unshared`.
  */
 export class Unshared extends Error {
-  constructor() {
-    super('cold read not shared')
+  constructor(message = 'cold read not shared') {
+    super(message)
     this.name = 'Unshared'
   }
 }

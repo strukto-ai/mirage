@@ -14,7 +14,7 @@
 
 import type { OpRecord } from '../observe/record.ts'
 import { closeQuietly } from '../io/stream.ts'
-import { abortable } from '../utils/abort.ts'
+import { abortable, makeAbortError } from '../utils/abort.ts'
 import { concat } from '../utils/bytes.ts'
 
 /** Opt-in sink for the debug lines a shared stream logs. */
@@ -70,6 +70,7 @@ export class StreamFlight {
   })
   private chunks: Uint8Array[] = []
   private base = 0
+  private freed = 0
   private size = 0
   private over = false
   private done = false
@@ -133,6 +134,10 @@ export class StreamFlight {
 
   private async next(me: number, signal?: AbortSignal): Promise<IteratorResult<Uint8Array>> {
     for (;;) {
+      if (signal?.aborted === true) {
+        await this.detach(me)
+        throw makeAbortError(signal)
+      }
       const at = this.at.get(me)
       if (at === undefined) return { done: true, value: undefined }
       const chunk = this.chunks[at - this.base]
@@ -195,10 +200,14 @@ export class StreamFlight {
 
   private trim(): void {
     if (!this.over || this.at.size === 0) return
-    const low = Math.min(...this.at.values())
-    if (low <= this.base) return
-    this.chunks = this.chunks.slice(low - this.base)
-    this.base = low
+    const low = Math.min(...this.at.values()) - this.base
+    for (let at = this.freed; at < low; at += 1) this.chunks[at] = new Uint8Array(0)
+    this.freed = Math.max(this.freed, low)
+    if (this.freed * 2 > this.chunks.length) {
+      this.chunks.splice(0, this.freed)
+      this.base += this.freed
+      this.freed = 0
+    }
   }
 
   /**

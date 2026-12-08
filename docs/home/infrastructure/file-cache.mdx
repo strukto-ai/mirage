@@ -7,8 +7,12 @@ icon: database
 The file cache keeps file content Mirage has read, so a second read is served
 without asking the backend again. A workspace has none until it sets `cache`:
 without the key, every read asks the backend. Reads of one file that miss the
-cache at the same time, in one process, share one backend request; a streamed
-read joins one only while the bytes it has passed stay within `max_drain_bytes`.
+cache at the same time, in one process, can share one backend request: a whole
+read joins a whole read in progress, and a streamed read joins a stream in
+progress while the bytes it has passed stay within `max_drain_bytes`. Under the
+`fresh` read policy a read joins only a request sent after its command started,
+and on a TypeScript host without async context isolation streamed reads do not
+join.
 
 | `type` | Keeps it | Keys |
 | --- | --- | --- |

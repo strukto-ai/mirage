@@ -100,6 +100,7 @@ class StreamFlight:
         self._leave = leave
         self._chunks: list[bytes] = []
         self._base = 0
+        self._freed = 0
         self._size = 0
         self._over = False
         self._done = False
@@ -213,10 +214,14 @@ class StreamFlight:
     def _trim(self) -> None:
         if not self._over or not self._at:
             return
-        low = min(self._at.values())
-        if low > self._base:
-            del self._chunks[: low - self._base]
-            self._base = low
+        low = min(self._at.values()) - self._base
+        for at in range(self._freed, low):
+            self._chunks[at] = b""
+        self._freed = max(self._freed, low)
+        if self._freed * 2 > len(self._chunks):
+            del self._chunks[: self._freed]
+            self._base += self._freed
+            self._freed = 0
 
     def _notify(self) -> None:
         moved, self._moved = self._moved, asyncio.Event()

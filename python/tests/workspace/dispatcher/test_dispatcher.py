@@ -26,6 +26,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from mirage.cache.errors import Unshared
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.cache.index.scope import command_scope
@@ -102,7 +103,11 @@ from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import VfsCall
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.constants import POLICY_WRITE_OPS
-from mirage.workspace.dispatcher.dispatcher import Dispatcher, _MountChannel
+from mirage.workspace.dispatcher.dispatcher import (
+    Dispatcher,
+    _answered,
+    _MountChannel,
+)
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.spec import Mount
@@ -2860,6 +2865,80 @@ async def test_a_cold_read_tells_the_cache_its_mount_read_policy(policy):
         stream, _ = await ws.dispatch("read", TAPE, stream=True)
         await _drain(stream)
         assert told == [policy is ReadPolicy.FRESH] * 2
+
+
+class _FailingTape(_HeldTape):
+    """A held Tape whose stream fails before its first chunk."""
+
+    async def _pulled(self, data: bytes) -> AsyncIterator[bytes]:
+        raise OSError("tape snapped")
+        yield data
+
+
+def _staged_tape(tape: Tape) -> Workspace:
+    return Workspace(
+        {
+            "/tape/": Mount(
+                tape, mode=MountMode.WRITE, write=WritePolicy.STAGED
+            )
+        },
+        mode=MountMode.WRITE,
+        cache=CacheConfig(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_joined_ranged_read_counts_the_window_it_asked_for():
+    tape = _HeldTape()
+    with _staged_tape(tape) as ws:
+        seen = _observed(ws)
+        reports = [OpReport(), OpReport()]
+        reads = [
+            asyncio.ensure_future(
+                ws.dispatch("read", TAPE, report=reports[0])
+            ),
+            asyncio.ensure_future(
+                ws.dispatch("read", TAPE, offset=1, size=3, report=reports[1])
+            ),
+        ]
+        for _ in range(20):
+            await asyncio.sleep(0)
+        tape.gate.set()
+        got = await asyncio.gather(*reads)
+        assert [data for data, _ in got] == [b"0123456789" * 5, b"123"]
+        assert tape.reads == 1
+        assert (reports[1].source, reports[1].bytes) == ("ram", 3)
+        assert [rec.bytes for rec in seen if rec.source == "ram"] == [3]
+
+
+@pytest.mark.asyncio
+async def test_a_joined_stream_that_fails_before_its_first_chunk_reports_nothing():
+    tape = _FailingTape()
+    with _staged_tape(tape) as ws:
+        reports = [OpReport(), OpReport()]
+        reads = [
+            asyncio.ensure_future(
+                ws.dispatch("read", TAPE, stream=True, report=report)
+            )
+            for report in reports
+        ]
+        for _ in range(20):
+            await asyncio.sleep(0)
+        tape.gate.set()
+        got = await asyncio.gather(*reads, return_exceptions=True)
+        assert all(isinstance(error, OSError) for error in got)
+        assert tape.reads == 1
+        assert [report.completed for report in reports] == [False, False]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_ahead_batch_is_not_shared():
+    batch: asyncio.Future[dict[str, bytes]] = (
+        asyncio.get_running_loop().create_future()
+    )
+    batch.set_exception(OSError("batch down"))
+    with pytest.raises(Unshared):
+        await _answered(batch, "/tape/a.txt")
 
 
 @pytest.mark.asyncio

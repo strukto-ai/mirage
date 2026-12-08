@@ -33,6 +33,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Literal, cast, overload
 
+from mirage.cache.errors import Unshared
 from mirage.cache.file import io as cache_io
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index.ram import ListingCheckStore
@@ -510,14 +511,20 @@ async def _answered(
     batch: Awaitable[dict[str, bytes]], virtual: str
 ) -> bytes | None:
     """The bytes a batch read answered for ``virtual``, None when it left
-    the file out.
+    the file out. A failed batch is ``Unshared``: a read of the file that
+    joined the read-ahead fetches its own, since the file's own read can
+    succeed where the batch failed.
 
     Args:
         batch (Awaitable[dict[str, bytes]]): the batch read, shared by
             every file it was asked for.
         virtual (str): the file's virtual path.
     """
-    return (await batch).get(virtual)
+    try:
+        answers = await batch
+    except Exception as exc:
+        raise Unshared(f"read-ahead batch failed: {exc}") from exc
+    return answers.get(virtual)
 
 
 async def _is_directory(mount: MountEntry, path: PathSpec) -> bool:
@@ -1067,21 +1074,23 @@ class _Call:
 
 def _joined(call: _Call, data: bytes, token: str | None) -> None:
     """Answer a whole read another cold read of its file fetched as a
-    warm hit is answered: from memory, recorded with the token that read
-    kept, so the reader's session holds the version it read.
+    warm hit is answered: from memory, counting the window it asked for,
+    recorded with the token that read kept, so the reader's session holds
+    the version it read.
 
     Args:
         call (_Call): the read that joined.
-        data (bytes): the bytes the other read fetched.
+        data (bytes): the whole file the other read fetched.
         token (str | None): the token it kept them with.
     """
-    _memory_answered(call.report)
+    moved = len(slice_window(data, *call.window))
+    _memory_answered(call.report, moved)
     call.read_records = [
         finish_record(
             "read",
             call.path.virtual,
             VFSName.RAM,
-            len(data),
+            moved,
             start_op(),
             fingerprint=token,
         )
@@ -2314,7 +2323,9 @@ class Dispatcher:
                                 )
                             )
                         except Exception as exc:
+                            logger.debug("read-ahead batch failed: %s", exc)
                             answers.set_exception(exc)
+                            answers.exception()
                     for failure in await asyncio.gather(
                         *fills, return_exceptions=True
                     ):
@@ -3433,11 +3444,12 @@ class Dispatcher:
                 keep=lambda: not call.renders_read(mount),
                 fresh=mount.read.policy is ReadPolicy.FRESH,
             )
-            if joined:
-                _memory_answered(call.report)
-            return await _primed(
+            primed = await _primed(
                 stream, call.report, source=VFSName.RAM if joined else None
             )
+            if joined:
+                _memory_answered(call.report)
+            return primed
         stream, call.read_records = opener()
         pipe = mount.live_pipe(call.path.virtual)
         if pipe is not None:

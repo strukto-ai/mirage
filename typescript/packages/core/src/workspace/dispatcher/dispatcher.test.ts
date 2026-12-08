@@ -34,7 +34,8 @@ import {
 } from '../../observe/context.ts'
 import { MountEntry } from '../mount/mount.ts'
 import { Mount } from '../mount/spec.ts'
-import { Dispatcher } from './dispatcher.ts'
+import { Unshared } from '../../cache/errors.ts'
+import { answered, Dispatcher } from './dispatcher.ts'
 import type { ReadBatch } from './read_batch.ts'
 import { BatchedRAM, HeldRAM, dispatched, render } from '../../test-utils.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
@@ -2236,6 +2237,108 @@ describe('concurrent cold reads of one file', () => {
     } finally {
       await ws.close()
     }
+  })
+
+  const gated = (): { gate: Promise<void>; open: () => void } => {
+    let open = (): void => undefined
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    return { gate, open }
+  }
+  const counted = <F extends (...args: never[]) => unknown>(
+    fn: F,
+    want: number,
+  ): { spy: F; entered: Promise<void> } => {
+    let seen = 0
+    let all = (): void => undefined
+    const entered = new Promise<void>((resolve) => {
+      all = resolve
+    })
+    const spy = ((...args: Parameters<F>) => {
+      seen += 1
+      if (seen === want) all()
+      return fn(...args)
+    }) as F
+    return { spy, entered }
+  }
+
+  it('count the window a joined ranged read asked for', async () => {
+    const { gate, open } = gated()
+    class HeldTape extends RecordedTape {
+      override async read(path: PathSpec): Promise<ByteSource> {
+        const stream = await super.read(path)
+        await gate
+        return stream
+      }
+    }
+    const tape = new HeldTape()
+    const ws = staged(tape)
+    try {
+      const seen = observed(ws)
+      const manager = ws.namespace.mountFor(TAPE).cacheManager
+      if (manager === null) throw new Error('no cache manager')
+      const { spy, entered } = counted(manager.fill.bind(manager), 2)
+      manager.fill = spy
+      const dispatch = dispatcherOf(ws)
+      const reports = [new OpReport(), new OpReport()]
+      const reads = [
+        dispatch('read', PathSpec.fromStrPath(TAPE), [], {}, reports[0]),
+        dispatch('read', PathSpec.fromStrPath(TAPE), [], { offset: 1, size: 3 }, reports[1]),
+      ]
+      await entered
+      open()
+      const got = await Promise.all(reads)
+      expect(got.map(([data]) => DEC.decode(data as Uint8Array))).toEqual([WHOLE, '123'])
+      expect(tape.reads).toBe(1)
+      expect([reports[1]?.source, reports[1]?.bytes]).toEqual([VFSName.RAM, 3])
+      expect(seen.filter((rec) => rec.source === VFSName.RAM).map((rec) => rec.bytes)).toEqual([3])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('report nothing for a joined stream that fails before its first chunk', async () => {
+    const { gate, open } = gated()
+    async function* snapped(): AsyncIterable<Uint8Array> {
+      await Promise.resolve()
+      yield* []
+      throw new Error('tape snapped')
+    }
+    class FailingTape extends Tape {
+      override async read(): Promise<ByteSource> {
+        this.reads += 1
+        await gate
+        return snapped()
+      }
+    }
+    const tape = new FailingTape()
+    const ws = staged(tape)
+    try {
+      const manager = ws.namespace.mountFor(TAPE).cacheManager
+      if (manager === null) throw new Error('no cache manager')
+      const { spy, entered } = counted(manager.fillStream.bind(manager), 2)
+      manager.fillStream = spy
+      const dispatch = dispatcherOf(ws)
+      const reports = [new OpReport(), new OpReport()]
+      const reads = reports.map((report) =>
+        dispatch('read', PathSpec.fromStrPath(TAPE), [], { stream: true }, report),
+      )
+      await entered
+      open()
+      const got = await Promise.allSettled(reads)
+      expect(got.map((outcome) => outcome.status)).toEqual(['rejected', 'rejected'])
+      expect(tape.reads).toBe(1)
+      expect(reports.map((report) => report.completed)).toEqual([false, false])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('do not share a failed read-ahead batch', async () => {
+    await expect(
+      answered(Promise.reject(new Error('batch down')), '/tape/a.txt'),
+    ).rejects.toBeInstanceOf(Unshared)
   })
 })
 

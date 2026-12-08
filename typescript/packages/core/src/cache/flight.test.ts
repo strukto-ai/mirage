@@ -20,6 +20,7 @@ const dec = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
 
 class Source {
   closed = false
+  started = false
   private readonly opens: (() => void)[] = []
   private readonly gates: Promise<void>[]
 
@@ -37,6 +38,7 @@ class Source {
   }
 
   async *pull(): AsyncGenerator<Uint8Array> {
+    this.started = true
     try {
       for (const [index, chunk] of this.chunks.entries()) {
         await this.gates[index]
@@ -94,14 +96,28 @@ describe('StreamFlight', () => {
   })
 
   it('past the budget takes no reader and keeps nothing', async () => {
-    const source = new Source(['aa', 'bb'])
+    const chunks = ['aa', 'bb', 'cc', 'dd', 'ee', 'ff', 'gg', 'hh']
+    const source = new Source(chunks)
     const { flight: shared, kept, left } = flight(source, 3)
-    const stream = shared.reader()
-    source.open(0)
-    source.open(1)
-    expect(await drain(stream)).toBe('aabb')
+    const fast = shared.reader()
+    const slow = shared.reader()
+    chunks.forEach((_, index) => {
+      source.open(index)
+    })
+    expect(await drain(fast)).toBe(chunks.join(''))
+    expect(await drain(slow)).toBe(chunks.join(''))
     expect(kept).toEqual([])
     expect(left.length).toBeGreaterThan(0)
+    expect(shared.joinable).toBe(false)
+  })
+
+  it('ends an aborted reader before it pulls', async () => {
+    const source = new Source(['a'])
+    const { flight: shared } = flight(source)
+    const stop = new AbortController()
+    stop.abort()
+    await expect(shared.reader(stop.signal).next()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(source.started).toBe(false)
     expect(shared.joinable).toBe(false)
   })
 
