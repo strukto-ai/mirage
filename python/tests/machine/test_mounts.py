@@ -1079,6 +1079,30 @@ async def test_ssh_serves_a_prefix_again_once_an_unsized_mount_joins_it():
 
 
 @pytest.mark.asyncio
+async def test_a_never_mount_replaced_at_its_prefix_is_served_again(tmp_path):
+    # The server keeps the replaced mount's upper layer and changes, so
+    # the new mount's writes would stay on the machine.
+    sandbox = FakeMachine("mirage")
+    ws = Workspace(
+        {
+            "/": RAMVFS(),
+            "/notes": Mount(SqlVFS(path=str(tmp_path / "n.db")), sync="never"),
+        },
+        mode=MountMode.WRITE,
+        **on(sandbox),
+    )
+    assert (await ws.shell("python3 job.py")).exit_code == 0
+    assert served(sandbox) == ["/notes"]
+    await ws.unmount("/notes")
+    ws.add_mount("/notes", RAMVFS(), MountMode.WRITE)
+    assert (await ws.shell("python3 job.py")).exit_code == 0
+    assert served(sandbox) == ["/notes", "/notes"]
+    assert (await ws.shell("python3 job.py")).exit_code == 0
+    assert served(sandbox) == ["/notes", "/notes"]
+    await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_ssh_serves_a_directory_mounted_where_a_file_was():
     sandbox = FakeMachine("ssh")
     ws = workspace(sandbox)

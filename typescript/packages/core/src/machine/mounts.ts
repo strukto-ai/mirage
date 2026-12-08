@@ -26,6 +26,7 @@ import { abortable, mergeSignals } from '../utils/abort.ts'
 import { runDetached } from '../utils/async_context.ts'
 import { SERVED_BY } from '../mount/changes.ts'
 import type { ServedPrefix, UpperServe } from '../mount/types.ts'
+import type { MachineChanges } from './sync/upper.ts'
 import { ruleTable } from '../rs/policy.ts'
 import { FileType } from '../types.ts'
 import { readerOf, type Files } from '../workspace/files.ts'
@@ -627,6 +628,10 @@ export class MachineMounts {
   // Whether each prefix sshfs serves held only mounts that size their files
   // when it was served: its options are fixed from then on.
   private readonly sized = new Map<string, boolean>()
+  // The machine changes each prefix's mount kept when it was served, null
+  // for a mount that is not `sync: never`: a mount replaced at the same
+  // prefix is served again.
+  private readonly changes = new Map<string, MachineChanges | null>()
   private lock: Promise<unknown> = Promise.resolve()
   private readonly random = `${SSHFS_SOURCE_PREFIX}${crypto.randomUUID().replaceAll('-', '')}`
   private name = this.random
@@ -1149,10 +1154,14 @@ export class MachineMounts {
     const resized = [...this.served.keys()].filter(
       (p) => this.sized.has(p) && this.sized.get(p) !== sizesKnown(files, p),
     )
+    const replaced = [...this.served.keys()].filter(
+      (p) => (this.changes.get(p) ?? null) !== (binding.machineChanges?.(p) ?? null),
+    )
     if (
       this.seen === seen &&
       ended.length === 0 &&
       resized.length === 0 &&
+      replaced.length === 0 &&
       (this.servesAll || ruled.size === 0)
     ) {
       return null
@@ -1200,7 +1209,8 @@ export class MachineMounts {
       }
     }
     const dropped = [...this.served.keys()].filter(
-      (p) => !wanted.includes(p) || ended.includes(p) || resized.includes(p),
+      (p) =>
+        !wanted.includes(p) || ended.includes(p) || resized.includes(p) || replaced.includes(p),
     )
     for (const prefix of dropped) await this.drop(prefix, present, signal)
     // What a drop unmounted is gone from the machine: a prefix served again
@@ -1229,6 +1239,7 @@ export class MachineMounts {
       }
       try {
         for (const prefix of fresh) {
+          this.changes.set(prefix, uppers.get(prefix)?.changes ?? null)
           await this.serve(
             make(files, session, (op) => this.lend(op), {
               prefix,
@@ -1600,6 +1611,7 @@ export class MachineMounts {
     this.served.delete(prefix)
     this.under.delete(prefix)
     this.sized.delete(prefix)
+    this.changes.delete(prefix)
     const onTop = present.get(prefix)?.[0] === entry.source
     if (onTop) this.detach.set(prefix, entry.source)
     if (entry.cut) await this.killCut(prefix, signal)

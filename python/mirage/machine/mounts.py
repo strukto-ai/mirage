@@ -65,6 +65,7 @@ from mirage.machine.constants import (
     machine_dir_line,
     mount_field,
 )
+from mirage.machine.sync.upper import MachineChanges
 from mirage.machine.types import MachinePipe, MountType, Transport
 from mirage.mount.changes import SERVED_BY
 from mirage.mount.types import ServedPrefix, UpperServe
@@ -731,6 +732,10 @@ class MachineMounts:
         # Whether each prefix sshfs serves held only mounts that size their
         # files when it was served: its options are fixed from then on.
         self._sized: dict[str, bool] = {}
+        # The machine changes each prefix's mount kept when it was served,
+        # None for a mount that is not ``sync: never``: a mount replaced at
+        # the same prefix is served again.
+        self._changes: dict[str, MachineChanges | None] = {}
         self._lock = asyncio.Lock()
         # Each kill of the sshfs of a server that ended, until it has run.
         self._kills: set[asyncio.Task[bool]] = set()
@@ -1326,10 +1331,17 @@ class MachineMounts:
             for p in self._served
             if p in self._sized and self._sized[p] != sizes_known(files, p)
         ]
+        find = binding.machine_changes
+        replaced = [
+            p
+            for p in self._served
+            if self._changes.get(p) is not (find(p) if find else None)
+        ]
         if (
             self._seen == (frozenset(every), visible)
             and not ended
             and not resized
+            and not replaced
             and (self._serves_all or not ruled)
         ):
             return None
@@ -1387,7 +1399,7 @@ class MachineMounts:
         dropped = [
             p
             for p in self._served
-            if p not in wanted or p in ended or p in resized
+            if p not in wanted or p in ended or p in resized or p in replaced
         ]
         for prefix in dropped:
             await self._drop(prefix, present)
@@ -1421,6 +1433,8 @@ class MachineMounts:
                 )
             try:
                 for prefix in new:
+                    upper = uppers[prefix]
+                    self._changes[prefix] = upper.changes if upper else None
                     await self._serve(
                         server(files, session, self._lend)
                         if ssh
@@ -1898,6 +1912,7 @@ class MachineMounts:
         pipe, task, _, source = self._served.pop(prefix)
         self._under.pop(prefix, None)
         self._sized.pop(prefix, None)
+        self._changes.pop(prefix, None)
         cut = source in self._cut
         on_top = present.get(prefix, ("", ""))[0] == source
         if on_top:

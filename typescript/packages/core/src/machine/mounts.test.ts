@@ -1228,6 +1228,31 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
+  it('serves a never mount replaced at its prefix again', async () => {
+    // The server keeps the replaced mount's upper layer and changes, so the
+    // new mount's writes would stay on the machine.
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-never-'))
+    const sandbox = new FakeMachine('mirage')
+    const vfs = new SqlVFS(fileDriver(join(dir, 'n.db')), { ownsDriver: true })
+    const ws = new Workspace(
+      { '/': new RAMVFS(), '/notes': new Mount(vfs, { sync: 'never' }) },
+      { mode: MountMode.WRITE, ...on(sandbox) },
+    )
+    try {
+      expect((await ws.shell('python3 job.py')).exitCode).toBe(0)
+      expect(sandbox.served()).toEqual(['/notes'])
+      await ws.unmount('/notes')
+      ws.addMount('/notes', new RAMVFS(), MountMode.WRITE)
+      expect((await ws.shell('python3 job.py')).exitCode).toBe(0)
+      expect(sandbox.served()).toEqual(['/notes', '/notes'])
+      expect((await ws.shell('python3 job.py')).exitCode).toBe(0)
+      expect(sandbox.served()).toEqual(['/notes', '/notes'])
+    } finally {
+      await ws.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('serves a directory mounted where a file was', async () => {
     const sandbox = new FakeMachine('ssh')
     const ws = workspace(sandbox)
