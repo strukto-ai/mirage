@@ -2330,7 +2330,16 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::ENOENT);
         };
         if let Some(layer) = &self.layer {
-            return match self.layered_setattr(layer, &path, mode, size, atime, mtime) {
+            let local = open.as_ref().and_then(|o| o.local.clone());
+            return match self.layered_setattr(
+                layer,
+                &path,
+                local.as_deref(),
+                mode,
+                size,
+                atime,
+                mtime,
+            ) {
                 Ok(attrs) => reply.attr(&ttl(&attrs), &self.attr(ino.0, &attrs)),
                 Err(err) => reply.error(err),
             };

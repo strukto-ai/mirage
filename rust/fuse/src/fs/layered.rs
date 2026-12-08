@@ -1,6 +1,7 @@
 use super::*;
 use crate::upper::{Step, View, merge, relative};
 use std::fs::{File, OpenOptions};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
 
 impl MirageFs {
@@ -555,16 +556,43 @@ impl MirageFs {
     }
 
     /// Change `path`'s mode, size or times in the upper layer, bringing the
-    /// store's entry up first.
+    /// store's entry up first; or those of the upper file open as `local`,
+    /// whatever name it has now.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn layered_setattr(
         &self,
         layer: &Layer,
         path: &str,
+        local: Option<&File>,
         mode: Option<u32>,
         size: Option<u64>,
         atime: Option<TimeOrNow>,
         mtime: Option<TimeOrNow>,
     ) -> Result<Attrs, Errno> {
+        if let Some(file) = local {
+            if let Some(mode) = mode {
+                file.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777))
+                    .map_err(os)?;
+            }
+            if let Some(size) = size {
+                let before = file.metadata().map_err(os)?.len();
+                layer
+                    .upper
+                    .quota
+                    .reserve(size as i64 - before as i64, 0)
+                    .map_err(os)?;
+                file.set_len(size).map_err(os)?;
+                self.rewritten(path, |_| None);
+            }
+            if atime.is_some() || mtime.is_some() {
+                let times = times(pick(atime), pick(mtime));
+                if unsafe { libc::futimens(file.as_raw_fd(), times.as_ptr()) } != 0 {
+                    return Err(os(std::io::Error::last_os_error()));
+                }
+            }
+            self.changed(path);
+            return Ok(attrs_of(&file.metadata().map_err(os)?));
+        }
         let _held = layer.hold(&[path]);
         let (attrs, view) = self.merged(layer, path)?;
         self.mark(layer, &[path])?;
@@ -598,10 +626,6 @@ impl MirageFs {
             self.rewritten(path, |_| None);
         }
         if atime.is_some() || mtime.is_some() {
-            let pick = |t: Option<TimeOrNow>| match t {
-                None => None,
-                Some(t) => ms(t).as_f64(),
-            };
             set_times_opt(&at, pick(atime), pick(mtime))?;
         }
         self.changed(path);
@@ -637,7 +661,14 @@ fn set_times(at: &Path, atime: f64, mtime: f64) -> Result<(), Errno> {
     set_times_opt(at, Some(atime), Some(mtime))
 }
 
-fn set_times_opt(at: &Path, atime: Option<f64>, mtime: Option<f64>) -> Result<(), Errno> {
+/// A time a setattr asks for, in milliseconds since the epoch.
+fn pick(time: Option<TimeOrNow>) -> Option<f64> {
+    time.and_then(|t| ms(t).as_f64())
+}
+
+/// Access and modification times, in milliseconds since the epoch, as
+/// utimensat and futimens take them: None leaves one as it is.
+fn times(atime: Option<f64>, mtime: Option<f64>) -> [libc::timespec; 2] {
     let spec = |t: Option<f64>| match t {
         None => libc::timespec {
             tv_sec: 0,
@@ -648,7 +679,11 @@ fn set_times_opt(at: &Path, atime: Option<f64>, mtime: Option<f64>) -> Result<()
             tv_nsec: ((ms.rem_euclid(1000.0)) * 1e6) as _,
         },
     };
-    let times = [spec(atime), spec(mtime)];
+    [spec(atime), spec(mtime)]
+}
+
+fn set_times_opt(at: &Path, atime: Option<f64>, mtime: Option<f64>) -> Result<(), Errno> {
+    let times = times(atime, mtime);
     let path =
         std::ffi::CString::new(at.as_os_str().as_encoded_bytes()).map_err(|_| Errno::EINVAL)?;
     let done = unsafe {
@@ -1011,6 +1046,37 @@ mod tests {
         assert!(fs.st().opens[&fh].local.is_none());
         host.idle();
         assert!(!layer(&fs).upper.nonempty().unwrap());
+    }
+
+    #[test]
+    fn a_handle_truncates_its_own_file_after_its_name_is_taken() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let create = |fs: &Arc<MirageFs>| {
+            on(fs, |fs| {
+                fs.layered_create(layer(fs), "/w/a", 0o644, libc::O_CREAT | libc::O_RDWR)
+            })
+        };
+        let creating = create(&fs);
+        host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/a"]), b"");
+        let (_, _, fh, _) = creating.join().unwrap().unwrap();
+        let old = local(&fs, fh);
+        fs.write_local(layer(&fs), &old, 0, b"old").unwrap();
+        let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/a", false));
+        host.answer("getattr", missing(), b"");
+        removing.join().unwrap().unwrap();
+        let creating = create(&fs);
+        host.answer("getattr", missing(), b"");
+        let (_, _, fh, _) = creating.join().unwrap().unwrap();
+        fs.write_local(layer(&fs), &local(&fs, fh), 0, b"new")
+            .unwrap();
+        let attrs = fs
+            .layered_setattr(layer(&fs), "/w/a", Some(&old), None, Some(0), None, None)
+            .unwrap();
+        assert_eq!(attrs.size, 0);
+        assert_eq!(old.metadata().unwrap().len(), 0);
+        assert_eq!(std::fs::read(layer(&fs).upper.tree("a")).unwrap(), b"new");
+        host.idle();
     }
 
     #[test]
