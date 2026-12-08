@@ -135,7 +135,7 @@ impl MirageFs {
             View::Lower => self.stat(&dir)?,
             _ => return Ok(()),
         };
-        if writable(&attrs) {
+        if allows(&attrs, 0o300) {
             Ok(())
         } else {
             Err(Errno::EACCES)
@@ -338,7 +338,8 @@ impl MirageFs {
             View::Lower => true,
             _ => return Err(Errno::ENOENT),
         };
-        if crossed && !writable(&attrs) {
+        let reads = flags & libc::O_ACCMODE != libc::O_WRONLY;
+        if crossed && !(allows(&attrs, 0o200) && (!reads || allows(&attrs, 0o400))) {
             return Err(Errno::EACCES);
         }
         if writes {
@@ -348,7 +349,7 @@ impl MirageFs {
             self.bring_up(layer, path, &attrs, truncate)?;
         }
         let file = OpenOptions::new()
-            .read(flags & libc::O_ACCMODE != libc::O_WRONLY)
+            .read(reads)
             .write(flags & libc::O_ACCMODE != libc::O_RDONLY || truncate)
             .custom_flags(libc::O_NOFOLLOW)
             .open(layer.upper.tree(&self.rel(path)?))
@@ -678,7 +679,7 @@ impl MirageFs {
         }
         let _held = layer.hold(&[path]);
         let (attrs, view) = self.merged(layer, path)?;
-        if size.is_some() && !matches!(view, View::Upper { .. }) && !writable(&attrs) {
+        if size.is_some() && !matches!(view, View::Upper { .. }) && !allows(&attrs, 0o200) {
             return Err(Errno::EACCES);
         }
         self.mark(layer, &[path])?;
@@ -747,10 +748,11 @@ fn set_times(at: &Path, atime: f64, mtime: f64) -> Result<(), Errno> {
     set_times_opt(at, Some(atime), Some(mtime))
 }
 
-/// Whether this process may write the store's entry with `attrs`, which
-/// the mount shows as its own: as its upper copy will let it.
-fn writable(attrs: &Attrs) -> bool {
-    attrs.mode & 0o200 != 0 || unsafe { libc::geteuid() } == 0
+/// Whether this process may use the store's entry with `attrs`, which the
+/// mount shows as its own, as the owner `bits` say: as its upper copy
+/// will let it.
+fn allows(attrs: &Attrs, bits: u32) -> bool {
+    attrs.mode & bits == bits || unsafe { libc::geteuid() } == 0
 }
 
 /// A time a setattr asks for, in milliseconds since the epoch.
@@ -1020,10 +1022,13 @@ mod tests {
                 )
             })
         };
-        let opening = truncating(&fs, "/w/a");
-        let read_only = json!({"a": {"m": 0o100444, "s": 3, "t": 1000.0}, "k": true});
-        host.answer("getattr", read_only, b"");
-        assert_eq!(opening.join().unwrap().unwrap_err(), Errno::EACCES);
+        for (path, mode) in [("/w/a", 0o100444), ("/w/c", 0o100200)] {
+            let opening = truncating(&fs, path);
+            let shut = json!({"a": {"m": mode, "s": 3, "t": 1000.0}, "k": true});
+            host.answer("getattr", shut, b"");
+            assert_eq!(opening.join().unwrap().unwrap_err(), Errno::EACCES);
+        }
+        assert!(!layer(&fs).upper.nonempty().unwrap());
         let creating = on(&fs, |fs| {
             fs.layered_create(layer(fs), "/w/b", 0o644, libc::O_CREAT | libc::O_RDWR)
         });
@@ -1206,6 +1211,11 @@ mod tests {
                 & 0o777
         };
         assert_eq!((mode("ro"), mode("ro/sub")), (0o555, 0o755));
+        let unsearchable = json!({"a": {"m": 0o040600, "t": 1000.0}, "k": true});
+        let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/hid/f", false));
+        host.answer("getattr", file(3), b"");
+        host.answer("getattr", unsearchable, b"");
+        assert_eq!(removing.join().unwrap().unwrap_err(), Errno::EACCES);
         assert!(layer(&fs).upper.tree("ro/sub/n").is_file());
         host.idle();
     }

@@ -434,15 +434,15 @@ impl Upper {
     /// there stays as it is.
     pub fn make_folder(&self, rel: &str, mode: u32) -> io::Result<()> {
         let at = self.tree(rel);
-        let above = at.parent().unwrap_or(&at).to_path_buf();
-        let made = despite_modes(&[above], None, || {
-            fs::DirBuilder::new().mode(mode & 0o7777).create(&at)
-        });
-        match made {
+        let _namespace = locked(&self.namespace);
+        despite_modes(&above(&self.dir, &at), None, || match fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&at)
+        {
+            Ok(()) => fs::set_permissions(&at, fs::Permissions::from_mode(mode & 0o7777)),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
             Err(err) => Err(err),
-            Ok(()) => fs::set_permissions(&at, fs::Permissions::from_mode(mode & 0o7777)),
-        }
+        })
     }
 
     /// Where `path` sits under `tree/`.
@@ -759,9 +759,8 @@ fn apply(dir: &Path, step: &Step) -> io::Result<()> {
             tree.join(path)
         }
     };
-    let above = |at: &Path| at.parent().unwrap_or(at).to_path_buf();
     let found = |at: &Path| {
-        despite_modes(&[above(at)], None, || match fs::symlink_metadata(at) {
+        despite_modes(&above(dir, at), None, || match fs::symlink_metadata(at) {
             Ok(meta) => Ok(Some(meta)),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
@@ -771,14 +770,17 @@ fn apply(dir: &Path, step: &Step) -> io::Result<()> {
         Step::Place { staged, path } => {
             let (from, to) = (dir.join(WORK).join(staged), tree(path));
             if found(&from)?.is_some() {
-                let dirs = [above(&to), from.clone()];
+                let mut dirs = above(dir, &to);
+                dirs.push(from.clone());
                 despite_modes(&dirs, Some((&from, &to)), || fs::rename(&from, &to))?;
             }
         }
         Step::Move { from, to } => {
             let (from, to) = (tree(from), tree(to));
             if found(&from)?.is_some() {
-                let dirs = [above(&from), above(&to), from.clone()];
+                let mut dirs = above(dir, &from);
+                dirs.extend(above(dir, &to));
+                dirs.push(from.clone());
                 despite_modes(&dirs, Some((&from, &to)), || fs::rename(&from, &to))?;
             }
         }
@@ -786,9 +788,9 @@ fn apply(dir: &Path, step: &Step) -> io::Result<()> {
             let at = tree(path);
             match found(&at)? {
                 Some(meta) if meta.is_dir() => {
-                    despite_modes(&[above(&at)], None, || remove_all(&at))?
+                    despite_modes(&above(dir, &at), None, || remove_all(&at))?
                 }
-                Some(_) => despite_modes(&[above(&at)], None, || fs::remove_file(&at))?,
+                Some(_) => despite_modes(&above(dir, &at), None, || fs::remove_file(&at))?,
                 None => {}
             }
         }
@@ -810,9 +812,23 @@ fn empty(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The folders from `tree/` in the layer folder `dir` down to the one
+/// that holds `at`, whose modes a change at `at` must get past.
+fn above(dir: &Path, at: &Path) -> Vec<PathBuf> {
+    let tree = dir.join(TREE);
+    let mut dirs: Vec<PathBuf> = at
+        .ancestors()
+        .skip(1)
+        .take_while(|up| up.starts_with(&tree))
+        .map(Path::to_path_buf)
+        .collect();
+    dirs.reverse();
+    dirs
+}
+
 /// Run `change`, a listing, rename or removal under `tree/`. When a
 /// folder's mode, which the machine sets, refuses this process, run it
-/// again with the folders `dirs`, outermost first, opened to it in turn,
+/// again with the folders `dirs` opened to it in turn, outermost first,
 /// then give each its mode back: at `moved`'s second path for the one a
 /// rename moved there.
 fn despite_modes<T>(
@@ -824,9 +840,13 @@ fn despite_modes<T>(
         Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {}
         done => return done,
     }
+    let mut dirs = dirs.to_vec();
+    dirs.sort();
+    dirs.dedup();
+    dirs.sort_by_key(|dir| dir.components().count());
     let mut modes = Vec::new();
     let mut opened = Ok(());
-    for dir in dirs {
+    for dir in &dirs {
         let Some(meta) = fs::symlink_metadata(dir).ok().filter(|meta| meta.is_dir()) else {
             continue;
         };
@@ -1136,6 +1156,33 @@ pub(crate) mod tests {
         assert_eq!(mode("d"), 0);
         assert_eq!(mode("moved"), 0o555);
         fs::set_permissions(upper.tree("d"), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_step_gets_past_every_folder_the_machine_shut_above_it() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let scratch = Scratch::new();
+        let upper = opened(&scratch);
+        mkdir(&upper, "d", false);
+        mkdir(&upper, "d/sub", false);
+        create(&upper, "d/sub/f", b"abc");
+        fs::set_permissions(upper.tree("d/sub"), fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(upper.tree("d"), fs::Permissions::from_mode(0o000)).unwrap();
+        upper
+            .commit(vec![Step::Move {
+                from: "d/sub/f".into(),
+                to: "d/f".into(),
+            }])
+            .unwrap();
+        upper.make_folder("d/made", 0o750).unwrap();
+        let mode = |at: &str| fs::metadata(upper.tree(at)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode("d"), 0);
+        fs::set_permissions(upper.tree("d"), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(mode("d/sub"), 0o555);
+        assert_eq!(mode("d/made"), 0o750);
+        assert_eq!(fs::read(upper.tree("d/f")).unwrap(), b"abc");
     }
 
     #[test]

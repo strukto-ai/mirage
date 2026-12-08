@@ -159,8 +159,7 @@ const CAPS: &[&str] = &[];
 
 /// Open the upper layer the host's `hello` named in folder `layer.dir`,
 /// and bind it before anything is mounted: the host answers with the
-/// epoch its markers are fenced by and the paths they cover, or has the
-/// layer emptied first, which this client does and binds again.
+/// epoch its markers are fenced by and the paths they cover.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn bind(
     link: &link::Link,
