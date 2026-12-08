@@ -261,22 +261,20 @@ impl MirageFs {
     ) -> Result<Option<(u64, FopenFlags)>, Errno> {
         let writes = flags & libc::O_ACCMODE != libc::O_RDONLY || flags & libc::O_TRUNC != 0;
         let truncate = flags & libc::O_TRUNC != 0;
-        let _held = if writes {
-            self.mark(layer, &[path])?;
-            Some(layer.hold(&[path]))
-        } else {
-            None
-        };
+        let _held = writes.then(|| layer.hold(&[path]));
         let (attrs, view) = self.merged(layer, path)?;
         let crossed = match view {
             View::Upper { .. } => false,
             View::Lower if !writes => return Ok(None),
-            View::Lower => {
-                self.bring_up(layer, path, &attrs, truncate)?;
-                true
-            }
+            View::Lower => true,
             _ => return Err(Errno::ENOENT),
         };
+        if writes {
+            self.mark(layer, &[path])?;
+        }
+        if crossed {
+            self.bring_up(layer, path, &attrs, truncate)?;
+        }
         let file = OpenOptions::new()
             .read(flags & libc::O_ACCMODE != libc::O_WRONLY)
             .write(flags & libc::O_ACCMODE != libc::O_RDONLY)
@@ -342,29 +340,33 @@ impl MirageFs {
     }
 
     /// Create the upper file `path` with `mode`, unless the merged view
-    /// holds one: then open that one, or refuse when `exclusive`.
+    /// holds one: then open that one, or refuse when `exclusive`. Gives the
+    /// inode, its attributes, the handle and how the kernel caches it.
     pub(super) fn layered_create(
         &self,
         layer: &Layer,
         path: &str,
         mode: u32,
         flags: i32,
-    ) -> Result<(u64, Attrs, u64), Errno> {
-        self.mark(layer, &[path])?;
+    ) -> Result<(u64, Attrs, u64, FopenFlags), Errno> {
         let held = layer.hold(&[path]);
         match self.merged(layer, path) {
             Ok(_) if flags & libc::O_EXCL != 0 => return Err(Errno::EEXIST),
             Ok(_) => {
                 drop(held);
-                let (fh, _) = self
-                    .layered_open(layer, path, flags & !libc::O_CREAT)?
-                    .ok_or(Errno::EIO)?;
+                let flags = flags & !libc::O_CREAT;
+                let ino = self.lookup_ino(path);
+                let (fh, opened) = match self.layered_open(layer, path, flags)? {
+                    Some(opened) => opened,
+                    None => self.open_store(INodeNo(ino), path, flags)?,
+                };
                 let (attrs, _) = self.merged(layer, path)?;
-                return Ok((self.lookup_ino(path), attrs, fh));
+                return Ok((ino, attrs, fh, opened));
             }
             Err(err) if err != Errno::ENOENT => return Err(err),
             Err(_) => {}
         }
+        self.mark(layer, &[path])?;
         self.parents(layer, path)?;
         let (staged, at) = layer.upper.stage();
         let file = OpenOptions::new()
@@ -386,7 +388,7 @@ impl MirageFs {
         self.changed(path);
         let attrs = attrs_of(&file.metadata().map_err(os)?);
         let fh = self.opened_local(path, file, true);
-        Ok((self.lookup_ino(path), attrs, fh))
+        Ok((self.lookup_ino(path), attrs, fh, FopenFlags::empty()))
     }
 
     /// Make the upper folder or symlink `path`, staged by `make`: a folder
@@ -399,13 +401,13 @@ impl MirageFs {
         folder: bool,
         make: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<Attrs, Errno> {
-        self.mark(layer, &[path])?;
         let _held = layer.hold(&[path]);
         match self.merged(layer, path) {
             Ok(_) => return Err(Errno::EEXIST),
             Err(err) if err != Errno::ENOENT => return Err(err),
             Err(_) => {}
         }
+        self.mark(layer, &[path])?;
         self.parents(layer, path)?;
         let (staged, at) = layer.upper.stage();
         make(&at).map_err(os)?;
@@ -435,7 +437,6 @@ impl MirageFs {
         path: &str,
         folder: bool,
     ) -> Result<(), Errno> {
-        self.mark(layer, &[path])?;
         let _held = layer.hold(&[path]);
         let (attrs, view) = self.merged(layer, path)?;
         if folder != attrs.is(S_IFDIR) {
@@ -448,6 +449,7 @@ impl MirageFs {
         if folder && !self.merged_rows(layer, path)?.is_empty() {
             return Err(Errno::ENOTEMPTY);
         }
+        self.mark(layer, &[path])?;
         let rel = self.rel(path)?;
         let mut steps = Vec::new();
         if let View::Upper { ref meta, .. } = view {
@@ -483,7 +485,6 @@ impl MirageFs {
         if reaches(from, to) {
             return Err(Errno::EINVAL);
         }
-        self.mark(layer, &[from, to])?;
         let _held = layer.hold(&[from, to]);
         let (source, view) = self.merged(layer, from)?;
         let folder = source.is(S_IFDIR);
@@ -509,6 +510,7 @@ impl MirageFs {
         if folder && below {
             return Err(Errno::EXDEV);
         }
+        self.mark(layer, &[from, to])?;
         self.parents(layer, to)?;
         let (rel_from, rel_to) = (self.rel(from)?, self.rel(to)?);
         let mut steps = match view {
@@ -561,9 +563,9 @@ impl MirageFs {
         atime: Option<TimeOrNow>,
         mtime: Option<TimeOrNow>,
     ) -> Result<Attrs, Errno> {
-        self.mark(layer, &[path])?;
         let _held = layer.hold(&[path]);
         let (attrs, view) = self.merged(layer, path)?;
+        self.mark(layer, &[path])?;
         if !matches!(view, View::Upper { .. }) {
             if attrs.is(S_IFDIR) {
                 self.folder_up(layer, path)?;
@@ -775,10 +777,10 @@ mod tests {
     fn a_write_open_of_a_store_file_is_marked_first_then_copied_up() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let opening = on(&fs, |fs| fs.layered_open(layer(fs), "/w/a", libc::O_RDWR));
+        host.answer("getattr", file(3), b"");
         let marked = host.answer("dirty", covered(&["/w/a"]), b"");
         assert_eq!(marked.head["paths"], json!(["/w/a"]));
         assert_eq!(marked.u64("epoch"), Some(1));
-        host.answer("getattr", file(3), b"");
         host.answer("open", json!({"fh": 9}), b"");
         host.answer("read", json!({}), b"abc");
         host.answer("release", json!({}), b"");
@@ -815,8 +817,8 @@ mod tests {
         let making = on(&fs, |fs| {
             fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
         });
-        host.answer("dirty", covered(&["/w/d"]), b"");
         host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/d"]), b"");
         making.join().unwrap().unwrap();
         let creating = on(&fs, |fs| {
             fs.layered_create(layer(fs), "/w/d/f", 0o644, libc::O_CREAT | libc::O_RDWR)
@@ -831,6 +833,7 @@ mod tests {
         let creating = on(&fs, |fs| {
             fs.layered_create(layer(fs), "/w/n", 0o644, libc::O_CREAT | libc::O_RDWR)
         });
+        host.answer("getattr", missing(), b"");
         host.answer("dirty", json!({"errno": "ESTALE"}), b"");
         assert_eq!(creating.join().unwrap().unwrap_err(), Errno::ESTALE);
         assert!(!layer(&fs).upper.nonempty().unwrap());
@@ -843,8 +846,8 @@ mod tests {
         let making = on(&fs, |fs| {
             fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
         });
-        host.answer("dirty", covered(&["/w/d"]), b"");
         host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/d"]), b"");
         making.join().unwrap().unwrap();
         assert!(fs.merged_rows(layer(&fs), "/w/d").unwrap().is_empty());
         host.idle();
@@ -854,8 +857,8 @@ mod tests {
     fn removing_a_store_file_hides_it_from_lookups_and_listings() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/b", false));
-        host.answer("dirty", covered(&["/w/b"]), b"");
         host.answer("getattr", file(1), b"");
+        host.answer("dirty", covered(&["/w/b"]), b"");
         removing.join().unwrap().unwrap();
         assert_eq!(fs.merged(layer(&fs), "/w/b").unwrap_err(), Errno::ENOENT);
         let listing = on(&fs, |fs| fs.merged_rows(layer(fs), "/w"));
@@ -880,10 +883,10 @@ mod tests {
         let renaming = on(&fs, |fs| {
             fs.layered_rename(layer(fs), "/w/a", "/w/c", false)
         });
-        let marked = host.answer("dirty", covered(&["/w/a", "/w/c"]), b"");
-        assert_eq!(marked.head["paths"], json!(["/w/a", "/w/c"]));
         host.answer("getattr", file(2), b"");
         host.answer("getattr", missing(), b"");
+        let marked = host.answer("dirty", covered(&["/w/a", "/w/c"]), b"");
+        assert_eq!(marked.head["paths"], json!(["/w/a", "/w/c"]));
         host.answer("open", json!({"fh": 4}), b"");
         host.answer("read", json!({}), b"hi");
         host.answer("release", json!({}), b"");
@@ -896,14 +899,14 @@ mod tests {
     fn a_rename_onto_a_removed_name_shows_the_moved_file() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/b", false));
-        host.answer("dirty", covered(&["/w/b"]), b"");
         host.answer("getattr", file(1), b"");
+        host.answer("dirty", covered(&["/w/b"]), b"");
         removing.join().unwrap().unwrap();
         let creating = on(&fs, |fs| {
             fs.layered_create(layer(fs), "/w/n", 0o644, libc::O_CREAT | libc::O_RDWR)
         });
-        host.answer("dirty", covered(&["/w/n"]), b"");
         host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/n"]), b"");
         creating.join().unwrap().unwrap();
         let renaming = on(&fs, |fs| {
             fs.layered_rename(layer(fs), "/w/n", "/w/b", false)
@@ -920,17 +923,16 @@ mod tests {
         let renaming = on(&fs, |fs| {
             fs.layered_rename(layer(fs), "/w/d", "/w/e", false)
         });
-        host.answer("dirty", covered(&["/w/d", "/w/e"]), b"");
         host.answer("getattr", folder(), b"");
         host.answer("getattr", missing(), b"");
         assert_eq!(renaming.join().unwrap().unwrap_err(), Errno::EXDEV);
+        host.idle();
     }
 
     #[test]
     fn a_folder_the_merged_view_still_fills_is_not_removed() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/d", true));
-        host.answer("dirty", covered(&["/w/d"]), b"");
         host.answer("getattr", folder(), b"");
         host.answer(
             "list",
@@ -938,6 +940,41 @@ mod tests {
             b"",
         );
         assert_eq!(removing.join().unwrap().unwrap_err(), Errno::ENOTEMPTY);
+        host.idle();
+    }
+
+    #[test]
+    fn a_new_name_the_merged_view_holds_already_marks_nothing() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let making = on(&fs, |fs| {
+            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+        });
+        host.answer("getattr", folder(), b"");
+        assert_eq!(making.join().unwrap().unwrap_err(), Errno::EEXIST);
+        let creating = on(&fs, |fs| {
+            let flags = libc::O_CREAT | libc::O_EXCL | libc::O_RDWR;
+            fs.layered_create(layer(fs), "/w/a", 0o644, flags)
+        });
+        host.answer("getattr", file(3), b"");
+        assert_eq!(creating.join().unwrap().unwrap_err(), Errno::EEXIST);
+        host.idle();
+        assert!(!layer(&fs).upper.nonempty().unwrap());
+    }
+
+    #[test]
+    fn a_read_only_create_of_a_store_file_opens_it_from_the_store() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/a", 0o644, libc::O_CREAT | libc::O_RDONLY)
+        });
+        let unkept = json!({"a": {"m": 0o100644, "s": 3, "t": 1000.0}, "k": false});
+        host.answer("getattr", unkept, b"");
+        host.answer("open", json!({"fh": 7}), b"");
+        let (_, attrs, fh, _) = creating.join().unwrap().unwrap();
+        assert_eq!(attrs.size, 3);
+        assert!(fs.st().opens[&fh].local.is_none());
+        host.idle();
+        assert!(!layer(&fs).upper.nonempty().unwrap());
     }
 
     #[test]
@@ -946,9 +983,9 @@ mod tests {
         let creating = on(&fs, |fs| {
             fs.layered_create(layer(fs), "/w/n", 0o644, libc::O_CREAT | libc::O_RDWR)
         });
-        host.answer("dirty", covered(&["/w/n"]), b"");
         host.answer("getattr", missing(), b"");
-        let (_, _, fh) = creating.join().unwrap().unwrap();
+        host.answer("dirty", covered(&["/w/n"]), b"");
+        let (_, _, fh, _) = creating.join().unwrap().unwrap();
         let file = local(&fs, fh);
         fs.write_local(layer(&fs), &file, 0, b"1234").unwrap();
         let full = fs.write_local(layer(&fs), &file, 4, b"5").unwrap_err();
@@ -962,8 +999,8 @@ mod tests {
         let creating = on(&fs, |fs| {
             fs.layered_create(layer(fs), "/w/d/n", 0o644, libc::O_CREAT | libc::O_RDWR)
         });
-        host.answer("dirty", covered(&["/w/d/n"]), b"");
         host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/d/n"]), b"");
         host.answer("getattr", folder(), b"");
         creating.join().unwrap().unwrap();
         assert!(layer(&fs).upper.tree("d/n").is_file());

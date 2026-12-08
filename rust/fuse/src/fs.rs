@@ -1818,6 +1818,99 @@ impl MirageFs {
 
     /// Create `path` on the host and register its open handle, buffering
     /// written bytes when the reply proves an empty kept file.
+    /// Open the store's file at `path`, inode `ino`, through the host.
+    fn open_store(&self, ino: INodeNo, path: &str, flags: i32) -> Result<(u64, FopenFlags), Errno> {
+        // On a layered mount the store's pages never enter the kernel's
+        // cache, which a copy-up would leave the upper file sharing.
+        let cache = |mode: FopenFlags| {
+            if self.layer.is_some() {
+                FopenFlags::FOPEN_DIRECT_IO
+            } else {
+                mode
+            }
+        };
+        let writes = flags & libc::O_ACCMODE != libc::O_RDONLY || flags & libc::O_TRUNC != 0;
+        let (watches, epoch) = {
+            let st = self.st();
+            (st.watches, st.epoch)
+        };
+        // A read's stat, kept for the open: a file whose size the host does
+        // not know is never kept, its data no more than its attributes.
+        let known = if writes { None } else { self.stat(path).ok() };
+        if let Some(attrs) = known.clone()
+            && self.whole_first(&attrs)
+        {
+            if let Some(data) = self.cached(path, &attrs) {
+                let fh = self.opened(
+                    path,
+                    None,
+                    Some((data, attrs)),
+                    false,
+                    true,
+                    unwatched(watches, epoch),
+                );
+                return Ok((fh, cache(FopenFlags::FOPEN_KEEP_CACHE)));
+            }
+            let held = match self.whole(path, attrs) {
+                Ok((data, now)) if now.kept => Some((data, now)),
+                Ok(_) => None,
+                Err(err) if err == Errno::EFBIG => None,
+                Err(err) => return Err(err),
+            };
+            if let Some(held) = held {
+                let fh = self.opened(
+                    path,
+                    None,
+                    Some(held),
+                    false,
+                    true,
+                    unwatched(watches, epoch),
+                );
+                return Ok((fh, cache(FopenFlags::empty())));
+            }
+        }
+        let args = json!({
+            "path": path,
+            "read": flags & libc::O_ACCMODE != libc::O_WRONLY,
+            "write": flags & libc::O_ACCMODE != libc::O_RDONLY,
+            "truncate": flags & libc::O_TRUNC != 0,
+            "append": flags & libc::O_APPEND != 0,
+            "first": if writes { 0 } else { self.served.first() },
+        });
+        if writes {
+            self.changed(path);
+        }
+        let drops = self.st().read_drops;
+        let frame = self.call("open", args, &[])?;
+        let host = frame.u64("fh").ok_or(Errno::EIO)?;
+        if flags & libc::O_TRUNC != 0 {
+            self.rewritten(path, |st| st.paths.get(&ino.0).cloned());
+        }
+        let (kept, watched) = keep_of(&frame);
+        let kept = kept && known.as_ref().is_none_or(|attrs| attrs.sized);
+        let fh = self.opened(
+            path,
+            Some(host),
+            None,
+            writes,
+            kept && !writes,
+            Asked {
+                watched,
+                watches,
+                epoch,
+            },
+        );
+        if frame.head.get("first").and_then(Value::as_bool) == Some(true) {
+            self.first_read(fh, drops, frame.body);
+        }
+        let mode = if kept && !writes {
+            FopenFlags::empty()
+        } else {
+            FopenFlags::FOPEN_DIRECT_IO
+        };
+        Ok((fh, cache(mode)))
+    }
+
     fn create_file(
         &self,
         path: &str,
@@ -2510,99 +2603,8 @@ impl Filesystem for MirageFs {
                 Err(err) => return reply.error(err),
             }
         }
-        // On a layered mount the store's pages never enter the kernel's
-        // cache, which a copy-up would leave the upper file sharing.
-        let cache = |mode: FopenFlags| {
-            if self.layer.is_some() {
-                FopenFlags::FOPEN_DIRECT_IO
-            } else {
-                mode
-            }
-        };
-        let writes = flags.0 & libc::O_ACCMODE != libc::O_RDONLY || flags.0 & libc::O_TRUNC != 0;
-        let (watches, epoch) = {
-            let st = self.st();
-            (st.watches, st.epoch)
-        };
-        // A read's stat, kept for the open: a file whose size the host does
-        // not know is never kept, its data no more than its attributes.
-        let known = if writes { None } else { self.stat(&path).ok() };
-        if let Some(attrs) = known.clone()
-            && self.whole_first(&attrs)
-        {
-            if let Some(data) = self.cached(&path, &attrs) {
-                let fh = self.opened(
-                    &path,
-                    None,
-                    Some((data, attrs)),
-                    false,
-                    true,
-                    unwatched(watches, epoch),
-                );
-                return reply.opened(FileHandle(fh), cache(FopenFlags::FOPEN_KEEP_CACHE));
-            }
-            let held = match self.whole(&path, attrs) {
-                Ok((data, now)) if now.kept => Some((data, now)),
-                Ok(_) => None,
-                Err(err) if err == Errno::EFBIG => None,
-                Err(err) => return reply.error(err),
-            };
-            if let Some(held) = held {
-                let fh = self.opened(
-                    &path,
-                    None,
-                    Some(held),
-                    false,
-                    true,
-                    unwatched(watches, epoch),
-                );
-                return reply.opened(FileHandle(fh), cache(FopenFlags::empty()));
-            }
-        }
-        let args = json!({
-            "path": path,
-            "read": flags.0 & libc::O_ACCMODE != libc::O_WRONLY,
-            "write": flags.0 & libc::O_ACCMODE != libc::O_RDONLY,
-            "truncate": flags.0 & libc::O_TRUNC != 0,
-            "append": flags.0 & libc::O_APPEND != 0,
-            "first": if writes { 0 } else { self.served.first() },
-        });
-        if writes {
-            self.changed(&path);
-        }
-        let drops = self.st().read_drops;
-        match self.call("open", args, &[]) {
-            Ok(frame) => {
-                let Some(host) = frame.u64("fh") else {
-                    return reply.error(Errno::EIO);
-                };
-                if flags.0 & libc::O_TRUNC != 0 {
-                    self.rewritten(&path, |st| st.paths.get(&ino.0).cloned());
-                }
-                let (kept, watched) = keep_of(&frame);
-                let kept = kept && known.as_ref().is_none_or(|attrs| attrs.sized);
-                let fh = self.opened(
-                    &path,
-                    Some(host),
-                    None,
-                    writes,
-                    kept && !writes,
-                    Asked {
-                        watched,
-                        watches,
-                        epoch,
-                    },
-                );
-                if frame.head.get("first").and_then(Value::as_bool) == Some(true) {
-                    self.first_read(fh, drops, frame.body);
-                }
-                let mode = if kept && !writes {
-                    FopenFlags::empty()
-                } else {
-                    FopenFlags::FOPEN_DIRECT_IO
-                };
-                reply.opened(FileHandle(fh), cache(mode))
-            }
+        match self.open_store(ino, &path, flags.0) {
+            Ok((fh, mode)) => reply.opened(FileHandle(fh), mode),
             Err(err) => reply.error(err),
         }
     }
@@ -2982,12 +2984,12 @@ impl Filesystem for MirageFs {
         let path = child(&dir, name);
         if let Some(layer) = &self.layer {
             return match self.layered_create(layer, &path, mode & !umask & 0o7777, flags) {
-                Ok((ino, attrs, fh)) => reply.created(
+                Ok((ino, attrs, fh, opened)) => reply.created(
                     &ttl(&attrs),
                     &self.attr(ino, &attrs),
                     Generation(0),
                     FileHandle(fh),
-                    FopenFlags::empty(),
+                    opened,
                 ),
                 Err(err) => reply.error(err),
             };
