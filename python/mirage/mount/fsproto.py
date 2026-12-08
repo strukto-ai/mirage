@@ -47,6 +47,7 @@ from mirage.runtime.handles.mode import READ, OpenMode
 from mirage.runtime.types import ByteReader, PipeWriter
 from mirage.types import JsonValue, MountMode
 from mirage.utils.filetype import get_extension
+from mirage.utils.hidden import hidden_under
 from mirage.utils.path import CycleError
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.session import SessionState
@@ -1008,8 +1009,9 @@ class FsprotoServer:
 
     def _may_change(self, path: str) -> bool:
         """Whether this session may change ``path`` and everything under
-        it, so that a marker there stands for all of it: the client makes
-        no more ``dirty`` requests under a marker it holds.
+        it, and sees all of it, so that a marker there stands for all of
+        it: the client makes no more ``dirty`` requests under a marker it
+        holds.
 
         Args:
             path (str): an absolute path under the never prefix.
@@ -1023,6 +1025,7 @@ class FsprotoServer:
         return (
             mode != MountMode.READ
             and readonly_below(path, changes.root, ceiling, access) is None
+            and not hidden_under(access.visibility, path)
         )
 
     async def _setattr(self, path: str, h: Head) -> tuple[Head, bytes]:

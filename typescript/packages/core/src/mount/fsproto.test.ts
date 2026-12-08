@@ -909,6 +909,24 @@ describe('FsprotoServer under sync: never', () => {
     await close()
   })
 
+  it('lets no marker stand over a path the session cannot see', async () => {
+    const { ws, end, close } = await servedNever()
+    ws.getSession('agent').visibility = {
+      ...DEFAULT_VISIBILITY,
+      paths: { paths: ['/notes/d/secret.txt'] },
+    }
+    const epoch = await helloBind(end)
+    for (const [path, errno] of [
+      ['/notes/d/secret.txt', 'EROFS'],
+      ['/notes/d', 'EROFS'],
+      ['/notes/d/free', undefined],
+    ] as const) {
+      const marked = await end.call({ op: 'dirty', epoch, paths: [path] })
+      expect(marked.head.errno, path).toBe(errno)
+    }
+    await close()
+  })
+
   it('counts a layer the host never heard of as changed at its root', async () => {
     const { ws, end, close } = await servedNever()
     const epoch = await helloBind(end, true)

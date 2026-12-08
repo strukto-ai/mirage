@@ -43,6 +43,7 @@ from mirage.mount.types import MountAttrs, ServedPrefix, UpperServe
 from mirage.policy import Action, Policy, VfsContext
 from mirage.types import (
     FileStat,
+    HiddenPaths,
     PathSpec,
     ShowEntry,
     ShownPaths,
@@ -1035,6 +1036,26 @@ async def test_no_marker_stands_over_a_region_the_session_may_only_read(
     for path, errno_ in (
         ("/notes/d", "EROFS"),
         ("/notes/d/locked/x", "EROFS"),
+        ("/notes/d/free", None),
+    ):
+        marked = await end.call(
+            {"op": "dirty", "epoch": epoch, "paths": [path]}
+        )
+        assert marked.head.get("errno") == errno_, path
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_no_marker_stands_over_a_path_the_session_cannot_see(tmp_path):
+    ws, server, end, serving = await served_never(tmp_path)
+    ws.get_session("agent").visibility = Visibility(
+        paths=HiddenPaths(paths=("/notes/d/secret.txt",))
+    )
+    epoch = await _hello_bind(end)
+    for path, errno_ in (
+        ("/notes/d/secret.txt", "EROFS"),
+        ("/notes/d", "EROFS"),
         ("/notes/d/free", None),
     ):
         marked = await end.call(
