@@ -1,0 +1,84 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import pytest
+from coopbench.variants import DOCUMENTS, PROMPT, TOOLS_NOTE, prompt, variant
+
+TASK = "task-coopbench-star-pm-rz-x01"
+PUBLISHED = (
+    "Read files with gdrive_read_file; find them with gdrive_search query or "
+    "gdrive_search fullText. Read a doc with gdocs_get_document_text or "
+    "gdocs_get_document, a sheet with gsheets_get_spreadsheet and "
+    "gsheets_values_get. Post with slack_send_message and read a channel "
+    f"with slack_conversations_history. {TOOLS_NOTE} Ship it."
+)
+
+
+def published() -> list[dict]:
+    rbac = {"task_step_id": f"{TASK}-rbac-reset"}
+    return [
+        {"id": f"{TASK}-deploy-env", "type": "deploy_env", "depends_on": []},
+        {
+            "id": f"{TASK}-rbac-reset",
+            "type": "modify_env_tool_access",
+            "action": "enable",
+            "role": "*",
+            "tools": ["*"],
+            "depends_on": [{"task_step_id": f"{TASK}-deploy-env"}],
+        },
+        {
+            "id": f"{TASK}-sync-clock",
+            "type": "sync_env_clock",
+            "depends_on": [rbac],
+        },
+        {
+            "id": f"{TASK}-prompt",
+            "type": "prompt_agent",
+            "system_prompt": PUBLISHED,
+            "depends_on": [rbac],
+        },
+    ]
+
+
+def test_a_variant_hides_shell_after_the_reset_and_names_mirages_commands() -> (
+    None
+):
+    steps = variant(published())
+
+    assert [s["id"] for s in steps][:3] == [
+        f"{TASK}-deploy-env",
+        f"{TASK}-rbac-reset",
+        f"{TASK}-vfs-hide-shell",
+    ]
+    hide = steps[2]
+    assert (hide["action"], hide["role"], hide["tools"]) == (
+        "disable",
+        "*",
+        ["shell"],
+    )
+    for s in steps[3:]:
+        assert {"task_step_id": hide["id"]} in s["depends_on"]
+    said = steps[-1]["system_prompt"]
+    assert all(
+        old not in said and new in said for old, new in PROMPT if old != new
+    )
+    assert f"{TOOLS_NOTE}\n\n{DOCUMENTS} Ship it." in said
+    assert published()[-1]["system_prompt"] == PUBLISHED
+
+
+def test_a_prompt_that_no_longer_names_a_tool_is_refused() -> None:
+    with pytest.raises(
+        ValueError, match="no longer names: gsheets_values_get"
+    ):
+        prompt(PUBLISHED.replace("gsheets_values_get", "gsheets_read"))

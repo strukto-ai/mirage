@@ -1,0 +1,7 @@
+default = "mirage"
+include_local = false
+
+[[environments]]
+id = "mirage"
+program = "/usr/local/bin/mirage-ssh"
+args = []

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Codex's exec environment: the acting user's Mirage workspace in the vfs env, over its daemon's SSH codex-exec
+# subsystem. The env names the workspace, brought onto the gateway's clock, at GET /mirage/login; the daemon must
+# answer with the host key the bundle pinned in mirage_known_hosts, so an answer from anywhere else is refused.
+set -eu
+host="${MIRAGE_VFS_HOST:-vfs}"
+log=/tmp/mirage-ssh.log
+login=""
+i=0
+while [ $i -lt 90 ]; do
+    if login=$(curl -fsS --noproxy '*' --max-time 30 "http://$host:18765/mirage/login" 2>>"$log"); then
+        break
+    fi
+    i=$((i + 1))
+    sleep 2
+done
+[ -n "$login" ] || { echo "mirage-ssh: no login from $host" >&2; exit 1; }
+echo "$(date -u +%FT%TZ) login $login" >> "$log"
+set -- $(printf '%s' "$login" | python3 -c 'import json, sys; h = json.load(sys.stdin); print(h["workspace"], h["ssh_port"])')
+exec ssh -T -i /home/agent/mirage_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/home/agent/mirage_known_hosts \
+    -o HostKeyAlias=mirage-vfs -o LogLevel=ERROR -p "$2" "$1@$host" -s codex-exec
