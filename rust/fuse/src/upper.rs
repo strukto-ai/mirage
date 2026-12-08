@@ -210,8 +210,8 @@ pub enum View {
     Gone,
     /// An upper entry that is not a folder sits on the way to it.
     NotDir,
-    /// An upper symlink sits on the way to it, at `at`.
-    Symlink { at: String, target: String },
+    /// An upper symlink sits on the way to it.
+    Symlink,
     /// Nothing in the upper layer: the store answers.
     Lower,
 }
@@ -299,6 +299,11 @@ pub struct Upper {
     staged: AtomicU64,
     pub quota: Quota,
 }
+
+/// The most bytes the files of a layer hold together, and the most
+/// entries it holds.
+pub const MAX_BYTES: u64 = 10 << 30;
+pub const MAX_ENTRIES: u64 = 1_000_000;
 
 const TREE: &str = "tree";
 const WORK: &str = "work";
@@ -438,13 +443,7 @@ impl Upper {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => upper = false,
                 Err(err) => return Err(err),
                 Ok(meta) if meta.is_dir() || i + 1 == names.len() => {}
-                Ok(meta) if meta.file_type().is_symlink() => {
-                    let target = fs::read_link(self.tree(&at))?;
-                    return Ok(View::Symlink {
-                        at,
-                        target: target.to_string_lossy().into_owned(),
-                    });
-                }
+                Ok(meta) if meta.file_type().is_symlink() => return Ok(View::Symlink),
                 Ok(_) => return Ok(View::NotDir),
             }
         }
@@ -470,7 +469,7 @@ impl Upper {
             View::Upper { lower, opaque, .. } => (lower && !opaque, true),
             View::Lower => (true, false),
             View::Gone => return Err(io::Error::from_raw_os_error(libc::ENOENT)),
-            View::NotDir | View::Symlink { .. } => {
+            View::NotDir | View::Symlink => {
                 return Err(io::Error::from_raw_os_error(libc::ENOTDIR));
             }
         };
@@ -742,7 +741,7 @@ mod tests {
             View::Upper { .. } => "upper",
             View::Gone => "gone",
             View::NotDir => "notdir",
-            View::Symlink { .. } => "symlink",
+            View::Symlink => "symlink",
             View::Lower => "lower",
         }
     }
@@ -857,12 +856,7 @@ mod tests {
                 path: "l".into(),
             }])
             .unwrap();
-        match upper.view("l/x/y").unwrap() {
-            View::Symlink { at, target } => {
-                assert_eq!((at.as_str(), target.as_str()), ("l", "/elsewhere"))
-            }
-            other => panic!("{other:?}"),
-        }
+        assert_eq!(kind(&upper.view("l/x/y").unwrap()), "symlink");
         assert_eq!(kind(&upper.view("l").unwrap()), "upper");
     }
 

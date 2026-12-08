@@ -5,7 +5,6 @@ mod link;
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 mod proto;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-#[allow(dead_code)]
 mod upper;
 
 use std::process::ExitCode;
@@ -52,8 +51,11 @@ fn serve(source: &str, mountpoint: &str) -> ExitCode {
             }
         })
     };
-    let served = match link.call("hello", json!({ "proto": proto::PROTOCOL }), &[]) {
-        Ok(frame) if frame.u64("proto") == Some(proto::PROTOCOL) => Served::of(&frame),
+    let hello = json!({ "proto": proto::PROTOCOL, "caps": CAPS });
+    let (served, layer) = match link.call("hello", hello, &[]) {
+        Ok(frame) if frame.u64("proto") == Some(proto::PROTOCOL) => {
+            (Served::of(&frame), frame.head.get("upper").cloned())
+        }
         Ok(frame) => {
             eprintln!(
                 "mirage-fuse: the host speaks fsproto {:?}, this client {}",
@@ -67,7 +69,16 @@ fn serve(source: &str, mountpoint: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let fs = MirageFs::new(link.clone(), shared, served);
+    let mut fs = MirageFs::new(link.clone(), shared, served);
+    if let Some(layer) = layer {
+        match bind(&link, &layer, mountpoint) {
+            Ok(layer) => fs = fs.layered(layer),
+            Err(err) => {
+                eprintln!("mirage-fuse: binding the upper layer failed: {err}");
+                return ExitCode::from(1);
+            }
+        }
+    }
     let (mounted, direct) = mount(fs, source, mountpoint);
     let failed = |doing: &str, err: io::Error| {
         eprintln!("mirage-fuse: {doing} {mountpoint} failed: {err}");
@@ -119,6 +130,62 @@ fn serve(source: &str, mountpoint: &str) -> ExitCode {
     let _ = reader.join();
     unmount(mountpoint);
     std::process::exit(0)
+}
+
+/// What this client offers in `hello`: an upper layer for a `sync: never`
+/// mount, which it keeps only on Linux.
+#[cfg(target_os = "linux")]
+const CAPS: &[&str] = &["upper"];
+#[cfg(target_os = "macos")]
+const CAPS: &[&str] = &[];
+
+/// Open the upper layer the host's `hello` named in folder `layer.dir`,
+/// and bind it before anything is mounted: the host answers with the
+/// epoch its markers are fenced by and the paths they cover, or has the
+/// layer emptied first, which this client does and binds again.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn bind(
+    link: &link::Link,
+    layer: &serde_json::Value,
+    mountpoint: &str,
+) -> Result<fs::Layer, String> {
+    use serde_json::{Value, json};
+    use std::path::Path;
+    use std::sync::Arc;
+
+    let dir = layer
+        .get("dir")
+        .and_then(Value::as_str)
+        .map(Path::new)
+        .filter(|dir| dir.is_absolute())
+        .ok_or("the host named no absolute folder")?;
+    if dir.starts_with(mountpoint) {
+        return Err(format!("{} is under the mountpoint", dir.display()));
+    }
+    let mut upper = upper::Upper::open(dir, upper::MAX_BYTES, upper::MAX_ENTRIES)
+        .map_err(|err| format!("opening {}: {err}", dir.display()))?;
+    for _ in 0..2 {
+        let nonempty = upper.nonempty().map_err(|err| err.to_string())?;
+        let args = json!({ "incarnation": upper.id(), "nonempty": nonempty });
+        let frame = link
+            .call("bind", args, &[])
+            .map_err(|err| format!("the host refused it: {err:?}"))?;
+        if frame.head.get("reset").and_then(Value::as_bool) == Some(true) {
+            upper = upper.reset().map_err(|err| err.to_string())?;
+            continue;
+        }
+        let epoch = frame.u64("epoch").ok_or("the host named no epoch")?;
+        let covered = frame
+            .head
+            .get("covered")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|path| path.as_str().map(String::from))
+            .collect();
+        return Ok(fs::Layer::new(Arc::new(upper), epoch, covered));
+    }
+    Err("the host asked for a second reset".into())
 }
 
 /// The session for `mountpoint`, and whether this process mounted it

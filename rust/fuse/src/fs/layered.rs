@@ -1,0 +1,1060 @@
+use super::*;
+use crate::upper::{Step, Upper, View, merge};
+use std::collections::BTreeSet;
+use std::fs::{File, Metadata, OpenOptions};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+
+/// The upper layer a mount writes to, the paths the host confirmed as
+/// changed on this machine at `epoch`, and the paths a change holds.
+pub struct Layer {
+    pub upper: Arc<Upper>,
+    coverage: Mutex<Coverage>,
+    held: Mutex<HashSet<String>>,
+    freed: Condvar,
+}
+
+/// The markers the host holds for this layer at `epoch`; each covers its
+/// path and what is under it.
+struct Coverage {
+    epoch: u64,
+    paths: BTreeSet<String>,
+}
+
+impl Coverage {
+    fn covers(&self, path: &str) -> bool {
+        self.paths.iter().any(|marker| reaches(marker, path))
+    }
+}
+
+/// Paths a change holds until it drops this.
+pub struct Held<'a> {
+    layer: &'a Layer,
+    paths: Vec<String>,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut held = locked(&self.layer.held);
+        for path in &self.paths {
+            held.remove(path);
+        }
+        self.layer.freed.notify_all();
+    }
+}
+
+impl Layer {
+    pub fn new(upper: Arc<Upper>, epoch: u64, covered: Vec<String>) -> Layer {
+        Layer {
+            upper,
+            coverage: Mutex::new(Coverage {
+                epoch,
+                paths: covered.into_iter().collect(),
+            }),
+            held: Mutex::new(HashSet::new()),
+            freed: Condvar::new(),
+        }
+    }
+
+    /// Hold `paths` once no other change holds any of them.
+    fn hold(&self, paths: &[&str]) -> Held<'_> {
+        let mut held = locked(&self.held);
+        while paths.iter().any(|path| held.contains(*path)) {
+            held = self
+                .freed
+                .wait(held)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        let paths: Vec<String> = paths.iter().map(|path| path.to_string()).collect();
+        held.extend(paths.iter().cloned());
+        Held { layer: self, paths }
+    }
+}
+
+/// The attributes of an upper entry: kept, as nothing but this machine
+/// changes it.
+pub fn attrs_of(meta: &Metadata) -> Attrs {
+    let ms = |s: i64, ns: i64| s as f64 * 1000.0 + ns as f64 / 1e6;
+    Attrs {
+        mode: meta.mode(),
+        size: meta.size(),
+        atime: ms(meta.atime(), meta.atime_nsec()),
+        mtime: ms(meta.mtime(), meta.mtime_nsec()),
+        ctime: ms(meta.ctime(), meta.ctime_nsec()),
+        nlink: meta.nlink() as u32,
+        rdev: 0,
+        kept: true,
+        watched: false,
+        xattrs: false,
+        sized: true,
+    }
+}
+
+pub(super) fn os(err: std::io::Error) -> Errno {
+    Errno::from_i32(err.raw_os_error().unwrap_or(libc::EIO))
+}
+
+impl MirageFs {
+    /// `path` relative to the mount's root, as the upper layer takes it.
+    pub(super) fn rel(&self, path: &str) -> Result<String, Errno> {
+        let root = self.shared.root.trim_end_matches('/');
+        if path == self.shared.root || path == root {
+            return Ok(String::new());
+        }
+        path.strip_prefix(root)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .map(String::from)
+            .ok_or(Errno::ENOENT)
+    }
+
+    /// Whether `path` is an entry of the upper layer, which carries no
+    /// extended attribute.
+    pub(super) fn upper_entry(&self, path: &str) -> bool {
+        self.layer.as_ref().is_some_and(|layer| {
+            self.rel(path)
+                .is_ok_and(|rel| matches!(layer.upper.view(&rel), Ok(View::Upper { .. })))
+        })
+    }
+
+    /// Have the host record `paths` as changed on this machine before the
+    /// change is made, unless a marker it confirmed covers them already.
+    pub(super) fn mark(&self, layer: &Layer, paths: &[&str]) -> Result<(), Errno> {
+        let (epoch, needed): (u64, Vec<&str>) = {
+            let coverage = locked(&layer.coverage);
+            let needed = paths
+                .iter()
+                .copied()
+                .filter(|path| !coverage.covers(path))
+                .collect();
+            (coverage.epoch, needed)
+        };
+        if needed.is_empty() {
+            return Ok(());
+        }
+        let frame = self.call("dirty", json!({ "epoch": epoch, "paths": needed }), &[])?;
+        let covered = frame
+            .head
+            .get("covered")
+            .and_then(Value::as_array)
+            .ok_or(Errno::EIO)?;
+        let mut coverage = locked(&layer.coverage);
+        coverage
+            .paths
+            .extend(covered.iter().filter_map(|p| p.as_str().map(String::from)));
+        if needed.iter().all(|path| coverage.covers(path)) {
+            Ok(())
+        } else {
+            Err(Errno::EIO)
+        }
+    }
+
+    /// The store's attributes for `path`, None when it has nothing there.
+    fn lower(&self, path: &str) -> Result<Option<Attrs>, Errno> {
+        match self.stat(path) {
+            Ok(attrs) => Ok(Some(attrs)),
+            Err(err) if err == Errno::ENOENT || err == Errno::ENOTDIR => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// What the merged view holds at `path`: the upper layer's entry and
+    /// its view, or the store's.
+    pub(super) fn merged(&self, layer: &Layer, path: &str) -> Result<(Attrs, View), Errno> {
+        let view = layer.upper.view(&self.rel(path)?).map_err(os)?;
+        match view {
+            View::Upper {
+                ref meta,
+                lower,
+                opaque,
+            } => {
+                let mut attrs = attrs_of(meta);
+                if meta.is_dir()
+                    && lower
+                    && !opaque
+                    && let Some(below) = self.lower(path)?
+                    && below.is(S_IFDIR)
+                {
+                    attrs.mtime = attrs.mtime.max(below.mtime);
+                    attrs.kept = below.kept;
+                    attrs.watched = below.watched;
+                }
+                Ok((attrs, view))
+            }
+            View::Gone => Err(Errno::ENOENT),
+            View::NotDir | View::Symlink => Err(Errno::ENOTDIR),
+            View::Lower => Ok((self.stat(path)?, view)),
+        }
+    }
+
+    /// Folder `dir`'s rows in the merged view.
+    pub(super) fn merged_rows(
+        &self,
+        layer: &Layer,
+        dir: &str,
+    ) -> Result<Vec<(String, Attrs)>, Errno> {
+        let listing = layer.upper.list(&self.rel(dir)?).map_err(os)?;
+        let lower = if listing.lower {
+            match self.list(dir) {
+                Ok((rows, _)) => rows,
+                Err(err) if err == Errno::ENOENT || err == Errno::ENOTDIR => Vec::new(),
+                Err(err) => return Err(err),
+            }
+        } else {
+            Vec::new()
+        };
+        let mine = listing
+            .rows
+            .iter()
+            .map(|(name, meta)| (name.clone(), attrs_of(meta)))
+            .collect();
+        Ok(merge(lower, mine, &listing.hide))
+    }
+
+    /// Make the folders `path` is in under `tree/`, as the store holds
+    /// them, so an entry can be placed there.
+    fn parents(&self, layer: &Layer, path: &str) -> Result<(), Errno> {
+        match split(path) {
+            Some((dir, _)) => self.folder_up(layer, &dir),
+            None => Ok(()),
+        }
+    }
+
+    /// Make folder `dir` under `tree/` as the store holds it, with the
+    /// folders it is in. A folder the merged view does not hold fails the
+    /// change.
+    fn folder_up(&self, layer: &Layer, dir: &str) -> Result<(), Errno> {
+        if self.rel(dir)?.is_empty() {
+            return Ok(());
+        }
+        let (attrs, view) = self.merged(layer, dir)?;
+        if !attrs.is(S_IFDIR) {
+            return Err(Errno::ENOTDIR);
+        }
+        if matches!(view, View::Upper { .. }) {
+            return Ok(());
+        }
+        self.parents(layer, dir)?;
+        let at = layer.upper.tree(&self.rel(dir)?);
+        match std::fs::DirBuilder::new()
+            .mode((attrs.mode & 0o7777) | 0o700)
+            .create(&at)
+        {
+            Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => Err(os(err)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Copy the store's entry at `path`, a file or symlink with `attrs`,
+    /// into `work/`, and the name it is staged under.
+    fn copy_up(&self, layer: &Layer, path: &str, attrs: &Attrs) -> Result<String, Errno> {
+        let (staged, at) = layer.upper.stage();
+        if attrs.is(S_IFLNK) {
+            let frame = self.call("readlink", json!({ "path": path }), &[])?;
+            std::os::unix::fs::symlink(frame.str("target").unwrap_or(""), &at).map_err(os)?;
+            layer.upper.quota.reserve(0, 1).map_err(os)?;
+            return Ok(staged);
+        }
+        if !attrs.is(S_IFREG) {
+            return Err(Errno::EPERM);
+        }
+        layer
+            .upper
+            .quota
+            .reserve(attrs.size as i64, 1)
+            .map_err(os)?;
+        let copied = self.copy_bytes(path, &at, attrs);
+        if copied.is_err() {
+            let _ = std::fs::remove_file(&at);
+            let _ = layer.upper.quota.reserve(-(attrs.size as i64), -1);
+        }
+        copied.map(|()| staged)
+    }
+
+    fn copy_bytes(&self, path: &str, at: &Path, attrs: &Attrs) -> Result<(), Errno> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(attrs.mode & 0o7777)
+            .open(at)
+            .map_err(os)?;
+        let opened = self.call(
+            "open",
+            json!({ "path": path, "read": true, "write": false, "truncate": false, "append": false, "first": 0 }),
+            &[],
+        )?;
+        let host = opened.u64("fh").ok_or(Errno::EIO)?;
+        let window = READ_WINDOW;
+        let mut offset = 0;
+        let read = loop {
+            let body = match self.read_host(host, offset, window) {
+                Ok(body) => body,
+                Err(err) => break Err(err),
+            };
+            if let Err(err) = file.write_all_at(&body, offset) {
+                break Err(os(err));
+            }
+            offset += body.len() as u64;
+            if (body.len() as u64) < window {
+                break Ok(());
+            }
+        };
+        self.link.post("release", json!({ "fh": host }));
+        read?;
+        file.set_permissions(std::fs::Permissions::from_mode(attrs.mode & 0o7777))
+            .map_err(os)?;
+        set_times(at, attrs.atime, attrs.mtime)
+    }
+
+    /// Bring the store's file or symlink at `path` into the upper layer, so
+    /// a change to it lands there. `empty` stages an empty file in its
+    /// place, as a truncating open does. The kernel drops what it holds of
+    /// the inode, which now names the upper copy.
+    fn bring_up(&self, layer: &Layer, path: &str, attrs: &Attrs, empty: bool) -> Result<(), Errno> {
+        self.parents(layer, path)?;
+        let staged = if empty && attrs.is(S_IFREG) {
+            let (staged, at) = layer.upper.stage();
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(attrs.mode & 0o7777)
+                .open(at)
+                .map_err(os)?;
+            layer.upper.quota.reserve(0, 1).map_err(os)?;
+            staged
+        } else {
+            self.copy_up(layer, path, attrs)?
+        };
+        layer
+            .upper
+            .commit(vec![Step::Place {
+                staged,
+                path: self.rel(path)?,
+            }])
+            .map_err(os)?;
+        self.changed(path);
+        if let Some(&ino) = self.st().inodes.get(path) {
+            self.shared.note(Note::Inode(ino));
+        }
+        Ok(())
+    }
+
+    /// Whether the store holds an entry at `path` that the upper layer's
+    /// view lets show through: one an upper entry shadows, or one in view.
+    fn lower_has(&self, view: &View, path: &str) -> Result<bool, Errno> {
+        match view {
+            View::Upper { lower: false, .. } | View::Gone => Ok(false),
+            _ => Ok(self.lower(path)?.is_some()),
+        }
+    }
+
+    /// Open `path` through the upper layer: a write open of the store's
+    /// file brings it up first, and its handle reads and writes past the
+    /// kernel's pages, which other opens of the inode may share. None
+    /// leaves a read-only open of the store's file to the host.
+    pub(super) fn layered_open(
+        &self,
+        layer: &Layer,
+        path: &str,
+        flags: i32,
+    ) -> Result<Option<(u64, FopenFlags)>, Errno> {
+        let writes = flags & libc::O_ACCMODE != libc::O_RDONLY || flags & libc::O_TRUNC != 0;
+        let truncate = flags & libc::O_TRUNC != 0;
+        let _held = if writes {
+            self.mark(layer, &[path])?;
+            Some(layer.hold(&[path]))
+        } else {
+            None
+        };
+        let (attrs, view) = self.merged(layer, path)?;
+        let crossed = match view {
+            View::Upper { .. } => false,
+            View::Lower if !writes => return Ok(None),
+            View::Lower => {
+                self.bring_up(layer, path, &attrs, truncate)?;
+                true
+            }
+            _ => return Err(Errno::ENOENT),
+        };
+        let file = OpenOptions::new()
+            .read(flags & libc::O_ACCMODE != libc::O_WRONLY)
+            .write(flags & libc::O_ACCMODE != libc::O_RDONLY)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(layer.upper.tree(&self.rel(path)?))
+            .map_err(os)?;
+        if truncate && !crossed {
+            let size = file.metadata().map_err(os)?.len();
+            file.set_len(0).map_err(os)?;
+            let _ = layer.upper.quota.reserve(-(size as i64), 0);
+            self.rewritten(path, |_| None);
+        }
+        let fh = self.opened_local(path, file, writes);
+        let mode = if crossed {
+            FopenFlags::FOPEN_DIRECT_IO
+        } else {
+            FopenFlags::empty()
+        };
+        Ok(Some((fh, mode)))
+    }
+
+    /// Register an open of the upper file `file` at `path`.
+    pub(super) fn opened_local(&self, path: &str, file: File, writes: bool) -> u64 {
+        let mut st = self.st();
+        let fh = st.next_fh;
+        st.next_fh += 1;
+        st.opens.insert(
+            fh,
+            Open {
+                path: path.to_string(),
+                host: None,
+                data: None,
+                attrs: None,
+                writes,
+                detached: false,
+                apart: false,
+                cached: false,
+                revoked: false,
+                watched: false,
+                local: Some(Arc::new(file)),
+            },
+        );
+        fh
+    }
+
+    /// Write `data` at `offset` to the upper file open as `fh`, holding
+    /// what it grows the file by against the quota.
+    pub(super) fn write_local(
+        &self,
+        layer: &Layer,
+        file: &File,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), Errno> {
+        let size = file.metadata().map_err(os)?.len();
+        let grows = (offset + data.len() as u64).saturating_sub(size);
+        layer.upper.quota.reserve(grows as i64, 0).map_err(os)?;
+        if let Err(err) = file.write_all_at(data, offset) {
+            let _ = layer.upper.quota.reserve(-(grows as i64), 0);
+            return Err(os(err));
+        }
+        Ok(())
+    }
+
+    /// Create the upper file `path` with `mode`, unless the merged view
+    /// holds one: then open that one, or refuse when `exclusive`.
+    pub(super) fn layered_create(
+        &self,
+        layer: &Layer,
+        path: &str,
+        mode: u32,
+        flags: i32,
+    ) -> Result<(u64, Attrs, u64), Errno> {
+        self.mark(layer, &[path])?;
+        let held = layer.hold(&[path]);
+        match self.merged(layer, path) {
+            Ok(_) if flags & libc::O_EXCL != 0 => return Err(Errno::EEXIST),
+            Ok(_) => {
+                drop(held);
+                let (fh, _) = self
+                    .layered_open(layer, path, flags & !libc::O_CREAT)?
+                    .ok_or(Errno::EIO)?;
+                let (attrs, _) = self.merged(layer, path)?;
+                return Ok((self.lookup_ino(path), attrs, fh));
+            }
+            Err(err) if err != Errno::ENOENT => return Err(err),
+            Err(_) => {}
+        }
+        self.parents(layer, path)?;
+        let (staged, at) = layer.upper.stage();
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&at)
+            .map_err(os)?;
+        layer.upper.quota.reserve(0, 1).map_err(os)?;
+        let rel = self.rel(path)?;
+        layer
+            .upper
+            .commit(vec![
+                Step::Unhide { path: rel.clone() },
+                Step::Place { staged, path: rel },
+            ])
+            .map_err(os)?;
+        self.changed(path);
+        let attrs = attrs_of(&file.metadata().map_err(os)?);
+        let fh = self.opened_local(path, file, true);
+        Ok((self.lookup_ino(path), attrs, fh))
+    }
+
+    /// Make the upper folder or symlink `path`, staged by `make`: a folder
+    /// hides the store's entries under it.
+    pub(super) fn layered_make(
+        &self,
+        layer: &Layer,
+        path: &str,
+        folder: bool,
+        make: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<Attrs, Errno> {
+        self.mark(layer, &[path])?;
+        let _held = layer.hold(&[path]);
+        match self.merged(layer, path) {
+            Ok(_) => return Err(Errno::EEXIST),
+            Err(err) if err != Errno::ENOENT => return Err(err),
+            Err(_) => {}
+        }
+        self.parents(layer, path)?;
+        let (staged, at) = layer.upper.stage();
+        make(&at).map_err(os)?;
+        layer.upper.quota.reserve(0, 1).map_err(os)?;
+        let rel = self.rel(path)?;
+        let mut steps = vec![
+            Step::Unhide { path: rel.clone() },
+            Step::Place {
+                staged,
+                path: rel.clone(),
+            },
+        ];
+        if folder {
+            steps.push(Step::Opaque { path: rel });
+        }
+        layer.upper.commit(steps).map_err(os)?;
+        self.changed(path);
+        Ok(self.merged(layer, path)?.0)
+    }
+
+    /// Remove `path` from the merged view: its upper entry, and a
+    /// whiteout over the store's. A folder must be empty in the merged
+    /// view.
+    pub(super) fn layered_remove(
+        &self,
+        layer: &Layer,
+        path: &str,
+        folder: bool,
+    ) -> Result<(), Errno> {
+        self.mark(layer, &[path])?;
+        let _held = layer.hold(&[path]);
+        let (attrs, view) = self.merged(layer, path)?;
+        if folder != attrs.is(S_IFDIR) {
+            return Err(if folder {
+                Errno::ENOTDIR
+            } else {
+                Errno::EISDIR
+            });
+        }
+        if folder && !self.merged_rows(layer, path)?.is_empty() {
+            return Err(Errno::ENOTEMPTY);
+        }
+        let rel = self.rel(path)?;
+        let mut steps = Vec::new();
+        if let View::Upper { ref meta, .. } = view {
+            steps.push(Step::Remove { path: rel.clone() });
+            let size = if meta.is_file() { meta.len() } else { 0 };
+            let _ = layer.upper.quota.reserve(-(size as i64), -1);
+        }
+        if self.lower_has(&view, path)? {
+            steps.push(Step::Hide { path: rel });
+        }
+        layer.upper.commit(steps).map_err(os)?;
+        MirageFs::detach(&mut self.st(), path);
+        self.changed(path);
+        Ok(())
+    }
+
+    /// Rename `from` to `to` in the merged view. A folder that holds the
+    /// store's entries does not move (`EXDEV`): a program copies it.
+    pub(super) fn layered_rename(
+        &self,
+        layer: &Layer,
+        from: &str,
+        to: &str,
+        noreplace: bool,
+    ) -> Result<(), Errno> {
+        if from == to {
+            return Ok(());
+        }
+        if reaches(from, to) {
+            return Err(Errno::EINVAL);
+        }
+        self.mark(layer, &[from, to])?;
+        let _held = layer.hold(&[from, to]);
+        let (source, view) = self.merged(layer, from)?;
+        let folder = source.is(S_IFDIR);
+        let target = match self.merged(layer, to) {
+            Ok((attrs, _)) => Some(attrs),
+            Err(err) if err == Errno::ENOENT => None,
+            Err(err) => return Err(err),
+        };
+        if let Some(target) = &target {
+            if noreplace {
+                return Err(Errno::EEXIST);
+            }
+            match (folder, target.is(S_IFDIR)) {
+                (false, true) => return Err(Errno::EISDIR),
+                (true, false) => return Err(Errno::ENOTDIR),
+                (true, true) if !self.merged_rows(layer, to)?.is_empty() => {
+                    return Err(Errno::ENOTEMPTY);
+                }
+                _ => {}
+            }
+        }
+        let below = self.lower_has(&view, from)?;
+        if folder && below {
+            return Err(Errno::EXDEV);
+        }
+        self.parents(layer, to)?;
+        let (rel_from, rel_to) = (self.rel(from)?, self.rel(to)?);
+        let mut steps = match view {
+            View::Upper { .. } => vec![Step::Move {
+                from: rel_from.clone(),
+                to: rel_to.clone(),
+            }],
+            _ => vec![Step::Place {
+                staged: self.copy_up(layer, from, &source)?,
+                path: rel_to.clone(),
+            }],
+        };
+        steps.push(Step::Unhide {
+            path: rel_to.clone(),
+        });
+        if folder {
+            steps.push(Step::Opaque { path: rel_to });
+        }
+        if below {
+            steps.push(Step::Hide { path: rel_from });
+        }
+        if let Some(replaced) = target.filter(|t| t.is(S_IFREG) || t.is(S_IFLNK))
+            && let Ok(View::Upper { .. }) = layer.upper.view(&self.rel(to)?)
+        {
+            let _ = layer.upper.quota.reserve(-(replaced.size as i64), -1);
+        }
+        layer.upper.commit(steps).map_err(os)?;
+        let mut notes = Vec::new();
+        {
+            let mut st = self.st();
+            self.shared.forget_in(&mut st, from, &mut notes, true);
+            self.shared.forget_in(&mut st, to, &mut notes, true);
+            MirageFs::renamed(&mut st, from, to);
+        }
+        self.shared.arrived.notify_all();
+        for note in notes {
+            self.shared.note(note);
+        }
+        Ok(())
+    }
+
+    /// Change `path`'s mode, size or times in the upper layer, bringing the
+    /// store's entry up first.
+    pub(super) fn layered_setattr(
+        &self,
+        layer: &Layer,
+        path: &str,
+        mode: Option<u32>,
+        size: Option<u64>,
+        atime: Option<TimeOrNow>,
+        mtime: Option<TimeOrNow>,
+    ) -> Result<Attrs, Errno> {
+        self.mark(layer, &[path])?;
+        let _held = layer.hold(&[path]);
+        let (attrs, view) = self.merged(layer, path)?;
+        if !matches!(view, View::Upper { .. }) {
+            if attrs.is(S_IFDIR) {
+                self.folder_up(layer, path)?;
+            } else {
+                self.bring_up(layer, path, &attrs, size == Some(0))?;
+            }
+        }
+        let at = layer.upper.tree(&self.rel(path)?);
+        if let Some(mode) = mode
+            && !attrs.is(S_IFLNK)
+        {
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode & 0o7777))
+                .map_err(os)?;
+        }
+        if let Some(size) = size {
+            let file = OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&at)
+                .map_err(os)?;
+            let before = file.metadata().map_err(os)?.len();
+            layer
+                .upper
+                .quota
+                .reserve(size as i64 - before as i64, 0)
+                .map_err(os)?;
+            file.set_len(size).map_err(os)?;
+            self.rewritten(path, |_| None);
+        }
+        if atime.is_some() || mtime.is_some() {
+            let pick = |t: Option<TimeOrNow>| match t {
+                None => None,
+                Some(t) => ms(t).as_f64(),
+            };
+            set_times_opt(&at, pick(atime), pick(mtime))?;
+        }
+        self.changed(path);
+        Ok(self.merged(layer, path)?.0)
+    }
+
+    /// The filesystem's size as the upper layer's quota and disk bound it.
+    pub(super) fn layered_statfs(&self, layer: &Layer) -> Result<[u64; 5], Errno> {
+        let at = std::ffi::CString::new(layer.upper.tree("").as_os_str().as_encoded_bytes())
+            .map_err(|_| Errno::EINVAL)?;
+        let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(at.as_ptr(), &mut vfs) } != 0 {
+            return Err(os(std::io::Error::last_os_error()));
+        }
+        let block = 4096u64;
+        let (max_bytes, max_entries) = layer.upper.quota.limits();
+        let (bytes, entries) = layer.upper.quota.used();
+        let disk = vfs.f_bavail as u64 * vfs.f_frsize as u64;
+        let free = max_bytes.saturating_sub(bytes).min(disk) / block;
+        Ok([
+            max_bytes / block,
+            free,
+            free,
+            max_entries,
+            max_entries.saturating_sub(entries),
+        ])
+    }
+}
+
+/// Set `at`'s access and modification times, in milliseconds since the
+/// epoch, without following a symlink.
+fn set_times(at: &Path, atime: f64, mtime: f64) -> Result<(), Errno> {
+    set_times_opt(at, Some(atime), Some(mtime))
+}
+
+fn set_times_opt(at: &Path, atime: Option<f64>, mtime: Option<f64>) -> Result<(), Errno> {
+    let spec = |t: Option<f64>| match t {
+        None => libc::timespec {
+            tv_sec: 0,
+            tv_nsec: libc::UTIME_OMIT,
+        },
+        Some(ms) => libc::timespec {
+            tv_sec: (ms / 1000.0).floor() as libc::time_t,
+            tv_nsec: ((ms.rem_euclid(1000.0)) * 1e6) as _,
+        },
+    };
+    let times = [spec(atime), spec(mtime)];
+    let path =
+        std::ffi::CString::new(at.as_os_str().as_encoded_bytes()).map_err(|_| Errno::EINVAL)?;
+    let done = unsafe {
+        libc::utimensat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            times.as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if done != 0 {
+        return Err(os(std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::{read_frame, write_frame};
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc::channel;
+
+    struct Scratch(std::path::PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The host end of a layered client's pipe, played by the test.
+    struct Host {
+        requests: UnixStream,
+        replies: UnixStream,
+    }
+
+    impl Host {
+        /// Answer the next request, which must be `op`, with `head` and
+        /// `body`.
+        fn answer(&mut self, op: &str, head: Value, body: &[u8]) -> Frame {
+            let request = read_frame(&mut self.requests)
+                .expect("the client sent no request in time")
+                .expect("the client closed its pipe");
+            assert_eq!(request.str("op"), Some(op), "{:?}", request.head);
+            let Value::Object(mut head) = head else {
+                unreachable!()
+            };
+            if let Some(id) = request.u64("id") {
+                head.insert("id".into(), id.into());
+            }
+            write_frame(&mut self.replies, &head, body).unwrap();
+            request
+        }
+
+        fn idle(&mut self) {
+            let mut buf = [0u8; 1];
+            self.requests.set_nonblocking(true).unwrap();
+            let err = std::io::Read::read(&mut self.requests, &mut buf).unwrap_err();
+            self.requests.set_nonblocking(false).unwrap();
+            assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+        }
+    }
+
+    fn file(size: u64) -> Value {
+        json!({"a": {"m": 0o100644, "s": size, "t": 1000.0}, "k": true})
+    }
+
+    fn folder() -> Value {
+        json!({"a": {"m": 0o040755, "t": 1000.0}, "k": true})
+    }
+
+    fn missing() -> Value {
+        json!({"errno": "ENOENT"})
+    }
+
+    fn covered(paths: &[&str]) -> Value {
+        json!({ "epoch": 1, "covered": paths })
+    }
+
+    fn layered(max_bytes: u64) -> (Arc<MirageFs>, Host, Scratch) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let scratch = Scratch(std::env::temp_dir().join(format!(
+            "mirage-layered-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )));
+        let _ = std::fs::remove_dir_all(&scratch.0);
+        let upper = Upper::open(&scratch.0, max_bytes, 1000).unwrap();
+        let (client_out, requests) = UnixStream::pair().unwrap();
+        requests
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let (replies, mut client_in) = UnixStream::pair().unwrap();
+        let link = Arc::new(Link::new(Box::new(client_out)));
+        let (notes, _) = channel();
+        let shared = Arc::new(Shared::new("/w".into(), notes));
+        {
+            let (link, shared) = (link.clone(), shared.clone());
+            std::thread::spawn(move || link.serve(&mut client_in, |f| shared.push(f)));
+        }
+        let fs = MirageFs::new(link, shared, Served::default()).layered(Layer::new(
+            Arc::new(upper),
+            1,
+            Vec::new(),
+        ));
+        (Arc::new(fs), Host { requests, replies }, scratch)
+    }
+
+    fn layer(fs: &MirageFs) -> &Layer {
+        fs.layer.as_ref().unwrap()
+    }
+
+    fn on<T: Send + 'static>(
+        fs: &Arc<MirageFs>,
+        f: impl FnOnce(&MirageFs) -> T + Send + 'static,
+    ) -> std::thread::JoinHandle<T> {
+        let fs = fs.clone();
+        std::thread::spawn(move || f(&fs))
+    }
+
+    fn local(fs: &MirageFs, fh: u64) -> Arc<File> {
+        fs.st().opens[&fh].local.clone().unwrap()
+    }
+
+    #[test]
+    fn a_write_open_of_a_store_file_is_marked_first_then_copied_up() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let opening = on(&fs, |fs| fs.layered_open(layer(fs), "/w/a", libc::O_RDWR));
+        let marked = host.answer("dirty", covered(&["/w/a"]), b"");
+        assert_eq!(marked.head["paths"], json!(["/w/a"]));
+        assert_eq!(marked.u64("epoch"), Some(1));
+        host.answer("getattr", file(3), b"");
+        host.answer("open", json!({"fh": 9}), b"");
+        host.answer("read", json!({}), b"abc");
+        host.answer("release", json!({}), b"");
+        let (fh, mode) = opening.join().unwrap().unwrap().unwrap();
+        assert_eq!(mode, FopenFlags::FOPEN_DIRECT_IO);
+        fs.write_local(layer(&fs), &local(&fs, fh), 3, b"d")
+            .unwrap();
+        let tree = layer(&fs).upper.tree("a");
+        assert_eq!(std::fs::read(tree).unwrap(), b"abcd");
+        assert_eq!(fs.merged(layer(&fs), "/w/a").unwrap().0.size, 4);
+        host.idle();
+    }
+
+    #[test]
+    fn a_path_a_confirmed_marker_covers_needs_no_second_one() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let making = on(&fs, |fs| {
+            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+        });
+        host.answer("dirty", covered(&["/w/d"]), b"");
+        host.answer("getattr", missing(), b"");
+        making.join().unwrap().unwrap();
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/d/f", 0o644, libc::O_CREAT | libc::O_RDWR)
+        });
+        creating.join().unwrap().unwrap();
+        host.idle();
+    }
+
+    #[test]
+    fn a_refused_marker_changes_nothing() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/n", 0o644, libc::O_CREAT | libc::O_RDWR)
+        });
+        host.answer("dirty", json!({"errno": "ESTALE"}), b"");
+        assert_eq!(creating.join().unwrap().unwrap_err(), Errno::ESTALE);
+        assert!(!layer(&fs).upper.nonempty().unwrap());
+        host.idle();
+    }
+
+    #[test]
+    fn a_new_folder_hides_the_store_and_lists_only_its_own() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let making = on(&fs, |fs| {
+            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+        });
+        host.answer("dirty", covered(&["/w/d"]), b"");
+        host.answer("getattr", missing(), b"");
+        making.join().unwrap().unwrap();
+        assert!(fs.merged_rows(layer(&fs), "/w/d").unwrap().is_empty());
+        host.idle();
+    }
+
+    #[test]
+    fn removing_a_store_file_hides_it_from_lookups_and_listings() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/b", false));
+        host.answer("dirty", covered(&["/w/b"]), b"");
+        host.answer("getattr", file(1), b"");
+        removing.join().unwrap().unwrap();
+        assert_eq!(fs.merged(layer(&fs), "/w/b").unwrap_err(), Errno::ENOENT);
+        let listing = on(&fs, |fs| fs.merged_rows(layer(fs), "/w"));
+        host.answer(
+            "list",
+            json!({"e": [["a", {"m": 0o100644}], ["b", {"m": 0o100644}]], "k": true}),
+            b"",
+        );
+        let names: Vec<String> = listing
+            .join()
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.0)
+            .collect();
+        assert_eq!(names, vec!["a"]);
+    }
+
+    #[test]
+    fn renaming_a_store_file_copies_it_to_its_new_name_and_hides_the_old() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let renaming = on(&fs, |fs| {
+            fs.layered_rename(layer(fs), "/w/a", "/w/c", false)
+        });
+        let marked = host.answer("dirty", covered(&["/w/a", "/w/c"]), b"");
+        assert_eq!(marked.head["paths"], json!(["/w/a", "/w/c"]));
+        host.answer("getattr", file(2), b"");
+        host.answer("getattr", missing(), b"");
+        host.answer("open", json!({"fh": 4}), b"");
+        host.answer("read", json!({}), b"hi");
+        host.answer("release", json!({}), b"");
+        renaming.join().unwrap().unwrap();
+        assert_eq!(fs.merged(layer(&fs), "/w/a").unwrap_err(), Errno::ENOENT);
+        assert_eq!(std::fs::read(layer(&fs).upper.tree("c")).unwrap(), b"hi");
+    }
+
+    #[test]
+    fn a_rename_onto_a_removed_name_shows_the_moved_file() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/b", false));
+        host.answer("dirty", covered(&["/w/b"]), b"");
+        host.answer("getattr", file(1), b"");
+        removing.join().unwrap().unwrap();
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/n", 0o644, libc::O_CREAT | libc::O_RDWR)
+        });
+        host.answer("dirty", covered(&["/w/n"]), b"");
+        host.answer("getattr", missing(), b"");
+        creating.join().unwrap().unwrap();
+        let renaming = on(&fs, |fs| {
+            fs.layered_rename(layer(fs), "/w/n", "/w/b", false)
+        });
+        host.answer("getattr", missing(), b"");
+        renaming.join().unwrap().unwrap();
+        host.idle();
+        assert!(fs.merged(layer(&fs), "/w/b").is_ok());
+    }
+
+    #[test]
+    fn a_folder_that_holds_the_stores_entries_does_not_move() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let renaming = on(&fs, |fs| {
+            fs.layered_rename(layer(fs), "/w/d", "/w/e", false)
+        });
+        host.answer("dirty", covered(&["/w/d", "/w/e"]), b"");
+        host.answer("getattr", folder(), b"");
+        host.answer("getattr", missing(), b"");
+        assert_eq!(renaming.join().unwrap().unwrap_err(), Errno::EXDEV);
+    }
+
+    #[test]
+    fn a_folder_the_merged_view_still_fills_is_not_removed() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/d", true));
+        host.answer("dirty", covered(&["/w/d"]), b"");
+        host.answer("getattr", folder(), b"");
+        host.answer(
+            "list",
+            json!({"e": [["x", {"m": 0o100644}]], "k": true}),
+            b"",
+        );
+        assert_eq!(removing.join().unwrap().unwrap_err(), Errno::ENOTEMPTY);
+    }
+
+    #[test]
+    fn a_write_past_the_quota_fails_and_changes_nothing() {
+        let (fs, mut host, _scratch) = layered(4);
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/n", 0o644, libc::O_CREAT | libc::O_RDWR)
+        });
+        host.answer("dirty", covered(&["/w/n"]), b"");
+        host.answer("getattr", missing(), b"");
+        let (_, _, fh) = creating.join().unwrap().unwrap();
+        let file = local(&fs, fh);
+        fs.write_local(layer(&fs), &file, 0, b"1234").unwrap();
+        let full = fs.write_local(layer(&fs), &file, 4, b"5").unwrap_err();
+        assert_eq!(full, Errno::from_i32(libc::ENOSPC));
+        assert_eq!(file.metadata().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_file_in_a_store_folder_lands_under_a_copy_of_that_folder() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/d/n", 0o644, libc::O_CREAT | libc::O_RDWR)
+        });
+        host.answer("dirty", covered(&["/w/d/n"]), b"");
+        host.answer("getattr", missing(), b"");
+        host.answer("getattr", folder(), b"");
+        creating.join().unwrap().unwrap();
+        assert!(layer(&fs).upper.tree("d/n").is_file());
+        let listing = on(&fs, |fs| fs.merged_rows(layer(fs), "/w/d"));
+        host.answer(
+            "list",
+            json!({"e": [["old", {"m": 0o100644}]], "k": true}),
+            b"",
+        );
+        let names: Vec<String> = listing
+            .join()
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.0)
+            .collect();
+        assert_eq!(names, vec!["old", "n"]);
+    }
+}

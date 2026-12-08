@@ -9,10 +9,14 @@ use fuser::{
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+mod layered;
+pub use layered::Layer;
 
 /// A mode's file-type bits as fsproto carries them: POSIX's, on every
 /// platform, though macOS's `mode_t` is 16 bits and Linux's 32.
@@ -230,6 +234,8 @@ struct Open {
     cached: bool,
     revoked: bool,
     watched: bool,
+    /// The upper file a `sync: never` mount opened in its own layer.
+    local: Option<Arc<std::fs::File>>,
 }
 
 /// Where one stretch a reader asked for stands: about to be asked, on its
@@ -730,6 +736,7 @@ pub struct MirageFs {
     served: Served,
     uid: u32,
     gid: u32,
+    layer: Option<Layer>,
 }
 
 /// The state the filesystem and the host's pushes share, and `arrived`,
@@ -885,6 +892,17 @@ impl MirageFs {
             served,
             uid,
             gid,
+            layer: None,
+        }
+    }
+
+    /// The client of a `sync: never` mount: every change lands in `layer`
+    /// once the host recorded it, and the host's store answers only what
+    /// the layer does not hold.
+    pub fn layered(self, layer: Layer) -> MirageFs {
+        MirageFs {
+            layer: Some(layer),
+            ..self
         }
     }
 
@@ -1313,6 +1331,7 @@ impl MirageFs {
                 cached,
                 revoked: cached && crossed,
                 watched: asked.watched || crossed,
+                local: None,
             },
         );
         fh
@@ -1995,6 +2014,12 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::ENOENT);
         };
         let path = child(&dir, name);
+        if let Some(layer) = &self.layer {
+            return match self.merged(layer, &path) {
+                Ok((attrs, _)) => self.entry(&path, &attrs, reply),
+                Err(err) => reply.error(err),
+            };
+        }
         let mut listed = self.listed(&dir, name);
         let kept = || self.st().known.get(&dir).is_some_and(|k| k.attrs.kept);
         if listed.is_none() && kept() && self.list(&dir).is_ok() {
@@ -2032,12 +2057,26 @@ impl Filesystem for MirageFs {
 
     fn getattr(&self, _req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
         let open = fh.and_then(|fh| self.st().opens.get(&fh.0).cloned());
+        if let Some(file) = open.as_ref().and_then(|o| o.local.clone()) {
+            return match file.metadata() {
+                Ok(meta) => reply.attr(&LONG, &self.attr(ino.0, &layered::attrs_of(&meta))),
+                Err(err) => reply.error(layered::os(err)),
+            };
+        }
         let Some(path) = self
             .path(ino)
             .or_else(|| open.as_ref().map(|o| o.path.clone()))
         else {
             return reply.error(Errno::ENOENT);
         };
+        if let Some(layer) = &self.layer
+            && open.as_ref().is_none_or(|o| o.host.is_none())
+        {
+            return match self.merged(layer, &path) {
+                Ok((attrs, _)) => reply.attr(&ttl(&attrs), &self.attr(ino.0, &attrs)),
+                Err(err) => reply.error(err),
+            };
+        }
         let found = match open {
             Some(Open {
                 host: Some(host), ..
@@ -2084,6 +2123,12 @@ impl Filesystem for MirageFs {
         else {
             return reply.error(Errno::ENOENT);
         };
+        if let Some(layer) = &self.layer {
+            return match self.layered_setattr(layer, &path, mode, size, atime, mtime) {
+                Ok(attrs) => reply.attr(&ttl(&attrs), &self.attr(ino.0, &attrs)),
+                Err(err) => reply.error(err),
+            };
+        }
         let mut args = Map::new();
         args.insert("path".into(), path.clone().into());
         let host = open.and_then(|o| o.host);
@@ -2144,6 +2189,21 @@ impl Filesystem for MirageFs {
         let Some(path) = self.path(ino) else {
             return reply.error(Errno::ENOENT);
         };
+        if let Some(layer) = &self.layer {
+            match self.rel(&path).map(|rel| layer.upper.view(&rel)) {
+                Ok(Ok(crate::upper::View::Upper { .. })) => {
+                    let rel = self.rel(&path).unwrap_or_default();
+                    return match std::fs::read_link(layer.upper.tree(&rel)) {
+                        Ok(target) => reply.data(target.as_os_str().as_encoded_bytes()),
+                        Err(err) => reply.error(layered::os(err)),
+                    };
+                }
+                Ok(Ok(crate::upper::View::Lower)) => {}
+                Ok(Ok(_)) => return reply.error(Errno::ENOENT),
+                Ok(Err(err)) => return reply.error(layered::os(err)),
+                Err(err) => return reply.error(err),
+            }
+        }
         match self.call("readlink", json!({ "path": path }), &[]) {
             Ok(frame) => reply.data(frame.str("target").unwrap_or("").as_bytes()),
             Err(err) => reply.error(err),
@@ -2176,6 +2236,16 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::EINVAL);
         };
         let path = child(&dir, name);
+        if let Some(layer) = &self.layer {
+            let mode = (mode & !umask & 0o7777) | 0o700;
+            let made = self.layered_make(layer, &path, true, |at| {
+                std::fs::DirBuilder::new().mode(mode).create(at)
+            });
+            return match made {
+                Ok(attrs) => self.entry(&path, &attrs, reply),
+                Err(err) => reply.error(err),
+            };
+        }
         self.changed(&path);
         let asked = self.st().epoch;
         match self.call(
@@ -2199,6 +2269,12 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::ENOENT);
         };
         let path = child(&dir, name);
+        if let Some(layer) = &self.layer {
+            return match self.layered_remove(layer, &path, false) {
+                Ok(()) => reply.ok(),
+                Err(err) => reply.error(err),
+            };
+        }
         self.changed(&path);
         match self.call("unlink", json!({ "path": path }), &[]) {
             Ok(_) => {
@@ -2214,6 +2290,12 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::ENOENT);
         };
         let path = child(&dir, name);
+        if let Some(layer) = &self.layer {
+            return match self.layered_remove(layer, &path, true) {
+                Ok(()) => reply.ok(),
+                Err(err) => reply.error(err),
+            };
+        }
         self.changed(&path);
         match self.call("rmdir", json!({ "path": path }), &[]) {
             Ok(_) => reply.ok(),
@@ -2235,6 +2317,15 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::EINVAL);
         };
         let path = child(&dir, name);
+        if let Some(layer) = &self.layer {
+            let made = self.layered_make(layer, &path, false, |at| {
+                std::os::unix::fs::symlink(target, at)
+            });
+            return match made {
+                Ok(attrs) => self.entry(&path, &attrs, reply),
+                Err(err) => reply.error(err),
+            };
+        }
         self.changed(&path);
         let asked = self.st().epoch;
         match self.call("symlink", json!({ "path": path, "target": target }), &[]) {
@@ -2272,6 +2363,12 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::ENOENT);
         };
         let (from, to) = (child(&dir, name), child(&newdir, newname));
+        if let Some(layer) = &self.layer {
+            return match self.layered_rename(layer, &from, &to, noreplace) {
+                Ok(()) => reply.ok(),
+                Err(err) => reply.error(err),
+            };
+        }
         match self.rename_path(&from, &to, noreplace) {
             Ok(()) => reply.ok(),
             Err(err) => reply.error(err),
@@ -2293,6 +2390,13 @@ impl Filesystem for MirageFs {
         let Some(path) = self.path(ino) else {
             return reply.error(Errno::ENOENT);
         };
+        if let Some(layer) = &self.layer {
+            match self.layered_open(layer, &path, flags.0) {
+                Ok(Some((fh, mode))) => return reply.opened(FileHandle(fh), mode),
+                Ok(None) => {}
+                Err(err) => return reply.error(err),
+            }
+        }
         let writes = flags.0 & libc::O_ACCMODE != libc::O_RDONLY || flags.0 & libc::O_TRUNC != 0;
         let (watches, epoch) = {
             let st = self.st();
@@ -2398,6 +2502,22 @@ impl Filesystem for MirageFs {
         if open.revoked {
             return reply.error(Errno::EACCES);
         }
+        if let Some(file) = open.local {
+            let mut data = vec![0; size as usize];
+            let mut got = 0;
+            while got < data.len() {
+                match std::os::unix::fs::FileExt::read_at(
+                    &*file,
+                    &mut data[got..],
+                    offset + got as u64,
+                ) {
+                    Ok(0) => break,
+                    Ok(n) => got += n,
+                    Err(err) => return reply.error(layered::os(err)),
+                }
+            }
+            return reply.data(&data[..got]);
+        }
         let Some(host) = open.host else {
             let data = match (open.data, open.attrs) {
                 (Some(data), _) => data,
@@ -2436,6 +2556,13 @@ impl Filesystem for MirageFs {
         _lock_owner: Option<LockOwner>,
         reply: ReplyWrite,
     ) {
+        let local = self.st().opens.get(&fh.0).and_then(|o| o.local.clone());
+        if let (Some(layer), Some(file)) = (&self.layer, local) {
+            return match self.write_local(layer, &file, offset, data) {
+                Ok(()) => reply.written(data.len() as u32),
+                Err(err) => reply.error(err),
+            };
+        }
         match self.write_at(fh.0, offset, data) {
             Ok(()) => reply.written(data.len() as u32),
             Err(err) => reply.error(err),
@@ -2471,6 +2598,12 @@ impl Filesystem for MirageFs {
     }
 
     fn fsync(&self, _req: &Request, _ino: INodeNo, fh: FileHandle, _d: bool, reply: ReplyEmpty) {
+        if let Some(file) = self.st().opens.get(&fh.0).and_then(|o| o.local.clone()) {
+            return match file.sync_data() {
+                Ok(()) => reply.ok(),
+                Err(err) => reply.error(layered::os(err)),
+            };
+        }
         let host = self
             .st()
             .opens
@@ -2496,6 +2629,19 @@ impl Filesystem for MirageFs {
         let Some(dir) = self.path(ino) else {
             return reply.error(Errno::ENOENT);
         };
+        if let Some(layer) = &self.layer {
+            return match self.merged_rows(layer, &dir) {
+                Ok(rows) => {
+                    let mut st = self.st();
+                    let fh = st.next_fh;
+                    st.next_fh += 1;
+                    let listed = st.epoch;
+                    st.dirs.insert(fh, (dir, listed, rows));
+                    reply.opened(FileHandle(fh), FopenFlags::empty())
+                }
+                Err(err) => reply.error(err),
+            };
+        }
         match self.list(&dir) {
             Ok((rows, listed)) => {
                 let mut st = self.st();
@@ -2569,6 +2715,14 @@ impl Filesystem for MirageFs {
     }
 
     fn statfs(&self, _req: &Request, _ino: INodeNo, reply: ReplyStatfs) {
+        if let Some(layer) = &self.layer {
+            return match self.layered_statfs(layer) {
+                Ok([blocks, bfree, bavail, files, ffree]) => {
+                    reply.statfs(blocks, bfree, bavail, files, ffree, 4096, 255, 4096)
+                }
+                Err(err) => reply.error(err),
+            };
+        }
         match self.call("statfs", json!({}), &[]) {
             Ok(frame) => {
                 let n = |key: &str| frame.u64(key).unwrap_or(0);
@@ -2600,6 +2754,9 @@ impl Filesystem for MirageFs {
         let (Some(path), Ok(name)) = (self.path(ino), self.name(name)) else {
             return reply.error(Errno::EINVAL);
         };
+        if self.layer.is_some() {
+            return reply.error(Errno::from_i32(libc::EOPNOTSUPP));
+        }
         let set = self.call(
             "setxattr",
             json!({ "path": path, "name": name, "flags": xattr_flags(flags) }),
@@ -2619,7 +2776,7 @@ impl Filesystem for MirageFs {
         // The kernel asks before a write whether the file carries
         // capabilities to drop; on a nosuid mount none apply, so the answer
         // needs no round trip.
-        if name == "security.capability" || self.bare(&path) {
+        if name == "security.capability" || self.bare(&path) || self.upper_entry(&path) {
             return reply.error(Errno::NO_XATTR);
         }
         match self.call("getxattr", json!({ "path": path, "name": name }), &[]) {
@@ -2634,7 +2791,7 @@ impl Filesystem for MirageFs {
         let Some(path) = self.path(ino) else {
             return reply.error(Errno::ENOENT);
         };
-        if self.bare(&path) {
+        if self.bare(&path) || self.upper_entry(&path) {
             return if size == 0 {
                 reply.size(0)
             } else {
@@ -2672,6 +2829,9 @@ impl Filesystem for MirageFs {
         let (Some(path), Ok(name)) = (self.path(ino), self.name(name)) else {
             return reply.error(Errno::EINVAL);
         };
+        if self.layer.is_some() {
+            return reply.error(Errno::from_i32(libc::EOPNOTSUPP));
+        }
         let removed = self.call("removexattr", json!({ "path": path, "name": name }), &[]);
         self.xattrs_changed(&path);
         match removed {
@@ -2698,6 +2858,18 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::EINVAL);
         };
         let path = child(&dir, name);
+        if let Some(layer) = &self.layer {
+            return match self.layered_create(layer, &path, mode & !umask & 0o7777, flags) {
+                Ok((ino, attrs, fh)) => reply.created(
+                    &ttl(&attrs),
+                    &self.attr(ino, &attrs),
+                    Generation(0),
+                    FileHandle(fh),
+                    FopenFlags::empty(),
+                ),
+                Err(err) => reply.error(err),
+            };
+        }
         match self.create_file(&path, mode & !umask & 0o7777, flags & libc::O_EXCL != 0) {
             Ok((ino, attrs, fh)) => reply.created(
                 &ttl(&attrs),
