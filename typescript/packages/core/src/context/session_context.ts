@@ -410,13 +410,35 @@ export async function* withCaller<T>(source: AsyncIterable<T>, caller: Caller): 
     }
   } finally {
     const finish = iterator.return?.bind(iterator)
-    if (finish !== undefined) {
-      // A conflicting operation may itself await this close. Queue cleanup
-      // without binding over that operation or waiting for it to finish.
-      if (callerConflict(caller) !== null) pendingCloses.set(finish, caller)
-      else await bindCaller(caller, () => finish())
-    }
+    if (finish !== undefined) await closeAs(caller, finish)
   }
+}
+
+/**
+ * `source` pulled and closed as `caller`, as `withCaller` does, but as a plain
+ * iterator: a close before the first pull still reaches the source, which an
+ * unstarted generator's would not (a mount's stream holds the mount from the
+ * moment it opens).
+ */
+export function callerIterator<T>(source: AsyncIterable<T>, caller: Caller): AsyncIterator<T> {
+  const iterator = source[Symbol.asyncIterator]()
+  return {
+    next: () => bindCaller(caller, () => iterator.next()),
+    return: async () => {
+      const finish = iterator.return?.bind(iterator)
+      if (finish !== undefined) await closeAs(caller, finish)
+      return { done: true, value: undefined }
+    },
+  }
+}
+
+/** Close a stream as `caller`, deferred while a conflicting caller holds the
+ * fallback context. */
+async function closeAs(caller: Caller, finish: () => Promise<unknown>): Promise<void> {
+  // A conflicting operation may itself await this close. Queue cleanup
+  // without binding over that operation or waiting for it to finish.
+  if (callerConflict(caller) !== null) pendingCloses.set(finish, caller)
+  else await bindCaller(caller, () => finish())
 }
 
 /** The process the current call runs in, which its records name; never a

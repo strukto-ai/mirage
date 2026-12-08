@@ -18,7 +18,7 @@ import {
   callerSignal,
   currentCaller,
   liveCallers,
-  withCaller,
+  callerIterator,
 } from '../context/session_context.ts'
 import { abortable } from '../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
@@ -751,7 +751,7 @@ export class CacheManager {
       flight: bindCaller(caller, open).then(
         ([source, records]) =>
           new StreamFlight(
-            withCaller(source, caller),
+            callerIterator(source, caller),
             records,
             generation,
             sent,

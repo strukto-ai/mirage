@@ -1321,6 +1321,32 @@ describe('concurrent cold reads of one file', () => {
     return next.done === true ? '' : DEC.decode(next.value)
   }
 
+  it('close a source never pulled when its only reader was aborted', async () => {
+    const [manager] = managed()
+    let returned = 0
+    const held: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.resolve({ done: true, value: undefined }),
+        return: () => {
+          returned += 1
+          return Promise.resolve({ done: true, value: undefined })
+        },
+      }),
+    }
+    const stop = new AbortController()
+    stop.abort()
+    const [stream] = await manager.fillStream(
+      spec(),
+      () => Promise.resolve([held, []] as const),
+      undefined,
+      { signal: stop.signal },
+    )
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(returned).toBe(1)
+  })
+
   it('let a stream joiner read on after its leader closes', async () => {
     const [manager, cache] = managed()
     const source = new Chunks(['ab', 'cd', 'ef'])
