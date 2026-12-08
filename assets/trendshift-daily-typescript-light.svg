@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 53" width="250" height="55" role="img" aria-label="Trendshift: number 2 TypeScript repository of the day">
+<!-- Icon: Lucide award 1.88.0 (ISC License) -->
+  <rect x="0.5" y="0.5" width="249" height="52" rx="10" fill="#F0ECE2" stroke="#CEC6B3" stroke-width="1"/>
+  <g transform="translate(18 14.5)" fill="none" stroke="#0a0a0a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.477 12.89 1.515 8.526a.5.5 0 0 1-.81.47l-3.58-2.687a1 1 0 0 0-1.197 0l-3.586 2.686a.5.5 0 0 1-.81-.469l1.514-8.526" /><circle cx="12" cy="8" r="6" /></g>
+  <text x="50" y="19" font-family="Arial, Helvetica, sans-serif" font-size="8" font-weight="700" letter-spacing="1" fill="#8A8271">TYPESCRIPT</text>
+  <text x="50" y="37" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="700" fill="#0a0a0a">#2 Repository Of The Day</text>
+</svg>
