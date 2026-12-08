@@ -321,7 +321,7 @@ export class FsprotoServer {
   ): Promise<Frame> {
     const fail = (code: string, message: string): Error =>
       Object.assign(new Error(`${path}: ${message}`), { code })
-    if (this.served?.upper === undefined || this.served.upper === null) {
+    if (!this.served?.upper) {
       throw fail('ENOTSUP', 'no upper layer')
     }
     const reply = await this.ask({ op: 'read_upper', what, path, ...args }, READ_UPPER_WAIT_SECONDS)
@@ -876,7 +876,7 @@ export class FsprotoServer {
    */
   private bind(h: Head): Head {
     const served = this.served
-    if (served?.upper === undefined || served.upper === null) throw erofs(served?.prefix ?? '/')
+    if (!served?.upper) throw erofs(served?.prefix ?? '/')
     const incarnation = h.incarnation
     if (typeof incarnation !== 'string' || incarnation === '') {
       throw Object.assign(new Error(`${served.prefix}: bind names no layer`), { code: 'EINVAL' })
@@ -896,7 +896,7 @@ export class FsprotoServer {
    */
   private dirty(h: Head): Head {
     const served = this.served
-    if (served?.upper === undefined || served.upper === null) throw erofs(served?.prefix ?? '/')
+    if (!served?.upper) throw erofs(served?.prefix ?? '/')
     const epoch = num(h.epoch)
     if (epoch === null || !Array.isArray(h.paths)) {
       throw Object.assign(new Error(`${served.prefix}: dirty names no epoch or paths`), {

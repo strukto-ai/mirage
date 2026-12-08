@@ -2456,7 +2456,7 @@ impl Filesystem for MirageFs {
         if let Some(layer) = &self.layer {
             let mode = mode & !umask & 0o7777;
             let made = self.layered_make(layer, &path, true, |at| {
-                std::fs::DirBuilder::new().create(at)?;
+                std::fs::create_dir(at)?;
                 std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode))
             });
             return match made {
