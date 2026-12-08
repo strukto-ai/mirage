@@ -16,7 +16,7 @@ import asyncio
 import io
 import json
 import zipfile
-from datetime import date
+from datetime import UTC, date, datetime
 
 import httpx
 import pytest
@@ -52,6 +52,7 @@ from mocks.gsheets import GSheets
 from mocks.hubspot import HubSpot, Minter, kind_of, minted_ids, properties
 from mocks.linear import Linear, View, matches, patched, search_terms
 from mocks.mock import Mock
+from mocks.notice import Share
 from mocks.service import wire_time
 from services import GATEWAY_TOOLS
 
@@ -761,6 +762,112 @@ def test_a_drive_file_shows_its_own_description_and_a_size_its_bytes_keep():
     assert drive.shown(file)["size"] == "999"
     assert drive.shown({**file, "size": "12"})["size"] == "12"
     assert "description" not in drive.shown({**file, "description": ""})
+
+
+BROOKE = "Bearer default:brooke@starpm.com"
+TRACKER = {
+    "id": "f1",
+    "name": "Availability tracker",
+    "mimeType": "application/vnd.google-apps.spreadsheet",
+    "webViewLink": "https://mock/f1",
+}
+
+
+class Delivered:
+    """Stand-in notices that keep each share they were asked to email."""
+
+    def __init__(self) -> None:
+        self.shares: list[tuple[Share, datetime]] = []
+
+    async def deliver(self, share: Share, at: datetime) -> list[str]:
+        self.shares.append((share, at))
+        return [share.grantee]
+
+
+def drive_with_tracker() -> GDrive:
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == BROOKE
+        return httpx.Response(200, json=TRACKER)
+
+    mock = Mock("http://gdrive")
+    mock.http = httpx.AsyncClient(
+        base_url="http://gdrive", transport=httpx.MockTransport(answer)
+    )
+    drive = GDrive(mock)
+    drive.notices = Delivered()
+    return drive
+
+
+async def test_a_drive_share_emails_the_grantee_the_benchmarks_link(
+    monkeypatch,
+):
+    drive = drive_with_tracker()
+    link = "https://docs.google.com/spreadsheets/d/S1/edit"
+    drive.published = {"f1": published(web_view_link=link)}
+    monkeypatch.setattr(drive.clock, "now", july_fifth)
+    grant = {
+        "type": "user",
+        "role": "writer",
+        "emailAddress": "ali@starpm.com",
+    }
+
+    await drive.shared(BROOKE, "f1", grant, {"emailMessage": "For Thursday"})
+
+    assert drive.notices.shares == [
+        (
+            Share(
+                actor="brooke@starpm.com",
+                grantee="ali@starpm.com",
+                title="Availability tracker",
+                mime_type="application/vnd.google-apps.spreadsheet",
+                link=link,
+                note="For Thursday",
+            ),
+            datetime(2026, 7, 5, 15, 0, 0, tzinfo=UTC),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "grant, query",
+    [
+        (
+            {"type": "user", "role": "reader", "emailAddress": "a@x"},
+            {"sendNotificationEmail": "false"},
+        ),
+        ({"type": "anyone", "role": "reader"}, {}),
+        ({"type": "domain", "role": "reader", "domain": "starpm.com"}, {}),
+        ({"type": "user", "role": "owner", "emailAddress": "a@x"}, {}),
+    ],
+)
+async def test_a_drive_share_that_names_no_one_to_email_sends_none(
+    grant, query
+):
+    drive = drive_with_tracker()
+
+    await drive.shared(BROOKE, "f1", grant, query)
+
+    assert drive.notices.shares == []
+
+
+async def test_the_share_tool_passes_on_whether_to_email(monkeypatch):
+    drive = GDrive(mock=None)
+    sent = []
+
+    async def call(method, path, body=None, params=None):
+        sent.append(params)
+        return {"id": "p1"}
+
+    async def file(file_id):
+        return {"id": file_id}
+
+    monkeypatch.setattr(drive, "call", call)
+    monkeypatch.setattr(drive, "file", file)
+    await drive.gdrive_share_file("f1", "a@x", sendNotificationEmail=False)
+    await drive.gdrive_share_file("f1", "a@x")
+
+    assert sent[0]["sendNotificationEmail"] == "false"
+    assert "sendNotificationEmail" not in sent[1]
 
 
 async def test_a_hubspot_owner_is_found_by_the_slug_the_data_names(
