@@ -1,0 +1,17 @@
+[package]
+name = "mirage-msync"
+description = "The MSYNC1 archive a sync guest and Mirage's hosts exchange, encoded and decoded without I/O"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "msync"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
