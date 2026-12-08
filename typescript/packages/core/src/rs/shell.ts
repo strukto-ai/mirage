@@ -50,6 +50,7 @@ export interface Exports {
   mirage_rs_engine_output_len(): number
   mirage_rs_namespace_nodes(handle: number, count: number, len: number): number
   mirage_rs_namespace_reply(): number
+  mirage_rs_namespace_walk(handle: number, later: number, len: number): number
 }
 
 /** The `u32`s one node takes in a parse's table: kind | field << 16 | flags << 24, then spans and links. */

@@ -56,8 +56,7 @@ from mirage.cache.staged.utils import (
 from mirage.cache.types import Measured, OwnRead
 from mirage.cache.write_batch import WriteBatch, WriteSeat
 from mirage.commands.builtin.utils.paths import (
-    dot_refusal,
-    hidden_walk,
+    entry_kind,
     read_hit_a_dir,
     walk_spelling,
 )
@@ -77,6 +76,7 @@ from mirage.context.session_context import (
 from mirage.core.generic.rewrite import expect_offset
 from mirage.errors.constants import FS_ERRORS, MISS_ERRORS
 from mirage.errors.fs import (
+    dot_walk_error,
     eacces,
     ebusy,
     edquot,
@@ -96,6 +96,7 @@ from mirage.errors.fs import (
     walk_declined,
     walk_refusal,
 )
+from mirage.errors.types import FsCondition
 from mirage.io import IOResult, OpReport
 from mirage.io.gateway import run_with_egress
 from mirage.io.memory import run_with_memory
@@ -129,6 +130,18 @@ from mirage.policy.builtin.output_cap import walk_bound
 from mirage.policy.constants import METADATA_OPS
 from mirage.policy.errors import PolicyDenied, PolicyError
 from mirage.policy.types import EntryGate
+from mirage.rs.namespace import (
+    WHICH_DST,
+    WHICH_PATH,
+    Spelling,
+    Subject,
+    SubjectKind,
+    WalkEvent,
+    WalkEventRow,
+    WalkOps,
+    WalkRefusal,
+)
+from mirage.rs.policy import visibility_config
 from mirage.shell.bytes import encode_text
 from mirage.shell.descriptors import FileDescription, opened_stats
 from mirage.types import (
@@ -153,7 +166,6 @@ from mirage.utils.dates import Made, now_iso
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import (
     hidden_under,
-    leads_hidden,
     move_reveals,
     path_visible,
     visible_links,
@@ -161,7 +173,6 @@ from mirage.utils.hidden import (
 from mirage.utils.key_prefix import mount_key, under_path
 from mirage.utils.path import (
     CycleError,
-    ends_at_dot,
     norm,
     norm_dir,
     owner_prefix,
@@ -904,28 +915,121 @@ def _judge(gate: EntryGate, *paths: PathSpec | None) -> None:
         gate.check(virtual)
 
 
-def _follow_or_loop(
-    namespace: Namespace,
-    path: PathSpec,
-    last: bool,
-    spelled: str | None = None,
-) -> str:
-    """The dispatcher's link follow of one path, with a loop as ELOOP.
+@functools.cache
+def _walk_ops(name: str) -> int:
+    """The op sets the walk reads that ``name`` belongs to.
 
     Args:
-        namespace (Namespace): the namespace whose links are followed.
-        path (PathSpec): the path the follow answers for.
-        last (bool): follow the final name too, not only the names above.
-        spelled (str | None): the spelling to follow, ``path.virtual``
-            when None.
+        name (str): the dispatched op name.
     """
-    virtual = path.virtual if spelled is None else spelled
-    try:
-        if last:
-            return namespace.follow(virtual)
-        return namespace.follow_parent(virtual)
-    except CycleError:
-        raise eloop(path) from None
+    ops = WalkOps(0)
+    for member, names in (
+        (WalkOps.NO_FOLLOW, NO_FOLLOW_OPS),
+        (WalkOps.HIDDEN_CREATE, HIDDEN_CREATE_OPS),
+        (WalkOps.DESTINATION, DESTINATION_OPS),
+        (WalkOps.COPY, COPY_OPS),
+        (WalkOps.FILE_CREATE, FILE_CREATE_OPS),
+        (WalkOps.ENTRY_CREATE, ENTRY_CREATE_OPS),
+        (WalkOps.DIRECTORY_OPEN, DIRECTORY_OPEN_OPS),
+    ):
+        if name in names:
+            ops |= member
+    return int(ops)
+
+
+def _spelling(path: PathSpec) -> Spelling:
+    """A path's spellings as the walk reads them.
+
+    Args:
+        path (PathSpec): the path as the caller named it.
+    """
+    return (
+        path.virtual,
+        path.raw_path,
+        path.dotted,
+        path.walk_error is not None,
+    )
+
+
+def _refusal(code: int, subject: PathSpec | str) -> OSError:
+    """The error a walk refusal raises.
+
+    Args:
+        code (int): the refusal, a ``WalkRefusal``.
+        subject (PathSpec | str): what it names.
+    """
+    match WalkRefusal(code):
+        case WalkRefusal.ENOENT:
+            return enoent(subject)
+        case WalkRefusal.EACCES:
+            return eacces(subject)
+        case WalkRefusal.EISDIR:
+            return eisdir(subject)
+        case WalkRefusal.ENOTDIR:
+            return enotdir(subject)
+        case WalkRefusal.EINVAL:
+            return einval(subject)
+        case WalkRefusal.EEXIST:
+            return eexist(subject)
+        case WalkRefusal.ELOOP:
+            return eloop(subject)
+        case WalkRefusal.DOT_ENOENT:
+            return dot_walk_error(subject, FsCondition.ENOENT)
+        case WalkRefusal.DOT_ENOTDIR:
+            return dot_walk_error(subject, FsCondition.ENOTDIR)
+        case WalkRefusal.WALK:
+            return walk_refusal(cast(PathSpec, subject))
+
+
+def _subject_of(
+    subject: Subject, slots: dict[int, list[PathSpec]]
+) -> PathSpec | str:
+    """What a walk event names: an argument as typed, walked or followed,
+    or a spelling of its own.
+
+    Args:
+        subject (Subject): the event's subject.
+        slots (dict[int, list[PathSpec]]): each argument as typed, walked
+            and followed so far.
+    """
+    kind, named = subject
+    if kind == SubjectKind.TEXT:
+        return cast(str, named)
+    return slots[cast(int, named)][kind]
+
+
+def _apply_event(
+    event: WalkEventRow,
+    slots: dict[int, list[PathSpec]],
+    gate: EntryGate | None,
+) -> None:
+    """Apply one walk event that names arguments: the gate's question, a
+    refusal, or an argument's walked or followed spelling.
+
+    Args:
+        event (WalkEventRow): the event.
+        slots (dict[int, list[PathSpec]]): each argument as typed, walked
+            and followed so far, updated in place.
+        gate (EntryGate | None): the running command's gate.
+    """
+    tag = event[0]
+    if tag == WalkEvent.JUDGE:
+        if gate is not None:
+            subjects = cast(tuple[int, list[Subject]], event)[1]
+            _judge(
+                gate,
+                *(cast(PathSpec, _subject_of(s, slots)) for s in subjects),
+            )
+    elif tag == WalkEvent.REFUSE:
+        code, subject = cast(tuple[int, int, Subject], event)[1:]
+        raise _refusal(code, _subject_of(subject, slots))
+    elif tag == WalkEvent.WALKED:
+        which, text = cast(tuple[int, int, str], event)[1:]
+        slot = slots[which]
+        slot[1] = slot[2] = PathSpec.from_str_path(text)
+    elif tag == WalkEvent.FOLLOWED:
+        which, text = cast(tuple[int, int, str], event)[1:]
+        slots[which][2] = PathSpec.from_str_path(text)
 
 
 def _retracted(virtual: str) -> bool:
@@ -1029,6 +1133,17 @@ class _Call:
             its caller makes together, None for a write on its own.
         names_held (bool): whether the names the write holds are held
             already, by the landing of a staged unit that runs it.
+        slots (dict[int, list[PathSpec]]): each path argument as typed,
+            walked and followed, by the walk's ``WHICH_*`` or position.
+        operands (list[tuple[str, PathSpec]]): a function's other path
+            arguments as typed, by keyword.
+        walk_args (tuple[int, Spelling, Spelling | None, list[Spelling]]):
+            the op as the walk was asked it.
+        vis_config (bytes | None): the session's visibility as the walk
+            compiles it.
+        follow_events (list[WalkEventRow] | None): what the follow of the
+            final name and the other arguments' walks found, to apply once
+            the op gets there; None to ask again.
     """
 
     name: str
@@ -1050,6 +1165,18 @@ class _Call:
     read_records: list[OpRecord] = dataclasses.field(default_factory=list)
     seat: WriteSeat | None = None
     names_held: bool = False
+    slots: dict[int, list[PathSpec]] = dataclasses.field(default_factory=dict)
+    operands: list[tuple[str, PathSpec]] = dataclasses.field(
+        default_factory=list
+    )
+    walk_args: tuple[int, Spelling, Spelling | None, list[Spelling]] = (
+        0,
+        ("", "", None, False),
+        None,
+        [],
+    )
+    vis_config: bytes | None = None
+    follow_events: list[WalkEventRow] | None = None
 
     @property
     def window(self) -> tuple[int, int | None]:
@@ -2482,84 +2609,53 @@ class Dispatcher:
                 the backend past the mount's index, as a fresh stat asks.
         """
         vis = caller.visibility
-        links = self._namespace.symlink_targets()
-        hidden = not path_visible(vis, path.virtual)
-        if hidden or leads_hidden(vis, path.virtual, links):
-            # An op that follows a link into hidden space lands there,
-            # so it answers as a create under a hidden directory does.
-            follows = name not in NO_FOLLOW_OPS and not kwargs.get("nofollow")
-            raise hidden_refusal(
-                vis,
-                path.virtual,
-                name in HIDDEN_CREATE_OPS and (hidden or not follows),
-                links,
-            )
         dst = kwargs.get("dst") if name in DESTINATION_OPS else None
-        if isinstance(dst, PathSpec):
-            dst_hidden = not path_visible(vis, dst.virtual)
-            if dst_hidden or leads_hidden(vis, dst.virtual, links):
-                raise hidden_refusal(
-                    vis, dst.virtual, dst_hidden or name not in COPY_OPS, links
-                )
-        # An operand the walk already refused (the empty name, a link
-        # loop) names nothing an op can reach, whatever `virtual` says.
-        for walked in (path, dst):
-            if isinstance(walked, PathSpec) and walked.walk_error is not None:
-                raise walk_refusal(walked)
-        # A `.` or `..` resolves against the directory it sits in, so
-        # every name in front of one has to be a directory: `virtual`
-        # simplified the dots away and reaches `f` through a missing
-        # `nope/..`, the typed spelling (`dotted`) does not. A trailing
-        # slash is part of that spelling: `x/` must be a directory, so a
-        # create of one is EISDIR before anything is looked up, as GNU tee
-        # and truncate answer `missing/` and `f/`. Behind a dot (`x/./`)
-        # the walk through the dot answers first, ENOENT or ENOTDIR, as
-        # GNU does. Deliberate divergence: under a parent that is itself
-        # absent GNU reports the parent first (ENOENT); the spelling is
-        # refused here without a round trip, so that corner reads EISDIR.
-        slashed = name in FILE_CREATE_OPS and (
-            (path.dotted or "").endswith("/") or path.raw_path.endswith("/")
+        typed_dst = dst if isinstance(dst, PathSpec) else None
+        operands = _operands(name, kwargs)
+        args = (
+            _walk_ops(name),
+            _spelling(path),
+            None if typed_dst is None else _spelling(typed_dst),
+            [_spelling(typed) for _, typed in operands],
         )
-        if slashed and not ends_at_dot(path.raw_path or path.dotted or ""):
-            raise eisdir(path)
-        follow = self._namespace.follow
-        visible = functools.partial(path_visible, vis)
-        refusal = hidden_walk(path, follow, visible)
-        if refusal is None and isinstance(dst, PathSpec):
-            refusal = hidden_walk(dst, follow, visible)
-        stat = functools.partial(self._walk_stat, caller, fresh=fresh)
-        if refusal is None:
-            refusal = await dot_refusal(
-                stat, path, follow, name in ENTRY_CREATE_OPS
+        config = visibility_config(vis)
+        nofollow = bool(kwargs.get("nofollow"))
+        nodes = self._namespace.nodes
+        events = nodes.walk(*args, nofollow, config, [])
+        if events and events[-1][0] == WalkEvent.PROBE:
+            events = await self._probed(
+                events,
+                lambda probed: nodes.walk(*args, nofollow, config, probed),
+                caller,
+                fresh,
             )
-        if refusal is None and isinstance(dst, PathSpec):
-            refusal = await dot_refusal(stat, dst, follow)
-        if refusal is not None:
-            raise refusal
-        if slashed:
-            raise eisdir(path)
-        typed, typed_dst = path, dst
-        path = self._walked(path, name in HIDDEN_CREATE_OPS, vis)
-        if isinstance(dst, PathSpec):
-            dst = kwargs["dst"] = self._walked(dst, True, vis)
-        # The command's gate judges each spelling, as handed in and as
-        # walked, once both walks have answered for hidden space: here
-        # for an op on the name itself and for a destination, in
-        # ``_follow`` for the rest.
-        if typed.virtual.endswith("/") or typed.raw_path.endswith("/"):
-            # A trailing slash names the directory a link at the final
-            # name reaches, as path resolution reads ``link/``.
-            kwargs.pop("nofollow", None)
-        no_follow = name in NO_FOLLOW_OPS or bool(kwargs.get("nofollow"))
-        if rule_gate is not None and no_follow:
-            _judge(rule_gate, typed, path, typed_dst, dst)
-        elif rule_gate is not None:
-            _judge(rule_gate, typed_dst, dst)
+        slots: dict[int, list[PathSpec]] = {WHICH_PATH: [path, path, path]}
+        if typed_dst is not None:
+            slots[WHICH_DST] = [typed_dst, typed_dst, typed_dst]
+        for at, (_, typed) in enumerate(operands):
+            slots[at] = [typed, typed, typed]
+        no_follow = False
+        rest: list[WalkEventRow] = []
+        for at, event in enumerate(events):
+            tag = event[0]
+            if tag == WalkEvent.FOLLOW:
+                rest = events[at + 1 :]
+                break
+            if tag == WalkEvent.KEEP_FOLLOWING:
+                kwargs.pop("nofollow", None)
+            elif tag == WalkEvent.NO_FOLLOW:
+                no_follow = True
+            else:
+                _apply_event(event, slots, rule_gate)
+        walked = slots[WHICH_PATH][1]
+        walked_dst = slots[WHICH_DST][1] if typed_dst is not None else None
+        if typed_dst is not None:
+            kwargs["dst"] = walked_dst
         return _Call(
             name=name,
-            path=path,
-            typed=typed,
-            dst=dst if isinstance(dst, PathSpec) else None,
+            path=walked,
+            typed=path,
+            dst=walked_dst,
             kwargs=kwargs,
             vis=vis,
             caller=caller,
@@ -2567,7 +2663,43 @@ class Dispatcher:
             report=report,
             no_follow=no_follow,
             write=name in POLICY_WRITE_OPS,
+            slots=slots,
+            operands=operands,
+            walk_args=args,
+            vis_config=config,
+            follow_events=rest,
         )
+
+    async def _probed(
+        self,
+        events: list[WalkEventRow],
+        ask: Callable[[list[tuple[str, bool, bool]]], list[WalkEventRow]],
+        caller: Caller,
+        fresh: bool,
+    ) -> list[WalkEventRow]:
+        """Ask the walk again from its first round's events until it
+        needs no more probes, answering each with the dispatcher's own
+        stat, as a chain walk reads one.
+
+        Args:
+            events (list[WalkEventRow]): the first round's events.
+            ask (Callable[[list[tuple[str, bool, bool]]],
+                list[WalkEventRow]]): the walk, handed every probe so far
+                with its answer; a probe keeps the answers still asked.
+            caller (Caller): who walks.
+            fresh (bool): ask the backend past the mount's index.
+        """
+        stat = functools.partial(self._walk_stat, caller, fresh=fresh)
+        probed: list[tuple[str, bool, bool]] = []
+        while events and events[-1][0] == WalkEvent.PROBE:
+            _, probe, kept = cast(tuple[int, str, int], events[-1])
+            del probed[kept:]
+            exists, is_dir = await entry_kind(
+                stat, PathSpec.from_str_path(probe)
+            )
+            probed.append((probe, exists, is_dir))
+            events = ask(probed)
+        return events
 
     async def _refuse_rename(self, call: _Call) -> None:
         """Refuse a rename the namespace forbids before any backend runs.
@@ -2591,10 +2723,12 @@ class Dispatcher:
         dst = call.dst
         if call.name != "rename" or dst is None:
             return
-        if move_reveals(
-            call.vis, call.path.virtual, dst.virtual
-        ) and await self._moved_source_is_dir(call.path):
-            raise eacces(call.path.virtual)
+        if move_reveals(call.vis, call.path.virtual, dst.virtual):
+            # The probe lets other calls run: the follow is walked again
+            # once the rename gets there.
+            call.follow_events = None
+            if await self._moved_source_is_dir(call.path):
+                raise eacces(call.path.virtual)
         if self._namespace.link_stats_below(dst.virtual):
             raise enotempty(dst.virtual)
 
@@ -2612,43 +2746,31 @@ class Dispatcher:
         Args:
             call (_Call): the walked op; its ``path`` becomes the target.
         """
-        walked = call.path
-        nofollow = call.kwargs.pop("nofollow", False)
-        if call.name in COPY_OPS and call.dst is not None and not nofollow:
-            dst = PathSpec.from_str_path(
-                _follow_or_loop(self._namespace, call.dst, True)
+        nofollow = bool(call.kwargs.pop("nofollow", False))
+        events = call.follow_events
+        if events is None:
+            events = self._namespace.nodes.follow_later(
+                *call.walk_args,
+                (
+                    call.path.virtual,
+                    None if call.dst is None else call.dst.virtual,
+                    nofollow,
+                    call.no_follow,
+                ),
+                call.vis_config,
+                [],
             )
-            if dst.virtual != call.dst.virtual:
-                if not path_visible(call.vis, dst.virtual):
-                    raise hidden_refusal(call.vis, dst.virtual, True)
-                if call.rule_gate is not None:
-                    _judge(call.rule_gate, dst)
-                call.dst = call.kwargs["dst"] = dst
-        if (
-            nofollow
-            and call.name in DIRECTORY_OPEN_OPS
-            and self._namespace.is_link(call.path.virtual)
-        ):
-            raise enotdir(call.path.virtual)
-        if call.name not in NO_FOLLOW_OPS and not nofollow:
-            followed = _follow_or_loop(self._namespace, call.path, True)
-            if followed != call.path.virtual:
-                call.walked = call.path
-                call.path = PathSpec.from_str_path(followed)
-                if not path_visible(call.vis, call.path.virtual):
-                    raise hidden_refusal(
-                        call.vis,
-                        call.path.virtual,
-                        call.name in HIDDEN_CREATE_OPS,
-                    )
-        if call.rule_gate is not None and not call.no_follow:
-            _judge(call.rule_gate, call.typed, walked, call.path)
-        if (
-            call.name in COPY_OPS
-            and call.dst is not None
-            and call.dst.virtual == call.path.virtual
-        ):
-            raise einval(call.dst)
+        for at, event in enumerate(events):
+            if event[0] == WalkEvent.OPERANDS:
+                call.follow_events = events[at:]
+                break
+            _apply_event(event, call.slots, call.rule_gate)
+        slot = call.slots[WHICH_PATH]
+        if slot[2] is not slot[1]:
+            call.walked = slot[1]
+            call.path = slot[2]
+        if call.dst is not None:
+            call.dst = call.kwargs["dst"] = call.slots[WHICH_DST][2]
 
     async def _walk_operands(self, call: _Call) -> None:
         """Walk and follow each other path argument as the path is.
@@ -2659,12 +2781,49 @@ class Dispatcher:
         Args:
             call (_Call): the followed op; its path arguments are walked.
         """
-        for key, typed in _operands(call.name, call.kwargs):
-            other = await self._walk(
-                call.name, typed, {}, call.rule_gate, None, call.caller
-            )
-            self._follow(other)
-            call.kwargs[key] = other.path
+        events = call.follow_events or []
+        if not events or events[-1][0] not in (
+            WalkEvent.FOLLOW_LATER,
+            WalkEvent.PROBE,
+        ):
+            for event in events[1:]:
+                _apply_event(event, call.slots, call.rule_gate)
+        else:
+            # Each argument is judged before the next one's dots are
+            # probed, as one walk after another judged them: a round goes
+            # on from the events the last one applied while it opens with
+            # them, and walks every argument again where the table changed
+            # under a probe, so no argument's refusal is passed over.
+            nodes = self._namespace.nodes
+            stat = functools.partial(self._walk_stat, call.caller)
+            probed: list[tuple[str, bool, bool]] = []
+            applied: list[WalkEventRow] = []
+            while True:
+                events = nodes.follow_later(
+                    *call.walk_args, None, call.vis_config, probed
+                )
+                if events[: len(applied)] != applied:
+                    for at, (_, typed) in enumerate(call.operands):
+                        call.slots[at] = [typed, typed, typed]
+                    probed, applied = [], []
+                    continue
+                probe: tuple[int, str, int] | None = None
+                for event in events[len(applied) :]:
+                    if event[0] == WalkEvent.PROBE:
+                        probe = cast(tuple[int, str, int], event)
+                        break
+                    _apply_event(event, call.slots, call.rule_gate)
+                    applied.append(event)
+                if probe is None:
+                    break
+                _, path, kept = probe
+                del probed[kept:]
+                exists, is_dir = await entry_kind(
+                    stat, PathSpec.from_str_path(path)
+                )
+                probed.append((path, exists, is_dir))
+        for at, (key, _) in enumerate(call.operands):
+            call.kwargs[key] = call.slots[at][2]
 
     async def _answer_unmounted(self, call: _Call) -> Any:
         """Answer an op on a path no mount serves.
@@ -5187,35 +5346,6 @@ class Dispatcher:
         if row is None:
             raise enoent(path)
         return cast(FileStat, row)
-
-    def _walked(
-        self, path: PathSpec, create: bool, vis: Visibility | None
-    ) -> PathSpec:
-        """``path`` with the links above its final name followed.
-
-        The walked path answers to the session's hides as the typed one
-        did, the rule the follow of the final name applies too: a visible
-        link must not lead into hidden space.
-
-        Args:
-            path (PathSpec): the path as the caller named it.
-            create (bool): whether the op creates at the path, which picks
-                the voice a hidden landing answers in.
-            vis (Visibility | None): the session's view.
-
-        Raises:
-            DotWalkLoop: when a link above the name loops (ELOOP), as the
-                OSError every caller's per-operand catch words.
-        """
-        spelled = walk_spelling(path, self._namespace.follow)
-        walked = _follow_or_loop(self._namespace, path, False, spelled)
-        if spelled != path.virtual:
-            walked = posixpath.normpath(walked)
-        if walked == path.virtual:
-            return path
-        if not path_visible(vis, walked):
-            raise hidden_refusal(vis, walked, create)
-        return PathSpec.from_str_path(walked)
 
     def _table_answers(
         self, name: str, virtual: str, kwargs: dict[str, Any]

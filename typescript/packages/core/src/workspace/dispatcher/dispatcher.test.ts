@@ -36,13 +36,16 @@ import { MountEntry } from '../mount/mount.ts'
 import { Mount } from '../mount/spec.ts'
 import { Unshared } from '../../cache/errors.ts'
 import { answered, Dispatcher } from './dispatcher.ts'
+import { WalkEvent } from '../../rs/namespace.ts'
 import type { ReadBatch } from './read_batch.ts'
 import { BatchedRAM, HeldRAM, dispatched, render } from '../../test-utils.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { POLICY_WRITE_OPS } from './constants.ts'
 import { READ_AHEAD_BYTES } from './read_batch.ts'
 import { commandScope } from '../../cache/index/scope.ts'
+import { vfsCall } from '../../vfs/call.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { Effect } from '../../vfs/types.ts'
 import { SERVED_BY } from '../../mount/changes.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { apiRequest } from '../../core/api/client.ts'
@@ -1853,6 +1856,106 @@ describe("a command's own op is judged on the paths the dispatcher reaches", () 
       expect(walked.asked).toEqual(['/data/alias/flink2', '/data/real/flink2'])
       await ws.dispatch('unlink', '/data/alias/secret')
       await expect(text(ws, '/data/real/secret')).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // A copy writes through a link at its destination, so the gate judges the
+  // file the link names, not only the link's own spelling.
+  it('judges a copy where its destination link leads', async () => {
+    const ws = await linkedWs()
+    try {
+      await ws.shell('echo c > /data/source')
+      const { gate, asked } = refusing('/data/real/secret')
+      await expect(
+        byCommand(ws, gate, 'copy', '/data/source', [spec('/data/flink')]),
+      ).rejects.toThrow('sealed')
+      expect(asked.at(-1)).toBe('/data/real/secret')
+      expect(await text(ws, '/data/real/secret')).toBe('s\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // The second argument's dots are probed after the first argument is
+  // judged; a link the first was walked through goes before the walk is
+  // asked again, and the second argument is still judged once its walk is
+  // done.
+  it('judges an argument when a link moves under a probe', async () => {
+    class PairRAM extends RAMVFS {
+      @vfsCall({ effect: Effect.READ })
+      pair(path: PathSpec, first: PathSpec, second: PathSpec): string[] {
+        return [path.virtual, first.virtual, second.virtual]
+      }
+    }
+    const ws = new Workspace({ '/data': new PairRAM() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell(
+        'mkdir -p /data/real /data/d && echo s > /data/real/secret && ' +
+          'echo f > /data/f && ln -s /data/real /data/alias',
+      )
+      const nodes = ws.namespace.nodes
+      const followLater = nodes.followLater.bind(nodes)
+      let rounds = 0
+      nodes.followLater = (...args: Parameters<typeof followLater>) => {
+        rounds += 1
+        if (rounds === 2) nodes.unlink('/data/alias')
+        return followLater(...args)
+      }
+      const second = new PathSpec({
+        virtual: '/data/f',
+        directory: '/data/',
+        vfsPath: 'f',
+        rawPath: 'd/../f',
+        dotted: '/data/d/../f',
+      })
+      const { gate, asked } = refusing('/data/f')
+      await expect(
+        byCommand(ws, gate, 'pair', '/data/real', [spec('/data/alias/secret'), second]),
+      ).rejects.toThrow('sealed')
+      expect(rounds).toBeGreaterThan(2)
+      expect(asked.at(-1)).toBe('/data/f')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // The link in front of the first dot leads elsewhere once its probe is
+  // answered. That answer proves only the directory it was asked of, so the
+  // walk asks where the link now leads and finds it missing; taken as proof
+  // of the new target it let the op reach the file beside it.
+  it('asks a dot walk again where a link moves under a probe', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell(
+        'mkdir -p /data/a/good /data/b/x && echo f > /data/b/f && ln -s /data/a/good /data/l',
+      )
+      const nodes = ws.namespace.nodes
+      const walk = nodes.walk.bind(nodes)
+      const asked: string[] = []
+      const moved: Promise<void>[] = []
+      nodes.walk = (...args: Parameters<typeof walk>) => {
+        if (args[6].length === 1 && moved.length === 0) {
+          moved.push(ws.namespace.symlink('/data/l', '/data/b/missing', 0))
+        }
+        const events = walk(...args)
+        const last = events.at(-1)
+        if (last?.[0] === WalkEvent.PROBE) asked.push(last[1] as string)
+        return events
+      }
+      const dotted = new PathSpec({
+        virtual: '/data/f',
+        directory: '/data/',
+        vfsPath: 'f',
+        rawPath: 'l/../x/../f',
+        dotted: '/data/l/../x/../f',
+      })
+      const dispatcher = (ws as unknown as { dispatcher: { dispatch: CallerDispatchFn } })
+        .dispatcher
+      await expect(dispatcher.dispatch('stat', dotted)).rejects.toMatchObject({ code: 'ENOENT' })
+      await Promise.all(moved)
+      expect(asked).toEqual(['/data/a/good', '/data/b/missing', '/data/b'])
     } finally {
       await ws.close()
     }

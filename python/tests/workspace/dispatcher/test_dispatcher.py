@@ -77,6 +77,7 @@ from mirage.policy import (
 )
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.policy.types import EntryGate
+from mirage.rs.namespace import Namespace
 from mirage.types import (
     DirListing,
     FileStat,
@@ -98,9 +99,10 @@ from mirage.utils.key_prefix import mounted_path
 from mirage.utils.ranges import slice_window
 from mirage.utils.stat_view import ident
 from mirage.vfs.base import BaseVFS
+from mirage.vfs.call import vfs_call
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import VfsCall
+from mirage.vfs.types import Effect, VfsCall
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.constants import POLICY_WRITE_OPS
 from mirage.workspace.dispatcher.dispatcher import (
@@ -196,6 +198,7 @@ def _dispatcher(policies: Policies) -> tuple[Dispatcher, MagicMock]:
     namespace.ensure_loaded = AsyncMock()
     namespace.follow = MagicMock(side_effect=lambda p: p)
     namespace.follow_parent = MagicMock(side_effect=lambda p: p)
+    namespace.nodes = Namespace()
     mount = MagicMock()
     mount.prefix = "/data/"
     mount.retiring = False
@@ -2265,6 +2268,114 @@ async def test_a_commands_own_op_is_judged_on_every_path_it_reaches():
         await ws.dispatch("unlink", _path("/data/alias/secret"))
         with pytest.raises(FileNotFoundError):
             await _text(ws, "/data/real/secret")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_commands_copy_is_judged_where_its_destination_link_leads():
+    # A copy writes through a link at its destination, so the gate judges
+    # the file the link names, not only the link's own spelling.
+    ws = await _linked_ws()
+    await ws.shell("echo c > /data/source")
+    try:
+        gate = _RefusingGate("/data/real/secret")
+        with pytest.raises(PermissionError):
+            await ws.dispatch(
+                "copy",
+                _path("/data/source"),
+                caller=_by_command(gate),
+                dst=_path("/data/flink"),
+            )
+        assert gate.asked[-1] == "/data/real/secret"
+        assert await _text(ws, "/data/real/secret") == b"s\n"
+    finally:
+        await ws.close()
+
+
+class _PairRAM(RAMVFS):
+    """A RAM VFS with a function of two other path arguments."""
+
+    @vfs_call(effect=Effect.READ)
+    async def pair(
+        self, path: PathSpec, first: PathSpec, second: PathSpec
+    ) -> list[str]:
+        return [path.virtual, first.virtual, second.virtual]
+
+
+@pytest.mark.asyncio
+async def test_an_argument_is_judged_when_a_link_moves_under_a_probe():
+    # The second argument's dots are probed after the first argument is
+    # judged; a link the first was walked through goes during that probe,
+    # and the second argument is still judged once its walk is done.
+    ws = Workspace(
+        {"/data/": (_PairRAM(), MountMode.WRITE)}, mode=MountMode.WRITE
+    )
+    await ws.shell(
+        "mkdir -p /data/real /data/d && echo s > /data/real/secret && "
+        "echo f > /data/f && ln -s /data/real /data/alias"
+    )
+    dispatcher = ws._dispatcher
+    probe = dispatcher._walk_stat
+
+    async def moving(
+        caller: Caller, path: PathSpec, fresh: bool = False
+    ) -> FileStat:
+        await ws.namespace.unlink("/data/alias")
+        return await probe(caller, path, fresh)
+
+    dispatcher._walk_stat = moving  # type: ignore[method-assign]
+    second = replace(
+        _path("/data/f"), raw_path="d/../f", dotted="/data/d/../f"
+    )
+    gate = _RefusingGate("/data/f")
+    try:
+        with pytest.raises(PermissionError):
+            await ws.dispatch(
+                "pair",
+                _path("/data/real"),
+                caller=_by_command(gate),
+                first=_path("/data/alias/secret"),
+                second=second,
+            )
+        assert gate.asked[-1] == "/data/f"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_dot_walk_asks_again_where_a_link_moves_under_a_probe():
+    # The link in front of the first dot leads elsewhere once its probe is
+    # answered. That answer proves only the directory it was asked of, so
+    # the walk asks where the link now leads and finds it missing; taken
+    # as proof of the new target it let the op reach the file beside it.
+    ws = Workspace(
+        {"/data/": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE
+    )
+    await ws.shell(
+        "mkdir -p /data/a/good /data/b/x && echo f > /data/b/f && "
+        "ln -s /data/a/good /data/l"
+    )
+    dispatcher = ws._dispatcher
+    probe = dispatcher._walk_stat
+    asked: list[str] = []
+
+    async def moving(
+        caller: Caller, path: PathSpec, fresh: bool = False
+    ) -> FileStat:
+        asked.append(path.virtual)
+        if len(asked) == 1:
+            await ws.namespace.symlink("/data/l", "/data/b/missing", 0.0)
+        return await probe(caller, path, fresh)
+
+    dispatcher._walk_stat = moving  # type: ignore[method-assign]
+    dotted = replace(
+        _path("/data/f"), raw_path="l/../x/../f", dotted="/data/l/../x/../f"
+    )
+    try:
+        with pytest.raises(FileNotFoundError):
+            await ws.dispatch("stat", dotted)
+        assert asked == ["/data/a/good", "/data/b/missing", "/data/b"]
     finally:
         await ws.close()
 

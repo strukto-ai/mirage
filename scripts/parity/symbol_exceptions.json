@@ -674,7 +674,8 @@
   "workspace/dispatcher/dispatcher": {
    "typescript_only": {
     "AdmitWrite": "TypeScript names the function type of the workspace's write admission hook; Python annotates the Dispatcher parameter inline as a Callable.",
-    "globScope": "The TypeScript dispatcher builds the scope a backend is called with; in Python MountEntry._scope does, the glob's pattern included."
+    "globScope": "The TypeScript dispatcher builds the scope a backend is called with; in Python MountEntry._scope does, the glob's pattern included.",
+    "walkOpsOf": "The walk's op sets by op name behind walkOps; Python's functools.cache holds the same entries."
    },
    "python_only": {
     "_Unheld": "Python types its sentinel for a call the stage leaves to the store as a one-member Enum, which takes a class; TypeScript's is a unique symbol, UNHELD, with no class behind it."
@@ -1256,7 +1257,8 @@
     "byValue": "The compiled-matcher map behind admissionMatcher and visibilityMatcher, keyed by configuration; Python's functools.lru_cache holds the same entries.",
     "cached": "Looks a matcher up by its configuration, least recently asked dropped first; Python's functools.lru_cache does the same over the frozen value.",
     "compiled": "The matcher found by a built rule set's own object behind admissionMatcher; Python's functools.lru_cache finds it by the rule set's cached hash.",
-    "RuleRow": "Names one row of the stream's rule table, which TypeScript reads typed; Python reads the same JSON as mappings."
+    "RuleRow": "Names one row of the stream's rule table, which TypeScript reads typed; Python reads the same JSON as mappings.",
+    "configs": "The walk's visibility configs by visibility object behind visibilityConfig; Python's functools.lru_cache holds the same entries."
    }
   },
   "policy/types": {
@@ -1468,7 +1470,18 @@
     "tables": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
     "text": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
     "texts": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "words": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none."
+    "words": "TypeScript reads a tree's nodes in one Wasm call laid out as fixed rows (their flags, size and views of the instance memory), skipping the engine's request and reply; Python's PyO3 meta_for_each needs none.",
+    "walkEvents": "TypeScript reads the walk's events from the instance where the engine laid them out (a tag byte and what each names), skipping the engine's request and reply; Python's PyO3 walk returns them as tuples.",
+    "cursor": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects.",
+    "putByte": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects.",
+    "putSpelling": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects.",
+    "putText": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects.",
+    "putWord": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects.",
+    "room4": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects.",
+    "roomOf": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects.",
+    "takeSubject": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects.",
+    "takeText": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects.",
+    "takeWhich": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects."
    }
   },
   "rs/session": {
