@@ -58,7 +58,55 @@ Use the path `command -v mirage-bash` prints. Every command Claude's Bash tool r
   <img noZoom src="/images/agent-claude-code-dark.svg" alt="Claude Code's Bash tool runs mirage-bash, which sends each command to the workspace on the Mirage server; its Read, Edit, Write, Glob and Grep tools still work on this computer." className="hidden dark:block w-full" />
 </div>
 
-Claude's Read, Edit, Write, Glob and Grep tools, greyed above, still work on this computer, which is why the workspace mounts the project and `/tmp` at their own paths.
+Claude's Read, Edit, Write, Glob and Grep tools, greyed above, still work on this computer, which is why the workspace mounts the project and `/tmp` at their own paths. To give those tools a service mount as well, see [FUSE](#fuse).
+
+## Service CLIs
+
+Services under `clis:` run from Claude's Bash tool: built-in CLIs such as
+`gh`, and MCP servers turned into commands with [`cli: mcp`](/home/setup/cli/mcp).
+Add them to `workspace.yaml` before you create the workspace. To add one
+later, stop the workspace (`mirage workspace stop demo`) and run the create
+command again. The workspace keeps its sessions and history, but its `ram`
+mounts start empty, so copy out what you need first:
+
+```yaml workspace.yaml
+clis:
+  gh:
+    cli: gh
+    machine: in_process
+    config:
+      token: ${GITHUB_TOKEN}
+  issues:
+    cli: mcp
+    machine: in_process
+    config:
+      url: https://mcp.example.com/mcp
+      auth:
+        type: bearer
+        token: ${ISSUES_TOKEN}
+```
+
+Put the workspace's [VFS.md](/home/setup/vfs-md) and [SKILL.md](/home/setup/cli/skill-md)
+in it, so Claude can read what is mounted and how to call each command:
+
+```bash
+mirage workspace vfs-md demo --path /VFS.md
+mirage workspace skill-md demo --path /SKILL.md
+```
+
+Both files stay current while the workspace runs. They are not part of its
+config, so run the two commands again after each create or start. Point Claude at them:
+
+```markdown CLAUDE.md
+The services this project reaches are folders and shell commands in the
+Mirage workspace. `/VFS.md` lists the folders and what each holds; `/SKILL.md`
+lists each command and how to call it. Read them with `cat` in Bash before
+using a service.
+```
+
+An MCP server that runs as a local program stays in Claude's own MCP
+settings. [Mounts, CLIs or MCP](/home/agents/service-access) covers which service
+fits which way.
 
 ## MCP
 
@@ -91,3 +139,23 @@ mounts:
 mirage workspace create workspace.yaml --id demo-fuse
 cd /tmp/mirage-demo && claude
 ```
+
+With the [shell](#shell) set up instead, a mount with no folder on this
+computer, such as S3, is reachable from Bash only. Set its `mountpoint` to its
+own path, and Read and Edit open the same files Bash sees, under the same
+names:
+
+```yaml workspace.yaml
+mounts:
+  /Users/me/s3:
+    vfs: s3
+    mode: read
+    backend: fuse
+    mountpoint: /Users/me/s3
+    config:
+      bucket: ${AWS_S3_BUCKET}
+      region: ${AWS_DEFAULT_REGION}
+```
+
+The folder keeps the mount's mode and [VFS policies](/home/policy/vfs). It
+holds no CLIs, and session profiles do not apply to it.

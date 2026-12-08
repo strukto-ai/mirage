@@ -9,6 +9,11 @@ An MCP server's tools become one CLI: each tool is a subcommand that takes the
 tool's arguments as one JSON object. To connect an agent to Mirage itself over
 MCP instead, see [Mirage as an MCP server](/home/access/mcp).
 
+Mirage connects to the server's streamable-HTTP URL and sends one fixed header
+to authenticate. An MCP server that runs as a local program (stdio), or that
+needs each user to sign in, stays in the agent's own MCP settings; see
+[Mounts, CLIs or MCP](/home/agents/service-access).
+
 ```yaml workspace.yaml
 mounts:
   /:
@@ -68,6 +73,10 @@ With `flags: true` in the config, each subcommand takes flags instead of a
 single JSON string: `issues search-issues --query 'login bug'` rather than
 `issues search-issues '{"query": "login bug"}'`. The SDK guides list how each
 schema type becomes a flag.
+
+[SKILL.md](/home/setup/cli/skill-md) lists each subcommand with its arguments
+for the agent, or the CLI's `--help` pages when one line each cannot state
+them, so a subcommand's usage is at most one `--help` away.
 
 ## SDK guides
 

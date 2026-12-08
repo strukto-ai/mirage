@@ -9,6 +9,7 @@ Use the Mirage tools for virtual paths. Host filesystem tools cannot access thos
 
 ## Workflow
 
+1. Run the Mirage `ls` tool on `/`. If it shows `VFS.md` or `SKILL.md`, read them first: `/VFS.md` lists what is mounted, and `/SKILL.md` lists the commands installed in the shell and how to call them.
 1. Use the Mirage `ls`, `glob`, `grep`, or `shell` tool to discover mounted data.
 1. Use the Mirage `read` tool before modifying an existing file.
 1. Use `edit` for an existing file and `write` only for a new file.
