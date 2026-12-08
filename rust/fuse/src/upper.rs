@@ -731,23 +731,28 @@ fn apply(dir: &Path, step: &Step) -> io::Result<()> {
         }
     };
     let present = |at: &Path| fs::symlink_metadata(at).is_ok();
+    let above = |at: &Path| at.parent().unwrap_or(at).to_path_buf();
     match step {
         Step::Place { staged, path } => {
-            let from = dir.join(WORK).join(staged);
+            let (from, to) = (dir.join(WORK).join(staged), tree(path));
             if present(&from) {
-                fs::rename(from, tree(path))?;
+                despite_modes(&[above(&to)], None, || fs::rename(&from, &to))?;
             }
         }
         Step::Move { from, to } => {
-            if present(&tree(from)) {
-                fs::rename(tree(from), tree(to))?;
+            let (from, to) = (tree(from), tree(to));
+            if present(&from) {
+                let dirs = [above(&from), above(&to), from.clone()];
+                despite_modes(&dirs, Some((&from, &to)), || fs::rename(&from, &to))?;
             }
         }
         Step::Remove { path } => {
             let at = tree(path);
             match fs::symlink_metadata(&at) {
-                Ok(meta) if meta.is_dir() => remove_all(&at)?,
-                Ok(_) => fs::remove_file(at)?,
+                Ok(meta) if meta.is_dir() => {
+                    despite_modes(&[above(&at)], None, || remove_all(&at))?
+                }
+                Ok(_) => despite_modes(&[above(&at)], None, || fs::remove_file(&at))?,
                 Err(_) => {}
             }
         }
@@ -767,6 +772,42 @@ fn empty(dir: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Run `change`, a rename or removal under `tree/`. When a folder's mode,
+/// which the machine sets, refuses this process, run it again with the
+/// folders `dirs` opened to it, then give each its mode back: at `moved`'s
+/// second path for the one a rename moved there.
+fn despite_modes(
+    dirs: &[PathBuf],
+    moved: Option<(&Path, &Path)>,
+    change: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    match change() {
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {}
+        done => return done,
+    }
+    let modes: Vec<(&PathBuf, u32)> = dirs
+        .iter()
+        .filter_map(|dir| {
+            let meta = fs::symlink_metadata(dir)
+                .ok()
+                .filter(|meta| meta.is_dir())?;
+            Some((dir, meta.permissions().mode() & 0o7777))
+        })
+        .collect();
+    for (dir, mode) in &modes {
+        fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700))?;
+    }
+    let done = change();
+    for (dir, mode) in modes.iter().rev() {
+        let at = match moved {
+            Some((from, to)) if done.is_ok() && dir.as_path() == from => to,
+            _ => dir.as_path(),
+        };
+        let _ = fs::set_permissions(at, fs::Permissions::from_mode(*mode));
+    }
+    done
 }
 
 /// Remove the folder `at` and everything in it, whatever modes the
@@ -955,6 +996,42 @@ pub(crate) mod tests {
         }
         let reset = upper.reset().unwrap();
         assert!(!reset.nonempty().unwrap());
+    }
+
+    #[test]
+    fn a_folders_mode_never_stops_a_change_the_layer_makes() {
+        let scratch = Scratch::new();
+        let upper = opened(&scratch);
+        mkdir(&upper, "d", false);
+        mkdir(&upper, "e", false);
+        create(&upper, "d/gone", b"");
+        mkdir(&upper, "d/sub", false);
+        let shut = |dir: &str| {
+            fs::set_permissions(upper.tree(dir), fs::Permissions::from_mode(0o555)).unwrap()
+        };
+        for dir in ["d", "d/sub", "e"] {
+            shut(dir);
+        }
+        upper
+            .commit(vec![Step::Hide { path: "d/x".into() }])
+            .unwrap();
+        create(&upper, "d/x", b"x");
+        upper
+            .commit(vec![Step::Remove {
+                path: "d/gone".into(),
+            }])
+            .unwrap();
+        upper
+            .commit(vec![Step::Move {
+                from: "d/sub".into(),
+                to: "e/sub".into(),
+            }])
+            .unwrap();
+        let mode = |dir: &str| fs::metadata(upper.tree(dir)).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode("d"), mode("e"), mode("e/sub")), (0o555, 0o555, 0o555));
+        assert_eq!(fs::read(upper.tree("d/x")).unwrap(), b"x");
+        assert!(!upper.tree("d/gone").exists());
+        upper.commit(vec![Step::Hide { path: "y".into() }]).unwrap();
     }
 
     #[test]
