@@ -1,7 +1,9 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::CString;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,6 +67,18 @@ pub fn valid(path: &str) -> bool {
         || path
             .split('/')
             .all(|name| !name.is_empty() && name != "." && name != ".." && !name.contains('\0'))
+}
+
+/// `path`, a path of the workspace, relative to mount root `root` as the
+/// engine takes it; None when it is not under the root.
+pub fn relative(root: &str, path: &str) -> Option<String> {
+    let trimmed = root.trim_end_matches('/');
+    if path == root || path == trimmed {
+        return Some(String::new());
+    }
+    path.strip_prefix(trimmed)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .map(String::from)
 }
 
 /// The folder `path` is in and its name there; None for the root.
@@ -230,8 +244,8 @@ pub enum View {
     Gone,
     /// An upper entry that is not a folder sits on the way to it.
     NotDir,
-    /// An upper symlink sits on the way to it.
-    Symlink,
+    /// The upper symlink at `at` sits on the way to it.
+    Symlink { at: String },
     /// Nothing in the upper layer: the store answers.
     Lower,
 }
@@ -478,7 +492,7 @@ impl Upper {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => upper = false,
                 Err(err) => return Err(err),
                 Ok(meta) if meta.is_dir() || i + 1 == names.len() => {}
-                Ok(meta) if meta.file_type().is_symlink() => return Ok(View::Symlink),
+                Ok(meta) if meta.file_type().is_symlink() => return Ok(View::Symlink { at }),
                 Ok(_) => return Ok(View::NotDir),
             }
         }
@@ -504,7 +518,7 @@ impl Upper {
             View::Upper { lower, opaque, .. } => (lower && !opaque, true),
             View::Lower => (true, false),
             View::Gone => return Err(io::Error::from_raw_os_error(libc::ENOENT)),
-            View::NotDir | View::Symlink => {
+            View::NotDir | View::Symlink { .. } => {
                 return Err(io::Error::from_raw_os_error(libc::ENOTDIR));
             }
         };
@@ -528,6 +542,39 @@ impl Upper {
             rows.sort_by(|a, b| a.0.cmp(&b.0));
         }
         Ok(Listing { rows, hide, lower })
+    }
+
+    /// Open upper file `path` to read, following no symlink on the way to
+    /// it or at it, and refusing anything but a regular file.
+    pub fn open_file(&self, path: &str) -> io::Result<File> {
+        if path.is_empty() || !valid(path) {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        }
+        let mut at = File::open(self.tree(""))?;
+        let names: Vec<&str> = path.split('/').collect();
+        for (i, name) in names.iter().enumerate() {
+            let kind = if i + 1 == names.len() {
+                libc::O_NONBLOCK
+            } else {
+                libc::O_DIRECTORY
+            };
+            let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | kind;
+            let name =
+                CString::new(*name).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+            let fd = unsafe { libc::openat(at.as_raw_fd(), name.as_ptr(), flags) };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            at = unsafe { File::from_raw_fd(fd) };
+        }
+        let meta = at.metadata()?;
+        if meta.is_dir() {
+            return Err(io::Error::from_raw_os_error(libc::EISDIR));
+        }
+        if !meta.is_file() {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        }
+        Ok(at)
     }
 
     /// Append `steps` to the journal as a record and stop, as a process
@@ -709,16 +756,16 @@ fn held(dir: &Path) -> io::Result<(u64, u64)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
     /// A folder of its own under the system's temporary folder, removed
     /// when the test ends.
-    struct Scratch(PathBuf);
+    pub(crate) struct Scratch(pub(crate) PathBuf);
 
     impl Scratch {
-        fn new() -> Scratch {
+        pub(crate) fn new() -> Scratch {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let at = std::env::temp_dir().join(format!(
                 "mirage-upper-{}-{}",
@@ -736,12 +783,12 @@ mod tests {
         }
     }
 
-    fn opened(scratch: &Scratch) -> Upper {
+    pub(crate) fn opened(scratch: &Scratch) -> Upper {
         Upper::open(&scratch.0, 1 << 20, 100).unwrap()
     }
 
     /// Make a file holding `data` at `path`, as a create does.
-    fn create(upper: &Upper, path: &str, data: &[u8]) {
+    pub(crate) fn create(upper: &Upper, path: &str, data: &[u8]) {
         let (staged, at) = upper.stage();
         fs::write(at, data).unwrap();
         upper
@@ -755,7 +802,7 @@ mod tests {
             .unwrap();
     }
 
-    fn mkdir(upper: &Upper, path: &str, opaque: bool) {
+    pub(crate) fn mkdir(upper: &Upper, path: &str, opaque: bool) {
         let (staged, at) = upper.stage();
         fs::create_dir(at).unwrap();
         let mut steps = vec![
@@ -777,7 +824,7 @@ mod tests {
             View::Upper { .. } => "upper",
             View::Gone => "gone",
             View::NotDir => "notdir",
-            View::Symlink => "symlink",
+            View::Symlink { .. } => "symlink",
             View::Lower => "lower",
         }
     }

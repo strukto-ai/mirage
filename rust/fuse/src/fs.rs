@@ -747,6 +747,7 @@ pub struct Shared {
     state: Mutex<State>,
     arrived: Condvar,
     notes: Mutex<Sender<Note>>,
+    asks: Mutex<Option<Sender<Frame>>>,
 }
 
 impl Shared {
@@ -763,7 +764,14 @@ impl Shared {
             state: Mutex::new(state),
             arrived: Condvar::new(),
             notes: Mutex::new(notes),
+            asks: Mutex::new(None),
         }
+    }
+
+    /// Send every request of the host's other than a `begin` barrier to
+    /// `asks`, whose reader answers it.
+    pub fn answer_with(&self, asks: Sender<Frame>) {
+        *locked(&self.asks) = Some(asks);
     }
 
     fn note(&self, note: Note) {
@@ -774,10 +782,18 @@ impl Shared {
     /// forgets everything once a policy judges every call and refuses the
     /// reads of opens the kernel may cache and of folder streams listed
     /// before it, and a `begin` barrier is answered once every forget
-    /// before it is done.
+    /// before it is done. Any other request of the host's goes to the
+    /// reader `answer_with` named, so no answer waits behind a barrier or
+    /// holds one up.
     pub fn push(&self, frame: Frame) {
         if let Some(hid) = frame.u64("hid") {
-            self.note(Note::Ack(hid));
+            if frame.str("op") == Some("begin") {
+                self.note(Note::Ack(hid));
+            } else if let Some(asks) = locked(&self.asks).as_ref() {
+                let _ = asks.send(frame);
+            } else {
+                eprintln!("mirage-fuse: no one answers host request {hid}");
+            }
             return;
         }
         if frame.str("push") == Some("watch") {
@@ -3849,6 +3865,26 @@ mod tests {
                 .any(|n| matches!(n, Note::Entry(1, name) if name == "a"))
         );
         assert!(notes.iter().any(|n| matches!(n, Note::Inode(2))));
+    }
+
+    #[test]
+    fn only_a_begin_is_a_barrier_and_other_host_requests_go_to_their_reader() {
+        let (tx, rx) = channel();
+        let shared = Shared::new("/w".into(), tx);
+        let (asks, asked) = channel();
+        shared.answer_with(asks);
+        shared.push(Frame::new(
+            json!({"hid": 7, "op": "read_upper", "what": "stat"}),
+            vec![],
+        ));
+        shared.push(Frame::new(json!({"hid": 8, "op": "begin"}), vec![]));
+        let notes: Vec<Note> = rx.try_iter().collect();
+        assert!(matches!(notes.as_slice(), [Note::Ack(8)]));
+        let sent: Vec<Frame> = asked.try_iter().collect();
+        assert_eq!(
+            sent.iter().map(|f| f.u64("hid")).collect::<Vec<_>>(),
+            [Some(7)]
+        );
     }
 
     #[test]

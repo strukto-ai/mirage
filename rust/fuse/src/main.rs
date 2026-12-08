@@ -1,4 +1,6 @@
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+mod answer;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod fs;
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 mod link;
@@ -43,6 +45,8 @@ fn serve(source: &str, mountpoint: &str) -> ExitCode {
     let link = Arc::new(link::Link::new(Box::new(io::stdout())));
     let (notes, pending) = channel::<Note>();
     let shared = Arc::new(Shared::new(root.to_string(), notes));
+    let (asks, asked) = channel();
+    shared.answer_with(asks);
     let reader = {
         let (link, shared) = (link.clone(), shared.clone());
         std::thread::spawn(move || {
@@ -70,14 +74,28 @@ fn serve(source: &str, mountpoint: &str) -> ExitCode {
         }
     };
     let mut fs = MirageFs::new(link.clone(), shared, served);
+    let mut upper = None;
     if let Some(layer) = layer {
         match bind(&link, &layer, mountpoint) {
-            Ok(layer) => fs = fs.layered(layer),
+            Ok(layer) => {
+                upper = Some(layer.upper.clone());
+                fs = fs.layered(layer);
+            }
             Err(err) => {
                 eprintln!("mirage-fuse: binding the upper layer failed: {err}");
                 return ExitCode::from(1);
             }
         }
+    }
+    {
+        let (link, answers) = (link.clone(), answer::Answers::new(root.to_string(), upper));
+        std::thread::spawn(move || {
+            answers.serve(asked, |head, body| {
+                if let Err(err) = link.send(head, body) {
+                    eprintln!("mirage-fuse: answering the host failed: {err}");
+                }
+            })
+        });
     }
     let (mounted, direct) = mount(fs, source, mountpoint);
     let failed = |doing: &str, err: io::Error| {

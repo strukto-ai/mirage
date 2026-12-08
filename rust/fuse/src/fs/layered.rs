@@ -1,5 +1,5 @@
 use super::*;
-use crate::upper::{Step, Upper, View, merge};
+use crate::upper::{Step, Upper, View, merge, relative};
 use std::collections::BTreeSet;
 use std::fs::{File, Metadata, OpenOptions};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -96,14 +96,7 @@ pub(super) fn os(err: std::io::Error) -> Errno {
 impl MirageFs {
     /// `path` relative to the mount's root, as the upper layer takes it.
     pub(super) fn rel(&self, path: &str) -> Result<String, Errno> {
-        let root = self.shared.root.trim_end_matches('/');
-        if path == self.shared.root || path == root {
-            return Ok(String::new());
-        }
-        path.strip_prefix(root)
-            .and_then(|rest| rest.strip_prefix('/'))
-            .map(String::from)
-            .ok_or(Errno::ENOENT)
+        relative(&self.shared.root, path).ok_or(Errno::ENOENT)
     }
 
     /// Whether `path` is an entry of the upper layer, which carries no
@@ -180,7 +173,7 @@ impl MirageFs {
                 Ok((attrs, view))
             }
             View::Gone => Err(Errno::ENOENT),
-            View::NotDir | View::Symlink => Err(Errno::ENOTDIR),
+            View::NotDir | View::Symlink { .. } => Err(Errno::ENOTDIR),
             View::Lower => Ok((self.stat(path)?, view)),
         }
     }
