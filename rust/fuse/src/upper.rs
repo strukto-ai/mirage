@@ -730,30 +730,37 @@ fn apply(dir: &Path, step: &Step) -> io::Result<()> {
             tree.join(path)
         }
     };
-    let present = |at: &Path| fs::symlink_metadata(at).is_ok();
     let above = |at: &Path| at.parent().unwrap_or(at).to_path_buf();
+    let found = |at: &Path| {
+        despite_modes(&[above(at)], None, || match fs::symlink_metadata(at) {
+            Ok(meta) => Ok(Some(meta)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err),
+        })
+    };
     match step {
         Step::Place { staged, path } => {
             let (from, to) = (dir.join(WORK).join(staged), tree(path));
-            if present(&from) {
-                despite_modes(&[above(&to)], None, || fs::rename(&from, &to))?;
+            if found(&from)?.is_some() {
+                let dirs = [above(&to), from.clone()];
+                despite_modes(&dirs, Some((&from, &to)), || fs::rename(&from, &to))?;
             }
         }
         Step::Move { from, to } => {
             let (from, to) = (tree(from), tree(to));
-            if present(&from) {
+            if found(&from)?.is_some() {
                 let dirs = [above(&from), above(&to), from.clone()];
                 despite_modes(&dirs, Some((&from, &to)), || fs::rename(&from, &to))?;
             }
         }
         Step::Remove { path } => {
             let at = tree(path);
-            match fs::symlink_metadata(&at) {
-                Ok(meta) if meta.is_dir() => {
+            match found(&at)? {
+                Some(meta) if meta.is_dir() => {
                     despite_modes(&[above(&at)], None, || remove_all(&at))?
                 }
-                Ok(_) => despite_modes(&[above(&at)], None, || fs::remove_file(&at))?,
-                Err(_) => {}
+                Some(_) => despite_modes(&[above(&at)], None, || fs::remove_file(&at))?,
+                None => {}
             }
         }
         Step::Hide { .. } | Step::Unhide { .. } | Step::Opaque { .. } => {}
@@ -774,15 +781,15 @@ fn empty(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Run `change`, a rename or removal under `tree/`. When a folder's mode,
-/// which the machine sets, refuses this process, run it again with the
-/// folders `dirs` opened to it, then give each its mode back: at `moved`'s
-/// second path for the one a rename moved there.
-fn despite_modes(
+/// Run `change`, a listing, rename or removal under `tree/`. When a
+/// folder's mode, which the machine sets, refuses this process, run it
+/// again with the folders `dirs` opened to it, then give each its mode
+/// back: at `moved`'s second path for the one a rename moved there.
+fn despite_modes<T>(
     dirs: &[PathBuf],
     moved: Option<(&Path, &Path)>,
-    change: impl Fn() -> io::Result<()>,
-) -> io::Result<()> {
+    change: impl Fn() -> io::Result<T>,
+) -> io::Result<T> {
     match change() {
         Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {}
         done => return done,
@@ -851,24 +858,25 @@ fn compact(dir: &Path, overlay: &Overlay) -> io::Result<File> {
     OpenOptions::new().append(true).open(dir.join(JOURNAL))
 }
 
-/// The bytes the files under `dir` hold and how many entries it has.
+/// The bytes the files under `dir` hold and how many entries it has,
+/// whatever modes the machine gave the folders in it.
 fn held(dir: &Path) -> io::Result<(u64, u64)> {
-    let mut bytes = 0;
-    let mut entries = 0;
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(dir) = pending.pop() {
+    despite_modes(&[dir.to_path_buf()], None, || {
+        let (mut bytes, mut entries) = (0, 0);
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let meta = entry.metadata()?;
             entries += 1;
             if meta.is_dir() {
-                pending.push(entry.path());
+                let (more, under) = held(&entry.path())?;
+                bytes += more;
+                entries += under;
             } else if meta.is_file() {
                 bytes += meta.len();
             }
         }
-    }
-    Ok((bytes, entries))
+        Ok((bytes, entries))
+    })
 }
 
 #[cfg(test)]
@@ -1032,6 +1040,41 @@ pub(crate) mod tests {
         assert_eq!(fs::read(upper.tree("d/x")).unwrap(), b"x");
         assert!(!upper.tree("d/gone").exists());
         upper.commit(vec![Step::Hide { path: "y".into() }]).unwrap();
+    }
+
+    #[test]
+    fn a_folder_the_machine_shut_neither_hides_a_step_nor_stops_a_reopen() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let scratch = Scratch::new();
+        let upper = opened(&scratch);
+        mkdir(&upper, "d", false);
+        create(&upper, "d/gone", b"");
+        create(&upper, "d/kept", b"abc");
+        let (staged, at) = upper.stage();
+        fs::create_dir(&at).unwrap();
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o555)).unwrap();
+        upper
+            .commit(vec![Step::Place {
+                staged,
+                path: "d/made".into(),
+            }])
+            .unwrap();
+        fs::set_permissions(upper.tree("d"), fs::Permissions::from_mode(0o000)).unwrap();
+        upper
+            .commit(vec![Step::Remove {
+                path: "d/gone".into(),
+            }])
+            .unwrap();
+        drop(upper);
+        let upper = opened(&scratch);
+        assert_eq!(upper.quota.used(), (3, 3));
+        let mode = |at: &str| fs::metadata(upper.tree(at)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode("d"), 0);
+        fs::set_permissions(upper.tree("d"), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(mode("d/made"), 0o555);
+        assert!(!upper.tree("d/gone").exists());
     }
 
     #[test]

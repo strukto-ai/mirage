@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs::Metadata;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -2276,7 +2276,9 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::ENOENT);
         };
         if let Some(layer) = &self.layer
-            && open.as_ref().is_none_or(|o| o.host.is_none())
+            && open
+                .as_ref()
+                .is_none_or(|o| o.host.is_none() && o.attrs.is_none())
         {
             return match self.merged(layer, &path) {
                 Ok((attrs, _)) => reply.attr(&ttl(&attrs), &self.attr(ino.0, &attrs)),
@@ -2453,8 +2455,9 @@ impl Filesystem for MirageFs {
         let path = child(&dir, name);
         if let Some(layer) = &self.layer {
             let mode = mode & !umask & 0o7777;
-            let made = self.layered_make(layer, &path, Some(mode), |at| {
-                std::fs::DirBuilder::new().mode(0o700).create(at)
+            let made = self.layered_make(layer, &path, true, |at| {
+                std::fs::DirBuilder::new().create(at)?;
+                std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode))
             });
             return match made {
                 Ok(attrs) => self.entry(&path, &attrs, reply),
@@ -2533,7 +2536,7 @@ impl Filesystem for MirageFs {
         };
         let path = child(&dir, name);
         if let Some(layer) = &self.layer {
-            let made = self.layered_make(layer, &path, None, |at| {
+            let made = self.layered_make(layer, &path, false, |at| {
                 std::os::unix::fs::symlink(target, at)
             });
             return match made {
