@@ -304,7 +304,11 @@ export function sizesKnown(files: Files, prefix: string): boolean {
  * its own under Mirage's folder on the machine; null for any other prefix.
  * Mirrors Python's `MachineMounts._upper`.
  */
-function upperOf(binding: WorkspaceBinding, prefix: string, folder: string): UpperServe | null {
+export function upperOf(
+  binding: WorkspaceBinding,
+  prefix: string,
+  folder: string,
+): UpperServe | null {
   const changes = binding.machineChanges?.(prefix) ?? null
   if (changes === null) return null
   return { dir: `${folder}/upper/${escapeName(rstripSlash(prefix) || '/')}`, changes }

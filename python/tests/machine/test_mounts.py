@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import pytest
 
@@ -77,8 +78,10 @@ from mirage.machine.mounts import (
     sshfs_line,
     top_prefixes,
     unmount_line,
+    upper_of,
 )
 from mirage.machine.sync.errors import SyncModeNotImplementedError
+from mirage.machine.sync.upper import MachineChanges
 from mirage.machine.types import MachinePipe
 from mirage.mount.changes import SERVED_BY
 from mirage.mount.fsproto import encode_frame
@@ -716,6 +719,22 @@ def test_a_source_name_escapes_what_no_two_workspace_ids_may_share():
 def test_top_prefixes_leave_out_the_root_devices_and_nested_mounts():
     prefixes = ["/", "/dev/", "/data/", "/data/sub/", "/database/", "/a/b/"]
     assert top_prefixes(prefixes) == ["/a/b", "/data", "/database"]
+
+
+def test_only_a_never_prefix_gets_an_upper_layer_of_its_own():
+    changes = MachineChanges("/notes")
+    binding = SimpleNamespace(
+        machine_changes=lambda p: (
+            changes if p.rstrip("/") == "/notes" else None
+        )
+    )
+    upper = upper_of(binding, "/notes/", "/home/user/.mirage")
+    assert upper is not None and upper.changes is changes
+    assert upper.dir == "/home/user/.mirage/upper/_2fnotes"
+    assert upper_of(binding, "/data", "/home/user/.mirage") is None
+    assert (
+        upper_of(SimpleNamespace(machine_changes=None), "/notes", "/m") is None
+    )
 
 
 def test_served_prefixes_leave_out_what_the_machine_holds_itself():

@@ -91,8 +91,11 @@ import {
   sourceName,
   sshfsLine,
   topPrefixes,
+  upperOf,
   type PipeServer,
 } from './mounts.ts'
+import { MachineChanges } from './sync/upper.ts'
+import type { WorkspaceBinding } from '../runtime/binding.ts'
 import { on } from '../../tests/fixtures/machine.ts'
 import { fileDriver } from '../../tests/workspace/fixtures/sqlite_driver.ts'
 import { SERVED_BY } from '../mount/changes.ts'
@@ -945,6 +948,20 @@ describe('servedPrefixes', () => {
     const prefixes = ['/', '/dev/', '/tmp/', '/tmp/cache/', '/data/', '/data/sub/']
     expect(servedPrefixes(prefixes, ['/tmp/'])).toEqual(['/data', '/tmp/cache'])
     expect(servedPrefixes(prefixes)).toEqual(['/data', '/tmp'])
+  })
+
+  it('gives only a never prefix an upper layer of its own', () => {
+    const changes = new MachineChanges('/notes')
+    const binding = {
+      machineChanges: (p: string) => (p.replace(/\/+$/, '') === '/notes' ? changes : null),
+    } as unknown as WorkspaceBinding
+    const upper = upperOf(binding, '/notes/', '/home/user/.mirage')
+    expect(upper?.changes).toBe(changes)
+    expect(upper?.dir).toBe('/home/user/.mirage/upper/_2fnotes')
+    expect(upperOf(binding, '/data', '/home/user/.mirage')).toBeNull()
+    expect(
+      upperOf({ machineChanges: null } as unknown as WorkspaceBinding, '/notes', '/m'),
+    ).toBeNull()
   })
 
   it.each([

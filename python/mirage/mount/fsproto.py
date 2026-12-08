@@ -614,8 +614,10 @@ class FsprotoServer:
         upper = self._served is not None and self._served.upper is not None
         try:
             task = self._answer(frame)
-            work = task if self._run is None else self._run(task)
-            head, body = await (run_lower_only(work) if upper else work)
+            # The flag goes inside the runner, so it holds wherever that
+            # runner awaits the answer.
+            work = run_lower_only(task) if upper else task
+            head, body = await (work if self._run is None else self._run(work))
             return bounded({**head, "id": rid}, body)
         except Exception as err:
             return encode_frame({"id": rid, "errno": condition(err)})

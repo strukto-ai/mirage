@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import contextvars
 import errno
 import json
 import re
@@ -870,9 +871,9 @@ async def test_what_the_client_asked_is_told_once_with_the_barrier_s_trip():
     await end.end(serving)
 
 
-async def served_never(tmp_path):
+async def served_never(tmp_path, run=None):
     """A ``sync: never`` mount at ``/notes`` served to machine ``dev``,
-    whose client keeps an upper layer."""
+    whose client keeps an upper layer; ``run`` runs each request."""
     vfs = SqlVFS(path=str(tmp_path / "notes.db"))
     ws = Workspace({"/notes": Mount(vfs, sync="never")}, mode=MountMode.WRITE)
     await ws.vfs.write("/notes/plan.txt", b"plan")
@@ -882,7 +883,7 @@ async def served_never(tmp_path):
     server = FsprotoServer(
         ws.vfs,
         ws.get_session("agent"),
-        None,
+        run,
         ServedPrefix(
             "/notes",
             "dev",
@@ -941,7 +942,11 @@ async def test_a_never_prefix_takes_no_change_through_the_host(tmp_path):
 async def test_a_path_the_machine_changed_refuses_the_host_but_not_its_client(
     tmp_path,
 ):
-    ws, server, end, serving = await served_never(tmp_path)
+    # A runner that answers in a task of its own, with a fresh context.
+    def run(work):
+        return asyncio.create_task(work, context=contextvars.Context())
+
+    ws, server, end, serving = await served_never(tmp_path, run)
     await ws.vfs.write("/notes/other.txt", b"other")
     epoch = await _hello_bind(end)
     marked = await end.call(
