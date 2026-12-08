@@ -556,6 +556,8 @@ impl MirageFs {
         self.mark(layer, &[from, to])?;
         self.parents(layer, to)?;
         let (rel_from, rel_to) = (self.rel(from)?, self.rel(to)?);
+        let copy = layer.upper.tree(&rel_to);
+        let copied = !matches!(view, View::Upper { .. }) && source.is(S_IFREG);
         let mut steps = match view {
             View::Upper { .. } => vec![Step::Move {
                 from: rel_from.clone(),
@@ -587,6 +589,9 @@ impl MirageFs {
             self.shared.forget_in(&mut st, from, &mut notes, true);
             self.shared.forget_in(&mut st, to, &mut notes, true);
             MirageFs::renamed(&mut st, from, to);
+        }
+        if copied {
+            self.read_up(to, &copy)?;
         }
         self.shared.arrived.notify_all();
         for note in notes {
@@ -935,6 +940,35 @@ mod tests {
         assert_eq!(opening.join().unwrap().unwrap_err(), Errno::EACCES);
         host.idle();
         assert!(!layer(&fs).upper.nonempty().unwrap());
+    }
+
+    #[test]
+    fn a_reader_of_a_renamed_store_file_reads_its_copy() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let unkept = json!({"a": {"m": 0o100644, "s": 3, "t": 1000.0}, "k": false});
+        let reading = on(&fs, |fs| {
+            let ino = fs.lookup_ino("/w/a");
+            fs.open_store(INodeNo(ino), "/w/a", libc::O_RDONLY)
+        });
+        host.answer("getattr", unkept, b"");
+        host.answer("open", json!({"fh": 7}), b"");
+        let (reader, _) = reading.join().unwrap().unwrap();
+        let renaming = on(&fs, |fs| {
+            fs.layered_rename(layer(fs), "/w/a", "/w/c", false)
+        });
+        host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/a", "/w/c"]), b"");
+        host.answer("open", json!({"fh": 4}), b"");
+        host.answer("read", json!({}), b"abc");
+        assert_eq!(host.answer("release", json!({}), b"").u64("fh"), Some(4));
+        assert_eq!(host.answer("release", json!({}), b"").u64("fh"), Some(7));
+        renaming.join().unwrap().unwrap();
+        std::fs::write(layer(&fs).upper.tree("c"), b"Xbc").unwrap();
+        let mut seen = [0u8; 3];
+        local(&fs, reader).read_exact_at(&mut seen, 0).unwrap();
+        assert_eq!(&seen, b"Xbc");
+        assert_eq!(fs.st().opens[&reader].path, "/w/c");
+        host.idle();
     }
 
     #[test]

@@ -208,19 +208,19 @@ fn bind(
     Err("the host asked for a second reset".into())
 }
 
-/// `path` as the disk holds it: its nearest existing folder with every
-/// symlink resolved, then the names under that.
+/// `path` as the disk holds it: its nearest folder that resolves (one that
+/// exists, not a mount whose server died) with every symlink resolved, then
+/// the names under that.
 fn physical(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     let mut names = Vec::new();
     let mut at = path;
     loop {
         match at.canonicalize() {
             Ok(real) => return Ok(names.iter().rev().fold(real, |path, name| path.join(name))),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Err(err) => {
                 names.push(at.file_name().ok_or(err)?);
                 at = at.parent().unwrap_or(std::path::Path::new("/"));
             }
-            Err(err) => return Err(err),
         }
     }
 }
