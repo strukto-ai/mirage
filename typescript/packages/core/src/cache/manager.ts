@@ -741,7 +741,7 @@ export class CacheManager {
     const generation = this.readGeneration
     const sent = tick()
     const stop = new AbortController()
-    const caller = { ...currentCaller(), readSignal: stop.signal }
+    const caller = { ...currentCaller(), readSignal: stop.signal, fileSignal: stop.signal }
     const leave = (): void => {
       if (this.streams.get(key) === opening) this.streams.delete(key)
     }

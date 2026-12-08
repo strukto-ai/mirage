@@ -1321,6 +1321,30 @@ describe('concurrent cold reads of one file', () => {
     return next.done === true ? '' : DEC.decode(next.value)
   }
 
+  it("keep a stream joiner reading when the leader's file signal aborts", async () => {
+    const [manager] = managed()
+    async function* checked(): AsyncGenerator<Uint8Array> {
+      for (const chunk of ['ab', 'cd', 'ef']) {
+        await Promise.resolve()
+        currentCaller().fileSignal?.throwIfAborted()
+        yield ENC.encode(chunk)
+      }
+    }
+    const open = (): Promise<readonly [AsyncIterable<Uint8Array>, OpRecord[]]> =>
+      Promise.resolve([checked(), []] as const)
+    const file = new AbortController()
+    const [leader] = await bindCaller({ ...currentCaller(), fileSignal: file.signal }, () =>
+      manager.fillStream(spec(), open, undefined, { signal: file.signal }),
+    )
+    const leading = leader[Symbol.asyncIterator]()
+    expect(DEC.decode((await leading.next()).value as Uint8Array)).toBe('ab')
+    const [joiner, , joined] = await manager.fillStream(spec(), open)
+    expect(joined).toBe(true)
+    file.abort()
+    await expect(leading.next()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(await drain(joiner)).toBe('abcdef')
+  })
+
   it('close a source never pulled when its only reader was aborted', async () => {
     const [manager] = managed()
     let returned = 0
