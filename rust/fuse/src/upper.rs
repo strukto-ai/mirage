@@ -4,7 +4,7 @@ use std::ffi::CString;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -419,7 +419,7 @@ impl Upper {
             dir, _lock: lock, ..
         } = self;
         for sub in [TREE, WORK] {
-            match fs::remove_dir_all(dir.join(sub)) {
+            match remove_all(&dir.join(sub)) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
                 _ => {}
             }
@@ -746,7 +746,7 @@ fn apply(dir: &Path, step: &Step) -> io::Result<()> {
         Step::Remove { path } => {
             let at = tree(path);
             match fs::symlink_metadata(&at) {
-                Ok(meta) if meta.is_dir() => fs::remove_dir_all(at)?,
+                Ok(meta) if meta.is_dir() => remove_all(&at)?,
                 Ok(_) => fs::remove_file(at)?,
                 Err(_) => {}
             }
@@ -761,9 +761,33 @@ fn empty(dir: &Path) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(entry.path())?;
+            remove_all(&entry.path())?;
         } else {
             fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Remove the folder `at` and everything in it, whatever modes the
+/// machine gave the folders in it.
+fn remove_all(at: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(at) {
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+            open_up(at)?;
+            fs::remove_dir_all(at)
+        }
+        done => done,
+    }
+}
+
+/// Let this process change folder `dir` and every folder in it.
+fn open_up(dir: &Path) -> io::Result<()> {
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            open_up(&entry.path())?;
         }
     }
     Ok(())
@@ -917,6 +941,20 @@ pub(crate) mod tests {
         let let_go = Instant::now();
         drop(first);
         assert!(second.join().unwrap() >= let_go);
+    }
+
+    #[test]
+    fn a_reset_empties_folders_the_machine_made_read_only() {
+        let scratch = Scratch::new();
+        let upper = opened(&scratch);
+        mkdir(&upper, "d", false);
+        mkdir(&upper, "d/e", false);
+        create(&upper, "d/e/f", b"x");
+        for dir in ["d/e", "d"] {
+            fs::set_permissions(upper.tree(dir), fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        let reset = upper.reset().unwrap();
+        assert!(!reset.nonempty().unwrap());
     }
 
     #[test]

@@ -2443,9 +2443,9 @@ impl Filesystem for MirageFs {
         };
         let path = child(&dir, name);
         if let Some(layer) = &self.layer {
-            let mode = (mode & !umask & 0o7777) | 0o700;
-            let made = self.layered_make(layer, &path, true, |at| {
-                std::fs::DirBuilder::new().mode(mode).create(at)
+            let mode = mode & !umask & 0o7777;
+            let made = self.layered_make(layer, &path, Some(mode), |at| {
+                std::fs::DirBuilder::new().mode(0o700).create(at)
             });
             return match made {
                 Ok(attrs) => self.entry(&path, &attrs, reply),
@@ -2524,7 +2524,7 @@ impl Filesystem for MirageFs {
         };
         let path = child(&dir, name);
         if let Some(layer) = &self.layer {
-            let made = self.layered_make(layer, &path, false, |at| {
+            let made = self.layered_make(layer, &path, None, |at| {
                 std::os::unix::fs::symlink(target, at)
             });
             return match made {

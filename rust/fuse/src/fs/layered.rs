@@ -138,7 +138,7 @@ impl MirageFs {
         self.parents(layer, dir)?;
         let at = layer.upper.tree(&self.rel(dir)?);
         match std::fs::DirBuilder::new()
-            .mode((attrs.mode & 0o7777) | 0o700)
+            .mode(attrs.mode & 0o7777)
             .create(&at)
         {
             Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => Err(os(err)),
@@ -385,14 +385,14 @@ impl MirageFs {
         Ok((self.lookup_ino(path), attrs, fh, FopenFlags::empty()))
     }
 
-    /// Make the upper folder or symlink `path`, staged by `make`: a folder
-    /// hides the store's entries under it, so the store is never asked
-    /// about what is in it.
+    /// Make the upper folder or symlink `path`, staged by `make`: a folder,
+    /// given its `mode` once in place, hides the store's entries under it,
+    /// so the store is never asked about what is in it.
     pub(super) fn layered_make(
         &self,
         layer: &Layer,
         path: &str,
-        folder: bool,
+        folder: Option<u32>,
         make: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<Attrs, Errno> {
         let _held = layer.hold(&[path]);
@@ -414,10 +414,17 @@ impl MirageFs {
                 path: rel.clone(),
             },
         ];
-        if folder {
-            steps.push(Step::Opaque { path: rel });
+        if folder.is_some() {
+            steps.push(Step::Opaque { path: rel.clone() });
         }
         layer.upper.commit(steps).map_err(os)?;
+        if let Some(mode) = folder {
+            std::fs::set_permissions(
+                layer.upper.tree(&rel),
+                std::fs::Permissions::from_mode(mode),
+            )
+            .map_err(os)?;
+        }
         self.changed(path);
         Ok(self.merged(layer, path)?.0)
     }
@@ -810,7 +817,7 @@ mod tests {
     fn a_path_a_confirmed_marker_covers_needs_no_second_one() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
-            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+            fs.layered_make(layer(fs), "/w/d", Some(0o755), |at| std::fs::create_dir(at))
         });
         host.answer("getattr", missing(), b"");
         host.answer("dirty", covered(&["/w/d"]), b"");
@@ -836,10 +843,23 @@ mod tests {
     }
 
     #[test]
+    fn a_new_folder_shows_the_mode_it_was_made_with() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let making = on(&fs, |fs| {
+            fs.layered_make(layer(fs), "/w/d", Some(0o555), |at| {
+                std::fs::DirBuilder::new().mode(0o700).create(at)
+            })
+        });
+        host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/d"]), b"");
+        assert_eq!(making.join().unwrap().unwrap().mode & 0o7777, 0o555);
+    }
+
+    #[test]
     fn a_new_folder_hides_the_store_and_lists_only_its_own() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
-            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+            fs.layered_make(layer(fs), "/w/d", Some(0o755), |at| std::fs::create_dir(at))
         });
         host.answer("getattr", missing(), b"");
         host.answer("dirty", covered(&["/w/d"]), b"");
@@ -928,7 +948,7 @@ mod tests {
     fn a_folder_made_again_over_the_stores_moves() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
-            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+            fs.layered_make(layer(fs), "/w/d", Some(0o755), |at| std::fs::create_dir(at))
         });
         host.answer("getattr", missing(), b"");
         host.answer("dirty", covered(&["/w/d"]), b"");
@@ -963,7 +983,7 @@ mod tests {
     fn a_new_name_the_merged_view_holds_already_marks_nothing() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
-            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+            fs.layered_make(layer(fs), "/w/d", Some(0o755), |at| std::fs::create_dir(at))
         });
         host.answer("getattr", folder(), b"");
         assert_eq!(making.join().unwrap().unwrap_err(), Errno::EEXIST);
