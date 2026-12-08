@@ -981,7 +981,10 @@ async def test_a_layer_the_host_never_heard_of_counts_as_changed_at_its_root(
     again = await end.call(
         {"op": "bind", "incarnation": "layer-1", "nonempty": True}
     )
-    assert (again.head["epoch"], again.head["covered"]) == (epoch, ["/notes"])
+    assert (again.head["epoch"], again.head["covered"]) == (
+        epoch + 1,
+        ["/notes"],
+    )
     with pytest.raises(DirtyOnMachineError):
         await ws.vfs.read("/notes/plan.txt")
     await end.end(serving)

@@ -25,37 +25,42 @@ from mirage.machine.sync.errors import DirtyOnMachineError
 
 T = TypeVar("T")
 
-# Set while a machine's own client reads the store under its mount: those
-# reads are the lower layer it merges, so no marker refuses them.
-LOWER_ONLY: ContextVar[bool] = ContextVar("mirage_lower_only", default=False)
+# The machine whose own client is reading the store under its mount, while
+# it does: those reads are the lower layer it merges, so its own markers do
+# not refuse them.
+LOWER_ONLY: ContextVar[str | None] = ContextVar(
+    "mirage_lower_only", default=None
+)
 
 
-async def run_lower_only(work: Awaitable[T]) -> T:
-    """Await ``work`` as the machine's own client reading the store.
+async def run_lower_only(machine: str, work: Awaitable[T]) -> T:
+    """Await ``work`` as ``machine``'s own client reading the store.
 
     Args:
+        machine (str): the machine whose client reads.
         work (Awaitable[T]): the call to make.
 
     Returns:
         T: what it returned.
     """
-    token = LOWER_ONLY.set(True)
+    token = LOWER_ONLY.set(machine)
     try:
         return await work
     finally:
         LOWER_ONLY.reset(token)
 
 
-def in_lower_only() -> bool:
-    """Whether the current call is a machine's client reading the store."""
+def lower_reader() -> str | None:
+    """The machine whose client is reading the store in this call, if any."""
     return LOWER_ONLY.get()
 
 
 @dataclass
 class UpperLease:
-    """One machine's upper layer as bound: its id, its epoch, and the
-    paths it changed."""
+    """The machine whose upper layer a mount is bound to: its name, the
+    layer's id, the epoch its markers carry, and the paths it changed."""
 
+    machine: str
     incarnation: str
     epoch: int
     covered: set[str] = field(default_factory=set)
@@ -75,9 +80,10 @@ def overlaps(path: str, marker: str) -> bool:
 
 
 class MachineChanges:
-    """The paths machines changed under one ``sync: never`` mount, kept
-    for this host process only: a layer it does not know, holding
-    changes, counts as changed at the mount root.
+    """The paths a machine changed under one ``sync: never`` mount, kept
+    for this host process only. One machine holds the mount's lease at a
+    time; a layer the host does not know, holding changes, counts as
+    changed at the mount root.
 
     Args:
         prefix (str): the mount's prefix, ending in ``/``.
@@ -85,27 +91,39 @@ class MachineChanges:
 
     def __init__(self, prefix: str) -> None:
         self.root = prefix.rstrip("/") or "/"
-        self._leases: dict[str, UpperLease] = {}
+        self.lease: UpperLease | None = None
         self._epoch = 0
 
     def bind(
         self, machine: str, incarnation: str, nonempty: bool
     ) -> tuple[int, list[str]]:
-        """Bind ``machine``'s layer: the epoch its markers carry and the
-        paths already covered.
+        """Bind ``machine``'s layer under a new epoch, so a request from an
+        earlier serve is refused: the epoch and the paths already covered.
 
         Args:
             machine (str): the machine's name.
             incarnation (str): the layer's id.
             nonempty (bool): whether the layer holds anything.
+
+        Raises:
+            OSError: EBUSY while another machine holds changes here.
         """
-        lease = self._leases.get(machine)
-        if lease is None or lease.incarnation != incarnation:
-            self._epoch += 1
-            lease = UpperLease(incarnation, self._epoch)
+        lease = self.lease
+        if lease is not None and lease.machine != machine and lease.covered:
+            raise OSError(
+                errno.EBUSY, f"changed on machine {lease.machine!r}", self.root
+            )
+        self._epoch += 1
+        if (
+            lease is None
+            or lease.machine != machine
+            or lease.incarnation != incarnation
+        ):
+            lease = UpperLease(machine, incarnation, self._epoch)
             if nonempty:
                 lease.covered.add(self.root)
-            self._leases[machine] = lease
+            self.lease = lease
+        lease.epoch = self._epoch
         return lease.epoch, sorted(lease.covered)
 
     def dirty(self, machine: str, epoch: int, paths: list[str]) -> list[str]:
@@ -117,11 +135,11 @@ class MachineChanges:
             paths (list[str]): absolute paths under the mount.
 
         Raises:
-            OSError: ESTALE for another epoch, EINVAL for a path outside
-                the mount.
+            OSError: ESTALE unless the machine holds the lease at that
+                epoch, EINVAL for a path outside the mount.
         """
-        lease = self._leases.get(machine)
-        if lease is None or lease.epoch != epoch:
+        lease = self.lease
+        if lease is None or lease.machine != machine or lease.epoch != epoch:
             raise OSError(errno.ESTALE, "the layer was bound again", machine)
         for path in paths:
             if not path.startswith("/") or not (
@@ -139,14 +157,16 @@ class MachineChanges:
         Args:
             path (str): an absolute workspace path.
         """
-        for machine, lease in self._leases.items():
-            if any(overlaps(path, marker) for marker in lease.covered):
-                return machine
+        lease = self.lease
+        if lease is not None and any(
+            overlaps(path, marker) for marker in lease.covered
+        ):
+            return lease.machine
         return None
 
     def check(self, path: str) -> None:
-        """Refuse a host call at ``path`` that a machine's changes overlap,
-        unless the machine's own client is reading the store.
+        """Refuse a call at ``path`` that a machine's changes overlap,
+        unless that machine's own client is reading the store.
 
         Args:
             path (str): an absolute workspace path.
@@ -155,8 +175,6 @@ class MachineChanges:
             DirtyOnMachineError: a machine changed it, or something under
                 or above it.
         """
-        if in_lower_only():
-            return
         machine = self.holder(path)
-        if machine is not None:
+        if machine is not None and machine != lower_reader():
             raise DirtyOnMachineError(path, machine)

@@ -20,29 +20,34 @@ import { asyncContextIsolatesTasks, createAsyncContext } from '../../utils/async
 import { compareCodePoints } from '../../utils/sort.ts'
 import { DirtyOnMachineError } from './errors.ts'
 
-// Bound while a machine's own client reads the store under its mount: those
-// reads are the lower layer it merges, so no marker refuses them.
-const LOWER_ONLY = createAsyncContext<true>()
+// The machine whose own client is reading the store under its mount, while
+// it does: those reads are the lower layer it merges, so its own markers do
+// not refuse them.
+const LOWER_ONLY = createAsyncContext<string>()
 
 /**
- * `fn` run as the machine's own client reading the store. Mirrors Python's
- * `LOWER_ONLY`.
+ * `fn` run as `machine`'s own client reading the store. Mirrors Python's
+ * `run_lower_only`.
  */
-export function runLowerOnly<T>(fn: () => Promise<T>): Promise<T> {
-  return Promise.resolve(LOWER_ONLY.run(true, fn))
+export function runLowerOnly<T>(machine: string, fn: () => Promise<T>): Promise<T> {
+  return Promise.resolve(LOWER_ONLY.run(machine, fn))
 }
 
 /**
- * Whether the current call is a machine's client reading the store. Never
+ * The machine whose client is reading the store in this call, if any. None
  * without task isolation (a browser), where the one slot would show it to
  * every call beside it.
  */
-export function inLowerOnly(): boolean {
-  return asyncContextIsolatesTasks && LOWER_ONLY.getStore() === true
+export function lowerReader(): string | null {
+  return asyncContextIsolatesTasks ? (LOWER_ONLY.getStore() ?? null) : null
 }
 
-/** One machine's upper layer as bound: its id, its epoch, and the paths it changed. */
+/**
+ * The machine whose upper layer a mount is bound to: its name, the layer's
+ * id, the epoch its markers carry, and the paths it changed.
+ */
 export interface UpperLease {
+  machine: string
   incarnation: string
   epoch: number
   covered: Set<string>
@@ -57,13 +62,14 @@ export function overlaps(path: string, marker: string): boolean {
 }
 
 /**
- * The paths machines changed under one `sync: never` mount, kept for this
- * host process only: a layer it does not know, holding changes, counts as
- * changed at the mount root. Mirrors Python's `MachineChanges`.
+ * The paths a machine changed under one `sync: never` mount, kept for this
+ * host process only. One machine holds the mount's lease at a time; a layer
+ * the host does not know, holding changes, counts as changed at the mount
+ * root. Mirrors Python's `MachineChanges`.
  */
 export class MachineChanges {
   readonly root: string
-  private readonly leases = new Map<string, UpperLease>()
+  lease: UpperLease | null = null
   private epoch = 0
 
   /** @param prefix the mount's prefix, ending in `/`. */
@@ -72,28 +78,37 @@ export class MachineChanges {
   }
 
   /**
-   * Bind `machine`'s layer: the epoch its markers carry and the paths
-   * already covered.
+   * Bind `machine`'s layer under a new epoch, so a request from an earlier
+   * serve is refused: the epoch and the paths already covered.
+   *
+   * @throws EBUSY while another machine holds changes here.
    */
   bind(machine: string, incarnation: string, nonempty: boolean): [number, string[]] {
-    let lease = this.leases.get(machine)
-    if (lease?.incarnation !== incarnation) {
-      this.epoch += 1
-      lease = { incarnation, epoch: this.epoch, covered: new Set() }
-      if (nonempty) lease.covered.add(this.root)
-      this.leases.set(machine, lease)
+    let lease = this.lease
+    if (lease !== null && lease.machine !== machine && lease.covered.size > 0) {
+      throw Object.assign(new Error(`${this.root}: changed on machine '${lease.machine}'`), {
+        code: 'EBUSY',
+      })
     }
+    this.epoch += 1
+    if (lease?.machine !== machine || lease.incarnation !== incarnation) {
+      lease = { machine, incarnation, epoch: this.epoch, covered: new Set() }
+      if (nonempty) lease.covered.add(this.root)
+      this.lease = lease
+    }
+    lease.epoch = this.epoch
     return [lease.epoch, [...lease.covered].sort(compareCodePoints)]
   }
 
   /**
    * Record `paths` as changed on `machine`.
    *
-   * @throws ESTALE for another epoch, EINVAL for a path outside the mount.
+   * @throws ESTALE unless the machine holds the lease at that epoch, EINVAL
+   *   for a path outside the mount.
    */
   dirty(machine: string, epoch: number, paths: readonly string[]): string[] {
-    const lease = this.leases.get(machine)
-    if (lease?.epoch !== epoch)
+    const lease = this.lease
+    if (lease?.machine !== machine || lease.epoch !== epoch)
       throw Object.assign(new Error(`${machine}: the layer was bound again`), { code: 'ESTALE' })
     for (const path of paths) {
       const inside = path === this.root || this.root === '/' || path.startsWith(this.root + '/')
@@ -106,21 +121,20 @@ export class MachineChanges {
 
   /** The machine whose changes `path` overlaps, if any. */
   holder(path: string): string | null {
-    for (const [machine, lease] of this.leases) {
-      for (const marker of lease.covered) if (overlaps(path, marker)) return machine
-    }
+    const lease = this.lease
+    if (lease === null) return null
+    for (const marker of lease.covered) if (overlaps(path, marker)) return lease.machine
     return null
   }
 
   /**
-   * Refuse a host call at `path` that a machine's changes overlap, unless
-   * the machine's own client is reading the store.
+   * Refuse a call at `path` that a machine's changes overlap, unless that
+   * machine's own client is reading the store.
    *
    * @throws DirtyOnMachineError a machine changed it, or something under or above it.
    */
   check(path: string): void {
-    if (inLowerOnly()) return
     const machine = this.holder(path)
-    if (machine !== null) throw new DirtyOnMachineError(path, machine)
+    if (machine !== null && machine !== lowerReader()) throw new DirtyOnMachineError(path, machine)
   }
 }

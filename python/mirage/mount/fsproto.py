@@ -611,12 +611,16 @@ class FsprotoServer:
             frame (Frame): the request.
         """
         rid = frame.head["id"]
-        upper = self._served is not None and self._served.upper is not None
+        served = self._served
         try:
             task = self._answer(frame)
             # The flag goes inside the runner, so it holds wherever that
             # runner awaits the answer.
-            work = run_lower_only(task) if upper else task
+            work = (
+                run_lower_only(served.machine, task)
+                if served is not None and served.upper is not None
+                else task
+            )
             head, body = await (work if self._run is None else self._run(work))
             return bounded({**head, "id": rid}, body)
         except Exception as err:

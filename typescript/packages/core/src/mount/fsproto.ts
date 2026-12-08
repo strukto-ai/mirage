@@ -519,10 +519,13 @@ export class FsprotoServer {
    */
   private async framed(frame: Frame, id: number): Promise<Uint8Array> {
     let answer: [Head, Uint8Array] = [{}, EMPTY]
-    const upper = this.served?.upper !== undefined && this.served.upper !== null
+    const served = this.served
     try {
       await this.run(async () => {
-        answer = upper ? await runLowerOnly(() => this.answer(frame)) : await this.answer(frame)
+        answer =
+          served?.upper !== undefined && served.upper !== null
+            ? await runLowerOnly(served.machine, () => this.answer(frame))
+            : await this.answer(frame)
       })
       return bounded({ ...answer[0], id }, answer[1])
     } catch (err) {

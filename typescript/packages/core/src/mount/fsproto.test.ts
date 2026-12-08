@@ -868,7 +868,7 @@ describe('FsprotoServer under sync: never', () => {
     const { ws, end, close } = await servedNever()
     const epoch = await helloBind(end, true)
     const again = await end.call({ op: 'bind', incarnation: 'layer-1', nonempty: true })
-    expect([again.head.epoch, again.head.covered]).toEqual([epoch, ['/notes']])
+    expect([again.head.epoch, again.head.covered]).toEqual([epoch + 1, ['/notes']])
     await expect(ws.vfs.read('/notes/plan.txt')).rejects.toBeInstanceOf(DirtyOnMachineError)
     await close()
   })

@@ -23,7 +23,7 @@ import { SqlVFS } from '../../vfs/sql/sql.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { DirtyOnMachineError } from './errors.ts'
-import { MachineChanges, inLowerOnly, overlaps, runLowerOnly } from './upper.ts'
+import { MachineChanges, lowerReader, overlaps, runLowerOnly } from './upper.ts'
 
 describe('MachineChanges', () => {
   it('counts a marker as overlapping itself, what is under it and what is above it', () => {
@@ -49,7 +49,11 @@ describe('MachineChanges', () => {
       changes.check('/notes')
     }).toThrow(expect.objectContaining({ code: 'EBUSY', machine: 'box' }))
     changes.check('/notes/b')
-    expect(changes.bind('box', 'layer-1', true)).toEqual([epoch, ['/notes/a']])
+    const [again, kept] = changes.bind('box', 'layer-1', true)
+    expect([again > epoch, kept]).toEqual([true, ['/notes/a']])
+    expect(() => changes.dirty('box', epoch, ['/notes/b'])).toThrow(
+      expect.objectContaining({ code: 'ESTALE' }),
+    )
     const [fresh, none] = changes.bind('box', 'layer-2', false)
     expect([fresh !== epoch, none]).toEqual([true, []])
     expect(changes.holder('/notes/a')).toBeNull()
@@ -59,6 +63,20 @@ describe('MachineChanges', () => {
     const changes = new MachineChanges('/notes/')
     expect(changes.bind('box', 'layer-1', true)[1]).toEqual(['/notes'])
     expect(changes.holder('/notes/anything')).toBe('box')
+  })
+
+  it('lets one machine hold the mount while it has changes', () => {
+    const changes = new MachineChanges('/notes/')
+    const [first] = changes.bind('box', 'layer-1', false)
+    const [second] = changes.bind('other', 'layer-9', false)
+    expect(() => changes.dirty('box', first, ['/notes/a'])).toThrow(
+      expect.objectContaining({ code: 'ESTALE' }),
+    )
+    changes.dirty('other', second, ['/notes/a'])
+    expect(() => changes.bind('box', 'layer-1', false)).toThrow(
+      expect.objectContaining({ code: 'EBUSY' }),
+    )
+    expect(changes.holder('/notes/a')).toBe('other')
   })
 
   it('refuses a stale epoch and a path outside the mount', () => {
@@ -72,16 +90,23 @@ describe('MachineChanges', () => {
     )
   })
 
-  it("lets the machine's own reads of the store pass the check", async () => {
+  it("lets only the changing machine's own reads of the store pass", async () => {
     const changes = new MachineChanges('/notes/')
     const [epoch] = changes.bind('box', 'layer-1', false)
     changes.dirty('box', epoch, ['/notes/a'])
-    const inside = await runLowerOnly(() => {
+    const inside = await runLowerOnly('box', () => {
       changes.check('/notes/a')
-      return Promise.resolve(inLowerOnly())
+      return Promise.resolve(lowerReader())
     })
-    expect(inside).toBe(true)
-    expect(inLowerOnly()).toBe(false)
+    expect(inside).toBe('box')
+    expect(lowerReader()).toBeNull()
+    await expect(
+      runLowerOnly('other', () =>
+        Promise.resolve().then(() => {
+          changes.check('/notes/a')
+        }),
+      ),
+    ).rejects.toBeInstanceOf(DirtyOnMachineError)
   })
 })
 
@@ -117,7 +142,7 @@ describe('the host gate behind a link', () => {
       const result = await ws.shell(line)
       expect(result.exitCode).not.toBe(0)
       expect(new TextDecoder().decode(result.stderr).toLowerCase()).toContain('busy')
-      const lower = await runLowerOnly(() => ws.vfs.read('/notes/a'))
+      const lower = await runLowerOnly('box', () => ws.vfs.read('/notes/a'))
       expect(new TextDecoder().decode(lower)).toBe('old')
     } finally {
       await ws.close()
