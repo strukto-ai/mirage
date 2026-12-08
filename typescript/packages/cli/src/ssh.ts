@@ -53,6 +53,19 @@ async function sshProxyCmd(workspace: string): Promise<void> {
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error))
   }
+  await proxySsh(client, workspace)
+}
+
+/**
+ * Carry SSH to `workspace` on stdio through the server's `/ssh` route, or
+ * serve it here over the server's API where the server carries no SSH of
+ * its own (`serveHere`), on `socket` in place of stdio if given.
+ */
+export async function proxySsh(
+  client: DaemonClient,
+  workspace: string,
+  socket?: Duplex,
+): Promise<void> {
   const base = client.settings.url
   const token = await client.token()
   const url = `ws${base.slice('http'.length)}/v1/workspaces/${encodeURIComponent(workspace)}/ssh`
@@ -63,20 +76,31 @@ async function sshProxyCmd(workspace: string): Promise<void> {
   try {
     await relaySsh(url, headers)
   } catch (error) {
-    // A server that carries no SSH of its own is served SSH here, over its
-    // API: the relay read nothing of stdin before it was refused.
-    if (error instanceof TunnelRefused && (await servesOverHttp(client, workspace, error.status))) {
-      await serveHere(client, workspace)
-      return
+    if (error instanceof TunnelRefused) {
+      // A server that carries no SSH of its own is served SSH here, over
+      // its API: the relay read nothing of stdin before it was refused.
+      if (await servesOverHttp(client, workspace, error.status)) {
+        await serveHere(client, workspace, socket)
+        return
+      }
+      fail(`ssh-proxy: ${error.message}`)
     }
-    if (error instanceof TunnelRefused) fail(`ssh-proxy: ${error.message}`)
     if (error instanceof TunnelConnectFailed) throw requestFailed(base, error)
     throw error
   }
 }
 
-/** Serve SSH on stdio here, each line over the server's API, with this machine's Mirage host key. */
-async function serveHere(client: DaemonClient, workspace: string): Promise<void> {
+/**
+ * Serve SSH on stdio here, each line over the server's API, with this
+ * machine's Mirage host key. OpenSSH ends its ProxyCommand with SIGHUP,
+ * which ends the connection, so each channel still stops its line and
+ * deletes its session before the process exits.
+ */
+async function serveHere(
+  client: DaemonClient,
+  workspace: string,
+  socket: Duplex = Duplex.from({ readable: process.stdin, writable: process.stdout }),
+): Promise<void> {
   const [{ serveSshOverHttp }, { loadHostKey }, { defaultSSHDir }, { HOST_KEY_NAME }, ssh2] =
     await Promise.all([
       import('./ssh_http.ts'),
@@ -86,8 +110,15 @@ async function serveHere(client: DaemonClient, workspace: string): Promise<void>
       import('ssh2'),
     ])
   const hostKey = await loadHostKey(join(defaultSSHDir(), HOST_KEY_NAME), ssh2.default.utils)
-  const socket = Duplex.from({ readable: process.stdin, writable: process.stdout })
-  await serveSshOverHttp({ client, workspace, socket, hostKey })
+  const hangUp = (): void => {
+    socket.destroy()
+  }
+  process.once('SIGHUP', hangUp)
+  try {
+    await serveSshOverHttp({ client, workspace, socket, hostKey })
+  } finally {
+    process.off('SIGHUP', hangUp)
+  }
 }
 
 async function codexExecCmd(workspace: string, opts: { listen: string }): Promise<void> {

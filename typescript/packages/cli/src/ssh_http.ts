@@ -24,7 +24,7 @@ import {
   prompt,
 } from '@struktoai/mirage-server/ssh/stream'
 import ssh2, { type Connection, type ServerChannel } from 'ssh2'
-import type { DaemonClient } from './client.ts'
+import { type DaemonClient, requestFailed } from './client.ts'
 import { errorMessage, exitCodeFromResponse } from './output.ts'
 import { consumeStream, decisionOf } from './stream.ts'
 
@@ -43,7 +43,8 @@ export function carriesNoSsh(status: number | null): boolean {
 /**
  * Whether to serve SSH here over the API once `/ssh` answered `status`:
  * where the server carries no SSH (`carriesNoSsh`) and has the workspace,
- * since a server with SSH answers 404 for a workspace it lacks too.
+ * since a server with SSH answers 404 for a workspace it lacks too. A
+ * request that fails on the way says so as any unreachable server does.
  */
 export async function servesOverHttp(
   client: DaemonClient,
@@ -51,9 +52,27 @@ export async function servesOverHttp(
   status: number | null,
 ): Promise<boolean> {
   if (!carriesNoSsh(status)) return false
-  const r = await client.request('GET', `/v1/workspaces/${encodeURIComponent(workspace)}`)
+  let r: Response
+  try {
+    r = await client.request('GET', `/v1/workspaces/${encodeURIComponent(workspace)}`)
+  } catch (error) {
+    // fetch fails with a TypeError; the client words a remote server's failures itself.
+    throw error instanceof TypeError ? requestFailed(client.settings.url, error) : error
+  }
   await r.body?.cancel()
   return r.ok
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Say what failed on stderr: stdout carries the SSH connection itself
+ * while this proxy serves it, and any other bytes there would break it.
+ */
+function note(what: string, error: unknown): void {
+  process.stderr.write(`mirage ssh-proxy: ${what}: ${errorText(error)}\n`)
 }
 
 /** What an error answer says, as Mirage's server words it or as `{detail}`. */
@@ -112,11 +131,13 @@ class WorkspaceApi {
     return typeof found?.cwd === 'string' ? found.cwd : '/'
   }
 
+  /** Stop the session's running line; resolves once the server has. */
   async cancel(sessionId: string): Promise<void> {
-    await this.client.request(
+    const r = await this.client.request(
       'POST',
       `${this.base}/sessions/${encodeURIComponent(sessionId)}/cancel`,
     )
+    await this.answer(r)
   }
 
   /**
@@ -170,12 +191,15 @@ class WorkspaceApi {
  * channel runs its line with the channel's input as stdin; a shell channel
  * reads lines until `exit` or end of input, with a prompt on a terminal,
  * and its lines read no input, since the shell itself reads the channel.
+ * A closed channel stops its running line on the server, since nothing is
+ * left to read the line's output.
  */
 class HttpChannel {
   private readonly input: ChannelInput
   private readonly output: ChannelOutput
   private sessionId = ''
   private lost = false
+  private stopLine: (() => void) | null = null
 
   constructor(
     private readonly api: WorkspaceApi,
@@ -191,7 +215,7 @@ class HttpChannel {
     this.input.interruptReceived()
   }
 
-  /** Whether the connection dropped, read fresh across an await. */
+  /** Whether the channel closed, read fresh across an await. */
   private dropped(): boolean {
     return this.lost
   }
@@ -200,22 +224,27 @@ class HttpChannel {
     await this.output.write(encoder.encode(text), true)
   }
 
+  /** Serve the channel to its end; resolves once its session is deleted. */
   async serve(command: string | null): Promise<void> {
     this.input.start()
     this.channel.once('close', () => {
       this.lost = true
+      this.stopLine?.()
     })
     let status = 1
     try {
       this.sessionId = await this.api.open()
-      status = command !== null ? await this.run(command, true) : await this.repl()
+      // A channel that closed while its session opened runs nothing.
+      if (!this.dropped()) {
+        status = command !== null ? await this.run(command, true) : await this.repl()
+      }
     } catch (error) {
-      await this.say(`mirage: ${error instanceof Error ? error.message : String(error)}\n`)
+      await this.say(`mirage: ${errorText(error)}\n`)
     } finally {
       this.input.close()
       if (this.sessionId !== '') {
         await this.api.close(this.sessionId).catch((error: unknown) => {
-          console.debug('ssh: closing the session failed', error)
+          note('closing the session failed', error)
         })
       }
     }
@@ -225,22 +254,30 @@ class HttpChannel {
     }
   }
 
-  /** Run one line, its output streamed; Ctrl-C stops it, with status 130. */
+  /**
+   * Run one line, its output streamed. Ctrl-C, a signal request or the
+   * channel closing stops it on the server, with status 130, and the run
+   * ends once the server has stopped it, so the stop never reaches the
+   * channel's next line.
+   */
   private async run(line: string, stdin: boolean): Promise<number> {
     const stop = new AbortController()
-    this.input.onInterrupt(() => {
+    const cancel: { sent: Promise<void> | null } = { sent: null }
+    const halt = (): void => {
       stop.abort()
-      this.api.cancel(this.sessionId).catch((error: unknown) => {
-        console.debug('ssh: cancelling the line failed', error)
+      cancel.sent ??= this.api.cancel(this.sessionId).catch((error: unknown) => {
+        note('cancelling the line failed', error)
       })
-    })
+    }
+    this.stopLine = halt
+    this.input.onInterrupt(halt)
     try {
       return await this.api.run(
         this.sessionId,
         line,
         stdin ? channelStdin(this.input) : undefined,
         async (data, stderr) => {
-          if (!(await this.output.write(data, stderr))) stop.abort()
+          if (!(await this.output.write(data, stderr))) halt()
         },
         stop.signal,
       )
@@ -256,8 +293,10 @@ class HttpChannel {
       throw error
     } finally {
       this.input.onInterrupt(null)
+      this.stopLine = null
       // Ends an upload of the channel's input the line no longer reads.
       stop.abort()
+      if (cancel.sent !== null) await cancel.sent
     }
   }
 
@@ -299,7 +338,15 @@ function refuse(channel: ServerChannel, message: string): void {
   channel.end()
 }
 
-function serveConnection(conn: Connection, api: WorkspaceApi, workspace: string): void {
+/** A request's accept or reject, which ssh2 passes only when the client asked for a reply. */
+type Reply = (() => void) | undefined
+
+function serveConnection(
+  conn: Connection,
+  api: WorkspaceApi,
+  workspace: string,
+  served: (channel: Promise<void>) => void,
+): void {
   // The login that reaches the server is this CLI's own, sent with every
   // call: the SSH login, which only comes from this process's own
   // client, need only name the workspace.
@@ -315,31 +362,30 @@ function serveConnection(conn: Connection, api: WorkspaceApi, workspace: string)
       const session = accept()
       let tty = false
       let open: HttpChannel | null = null
-      session.on('pty', (acceptPty) => {
+      const start = (channel: ServerChannel, command: string | null): void => {
+        open = new HttpChannel(api, channel, tty)
+        served(open.serve(command))
+      }
+      // OpenSSH asks no reply to env, window-change and signal requests.
+      session.on('pty', (acceptPty: Reply) => {
         tty = true
-        acceptPty()
+        acceptPty?.()
       })
-      // OpenSSH asks no reply to an env request, and ssh2 then passes no reject.
-      session.on(
-        'env',
-        (_acceptEnv: (() => void) | undefined, rejectEnv: (() => void) | undefined) => {
-          rejectEnv?.()
-        },
-      )
-      session.on('window-change', (acceptResize) => {
-        acceptResize()
+      session.on('env', (_acceptEnv: Reply, rejectEnv: Reply) => {
+        rejectEnv?.()
       })
-      session.on('signal', (acceptSignal) => {
-        acceptSignal()
+      session.on('window-change', (acceptResize: Reply) => {
+        acceptResize?.()
+      })
+      session.on('signal', (acceptSignal: Reply) => {
+        acceptSignal?.()
         open?.signal()
       })
       session.on('shell', (acceptShell) => {
-        open = new HttpChannel(api, acceptShell(), tty)
-        void open.serve(null)
+        start(acceptShell(), null)
       })
       session.on('exec', (acceptExec, _reject, info) => {
-        open = new HttpChannel(api, acceptExec(), tty)
-        void open.serve(info.command)
+        start(acceptExec(), info.command)
       })
       // Refused outright, so an SFTP client fails at once rather than
       // waiting on a channel that never answers it.
@@ -352,7 +398,7 @@ function serveConnection(conn: Connection, api: WorkspaceApi, workspace: string)
     })
   })
   conn.on('error', (error) => {
-    console.debug('ssh: connection error', error)
+    note('connection error', error)
   })
 }
 
@@ -361,7 +407,8 @@ function serveConnection(conn: Connection, api: WorkspaceApi, workspace: string)
  * (`carriesNoSsh`): each session channel is a session of the workspace's
  * own on the server, and each line runs as `POST /shell` with this CLI's
  * login, so it runs as the server runs any of the caller's lines, under
- * what the server lets them reach. Resolves once the connection ends.
+ * what the server lets them reach. Resolves once the connection has ended
+ * and each of its channels has stopped its line and deleted its session.
  */
 export async function serveSshOverHttp(opts: {
   client: DaemonClient
@@ -371,12 +418,20 @@ export async function serveSshOverHttp(opts: {
 }): Promise<void> {
   const { client, workspace, socket, hostKey } = opts
   const api = new WorkspaceApi(client, workspace)
+  const channels: Promise<void>[] = []
   const ended = new Promise<void>((resolve) => {
     socket.once('close', resolve)
   })
   const server = new ssh2.Server({ hostKeys: [hostKey] }, (conn) => {
-    serveConnection(conn, api, workspace)
+    serveConnection(conn, api, workspace, (channel) =>
+      channels.push(
+        channel.catch((error: unknown) => {
+          note('serving a channel failed', error)
+        }),
+      ),
+    )
   })
   server.injectSocket(socket as Parameters<typeof server.injectSocket>[0])
   await ended
+  await Promise.all(channels)
 }

@@ -93,10 +93,13 @@ token, your [`mirage login`](/home/access/cli#log-in) on a hosted server, and th
 login runs under the workspace's default profile.
 
 A server that carries no SSH of its own, such as one on Cloudflare Workers,
-answers that route 404 or 501, and `mirage ssh-proxy` serves SSH itself: each
-SSH channel is a session of the workspace's own, and each line runs over the
-API as your login. `ssh demo@mirage` and `ssh demo@mirage '<line>'` work the
-same; `sftp`, `scp`, `sshfs` and port forwards need the server's own SSH.
+answers that route 404 or 501. The TypeScript CLI's `mirage ssh-proxy` then
+serves SSH itself: each SSH channel is a session of the workspace's own, each
+line runs over the API as your login, and a dropped connection cancels the
+running line. `ssh demo@mirage '<line>'` gives the line your input; in a shell
+from `ssh demo@mirage`, the shell reads your input, so its lines read none.
+`sftp`, `scp`, `sshfs` and port forwards need the server's own SSH, and the
+Python CLI's `mirage ssh-proxy` only relays to it.
 
 ### In an app
 
