@@ -4,6 +4,9 @@ mod fs;
 mod link;
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 mod proto;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[allow(dead_code)]
+mod upper;
 
 use std::process::ExitCode;
 
