@@ -972,9 +972,10 @@ def machine_dir_line(prefixes: Sequence[str]) -> str:
     """The shell words that set ``d`` to Mirage's folder on the machine
     (``MACHINE_DIR``), made if need be, the line's user's own and no one
     else's to write in: under that user's home, else beside it in
-    ``$TMPDIR`` or ``/tmp``. A place under a workspace prefix is passed
-    over, since a mount there would cover what Mirage keeps, and so is a
-    symlink. A line that finds no place exits 1 there.
+    ``$TMPDIR`` or ``/tmp``, named with every symlink above it resolved. A
+    place under a workspace prefix is passed over, since a mount there
+    would cover what Mirage keeps, and so is a symlink. A line that finds
+    no place exits 1 there.
 
     Args:
         prefixes (Sequence[str]): the workspace prefixes the machine has
@@ -988,6 +989,7 @@ def machine_dir_line(prefixes: Sequence[str]) -> str:
         f"d=$(PATH={TOOLS_PATH}; u=$(id -u); "
         f'for c in ${{HOME:+"$HOME/{MACHINE_DIR}"}} '
         f'"${{TMPDIR:-/tmp}}/{MACHINE_DIR}-$u" "/tmp/{MACHINE_DIR}-$u"; do '
+        'b=$(cd "${c%/*}/" 2>/dev/null && pwd -P) || continue; c="${b%/}/${c##*/}"; '
         f"{skip}"
         'mkdir -p -m 700 "$c" 2>/dev/null && [ ! -L "$c" ] && [ -O "$c" ] && '
         'chmod 700 "$c" 2>/dev/null && [ -w "$c" ] && '

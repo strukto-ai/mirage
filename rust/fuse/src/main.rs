@@ -177,7 +177,8 @@ fn bind(
         .map(Path::new)
         .filter(|dir| dir.is_absolute())
         .ok_or("the host named no absolute folder")?;
-    if dir.starts_with(mountpoint) {
+    let at = |path: &Path| physical(path).map_err(|err| format!("{}: {err}", path.display()));
+    if at(dir)?.starts_with(at(Path::new(mountpoint))?) {
         return Err(format!("{} is under the mountpoint", dir.display()));
     }
     refuse_volatile(dir)?;
@@ -205,6 +206,23 @@ fn bind(
         return Ok(fs::Layer::new(Arc::new(upper), epoch, covered));
     }
     Err("the host asked for a second reset".into())
+}
+
+/// `path` as the disk holds it: its nearest existing folder with every
+/// symlink resolved, then the names under that.
+fn physical(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let mut names = Vec::new();
+    let mut at = path;
+    loop {
+        match at.canonicalize() {
+            Ok(real) => return Ok(names.iter().rev().fold(real, |path, name| path.join(name))),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                names.push(at.file_name().ok_or(err)?);
+                at = at.parent().unwrap_or(std::path::Path::new("/"));
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 /// Refuse an upper folder whose nearest existing folder is on a
@@ -472,4 +490,25 @@ fn version() -> String {
 fn serve(_source: &str, _mountpoint: &str) -> ExitCode {
     eprintln!("mirage-fuse: serving needs Linux or macOS");
     ExitCode::from(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_reached_through_a_symlink_is_named_where_it_is() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("mirage-physical-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("mnt/home")).unwrap();
+        std::os::unix::fs::symlink(root.join("mnt/home"), root.join("home")).unwrap();
+        let dir = physical(&root.join("home/.mirage/upper/x")).unwrap();
+        assert_eq!(dir, root.join("mnt/home/.mirage/upper/x"));
+        assert!(dir.starts_with(physical(&root.join("mnt")).unwrap()));
+        assert_eq!(physical(&root.join("mnt")).unwrap(), root.join("mnt"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
