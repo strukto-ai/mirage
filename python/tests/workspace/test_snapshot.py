@@ -895,7 +895,7 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
                 "token": REDACTED_SECRET,
                 "name": auth.get("name"),
             },
-            "flags": False,
+            "flags": True,
         }
         assert entry[CLIKey.MCP]["title"] == TITLE
         assert entry[CLIKey.MCP]["tools"][0]["input_schema"] == {
@@ -1021,7 +1021,7 @@ async def test_an_openapi_cli_loads_offline_with_its_token_redacted(tmp_path):
                 handlers["create-item"].write,
             )
             called = await restored.shell(
-                """items replace-item '{"id__path": "a b", "id": "x"}'"""
+                "items replace-item --id-path 'a b' --id x"
             )
         finally:
             await restored.close()
@@ -1034,7 +1034,7 @@ async def test_an_openapi_cli_loads_offline_with_its_token_redacted(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_flag_mode_cli_loads_back_taking_options(tmp_path):
+async def test_a_json_mode_cli_loads_back_taking_one_object(tmp_path):
     path = tmp_path / "snap.tar"
     async with served_mcp() as mcp_fake, served_openapi() as api_fake:
         mcp_config = {
@@ -1044,11 +1044,11 @@ async def test_a_flag_mode_cli_loads_back_taking_options(tmp_path):
         api_config = {"spec": api_fake.spec_url, "base_url": api_fake.url}
         ws = Workspace({"/data": RAMVFS()})
         ws.register_cli(
-            "fx", await mcp_cli({**mcp_config, "flags": True}), mcp_config
+            "fx", await mcp_cli({**mcp_config, "flags": False}), mcp_config
         )
         ws.register_cli(
             "items",
-            await openapi_cli({**api_config, "flags": True}),
+            await openapi_cli({**api_config, "flags": False}),
             api_config,
         )
         await ws.snapshot(str(path))
@@ -1061,15 +1061,15 @@ async def test_a_flag_mode_cli_loads_back_taking_options(tmp_path):
             str(path), clis={"fx": mcp_config, "items": api_config}
         )
         try:
-            added = await restored.shell("fx add-item --name pear")
+            added = await restored.shell("""fx add-item '{"name": "pear"}'""")
             called = await restored.shell(
-                "items replace-item --id-path a --id x"
+                """items replace-item '{"id__path": "a", "id": "x"}'"""
             )
         finally:
             await restored.close()
     saved = {e[CLIKey.NAME]: e for e in entries}
-    assert saved["fx"][CLIKey.MCP]["flags"] is True
-    assert saved["items"][CLIKey.OPENAPI]["flags"] is True
+    assert saved["fx"][CLIKey.MCP]["flags"] is False
+    assert saved["items"][CLIKey.OPENAPI]["flags"] is False
     assert (added.exit_code, added.stdout) == (0, b"added pear\n")
     assert called.exit_code == 0
     assert json.loads(called.stdout)["body"] == "id=x"

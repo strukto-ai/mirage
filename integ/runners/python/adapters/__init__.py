@@ -1928,7 +1928,8 @@ class MCPService:
     instance; the tool list is read once, when the target opens. A
     ``cli_door: yaml`` target builds them through the workspace config
     loader with header auth, any other in code with a bearer; a
-    ``cli_flags`` target installs them taking options.
+    ``cli_flags`` target sets the config's ``flags`` to its value, and
+    one without it installs the default, one option per argument.
 
     Args:
         installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
@@ -1944,7 +1945,7 @@ class MCPService:
     async def create(cls, target: dict) -> "MCPService":
         url = os.environ["MCP_URL"]
         names = target.get("clis", [])
-        flags = {"flags": True} if target.get("cli_flags") else {}
+        flags = {"flags": target["cli_flags"]} if "cli_flags" in target else {}
         if target.get("cli_door") == "yaml":
             auth = {
                 "type": "header",
@@ -1992,7 +1993,8 @@ class OpenAPIService:
     one instance; the spec is read once, when the target opens. A
     ``cli_door: yaml`` target builds them through the workspace config
     loader with header auth, any other in code with a bearer; a
-    ``cli_flags`` target installs them taking options.
+    ``cli_flags`` target sets the config's ``flags`` to its value, and
+    one without it installs the default, one option per argument.
 
     Args:
         installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
@@ -2009,7 +2011,7 @@ class OpenAPIService:
         url = os.environ["OPENAPI_URL"]
         names = target.get("clis", [])
         spec = f"{url}/openapi.json"
-        flags = {"flags": True} if target.get("cli_flags") else {}
+        flags = {"flags": target["cli_flags"]} if "cli_flags" in target else {}
         if target.get("cli_door") == "yaml":
             auth = {
                 "type": "header",

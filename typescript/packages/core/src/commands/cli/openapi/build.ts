@@ -24,14 +24,11 @@ import { callOperation } from './call.ts'
 import { HELP_LIMIT, NAME, READ_METHODS } from './constants.ts'
 
 /**
- * One operation's subcommand, taking one JSON object, or with `flags` one
- * option per argument; and its options, null for the JSON object. Throws
+ * One operation's subcommand, taking one option per argument, or without
+ * `flags` one JSON object; and its options, null for the JSON object. Throws
  * OpenAPISpecError when an argument has no usable option name.
  */
-export function leaf(
-  operation: OpenAPIOperation,
-  flags = false,
-): [CommandSpec, FlagInput[] | null] {
+export function leaf(operation: OpenAPIOperation, flags = true): [CommandSpec, FlagInput[] | null] {
   if (!flags) {
     return [
       jsonLeaf(
@@ -62,12 +59,12 @@ export function buildCli(source: OpenAPISource): CLI {
     'operation',
   )
   if (clash !== null) throw new OpenAPISpecError(clash)
-  const leaves = source.operations.map((op) => leaf(op, source.flags === true))
+  const leaves = source.operations.map((op) => leaf(op, source.flags !== false))
   return new CLI({
     spec: new CommandSpec({
       name: NAME,
       description: source.title,
-      epilog: inputsNote(source.flags === true),
+      epilog: inputsNote(source.flags !== false),
       subcommands: leaves.map(([spec]) => spec),
     }),
     handlers: Object.fromEntries(

@@ -125,8 +125,8 @@ export const OpenAPIConfig = z
       })
       .nullish(),
     auth: OpenAPIAuth.nullish(),
-    /** Each subcommand takes one option per argument instead of one JSON object. */
-    flags: z.boolean().default(false),
+    /** Each subcommand takes one option per argument; false takes one JSON object instead. */
+    flags: z.boolean().default(true),
     /** What a selected operation that cannot become a command does: `skip` leaves it out, `refuse` refuses the whole spec. */
     unsupported: z.enum(['skip', 'refuse']).default('skip'),
   })

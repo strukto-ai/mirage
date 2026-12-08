@@ -50,9 +50,10 @@ and runs conformance after.
   streamable-HTTP MCP server for the `cli-mcp` target (built in code) and
   `cli-mcp-yaml` (built through the YAML loader), shared by both hosts. `server/openapi/main.ts`
   serves a spec and answers each call with what it received, for `cli-openapi` and
-  `cli-openapi-yaml` the same way. `cli-mcp-flags` (in code) and `cli-openapi-flags`
-  (through the YAML loader) install the same servers with `flags: true`, each
-  subcommand taking one option per argument.
+  `cli-openapi-yaml` the same way. Those four install with `flags: false`, each
+  subcommand taking one JSON object; `cli-mcp-flags` (in code) and
+  `cli-openapi-flags` (through the YAML loader) install the same servers with
+  the default config, each subcommand taking one option per argument.
 - `access/`: every way into a workspace (in-app, HTTP, the CLI, MCP over
   HTTP and `mirage mcp`, RPC over HTTP and `mirage rpc`, SSH) under every
   deployment (`dev`, the CLI's own daemon; `token` and `jwt`, the server as a

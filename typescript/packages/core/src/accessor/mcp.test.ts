@@ -35,9 +35,12 @@ import { Workspace } from '../workspace/workspace/workspace.ts'
 import { MAX_REPLY, REPLY_ENCODING, REPLY_TOO_LARGE, TIMEOUT } from '../core/mcp/constants.ts'
 import { answered, MCPAccessor, refusal, replyCap } from './mcp.ts'
 
-async function kept(use: (ws: Workspace, fake: FakeMCP) => Promise<void>): Promise<FakeMCP> {
+async function kept(
+  use: (ws: Workspace, fake: FakeMCP) => Promise<void>,
+  flags = true,
+): Promise<FakeMCP> {
   const fake = await servedMcp()
-  const config = bearerConfig(fake)
+  const config = { ...bearerConfig(fake), flags }
   const ws = new Workspace({ '/data': new RAMVFS() })
   try {
     ws.registerCli('fx', await mcpCli(config), config)
@@ -248,7 +251,7 @@ describe('MCPAccessor', () => {
       fake.stalling = true
       expect((await line).exitCode).toBe(0)
       fake.stalling = false
-    })
+    }, false)
   })
 
   it('keeps the client open when a call is cancelled', async () => {

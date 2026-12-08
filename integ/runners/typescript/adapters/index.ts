@@ -332,7 +332,7 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
   const url = process.env.OPENAPI_URL
   if (!url) throw new Error('openapi target requires OPENAPI_URL')
   const spec = `${url}/openapi.json`
-  const flags = target.cli_flags === true ? { flags: true } : {}
+  const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
     const clis = Object.fromEntries(
@@ -359,7 +359,7 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
 async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
   const url = process.env.MCP_URL
   if (!url) throw new Error('mcp target requires MCP_URL')
-  const flags = target.cli_flags === true ? { flags: true } : {}
+  const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
     const clis = Object.fromEntries(

@@ -40,13 +40,26 @@ async function refusal(run: () => Promise<unknown>): Promise<string> {
 }
 
 describe('buildCli', () => {
-  it('makes each operation a leaf with its schema', () => {
+  it('makes each operation a leaf taking its options', () => {
     const cli = buildCli(buildSource(SPEC))
     expect(cli.spec.name).toBe('openapi')
     expect(cli.spec.description).toBe(TITLE)
     const leaves = new Map(cli.spec.subcommands.map((leaf) => [leaf.name, leaf]))
     expect([...leaves.keys()]).toEqual(['list-items', 'create-item', 'replace-item'])
     expect(leaves.get('create-item')?.description).toBe('Create an item.')
+    expect(
+      [...leaves.values()].every((leaf) =>
+        leaf.arguments.every((argument) => argument.names[0]?.startsWith('--') === true),
+      ),
+    ).toBe(true)
+    expect(cli.spec.epilog).toBe(
+      'Each subcommand takes its arguments as flags; its --help lists them.',
+    )
+  })
+
+  it('makes each operation a leaf taking one JSON object with its schema without flags', () => {
+    const cli = buildCli({ ...buildSource(SPEC), flags: false })
+    const leaves = new Map(cli.spec.subcommands.map((leaf) => [leaf.name, leaf]))
     expect(
       leaves.get('create-item')?.epilog?.startsWith('Stores it.\n\nJSON arguments (schema):\n'),
     ).toBe(true)
@@ -154,7 +167,9 @@ describe('openapiCli', () => {
       type: 'string',
       description: 'n'.repeat(20000),
     }
-    const leaf = buildCli(buildSource(spec)).spec.subcommands.find((l) => l.name === 'create-item')
+    const leaf = buildCli({ ...buildSource(spec), flags: false }).spec.subcommands.find(
+      (l) => l.name === 'create-item',
+    )
     expect(leaf?.epilog?.includes('JSON arguments (schema, cut at 16384 of ')).toBe(true)
     expect((leaf?.epilog?.length ?? 0) < 16384 + 200).toBe(true)
   })

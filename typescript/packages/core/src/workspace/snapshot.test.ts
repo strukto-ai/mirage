@@ -1451,7 +1451,7 @@ describe('an MCP CLI snapshot', () => {
       expect(entry?.config).toEqual({
         url: fake.url,
         auth: { ...auth, token: REDACTED_SECRET },
-        flags: false,
+        flags: true,
       })
       expect(entry?.mcp?.title).toBe(MCP_TITLE)
       expect(entry?.mcp?.tools[0]?.input_schema).toEqual({ type: 'object', properties: {} })
@@ -1532,7 +1532,7 @@ describe('an OpenAPI CLI snapshot', () => {
           false,
           true,
         ])
-        const called = await restored.shell(`items replace-item '{"id__path": "a b", "id": "x"}'`)
+        const called = await restored.shell("items replace-item --id-path 'a b' --id x")
         const seen = JSON.parse(called.stdoutText) as {
           path: string
           body: string
@@ -1553,28 +1553,28 @@ describe('an OpenAPI CLI snapshot', () => {
   })
 })
 
-describe('a flag-mode CLI snapshot', () => {
-  it('loads back taking options', async () => {
-    const path = join(tempDir, 'flags.tar')
+describe('a JSON-mode CLI snapshot', () => {
+  it('loads back taking one object', async () => {
+    const path = join(tempDir, 'json.tar')
     const mcpFake = await servedMcp()
     const apiFake = await servedOpenapi()
     const mcpConfig = { url: mcpFake.url, auth: { type: 'bearer', token: MCP_TOKEN } }
     const apiConfig = { spec: apiFake.specUrl, base_url: apiFake.url }
     try {
       const ws = new Workspace({ '/data': new RAMVFS() })
-      ws.registerCli('fx', await mcpCli({ ...mcpConfig, flags: true }), mcpConfig)
-      ws.registerCli('items', await openapiCli({ ...apiConfig, flags: true }), apiConfig)
+      ws.registerCli('fx', await mcpCli({ ...mcpConfig, flags: false }), mcpConfig)
+      ws.registerCli('items', await openapiCli({ ...apiConfig, flags: false }), apiConfig)
       await ws.snapshot(path)
       await ws.close()
       const state = (await readSnapshotTar(new Uint8Array(readFileSync(path)))) as {
         clis: CLISnapshot[]
       }
       const saved = Object.fromEntries(state.clis.map((entry) => [entry.name, entry]))
-      expect([saved.fx?.mcp?.flags, saved.items?.openapi?.flags]).toEqual([true, true])
+      expect([saved.fx?.mcp?.flags, saved.items?.openapi?.flags]).toEqual([false, false])
       const restored = await Workspace.load(path, {}, {}, { fx: mcpConfig, items: apiConfig })
       try {
-        const added = await restored.shell('fx add-item --name pear')
-        const called = await restored.shell('items replace-item --id-path a --id x')
+        const added = await restored.shell(`fx add-item '{"name": "pear"}'`)
+        const called = await restored.shell(`items replace-item '{"id__path": "a", "id": "x"}'`)
         expect([added.exitCode, added.stdoutText]).toEqual([0, 'added pear\n'])
         expect(called.exitCode).toBe(0)
         expect((JSON.parse(called.stdoutText) as { body: string }).body).toBe('id=x')

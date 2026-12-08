@@ -2738,6 +2738,7 @@
       ],
       "service": "mcp",
       "facet": "cli",
+      "cli_flags": false,
       "clis": [
         "items"
       ],
@@ -2772,6 +2773,7 @@
       ],
       "service": "mcp",
       "facet": "cli",
+      "cli_flags": false,
       "cli_door": "yaml",
       "clis": [
         "items"
@@ -2792,7 +2794,6 @@
       ],
       "service": "mcp",
       "facet": "cli",
-      "cli_flags": true,
       "clis": [
         "items"
       ],
@@ -2812,6 +2813,7 @@
       ],
       "service": "openapi",
       "facet": "cli",
+      "cli_flags": false,
       "clis": [
         "items"
       ],
@@ -2846,6 +2848,7 @@
       ],
       "service": "openapi",
       "facet": "cli",
+      "cli_flags": false,
       "cli_door": "yaml",
       "clis": [
         "items"
@@ -2866,7 +2869,6 @@
       ],
       "service": "openapi",
       "facet": "cli",
-      "cli_flags": true,
       "cli_door": "yaml",
       "clis": [
         "items"

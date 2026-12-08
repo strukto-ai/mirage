@@ -291,6 +291,19 @@
       }
     },
     {
+      "id": "mcp_default_config_takes_flags",
+      "seq": 571111,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items add-item --name 'login bug'",
+      "expect": {
+        "exit": 0,
+        "stdout": "added login bug\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "mcp_flags_integer_option",
       "seq": 571102,
       "targets": [

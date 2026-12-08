@@ -1,12 +1,12 @@
 ---
 title: "OpenAPI to CLI: Turn an API Spec into Commands"
 sidebarTitle: "From OpenAPI"
-description: "Point Mirage at an OpenAPI 3 spec and each supported operation becomes a shell command an AI agent can run, with its own --help and one JSON object of inputs."
+description: "Point Mirage at an OpenAPI 3 spec and each supported operation becomes a shell command an AI agent can run, with its own --help and one flag per input."
 icon: code
 ---
 
 Point Mirage at an OpenAPI 3 spec and each API operation becomes a command
-the agent can run, passing its inputs as one JSON object.
+the agent can run, passing each of its inputs as a flag.
 
 Mirage skips an operation it can't turn into a working command. For
 example, it skips one that has no description (a one-line summary is not
@@ -74,13 +74,13 @@ summary "Get a license") becomes the subcommand `licenses-get`:
 ```bash
 github --help
 github licenses-get --help
-github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
+github licenses-get --license mit | jq -c '{key, name}'
 ```
 
-With `flags: true` in the config, each subcommand takes flags instead of a
-single JSON string: `github licenses-get --license mit` rather than
-`github licenses-get '{"license": "mit"}'`. The SDK guides list how each
-schema type becomes a flag.
+The SDK guides list how each schema type becomes a flag. With `flags: false`
+in the config, each subcommand takes one JSON string instead:
+`github licenses-get '{"license": "mit"}'` rather than
+`github licenses-get --license mit`.
 
 ## SDK guides
 

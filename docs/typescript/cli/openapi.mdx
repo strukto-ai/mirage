@@ -1,13 +1,13 @@
 ---
 title: "OpenAPI to CLI in TypeScript"
 sidebarTitle: "From OpenAPI"
-description: "Turn an OpenAPI 3 spec into a CLI from TypeScript with openapiCli. Each operation becomes a command that takes one JSON object; unsupported ones are skipped."
+description: "Turn an OpenAPI 3 spec into a CLI from TypeScript with openapiCli. Each operation becomes a command that takes flags; unsupported ones are skipped."
 icon: code
 ---
 
 An OpenAPI 3 spec's operations become one CLI: each operation is a
-subcommand that takes its parameters and body as one flat JSON object.
-Profiles, network rules and snapshots apply to it as to any CLI.
+subcommand that takes one flag per parameter and body property. Profiles,
+network rules and snapshots apply to it as to any CLI.
 
 ## Register an API
 
@@ -33,7 +33,7 @@ ws.registerCli('github', await openapiCli(config), config)
 ```bash
 github --help
 github licenses-get --help
-github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
+github licenses-get --license mit | jq -c '{key, name}'
 github meta-get-zen
 ```
 
@@ -48,6 +48,7 @@ The whole GitHub spec has more than 1024 operations and is refused; see
 | `tags`, `operations` | select the operations with any of these tags, and those named here (operationId or command name); without either, every operation |
 | `headers` | headers every call carries, such as a `User-Agent`; values may be credential pointers |
 | `auth` | how requests authenticate; leave it out for a public API |
+| `flags` | `true` (the default) gives each subcommand one flag per input; `false` takes them as [one JSON object](#one-json-string-instead) |
 | `unsupported` | `skip` (the default) leaves out an operation that cannot become a command; `refuse` refuses the whole spec over it |
 
 To build from a spec already in memory, pass it second:
@@ -77,36 +78,31 @@ spec describes `GET /licenses/{license}` as:
 | `operationId: licenses/get` | the subcommand `licenses-get`: the operationId in lower-case words joined by dashes. Without an operationId, the method and path: `get-licenses-license` |
 | `summary` | its line in `github --help` |
 | `description` | the text of `github licenses-get --help` |
-| `parameters` and the request body's properties | the keys of its one JSON object, whose schema `--help` shows |
+| `parameters` and the request body's properties | its options, which `--help` lists |
 | `tags` | what the `tags` config selects |
 
 ```
 $ github licenses-get --help
-usage: github licenses-get [-h] [JSON]
+usage: github licenses-get --license LICENSE [-h]
 
 Get a license
 
-positional arguments:
-  JSON  the operation's arguments as one object
-
 options:
-  -h, --help  Show this help and exit
+  --license LICENSE  (required)
+  -h, --help         Show this help and exit
 
 Gets information about a specific license. For more information, see ...
 
-JSON arguments (schema):
-{"type":"object","properties":{"license":{"type":"string"}},"required":["license"]}
-
-$ github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
+$ github licenses-get --license mit | jq -c '{key, name}'
 {"key":"mit","name":"MIT License"}
 ```
 
-The object holds every path, query and header parameter by name, and the
+The inputs are every path, query and header parameter by name, and the
 body's top-level properties beside them. A parameter whose name another
 parameter or a body property also uses is spelled `<name>__<in>`
-(`id__path`); a body that is not an object of fixed properties (one open
-to more keys, nullable, or composed with `allOf`, `oneOf` or `anyOf`) goes
-under `body`. `Accept`,
+(`id__path`, the option `--id-path`); a body that is not an object of fixed
+properties (one open to more keys, nullable, or composed with `allOf`,
+`oneOf` or `anyOf`) goes under `body` (`--body`). `Accept`,
 `Content-Type` and `Authorization` header parameters are left to the
 client. A schema longer than 16,384 characters is cut in `--help`, and the
 heading says where.
@@ -256,19 +252,19 @@ A config's `network:` also holds fetching the spec.
 
 | Call | Result |
 | --- | --- |
-| `github licenses-get '{"license": "mit"}'` | the response body on stdout, exit 0 |
+| `github licenses-get --license mit` | the response body on stdout, exit 0 |
 | the API answers 400 or above | `licenses-get: HTTP <status>: <body>` on stderr (`HTTP <status>` alone for an empty body), exit 1 |
 | the API cannot be reached | `licenses-get: request failed: <reason>`, exit 1 |
 | the API answers a redirect | `licenses-get: HTTP 302: redirect not followed`, exit 1 (in a browser, `HTTP 0`) |
-| the operand is not one JSON object | `invalid JSON`, `JSON must be an object` or `takes one JSON object`, exit 2, nothing sent |
-| a key no parameter or property takes, a required key missing (or `null` outside a JSON body), or a path value empty, `.` or `..` | `unknown argument 'k'`, `missing 'k'` or `'k' cannot be '..'`, exit 2, nothing sent |
+| an option the CLI refuses, or an operand | a usage error such as `github licenses-get: option '--license' is required`, exit 2, nothing sent |
+| a required input given `null` outside a JSON body, or a path value empty, `.` or `..` | `missing 'k'` or `'k' cannot be '..'`, exit 2, nothing sent |
 | a non-object value for a form body | `a form body must be an object`, exit 2, nothing sent |
 | a header parameter value holding a line break (`\r`, `\n`) or NUL | `'k' cannot hold a line break or NUL`, exit 2, nothing sent |
 
 A path value is percent-encoded whole, a list repeats its query parameter,
 a `null` optional query or header value is left out, and a `null` body property is
-sent as `null`, so a PATCH can clear a field; `{"body": null}` sends a
-`null` body, while leaving `body` out sends none. A form field follows its
+sent as `null`, so a PATCH can clear a field; `--body null`, where `--body`
+takes JSON, sends a `null` body, while leaving `--body` out sends none. A form field follows its
 `encoding`: by default a list repeats its key (`tags=a&tags=b`) and an
 object spreads its keys; `deepObject` writes brackets
 (`metadata[plan]=pro`, as Stripe declares).
@@ -281,15 +277,9 @@ so `["a,b", "c"]` goes out as `ids=a%2Cb,c` and the API can tell the item's
 comma from the delimiter. A `pipeDelimited` list joins with `%7C`, the same
 as a `|` inside an item, so an item holding `|` reads as two.
 
-## Flags instead of a JSON string
+## How arguments become flags
 
-With `flags: true` in its config, each subcommand takes one flag per
-argument instead of a single JSON string, and sends the same request:
-
-```
-$ github licenses-get --license mit | jq -c '{key, name}'
-{"key":"mit","name":"MIT License"}
-```
+Each input becomes one option:
 
 | In the schema | The option |
 | --- | --- |
@@ -307,7 +297,25 @@ and ends with the schema of the JSON options. A long option is never
 abbreviated. An option left out is not sent, and a plain option cannot send
 `null`. An option the CLI refuses (unknown, missing its value, a required
 one left out, a value outside its choices or not a number) and any operand
-exit 2 with nothing sent. A snapshot keeps the setting.
+exit 2 with nothing sent.
+
+## One JSON string instead
+
+With `flags: false` in its config, every subcommand takes its inputs as one
+flat JSON object, keyed by the names above (`id__path`, `body`), and its
+`--help` prints that object's schema:
+
+```
+$ github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
+{"key":"mit","name":"MIT License"}
+```
+
+| Call | Result |
+| --- | --- |
+| the operand is not one JSON object | `invalid JSON`, `JSON must be an object` or `takes one JSON object`, exit 2, nothing sent |
+| a key no parameter or property takes, or a required key left out | `unknown argument 'k'` or `missing 'k'`, exit 2, nothing sent |
+
+`{"body": null}` sends a `null` body. A snapshot keeps the setting.
 
 ## Profiles
 

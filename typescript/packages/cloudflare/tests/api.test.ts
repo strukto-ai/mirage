@@ -792,9 +792,9 @@ describe('the server API in workerd', () => {
         },
       })
       expect(created.status).toBe(201)
-      const first = await shell('mcp-cli', `wiki echo-text '{"text": "one"}'`)
+      const first = await shell('mcp-cli', 'wiki echo-text --text one')
       expect(first.stdout).toContain('echo: one')
-      const second = await shell('mcp-cli', `wiki echo-text '{"text": "two"}'`)
+      const second = await shell('mcp-cli', 'wiki echo-text --text two')
       expect(second.stdout).toContain('echo: two')
       expect(seen.every((s) => s.endsWith('Bearer mcp-cloudflare'))).toBe(true)
     } finally {

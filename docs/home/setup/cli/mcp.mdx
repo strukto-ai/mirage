@@ -1,13 +1,13 @@
 ---
 title: "MCP to CLI: Turn a Remote MCP Server into a CLI"
 sidebarTitle: "From MCP"
-description: "Turn a remote MCP server into a CLI your AI agent runs from bash. Each tool becomes a subcommand with its own --help and one JSON argument."
+description: "Turn a remote MCP server into a CLI your AI agent runs from bash. Each tool becomes a subcommand with its own --help and one flag per argument."
 icon: /images/mcp-icon.svg
 ---
 
-An MCP server's tools become one CLI: each tool is a subcommand that takes the
-tool's arguments as one JSON object. To connect an agent to Mirage itself over
-MCP instead, see [Mirage as an MCP server](/home/access/mcp).
+An MCP server's tools become one CLI: each tool is a subcommand that takes one
+flag per argument. To connect an agent to Mirage itself over MCP instead, see
+[Mirage as an MCP server](/home/access/mcp).
 
 ```yaml workspace.yaml
 mounts:
@@ -61,13 +61,13 @@ A tool named `search_issues` becomes the subcommand `search-issues`:
 ```bash
 issues --help
 issues search-issues --help
-issues search-issues '{"query": "login bug"}'
+issues search-issues --query 'login bug'
 ```
 
-With `flags: true` in the config, each subcommand takes flags instead of a
-single JSON string: `issues search-issues --query 'login bug'` rather than
-`issues search-issues '{"query": "login bug"}'`. The SDK guides list how each
-schema type becomes a flag.
+The SDK guides list how each schema type becomes a flag. With `flags: false`
+in the config, each subcommand takes one JSON string instead:
+`issues search-issues '{"query": "login bug"}'` rather than
+`issues search-issues --query 'login bug'`.
 
 ## SDK guides
 

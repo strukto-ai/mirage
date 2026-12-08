@@ -79,13 +79,13 @@ class OpenAPISource:
         title (str): the spec's ``info.title``, the root's description.
         operations (tuple[OpenAPIOperation, ...]): every selected
             operation that became a command, in the spec's order.
-        flags (bool): each subcommand takes one option per argument
-            instead of one JSON object.
+        flags (bool): each subcommand takes one option per argument;
+            false takes one JSON object instead.
     """
 
     title: str
     operations: tuple[OpenAPIOperation, ...]
-    flags: bool = False
+    flags: bool = True
 
 
 @dataclass(frozen=True)

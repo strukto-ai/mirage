@@ -38,15 +38,15 @@ from mirage.types import JsonValue
 
 
 def leaf(
-    operation: OpenAPIOperation, flags: bool = False
+    operation: OpenAPIOperation, flags: bool = True
 ) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
-    """One operation's subcommand, taking one JSON object, or with
-    ``flags`` one option per argument; and its options, None for the
-    JSON object.
+    """One operation's subcommand, taking one option per argument, or
+    without ``flags`` one JSON object; and its options, None for the JSON
+    object.
 
     Args:
         operation (OpenAPIOperation): the operation.
-        flags (bool): take options instead of one JSON object.
+        flags (bool): take options; false takes one JSON object.
 
     Raises:
         OpenAPISpecError: an argument has no usable option name.

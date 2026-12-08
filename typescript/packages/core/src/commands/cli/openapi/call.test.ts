@@ -150,7 +150,7 @@ describe('an OpenAPI operation call', () => {
     const ws = new Workspace({ '/data': new RAMVFS() })
     ws.registerCli('items', await openapiCli(config), config)
     opened.push({ ws, fake })
-    const result = await ws.shell(`items replace-item '{"id__path": "${path}"}'`)
+    const result = await ws.shell(`items replace-item --id-path ${path}`)
     expect(fake.requests.map((seen) => seen.query)).toEqual([`api_key=${SECRET}`])
     expect([result.exitCode, result.stdoutText]).toEqual([1, ''])
     expect(result.stderrText).not.toContain(SECRET)
