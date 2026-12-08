@@ -187,6 +187,24 @@ describe('shell channels', () => {
     expect(Date.now() - started).toBeLessThan(10_000)
   })
 
+  it('take a resize and a signal that ask no reply, and stop the running line on the signal', async () => {
+    const client = await connect(await startHarness())
+    const stream = await openShell(client, 'xterm')
+    const done = collect(stream)
+    await readUntil(stream, '$ ')
+    // The typed line echoes back with 'started;' in it: wait for the output's own line.
+    stream.write('echo started; sleep 30\r')
+    await readUntil(stream, 'started\r\n')
+    // ssh2's client, as OpenSSH, asks no reply to either, so ssh2 passes the server no accept.
+    stream.setWindow(40, 120, 0, 0)
+    stream.signal('INT')
+    await readUntil(stream, '^C')
+    stream.write('echo status=$?\r')
+    await readUntil(stream, 'status=130')
+    stream.write('exit 5\r')
+    expect((await done).code).toBe(5)
+  })
+
   it('drop the half-typed line on Ctrl-C at the prompt', async () => {
     const client = await connect(await startHarness())
     const stream = await openShell(client, 'xterm')

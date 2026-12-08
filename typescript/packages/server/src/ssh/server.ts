@@ -264,12 +264,16 @@ function serveConnection(
           shell = s
         })
       }
-      session.on('pty', (acceptPty, _reject, info) => {
-        term = (info as PseudoTtyInfo & { term?: string }).term ?? ''
-        acceptPty()
-      })
-      // OpenSSH asks no reply to an env request, and ssh2 then passes no
-      // accept or reject.
+      // A request that asks no reply, as OpenSSH sends env, window-change
+      // and signal, gets no accept or reject from ssh2: calling the missing
+      // one would throw in ssh2's parser, which then drops the connection.
+      session.on(
+        'pty',
+        (acceptPty: (() => void) | undefined, _reject: unknown, info: PseudoTtyInfo) => {
+          term = (info as PseudoTtyInfo & { term?: string }).term ?? ''
+          acceptPty?.()
+        },
+      )
       session.on(
         'env',
         (
@@ -285,11 +289,11 @@ function serveConnection(
           acceptEnv?.()
         },
       )
-      session.on('window-change', (acceptResize) => {
-        acceptResize()
+      session.on('window-change', (acceptResize: (() => void) | undefined) => {
+        acceptResize?.()
       })
-      session.on('signal', (acceptSignal) => {
-        acceptSignal()
+      session.on('signal', (acceptSignal: (() => void) | undefined) => {
+        acceptSignal?.()
         shell?.signal()
       })
       session.on('shell', (acceptShell) => {
