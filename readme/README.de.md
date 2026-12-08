@@ -42,16 +42,8 @@
 </p>
 
 <p align="center">
-  <a href="https://trendshift.io/repositories/27587">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/trendshift-daily-all-dark.svg">
-      <img src="../assets/trendshift-daily-all-light.svg" width="250" height="55" alt="Trendshift: Platz 5 der Repositorys des Tages" />
-    </picture></a>
-  <a href="https://trendshift.io/repositories/27587">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/trendshift-daily-typescript-dark.svg">
-      <img src="../assets/trendshift-daily-typescript-light.svg" width="250" height="55" alt="Trendshift: Platz 2 der TypeScript-Repositorys des Tages" />
-    </picture></a>
+  <a href="https://trendshift.io/repositories/27587"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/trendshift-daily-all-dark.svg"><img src="../assets/trendshift-daily-all-light.svg" width="250" height="55" alt="Trendshift: Platz 5 der Repositorys des Tages" /></picture></a>
+  <a href="https://trendshift.io/repositories/27587"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/trendshift-daily-typescript-dark.svg"><img src="../assets/trendshift-daily-typescript-light.svg" width="250" height="55" alt="Trendshift: Platz 2 der TypeScript-Repositorys des Tages" /></picture></a>
 </p>
 
 <p align="center">

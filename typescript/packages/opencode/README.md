@@ -41,16 +41,8 @@
 </p>
 
 <p align="center">
-  <a href="https://trendshift.io/repositories/27587">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-all-dark.svg">
-      <img src="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-all-light.svg" width="250" height="55" alt="Trendshift: #5 repository of the day" />
-    </picture></a>
-  <a href="https://trendshift.io/repositories/27587">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-typescript-dark.svg">
-      <img src="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-typescript-light.svg" width="250" height="55" alt="Trendshift: #2 TypeScript repository of the day" />
-    </picture></a>
+  <a href="https://trendshift.io/repositories/27587"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-all-dark.svg"><img src="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-all-light.svg" width="250" height="55" alt="Trendshift: #5 repository of the day" /></picture></a>
+  <a href="https://trendshift.io/repositories/27587"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-typescript-dark.svg"><img src="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-typescript-light.svg" width="250" height="55" alt="Trendshift: #2 TypeScript repository of the day" /></picture></a>
 </p>
 
 <p align="center">
