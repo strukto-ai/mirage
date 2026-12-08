@@ -12,8 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { join } from 'node:path'
+import { Duplex } from 'node:stream'
 import type { Command } from 'commander'
-import { makeClient, requestFailed } from './client.ts'
+import { type DaemonClient, makeClient, requestFailed } from './client.ts'
 import { fail } from './output.ts'
 
 /**
@@ -57,13 +59,35 @@ async function sshProxyCmd(workspace: string): Promise<void> {
   const headers: Record<string, string> = token === '' ? {} : { Authorization: `Bearer ${token}` }
   const { TunnelConnectFailed, TunnelRefused, relaySsh } =
     await import('@struktoai/mirage-server/ssh/relay')
+  const { servesOverHttp } = await import('./ssh_http.ts')
   try {
     await relaySsh(url, headers)
   } catch (error) {
+    // A server that carries no SSH of its own is served SSH here, over its
+    // API: the relay read nothing of stdin before it was refused.
+    if (error instanceof TunnelRefused && (await servesOverHttp(client, workspace, error.status))) {
+      await serveHere(client, workspace)
+      return
+    }
     if (error instanceof TunnelRefused) fail(`ssh-proxy: ${error.message}`)
     if (error instanceof TunnelConnectFailed) throw requestFailed(base, error)
     throw error
   }
+}
+
+/** Serve SSH on stdio here, each line over the server's API, with this machine's Mirage host key. */
+async function serveHere(client: DaemonClient, workspace: string): Promise<void> {
+  const [{ serveSshOverHttp }, { loadHostKey }, { defaultSSHDir }, { HOST_KEY_NAME }, ssh2] =
+    await Promise.all([
+      import('./ssh_http.ts'),
+      import('@struktoai/mirage-server/ssh/keys'),
+      import('@struktoai/mirage-server/ssh/config'),
+      import('@struktoai/mirage-server/ssh/constants'),
+      import('ssh2'),
+    ])
+  const hostKey = await loadHostKey(join(defaultSSHDir(), HOST_KEY_NAME), ssh2.default.utils)
+  const socket = Duplex.from({ readable: process.stdin, writable: process.stdout })
+  await serveSshOverHttp({ client, workspace, socket, hostKey })
 }
 
 async function codexExecCmd(workspace: string, opts: { listen: string }): Promise<void> {

@@ -92,6 +92,12 @@ and `sshfs -o direct_io demo@mirage:/ ~/mnt/demo` all work. The CLI sends its
 token, your [`mirage login`](/home/access/cli#log-in) on a hosted server, and the
 login runs under the workspace's default profile.
 
+A server that carries no SSH of its own, such as one on Cloudflare Workers,
+answers that route 404 or 501, and `mirage ssh-proxy` serves SSH itself: each
+SSH channel is a session of the workspace's own, and each line runs over the
+API as your login. `ssh demo@mirage` and `ssh demo@mirage '<line>'` work the
+same; `sftp`, `scp`, `sshfs` and port forwards need the server's own SSH.
+
 ### In an app
 
 A workspace a FastAPI or Express app holds takes SSH the same way: add it
