@@ -64,10 +64,9 @@ Claude's Read, Edit, Write, Glob and Grep tools, greyed above, still work on thi
 
 Services under `clis:` run from Claude's Bash tool: built-in CLIs such as
 `gh`, and MCP servers turned into commands with [`cli: mcp`](/home/setup/cli/mcp).
-Add them to `workspace.yaml` before you create the workspace. A workspace
-keeps the config it was created with, so adding a CLI later means deleting it
-(`mirage workspace delete demo`) and creating it again, which loses its
-state, such as its sessions and history, and what its `ram` mounts held:
+Add them to `workspace.yaml` before you create the workspace. To add one
+later, stop the workspace (`mirage workspace stop demo`) and run the create
+command again; the workspace keeps its sessions and history:
 
 ```yaml workspace.yaml
 clis:
