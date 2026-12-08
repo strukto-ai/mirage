@@ -99,9 +99,10 @@ from mirage.utils.key_prefix import mounted_path
 from mirage.utils.ranges import slice_window
 from mirage.utils.stat_view import ident
 from mirage.vfs.base import BaseVFS
+from mirage.vfs.call import vfs_call
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import VfsCall
+from mirage.vfs.types import Effect, VfsCall
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.constants import POLICY_WRITE_OPS
 from mirage.workspace.dispatcher.dispatcher import (
@@ -2288,6 +2289,56 @@ async def test_a_commands_copy_is_judged_where_its_destination_link_leads():
             )
         assert gate.asked[-1] == "/data/real/secret"
         assert await _text(ws, "/data/real/secret") == b"s\n"
+    finally:
+        await ws.close()
+
+
+class _PairRAM(RAMVFS):
+    """A RAM VFS with a function of two other path arguments."""
+
+    @vfs_call(effect=Effect.READ)
+    async def pair(
+        self, path: PathSpec, first: PathSpec, second: PathSpec
+    ) -> list[str]:
+        return [path.virtual, first.virtual, second.virtual]
+
+
+@pytest.mark.asyncio
+async def test_an_argument_is_judged_when_a_link_moves_under_a_probe():
+    # The second argument's dots are probed after the first argument is
+    # judged; a link the first was walked through goes during that probe,
+    # and the second argument is still judged once its walk is done.
+    ws = Workspace(
+        {"/data/": (_PairRAM(), MountMode.WRITE)}, mode=MountMode.WRITE
+    )
+    await ws.shell(
+        "mkdir -p /data/real /data/d && echo s > /data/real/secret && "
+        "echo f > /data/f && ln -s /data/real /data/alias"
+    )
+    dispatcher = ws._dispatcher
+    probe = dispatcher._walk_stat
+
+    async def moving(
+        caller: Caller, path: PathSpec, fresh: bool = False
+    ) -> FileStat:
+        await ws.namespace.unlink("/data/alias")
+        return await probe(caller, path, fresh)
+
+    dispatcher._walk_stat = moving  # type: ignore[method-assign]
+    second = replace(
+        _path("/data/f"), raw_path="d/../f", dotted="/data/d/../f"
+    )
+    gate = _RefusingGate("/data/f")
+    try:
+        with pytest.raises(PermissionError):
+            await ws.dispatch(
+                "pair",
+                _path("/data/real"),
+                caller=_by_command(gate),
+                first=_path("/data/alias/secret"),
+                second=second,
+            )
+        assert gate.asked[-1] == "/data/f"
     finally:
         await ws.close()
 

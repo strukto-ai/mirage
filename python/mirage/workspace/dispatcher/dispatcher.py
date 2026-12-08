@@ -2784,24 +2784,32 @@ class Dispatcher:
                 _apply_event(event, call.slots, call.rule_gate)
         else:
             # Each argument is judged before the next one's dots are
-            # probed, as one walk after another judged them: the events a
-            # round applied come back first in every later round.
+            # probed, as one walk after another judged them: a round goes
+            # on from the events the last one applied while it opens with
+            # them, and walks every argument again where the table changed
+            # under a probe, so no argument's refusal is passed over.
             nodes = self._namespace.nodes
             stat = functools.partial(self._walk_stat, call.caller)
             probed: list[tuple[bool, bool]] = []
-            applied = 1
+            applied: list[WalkEventRow] = []
             while True:
                 events = nodes.follow_later(
                     *call.walk_args, None, call.vis_config, probed
                 )
-                for event in events[applied:]:
+                if events[: len(applied)] != applied:
+                    for at, (_, typed) in enumerate(call.operands):
+                        call.slots[at] = [typed, typed, typed]
+                    probed, applied = [], []
+                    continue
+                probe: str | None = None
+                for event in events[len(applied) :]:
                     if event[0] == WalkEvent.PROBE:
+                        probe = cast(tuple[int, str], event)[1]
                         break
                     _apply_event(event, call.slots, call.rule_gate)
-                    applied += 1
-                else:
+                    applied.append(event)
+                if probe is None:
                     break
-                probe = cast(tuple[int, str], events[applied])[1]
                 probed.append(
                     await entry_kind(stat, PathSpec.from_str_path(probe))
                 )

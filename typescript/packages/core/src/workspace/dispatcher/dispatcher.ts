@@ -2454,8 +2454,10 @@ export class Dispatcher {
       }
     } else {
       // Each argument is judged before the next one's dots are probed, as
-      // one walk after another judged them: the events a round applied come
-      // back first in every later round.
+      // one walk after another judged them: a round goes on from the events
+      // the last one applied while it opens with them, and walks every
+      // argument again where the table changed under a probe, so no
+      // argument's refusal is passed over.
       const nodes = this.namespace.nodes
       const [ops, spelled, spelledDst, spelledOthers] = call.walkArgs ?? [
         0,
@@ -2464,8 +2466,8 @@ export class Dispatcher {
         [],
       ]
       const walkStat = dispatchStat(this.dispatch)
-      const probed: (readonly [boolean, boolean])[] = []
-      let applied = 1
+      let probed: (readonly [boolean, boolean])[] = []
+      let applied: string[] = []
       for (;;) {
         const round = nodes.followLater(
           ops,
@@ -2476,15 +2478,24 @@ export class Dispatcher {
           call.visConfig ?? null,
           probed,
         )
+        if (!applied.every((seen, at) => JSON.stringify(round[at]) === seen)) {
+          ;(call.operands ?? []).forEach(([, typed], position) =>
+            slots.set(position, [typed, typed, typed]),
+          )
+          probed = []
+          applied = []
+          continue
+        }
         let probe: string | null = null
-        for (; applied < round.length; applied++) {
-          const event = round[applied]
+        for (let at = applied.length; at < round.length; at++) {
+          const event = round[at]
           if (event === undefined) break
           if (event[0] === WalkEvent.PROBE) {
             probe = event[1] as string
             break
           }
           applyEvent(event, slots, call.ruleGate)
+          applied.push(JSON.stringify(event))
         }
         if (probe === null) break
         const kind = await entryKind(walkStat, PathSpec.fromStrPath(probe))

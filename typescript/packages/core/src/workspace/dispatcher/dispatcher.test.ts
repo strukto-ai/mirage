@@ -42,7 +42,9 @@ import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { POLICY_WRITE_OPS } from './constants.ts'
 import { READ_AHEAD_BYTES } from './read_batch.ts'
 import { commandScope } from '../../cache/index/scope.ts'
+import { vfsCall } from '../../vfs/call.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { Effect } from '../../vfs/types.ts'
 import { SERVED_BY } from '../../mount/changes.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { apiRequest } from '../../core/api/client.ts'
@@ -1870,6 +1872,49 @@ describe("a command's own op is judged on the paths the dispatcher reaches", () 
       ).rejects.toThrow('sealed')
       expect(asked.at(-1)).toBe('/data/real/secret')
       expect(await text(ws, '/data/real/secret')).toBe('s\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // The second argument's dots are probed after the first argument is
+  // judged; a link the first was walked through goes before the walk is
+  // asked again, and the second argument is still judged once its walk is
+  // done.
+  it('judges an argument when a link moves under a probe', async () => {
+    class PairRAM extends RAMVFS {
+      @vfsCall({ effect: Effect.READ })
+      pair(path: PathSpec, first: PathSpec, second: PathSpec): string[] {
+        return [path.virtual, first.virtual, second.virtual]
+      }
+    }
+    const ws = new Workspace({ '/data': new PairRAM() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell(
+        'mkdir -p /data/real /data/d && echo s > /data/real/secret && ' +
+          'echo f > /data/f && ln -s /data/real /data/alias',
+      )
+      const nodes = ws.namespace.nodes
+      const followLater = nodes.followLater.bind(nodes)
+      let rounds = 0
+      nodes.followLater = (...args: Parameters<typeof followLater>) => {
+        rounds += 1
+        if (rounds === 2) nodes.unlink('/data/alias')
+        return followLater(...args)
+      }
+      const second = new PathSpec({
+        virtual: '/data/f',
+        directory: '/data/',
+        vfsPath: 'f',
+        rawPath: 'd/../f',
+        dotted: '/data/d/../f',
+      })
+      const { gate, asked } = refusing('/data/f')
+      await expect(
+        byCommand(ws, gate, 'pair', '/data/real', [spec('/data/alias/secret'), second]),
+      ).rejects.toThrow('sealed')
+      expect(rounds).toBeGreaterThan(2)
+      expect(asked.at(-1)).toBe('/data/f')
     } finally {
       await ws.close()
     }
