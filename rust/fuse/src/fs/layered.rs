@@ -1221,6 +1221,24 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_file_open_here_still_answers_for_its_attributes() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/n", 0o644, libc::O_CREAT | libc::O_RDWR)
+        });
+        host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/n"]), b"");
+        let (_, _, fh, _) = creating.join().unwrap().unwrap();
+        fs.write_local(layer(&fs), &local(&fs, fh), 0, b"abc")
+            .unwrap();
+        let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/n", false));
+        host.answer("getattr", missing(), b"");
+        removing.join().unwrap().unwrap();
+        assert_eq!(fs.held("/w/n").unwrap().unwrap().size, 3);
+        host.idle();
+    }
+
+    #[test]
     fn a_new_file_keeps_the_mode_it_was_asked_for() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let creating = on(&fs, |fs| {

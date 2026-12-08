@@ -1268,10 +1268,13 @@ impl MirageFs {
         }
     }
 
-    /// The attributes of a file open on `path` whose name went: through
-    /// its host handle, or those it was opened with.
+    /// The attributes of a file open on `path` whose name went: its upper
+    /// file's, through its host handle, or those it was opened with.
     fn held(&self, path: &str) -> Option<Result<Attrs, Errno>> {
         let open = self.st().opens.values().find(|o| o.path == path).cloned()?;
+        if let Some(file) = open.local {
+            return Some(file.metadata().map(|meta| attrs_of(&meta)).map_err(os));
+        }
         if let Some(host) = open.host {
             return Some(self.fstat(path, host));
         }
@@ -2310,8 +2313,12 @@ impl Filesystem for MirageFs {
                 .as_ref()
                 .is_none_or(|o| o.host.is_none() && o.attrs.is_none())
         {
-            return match self.merged(layer, &path) {
-                Ok((attrs, _)) => reply.attr(&ttl(&attrs), &self.attr(ino.0, &attrs)),
+            let found = match self.merged(layer, &path) {
+                Err(err) if err == Errno::ENOENT => self.held(&path).unwrap_or(Err(err)),
+                found => found.map(|(attrs, _)| attrs),
+            };
+            return match found {
+                Ok(attrs) => reply.attr(&ttl(&attrs), &self.attr(ino.0, &attrs)),
                 Err(err) => reply.error(err),
             };
         }
