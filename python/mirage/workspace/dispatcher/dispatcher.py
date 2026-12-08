@@ -33,6 +33,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Literal, cast, overload
 
+from mirage.cache.errors import Unshared
 from mirage.cache.file import io as cache_io
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index.ram import ListingCheckStore
@@ -141,6 +142,7 @@ from mirage.types import (
     FileType,
     MountMode,
     PathSpec,
+    ReadPolicy,
     VFSName,
     Visibility,
     WritePolicy,
@@ -509,14 +511,20 @@ async def _answered(
     batch: Awaitable[dict[str, bytes]], virtual: str
 ) -> bytes | None:
     """The bytes a batch read answered for ``virtual``, None when it left
-    the file out.
+    the file out. A failed batch is ``Unshared``: a read of the file that
+    joined the read-ahead fetches its own, since the file's own read can
+    succeed where the batch failed.
 
     Args:
         batch (Awaitable[dict[str, bytes]]): the batch read, shared by
             every file it was asked for.
         virtual (str): the file's virtual path.
     """
-    return (await batch).get(virtual)
+    try:
+        answers = await batch
+    except Exception as exc:
+        raise Unshared(f"read-ahead batch failed: {exc}") from exc
+    return answers.get(virtual)
 
 
 async def _is_directory(mount: MountEntry, path: PathSpec) -> bool:
@@ -1062,6 +1070,31 @@ class _Call:
             else get_extension(self.path.virtual)
         )
         return mount.renders(filetype)
+
+
+def _joined(call: _Call, data: bytes, token: str | None) -> None:
+    """Answer a whole read another cold read of its file fetched as a
+    warm hit is answered: from memory, counting the window it asked for,
+    recorded with the token that read kept, so the reader's session holds
+    the version it read.
+
+    Args:
+        call (_Call): the read that joined.
+        data (bytes): the whole file the other read fetched.
+        token (str | None): the token it kept them with.
+    """
+    moved = len(slice_window(data, *call.window))
+    _memory_answered(call.report, moved)
+    call.read_records = [
+        finish_record(
+            "read",
+            call.path.virtual,
+            VFSName.RAM,
+            moved,
+            start_op(),
+            fingerprint=token,
+        )
+    ]
 
 
 def _names(call: _Call) -> bool:
@@ -2290,7 +2323,9 @@ class Dispatcher:
                                 )
                             )
                         except Exception as exc:
+                            logger.debug("read-ahead batch failed: %s", exc)
                             answers.set_exception(exc)
+                            answers.exception()
                     for failure in await asyncio.gather(
                         *fills, return_exceptions=True
                     ):
@@ -3099,6 +3134,8 @@ class Dispatcher:
                         ),
                     ),
                     keep=lambda: not call.renders_read(mount),
+                    fresh=mount.read.policy is ReadPolicy.FRESH,
+                    joined=functools.partial(_joined, call),
                 )
                 result = (
                     kept
@@ -3385,17 +3422,35 @@ class Dispatcher:
     ) -> AsyncIterator[bytes]:
         """Open a streamed read, its first chunk pulled before it returns.
 
-        A cold read fills the cache as it is pulled. A live pipe's read is
-        neither pulled nor cached: it answers as a ``PipeStream``.
+        A cold read fills the cache as it is pulled; one of a file another
+        cold stream is reading joins it, answered from memory with that
+        stream's records. A live pipe's read is neither pulled nor cached:
+        it answers as a ``PipeStream``.
 
         Args:
             call (_Call): the admitted read.
             mount (MountEntry): the mount serving its path.
             filler (CacheManager | None): the manager a cold read fills.
         """
-        with command_records() as records:
-            stream = mount.read_stream(call.path.virtual)
-        call.read_records = records
+
+        def opener() -> tuple[AsyncIterator[bytes], list[OpRecord]]:
+            with command_records() as records:
+                return mount.read_stream(call.path.virtual), records
+
+        if filler is not None and mount.live_pipe(call.path.virtual) is None:
+            stream, call.read_records, joined = filler.fill_stream(
+                call.path,
+                opener,
+                keep=lambda: not call.renders_read(mount),
+                fresh=mount.read.policy is ReadPolicy.FRESH,
+            )
+            primed = await _primed(
+                stream, call.report, source=VFSName.RAM if joined else None
+            )
+            if joined:
+                _memory_answered(call.report)
+            return primed
+        stream, call.read_records = opener()
         pipe = mount.live_pipe(call.path.virtual)
         if pipe is not None:
             live = PipeStream(
@@ -3403,13 +3458,6 @@ class Dispatcher:
             )
             pipe.readers.add(live)
             return live
-        if filler is not None:
-            stream = filler.fill_stream(
-                call.path,
-                stream,
-                records,
-                keep=lambda: not call.renders_read(mount),
-            )
         return await _primed(stream, call.report)
 
     async def _serial_write(self, call: _Call, mount: MountEntry) -> Any:

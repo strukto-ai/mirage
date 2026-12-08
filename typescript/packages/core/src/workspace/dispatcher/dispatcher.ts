@@ -14,6 +14,7 @@
 
 import { keepVersions } from '../../cache/file/io.ts'
 import { drainBudget, type FileCacheMixin } from '../../cache/file/mixin.ts'
+import { Unshared } from '../../cache/errors.ts'
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { type KeyHold, KeyLock } from '../../cache/lock.ts'
 import { KEPT_TTL } from '../../cache/staged/constants.ts'
@@ -120,6 +121,7 @@ import {
   LINK_TARGET_KEY,
   MountMode,
   PathSpec,
+  ReadPolicy,
   type SearchQuery,
   VFSName,
   WritePolicy,
@@ -290,13 +292,21 @@ function fitsReadAhead(entry: FileStat | null, batched: boolean): boolean {
 
 /**
  * The bytes a batch read answered for `virtual`, null when it left the file
- * out. Mirrors Python's `_answered`.
+ * out. A failed batch is `Unshared`: a read of the file that joined the
+ * read-ahead fetches its own, since the file's own read can succeed where the
+ * batch failed. Mirrors Python's `_answered`.
  */
-async function answered(
+export async function answered(
   batch: Promise<Map<string, Uint8Array>>,
   virtual: string,
 ): Promise<Uint8Array | null> {
-  return (await batch).get(virtual) ?? null
+  let answers: Map<string, Uint8Array>
+  try {
+    answers = await batch
+  } catch (err) {
+    throw new Unshared(`read-ahead batch failed: ${String(err)}`)
+  }
+  return answers.get(virtual) ?? null
 }
 
 /**
@@ -763,6 +773,21 @@ interface Call {
    * staged unit that runs it.
    */
   namesHeld?: boolean
+}
+
+/**
+ * Answer a whole read another cold read of its file fetched as a warm hit is
+ * answered: from memory, counting the window it asked for (`served`),
+ * recorded with the token that read kept, so the reader's session holds the
+ * version it read. Mirrors Python's `_joined`.
+ */
+function joined(call: Call, served: Uint8Array, token: string | null): void {
+  memoryAnswered(call.report, served.byteLength)
+  call.readRecords = [
+    finishRecord('read', call.path.virtual, VFSName.RAM, served.byteLength, startOp(), {
+      fingerprint: token,
+    }),
+  ]
 }
 
 /**
@@ -1950,6 +1975,9 @@ export class Dispatcher {
         const answers = new Promise<Map<string, Uint8Array>>((resolve) => {
           settle = resolve
         })
+        answers.catch((err: unknown) => {
+          console.debug(`read-ahead batch failed: ${String(err)}`)
+        })
         // Each fill takes its generation, and the place its records start,
         // before the one request goes out: a write landing while it runs
         // keeps none of it.
@@ -2584,9 +2612,10 @@ export class Dispatcher {
 
   /**
    * Open a streamed read, its first chunk pulled before it returns. A cold
-   * read fills the cache as it is pulled. A live pipe's read is neither
-   * pulled nor cached: it answers as a `PipeStream`. Mirrors Python's
-   * Dispatcher._open_stream.
+   * read fills the cache as it is pulled; one of a file another cold stream
+   * is reading joins it, answered from memory with that stream's records. A
+   * live pipe's read is neither pulled nor cached: it answers as a
+   * `PipeStream`. Mirrors Python's Dispatcher._open_stream.
    */
   private async openStream(
     call: Call,
@@ -2594,9 +2623,23 @@ export class Dispatcher {
     scope: PathSpec,
     filler: CacheManager | null,
   ): Promise<AsyncIterable<Uint8Array>> {
-    const [source, records] = await commandRecords((mine) =>
-      Promise.resolve([mount.readStream(scope, this.access), mine] as const),
-    )
+    const open = (): Promise<readonly [AsyncIterable<Uint8Array>, OpRecord[]]> =>
+      commandRecords((mine) =>
+        Promise.resolve([mount.readStream(scope, this.access), mine] as const),
+      )
+    if (filler !== null && mount.livePipe(scope.virtual, this.access) === null) {
+      const [stream, records, joined] = await filler.fillStream(
+        call.path,
+        open,
+        () => !this.rendersRead(call, mount),
+        { fresh: mount.read.policy === ReadPolicy.FRESH, signal: callerSignal() },
+      )
+      call.readRecords = records
+      const answer = await primed(stream, call.report, true, joined ? VFSName.RAM : null)
+      if (joined) memoryAnswered(call.report)
+      return answer
+    }
+    const [source, records] = await open()
     call.readRecords = records
     const pipe = mount.livePipe(scope.virtual, this.access)
     if (pipe !== null) {
@@ -2604,11 +2647,7 @@ export class Dispatcher {
       pipe.readers.add(new WeakRef(live))
       return live
     }
-    const stream =
-      filler === null
-        ? source
-        : filler.fillStream(call.path, source, records, () => !this.rendersRead(call, mount))
-    return await primed(stream, call.report)
+    return await primed(source, call.report)
   }
 
   /** Whether a filetype renderer answers this read on `vfs`; asked each
@@ -2955,6 +2994,12 @@ export class Dispatcher {
             p,
             () => run(wholeRead(fullKwargs)),
             () => !this.rendersRead(call, mount),
+            {
+              fresh: mount.read.policy === ReadPolicy.FRESH,
+              joined: (data, token) => {
+                joined(call, whole ? data : sliceWindow(data, readOffset, readSize), token)
+              },
+            },
           ),
         )
         result =

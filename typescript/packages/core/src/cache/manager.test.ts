@@ -15,7 +15,9 @@
 import { activeRecords, recordingScope } from '../observe/context.ts'
 import { OpRecord } from '../observe/record.ts'
 import type * as RecordModule from '../observe/record.ts'
-import { publishRead } from './context.ts'
+import { publishRead, readVersioned } from './context.ts'
+import { bindCaller, callerSignal, currentCaller } from '../context/session_context.ts'
+import { CommandTimeoutError } from '../errors/types.ts'
 import { mountKey } from '../utils/key_prefix.ts'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -1071,4 +1073,514 @@ it.each(['/data', '/nested/data'])('evicts ancestors under repeated mount %s', a
   await manager.invalidate(path, FileChangeKind.UPDATE)
   for (const ancestor of ancestors) expect((await index.listDir(ancestor)).entries).toBeUndefined()
   expect((await index.listDir(`${prefix}/unrelated`)).entries).toBeDefined()
+})
+
+describe('concurrent cold reads of one file', () => {
+  const ENC = new TextEncoder()
+  const DEC = new TextDecoder()
+  const spec = (path = '/data/a'): PathSpec =>
+    new PathSpec({ vfsPath: mountKey(path, '/data/'), virtual: path, directory: '/data/' })
+  const managed = (budget: number | null = null): [CacheManager, RAMFileCacheStore] => {
+    const cache = new RAMFileCacheStore({ maxDrainBytes: budget })
+    return [new CacheManager(cache, new RAMIndexCacheStore({ ttl: 600 }), '/data/', true), cache]
+  }
+  const gate = (): { wait: Promise<void>; open: () => void } => {
+    let open = (): void => undefined
+    const wait = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    return { wait, open }
+  }
+  const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+  class Fetches {
+    calls = 0
+    readonly release = gate()
+    constructor(
+      private readonly answers: string[],
+      private readonly token: string | null = null,
+    ) {}
+    readonly fetch = async (): Promise<Uint8Array> => {
+      const answer = ENC.encode(this.answers[Math.min(this.calls, this.answers.length - 1)])
+      this.calls += 1
+      await this.release.wait
+      publishRead('/data/a', answer, this.token)
+      return answer
+    }
+  }
+
+  it('share one fetch', async () => {
+    const [manager, cache] = managed()
+    const fetch = new Fetches(['payload'])
+    const fills = [0, 1, 2].map(() => manager.fill(spec(), fetch.fetch))
+    fetch.release.open()
+    expect((await Promise.all(fills)).map((data) => DEC.decode(data))).toEqual([
+      'payload',
+      'payload',
+      'payload',
+    ])
+    expect(fetch.calls).toBe(1)
+    expect(DEC.decode((await cache.get('/data/a')) ?? new Uint8Array())).toBe('payload')
+  })
+
+  it('hand a joiner the token its fetch kept', async () => {
+    const [manager] = managed()
+    const fetch = new Fetches(['payload'], 'etag')
+    const told: [string, string, string | null][] = []
+    const leader = manager.fill(spec(), fetch.fetch, undefined, {
+      joined: (data, token) => told.push(['leader', DEC.decode(data), token]),
+    })
+    const joiner = readVersioned(spec(), () =>
+      manager.fill(spec(), fetch.fetch, undefined, {
+        joined: (data, token) => told.push(['joiner', DEC.decode(data), token]),
+      }),
+    )
+    fetch.release.open()
+    expect(DEC.decode(await leader)).toBe('payload')
+    const [data, token] = await joiner
+    expect([DEC.decode(data), token]).toEqual(['payload', 'etag'])
+    expect(told).toEqual([['joiner', 'payload', 'etag']])
+  })
+
+  it('after a write do not join the fetch before it', async () => {
+    const [manager, cache] = managed()
+    const old = new Fetches(['old'])
+    const leader = manager.fill(spec(), old.fetch)
+    await manager.invalidate(spec(), FileChangeKind.UPDATE)
+    const fresh = new Fetches(['new'])
+    const follower = manager.fill(spec(), fresh.fetch)
+    fresh.release.open()
+    old.release.open()
+    expect(DEC.decode(await follower)).toBe('new')
+    expect(DEC.decode(await leader)).toBe('old')
+    expect([old.calls, fresh.calls]).toEqual([1, 1])
+    expect(DEC.decode((await cache.get('/data/a')) ?? new Uint8Array())).toBe('new')
+  })
+
+  it('all fail with a failed shared fetch, keeping nothing', async () => {
+    const [manager, cache] = managed()
+    const release = gate()
+    let calls = 0
+    const failing = async (): Promise<Uint8Array> => {
+      calls += 1
+      await release.wait
+      throw new Error('backend down')
+    }
+    const fills = [manager.fill(spec(), failing), manager.fill(spec(), failing)]
+    release.open()
+    for (const outcome of await Promise.allSettled(fills)) {
+      expect(outcome.status).toBe('rejected')
+    }
+    expect(calls).toBe(1)
+    expect(await cache.exists('/data/a')).toBe(false)
+  })
+
+  it.each([
+    ['aborted', (): Error => new DOMException('aborted', 'AbortError')],
+    ['timed out', (): Error => new CommandTimeoutError('cat', 1)],
+  ])('leave a joiner to fetch its own when the leader is %s', async (outcome, failure) => {
+    const [manager] = managed()
+    const stuck = new AbortController()
+    let calls = 0
+    const fetch = async (): Promise<Uint8Array> => {
+      calls += 1
+      if (calls === 1) {
+        await new Promise((_, reject) => {
+          stuck.signal.addEventListener('abort', () => {
+            reject(failure())
+          })
+        })
+      }
+      return ENC.encode('payload')
+    }
+    const leader = manager.fill(spec(), fetch)
+    const joiner = manager.fill(spec(), fetch)
+    stuck.abort()
+    await expect(leader).rejects.toThrow(outcome)
+    expect(DEC.decode(await joiner)).toBe('payload')
+    expect(calls).toBe(2)
+  })
+
+  it('let a joiner whose line is aborted stop waiting on the shared fetch', async () => {
+    const [manager] = managed()
+    const fetch = new Fetches(['payload'])
+    const leader = manager.fill(spec(), fetch.fetch)
+    const stop = new AbortController()
+    const joiner = bindCaller({ ...currentCaller(), readSignal: stop.signal }, () =>
+      manager.fill(spec(), fetch.fetch),
+    )
+    stop.abort()
+    await expect(joiner).rejects.toThrow()
+    fetch.release.open()
+    expect(DEC.decode(await leader)).toBe('payload')
+    expect(fetch.calls).toBe(1)
+  })
+
+  it('do not share an answer that is not bytes', async () => {
+    const [manager] = managed()
+    const release = gate()
+    let calls = 0
+    const fetch = async (): Promise<string> => {
+      calls += 1
+      const mine = calls
+      await release.wait
+      return `answer ${String(mine)}`
+    }
+    const fills = [manager.fill(spec(), fetch), manager.fill(spec(), fetch)]
+    release.open()
+    expect((await Promise.all(fills)).sort()).toEqual(['answer 1', 'answer 2'])
+  })
+
+  it('under fresh do not join a fetch sent before the command', async () => {
+    const [manager] = managed()
+    const fetch = new Fetches(['payload'])
+    const leader = manager.fill(spec(), fetch.fetch, undefined, { fresh: true })
+    await commandScope(async () => {
+      fetch.release.open()
+      expect(DEC.decode(await manager.fill(spec(), fetch.fetch, undefined, { fresh: true }))).toBe(
+        'payload',
+      )
+    })
+    await leader
+    expect(fetch.calls).toBe(2)
+  })
+
+  it('under fresh join a fetch sent after the command started', async () => {
+    const [manager] = managed()
+    const fetch = new Fetches(['payload'])
+    await commandScope(async () => {
+      const fills = [0, 1].map(() => manager.fill(spec(), fetch.fetch, undefined, { fresh: true }))
+      fetch.release.open()
+      expect((await Promise.all(fills)).map((data) => DEC.decode(data))).toEqual([
+        'payload',
+        'payload',
+      ])
+    })
+    expect(fetch.calls).toBe(1)
+  })
+
+  class Chunks {
+    opened = 0
+    closed = 0
+    signals: (AbortSignal | undefined)[] = []
+    pulled: (AbortSignal | undefined)[] = []
+    readonly gates: { wait: Promise<void>; open: () => void }[]
+    constructor(
+      private readonly chunks: string[],
+      private readonly fail = false,
+      private readonly token: string | null = null,
+    ) {
+      this.gates = chunks.map(() => {
+        const g = gate()
+        g.open()
+        return g
+      })
+    }
+    held(i: number): void {
+      this.gates[i] = gate()
+    }
+    readonly open = (): Promise<readonly [AsyncIterable<Uint8Array>, OpRecord[]]> => {
+      this.opened += 1
+      this.signals.push(callerSignal())
+      const records =
+        this.token === null
+          ? []
+          : [
+              new OpRecord({
+                op: 'read',
+                path: '/data/a',
+                source: 's3',
+                bytes: 0,
+                timestamp: 0,
+                durationMs: 0,
+                fingerprint: this.token,
+              }),
+            ]
+      return Promise.resolve([this.pull(), records] as const)
+    }
+    private async *pull(): AsyncGenerator<Uint8Array> {
+      this.pulled.push(callerSignal())
+      try {
+        for (const [i, chunk] of this.chunks.entries()) {
+          await this.gates[i]?.wait
+          yield ENC.encode(chunk)
+        }
+        if (this.fail) throw new Error('backend down')
+      } finally {
+        this.closed += 1
+      }
+    }
+  }
+  const drain = async (stream: AsyncIterable<Uint8Array>): Promise<string> => {
+    let out = ''
+    for await (const chunk of stream) out += DEC.decode(chunk)
+    return out
+  }
+  const first = async (stream: AsyncIterable<Uint8Array>): Promise<string> => {
+    const next = await stream[Symbol.asyncIterator]().next()
+    return next.done === true ? '' : DEC.decode(next.value)
+  }
+
+  it("keep a stream joiner reading when the leader's file signal aborts", async () => {
+    const [manager] = managed()
+    async function* checked(): AsyncGenerator<Uint8Array> {
+      for (const chunk of ['ab', 'cd', 'ef']) {
+        await Promise.resolve()
+        currentCaller().fileSignal?.throwIfAborted()
+        yield ENC.encode(chunk)
+      }
+    }
+    const open = (): Promise<readonly [AsyncIterable<Uint8Array>, OpRecord[]]> =>
+      Promise.resolve([checked(), []] as const)
+    const file = new AbortController()
+    const [leader] = await bindCaller({ ...currentCaller(), fileSignal: file.signal }, () =>
+      manager.fillStream(spec(), open, undefined, { signal: file.signal }),
+    )
+    const leading = leader[Symbol.asyncIterator]()
+    expect(DEC.decode((await leading.next()).value as Uint8Array)).toBe('ab')
+    const [joiner, , joined] = await manager.fillStream(spec(), open)
+    expect(joined).toBe(true)
+    file.abort()
+    await expect(leading.next()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(await drain(joiner)).toBe('abcdef')
+  })
+
+  it('close a source never pulled when its only reader was aborted', async () => {
+    const [manager] = managed()
+    let returned = 0
+    const held: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.resolve({ done: true, value: undefined }),
+        return: () => {
+          returned += 1
+          return Promise.resolve({ done: true, value: undefined })
+        },
+      }),
+    }
+    const stop = new AbortController()
+    stop.abort()
+    const [stream] = await manager.fillStream(
+      spec(),
+      () => Promise.resolve([held, []] as const),
+      undefined,
+      { signal: stop.signal },
+    )
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(returned).toBe(1)
+  })
+
+  it('let a stream joiner read on after its leader closes', async () => {
+    const [manager, cache] = managed()
+    const source = new Chunks(['ab', 'cd', 'ef'])
+    const [leader, , led] = await manager.fillStream(spec(), source.open)
+    const leading = leader[Symbol.asyncIterator]()
+    expect(DEC.decode((await leading.next()).value as Uint8Array)).toBe('ab')
+    const [joiner, , joined] = await manager.fillStream(spec(), source.open)
+    expect([led, joined]).toEqual([false, true])
+    await leading.return?.()
+    expect(await drain(joiner)).toBe('abcdef')
+    expect(DEC.decode((await cache.get('/data/a')) ?? new Uint8Array())).toBe('abcdef')
+    expect([source.opened, source.closed]).toEqual([1, 1])
+  })
+
+  it('give a stream joiner its first chunk without waiting for the end', async () => {
+    const [manager] = managed()
+    const source = new Chunks(['ab', 'cd'])
+    source.held(1)
+    const [leader] = await manager.fillStream(spec(), source.open)
+    const reading = drain(leader)
+    await tick()
+    const [joiner, , joined] = await manager.fillStream(spec(), source.open)
+    expect(joined).toBe(true)
+    expect(await first(joiner)).toBe('ab')
+    source.gates[1]?.open()
+    expect(await reading).toBe('abcd')
+    expect(source.opened).toBe(1)
+  })
+
+  it('take no new stream joiner past the budget and keep nothing', async () => {
+    const [manager, cache] = managed(2)
+    const source = new Chunks(['ab', 'cd', 'ef'])
+    const [leader] = await manager.fillStream(spec(), source.open)
+    const leading = leader[Symbol.asyncIterator]()
+    expect(DEC.decode((await leading.next()).value as Uint8Array)).toBe('ab')
+    const [joiner, , joined] = await manager.fillStream(spec(), source.open)
+    expect(joined).toBe(true)
+    expect(DEC.decode((await leading.next()).value as Uint8Array)).toBe('cd')
+    const [later, , lateJoined] = await manager.fillStream(spec(), source.open)
+    expect(lateJoined).toBe(false)
+    expect(DEC.decode((await leading.next()).value as Uint8Array)).toBe('ef')
+    expect((await leading.next()).done).toBe(true)
+    expect(await drain(joiner)).toBe('abcdef')
+    expect(await drain(later)).toBe('abcdef')
+    expect(await cache.exists('/data/a')).toBe(false)
+    expect(source.opened).toBe(2)
+  })
+
+  it('fail every stream reader with a failed shared stream', async () => {
+    const [manager, cache] = managed()
+    const source = new Chunks(['ab'], true)
+    const [leader] = await manager.fillStream(spec(), source.open)
+    const [joiner] = await manager.fillStream(spec(), source.open)
+    await expect(drain(leader)).rejects.toThrow('backend down')
+    await expect(drain(joiner)).rejects.toThrow('backend down')
+    expect(await cache.exists('/data/a')).toBe(false)
+    const [again, , joined] = await manager.fillStream(spec(), source.open)
+    expect(joined).toBe(false)
+    await again[Symbol.asyncIterator]().return?.()
+    expect(source.opened).toBe(2)
+  })
+
+  it('leave a stream joiner reading when its leader is aborted', async () => {
+    const [manager, cache] = managed()
+    const source = new Chunks(['ab', 'cd'])
+    source.held(1)
+    const stop = new AbortController()
+    const [leader] = await manager.fillStream(spec(), source.open, undefined, {
+      signal: stop.signal,
+    })
+    const reading = drain(leader)
+    await tick()
+    const [joiner] = await manager.fillStream(spec(), source.open)
+    const rest = drain(joiner)
+    await tick()
+    stop.abort()
+    await expect(reading).rejects.toThrow()
+    expect(source.signals[0]?.aborted).toBe(false)
+    source.gates[1]?.open()
+    expect(await rest).toBe('abcd')
+    expect([source.opened, source.closed]).toEqual([1, 1])
+    expect(DEC.decode((await cache.get('/data/a')) ?? new Uint8Array())).toBe('abcd')
+  })
+
+  it('share one source between streams opened in the same tick', async () => {
+    const [manager] = managed()
+    const source = new Chunks(['ab', 'cd'])
+    const opened = await Promise.all([
+      manager.fillStream(spec(), source.open),
+      manager.fillStream(spec(), source.open),
+    ])
+    expect(await Promise.all(opened.map(([stream]) => drain(stream)))).toEqual(['abcd', 'abcd'])
+    expect(opened.map(([, , joined]) => joined)).toEqual([false, true])
+    expect(source.opened).toBe(1)
+  })
+
+  it('keep a shared stream with the token its backend recorded', async () => {
+    const [manager, cache] = managed()
+    const source = new Chunks(['ab', 'cd'], false, 'v1')
+    const opened = await Promise.all([
+      manager.fillStream(spec(), source.open),
+      manager.fillStream(spec(), source.open),
+    ])
+    expect(await Promise.all(opened.map(([stream]) => drain(stream)))).toEqual(['abcd', 'abcd'])
+    const kept = await cache.getVersioned('/data/a')
+    expect([DEC.decode(kept?.[0] ?? new Uint8Array()), kept?.[1]]).toEqual(['abcd', 'v1'])
+  })
+
+  it('under fresh do not join a stream opened before the command', async () => {
+    const [manager] = managed()
+    const source = new Chunks(['ab', 'cd'])
+    source.held(1)
+    const [leader] = await manager.fillStream(spec(), source.open, undefined, { fresh: true })
+    const leading = leader[Symbol.asyncIterator]()
+    await leading.next()
+    await commandScope(async () => {
+      const [again, , joined] = await manager.fillStream(spec(), source.open, undefined, {
+        fresh: true,
+      })
+      expect(joined).toBe(false)
+      source.gates[1]?.open()
+      expect(await drain(again)).toBe('abcd')
+    })
+    await leading.return?.()
+  })
+
+  it('open its own stream with no readable cache', async () => {
+    const cache = new RAMFileCacheStore()
+    const manager = new CacheManager(cache, new RAMIndexCacheStore({ ttl: 600 }), '/data/', false)
+    const source = new Chunks(['ab'])
+    const opened = await Promise.all([
+      manager.fillStream(spec(), source.open),
+      manager.fillStream(spec(), source.open),
+    ])
+    expect(opened.map(([, , joined]) => joined)).toEqual([false, false])
+    expect(await Promise.all(opened.map(([stream]) => drain(stream)))).toEqual(['ab', 'ab'])
+    expect(source.opened).toBe(2)
+  })
+
+  it('after a write do not join the stream before it', async () => {
+    const [manager] = managed()
+    const source = new Chunks(['ab', 'cd'])
+    source.held(1)
+    const [leader] = await manager.fillStream(spec(), source.open)
+    const leading = leader[Symbol.asyncIterator]()
+    await leading.next()
+    await manager.invalidate(spec(), FileChangeKind.UPDATE)
+    const [again, , joined] = await manager.fillStream(spec(), source.open)
+    expect(joined).toBe(false)
+    source.gates[1]?.open()
+    expect(await drain(again)).toBe('abcd')
+    await leading.return?.()
+    expect(source.opened).toBe(2)
+  })
+
+  it('do not join a stream whose last reader leaves while it waits', async () => {
+    const [manager, cache] = managed()
+    const source = new Chunks(['ab', 'cd'])
+    const [leader] = await manager.fillStream(spec(), source.open)
+    const leading = leader[Symbol.asyncIterator]()
+    await leading.next()
+    const joining = manager.fillStream(spec(), source.open)
+    const leaving = leading.return?.()
+    const [again, , joined] = await joining
+    expect(joined).toBe(false)
+    expect(await drain(again)).toBe('abcd')
+    await leaving
+    expect(source.opened).toBe(2)
+    expect(DEC.decode((await cache.get('/data/a')) ?? new Uint8Array())).toBe('abcd')
+  })
+
+  it('keep nothing when the source ends at the abort of its last reader leaving', async () => {
+    const [manager, cache] = managed()
+    const reached = gate()
+    async function* source(): AsyncGenerator<Uint8Array> {
+      yield ENC.encode('ab')
+      const signal = callerSignal()
+      reached.open()
+      await new Promise<void>((resolve) => {
+        signal?.addEventListener('abort', () => {
+          resolve()
+        })
+      })
+    }
+    const [leader] = await manager.fillStream(spec(), () =>
+      Promise.resolve([source(), []] as const),
+    )
+    const leading = leader[Symbol.asyncIterator]()
+    await leading.next()
+    const pending = leading.next()
+    await reached.wait
+    await leading.return?.()
+    await pending
+    expect(await cache.exists('/data/a')).toBe(false)
+  })
+
+  it('close the source and abort its signal when the last reader leaves early', async () => {
+    const [manager, cache] = managed()
+    const source = new Chunks(['ab', 'cd'])
+    const [leader] = await manager.fillStream(spec(), source.open)
+    const leading = leader[Symbol.asyncIterator]()
+    expect(DEC.decode((await leading.next()).value as Uint8Array)).toBe('ab')
+    expect(source.signals[0]?.aborted).toBe(false)
+    expect(source.pulled[0]).toBe(source.signals[0])
+    await leading.return?.()
+    expect(source.closed).toBe(1)
+    expect(source.signals[0]?.aborted).toBe(true)
+    expect(await cache.exists('/data/a')).toBe(false)
+    const [again, , joined] = await manager.fillStream(spec(), source.open)
+    expect(joined).toBe(false)
+    await again[Symbol.asyncIterator]().return?.()
+  })
 })

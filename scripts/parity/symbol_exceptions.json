@@ -831,7 +831,9 @@
     "flushCloses": "The browser fallback drains deferred stream closers when caller frames settle, preserving the active conditional operation's owner; Python needs no queue.",
     "CallerDispatchFn": "TypeScript's DispatchFn lives in the runtime types, which import no workspace module and so cannot name the Caller; the dispatcher and the workspace functions that hand it a caller take this type. Python's DispatchFn carries the caller through its keywords.",
     "callerSignal": "TypeScript hands the current call's AbortSignal to a read or copy of a live pipe, so a reader that gives up (timeout) withdraws its claim on the pipe; Python cancels the awaiting task, which the pipe's shielded pull answers directly.",
-    "lineSignal": "TypeScript must pass a line's AbortSignal into fetch to interrupt an outstanding response body read; Python task cancellation interrupts the awaited HTTP read directly."
+    "lineSignal": "TypeScript must pass a line's AbortSignal into fetch to interrupt an outstanding response body read; Python task cancellation interrupts the awaited HTTP read directly.",
+    "callerIterator": "A shared cold stream's pulls and close run as the caller that opened it; Python's flight pulls the stream itself, whose own contexts carry the caller, so it needs no wrapper.",
+    "closeAs": "The close withCaller and callerIterator share, deferred while a conflicting fallback caller holds the context; Python's task-local context closes directly."
    }
   },
   "cli/vfs": {
@@ -2097,6 +2099,11 @@
   "utils/timezone": {
    "python_only": {
     "_zone_names": "Every tzdata name, which resolve_tz takes in its own case; Python lists them from zoneinfo once, and TypeScript looks a name up in TZ_ABBREVS, which the generator keys by every one of them."
+   }
+  },
+  "cache/manager": {
+   "typescript_only": {
+    "Opening": "A cold stream being opened, held in the map so a reader arriving during the open joins it. Python's fill_stream opens synchronously and registers the flight itself."
    }
   }
  }

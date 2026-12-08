@@ -125,6 +125,9 @@ export interface Caller {
   readonly lineAbort: LineAbortFrame | null
   // The signal of a file API call made outside a shell invocation.
   readonly fileSignal: AbortSignal | null
+  // The one signal a cold read several callers share answers to, in place
+  // of the signals of the caller that opened it.
+  readonly readSignal: AbortSignal | null
   readonly session: SessionState | null
   readonly owner: SessionOwner | null
   readonly evaluation: EvaluationContext | null
@@ -242,6 +245,7 @@ const UNBOUND: Caller = {
   versionReads: true,
   lineAbort: null,
   fileSignal: null,
+  readSignal: null,
   recording: null,
   revisions: null,
   history: null,
@@ -406,13 +410,35 @@ export async function* withCaller<T>(source: AsyncIterable<T>, caller: Caller): 
     }
   } finally {
     const finish = iterator.return?.bind(iterator)
-    if (finish !== undefined) {
-      // A conflicting operation may itself await this close. Queue cleanup
-      // without binding over that operation or waiting for it to finish.
-      if (callerConflict(caller) !== null) pendingCloses.set(finish, caller)
-      else await bindCaller(caller, () => finish())
-    }
+    if (finish !== undefined) await closeAs(caller, finish)
   }
+}
+
+/**
+ * `source` pulled and closed as `caller`, as `withCaller` does, but as a plain
+ * iterator: a close before the first pull still reaches the source, which an
+ * unstarted generator's would not (a mount's stream holds the mount from the
+ * moment it opens).
+ */
+export function callerIterator<T>(source: AsyncIterable<T>, caller: Caller): AsyncIterator<T> {
+  const iterator = source[Symbol.asyncIterator]()
+  return {
+    next: () => bindCaller(caller, () => iterator.next()),
+    return: async () => {
+      const finish = iterator.return?.bind(iterator)
+      if (finish !== undefined) await closeAs(caller, finish)
+      return { done: true, value: undefined }
+    },
+  }
+}
+
+/** Close a stream as `caller`, deferred while a conflicting caller holds the
+ * fallback context. */
+async function closeAs(caller: Caller, finish: () => Promise<unknown>): Promise<void> {
+  // A conflicting operation may itself await this close. Queue cleanup
+  // without binding over that operation or waiting for it to finish.
+  if (callerConflict(caller) !== null) pendingCloses.set(finish, caller)
+  else await bindCaller(caller, () => finish())
 }
 
 /** The process the current call runs in, which its records name; never a
@@ -511,7 +537,9 @@ export function lineSignal(session: SessionState): AbortSignal | undefined {
 /**
  * The signal the current call answers to: its evaluation frame's and its
  * line's, which withdraw a pipe read or copy that waits; Python cancels the
- * awaiting task instead. None in a landing (`runLanding`). Without task
+ * awaiting task instead. None in a landing (`runLanding`). A cold read other
+ * callers share answers only to its own signal (`readSignal`), where async
+ * context isolates tasks; Python pulls one in a task of its own. Without task
  * isolation the newest frame can be a job's, whose fork keeps its shell's
  * session id, and a line must not read as its own the signal of a job it just
  * killed; there it is the signals `evaluation` names, when the caller knows
@@ -520,6 +548,8 @@ export function lineSignal(session: SessionState): AbortSignal | undefined {
  */
 export function callerSignal(evaluation?: EvaluationContext): AbortSignal | undefined {
   if (inLanding()) return undefined
+  const shared = asyncContextIsolatesTasks ? currentCaller().readSignal : null
+  if (shared !== null) return shared
   const file = asyncContextIsolatesTasks ? currentCaller().fileSignal : null
   const session = evaluation?.session ?? getCurrentSession()
   if (asyncContextIsolatesTasks || session === null) {
