@@ -22,7 +22,8 @@ An agent can reach a service in four ways:
 | Read a service and act on it | Its mount and its CLI together | See [below](#read-through-the-mount-change-through-the-cli). |
 | Use a service with no mount or built-in CLI that has an MCP server at a streamable-HTTP URL | `cli: mcp` | The tools become commands in the same shell, so their output can go through `jq`, into a file or into the next command. Profiles and network rules govern them as they govern any CLI. |
 | Use a service with an OpenAPI spec and no MCP server | [`cli: openapi`](/home/setup/cli/openapi) | Each operation in the spec becomes a command. |
-| Use an MCP server that runs as a local program (stdio), offers only the older SSE transport, needs each user to sign in, or returns images | The MCP server in the harness | `cli: mcp` connects to a streamable-HTTP URL with one fixed header and prints an image as JSON holding its base64 data, which the agent cannot view. |
+| Use an MCP server that runs as a local program (stdio), offers only the older SSE transport, or needs each user to sign in | The MCP server in the harness | `cli: mcp` connects to a streamable-HTTP URL with one fixed header. |
+| Use what an MCP server offers beyond its tools: resources, prompts, questions to the user during a call, images the model should see, or tools it adds while running | The MCP server in the harness | `cli: mcp` turns the tools the server lists at install into commands, and prints an image as JSON holding its base64 data. |
 | Run its own file tools, or real programs such as compilers and test runners, on mounted data | FUSE on the mount, beside the shell | Only a real folder lets programs outside Mirage open the files. See [FUSE](/home/setup/fuse). |
 
 In short: files go through a mount, actions through the service's CLI, and a
