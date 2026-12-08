@@ -86,11 +86,27 @@ struct Decoded {
     entries: Vec<(Entry, Vec<u8>)>,
 }
 
-/// Decodes `bytes` fed `chunk` bytes at a time.
-fn decode(bytes: &[u8], chunk: usize) -> Result<Decoded, msync::Reason> {
+/// Splits `bytes` into chunks whose sizes cycle through `sizes`.
+fn split<'a>(mut bytes: &'a [u8], sizes: &[usize]) -> Vec<&'a [u8]> {
+    let mut chunks = Vec::new();
+    for size in sizes.iter().cycle() {
+        if bytes.is_empty() {
+            break;
+        }
+        let (chunk, rest) = bytes.split_at((*size).min(bytes.len()));
+        chunks.push(chunk);
+        bytes = rest;
+    }
+    chunks
+}
+
+/// Decodes `bytes` fed in chunks of the given sizes, in turn. Each file
+/// must end with exactly one `BodyEnd`, right after its last body byte.
+fn decode(bytes: &[u8], sizes: &[usize]) -> Result<Decoded, msync::Reason> {
     let mut decoder = Decoder::new();
     let mut decoded = Decoded::default();
-    for mut input in bytes.chunks(chunk) {
+    let mut open: Option<u64> = None;
+    for mut input in split(bytes, sizes) {
         while let Some(event) = decoder.next(&mut input)? {
             match event {
                 Event::Control(control) => {
@@ -98,16 +114,25 @@ fn decode(bytes: &[u8], chunk: usize) -> Result<Decoded, msync::Reason> {
                     decoded.control = Some(control);
                 }
                 Event::Entry(entry) => {
+                    assert_eq!(open, None, "entry inside a body");
+                    if let Entry::File(file) = &entry {
+                        open = Some(file.size);
+                    }
                     decoded.headers.push(canonical(&entry));
                     decoded.entries.push((entry, Vec::new()));
                 }
-                Event::Body(body) => decoded.entries.last_mut().unwrap().1.extend(body),
-                Event::BodyEnd => {}
+                Event::Body(body) => {
+                    let left = open.as_mut().expect("body outside a file");
+                    *left -= body.len() as u64;
+                    decoded.entries.last_mut().unwrap().1.extend(body);
+                }
+                Event::BodyEnd => assert_eq!(open.take(), Some(0), "early or extra BodyEnd"),
                 Event::End(end) => decoded.headers.push(canonical(&end)),
             }
         }
     }
     decoder.finish()?;
+    assert_eq!(open, None, "file without BodyEnd");
     Ok(decoded)
 }
 
@@ -131,12 +156,21 @@ fn every_case_decodes_as_its_reason_says() {
     let cases = cases();
     assert!(cases.len() >= 52);
     for case in &cases {
-        let whole = decode(&case.bytes, case.bytes.len().max(1));
-        for chunk in [1, 3, 4096] {
+        let whole = decode(&case.bytes, &[case.bytes.len().max(1)]);
+        // Single bytes, sizes that straddle length prefixes and headers, a
+        // host's 96 KiB window, and an uneven mix.
+        for sizes in [
+            &[1][..],
+            &[3],
+            &[4],
+            &[4096],
+            &[96 * 1024],
+            &[1, 7, 2, 600, 5, 65_543],
+        ] {
             assert_eq!(
-                decode(&case.bytes, chunk),
+                decode(&case.bytes, sizes),
                 whole,
-                "{}: chunk size {chunk}",
+                "{}: chunk sizes {sizes:?}",
                 case.name
             );
         }

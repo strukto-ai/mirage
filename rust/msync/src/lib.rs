@@ -17,6 +17,10 @@
 //! duplicate key, kind, fields, canonical spelling, record position, path
 //! form, path order, parent kind, entry limit, body total; then body
 //! digest; at the end, counts, archive digest, and nothing trailing.
+//!
+//! JSON here is what `serde_json` reads: a number outside a double's range,
+//! a lone surrogate escape, or nesting past 128 levels is `json`; `-0` and
+//! any float are `field`.
 #![forbid(unsafe_code)]
 
 mod decode;

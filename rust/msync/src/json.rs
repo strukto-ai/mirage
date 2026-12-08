@@ -25,21 +25,21 @@ pub(crate) enum Json {
     Object(BTreeMap<String, Json>),
 }
 
-/// Parses one header's bytes: [`Reason::DuplicateKey`] for a repeated key,
-/// [`Reason::Json`] for anything else that is not a single JSON value.
+/// Parses one header's bytes: [`Reason::Json`] for anything that is not a
+/// single JSON value, then [`Reason::DuplicateKey`] for a repeated key. A
+/// number outside a double's range, or nesting past the parser's 128
+/// levels, is not JSON this reads.
 pub(crate) fn parse(raw: &[u8]) -> Result<Json, Reason> {
     let duplicate = Cell::new(false);
     let mut parser = serde_json::Deserializer::from_slice(raw);
-    let parsed = Seed(&duplicate)
+    let value = Seed(&duplicate)
         .deserialize(&mut parser)
-        .and_then(|value| parser.end().map(|()| value));
-    parsed.map_err(|_| {
-        if duplicate.get() {
-            Reason::DuplicateKey
-        } else {
-            Reason::Json
-        }
-    })
+        .and_then(|value| parser.end().map(|()| value))
+        .map_err(|_| Reason::Json)?;
+    if duplicate.get() {
+        return Err(Reason::DuplicateKey);
+    }
+    Ok(value)
 }
 
 #[derive(Clone, Copy)]
@@ -99,7 +99,6 @@ impl<'de> Visitor<'de> for Seed<'_> {
             let value = entries.next_value_seed(self)?;
             if object.insert(key, value).is_some() {
                 self.0.set(true);
-                return Err(de::Error::custom("duplicate key"));
             }
         }
         Ok(Json::Object(object))
@@ -216,6 +215,7 @@ mod tests {
             Err(Reason::DuplicateKey)
         );
         assert_eq!(parse(br#"{"a":1,}"#), Err(Reason::Json));
+        assert_eq!(parse(br#"{"a":1,"a":2,}"#), Err(Reason::Json));
         assert_eq!(parse(b"{} {}"), Err(Reason::Json));
         assert_eq!(parse(b"NaN"), Err(Reason::Json));
         assert_eq!(parse(br#""\ud800""#), Err(Reason::Json));

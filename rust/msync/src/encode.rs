@@ -9,7 +9,8 @@ use crate::{FRAME_BYTES, HEADER_BYTES, MAGIC, Reason};
 /// [`Encoder::new`] writes the magic and the control record, each
 /// [`Encoder::entry`] one header, and [`Encoder::finish`] the end record.
 /// A file's body goes between its header and the next record: the caller
-/// writes the bytes and passes the same bytes to [`Encoder::body`]. The
+/// writes the bytes and passes the same bytes to [`Encoder::body`], which
+/// holds them to the header's size and digest. The
 /// encoder refuses what the decoder would, so what it writes decodes.
 /// Too many entries, header bytes or body bytes are [`Reason::Limit`].
 /// After an error the encoder is spent.
@@ -17,7 +18,11 @@ pub struct Encoder {
     order: Order,
     digest: Sha256,
     metadata: u64,
+    /// The current file's body bytes still to come, its digest so far, and
+    /// the digest its header declares.
     body: u64,
+    body_digest: Sha256,
+    expected: Digest,
 }
 
 impl Encoder {
@@ -28,6 +33,8 @@ impl Encoder {
             digest: Sha256::new(),
             metadata: 0,
             body: 0,
+            body_digest: Sha256::new(),
+            expected: Digest([0; 32]),
         };
         encoder.digest.update(MAGIC);
         out.extend_from_slice(MAGIC);
@@ -49,6 +56,11 @@ impl Encoder {
         self.record(entry, out)?;
         if let Entry::File(file) = entry {
             self.body = file.size;
+            self.expected = file.sha256;
+            self.body_digest = Sha256::new();
+            if file.size == 0 {
+                self.end_body()?;
+            }
         }
         Ok(())
     }
@@ -61,7 +73,20 @@ impl Encoder {
             .checked_sub(chunk.len() as u64)
             .ok_or(Reason::Size)?;
         self.digest.update(chunk);
+        self.body_digest.update(chunk);
+        if self.body == 0 && !chunk.is_empty() {
+            self.end_body()?;
+        }
         Ok(())
+    }
+
+    fn end_body(&mut self) -> Result<(), Reason> {
+        let digest = std::mem::replace(&mut self.body_digest, Sha256::new());
+        if Digest(digest.finalize().into()) == self.expected {
+            Ok(())
+        } else {
+            Err(Reason::Digest)
+        }
     }
 
     /// Writes the end record, once the last body is complete.
@@ -176,6 +201,21 @@ mod tests {
         let mut bad = control(Purpose::Hydrate);
         bad.base = Some(1);
         assert_eq!(Encoder::new(&bad, &mut out).err(), Some(Reason::Field));
+    }
+
+    #[test]
+    fn holds_each_body_to_its_digest() {
+        let mut out = Vec::new();
+        let mut encoder = Encoder::new(&control(Purpose::Apply), &mut out).unwrap();
+        encoder.entry(&file("a", b"x"), &mut out).unwrap();
+        assert_eq!(encoder.body(b"y"), Err(Reason::Digest));
+
+        let mut empty = file("b", b"");
+        if let Entry::File(file) = &mut empty {
+            file.sha256 = Digest::of(b"x");
+        }
+        let mut encoder = Encoder::new(&control(Purpose::Apply), &mut out).unwrap();
+        assert_eq!(encoder.entry(&empty, &mut out), Err(Reason::Digest));
     }
 
     #[test]
