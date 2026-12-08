@@ -950,18 +950,20 @@ describe('servedPrefixes', () => {
     expect(servedPrefixes(prefixes)).toEqual(['/data', '/tmp'])
   })
 
-  it('gives only a never prefix an upper layer of its own', () => {
+  it("gives a never prefix an upper layer of its workspace's own", () => {
     const changes = new MachineChanges('/notes')
     const binding = {
       machineChanges: (p: string) => (p.replace(/\/+$/, '') === '/notes' ? changes : null),
     } as unknown as WorkspaceBinding
-    const upper = upperOf(binding, '/notes/', '/home/user/.mirage')
+    const source = sourceName('ws-1', 'box')
+    const upper = upperOf(binding, '/notes/', '/home/user/.mirage', source)
     expect(upper?.changes).toBe(changes)
-    expect(upper?.dir).toBe('/home/user/.mirage/upper/_2fnotes')
-    expect(upperOf(binding, '/data', '/home/user/.mirage')).toBeNull()
-    expect(
-      upperOf({ machineChanges: null } as unknown as WorkspaceBinding, '/notes', '/m'),
-    ).toBeNull()
+    expect(upper?.dir).toBe(`/home/user/.mirage/upper/${source}/_2fnotes`)
+    const other = upperOf(binding, '/notes/', '/home/user/.mirage', 'mirage-ws-2.box')
+    expect(other?.dir).not.toBe(upper?.dir)
+    expect(upperOf(binding, '/data', '/home/user/.mirage', source)).toBeNull()
+    const nothing = { machineChanges: null } as unknown as WorkspaceBinding
+    expect(upperOf(nothing, '/notes', '/m', source)).toBeNull()
   })
 
   it.each([

@@ -721,20 +721,24 @@ def test_top_prefixes_leave_out_the_root_devices_and_nested_mounts():
     assert top_prefixes(prefixes) == ["/a/b", "/data", "/database"]
 
 
-def test_only_a_never_prefix_gets_an_upper_layer_of_its_own():
+def test_a_never_prefix_gets_an_upper_layer_of_its_workspace_s_own():
     changes = MachineChanges("/notes")
     binding = SimpleNamespace(
         machine_changes=lambda p: (
             changes if p.rstrip("/") == "/notes" else None
         )
     )
-    upper = upper_of(binding, "/notes/", "/home/user/.mirage")
+    source = source_name("ws-1", "box")
+    upper = upper_of(binding, "/notes/", "/home/user/.mirage", source)
     assert upper is not None and upper.changes is changes
-    assert upper.dir == "/home/user/.mirage/upper/_2fnotes"
-    assert upper_of(binding, "/data", "/home/user/.mirage") is None
-    assert (
-        upper_of(SimpleNamespace(machine_changes=None), "/notes", "/m") is None
+    assert upper.dir == f"/home/user/.mirage/upper/{source}/_2fnotes"
+    other = upper_of(
+        binding, "/notes/", "/home/user/.mirage", "mirage-ws-2.box"
     )
+    assert other is not None and other.dir != upper.dir
+    assert upper_of(binding, "/data", "/home/user/.mirage", source) is None
+    nothing = SimpleNamespace(machine_changes=None)
+    assert upper_of(nothing, "/notes", "/m", source) is None
 
 
 def test_served_prefixes_leave_out_what_the_machine_holds_itself():

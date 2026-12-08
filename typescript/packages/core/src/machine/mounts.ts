@@ -301,17 +301,20 @@ export function sizesKnown(files: Files, prefix: string): boolean {
 
 /**
  * The upper layer the client of a `sync: never` prefix keeps, in a folder of
- * its own under Mirage's folder on the machine; null for any other prefix.
- * Mirrors Python's `MachineMounts._upper`.
+ * its own under Mirage's folder on the machine, named for the workspace and
+ * machine as its mounts are (`source` is `sourceName`), so another workspace
+ * on the same machine never sees it; null for any other prefix. Mirrors
+ * Python's `upper_of`.
  */
 export function upperOf(
   binding: WorkspaceBinding,
   prefix: string,
   folder: string,
+  source: string,
 ): UpperServe | null {
   const changes = binding.machineChanges?.(prefix) ?? null
   if (changes === null) return null
-  return { dir: `${folder}/upper/${escapeName(rstripSlash(prefix) || '/')}`, changes }
+  return { dir: `${folder}/upper/${source}/${escapeName(rstripSlash(prefix) || '/')}`, changes }
 }
 
 /** `text` with each byte of a character outside `[A-Za-z0-9-]` written `_xx`. */
@@ -1220,7 +1223,7 @@ export class MachineMounts {
         throw new Error(`${this.provider}: ${ssh ? SSHFS_HINT : MIRAGE_FUSE_HINT}`)
       }
       const folder = await this.folder(served, signal)
-      const uppers = new Map(fresh.map((p) => [p, upperOf(binding, p, folder)]))
+      const uppers = new Map(fresh.map((p) => [p, upperOf(binding, p, folder, this.name)]))
       if (ssh && [...uppers.values()].some((u) => u !== null)) {
         throw new Error(`${this.provider}: sync: never needs mirage-fuse, not sshfs`)
       }

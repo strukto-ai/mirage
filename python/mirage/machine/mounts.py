@@ -417,23 +417,26 @@ def darwin_mountpoint_line(prefix: str, root: str) -> str:
 
 
 def upper_of(
-    binding: WorkspaceBinding, prefix: str, folder: str
+    binding: WorkspaceBinding, prefix: str, folder: str, source: str
 ) -> UpperServe | None:
-    """The upper layer the client of a ``sync: never`` prefix keeps,
-    in a folder of its own under Mirage's folder on the machine; None
-    for any other prefix.
+    """The upper layer the client of a ``sync: never`` prefix keeps, in a
+    folder of its own under Mirage's folder on the machine, named for the
+    workspace and machine as its mounts are, so another workspace on the
+    same machine never sees it; None for any other prefix.
 
     Args:
         binding (WorkspaceBinding): the workspace.
         prefix (str): the served prefix.
         folder (str): Mirage's folder on the machine.
+        source (str): the workspace's mount source name on the machine
+            (``source_name``).
     """
     find = binding.machine_changes
     changes = find(prefix) if find is not None else None
     if changes is None:
         return None
     name = escape_name(prefix.rstrip("/") or "/")
-    return UpperServe(f"{folder}/upper/{name}", changes)
+    return UpperServe(f"{folder}/upper/{source}/{name}", changes)
 
 
 def mirage_fuse_line(source: str, prefix: str, log: str) -> str:
@@ -1411,7 +1414,7 @@ class MachineMounts:
                 hint = SSHFS_HINT if ssh else MIRAGE_FUSE_HINT
                 raise RuntimeError(f"{self._provider}: {hint}")
             folder = await self._folder(served)
-            uppers = {p: upper_of(binding, p, folder) for p in new}
+            uppers = {p: upper_of(binding, p, folder, self._name) for p in new}
             if ssh and any(uppers.values()):
                 raise RuntimeError(
                     f"{self._provider}: sync: never needs mirage-fuse, not sshfs"
