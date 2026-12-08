@@ -23,12 +23,12 @@ a pair differ only in what that server offers:
 | `jina-mcp` | Jina's hosted MCP server with only its `search_web` and `read_url` tools.                                                                                                                                                                                                                                                                                                |
 | `jina-cli` | The same workspace and `shell` tool, with that same Jina server installed as the `jina` command (`mcp_cli` with `flags`, so each tool argument is a flag and a list repeats it: `--query a --query b`) and a `network` that lets only `mcp.jina.ai` through.                                                                                                             |
 
-Both Jina prompts carry the same advice on how to work (fan independent
-queries out together, read several pages at once, pass a question to get
-only the passages needed), each in its own syntax; the terminal's adds that
-results can be kept in files and filtered with the shell, and shows one
-worked fan-out: two searches run at once with `&`, then `grep` over their
-files.
+The two prompts of a pair carry the same advice on how to work (fan
+independent queries out together, read several pages at once, pass a
+question to get only the passages needed), each in its own syntax, and no
+worked example. Beyond that each only describes its interface: the
+terminal's names its command, its `--help` and that files last for the
+task, while an MCP arm's tools come with their own schemas.
 
 Each question gets a fresh MCP session or workspace. GPT-6 Luna (reasoning
 effort `max`, at most 40 requests a question) answers in BrowseComp's format.
