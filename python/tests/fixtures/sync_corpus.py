@@ -14,7 +14,7 @@
 
 """The shared MSYNC1 corpus, kept as text and assembled at test time.
 
-Each case in ``sync_archive/cases.json`` lists the parts its archive is
+Each case in ``sync_corpus.json`` lists the parts its archive is
 made of, in order:
 
 - a string is its UTF-8 bytes;
@@ -33,7 +33,7 @@ import json
 from pathlib import Path
 
 CASES: list[dict] = json.loads(
-    (Path(__file__).with_name("sync_archive") / "cases.json").read_bytes()
+    Path(__file__).with_suffix(".json").read_bytes()
 )
 
 

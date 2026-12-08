@@ -78,7 +78,7 @@ interface CorpusCase {
 }
 
 const CORPUS = JSON.parse(
-  readFileSync(new URL('sync_archive/cases.json', FIXTURES), 'utf8'),
+  readFileSync(new URL('sync_corpus.json', FIXTURES), 'utf8'),
 ) as CorpusCase[]
 
 // Assembles a case of the shared MSYNC1 corpus; python/tests/fixtures/sync_corpus.py
