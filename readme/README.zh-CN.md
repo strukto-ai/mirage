@@ -42,6 +42,19 @@
 </p>
 
 <p align="center">
+  <a href="https://trendshift.io/repositories/27587">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/trendshift-daily-all-dark.svg">
+      <img src="../assets/trendshift-daily-all-light.svg" width="250" height="55" alt="Trendshift：当日第 5 名仓库" />
+    </picture></a>
+  <a href="https://trendshift.io/repositories/27587">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/trendshift-daily-typescript-dark.svg">
+      <img src="../assets/trendshift-daily-typescript-light.svg" width="250" height="55" alt="Trendshift：当日 TypeScript 第 2 名仓库" />
+    </picture></a>
+</p>
+
+<p align="center">
   <a href="../README.md"><img alt="README in English" src="https://img.shields.io/badge/English-d9d9d9"></a>
   <a href="./README.zh-CN.md"><img alt="简体中文 README" src="https://img.shields.io/badge/简体中文-d9d9d9"></a>
   <a href="./README.zh-TW.md"><img alt="繁體中文 README" src="https://img.shields.io/badge/繁體中文-d9d9d9"></a>

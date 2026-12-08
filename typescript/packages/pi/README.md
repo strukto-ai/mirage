@@ -41,6 +41,19 @@
 </p>
 
 <p align="center">
+  <a href="https://trendshift.io/repositories/27587">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-all-dark.svg">
+      <img src="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-all-light.svg" width="250" height="55" alt="Trendshift: #5 repository of the day" />
+    </picture></a>
+  <a href="https://trendshift.io/repositories/27587">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-typescript-dark.svg">
+      <img src="https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/trendshift-daily-typescript-light.svg" width="250" height="55" alt="Trendshift: #2 TypeScript repository of the day" />
+    </picture></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/strukto-ai/mirage/blob/main/README.md"><img alt="README in English" src="https://img.shields.io/badge/English-F0ECE2"></a>
   <a href="https://github.com/strukto-ai/mirage/blob/main/readme/README.zh-CN.md"><img alt="简体中文 README" src="https://img.shields.io/badge/简体中文-F0ECE2"></a>
   <a href="https://github.com/strukto-ai/mirage/blob/main/readme/README.zh-TW.md"><img alt="繁體中文 README" src="https://img.shields.io/badge/繁體中文-F0ECE2"></a>

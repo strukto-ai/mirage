@@ -43,6 +43,19 @@
 </p>
 
 <p align="center">
+  <a href="https://trendshift.io/repositories/27587">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/trendshift-daily-all-dark.svg">
+      <img src="assets/trendshift-daily-all-light.svg" width="250" height="55" alt="Trendshift: #5 repository of the day" />
+    </picture></a>
+  <a href="https://trendshift.io/repositories/27587">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/trendshift-daily-typescript-dark.svg">
+      <img src="assets/trendshift-daily-typescript-light.svg" width="250" height="55" alt="Trendshift: #2 TypeScript repository of the day" />
+    </picture></a>
+</p>
+
+<p align="center">
   <a href="./README.md"><img alt="README in English" src="https://img.shields.io/badge/English-F0ECE2"></a>
   <a href="./readme/README.zh-CN.md"><img alt="简体中文 README" src="https://img.shields.io/badge/简体中文-F0ECE2"></a>
   <a href="./readme/README.zh-TW.md"><img alt="繁體中文 README" src="https://img.shields.io/badge/繁體中文-F0ECE2"></a>
