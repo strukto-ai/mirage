@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { Duplex, PassThrough } from 'node:stream'
 import type * as Server from '@struktoai/mirage-server'
 import type { MirageApp } from '@struktoai/mirage-server'
+import { MAX_BUFFERED } from '@struktoai/mirage-server/ssh/stream'
 import ssh2, { type ClientChannel } from 'ssh2'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DaemonClient, DaemonUnreachable } from './client.ts'
@@ -524,6 +525,7 @@ describe('ssh over the HTTP API, as the server answers', () => {
         if (holding) await held
         return json({ session_id: 's1' })
       },
+      [LIST]: () => json({}),
       [SHELL]: (signal) => {
         calls.push('shell')
         return running('started\n')(signal)
@@ -558,12 +560,9 @@ describe('ssh over the HTTP API, as the server answers', () => {
       expect(calls).toContain('delete')
     })
     expect(calls.splice(0)).toEqual(['open', 'shell', 'cancel', 'delete'])
-    // A shell closed at its prompt runs nothing more.
-    const idle = await openShell(ssh, false)
-    await vi.waitFor(() => {
-      expect(calls).toContain('open')
-    })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    // A shell closed at its prompt, which says it waits on input, runs nothing more.
+    const idle = await openShell(ssh, true)
+    await until(idle, 'mirage:/$ ')
     const idleClosed = drained(idle)
     idle.close()
     await idleClosed
@@ -642,6 +641,34 @@ describe('ssh over the HTTP API, as the server answers', () => {
       )
     },
   )
+
+  it('stops a line and deletes its session when the connection drops with input unread', async () => {
+    const calls: string[] = []
+    const { ssh, served } = await connectWith(
+      fake({
+        [OPEN]: () => json({ session_id: 's1' }),
+        [SHELL]: running('started\n'),
+        [CANCEL]: () => {
+          calls.push('cancel')
+          return new Response(null, { status: 204 })
+        },
+        [DELETE]: () => {
+          calls.push('delete')
+          return new Response(null, { status: 204 })
+        },
+      }),
+    )
+    const shell = await openShell(ssh, false)
+    const started = until(shell, 'started')
+    shell.write('sleep\n')
+    await started
+    // More typed ahead than the shell buffers, so it stops reading the
+    // channel, and ssh2 holds the channel's close behind what's unread.
+    await new Promise((resolve) => shell.write('x'.repeat(MAX_BUFFERED + 1024), resolve))
+    ssh.end()
+    await served
+    expect(calls).toEqual(['cancel', 'delete'])
+  })
 
   it('reads a shell without a terminal past blank lines and a signal, to the end of its input', async () => {
     const { ssh } = await connectWith(

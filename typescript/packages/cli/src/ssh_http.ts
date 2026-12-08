@@ -14,6 +14,7 @@
 
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
+import { debuglog } from 'node:util'
 import { INTERRUPTED_STATUS } from '@struktoai/mirage-core/shell/constants'
 import { decisionLine } from '@struktoai/mirage-core/workspace/tools/io_text'
 import {
@@ -29,6 +30,7 @@ import { type DaemonClient, requestFailed } from './client.ts'
 import { errorMessage, exitCodeFromResponse, fail } from './output.ts'
 import { consumeStream, decisionOf } from './stream.ts'
 
+const logger = { debug: debuglog('mirage') }
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -93,7 +95,8 @@ function unlessStopped(write: Promise<boolean>, signal: AbortSignal): Promise<bo
         signal.removeEventListener('abort', stopped)
         resolve(written)
       },
-      () => {
+      (error: unknown) => {
+        logger.debug('a write to the channel failed: %s', error)
         signal.removeEventListener('abort', stopped)
         resolve(false)
       },
@@ -106,8 +109,9 @@ function reasonOf(status: number, text: string): string {
   try {
     const detail = (JSON.parse(text) as { detail?: unknown } | null)?.detail
     if (typeof detail === 'string') return detail
-  } catch {
+  } catch (error) {
     // Not JSON: Mirage's own wording, or the text as it came.
+    logger.debug('error body is not JSON: %s', error)
   }
   return `error ${String(status)}: ${errorMessage(text)}`
 }
@@ -231,6 +235,7 @@ class HttpChannel {
     private readonly api: WorkspaceApi,
     private readonly channel: ServerChannel,
     private readonly tty: boolean,
+    private readonly gone: AbortSignal,
   ) {
     this.input = new ChannelInput(channel, tty)
     this.output = new ChannelOutput(channel, tty)
@@ -253,10 +258,18 @@ class HttpChannel {
   /** Serve the channel to its end; resolves once its session is deleted. */
   async serve(command: string | null): Promise<void> {
     this.input.start()
-    this.channel.once('close', () => {
+    // ssh2 holds a channel's close until its input is read out, and a
+    // shell stops reading what's typed past its buffer: the connection's
+    // own close ends the channel too, its input with it.
+    const drop = (): void => {
+      if (this.lost) return
       this.lost = true
       this.stopLine?.()
-    })
+      this.input.close()
+    }
+    this.channel.once('close', drop)
+    this.gone.addEventListener('abort', drop, { once: true })
+    if (this.gone.aborted) drop()
     let status = 1
     try {
       this.sessionId = await this.api.open()
@@ -267,6 +280,7 @@ class HttpChannel {
     } catch (error) {
       await this.say(`mirage: ${errorText(error)}\n`)
     } finally {
+      this.gone.removeEventListener('abort', drop)
       this.input.close()
       if (this.sessionId !== '') {
         await this.api.close(this.sessionId).catch((error: unknown) => {
@@ -379,6 +393,10 @@ function serveConnection(
   // The login that reaches the server is this CLI's own, sent with every
   // call: the SSH login, which only comes from this process's own
   // client, need only name the workspace.
+  const closed = new AbortController()
+  conn.once('close', () => {
+    closed.abort()
+  })
   conn.on('authentication', (ctx) => {
     if (ctx.username === workspace) ctx.accept()
     else ctx.reject([])
@@ -392,7 +410,7 @@ function serveConnection(
       let tty = false
       let open: HttpChannel | null = null
       const start = (channel: ServerChannel, command: string | null): void => {
-        open = new HttpChannel(api, channel, tty)
+        open = new HttpChannel(api, channel, tty, closed.signal)
         served(open.serve(command))
       }
       // OpenSSH asks no reply to env, window-change and signal requests.
