@@ -723,7 +723,7 @@ class MountEntry:
         # The paths machines changed under a ``sync: never`` mount, which
         # host calls must not read past or write over.
         self.machine_changes = (
-            MachineChanges(prefix, mode)
+            MachineChanges(prefix, lambda: self.mode)
             if sync is not None and sync.mode == "never"
             else None
         )

@@ -804,8 +804,9 @@ fn empty(dir: &Path) -> io::Result<()> {
 
 /// Run `change`, a listing, rename or removal under `tree/`. When a
 /// folder's mode, which the machine sets, refuses this process, run it
-/// again with the folders `dirs` opened to it, then give each its mode
-/// back: at `moved`'s second path for the one a rename moved there.
+/// again with the folders `dirs`, outermost first, opened to it in turn,
+/// then give each its mode back: at `moved`'s second path for the one a
+/// rename moved there.
 fn despite_modes<T>(
     dirs: &[PathBuf],
     moved: Option<(&Path, &Path)>,
@@ -815,19 +816,20 @@ fn despite_modes<T>(
         Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {}
         done => return done,
     }
-    let modes: Vec<(&PathBuf, u32)> = dirs
-        .iter()
-        .filter_map(|dir| {
-            let meta = fs::symlink_metadata(dir)
-                .ok()
-                .filter(|meta| meta.is_dir())?;
-            Some((dir, meta.permissions().mode() & 0o7777))
-        })
-        .collect();
-    for (dir, mode) in &modes {
-        fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700))?;
+    let mut modes = Vec::new();
+    let mut opened = Ok(());
+    for dir in dirs {
+        let Some(meta) = fs::symlink_metadata(dir).ok().filter(|meta| meta.is_dir()) else {
+            continue;
+        };
+        let mode = meta.permissions().mode() & 0o7777;
+        opened = fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700));
+        if opened.is_err() {
+            break;
+        }
+        modes.push((dir, mode));
     }
-    let done = change();
+    let done = opened.and_then(|()| change());
     for (dir, mode) in modes.iter().rev() {
         let at = match moved {
             Some((from, to)) if done.is_ok() && dir.as_path() == from => to,
@@ -1094,6 +1096,29 @@ pub(crate) mod tests {
         fs::set_permissions(upper.tree("d"), fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(mode("d/made"), 0o555);
         assert!(!upper.tree("d/gone").exists());
+    }
+
+    #[test]
+    fn a_folder_moved_out_of_a_folder_the_machine_shut_keeps_its_mode() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let scratch = Scratch::new();
+        let upper = opened(&scratch);
+        mkdir(&upper, "d", false);
+        mkdir(&upper, "d/sub", false);
+        fs::set_permissions(upper.tree("d/sub"), fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(upper.tree("d"), fs::Permissions::from_mode(0o000)).unwrap();
+        upper
+            .commit(vec![Step::Move {
+                from: "d/sub".into(),
+                to: "moved".into(),
+            }])
+            .unwrap();
+        let mode = |at: &str| fs::metadata(upper.tree(at)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode("d"), 0);
+        assert_eq!(mode("moved"), 0o555);
+        fs::set_permissions(upper.tree("d"), fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]

@@ -71,11 +71,12 @@ export class MachineChanges {
 
   /**
    * @param prefix the mount's prefix, ending in `/`.
-   * @param mode the mount's mode, the most a machine may change under it.
+   * @param mode the mount's mode as it stands, the most a machine may
+   *   change under it.
    */
   constructor(
     prefix: string,
-    readonly mode: MountMode,
+    readonly mode: () => MountMode,
   ) {
     this.root = prefix.replace(/\/+$/, '') || '/'
   }

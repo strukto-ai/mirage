@@ -40,7 +40,7 @@ def test_a_marker_overlaps_itself_what_is_under_it_and_what_is_above_it():
 
 
 def test_dirty_paths_refuse_the_host_until_a_new_layer_is_bound():
-    changes = MachineChanges("/notes/", MountMode.WRITE)
+    changes = MachineChanges("/notes/", lambda: MountMode.WRITE)
     epoch, covered = changes.bind("box", "layer-1", nonempty=False)
     assert covered == []
     assert changes.dirty("box", epoch, ["/notes/a"]) == ["/notes/a"]
@@ -61,14 +61,14 @@ def test_dirty_paths_refuse_the_host_until_a_new_layer_is_bound():
 
 
 def test_a_layer_the_host_never_saw_with_changes_covers_the_mount_root():
-    changes = MachineChanges("/notes/", MountMode.WRITE)
+    changes = MachineChanges("/notes/", lambda: MountMode.WRITE)
     _, covered = changes.bind("box", "layer-1", nonempty=True)
     assert covered == ["/notes"]
     assert changes.holder("/notes/anything") == "box"
 
 
 def test_one_machine_holds_the_mount_while_it_has_changes():
-    changes = MachineChanges("/notes/", MountMode.WRITE)
+    changes = MachineChanges("/notes/", lambda: MountMode.WRITE)
     first, _ = changes.bind("box", "layer-1", nonempty=False)
     second, _ = changes.bind("other", "layer-9", nonempty=False)
     with pytest.raises(OSError) as moved:
@@ -82,7 +82,7 @@ def test_one_machine_holds_the_mount_while_it_has_changes():
 
 
 def test_dirty_refuses_a_stale_epoch_and_a_path_outside_the_mount():
-    changes = MachineChanges("/notes/", MountMode.WRITE)
+    changes = MachineChanges("/notes/", lambda: MountMode.WRITE)
     epoch, _ = changes.bind("box", "layer-1", nonempty=False)
     with pytest.raises(OSError) as stale:
         changes.dirty("box", epoch + 1, ["/notes/a"])
@@ -93,7 +93,7 @@ def test_dirty_refuses_a_stale_epoch_and_a_path_outside_the_mount():
 
 
 def test_only_the_changing_machines_own_reads_of_the_store_pass():
-    changes = MachineChanges("/notes/", MountMode.WRITE)
+    changes = MachineChanges("/notes/", lambda: MountMode.WRITE)
     epoch, _ = changes.bind("box", "layer-1", nonempty=False)
     changes.dirty("box", epoch, ["/notes/a"])
 

@@ -1018,11 +1018,11 @@ class FsprotoServer:
         assert served is not None and served.upper is not None
         changes = served.upper.changes
         access = session_access(self._session)
-        mode = effective_path_mode(path, changes.root, changes.mode, access)
+        ceiling = changes.mode()
+        mode = effective_path_mode(path, changes.root, ceiling, access)
         return (
             mode != MountMode.READ
-            and readonly_below(path, changes.root, changes.mode, access)
-            is None
+            and readonly_below(path, changes.root, ceiling, access) is None
         )
 
     async def _setattr(self, path: str, h: Head) -> tuple[Head, bytes]:

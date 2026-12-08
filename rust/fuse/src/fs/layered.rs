@@ -352,7 +352,7 @@ impl MirageFs {
             View::Lower => true,
             _ => return Err(Errno::ENOENT),
         };
-        if crossed && flags & libc::O_ACCMODE != libc::O_RDONLY && !writable(&attrs) {
+        if crossed && !writable(&attrs) {
             return Err(Errno::EACCES);
         }
         if writes {
@@ -363,7 +363,7 @@ impl MirageFs {
         }
         let file = OpenOptions::new()
             .read(flags & libc::O_ACCMODE != libc::O_WRONLY)
-            .write(flags & libc::O_ACCMODE != libc::O_RDONLY)
+            .write(flags & libc::O_ACCMODE != libc::O_RDONLY || truncate)
             .custom_flags(libc::O_NOFOLLOW)
             .open(layer.upper.tree(&self.rel(path)?))
             .map_err(os)?;
@@ -436,10 +436,16 @@ impl MirageFs {
             Ok(_) => {
                 drop(held);
                 let flags = flags & !libc::O_CREAT;
-                let ino = self.lookup_ino(path);
+                let ino = self.ino(path);
                 let (fh, opened) = self.layered_open(layer, INodeNo(ino), path, flags)?;
-                let (attrs, _) = self.merged(layer, path)?;
-                return Ok((ino, attrs, fh, opened));
+                let attrs = match self.merged(layer, path) {
+                    Ok((attrs, _)) => attrs,
+                    Err(err) => {
+                        self.release_open(ino, fh);
+                        return Err(err);
+                    }
+                };
+                return Ok((self.lookup_ino(path), attrs, fh, opened));
             }
             Err(err) if err != Errno::ENOENT => return Err(err),
             Err(_) => {}
@@ -1010,6 +1016,39 @@ mod tests {
         assert_eq!(opening.join().unwrap().unwrap_err(), Errno::EACCES);
         host.idle();
         assert!(!layer(&fs).upper.nonempty().unwrap());
+    }
+
+    #[test]
+    fn a_read_only_open_that_truncates_needs_a_writable_file() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let truncating = |fs: &Arc<MirageFs>, path: &'static str| {
+            on(fs, move |fs| {
+                fs.layered_open(
+                    layer(fs),
+                    INodeNo(fs.lookup_ino(path)),
+                    path,
+                    libc::O_RDONLY | libc::O_TRUNC,
+                )
+            })
+        };
+        let opening = truncating(&fs, "/w/a");
+        let read_only = json!({"a": {"m": 0o100444, "s": 3, "t": 1000.0}, "k": true});
+        host.answer("getattr", read_only, b"");
+        assert_eq!(opening.join().unwrap().unwrap_err(), Errno::EACCES);
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/b", 0o644, libc::O_CREAT | libc::O_RDWR)
+        });
+        host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/b"]), b"");
+        let (_, _, fh, _) = creating.join().unwrap().unwrap();
+        fs.write_local(layer(&fs), &local(&fs, fh), 0, b"abc")
+            .unwrap();
+        truncating(&fs, "/w/b").join().unwrap().unwrap();
+        assert_eq!(std::fs::read(layer(&fs).upper.tree("b")).unwrap(), b"");
+        host.idle();
     }
 
     #[test]

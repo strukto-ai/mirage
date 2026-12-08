@@ -1006,6 +1006,19 @@ async def test_a_read_only_never_prefix_lets_its_machine_change_nothing(
 
 
 @pytest.mark.asyncio
+async def test_a_never_prefix_made_read_only_takes_no_new_marker(tmp_path):
+    ws, server, end, serving = await served_never(tmp_path)
+    epoch = await _hello_bind(end)
+    ws.set_mount_mode("/notes", MountMode.READ)
+    refused = await end.call(
+        {"op": "dirty", "epoch": epoch, "paths": ["/notes/new.txt"]}
+    )
+    assert refused.head["errno"] == "EROFS"
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_no_marker_stands_over_a_region_the_session_may_only_read(
     tmp_path,
 ):

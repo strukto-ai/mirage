@@ -12,7 +12,7 @@
 # limitations under the License.
 
 import errno
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TypeVar
@@ -84,11 +84,11 @@ class MachineChanges:
 
     Args:
         prefix (str): the mount's prefix, ending in ``/``.
-        mode (MountMode): the mount's mode, the most a machine may change
-            under it.
+        mode (Callable[[], MountMode]): the mount's mode as it stands,
+            the most a machine may change under it.
     """
 
-    def __init__(self, prefix: str, mode: MountMode) -> None:
+    def __init__(self, prefix: str, mode: Callable[[], MountMode]) -> None:
         self.root = prefix.rstrip("/") or "/"
         self.mode = mode
         self.lease: UpperLease | None = None

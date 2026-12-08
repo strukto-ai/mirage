@@ -599,7 +599,7 @@ export class MountEntry {
     this.vfsRef = init.vfsRef ?? null
     this.sync = init.sync ?? null
     this.machineChanges =
-      this.sync?.mode === 'never' ? new MachineChanges(this.prefix, this.mode) : null
+      this.sync?.mode === 'never' ? new MachineChanges(this.prefix, () => this.mode) : null
   }
 
   /** Whether this mount answers the op `name`. */

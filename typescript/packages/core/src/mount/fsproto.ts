@@ -927,9 +927,10 @@ export class FsprotoServer {
     const changes = this.served?.upper?.changes
     if (changes === undefined) return false
     const access = sessionAccess(this.session)
+    const ceiling = changes.mode()
     return (
-      effectivePathMode(path, changes.root, changes.mode, access) !== MountMode.READ &&
-      readonlyBelow(path, changes.root, changes.mode, access) === null
+      effectivePathMode(path, changes.root, ceiling, access) !== MountMode.READ &&
+      readonlyBelow(path, changes.root, ceiling, access) === null
     )
   }
 

@@ -864,6 +864,15 @@ describe('FsprotoServer under sync: never', () => {
     await close()
   })
 
+  it('takes no new marker once the never prefix is made read-only', async () => {
+    const { ws, end, close } = await servedNever()
+    const epoch = await helloBind(end)
+    ws.setMountMode('/notes', MountMode.READ)
+    const refused = await end.call({ op: 'dirty', epoch, paths: ['/notes/new.txt'] })
+    expect(refused.head.errno).toBe('EROFS')
+    await close()
+  })
+
   it('lets the machine of a read-only never prefix change nothing', async () => {
     const { ws, end, close } = await servedNever(MountMode.READ)
     const epoch = await helloBind(end)
