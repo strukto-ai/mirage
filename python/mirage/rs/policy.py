@@ -337,6 +337,20 @@ def admission_matcher(rules: AdmissionRules | None) -> PolicyMatcher:
 
 
 @lru_cache(maxsize=CACHE_SIZE)
+def visibility_config(vis: Visibility | None) -> bytes | None:
+    """A visibility in the policy stream's config shape, the bytes the
+    dispatcher's walk compiles once; None for one that hides no path.
+
+    Args:
+        vis (Visibility | None): the visibility, None for an unrestricted
+            one.
+    """
+    if vis is None or vis.paths is None:
+        return None
+    return json.dumps({"visibility": visibility_wire(vis)}).encode()
+
+
+@lru_cache(maxsize=CACHE_SIZE)
 def visibility_matcher(vis: Visibility | None) -> PolicyMatcher:
     """The compiled matcher for a visibility, shared by every caller
     asking the same.

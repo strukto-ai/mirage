@@ -77,6 +77,7 @@ from mirage.policy import (
 )
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.policy.types import EntryGate
+from mirage.rs.namespace import Namespace
 from mirage.types import (
     DirListing,
     FileStat,
@@ -196,6 +197,7 @@ def _dispatcher(policies: Policies) -> tuple[Dispatcher, MagicMock]:
     namespace.ensure_loaded = AsyncMock()
     namespace.follow = MagicMock(side_effect=lambda p: p)
     namespace.follow_parent = MagicMock(side_effect=lambda p: p)
+    namespace.nodes = Namespace()
     mount = MagicMock()
     mount.prefix = "/data/"
     mount.retiring = False

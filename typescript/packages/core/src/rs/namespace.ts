@@ -31,6 +31,64 @@ export interface NodeRow {
 
 /** What a change left of a node: unchanged, deleted (no row), or stored. Mirrors Python's Changed. */
 export type Changed = readonly [boolean, NodeRow | null]
+// A path operand's spellings for the walk: the path it rides, as typed,
+// absolute with its dots kept, and whether the classifier refused it.
+export type Spelling = readonly [string, string, string | null, boolean]
+// What a refusal or a gate names: a kind and an argument, or a spelling.
+export type Subject = readonly [number, number] | readonly [number, string]
+export type WalkEventRow =
+  | readonly [number]
+  | readonly [number, string]
+  | readonly [number, readonly Subject[]]
+  | readonly [number, number, Subject]
+  | readonly [number, number, string]
+
+/** The dispatcher's op sets an op's name belongs to, as the walk reads them. Mirrors Python's WalkOps. */
+export const WalkOps = {
+  NO_FOLLOW: 1,
+  HIDDEN_CREATE: 2,
+  DESTINATION: 4,
+  COPY: 8,
+  FILE_CREATE: 16,
+  ENTRY_CREATE: 32,
+  DIRECTORY_OPEN: 64,
+} as const
+
+/** What the host does next, in the order the walk found it. Mirrors Python's WalkEvent. */
+export const WalkEvent = {
+  PROBE: 0,
+  JUDGE: 1,
+  REFUSE: 2,
+  WALKED: 3,
+  KEEP_FOLLOWING: 4,
+  NO_FOLLOW: 5,
+  FOLLOW: 7,
+  FOLLOW_LATER: 8,
+  FOLLOWED: 9,
+  OPERANDS: 10,
+} as const
+
+/** The error a refusal raises. Mirrors Python's WalkRefusal. */
+export const WalkRefusal = {
+  ENOENT: 0,
+  EACCES: 1,
+  EISDIR: 2,
+  ENOTDIR: 3,
+  EINVAL: 4,
+  EEXIST: 5,
+  ELOOP: 6,
+  DOT_ENOENT: 7,
+  DOT_ENOTDIR: 8,
+  WALK: 9,
+} as const
+
+/** How a subject names an argument. Mirrors Python's SubjectKind. */
+export const SubjectKind = { TYPED: 0, WALKED: 1, FOLLOWED: 2, TEXT: 3 } as const
+
+// The argument a subject or a walked spelling is about; an operand by its
+// position from zero.
+export const WHICH_PATH = -1
+export const WHICH_DST = -2
 
 // The most UTF-16 units one String.fromCharCode call is handed: applied to
 // a typed array, which spreading would walk through its iterator.
@@ -204,6 +262,105 @@ function changed(item: Item): Changed {
   return [done === true, held === null || held === undefined ? null : row(held)]
 }
 
+// Where the walk's arguments are written next, and its events read next,
+// in the instance's memory.
+let cursor = 0
+
+/** The bytes a text takes in the walk's arguments, at most three per unit. */
+function room4(text: string | null): number {
+  return 4 + 3 * (text?.length ?? 0)
+}
+
+function roomOf([held, raw, dotted]: Spelling): number {
+  return 1 + room4(held) + room4(raw) + room4(dotted)
+}
+
+function putWord(value: number): void {
+  words.setUint32(cursor, value, true)
+  cursor += 4
+}
+
+function putByte(value: number): void {
+  heap[cursor] = value
+  cursor += 1
+}
+
+// A text as its length then its bytes; a missing one as the length 2^32 - 1.
+function putText(text: string | null): void {
+  if (text === null) {
+    putWord(0xffffffff)
+    return
+  }
+  const len = encodeInto(text, heap, cursor + 4)
+  words.setUint32(cursor, len, true)
+  cursor += 4 + len
+}
+
+function putSpelling([held, raw, dotted, refused]: Spelling): void {
+  putText(held)
+  putText(raw)
+  putText(dotted)
+  putByte(refused ? 1 : 0)
+}
+
+function takeText(): string {
+  const len = words.getUint32(cursor, true)
+  const text = decode(heap.subarray(cursor + 4, cursor + 4 + len))
+  cursor += 4 + len
+  return text
+}
+
+function takeWhich(): number {
+  const held = words.getInt32(cursor, true)
+  cursor += 4
+  return held
+}
+
+function takeSubject(): Subject {
+  const kind = heap[cursor] ?? SubjectKind.TEXT
+  cursor += 1
+  return kind === SubjectKind.TEXT ? [kind, takeText()] : [kind, takeWhich()]
+}
+
+/** The walk's events as the engine laid them out, each a tag byte and what it names. */
+function walkEvents(reply: number, size: number): WalkEventRow[] {
+  cursor = reply
+  const end = reply + size
+  const out: WalkEventRow[] = []
+  while (cursor < end) {
+    const tag = heap[cursor] ?? 0
+    cursor += 1
+    switch (tag) {
+      case WalkEvent.PROBE:
+        out.push([tag, takeText()])
+        break
+      case WalkEvent.JUDGE: {
+        const count = heap[cursor] ?? 0
+        cursor += 1
+        const named: Subject[] = []
+        for (let index = 0; index < count; index++) named.push(takeSubject())
+        out.push([tag, named])
+        break
+      }
+      case WalkEvent.REFUSE: {
+        const code = heap[cursor] ?? 0
+        cursor += 1
+        out.push([tag, code, takeSubject()])
+        break
+      }
+      case WalkEvent.WALKED:
+      case WalkEvent.FOLLOWED: {
+        const held = takeWhich()
+        out.push([tag, held, takeText()])
+        break
+      }
+      default:
+        out.push([tag])
+    }
+  }
+  return out
+}
+
 function texts(item: Item): string[] {
   return (item as readonly Item[]).map(text)
 }
@@ -259,6 +416,93 @@ export class Namespace {
   }
 
   /** Every path, in table order. */
+  /**
+   * The walk of an op and, where it needs no probe, its follow, as event
+   * rows; `vis` is the session's visibility in the policy stream's shape,
+   * null for none, and `probed` the answers to the probes asked.
+   */
+  walk(
+    classes: number,
+    path: Spelling,
+    dst: Spelling | null,
+    operands: readonly Spelling[],
+    nofollow: boolean,
+    vis: string | null,
+    probed: readonly (readonly [boolean, boolean])[],
+  ): WalkEventRow[] {
+    return this.walked(0, classes, path, dst, operands, nofollow, vis, probed, null)
+  }
+
+  /**
+   * The follow a walk left for later, from where the walk left the op:
+   * `walked` is `[path, dst, nofollow, noFollow]`, or null to walk the
+   * other path arguments alone.
+   */
+  followLater(
+    classes: number,
+    path: Spelling,
+    dst: Spelling | null,
+    operands: readonly Spelling[],
+    walked: readonly [string, string | null, boolean, boolean] | null,
+    vis: string | null,
+    probed: readonly (readonly [boolean, boolean])[],
+  ): WalkEventRow[] {
+    return this.walked(1, classes, path, dst, operands, false, vis, probed, walked)
+  }
+
+  // The walk's arguments written into the instance and its events read
+  // where it laid them out, which an op takes over the engine's request.
+  private walked(
+    later: number,
+    classes: number,
+    path: Spelling,
+    dst: Spelling | null,
+    operands: readonly Spelling[],
+    nofollow: boolean,
+    vis: string | null,
+    probed: readonly (readonly [boolean, boolean])[],
+    walked: readonly [string, string | null, boolean, boolean] | null,
+  ): WalkEventRow[] {
+    const wasm = instance()
+    let room =
+      22 +
+      room4(vis) +
+      probed.length +
+      roomOf(path) +
+      operands.reduce((sum, operand) => sum + roomOf(operand), 0)
+    if (dst !== null) room += roomOf(dst)
+    if (walked !== null) room += 2 + room4(walked[0]) + room4(walked[1])
+    const at = wasm.mirage_rs_args(room)
+    memory(wasm)
+    cursor = at
+    putWord(classes)
+    putByte(nofollow ? 1 : 0)
+    putText(vis)
+    putWord(probed.length)
+    for (const [exists, isDir] of probed) putByte((exists ? 1 : 0) | (isDir ? 2 : 0))
+    putSpelling(path)
+    putByte(dst === null ? 0 : 1)
+    if (dst !== null) putSpelling(dst)
+    putWord(operands.length)
+    for (const operand of operands) putSpelling(operand)
+    if (later === 1) {
+      putByte(walked === null ? 0 : 1)
+      if (walked !== null) {
+        putText(walked[0])
+        putText(walked[1])
+        putByte(walked[2] ? 1 : 0)
+        putByte(walked[3] ? 1 : 0)
+      }
+    }
+    const used = cursor
+    const size = wasm.mirage_rs_namespace_walk(this.handle, later, used - at)
+    if (size === -2) throw new Error(`no namespace ${String(this.handle)}`)
+    if (size < 0) throw new Error(`the walk refused its arguments (${String(size)})`)
+    const reply = wasm.mirage_rs_namespace_reply()
+    memory(wasm)
+    return walkEvents(reply, size)
+  }
+
   keys(): string[] {
     return texts(this.ask('paths', []))
   }

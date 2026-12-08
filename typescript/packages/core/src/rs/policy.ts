@@ -291,6 +291,24 @@ export function admissionMatcher(rules: AdmissionRules | null): PolicyMatcher {
   return matcher
 }
 
+const configs = new WeakMap<Visibility, string>()
+
+/**
+ * A visibility in the policy stream's config shape, the text the
+ * dispatcher's walk compiles once; null for one that hides no path.
+ * Mirrors Python's visibility_config.
+ */
+export function visibilityConfig(vis: Visibility | null): string | null {
+  if (vis === null) return null
+  if (vis.paths === null) return null
+  let held = configs.get(vis)
+  if (held === undefined) {
+    held = JSON.stringify({ visibility: visibilityWire(vis) })
+    configs.set(vis, held)
+  }
+  return held
+}
+
 /** The compiled matcher for a visibility, shared by every caller asking the same. Mirrors Python's visibility_matcher. */
 export function visibilityMatcher(vis: Visibility | null): PolicyMatcher {
   return cached(JSON.stringify({ visibility: vis }), () =>

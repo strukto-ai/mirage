@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt, PyIterator, PyList, PyTuple};
+use streams::workspace::dispatcher::{self, Errno, Event, Op, PathSpec, Subject, Walk, Which};
 use streams::workspace::mount::namespace::{Change, Namespace as Inner, NodeMeta, Owner};
 
 use crate::text::{from_utf8, utf8_of};
@@ -122,6 +123,165 @@ fn paths_py<'py>(py: Python<'py>, paths: &[impl AsRef<[u8]>]) -> PyResult<Bound<
     Ok(list)
 }
 
+/// A path operand's spellings, owned: `(path, raw, dotted, walk_error)`.
+struct Spelled {
+    path: Vec<u8>,
+    raw: Vec<u8>,
+    dotted: Option<Vec<u8>>,
+    walk_error: bool,
+}
+
+impl Spelled {
+    fn of(item: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (path, raw, dotted, walk_error): (
+            Bound<'_, PyAny>,
+            Bound<'_, PyAny>,
+            Bound<'_, PyAny>,
+            bool,
+        ) = item.extract()?;
+        Ok(Self {
+            path: utf8_of(&path)?.into_owned(),
+            raw: utf8_of(&raw)?.into_owned(),
+            dotted: if dotted.is_none() {
+                None
+            } else {
+                Some(utf8_of(&dotted)?.into_owned())
+            },
+            walk_error,
+        })
+    }
+
+    fn spec(&self) -> PathSpec<'_> {
+        PathSpec {
+            path: &self.path,
+            raw: &self.raw,
+            dotted: self.dotted.as_deref(),
+            walk_error: self.walk_error,
+        }
+    }
+}
+
+/// An op's arguments, owned, for the walk to borrow.
+struct Args {
+    classes: u32,
+    path: Spelled,
+    dst: Option<Spelled>,
+    operands: Vec<Spelled>,
+    nofollow: bool,
+}
+
+impl Args {
+    fn of(
+        classes: u32,
+        path: &Bound<'_, PyAny>,
+        dst: &Bound<'_, PyAny>,
+        operands: &Bound<'_, PyAny>,
+        nofollow: bool,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            classes,
+            path: Spelled::of(path)?,
+            dst: if dst.is_none() {
+                None
+            } else {
+                Some(Spelled::of(dst)?)
+            },
+            operands: operands
+                .try_iter()?
+                .map(|item| Spelled::of(&item?))
+                .collect::<PyResult<_>>()?,
+            nofollow,
+        })
+    }
+
+    fn op(&self) -> Op<'_> {
+        Op {
+            classes: self.classes,
+            path: self.path.spec(),
+            dst: self.dst.as_ref().map(Spelled::spec),
+            operands: self.operands.iter().map(Spelled::spec).collect(),
+            nofollow: self.nofollow,
+        }
+    }
+}
+
+fn probes_of(probed: &Bound<'_, PyAny>) -> PyResult<Vec<(bool, bool)>> {
+    probed.try_iter()?.map(|item| item?.extract()).collect()
+}
+
+fn visibility(vis: Option<&[u8]>) -> PyResult<Option<std::rc::Rc<dispatcher::VisibilityMatcher>>> {
+    vis.map(|config| {
+        dispatcher::matcher(config)
+            .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.message))
+    })
+    .transpose()
+}
+
+fn which_py(which: Which) -> i64 {
+    match which {
+        Which::Path => -1,
+        Which::Dst => -2,
+        Which::Operand(at) => i64::try_from(at).unwrap_or(i64::MAX),
+    }
+}
+
+fn errno_py(errno: Errno) -> u8 {
+    match errno {
+        Errno::Enoent => 0,
+        Errno::Eacces => 1,
+        Errno::Eisdir => 2,
+        Errno::Enotdir => 3,
+        Errno::Einval => 4,
+        Errno::Eexist => 5,
+        Errno::Eloop => 6,
+        Errno::DotEnoent => 7,
+        Errno::DotEnotdir => 8,
+        Errno::Walk => 9,
+    }
+}
+
+fn subject_py<'py>(py: Python<'py>, subject: &Subject) -> PyResult<Bound<'py, PyTuple>> {
+    match subject {
+        Subject::Typed(which) => (0, which_py(*which)).into_pyobject(py),
+        Subject::Walked(which) => (1, which_py(*which)).into_pyobject(py),
+        Subject::Followed(which) => (2, which_py(*which)).into_pyobject(py),
+        Subject::Text(text) => (3, from_utf8(py, text)?).into_pyobject(py),
+    }
+}
+
+/// The walk's events as tuples, each led by its tag.
+fn events_py<'py>(py: Python<'py>, events: &[Event]) -> PyResult<Bound<'py, PyList>> {
+    let list = PyList::empty(py);
+    for event in events {
+        let item = match event {
+            Event::Probe(path) => (0, from_utf8(py, path)?).into_pyobject(py)?,
+            Event::Judge(subjects) => {
+                let named = PyList::empty(py);
+                for subject in subjects {
+                    named.append(subject_py(py, subject)?)?;
+                }
+                (1, named).into_pyobject(py)?
+            }
+            Event::Refuse(errno, subject) => {
+                (2, errno_py(*errno), subject_py(py, subject)?).into_pyobject(py)?
+            }
+            Event::Walked(which, text) => {
+                (3, which_py(*which), from_utf8(py, text)?).into_pyobject(py)?
+            }
+            Event::KeepFollowing => (4,).into_pyobject(py)?,
+            Event::NoFollow => (5,).into_pyobject(py)?,
+            Event::Follow => (7,).into_pyobject(py)?,
+            Event::FollowLater => (8,).into_pyobject(py)?,
+            Event::Followed(which, text) => {
+                (9, which_py(*which), from_utf8(py, text)?).into_pyobject(py)?
+            }
+            Event::Operands => (10,).into_pyobject(py)?,
+        };
+        list.append(item)?;
+    }
+    Ok(list)
+}
+
 /// The node table mirage-rs keeps (`Namespace` in mirage-rs), asked by the
 /// workspace's namespace, which keeps its store.
 #[pyclass(module = "mirage._rs")]
@@ -153,6 +313,74 @@ impl Namespace {
 
     fn __len__(&self) -> usize {
         self.0.len()
+    }
+
+    /// The walk of an op and, where it needs no probe, its follow, as event
+    /// tuples; `vis` is the session's visibility in the policy stream's
+    /// shape, None for none, and `probed` the answers to the probes asked.
+    #[allow(clippy::too_many_arguments)]
+    fn walk<'py>(
+        &self,
+        py: Python<'py>,
+        classes: u32,
+        path: &Bound<'py, PyAny>,
+        dst: &Bound<'py, PyAny>,
+        operands: &Bound<'py, PyAny>,
+        nofollow: bool,
+        vis: Option<&[u8]>,
+        probed: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let args = Args::of(classes, path, dst, operands, nofollow)?;
+        let vis = visibility(vis)?;
+        let events = dispatcher::walk(&self.0, vis.as_deref(), &args.op(), &probes_of(probed)?);
+        events_py(py, &events)
+    }
+
+    /// The follow a walk left for later, from where the walk left the op:
+    /// `walked` is `(path, dst, nofollow, no_follow)`, or None to walk the
+    /// other path arguments alone.
+    #[allow(clippy::too_many_arguments)]
+    fn follow_later<'py>(
+        &self,
+        py: Python<'py>,
+        classes: u32,
+        path: &Bound<'py, PyAny>,
+        dst: &Bound<'py, PyAny>,
+        operands: &Bound<'py, PyAny>,
+        walked: &Bound<'py, PyAny>,
+        vis: Option<&[u8]>,
+        probed: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let args = Args::of(classes, path, dst, operands, false)?;
+        let walk = if walked.is_none() {
+            None
+        } else {
+            let (walked_path, walked_dst, nofollow, no_follow): (
+                Bound<'py, PyAny>,
+                Bound<'py, PyAny>,
+                bool,
+                bool,
+            ) = walked.extract()?;
+            Some(Walk {
+                path: utf8_of(&walked_path)?.into_owned(),
+                dst: if walked_dst.is_none() {
+                    None
+                } else {
+                    Some(utf8_of(&walked_dst)?.into_owned())
+                },
+                nofollow,
+                no_follow,
+            })
+        };
+        let vis = visibility(vis)?;
+        let events = dispatcher::follow(
+            &self.0,
+            vis.as_deref(),
+            &args.op(),
+            walk.as_ref(),
+            &probes_of(probed)?,
+        );
+        events_py(py, &events)
     }
 
     fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {

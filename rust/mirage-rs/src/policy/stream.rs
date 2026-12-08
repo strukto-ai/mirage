@@ -129,6 +129,13 @@ struct Policy {
     request: Vec<u8>,
 }
 
+/// The visibility of a config in the stream's shape, compiled alone, for
+/// a walk that judges hides without asking the stream.
+pub(crate) fn visibility_matcher(config: &[u8]) -> Result<VisibilityMatcher, StreamError> {
+    let config: Config = parse_config(config)?;
+    Ok(VisibilityMatcher::new(config.visibility))
+}
+
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     let config: Config = parse_config(config)?;
     Ok(Box::new(Policy {

@@ -82,3 +82,39 @@ def test_an_owner_id_past_what_the_table_holds_is_refused():
     with pytest.raises(OverflowError):
         table.set_attrs("/f", None, 2**63, None, None, None)
     assert table.meta_for("/f") is None
+
+
+def test_a_walk_names_what_the_host_does_in_order():
+    # One crossing per op: the walk asks for the probes its dots need, then
+    # hands back each argument as walked and followed, the gate's questions
+    # and any refusal, the follow of other path arguments left for later
+    # where one needs a probe.
+    table = Namespace()
+    table.symlink("/d/l", "/real", 1.0)
+    dotted = ("/f", "x/../f", "/x/../f", False)
+    assert table.walk(0, dotted, None, [], False, None, []) == [(0, "/x")]
+    assert table.walk(0, dotted, None, [], False, None, [(True, True)]) == [
+        (7,),
+        (1, [(0, -1), (1, -1), (2, -1)]),
+        (10,),
+    ]
+    linked = ("/d/l/f", "/d/l/f", None, False)
+    assert table.walk(0, linked, None, [], False, None, [])[0] == (
+        3,
+        -1,
+        "/real/f",
+    )
+    hides = b'{"visibility": {"hidden": {"paths": [[47,115]]}}}'
+    hidden = ("/s/x", "/s/x", None, False)
+    assert table.walk(0, hidden, None, [], False, hides, []) == [
+        (2, 0, (3, "/s/x"))
+    ]
+    plain = ("/f", "/f", None, False)
+    events = table.walk(0, plain, None, [dotted], False, None, [])
+    assert events[-2:] == [(10,), (8,)]
+    later = table.follow_later(0, plain, None, [dotted], None, None, [])
+    assert later == [(10,), (0, "/x")]
+    later = table.follow_later(
+        0, plain, None, [dotted], None, None, [(True, True)]
+    )
+    assert later[-1] == (1, [(0, 0), (1, 0), (2, 0)])

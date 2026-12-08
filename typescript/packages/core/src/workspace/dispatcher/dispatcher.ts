@@ -32,8 +32,7 @@ import { WriteBatch, type WriteSeat } from '../../cache/write_batch.ts'
 import type { CacheManager } from '../../cache/manager.ts'
 import {
   dispatchStat,
-  dotRefusal,
-  hiddenWalk,
+  entryKind,
   readHitADir,
   walkSpelling,
 } from '../../commands/builtin/utils/paths.ts'
@@ -53,6 +52,7 @@ import {
   sessionVisibility,
 } from '../../context/session_context.ts'
 import {
+  dotWalkError,
   eacces,
   ebusy,
   edquot,
@@ -79,6 +79,18 @@ import {
   walkRefusal,
 } from '../../errors/fs.ts'
 import { type FsError } from '../../errors/types.ts'
+import {
+  type Spelling,
+  type Subject,
+  SubjectKind,
+  WHICH_DST,
+  WHICH_PATH,
+  WalkEvent,
+  type WalkEventRow,
+  WalkOps,
+  WalkRefusal,
+} from '../../rs/namespace.ts'
+import { visibilityConfig } from '../../rs/policy.ts'
 import { type Egress, liveEgress, runWithEgress } from '../../io/gateway.ts'
 import { ResponseTooLargeError } from '../../core/api/errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
@@ -131,23 +143,9 @@ import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import { runWithSystemClock, systemNow } from '../../utils/clock.ts'
 import { Made, nowIso } from '../../utils/dates.ts'
 import { getExtension } from '../../utils/filetype.ts'
-import {
-  hiddenUnder,
-  leadsHidden,
-  moveReveals,
-  pathVisible,
-  visibleLinks,
-} from '../../utils/hidden.ts'
+import { hiddenUnder, moveReveals, pathVisible, visibleLinks } from '../../utils/hidden.ts'
 import { mountKey, underPath } from '../../utils/key_prefix.ts'
-import {
-  CycleError,
-  endsAtDot,
-  norm,
-  normDir,
-  ownerPrefix,
-  parent,
-  posixNormpath,
-} from '../../utils/path.ts'
+import { CycleError, norm, normDir, ownerPrefix, parent, posixNormpath } from '../../utils/path.ts'
 import { sliceWindow } from '../../utils/ranges.ts'
 import { concat } from '../../utils/bytes.ts'
 import { type RemnantChannel, removeRemnants, visibleBelow } from '../../utils/remnants.ts'
@@ -690,20 +688,108 @@ async function sizedTree(
   return out
 }
 
-/** The dispatcher's link follow of one path, the final name too (`last`) or
- * only the names above it, with a loop thrown as ELOOP rather than the
- * namespace's CycleError. */
-function followOrLoop(
-  namespace: Namespace,
-  path: PathSpec,
-  last: boolean,
-  spelled: string = path.virtual,
-): string {
-  try {
-    return last ? namespace.follow(spelled) : namespace.followParent(spelled)
-  } catch (err) {
-    if (err instanceof CycleError) throw eloop(path.virtual)
-    throw err
+const walkOpsOf = new Map<string, number>()
+
+/** The op sets the walk reads that `name` belongs to. Mirrors Python's `_walk_ops`. */
+function walkOps(name: string): number {
+  let ops = walkOpsOf.get(name)
+  if (ops === undefined) {
+    ops = 0
+    for (const [member, names] of [
+      [WalkOps.NO_FOLLOW, NO_FOLLOW_OPS],
+      [WalkOps.HIDDEN_CREATE, HIDDEN_CREATE_OPS],
+      [WalkOps.DESTINATION, DESTINATION_OPS],
+      [WalkOps.COPY, COPY_OPS],
+      [WalkOps.FILE_CREATE, FILE_CREATE_OPS],
+      [WalkOps.ENTRY_CREATE, ENTRY_CREATE_OPS],
+      [WalkOps.DIRECTORY_OPEN, DIRECTORY_OPEN_OPS],
+    ] as const) {
+      if (names.has(name)) ops |= member
+    }
+    walkOpsOf.set(name, ops)
+  }
+  return ops
+}
+
+/** A path's spellings as the walk reads them. Mirrors Python's `_spelling`. */
+function spelling(path: PathSpec): Spelling {
+  return [path.virtual, path.rawPath, path.dotted, path.walkError !== null]
+}
+
+/** The error a walk refusal raises. Mirrors Python's `_refusal`. */
+function refusal(code: number, subject: PathSpec | string): Error {
+  switch (code) {
+    case WalkRefusal.ENOENT:
+      return enoent(subject)
+    case WalkRefusal.EACCES:
+      return eacces(subject)
+    case WalkRefusal.EISDIR:
+      return eisdir(subject)
+    case WalkRefusal.ENOTDIR:
+      return enotdir(subject)
+    case WalkRefusal.EINVAL:
+      return einval(subject)
+    case WalkRefusal.EEXIST:
+      return eexist(subject)
+    case WalkRefusal.ELOOP:
+      return eloop(subject)
+    case WalkRefusal.DOT_ENOENT:
+      return dotWalkError(subject, 'ENOENT')
+    case WalkRefusal.DOT_ENOTDIR:
+      return dotWalkError(subject, 'ENOTDIR')
+    default:
+      return walkRefusal(subject as PathSpec)
+  }
+}
+
+/**
+ * What a walk event names: an argument as typed, walked or followed, or a
+ * spelling of its own. Mirrors Python's `_subject_of`.
+ */
+function subjectOf(subject: Subject, slots: ReadonlyMap<number, PathSpec[]>): PathSpec | string {
+  const [kind, named] = subject
+  if (kind === SubjectKind.TEXT) return named as string
+  const held = slots.get(named as number)?.[kind]
+  if (held === undefined) throw new Error(`the walk named no argument ${String(named)}`)
+  return held
+}
+
+/**
+ * Apply one walk event that names arguments: the gate's question, a refusal,
+ * or an argument's walked or followed spelling. Mirrors Python's `_apply_event`.
+ */
+function applyEvent(
+  event: WalkEventRow,
+  slots: Map<number, PathSpec[]>,
+  gate: EntryGate | null,
+): void {
+  switch (event[0]) {
+    case WalkEvent.JUDGE:
+      if (gate !== null) {
+        const named = event[1] as readonly Subject[]
+        judge(gate, ...named.map((subject) => subjectOf(subject, slots)))
+      }
+      return
+    case WalkEvent.REFUSE: {
+      const [, code, subject] = event as readonly [number, number, Subject]
+      throw refusal(code, subjectOf(subject, slots))
+    }
+    case WalkEvent.WALKED: {
+      const [, which, path] = event as readonly [number, number, string]
+      const spec = PathSpec.fromStrPath(path)
+      const slot = slots.get(which) ?? []
+      slot[1] = spec
+      slot[2] = spec
+      return
+    }
+    case WalkEvent.FOLLOWED: {
+      const [, which, path] = event as readonly [number, number, string]
+      const slot = slots.get(which) ?? []
+      slot[2] = PathSpec.fromStrPath(path)
+      return
+    }
+    default:
+      return
   }
 }
 
@@ -773,6 +859,19 @@ interface Call {
    * staged unit that runs it.
    */
   namesHeld?: boolean
+  /** Each path argument as typed, walked and followed, by the walk's `WHICH_*` or position. */
+  slots?: Map<number, PathSpec[]>
+  /** A function's other path arguments as typed, by position or keyword. */
+  operands?: readonly [number | string, PathSpec][]
+  /** The op as the walk was asked it. */
+  walkArgs?: readonly [number, Spelling, Spelling | null, readonly Spelling[]]
+  /** The session's visibility as the walk compiles it. */
+  visConfig?: string | null
+  /**
+   * What the follow of the final name and the other arguments' walks found,
+   * to apply once the op gets there; null to ask again.
+   */
+  followEvents?: WalkEventRow[] | null
 }
 
 /**
@@ -2157,90 +2256,57 @@ export class Dispatcher {
     fresh = false,
   ): Promise<Call> {
     const vis = sessionVisibility(this.access)
-    const links = this.namespace.symlinkTargets()
-    const hidden = !pathVisible(vis, path.virtual)
-    if (hidden || leadsHidden(vis, path.virtual, links)) {
-      // An op that follows a link into hidden space lands there, so it
-      // answers as a create under a hidden directory does.
-      const follows = !NO_FOLLOW_OPS.has(name) && kwargs?.nofollow !== true
-      throw hiddenRefusal(
-        vis,
-        path.virtual,
-        HIDDEN_CREATE_OPS.has(name) && (hidden || !follows),
-        links,
+    const dstArg = DESTINATION_OPS.has(name) ? args?.[0] : undefined
+    const typedDst = dstArg instanceof PathSpec ? dstArg : null
+    const others = operands(name, args, kwargs)
+    const walkArgs = [
+      walkOps(name),
+      spelling(path),
+      typedDst === null ? null : spelling(typedDst),
+      others.map(([, typed]) => spelling(typed)),
+    ] as const
+    const config = visibilityConfig(vis)
+    const nofollow = kwargs?.nofollow === true
+    const nodes = this.namespace.nodes
+    const [ops, spelled, spelledDst, spelledOthers] = walkArgs
+    let events = nodes.walk(ops, spelled, spelledDst, spelledOthers, nofollow, config, [])
+    if (events[events.length - 1]?.[0] === WalkEvent.PROBE) {
+      events = await this.probed(
+        (probed) => nodes.walk(ops, spelled, spelledDst, spelledOthers, nofollow, config, probed),
+        fresh,
       )
     }
-    let dstArg = DESTINATION_OPS.has(name) ? args?.[0] : undefined
-    if (dstArg instanceof PathSpec) {
-      const dstHidden = !pathVisible(vis, dstArg.virtual)
-      if (dstHidden || leadsHidden(vis, dstArg.virtual, links)) {
-        throw hiddenRefusal(vis, dstArg.virtual, dstHidden || !COPY_OPS.has(name), links)
+    const slots = new Map<number, PathSpec[]>()
+    slots.set(WHICH_PATH, [path, path, path])
+    if (typedDst !== null) slots.set(WHICH_DST, [typedDst, typedDst, typedDst])
+    let position = 0
+    for (const [, typed] of others) slots.set(position++, [typed, typed, typed])
+    let noFollow = false
+    let rest: WalkEventRow[] = []
+    for (let at = 0; at < events.length; at++) {
+      const event = events[at]
+      if (event === undefined) break
+      if (event[0] === WalkEvent.FOLLOW) {
+        rest = events.slice(at + 1)
+        break
       }
+      if (event[0] === WalkEvent.KEEP_FOLLOWING) {
+        if (kwargs !== undefined) {
+          const kept = { ...kwargs }
+          delete kept.nofollow
+          kwargs = kept
+        }
+      } else if (event[0] === WalkEvent.NO_FOLLOW) noFollow = true
+      else applyEvent(event, slots, ruleGate)
     }
-    // An operand the walk already refused (the empty name, a link loop)
-    // names nothing an op can reach, whatever `virtual` says.
-    for (const walkedArg of [path, dstArg]) {
-      if (walkedArg instanceof PathSpec && walkedArg.walkError !== null) {
-        throw walkRefusal(walkedArg)
-      }
-    }
-    // A `.` or `..` resolves against the directory it sits in, so every
-    // name in front of one has to be a directory: `virtual` simplified the
-    // dots away and reaches `f` through a missing `nope/..`, the typed
-    // spelling (`dotted`) does not. A trailing slash is part of that
-    // spelling: `x/` must be a directory, so a create of one is EISDIR before
-    // anything is looked up, as GNU tee and truncate answer `missing/` and
-    // `f/`. Behind a dot (`x/./`) the walk through the dot answers first,
-    // ENOENT or ENOTDIR, as GNU does. Deliberate divergence: under a parent
-    // that is itself absent GNU reports the parent first (ENOENT); the
-    // spelling is refused here without a round trip, so that corner reads
-    // EISDIR.
-    const slashed =
-      FILE_CREATE_OPS.has(name) &&
-      (path.dotted?.endsWith('/') === true || path.rawPath.endsWith('/'))
-    if (slashed && !endsAtDot(path.rawPath === '' ? (path.dotted ?? '') : path.rawPath))
-      throw eisdir(path)
-    const renamed = dstArg instanceof PathSpec ? dstArg : null
-    if (path.dotted !== null || (renamed !== null && renamed.dotted !== null)) {
-      const walkStat = dispatchStat(
-        fresh
-          ? (op, p, a, k, r) => this.dispatch(op, p, a, { ...k, fresh: true }, r)
-          : this.dispatch,
-      )
-      const follow = (virtual: string): string => this.namespace.follow(virtual)
-      const visible = (virtual: string): boolean => pathVisible(vis, virtual)
-      const refusal =
-        hiddenWalk(path, follow, visible) ??
-        (renamed !== null ? hiddenWalk(renamed, follow, visible) : null) ??
-        (await dotRefusal(walkStat, path, follow, ENTRY_CREATE_OPS.has(name))) ??
-        (renamed !== null ? await dotRefusal(walkStat, renamed, follow) : null)
-      if (refusal !== null) throw refusal
-    }
-    if (slashed) throw eisdir(path)
-    const [typed, typedDst] = [path, dstArg]
-    path = this.walked(path, HIDDEN_CREATE_OPS.has(name))
-    if (dstArg instanceof PathSpec) {
-      dstArg = this.walked(dstArg, true)
-      args = [dstArg, ...(args ?? []).slice(1)]
-    }
-    // The command's gate judges each spelling, as handed in and as walked,
-    // once both walks have answered for hidden space: here for an op on the
-    // name itself and for a destination, in `follow` for the rest.
-    if ((typed.virtual.endsWith('/') || typed.rawPath.endsWith('/')) && kwargs !== undefined) {
-      // A trailing slash names the directory a link at the final name
-      // reaches, as path resolution reads `link/`.
-      const rest = { ...kwargs }
-      delete rest.nofollow
-      kwargs = rest
-    }
-    const noFollow = NO_FOLLOW_OPS.has(name) || kwargs?.nofollow === true
-    if (ruleGate !== null && noFollow) judge(ruleGate, typed, path, typedDst, dstArg)
-    else if (ruleGate !== null) judge(ruleGate, typedDst, dstArg)
+    const walked = (slots.get(WHICH_PATH) ?? [path])[1] ?? path
+    const walkedDst = typedDst === null ? null : ((slots.get(WHICH_DST) ?? [])[1] ?? typedDst)
+    if (walkedDst !== null) args = [walkedDst, ...(args ?? []).slice(1)]
     return {
       name,
-      path,
-      typed,
-      dst: dstArg instanceof PathSpec ? dstArg : null,
+      path: walked,
+      typed: path,
+      dst: walkedDst,
       args,
       kwargs,
       vis,
@@ -2258,6 +2324,33 @@ export class Dispatcher {
       egress: null,
       readRecords: [],
       seat: null,
+      slots,
+      operands: others,
+      walkArgs,
+      visConfig: config,
+      followEvents: rest,
+    }
+  }
+
+  /**
+   * Ask the walk until it needs no more probes, answering each with the
+   * dispatcher's own stat, as a chain walk reads one. Mirrors Python's
+   * Dispatcher._probed.
+   */
+  private async probed(
+    ask: (probed: readonly (readonly [boolean, boolean])[]) => WalkEventRow[],
+    fresh: boolean,
+  ): Promise<WalkEventRow[]> {
+    const walkStat = dispatchStat(
+      fresh ? (op, p, a, k, r) => this.dispatch(op, p, a, { ...k, fresh: true }, r) : this.dispatch,
+    )
+    const probed: (readonly [boolean, boolean])[] = []
+    for (;;) {
+      const events = ask(probed)
+      const last = events.at(-1)
+      if (last?.[0] !== WalkEvent.PROBE) return events
+      const kind = await entryKind(walkStat, PathSpec.fromStrPath(last[1] as string))
+      probed.push([kind.exists, kind.isDir])
     }
   }
 
@@ -2279,11 +2372,11 @@ export class Dispatcher {
   private async refuseRename(call: Call): Promise<void> {
     const dst = call.dst
     if (call.name !== 'rename' || dst === null) return
-    if (
-      moveReveals(call.vis, call.path.virtual, dst.virtual) &&
-      (await this.movedSourceIsDir(call.path, call.issuer))
-    ) {
-      throw eacces(call.path.virtual)
+    if (moveReveals(call.vis, call.path.virtual, dst.virtual)) {
+      // The probe lets other calls run: the follow is walked again once the
+      // rename gets there.
+      call.followEvents = null
+      if (await this.movedSourceIsDir(call.path, call.issuer)) throw eacces(call.path.virtual)
     }
     if (this.namespace.linkStatsBelow(dst.virtual).length > 0) throw enotempty(dst.virtual)
   }
@@ -2306,32 +2399,43 @@ export class Dispatcher {
       delete rest.nofollow
       call.kwargs = rest
     }
-    const walked = call.path
-    if (COPY_OPS.has(call.name) && call.dst !== null && !nofollow) {
-      const dst = PathSpec.fromStrPath(followOrLoop(this.namespace, call.dst, true))
-      if (dst.virtual !== call.dst.virtual) {
-        if (!pathVisible(call.vis, dst.virtual)) throw hiddenRefusal(call.vis, dst.virtual, true)
-        if (call.ruleGate !== null) judge(call.ruleGate, dst)
-        call.dst = dst
-        call.args = [dst, ...(call.args ?? []).slice(1)]
+    const slots = call.slots ?? new Map<number, PathSpec[]>()
+    const [ops, spelled, spelledDst, spelledOthers] = call.walkArgs ?? [
+      0,
+      spelling(call.typed),
+      null,
+      [],
+    ]
+    const events =
+      call.followEvents ??
+      this.namespace.nodes.followLater(
+        ops,
+        spelled,
+        spelledDst,
+        spelledOthers,
+        [call.path.virtual, call.dst?.virtual ?? null, nofollow, call.noFollow],
+        call.visConfig ?? null,
+        [],
+      )
+    for (let at = 0; at < events.length; at++) {
+      const event = events[at]
+      if (event === undefined) break
+      if (event[0] === WalkEvent.OPERANDS) {
+        call.followEvents = events.slice(at)
+        break
       }
+      applyEvent(event, slots, call.ruleGate)
     }
-    if (nofollow && DIRECTORY_OPEN_OPS.has(call.name) && this.namespace.isLink(call.path.virtual)) {
-      throw enotdir(call.path.virtual)
+    const slot = slots.get(WHICH_PATH)
+    if (slot?.[2] !== undefined && slot[2] !== slot[1]) {
+      call.walked = slot[1] ?? call.path
+      call.path = slot[2]
     }
-    if (!NO_FOLLOW_OPS.has(call.name) && !nofollow) {
-      const followed = followOrLoop(this.namespace, call.path, true)
-      if (followed !== call.path.virtual) {
-        call.walked = call.path
-        call.path = PathSpec.fromStrPath(followed)
-        if (!pathVisible(call.vis, call.path.virtual)) {
-          throw hiddenRefusal(call.vis, call.path.virtual, HIDDEN_CREATE_OPS.has(call.name))
-        }
-      }
+    const landed = slots.get(WHICH_DST)?.[2]
+    if (call.dst !== null && landed !== undefined && landed !== call.dst) {
+      call.dst = landed
+      call.args = [landed, ...(call.args ?? []).slice(1)]
     }
-    if (call.ruleGate !== null && !call.noFollow)
-      judge(call.ruleGate, call.typed, walked, call.path)
-    if (COPY_OPS.has(call.name) && call.dst?.virtual === call.path.virtual) throw einval(call.dst)
   }
 
   /**
@@ -2340,25 +2444,27 @@ export class Dispatcher {
    * replaces it. Mirrors Python's Dispatcher._walk_operands.
    */
   private async walkOperands(call: Call): Promise<void> {
-    for (const [at, typed] of operands(call.name, call.args, call.kwargs)) {
-      const other = await this.walk(
-        call.name,
-        typed,
-        [],
-        {},
-        call.ruleGate,
-        undefined,
-        call.issuer,
-        call.caller,
+    let events = call.followEvents ?? []
+    const last = events.at(-1)?.[0]
+    if (last === WalkEvent.FOLLOW_LATER || last === WalkEvent.PROBE) {
+      const nodes = this.namespace.nodes
+      const walkArgs = call.walkArgs ?? [0, spelling(call.typed), null, []]
+      events = await this.probed(
+        (probed) => nodes.followLater(...walkArgs, null, call.visConfig ?? null, probed),
+        false,
       )
-      this.follow(other)
-      const landed = other.path
+    }
+    const slots = call.slots ?? new Map<number, PathSpec[]>()
+    for (const event of events.slice(1)) applyEvent(event, slots, call.ruleGate)
+    ;(call.operands ?? []).forEach(([at], position) => {
+      const landed = slots.get(position)?.[2]
+      if (landed === undefined) return
       if (typeof at === 'number') {
         call.args = (call.args ?? []).map((value, i) => (i === at ? landed : value))
       } else {
         call.kwargs = { ...call.kwargs, [at]: landed }
       }
-    }
+    })
   }
 
   /**
@@ -4813,25 +4919,6 @@ export class Dispatcher {
       if (link.startsWith(base) && sees(vis, this.namespace, link)) throw refusal
     }
     await this.namespace.purgeUnder(path.virtual)
-  }
-
-  /**
-   * `path` with the links above its final name followed.
-   *
-   * The walked path answers to the session's hides as the typed one did,
-   * the rule the follow of the final name applies too: a visible link must
-   * not lead into hidden space. Throws `eloop` when a link above the name
-   * loops (ELOOP), as the coded error every caller's per-operand catch
-   * words. Mirrors Python's Dispatcher._walked.
-   */
-  private walked(path: PathSpec, create: boolean): PathSpec {
-    const spelled = walkSpelling(path, (p) => this.namespace.follow(p))
-    let walked = followOrLoop(this.namespace, path, false, spelled)
-    if (spelled !== path.virtual) walked = posixNormpath(walked)
-    if (walked === path.virtual) return path
-    const vis = sessionVisibility(this.access)
-    if (!pathVisible(vis, walked)) throw hiddenRefusal(vis, walked, create)
-    return PathSpec.fromStrPath(walked)
   }
 
   private tableAnswers(

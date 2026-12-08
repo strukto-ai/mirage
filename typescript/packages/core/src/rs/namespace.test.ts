@@ -79,6 +79,45 @@ describe('the node table', () => {
     expect(table.metaFor('/h')).toBeNull()
   })
 
+  // One crossing per op: the walk asks for the probes its dots need, then
+  // hands back each argument as walked and followed, the gate's questions
+  // and any refusal, the follow of other path arguments left for later
+  // where one needs a probe.
+  it('walks an op and names what the host does in order', () => {
+    const table = new Namespace()
+    table.symlink('/d/l', '/real', 1)
+    const dotted = ['/f', 'x/../f', '/x/../f', false] as const
+    expect(table.walk(0, dotted, null, [], false, null, [])).toEqual([[0, '/x']])
+    expect(table.walk(0, dotted, null, [], false, null, [[true, true]])).toEqual([
+      [7],
+      [
+        1,
+        [
+          [0, -1],
+          [1, -1],
+          [2, -1],
+        ],
+      ],
+      [10],
+    ])
+    const linked = ['/d/l/f', '/d/l/f', null, false] as const
+    expect(table.walk(0, linked, null, [], false, null, [])[0]).toEqual([3, -1, '/real/f'])
+    const hides = '{"visibility": {"hidden": {"paths": [[47,115]]}}}'
+    const hidden = ['/s/\ud800x', '/s/\ud800x', null, false] as const
+    expect(table.walk(0, hidden, null, [], false, hides, [])).toEqual([[2, 0, [3, '/s/\ud800x']]])
+    const plain = ['/f', '/f', null, false] as const
+    expect(table.walk(0, plain, null, [dotted], false, null, []).slice(-2)).toEqual([[10], [8]])
+    expect(table.followLater(0, plain, null, [dotted], null, null, [])).toEqual([[10], [0, '/x']])
+    expect(table.followLater(0, plain, null, [dotted], null, null, [[true, true]]).at(-1)).toEqual([
+      1,
+      [
+        [0, 0],
+        [1, 0],
+        [2, 0],
+      ],
+    ])
+  })
+
   it('holds every owner id an i64 does and refuses the rest', () => {
     const table = new Namespace()
     table.load([['/f', { ...EMPTY, uid: 2 ** 60, gid: -(2 ** 63) }]], false, 0)

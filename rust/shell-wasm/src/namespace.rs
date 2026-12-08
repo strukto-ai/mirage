@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use mirage_rs::workspace::dispatcher::{self, Errno, Event, Op, PathSpec, Subject, Walk, Which};
 use mirage_rs::workspace::executor::codec::{Args, Item, one};
 use mirage_rs::workspace::mount::namespace::{Change, Namespace, Node, NodeMeta, Owner};
 
@@ -405,4 +406,235 @@ fn lay_text(reply: &mut Vec<u8>, text: Option<&[u8]>) {
     reply.push(2);
     reply.extend_from_slice(&u32::try_from(text.len()).unwrap_or(u32::MAX).to_le_bytes());
     reply.extend_from_slice(text);
+}
+
+/// The walk's arguments in the args buffer, read in order: numbers little
+/// endian, a text as its `u32` length then its bytes, a missing text as
+/// the length `u32::MAX`.
+struct Wire<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Wire<'a> {
+    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+        let (head, rest) = self.bytes.split_at_checked(len)?;
+        self.bytes = rest;
+        Some(head)
+    }
+
+    fn byte(&mut self) -> Option<u8> {
+        self.take(1).map(|byte| byte[0])
+    }
+
+    fn word(&mut self) -> Option<u32> {
+        self.take(4)
+            .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+    }
+
+    fn text(&mut self) -> Option<&'a [u8]> {
+        let len = self.word()?;
+        self.take(len as usize)
+    }
+
+    fn maybe_text(&mut self) -> Option<Option<&'a [u8]>> {
+        match self.word()? {
+            u32::MAX => Some(None),
+            len => self.take(len as usize).map(Some),
+        }
+    }
+
+    /// A path operand: its path, as typed, its dotted spelling, and
+    /// whether the classifier refused it.
+    fn spec(&mut self) -> Option<PathSpec<'a>> {
+        Some(PathSpec {
+            path: self.text()?,
+            raw: self.text()?,
+            dotted: self.maybe_text()?,
+            walk_error: self.byte()? != 0,
+        })
+    }
+}
+
+/// Where the follow a walk left for later starts: the op's walked path and
+/// destination and how it follows, when the walk gives one.
+fn read_walked(wire: &mut Wire<'_>) -> Option<Option<Walk>> {
+    if wire.byte()? == 0 {
+        return Some(None);
+    }
+    Some(Some(Walk {
+        path: wire.text()?.to_vec(),
+        dst: wire.maybe_text()?.map(<[u8]>::to_vec),
+        nofollow: wire.byte()? != 0,
+        no_follow: wire.byte()? != 0,
+    }))
+}
+
+/// A path after its length, as a `u32`.
+fn lay_path(reply: &mut Vec<u8>, text: &[u8]) {
+    reply.extend_from_slice(&u32::try_from(text.len()).unwrap_or(u32::MAX).to_le_bytes());
+    reply.extend_from_slice(text);
+}
+
+fn lay_which(reply: &mut Vec<u8>, which: Which) {
+    let at: i32 = match which {
+        Which::Path => -1,
+        Which::Dst => -2,
+        Which::Operand(at) => i32::try_from(at).unwrap_or(i32::MAX),
+    };
+    reply.extend_from_slice(&at.to_le_bytes());
+}
+
+fn lay_subject(reply: &mut Vec<u8>, subject: &Subject) {
+    match subject {
+        Subject::Typed(which) | Subject::Walked(which) | Subject::Followed(which) => {
+            reply.push(match subject {
+                Subject::Typed(_) => 0,
+                Subject::Walked(_) => 1,
+                _ => 2,
+            });
+            lay_which(reply, *which);
+        }
+        Subject::Text(path) => {
+            reply.push(3);
+            lay_path(reply, path);
+        }
+    }
+}
+
+fn errno_code(errno: Errno) -> u8 {
+    match errno {
+        Errno::Enoent => 0,
+        Errno::Eacces => 1,
+        Errno::Eisdir => 2,
+        Errno::Enotdir => 3,
+        Errno::Einval => 4,
+        Errno::Eexist => 5,
+        Errno::Eloop => 6,
+        Errno::DotEnoent => 7,
+        Errno::DotEnotdir => 8,
+        Errno::Walk => 9,
+    }
+}
+
+/// The walk's events, each a tag byte and what it names.
+fn lay_events(reply: &mut Vec<u8>, events: &[Event]) {
+    for event in events {
+        match event {
+            Event::Probe(path) => {
+                reply.push(0);
+                lay_path(reply, path);
+            }
+            Event::Judge(subjects) => {
+                reply.push(1);
+                reply.push(u8::try_from(subjects.len()).unwrap_or(u8::MAX));
+                for subject in subjects {
+                    lay_subject(reply, subject);
+                }
+            }
+            Event::Refuse(errno, subject) => {
+                reply.push(2);
+                reply.push(errno_code(*errno));
+                lay_subject(reply, subject);
+            }
+            Event::Walked(which, path) | Event::Followed(which, path) => {
+                reply.push(if matches!(event, Event::Walked(..)) {
+                    3
+                } else {
+                    9
+                });
+                lay_which(reply, *which);
+                lay_path(reply, path);
+            }
+            Event::KeepFollowing => reply.push(4),
+            Event::NoFollow => reply.push(5),
+            Event::Follow => reply.push(7),
+            Event::FollowLater => reply.push(8),
+            Event::Operands => reply.push(10),
+        }
+    }
+}
+
+/// The walk of an op, or with `later` set the follow its walk left for
+/// later, from the args buffer's first `len` bytes: the op's sets as a
+/// `u32`, its `nofollow` byte, the visibility config, the probes answered
+/// so far (a count, then a byte each: 1 exists, 2 a directory), the path,
+/// a destination byte and the destination, the other path arguments (a
+/// count, then each), and for the follow the walked state. The events go
+/// to `mirage_rs_namespace_reply` as `lay_events` writes them. The reply's
+/// length; -1 for arguments that do not parse, -2 for no table `handle`,
+/// -3 for a visibility that does not compile.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_namespace_walk(handle: u32, later: u32, len: usize) -> i32 {
+    ARGS.with_borrow(|args| {
+        let mut wire = Wire {
+            bytes: &args[..len.min(args.len())],
+        };
+        let Some(classes) = wire.word() else {
+            return -1;
+        };
+        let Some(nofollow) = wire.byte() else {
+            return -1;
+        };
+        let Some(vis) = wire.maybe_text() else {
+            return -1;
+        };
+        let Some(count) = wire.word() else { return -1 };
+        let Some(probes) = wire.take(count as usize) else {
+            return -1;
+        };
+        let probed: Vec<(bool, bool)> = probes
+            .iter()
+            .map(|probe| (probe & 1 != 0, probe & 2 != 0))
+            .collect();
+        let Some(path) = wire.spec() else { return -1 };
+        let dst = match wire.byte() {
+            Some(0) => None,
+            Some(_) => match wire.spec() {
+                Some(dst) => Some(dst),
+                None => return -1,
+            },
+            None => return -1,
+        };
+        let Some(count) = wire.word() else { return -1 };
+        let mut operands = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let Some(operand) = wire.spec() else {
+                return -1;
+            };
+            operands.push(operand);
+        }
+        let walked = if later == 0 {
+            None
+        } else {
+            match read_walked(&mut wire) {
+                Some(walked) => walked,
+                None => return -1,
+            }
+        };
+        let Ok(vis) = vis.map(dispatcher::matcher).transpose() else {
+            return -3;
+        };
+        let op = Op {
+            classes,
+            path,
+            dst,
+            operands,
+            nofollow: nofollow != 0,
+        };
+        TABLES.with_borrow(|tables| {
+            let Some(table) = tables.held.get(&handle) else {
+                return -2;
+            };
+            let events = if later == 0 {
+                dispatcher::walk(table, vis.as_deref(), &op, &probed)
+            } else {
+                dispatcher::follow(table, vis.as_deref(), &op, walked.as_ref(), &probed)
+            };
+            REPLY.with_borrow_mut(|reply| {
+                reply.clear();
+                lay_events(reply, &events);
+                i32::try_from(reply.len()).unwrap_or(i32::MAX)
+            })
+        })
+    })
 }

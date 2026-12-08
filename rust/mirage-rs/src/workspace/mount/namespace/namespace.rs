@@ -4,7 +4,9 @@ use std::hash::BuildHasher;
 use foldhash::fast::RandomState;
 use hashbrown::hash_table::{Entry, HashTable};
 
-use crate::utils::path::{Text, ancestors, glob_prefix_matcher, rstrip_slash};
+use crate::utils::path::{
+    Cycle, Text, ancestors, glob_prefix_matcher, resolve_symlinks, rstrip_slash,
+};
 
 const SLASH: u8 = b'/';
 
@@ -238,6 +240,8 @@ pub struct Namespace {
     nodes: HashTable<Box<Node>>,
     hasher: RandomState,
     next: u64,
+    /// How many nodes are links.
+    links: usize,
 }
 
 impl Namespace {
@@ -250,6 +254,7 @@ impl Namespace {
     pub fn load(&mut self, entries: Vec<(Text, NodeMeta)>, bin_free: bool, now: f64) {
         self.nodes.clear();
         self.next = 0;
+        self.links = 0;
         for (path, meta) in entries {
             self.insert(&path, meta);
         }
@@ -302,6 +307,47 @@ impl Namespace {
             .into_iter()
             .filter_map(|node| Some((node.path(), node.target()?)))
             .collect()
+    }
+
+    /// Whether the node at `path` is a link.
+    pub fn is_link(&self, path: &[u8]) -> bool {
+        self.node(path).is_some_and(Node::is_link)
+    }
+
+    /// Whether any node is a link.
+    pub fn holds_links(&self) -> bool {
+        self.links > 0
+    }
+
+    /// `path` with every link prefix resolved; the path as given, dots
+    /// and all, while the table holds no link.
+    pub fn follow(&self, path: &[u8]) -> Result<Text, Cycle> {
+        if self.links == 0 {
+            return Ok(path.to_vec());
+        }
+        resolve_symlinks(path, |held| self.node(held).and_then(Node::target))
+    }
+
+    /// `path` with every link above its final name resolved, as the
+    /// kernel walks a path before the call sees it; the final name is the
+    /// call's own to follow.
+    pub fn follow_parent(&self, path: &[u8]) -> Result<Text, Cycle> {
+        let trimmed = rstrip_slash(path);
+        let (parent, name) = match trimmed.iter().rposition(|c| *c == SLASH) {
+            Some(at) => (&trimmed[..at], &trimmed[at + 1..]),
+            None => (&b""[..], trimmed),
+        };
+        if name.is_empty() {
+            return Ok(path.to_vec());
+        }
+        let above: &[u8] = if parent.is_empty() { b"/" } else { parent };
+        let resolved = self.follow(above)?;
+        if resolved == above {
+            return Ok(path.to_vec());
+        }
+        let mut out = rstrip_slash(&resolved).to_vec();
+        out.extend_from_slice(&path[parent.len()..]);
+        Ok(out)
     }
 
     /// The node at `path`.
@@ -589,7 +635,9 @@ impl Namespace {
     fn remove(&mut self, path: &[u8]) -> Option<Box<Node>> {
         let hash = self.hasher.hash_one(path);
         let held = self.nodes.find_entry(hash, |node| node.path() == path);
-        held.ok().map(|entry| entry.remove().0)
+        let node = held.ok().map(|entry| entry.remove().0)?;
+        self.links -= usize::from(node.is_link());
+        Some(node)
     }
 
     fn take_order(&mut self) -> u64 {
@@ -615,12 +663,16 @@ impl Namespace {
     fn place(&mut self, node: Box<Node>) {
         let hasher = &self.hasher;
         let hash = hasher.hash_one(node.path());
+        self.links += usize::from(node.is_link());
         match self.nodes.entry(
             hash,
             |held| held.path() == node.path(),
             |held| hasher.hash_one(held.path()),
         ) {
-            Entry::Occupied(mut held) => *held.get_mut() = node,
+            Entry::Occupied(mut held) => {
+                self.links -= usize::from(held.get().is_link());
+                *held.get_mut() = node;
+            }
             Entry::Vacant(free) => {
                 free.insert(node);
             }
@@ -634,9 +686,13 @@ impl Namespace {
             self.insert(path, NodeMeta::default());
         }
         let node = self.node_mut(path).expect("the node was just made");
+        let was = node.is_link();
         node.edit(change);
         node.set &= !SEEDED;
-        node.meta()
+        let now = node.is_link();
+        let meta = node.meta();
+        self.links = self.links + usize::from(now) - usize::from(was);
+        meta
     }
 
     /// What a change left at `path`: the node dropped once it holds
@@ -771,6 +827,30 @@ mod tests {
         table.rename_under(&text("/"), &text("/copy"), &[]);
         assert_eq!(texts(table.paths()), ["/copy/bin"]);
         assert_eq!(table.stored_nodes().len(), 1);
+    }
+
+    #[test]
+    fn follow_resolves_links_above_and_at_the_name() {
+        let mut table = loaded(&[("/a", overlay(1))], false);
+        assert_eq!(table.follow(b"/x/../a"), Ok(text("/x/../a")));
+        table.symlink(&text("/d/l"), &text("/real"), 1.0);
+        table.symlink(&text("/d/up"), &text("../up"), 1.0);
+        assert_eq!(table.follow(b"/d/l/f"), Ok(text("/real/f")));
+        assert_eq!(table.follow(b"/d/up"), Ok(text("/up")));
+        assert_eq!(table.follow_parent(b"/d/l"), Ok(text("/d/l")));
+        assert_eq!(table.follow_parent(b"/d/l/f/"), Ok(text("/real/f/")));
+        assert_eq!(table.follow_parent(b"/"), Ok(text("/")));
+        table.symlink(&text("/p"), &text("/q"), 1.0);
+        table.symlink(&text("/q"), &text("/p"), 1.0);
+        assert_eq!(table.follow(b"/p"), Err(Cycle));
+        table.unlink(b"/p");
+        table.unlink(b"/q");
+        table.rename(b"/d/l", b"/d/m");
+        table.purge_under(b"/d", &HashSet::new(), &[]);
+        assert_eq!(table.follow(b"/x/../a"), Ok(text("/x/../a")));
+        table.set_attrs(&text("/o"), Some(1), None, None, None, None);
+        table.symlink(&text("/o"), &text("/a"), 1.0);
+        assert_eq!(table.follow(b"/o"), Ok(text("/a")));
     }
 
     #[test]
