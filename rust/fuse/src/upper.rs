@@ -443,7 +443,27 @@ impl Upper {
     /// Whether the layer holds any entry or hides any of the store's.
     pub fn nonempty(&self) -> io::Result<bool> {
         let namespace = locked(&self.namespace);
-        Ok(!namespace.overlay.is_empty() || fs::read_dir(self.tree(""))?.next().is_some())
+        let tree = self.tree("");
+        Ok(!namespace.overlay.is_empty()
+            || despite_modes(std::slice::from_ref(&tree), None, || {
+                Ok(fs::read_dir(&tree)?.next().is_some())
+            })?)
+    }
+
+    /// Make folder `rel` under `tree/` with `mode`, as the store holds it,
+    /// whatever mode the machine gave the folder it is in; one already
+    /// there stays as it is.
+    pub fn make_folder(&self, rel: &str, mode: u32) -> io::Result<()> {
+        let at = self.tree(rel);
+        let above = at.parent().unwrap_or(&at).to_path_buf();
+        let made = despite_modes(&[above], None, || {
+            fs::DirBuilder::new().mode(mode & 0o7777).create(&at)
+        });
+        match made {
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(err) => Err(err),
+            Ok(()) => fs::set_permissions(&at, fs::Permissions::from_mode(mode & 0o7777)),
+        }
     }
 
     /// Where `path` sits under `tree/`.
@@ -1074,6 +1094,23 @@ pub(crate) mod tests {
         fs::set_permissions(upper.tree("d"), fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(mode("d/made"), 0o555);
         assert!(!upper.tree("d/gone").exists());
+    }
+
+    #[test]
+    fn a_root_the_machine_shut_still_reopens_with_its_changes() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let scratch = Scratch::new();
+        let upper = opened(&scratch);
+        fs::write(upper.tree("a"), b"x").unwrap();
+        fs::set_permissions(upper.tree(""), fs::Permissions::from_mode(0o111)).unwrap();
+        drop(upper);
+        let upper = opened(&scratch);
+        assert!(upper.nonempty().unwrap());
+        let mode = fs::metadata(upper.tree("")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o111);
+        fs::set_permissions(upper.tree(""), fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]

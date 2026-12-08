@@ -124,15 +124,21 @@ impl MirageFs {
 
     /// Refuse to add or take away `path` when the machine set its folder's
     /// mode to keep this process out, as the kernel would on a mount that
-    /// checked modes. A folder the machine gave a mode is an upper one; the
-    /// store answers for its own.
+    /// checked modes. An upper folder answers with its own mode, a store
+    /// folder with its newest attributes.
     fn may_change(&self, layer: &Layer, path: &str) -> Result<(), Errno> {
         let Some((dir, _)) = split(path) else {
             return Ok(());
         };
-        match layer.upper.view(&self.rel(&dir)?).map_err(os)? {
-            View::Upper { meta, .. } if !writable(&attrs_of(&meta)) => Err(Errno::EACCES),
-            _ => Ok(()),
+        let attrs = match layer.upper.view(&self.rel(&dir)?).map_err(os)? {
+            View::Upper { meta, .. } => attrs_of(&meta),
+            View::Lower => self.stat(&dir)?,
+            _ => return Ok(()),
+        };
+        if writable(&attrs) {
+            Ok(())
+        } else {
+            Err(Errno::EACCES)
         }
     }
 
@@ -151,14 +157,10 @@ impl MirageFs {
             return Ok(());
         }
         self.parents(layer, dir)?;
-        let at = layer.upper.tree(&self.rel(dir)?);
-        match std::fs::DirBuilder::new()
-            .mode(attrs.mode & 0o7777)
-            .create(&at)
-        {
-            Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => Err(os(err)),
-            _ => Ok(()),
-        }
+        layer
+            .upper
+            .make_folder(&self.rel(dir)?, attrs.mode)
+            .map_err(os)
     }
 
     /// Copy the store's entry at `path`, a file or symlink with `attrs`,
@@ -1143,6 +1145,43 @@ mod tests {
     }
 
     #[test]
+    fn a_store_folder_the_machine_may_not_write_takes_no_change() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let shut = json!({"a": {"m": 0o040555, "t": 1000.0}, "k": true});
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/ro/n", 0o644, libc::O_CREAT | libc::O_RDWR)
+        });
+        host.answer("getattr", missing(), b"");
+        host.answer("getattr", shut.clone(), b"");
+        assert_eq!(creating.join().unwrap().unwrap_err(), Errno::EACCES);
+        let creating = on(&fs, |fs| {
+            fs.layered_create(
+                layer(fs),
+                "/w/ro/sub/n",
+                0o644,
+                libc::O_CREAT | libc::O_RDWR,
+            )
+        });
+        host.answer("getattr", missing(), b"");
+        host.answer("getattr", folder(), b"");
+        host.answer("dirty", covered(&["/w/ro/sub/n"]), b"");
+        creating.join().unwrap().unwrap();
+        let mode = |at: &str| {
+            std::fs::metadata(layer(&fs).upper.tree(at))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!((mode("ro"), mode("ro/sub")), (0o555, 0o755));
+        assert!(layer(&fs).upper.tree("ro/sub/n").is_file());
+        host.idle();
+    }
+
+    #[test]
     fn a_new_folder_shows_the_mode_it_was_made_with() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
@@ -1368,8 +1407,8 @@ mod tests {
             fs.layered_create(layer(fs), "/w/d/n", 0o644, libc::O_CREAT | libc::O_RDWR)
         });
         host.answer("getattr", missing(), b"");
-        host.answer("dirty", covered(&["/w/d/n"]), b"");
         host.answer("getattr", folder(), b"");
+        host.answer("dirty", covered(&["/w/d/n"]), b"");
         creating.join().unwrap().unwrap();
         assert!(layer(&fs).upper.tree("d/n").is_file());
         let listing = on(&fs, |fs| fs.merged_rows(layer(fs), "/w/d"));
