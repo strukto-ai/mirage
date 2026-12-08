@@ -1131,7 +1131,8 @@ mod tests {
         host.answer("getattr", missing(), b"");
         host.answer("dirty", covered(&["/w/n"]), b"");
         let (ino, _, fh, _) = creating.join().unwrap().unwrap();
-        fs.write_local(layer(&fs), &local(&fs, fh), 0, b"abc").unwrap();
+        fs.write_local(layer(&fs), &local(&fs, fh), 0, b"abc")
+            .unwrap();
         let removing = on(&fs, |fs| fs.layered_remove(layer(fs), "/w/n", false));
         host.answer("getattr", missing(), b"");
         removing.join().unwrap().unwrap();
