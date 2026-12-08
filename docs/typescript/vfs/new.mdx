@@ -2,7 +2,7 @@
 title: Adding a New VFS in TypeScript
 sidebarTitle: Adding a New VFS
 icon: plus
-description: Virtualize a service Mirage does not ship by writing one class.
+description: "Extend BaseVFS in TypeScript with readdir, read and stat to mount a service Mirage does not ship, then add filesContaining search and registerVfs for YAML."
 ---
 
 A VFS is a class that extends `BaseVFS`. Override `readdir`, `read` and

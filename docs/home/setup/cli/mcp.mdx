@@ -1,11 +1,13 @@
 ---
-title: From MCP
+title: "MCP to CLI: Turn a Remote MCP Server into a CLI"
+sidebarTitle: "From MCP"
+description: "Turn a remote MCP server into a CLI your AI agent runs from bash. Each tool becomes a subcommand with its own --help and one JSON argument."
 icon: /images/mcp-icon.svg
-description: Install an MCP server's tools as one CLI, with Python or TypeScript.
 ---
 
 An MCP server's tools become one CLI: each tool is a subcommand that takes the
-tool's arguments as one JSON object.
+tool's arguments as one JSON object. To connect an agent to Mirage itself over
+MCP instead, see [Mirage as an MCP server](/home/access/mcp).
 
 ```yaml workspace.yaml
 mounts:

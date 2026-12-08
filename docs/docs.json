@@ -53,7 +53,7 @@
       ]
     },
     "metatags": {
-      "keywords": "Mirage, virtual terminal, terminal for AI agents, virtual filesystem, virtual CLI, virtual machine, AI agent tools, agent infrastructure, MCP alternative, bash for agents, S3 filesystem, Google Drive filesystem, Slack filesystem, GitHub filesystem, agent sandbox, Strukto",
+      "keywords": "Mirage, virtual terminal for AI agents, virtual filesystem for AI agents, MCP to CLI, OpenAPI to CLI, virtual CLI, virtual machine, AI agent tools, agent infrastructure, bash for AI agents, S3 filesystem, Google Drive filesystem, Slack filesystem, GitHub filesystem, agent sandbox, Strukto",
       "author": "Strukto",
       "robots": "index, follow",
       "googlebot": "index, follow",
@@ -66,7 +66,6 @@
       "apple-mobile-web-app-capable": "yes",
       "apple-mobile-web-app-status-bar-style": "black-translucent",
       "og:type": "website",
-      "og:url": "https://docs.mirage.strukto.ai",
       "og:image": "https://raw.githubusercontent.com/strukto-ai/mirage/main/assets/mirage-og-light@2x.png",
       "og:image:alt": "Mirage: a virtual terminal for AI agents",
       "og:site_name": "Mirage",
