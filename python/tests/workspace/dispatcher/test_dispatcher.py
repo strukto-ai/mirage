@@ -2272,6 +2272,27 @@ async def test_a_commands_own_op_is_judged_on_every_path_it_reaches():
 
 
 @pytest.mark.asyncio
+async def test_a_commands_copy_is_judged_where_its_destination_link_leads():
+    # A copy writes through a link at its destination, so the gate judges
+    # the file the link names, not only the link's own spelling.
+    ws = await _linked_ws()
+    await ws.shell("echo c > /data/source")
+    try:
+        gate = _RefusingGate("/data/real/secret")
+        with pytest.raises(PermissionError):
+            await ws.dispatch(
+                "copy",
+                _path("/data/source"),
+                caller=_by_command(gate),
+                dst=_path("/data/flink"),
+            )
+        assert gate.asked[-1] == "/data/real/secret"
+        assert await _text(ws, "/data/real/secret") == b"s\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_commands_unlink_of_a_link_is_judged_on_the_link_entry():
     # The link table answers unlink of a link: a rule on the link name
     # holds before that answer, and one on the referent is never asked.

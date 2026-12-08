@@ -342,8 +342,8 @@ impl Walker<'_> {
                     if !self.visible(&followed) {
                         return Err(self.hidden(&followed, true, false));
                     }
-                    self.judge(vec![Subject::Followed(Which::Dst)]);
                     self.out.push(Event::Followed(Which::Dst, followed.clone()));
+                    self.judge(vec![Subject::Followed(Which::Dst)]);
                     dst = Some(followed);
                 }
             }
@@ -599,6 +599,23 @@ mod tests {
         );
         let events = follow(&empty, None, &late, None, &[(true, true)]);
         assert_eq!(events.last(), Some(&followed_judge(Which::Operand(0))));
+    }
+
+    #[test]
+    fn a_copy_destination_is_judged_where_its_link_leads() {
+        let links = table(&[("/l", "/real")]);
+        let copy = Op {
+            dst: Some(spec("/l")),
+            ..op(COPY | DESTINATION, spec("/f"))
+        };
+        let events = walk(&links, None, &copy, &[]);
+        let followed = events
+            .iter()
+            .position(|event| *event == Event::Followed(Which::Dst, text("/real")));
+        let judged = events
+            .iter()
+            .position(|event| *event == Event::Judge(vec![Subject::Followed(Which::Dst)]));
+        assert!(followed.is_some() && followed < judged, "{events:?}");
     }
 
     #[test]

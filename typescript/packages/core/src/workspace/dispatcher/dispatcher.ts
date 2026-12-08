@@ -2444,18 +2444,53 @@ export class Dispatcher {
    * replaces it. Mirrors Python's Dispatcher._walk_operands.
    */
   private async walkOperands(call: Call): Promise<void> {
-    let events = call.followEvents ?? []
-    const last = events.at(-1)?.[0]
-    if (last === WalkEvent.FOLLOW_LATER || last === WalkEvent.PROBE) {
-      const nodes = this.namespace.nodes
-      const walkArgs = call.walkArgs ?? [0, spelling(call.typed), null, []]
-      events = await this.probed(
-        (probed) => nodes.followLater(...walkArgs, null, call.visConfig ?? null, probed),
-        false,
-      )
-    }
+    const events = call.followEvents ?? []
+    const last = events[events.length - 1]?.[0]
     const slots = call.slots ?? new Map<number, PathSpec[]>()
-    for (const event of events.slice(1)) applyEvent(event, slots, call.ruleGate)
+    if (last !== WalkEvent.FOLLOW_LATER && last !== WalkEvent.PROBE) {
+      for (let at = 1; at < events.length; at++) {
+        const event = events[at]
+        if (event !== undefined) applyEvent(event, slots, call.ruleGate)
+      }
+    } else {
+      // Each argument is judged before the next one's dots are probed, as
+      // one walk after another judged them: the events a round applied come
+      // back first in every later round.
+      const nodes = this.namespace.nodes
+      const [ops, spelled, spelledDst, spelledOthers] = call.walkArgs ?? [
+        0,
+        spelling(call.typed),
+        null,
+        [],
+      ]
+      const walkStat = dispatchStat(this.dispatch)
+      const probed: (readonly [boolean, boolean])[] = []
+      let applied = 1
+      for (;;) {
+        const round = nodes.followLater(
+          ops,
+          spelled,
+          spelledDst,
+          spelledOthers,
+          null,
+          call.visConfig ?? null,
+          probed,
+        )
+        let probe: string | null = null
+        for (; applied < round.length; applied++) {
+          const event = round[applied]
+          if (event === undefined) break
+          if (event[0] === WalkEvent.PROBE) {
+            probe = event[1] as string
+            break
+          }
+          applyEvent(event, slots, call.ruleGate)
+        }
+        if (probe === null) break
+        const kind = await entryKind(walkStat, PathSpec.fromStrPath(probe))
+        probed.push([kind.exists, kind.isDir])
+      }
+    }
     ;(call.operands ?? []).forEach(([at], position) => {
       const landed = slots.get(position)?.[2]
       if (landed === undefined) return

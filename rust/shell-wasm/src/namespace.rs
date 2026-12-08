@@ -596,7 +596,7 @@ pub extern "C" fn mirage_rs_namespace_walk(handle: u32, later: u32, len: usize) 
             None => return -1,
         };
         let Some(count) = wire.word() else { return -1 };
-        let mut operands = Vec::with_capacity(count as usize);
+        let mut operands = Vec::new();
         for _ in 0..count {
             let Some(operand) = wire.spec() else {
                 return -1;

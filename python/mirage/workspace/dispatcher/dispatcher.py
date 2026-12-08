@@ -2776,20 +2776,35 @@ class Dispatcher:
             call (_Call): the followed op; its path arguments are walked.
         """
         events = call.follow_events or []
-        if events and events[-1][0] in (
+        if not events or events[-1][0] not in (
             WalkEvent.FOLLOW_LATER,
             WalkEvent.PROBE,
         ):
+            for event in events[1:]:
+                _apply_event(event, call.slots, call.rule_gate)
+        else:
+            # Each argument is judged before the next one's dots are
+            # probed, as one walk after another judged them: the events a
+            # round applied come back first in every later round.
             nodes = self._namespace.nodes
-            events = await self._probed(
-                lambda probed: nodes.follow_later(
+            stat = functools.partial(self._walk_stat, call.caller)
+            probed: list[tuple[bool, bool]] = []
+            applied = 1
+            while True:
+                events = nodes.follow_later(
                     *call.walk_args, None, call.vis_config, probed
-                ),
-                call.caller,
-                False,
-            )
-        for event in events[1:]:
-            _apply_event(event, call.slots, call.rule_gate)
+                )
+                for event in events[applied:]:
+                    if event[0] == WalkEvent.PROBE:
+                        break
+                    _apply_event(event, call.slots, call.rule_gate)
+                    applied += 1
+                else:
+                    break
+                probe = cast(tuple[int, str], events[applied])[1]
+                probed.append(
+                    await entry_kind(stat, PathSpec.from_str_path(probe))
+                )
         for at, (key, _) in enumerate(call.operands):
             call.kwargs[key] = call.slots[at][2]
 

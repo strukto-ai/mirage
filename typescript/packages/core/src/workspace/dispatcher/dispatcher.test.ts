@@ -1858,6 +1858,23 @@ describe("a command's own op is judged on the paths the dispatcher reaches", () 
     }
   })
 
+  // A copy writes through a link at its destination, so the gate judges the
+  // file the link names, not only the link's own spelling.
+  it('judges a copy where its destination link leads', async () => {
+    const ws = await linkedWs()
+    try {
+      await ws.shell('echo c > /data/source')
+      const { gate, asked } = refusing('/data/real/secret')
+      await expect(
+        byCommand(ws, gate, 'copy', '/data/source', [spec('/data/flink')]),
+      ).rejects.toThrow('sealed')
+      expect(asked.at(-1)).toBe('/data/real/secret')
+      expect(await text(ws, '/data/real/secret')).toBe('s\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   // The link table answers unlink of a link: a rule on the link name holds
   // before that answer, and one on the referent is never asked.
   it('judges a link removal on the link entry', async () => {
