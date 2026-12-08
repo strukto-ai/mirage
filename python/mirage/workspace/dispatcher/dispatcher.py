@@ -2787,8 +2787,12 @@ class Dispatcher:
         if slot[2] is not slot[1]:
             call.walked = slot[1]
             call.path = slot[2]
+            # The walk checked the link's own name; the link reaches a
+            # path a machine may have changed.
+            self._refuse_machine_changed(call.path.virtual)
         if call.dst is not None:
             call.dst = call.kwargs["dst"] = call.slots[WHICH_DST][2]
+            self._refuse_machine_changed(call.dst.virtual)
 
     async def _walk_operands(self, call: _Call) -> None:
         """Walk and follow each other path argument as the path is.

@@ -16,13 +16,18 @@ import errno
 
 import pytest
 
+from mirage import MountMode, Workspace
 from mirage.machine.sync import DirtyOnMachineError
 from mirage.machine.sync.upper import (
+    LOWER_ONLY,
     MachineChanges,
     in_lower_only,
     overlaps,
     run_lower_only,
 )
+from mirage.vfs.ram import RAMVFS
+from mirage.vfs.sql import SqlVFS
+from mirage.workspace.mount.spec import Mount
 
 
 def test_a_marker_overlaps_itself_what_is_under_it_and_what_is_above_it():
@@ -83,3 +88,54 @@ def test_the_machines_own_reads_of_the_store_pass_the_check():
 
     assert asyncio.run(run_lower_only(read())) is True
     assert in_lower_only() is False
+
+
+async def _changed_workspace(tmp_path):
+    """``/notes`` under ``sync: never`` with ``/notes/a`` changed on
+    machine ``box``, a link to it at ``/other/alias``, and a link to its
+    folder at ``/other/dir``."""
+    ws = Workspace(
+        {
+            "/notes": Mount(SqlVFS(path=str(tmp_path / "n.db")), sync="never"),
+            "/other": RAMVFS(),
+        },
+        mode=MountMode.WRITE,
+    )
+    await ws.vfs.write("/notes/a", b"old")
+    await ws.vfs.write("/other/x", b"x")
+    changes = ws._machine_changes("/notes")
+    assert changes is not None
+    epoch, _ = changes.bind("box", "layer-1", nonempty=False)
+    changes.dirty("box", epoch, ["/notes/a"])
+    for line in ("ln -s /notes/a /other/alias", "ln -s /notes /other/dir"):
+        assert (await ws.shell(line)).exit_code == 0
+    return ws
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cat /other/alias",
+        "echo new > /other/alias",
+        "echo new >> /other/alias",
+        "cp /other/x /other/alias",
+        "cat /other/dir/a",
+        "echo new > /other/dir/a",
+    ],
+)
+async def test_a_link_to_a_changed_path_is_refused_as_the_path_is(
+    tmp_path, line
+):
+    ws = await _changed_workspace(tmp_path)
+    try:
+        result = await ws.shell(line)
+        assert result.exit_code != 0, line
+        assert b"busy" in (result.stderr or b"").lower(), result.stderr
+        token = LOWER_ONLY.set(True)
+        try:
+            assert await ws.vfs.read("/notes/a") == b"old"
+        finally:
+            LOWER_ONLY.reset(token)
+    finally:
+        await ws.close()

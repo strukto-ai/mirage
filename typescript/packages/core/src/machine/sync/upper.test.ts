@@ -12,7 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { fileDriver } from '../../../tests/workspace/fixtures/sqlite_driver.ts'
+import { MountMode } from '../../types.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { SqlVFS } from '../../vfs/sql/sql.ts'
+import { Mount } from '../../workspace/mount/spec.ts'
+import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { DirtyOnMachineError } from './errors.ts'
 import { MachineChanges, inLowerOnly, overlaps, runLowerOnly } from './upper.ts'
 
@@ -73,5 +82,46 @@ describe('MachineChanges', () => {
     })
     expect(inside).toBe(true)
     expect(inLowerOnly()).toBe(false)
+  })
+})
+
+describe('the host gate behind a link', () => {
+  it.each([
+    'cat /other/alias',
+    'echo new > /other/alias',
+    'echo new >> /other/alias',
+    'cp /other/x /other/alias',
+    'cat /other/dir/a',
+    'echo new > /other/dir/a',
+  ])('refuses %s as the path it reaches', async (line) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-upper-'))
+    const ws = new Workspace(
+      {
+        '/notes': new Mount(new SqlVFS(fileDriver(join(dir, 'n.db')), { ownsDriver: true }), {
+          sync: 'never',
+        }),
+        '/other': new RAMVFS(),
+      },
+      { mode: MountMode.WRITE },
+    )
+    try {
+      await ws.vfs.write('/notes/a', 'old')
+      await ws.vfs.write('/other/x', 'x')
+      const changes = ws.machineChanges('/notes')
+      if (changes === null) throw new Error('Expected machine changes for /notes')
+      const [epoch] = changes.bind('box', 'layer-1', false)
+      changes.dirty('box', epoch, ['/notes/a'])
+      for (const link of ['ln -s /notes/a /other/alias', 'ln -s /notes /other/dir']) {
+        expect((await ws.shell(link)).exitCode).toBe(0)
+      }
+      const result = await ws.shell(line)
+      expect(result.exitCode).not.toBe(0)
+      expect(new TextDecoder().decode(result.stderr).toLowerCase()).toContain('busy')
+      const lower = await runLowerOnly(() => ws.vfs.read('/notes/a'))
+      expect(new TextDecoder().decode(lower)).toBe('old')
+    } finally {
+      await ws.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

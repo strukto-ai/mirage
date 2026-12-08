@@ -2448,12 +2448,16 @@ export class Dispatcher {
     if (slot?.[2] !== undefined && slot[2] !== slot[1]) {
       call.walked = slot[1] ?? call.path
       call.path = slot[2]
+      // The walk checked the link's own name; the link reaches a path a
+      // machine may have changed.
+      this.refuseMachineChanged(call.path.virtual)
     }
     const landed = slots.get(WHICH_DST)?.[2]
     if (call.dst !== null && landed !== undefined && landed !== call.dst) {
       call.dst = landed
       call.args = [landed, ...(call.args ?? []).slice(1)]
     }
+    if (call.dst !== null) this.refuseMachineChanged(call.dst.virtual)
   }
 
   /**
