@@ -2417,7 +2417,7 @@
     },
     {
       "source": "/api/operations/auth/read-oauth-protected-resource-metadata",
-      "destination": "/api/operations/service/check-health"
+      "destination": "/home/access/cli#log-in"
     },
     {
       "source": "/api/operations/daemon/shut-down-the-server",
@@ -2633,27 +2633,27 @@
     },
     {
       "source": "/api/operations/sessions/cancel-a-sessions-lines",
-      "destination": "/api/operations/workspaces/cancel-all-commands"
+      "destination": "/home/access/cli#sessions"
     },
     {
       "source": "/api/operations/sessions/change-a-sessions-profile",
-      "destination": "/api/operations/workspaces/get-workspace"
+      "destination": "/home/access/cli#sessions"
     },
     {
       "source": "/api/operations/sessions/create-a-session",
-      "destination": "/api/operations/workspaces/create-workspace"
+      "destination": "/home/access/cli#sessions"
     },
     {
       "source": "/api/operations/sessions/delete-a-session",
-      "destination": "/api/operations/workspaces/delete-workspace"
+      "destination": "/home/access/cli#sessions"
     },
     {
       "source": "/api/operations/sessions/kill-a-sessions-jobs",
-      "destination": "/api/operations/workspaces/stop-all-background-jobs"
+      "destination": "/home/access/cli#sessions"
     },
     {
       "source": "/api/operations/sessions/list-sessions",
-      "destination": "/api/operations/workspaces/get-workspace"
+      "destination": "/home/access/cli#sessions"
     },
     {
       "source": "/api/operations/shell/match-paths",
@@ -2665,19 +2665,19 @@
     },
     {
       "source": "/api/operations/snapshots/clone-a-workspace",
-      "destination": "/api/operations/workspaces/create-workspace"
+      "destination": "/home/access/cli#workspaces"
     },
     {
       "source": "/api/operations/snapshots/download-a-snapshot",
-      "destination": "/api/operations/workspaces/get-workspace"
+      "destination": "/home/access/cli#workspaces"
     },
     {
       "source": "/api/operations/snapshots/load-a-snapshot",
-      "destination": "/api/operations/workspaces/create-workspace"
+      "destination": "/home/access/cli#workspaces"
     },
     {
       "source": "/api/operations/snapshots/snapshot-a-workspace",
-      "destination": "/api/operations/workspaces/get-workspace"
+      "destination": "/home/access/cli#workspaces"
     },
     {
       "source": "/api/operations/templates/create-a-template",
@@ -2865,7 +2865,7 @@
     },
     {
       "source": "/api/operations/workspaces/install-an-mcp-cli",
-      "destination": "/api/operations/saved-clis/create-cli"
+      "destination": "/home/setup/cli/mcp"
     },
     {
       "source": "/api/operations/workspaces/kill-a-workspaces-jobs",
@@ -2881,7 +2881,7 @@
     },
     {
       "source": "/api/operations/workspaces/remove-an-mcp-cli",
-      "destination": "/api/operations/saved-clis/delete-cli"
+      "destination": "/home/setup/cli/mcp"
     },
     {
       "source": "/api/operations/workspaces/set-a-profile",
