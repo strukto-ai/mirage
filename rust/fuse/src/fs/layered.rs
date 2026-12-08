@@ -250,9 +250,8 @@ impl MirageFs {
     }
 
     /// Open `path` through the upper layer: a write open of the store's
-    /// file brings it up first, and its handle reads and writes past the
-    /// kernel's pages, which other opens of the inode may share. None
-    /// leaves a read-only open of the store's file to the host.
+    /// file brings it up first, and the kernel drops what it held of the
+    /// inode. None leaves a read-only open of the store's file to the host.
     pub(super) fn layered_open(
         &self,
         layer: &Layer,
@@ -288,12 +287,7 @@ impl MirageFs {
             self.rewritten(path, |_| None);
         }
         let fh = self.opened_local(path, file, writes);
-        let mode = if crossed {
-            FopenFlags::FOPEN_DIRECT_IO
-        } else {
-            FopenFlags::empty()
-        };
-        Ok(Some((fh, mode)))
+        Ok(Some((fh, FopenFlags::empty())))
     }
 
     /// Register an open of the upper file `file` at `path`.
@@ -470,7 +464,7 @@ impl MirageFs {
         Ok(())
     }
 
-    /// Rename `from` to `to` in the merged view. A folder that holds the
+    /// Rename `from` to `to` in the merged view. A folder that shows the
     /// store's entries does not move (`EXDEV`): a program copies it.
     pub(super) fn layered_rename(
         &self,
@@ -507,7 +501,8 @@ impl MirageFs {
             }
         }
         let below = self.lower_has(&view, from)?;
-        if folder && below {
+        let opaque = matches!(view, View::Upper { opaque: true, .. });
+        if folder && below && !opaque {
             return Err(Errno::EXDEV);
         }
         self.mark(layer, &[from, to])?;
@@ -785,7 +780,7 @@ mod tests {
         host.answer("read", json!({}), b"abc");
         host.answer("release", json!({}), b"");
         let (fh, mode) = opening.join().unwrap().unwrap().unwrap();
-        assert_eq!(mode, FopenFlags::FOPEN_DIRECT_IO);
+        assert_eq!(mode, FopenFlags::empty());
         fs.write_local(layer(&fs), &local(&fs, fh), 3, b"d")
             .unwrap();
         let tree = layer(&fs).upper.tree("a");
@@ -926,6 +921,27 @@ mod tests {
         host.answer("getattr", folder(), b"");
         host.answer("getattr", missing(), b"");
         assert_eq!(renaming.join().unwrap().unwrap_err(), Errno::EXDEV);
+        host.idle();
+    }
+
+    #[test]
+    fn a_folder_made_again_over_the_stores_moves() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let making = on(&fs, |fs| {
+            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+        });
+        host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/d"]), b"");
+        making.join().unwrap().unwrap();
+        let renaming = on(&fs, |fs| {
+            fs.layered_rename(layer(fs), "/w/d", "/w/e", false)
+        });
+        host.answer("getattr", missing(), b"");
+        host.answer("getattr", folder(), b"");
+        host.answer("dirty", covered(&["/w/e"]), b"");
+        renaming.join().unwrap().unwrap();
+        assert!(layer(&fs).upper.tree("e").is_dir());
+        assert_eq!(fs.merged(layer(&fs), "/w/d").unwrap_err(), Errno::ENOENT);
         host.idle();
     }
 
