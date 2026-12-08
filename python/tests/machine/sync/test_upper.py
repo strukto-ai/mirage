@@ -111,6 +111,24 @@ def test_only_the_changing_machines_own_reads_of_the_store_pass():
         asyncio.run(run_lower_only("other", other()))
 
 
+@pytest.mark.asyncio
+async def test_a_changed_path_under_the_bin_view_is_refused_as_its_mount_is(
+    tmp_path,
+):
+    usr = Mount(SqlVFS(path=str(tmp_path / "usr.db")), sync="never")
+    ws = Workspace({"/usr": usr}, mode=MountMode.WRITE)
+    try:
+        changes = ws._machine_changes("/usr")
+        assert changes is not None
+        epoch, _ = changes.bind("box", "layer-1", nonempty=False)
+        changes.dirty("box", epoch, ["/usr/bin/customtool"])
+        with pytest.raises(DirtyOnMachineError):
+            await ws.vfs.read("/usr/bin/customtool")
+        assert await ws.vfs.read("/usr/bin/cat")
+    finally:
+        await ws.close()
+
+
 async def _changed_workspace(tmp_path):
     """``/notes`` under ``sync: never`` with ``/notes/a`` changed on
     machine ``box``, a link to it at ``/other/alias``, and a link to its

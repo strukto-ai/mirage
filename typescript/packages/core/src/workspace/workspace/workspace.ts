@@ -1287,11 +1287,14 @@ export class Workspace {
    * path under the view; null when nothing lies there.
    *
    * @param virtual an absolute virtual path under the view.
+   * @throws DirtyOnMachineError a machine changed the path under a
+   *   `sync: never` mount beneath.
    */
   private binBeneath(virtual: string): readonly [BaseVFS, PathSpec] | null {
     const view = this.registry.tryMountForPrefix(BIN_PREFIX)
     const entry = view === null ? null : this.registry.mountBeneath(view, virtual)
     if (entry === null) return null
+    entry.machineChanges?.check(virtual)
     return [
       entry.vfs,
       new PathSpec({

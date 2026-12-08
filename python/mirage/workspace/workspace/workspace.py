@@ -1742,6 +1742,10 @@ class Workspace:
 
         Args:
             virtual (str): an absolute virtual path under the view.
+
+        Raises:
+            DirtyOnMachineError: a machine changed the path under a
+                ``sync: never`` mount beneath.
         """
         view = self._registry.try_mount_for_prefix(BIN_PREFIX)
         entry = (
@@ -1751,6 +1755,8 @@ class Workspace:
         )
         if entry is None:
             return None
+        if entry.machine_changes is not None:
+            entry.machine_changes.check(virtual)
         return entry.vfs, PathSpec(
             virtual=virtual,
             directory=parent(virtual),

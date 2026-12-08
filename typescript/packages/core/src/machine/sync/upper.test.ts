@@ -110,6 +110,31 @@ describe('MachineChanges', () => {
   })
 })
 
+describe('the host gate behind the bin view', () => {
+  it('refuses a changed path the view hands to its mount, and still shows its own', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-upper-'))
+    const ws = new Workspace(
+      {
+        '/usr': new Mount(new SqlVFS(fileDriver(join(dir, 'usr.db')), { ownsDriver: true }), {
+          sync: 'never',
+        }),
+      },
+      { mode: MountMode.WRITE },
+    )
+    try {
+      const changes = ws.machineChanges('/usr')
+      if (changes === null) throw new Error('Expected machine changes for /usr')
+      const [epoch] = changes.bind('box', 'layer-1', false)
+      changes.dirty('box', epoch, ['/usr/bin/customtool'])
+      await expect(ws.vfs.read('/usr/bin/customtool')).rejects.toBeInstanceOf(DirtyOnMachineError)
+      expect((await ws.vfs.read('/usr/bin/cat')).length).toBeGreaterThan(0)
+    } finally {
+      await ws.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('the host gate behind a link', () => {
   it.each([
     'cat /other/alias',
