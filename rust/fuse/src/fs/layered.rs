@@ -211,7 +211,8 @@ impl MirageFs {
     /// Bring the store's file or symlink at `path` into the upper layer, so
     /// a change to it lands there. `empty` stages an empty file in its
     /// place, as a truncating open does. The kernel drops what it holds of
-    /// the inode, which now names the upper copy.
+    /// the inode, which now names the upper copy, and the opens of the
+    /// store's file read the copy from now on.
     fn bring_up(&self, layer: &Layer, path: &str, attrs: &Attrs, empty: bool) -> Result<(), Errno> {
         self.parents(layer, path)?;
         let staged = if empty && attrs.is(S_IFREG) {
@@ -227,16 +228,52 @@ impl MirageFs {
         } else {
             self.copy_up(layer, path, attrs)?
         };
+        let rel = self.rel(path)?;
         layer
             .upper
             .commit(vec![Step::Place {
                 staged,
-                path: self.rel(path)?,
+                path: rel.clone(),
             }])
             .map_err(os)?;
+        if attrs.is(S_IFREG) {
+            self.read_up(path, &layer.upper.tree(&rel))?;
+        }
         self.changed(path);
         if let Some(&ino) = self.st().inodes.get(path) {
             self.shared.note(Note::Inode(ino));
+        }
+        Ok(())
+    }
+
+    /// Move the opens of the store's file at `path` onto its upper copy at
+    /// `at`, letting go of their host handles and the bytes they held.
+    fn read_up(&self, path: &str, at: &Path) -> Result<(), Errno> {
+        let readers = |open: &Open| open.path == path && !open.detached && open.local.is_none();
+        if !self.st().opens.values().any(readers) {
+            return Ok(());
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(at)
+            .map_err(os)?;
+        let file = Arc::new(file);
+        let mut hosts = Vec::new();
+        {
+            let mut st = self.st();
+            for open in st.opens.values_mut().filter(|open| readers(open)) {
+                hosts.extend(open.host.take());
+                open.data = None;
+                open.attrs = None;
+                open.cached = false;
+                open.local = Some(file.clone());
+            }
+            st.drop_reads(|p| p == path);
+        }
+        for host in hosts {
+            self.link.post("release", json!({ "fh": host }));
+            self.link.released(host);
         }
         Ok(())
     }
@@ -846,6 +883,32 @@ mod tests {
             drop(held);
             assert!(waiting.join().unwrap() >= let_go, "{then} after {first}");
         }
+    }
+
+    #[test]
+    fn a_reader_of_the_store_file_reads_the_copy_once_a_writer_brings_it_up() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let unkept = json!({"a": {"m": 0o100644, "s": 3, "t": 1000.0}, "k": false});
+        let reading = on(&fs, |fs| {
+            let ino = fs.lookup_ino("/w/a");
+            fs.open_store(INodeNo(ino), "/w/a", libc::O_RDONLY)
+        });
+        host.answer("getattr", unkept, b"");
+        host.answer("open", json!({"fh": 7}), b"");
+        let (reader, _) = reading.join().unwrap().unwrap();
+        let opening = on(&fs, |fs| fs.layered_open(layer(fs), "/w/a", libc::O_RDWR));
+        host.answer("dirty", covered(&["/w/a"]), b"");
+        host.answer("open", json!({"fh": 9}), b"");
+        host.answer("read", json!({}), b"abc");
+        assert_eq!(host.answer("release", json!({}), b"").u64("fh"), Some(9));
+        assert_eq!(host.answer("release", json!({}), b"").u64("fh"), Some(7));
+        let (writer, _) = opening.join().unwrap().unwrap().unwrap();
+        fs.write_local(layer(&fs), &local(&fs, writer), 0, b"X")
+            .unwrap();
+        let mut seen = [0u8; 3];
+        local(&fs, reader).read_exact_at(&mut seen, 0).unwrap();
+        assert_eq!(&seen, b"Xbc");
+        host.idle();
     }
 
     #[test]
