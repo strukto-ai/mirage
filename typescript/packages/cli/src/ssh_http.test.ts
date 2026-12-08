@@ -587,6 +587,49 @@ describe('ssh over the HTTP API, as the server answers', () => {
     expect(calls).toEqual(['open', 'delete'])
   })
 
+  it('stops a line on a signal while the client reads none of its output', async () => {
+    const calls: string[] = []
+    const record = `${JSON.stringify(stdout('x'.repeat(64 * 1024)))}\n`
+    const { ssh } = await connectWith(
+      fake({
+        [OPEN]: () => json({ session_id: 's1' }),
+        // Output without end, past what an SSH window holds, until the request is aborted.
+        [SHELL]: (signal) =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              pull(controller) {
+                if (signal?.aborted === true) {
+                  controller.error(new DOMException('aborted', 'AbortError'))
+                  return
+                }
+                controller.enqueue(new TextEncoder().encode(record))
+              },
+            }),
+            { status: 200 },
+          ),
+        [CANCEL]: () => {
+          calls.push('cancel')
+          return new Response(null, { status: 204 })
+        },
+        [DELETE]: () => {
+          calls.push('delete')
+          return new Response(null, { status: 204 })
+        },
+      }),
+    )
+    const line = await openExec(ssh, 'yes')
+    line.pause()
+    // Long enough for the line to fill the client's window and wait on its next write.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    line.signal('INT')
+    await vi.waitFor(
+      () => {
+        expect(calls).toEqual(['cancel', 'delete'])
+      },
+      { timeout: 5000 },
+    )
+  })
+
   it('reads a shell without a terminal past blank lines and a signal, to the end of its input', async () => {
     const { ssh } = await connectWith(
       fake({

@@ -76,6 +76,31 @@ function note(what: string, error: unknown): void {
   process.stderr.write(`mirage ssh-proxy: ${what}: ${errorText(error)}\n`)
 }
 
+/**
+ * `write`'s answer, or false once `signal` aborts: a write waiting on a
+ * client that stopped reading holds up no stopped line, while a running
+ * line still waits for it.
+ */
+function unlessStopped(write: Promise<boolean>, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const stopped = (): void => {
+      resolve(false)
+    }
+    signal.addEventListener('abort', stopped, { once: true })
+    void write.then(
+      (written) => {
+        signal.removeEventListener('abort', stopped)
+        resolve(written)
+      },
+      () => {
+        signal.removeEventListener('abort', stopped)
+        resolve(false)
+      },
+    )
+  })
+}
+
 /** What an error answer says, as Mirage's server words it or as `{detail}`. */
 function reasonOf(status: number, text: string): string {
   try {
@@ -278,7 +303,7 @@ class HttpChannel {
         line,
         stdin ? channelStdin(this.input) : undefined,
         async (data, stderr) => {
-          if (!(await this.output.write(data, stderr))) halt()
+          if (!(await unlessStopped(this.output.write(data, stderr), stop.signal))) halt()
         },
         stop.signal,
       )
