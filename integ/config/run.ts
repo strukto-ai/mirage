@@ -241,7 +241,7 @@ class NoGuestConnection extends E2BMachine {
 }
 
 async function checkSyncConfig(): Promise<void> {
-  const mode: MountSyncMode = 'never'
+  const mode: MountSyncMode = 'lifecycle'
   const filters: ScratchPolicy = { ignore: [], include: [] }
   const input: MountSyncInput = { mode, ...filters }
   const sync: MountSyncConfig = checkMountSync(input)
