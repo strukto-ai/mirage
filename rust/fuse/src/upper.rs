@@ -415,27 +415,6 @@ impl Upper {
         })
     }
 
-    /// Empty the layer and give it a new `id`, holding it throughout.
-    pub fn reset(self) -> io::Result<Upper> {
-        let (max_bytes, max_entries) = self.quota.limits();
-        let Upper {
-            dir, _lock: lock, ..
-        } = self;
-        for sub in [TREE, WORK] {
-            match remove_all(&dir.join(sub)) {
-                Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-                _ => {}
-            }
-        }
-        for file in [JOURNAL, ID] {
-            match fs::remove_file(dir.join(file)) {
-                Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-                _ => {}
-            }
-        }
-        Upper::load(&dir, lock, max_bytes, max_entries)
-    }
-
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -478,10 +457,39 @@ impl Upper {
 
     /// A new name in `work/` for a file, folder or symlink being made, and
     /// where it sits.
-    pub fn stage(&self) -> (String, PathBuf) {
+    fn stage(&self) -> (String, PathBuf) {
         let name = self.staged.fetch_add(1, Ordering::Relaxed).to_string();
         let at = self.dir.join(WORK).join(&name);
         (name, at)
+    }
+
+    /// Make a new entry in `work/` with `make`, charged `bytes` and one
+    /// entry, and give it `mode`: None for a symlink, as a chmod would
+    /// change its target. Its name in `work/` and what `make` gave back;
+    /// after a failure nothing of it stays in `work/` or in the quota.
+    pub fn staged<T, E: From<io::Error>>(
+        &self,
+        bytes: u64,
+        mode: Option<u32>,
+        make: impl FnOnce(&Path) -> Result<T, E>,
+    ) -> Result<(String, T), E> {
+        self.quota.reserve(bytes as i64, 1)?;
+        let (name, at) = self.stage();
+        let made = make(&at).and_then(|made| {
+            if let Some(mode) = mode {
+                fs::set_permissions(&at, fs::Permissions::from_mode(mode & 0o7777))?;
+            }
+            Ok(made)
+        });
+        if made.is_err() {
+            let _ = match fs::symlink_metadata(&at) {
+                Ok(meta) if meta.is_dir() => remove_all(&at),
+                Ok(_) => fs::remove_file(&at),
+                Err(_) => Ok(()),
+            };
+            let _ = self.quota.reserve(-(bytes as i64), -1);
+        }
+        made.map(|made| (name, made))
     }
 
     /// Make `steps` as one change. One that alters the overlay is made
@@ -843,25 +851,8 @@ fn despite_modes<T>(
 /// Remove the folder `at` and everything in it, whatever modes the
 /// machine gave the folders in it.
 fn remove_all(at: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(at) {
-        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
-            open_up(at)?;
-            fs::remove_dir_all(at)
-        }
-        done => done,
-    }
-}
-
-/// Let this process change folder `dir` and every folder in it.
-fn open_up(dir: &Path) -> io::Result<()> {
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            open_up(&entry.path())?;
-        }
-    }
-    Ok(())
+    despite_modes(&[at.to_path_buf()], None, || empty(at))?;
+    fs::remove_dir(at)
 }
 
 /// Replace the journal with one record that rebuilds `overlay`, and open
@@ -977,7 +968,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_layer_keeps_its_id_across_opens_and_a_reset_mints_a_new_one() {
+    fn a_layer_keeps_its_id_across_opens() {
         let scratch = Scratch::new();
         let first = opened(&scratch);
         let id = first.id().to_string();
@@ -988,10 +979,6 @@ pub(crate) mod tests {
         assert_eq!(again.id(), id);
         create(&again, "a", b"x");
         assert!(again.nonempty().unwrap());
-        let reset = again.reset().unwrap();
-        assert_ne!(reset.id(), id);
-        assert!(!reset.nonempty().unwrap());
-        assert!(matches!(reset.view("a").unwrap(), View::Lower));
     }
 
     #[test]
@@ -1014,7 +1001,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_reset_empties_folders_the_machine_made_read_only() {
+    fn a_folder_the_machine_made_read_only_is_removed_with_all_in_it() {
         let scratch = Scratch::new();
         let upper = opened(&scratch);
         mkdir(&upper, "d", false);
@@ -1023,8 +1010,38 @@ pub(crate) mod tests {
         for dir in ["d/e", "d"] {
             fs::set_permissions(upper.tree(dir), fs::Permissions::from_mode(0o555)).unwrap();
         }
-        let reset = upper.reset().unwrap();
-        assert!(!reset.nonempty().unwrap());
+        upper
+            .commit(vec![Step::Remove { path: "d".into() }])
+            .unwrap();
+        assert!(!upper.nonempty().unwrap());
+    }
+
+    #[test]
+    fn a_stage_that_fails_leaves_nothing_staged_or_charged() {
+        let scratch = Scratch::new();
+        let upper = opened(&scratch);
+        let failed: io::Result<_> = upper.staged(3, Some(0o644), |at| {
+            fs::write(at, b"abc")?;
+            Err::<(), _>(io::Error::from_raw_os_error(libc::EIO))
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read_dir(scratch.0.join(WORK)).unwrap().count(), 0);
+        assert_eq!(upper.quota.used(), (0, 0));
+        let (_, ()) = upper
+            .staged(0, Some(0o640), |at| fs::write(at, b""))
+            .unwrap();
+        let (name, _) = fs::read_dir(scratch.0.join(WORK))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|entry| (entry.file_name(), entry.metadata().unwrap()))
+            .next()
+            .unwrap();
+        let mode = fs::metadata(scratch.0.join(WORK).join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o640);
+        assert_eq!(upper.quota.used(), (0, 1));
     }
 
     #[test]

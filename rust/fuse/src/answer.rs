@@ -315,8 +315,7 @@ mod tests {
     }
 
     fn link(upper: &Upper, path: &str, to: &str) {
-        let (staged, at) = upper.stage();
-        symlink(to, at).unwrap();
+        let (staged, ()) = upper.staged(0, None, |at| symlink(to, at)).unwrap();
         upper
             .commit(vec![Step::Place {
                 staged,

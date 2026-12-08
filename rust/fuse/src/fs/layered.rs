@@ -166,27 +166,20 @@ impl MirageFs {
     /// Copy the store's entry at `path`, a file or symlink with `attrs`,
     /// into `work/`, and the name it is staged under.
     fn copy_up(&self, layer: &Layer, path: &str, attrs: &Attrs) -> Result<String, Errno> {
-        let (staged, at) = layer.upper.stage();
-        if attrs.is(S_IFLNK) {
+        let (staged, ()) = if attrs.is(S_IFLNK) {
             let frame = self.call("readlink", json!({ "path": path }), &[])?;
-            std::os::unix::fs::symlink(frame.str("target").unwrap_or(""), &at).map_err(os)?;
-            layer.upper.quota.reserve(0, 1).map_err(os)?;
-            return Ok(staged);
-        }
-        if !attrs.is(S_IFREG) {
+            let target = frame.str("target").unwrap_or("");
+            layer
+                .upper
+                .staged(0, None, |at| std::os::unix::fs::symlink(target, at))?
+        } else if attrs.is(S_IFREG) {
+            layer.upper.staged(attrs.size, Some(attrs.mode), |at| {
+                self.copy_bytes(path, at, attrs)
+            })?
+        } else {
             return Err(Errno::EPERM);
-        }
-        layer
-            .upper
-            .quota
-            .reserve(attrs.size as i64, 1)
-            .map_err(os)?;
-        let copied = self.copy_bytes(path, &at, attrs);
-        if copied.is_err() {
-            let _ = std::fs::remove_file(&at);
-            let _ = layer.upper.quota.reserve(-(attrs.size as i64), -1);
-        }
-        copied.map(|()| staged)
+        };
+        Ok(staged)
     }
 
     fn copy_bytes(&self, path: &str, at: &Path, attrs: &Attrs) -> Result<(), Errno> {
@@ -219,8 +212,6 @@ impl MirageFs {
         };
         self.link.post("release", json!({ "fh": host }));
         read?;
-        file.set_permissions(std::fs::Permissions::from_mode(attrs.mode & 0o7777))
-            .map_err(os)?;
         set_times(at, attrs.atime, attrs.mtime)
     }
 
@@ -232,14 +223,9 @@ impl MirageFs {
     fn bring_up(&self, layer: &Layer, path: &str, attrs: &Attrs, empty: bool) -> Result<(), Errno> {
         self.parents(layer, path)?;
         let staged = if empty && attrs.is(S_IFREG) {
-            let (staged, at) = layer.upper.stage();
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(attrs.mode & 0o7777)
-                .open(at)
-                .map_err(os)?;
-            layer.upper.quota.reserve(0, 1).map_err(os)?;
+            let (staged, _) = layer.upper.staged(0, Some(attrs.mode), |at| {
+                OpenOptions::new().write(true).create_new(true).open(at)
+            })?;
             staged
         } else {
             self.copy_up(layer, path, attrs)?
@@ -453,15 +439,13 @@ impl MirageFs {
         self.may_change(layer, path)?;
         self.mark(layer, &[path])?;
         self.parents(layer, path)?;
-        let (staged, at) = layer.upper.stage();
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .open(&at)
-            .map_err(os)?;
-        layer.upper.quota.reserve(0, 1).map_err(os)?;
+        let (staged, file) = layer.upper.staged(0, Some(mode), |at| {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(at)
+        })?;
         let rel = self.rel(path)?;
         layer
             .upper
@@ -476,14 +460,15 @@ impl MirageFs {
         Ok((self.lookup_ino(path), attrs, fh, FopenFlags::empty()))
     }
 
-    /// Make the upper folder or symlink `path`, staged with its mode by
-    /// `make`: a `folder` hides the store's entries under it, so the store
-    /// is never asked about what is in it.
+    /// Make the upper folder or symlink `path` with `make`, given `mode`
+    /// (None for a symlink): a `folder` hides the store's entries under
+    /// it, so the store is never asked about what is in it.
     pub(super) fn layered_make(
         &self,
         layer: &Layer,
         path: &str,
         folder: bool,
+        mode: Option<u32>,
         make: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<Attrs, Errno> {
         let _held = layer.hold(&[path]);
@@ -495,9 +480,7 @@ impl MirageFs {
         self.may_change(layer, path)?;
         self.mark(layer, &[path])?;
         self.parents(layer, path)?;
-        let (staged, at) = layer.upper.stage();
-        make(&at).map_err(os)?;
-        layer.upper.quota.reserve(0, 1).map_err(os)?;
+        let (staged, ()) = layer.upper.staged(0, mode, make)?;
         let rel = self.rel(path)?;
         let mut steps = vec![
             Step::Unhide { path: rel.clone() },
@@ -614,10 +597,13 @@ impl MirageFs {
                 from: rel_from.clone(),
                 to: rel_to.clone(),
             }],
-            _ => vec![Step::Place {
-                staged: self.copy_up(layer, from, &source)?,
-                path: rel_to.clone(),
-            }],
+            _ => {
+                let staged = self.copy_up(layer, from, &source)?;
+                vec![Step::Place {
+                    staged,
+                    path: rel_to.clone(),
+                }]
+            }
         };
         steps.push(Step::Unhide {
             path: rel_to.clone(),
@@ -1103,7 +1089,9 @@ mod tests {
     fn a_path_a_confirmed_marker_covers_needs_no_second_one() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
-            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+            fs.layered_make(layer(fs), "/w/d", true, Some(0o755), |at| {
+                std::fs::create_dir(at)
+            })
         });
         host.answer("getattr", missing(), b"");
         host.answer("dirty", covered(&["/w/d"]), b"");
@@ -1135,7 +1123,9 @@ mod tests {
         }
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
-            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+            fs.layered_make(layer(fs), "/w/d", true, Some(0o755), |at| {
+                std::fs::create_dir(at)
+            })
         });
         host.answer("getattr", missing(), b"");
         host.answer("dirty", covered(&["/w/d"]), b"");
@@ -1221,12 +1211,24 @@ mod tests {
     }
 
     #[test]
+    fn a_new_file_keeps_the_mode_it_was_asked_for() {
+        let (fs, mut host, _scratch) = layered(1 << 20);
+        let creating = on(&fs, |fs| {
+            fs.layered_create(layer(fs), "/w/n", 0o666, libc::O_CREAT | libc::O_RDWR)
+        });
+        host.answer("getattr", missing(), b"");
+        host.answer("dirty", covered(&["/w/n"]), b"");
+        let (_, attrs, _, _) = creating.join().unwrap().unwrap();
+        assert_eq!(attrs.mode & 0o7777, 0o666);
+        host.idle();
+    }
+
+    #[test]
     fn a_new_folder_shows_the_mode_it_was_made_with() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
-            fs.layered_make(layer(fs), "/w/d", true, |at| {
-                std::fs::DirBuilder::new().create(at)?;
-                std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o555))
+            fs.layered_make(layer(fs), "/w/d", true, Some(0o555), |at| {
+                std::fs::create_dir(at)
             })
         });
         host.answer("getattr", missing(), b"");
@@ -1238,7 +1240,9 @@ mod tests {
     fn a_new_folder_hides_the_store_and_lists_only_its_own() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
-            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+            fs.layered_make(layer(fs), "/w/d", true, Some(0o755), |at| {
+                std::fs::create_dir(at)
+            })
         });
         host.answer("getattr", missing(), b"");
         host.answer("dirty", covered(&["/w/d"]), b"");
@@ -1327,7 +1331,9 @@ mod tests {
     fn a_folder_made_again_over_the_stores_moves() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
-            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+            fs.layered_make(layer(fs), "/w/d", true, Some(0o755), |at| {
+                std::fs::create_dir(at)
+            })
         });
         host.answer("getattr", missing(), b"");
         host.answer("dirty", covered(&["/w/d"]), b"");
@@ -1362,7 +1368,9 @@ mod tests {
     fn a_new_name_the_merged_view_holds_already_marks_nothing() {
         let (fs, mut host, _scratch) = layered(1 << 20);
         let making = on(&fs, |fs| {
-            fs.layered_make(layer(fs), "/w/d", true, |at| std::fs::create_dir(at))
+            fs.layered_make(layer(fs), "/w/d", true, Some(0o755), |at| {
+                std::fs::create_dir(at)
+            })
         });
         host.answer("getattr", folder(), b"");
         assert_eq!(making.join().unwrap().unwrap_err(), Errno::EEXIST);

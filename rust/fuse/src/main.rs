@@ -182,30 +182,23 @@ fn bind(
         return Err(format!("{} is under the mountpoint", dir.display()));
     }
     refuse_volatile(dir)?;
-    let mut upper = upper::Upper::open(dir, upper::MAX_BYTES, upper::MAX_ENTRIES)
+    let upper = upper::Upper::open(dir, upper::MAX_BYTES, upper::MAX_ENTRIES)
         .map_err(|err| format!("opening {}: {err}", dir.display()))?;
-    for _ in 0..2 {
-        let nonempty = upper.nonempty().map_err(|err| err.to_string())?;
-        let args = json!({ "incarnation": upper.id(), "nonempty": nonempty });
-        let frame = link
-            .call("bind", args, &[])
-            .map_err(|err| format!("the host refused it: {err:?}"))?;
-        if frame.head.get("reset").and_then(Value::as_bool) == Some(true) {
-            upper = upper.reset().map_err(|err| err.to_string())?;
-            continue;
-        }
-        let epoch = frame.u64("epoch").ok_or("the host named no epoch")?;
-        let covered = frame
-            .head
-            .get("covered")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|path| path.as_str().map(String::from))
-            .collect();
-        return Ok(fs::Layer::new(Arc::new(upper), epoch, covered));
-    }
-    Err("the host asked for a second reset".into())
+    let nonempty = upper.nonempty().map_err(|err| err.to_string())?;
+    let args = json!({ "incarnation": upper.id(), "nonempty": nonempty });
+    let frame = link
+        .call("bind", args, &[])
+        .map_err(|err| format!("the host refused it: {err:?}"))?;
+    let epoch = frame.u64("epoch").ok_or("the host named no epoch")?;
+    let covered = frame
+        .head
+        .get("covered")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.as_str().map(String::from))
+        .collect();
+    Ok(fs::Layer::new(Arc::new(upper), epoch, covered))
 }
 
 /// `path` as the disk holds it: its nearest folder that resolves (one that
