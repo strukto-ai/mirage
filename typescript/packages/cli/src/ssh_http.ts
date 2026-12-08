@@ -12,7 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Duplex } from 'node:stream'
+import { join } from 'node:path'
+import { Duplex } from 'node:stream'
 import { INTERRUPTED_STATUS } from '@struktoai/mirage-core/shell/constants'
 import { decisionLine } from '@struktoai/mirage-core/workspace/tools/io_text'
 import {
@@ -25,7 +26,7 @@ import {
 } from '@struktoai/mirage-server/ssh/stream'
 import ssh2, { type Connection, type ServerChannel } from 'ssh2'
 import { type DaemonClient, requestFailed } from './client.ts'
-import { errorMessage, exitCodeFromResponse } from './output.ts'
+import { errorMessage, exitCodeFromResponse, fail } from './output.ts'
 import { consumeStream, decisionOf } from './stream.ts'
 
 const encoder = new TextEncoder()
@@ -434,4 +435,65 @@ export async function serveSshOverHttp(opts: {
   server.injectSocket(socket as Parameters<typeof server.injectSocket>[0])
   await ended
   await Promise.all(channels)
+}
+
+/**
+ * Carry SSH to `workspace` on stdio through the server's `/ssh` route, or
+ * serve it here over the server's API where the server carries no SSH of
+ * its own (`serveHere`), on `socket` in place of stdio if given.
+ */
+export async function proxySsh(
+  client: DaemonClient,
+  workspace: string,
+  socket?: Duplex,
+): Promise<void> {
+  const base = client.settings.url
+  const token = await client.token()
+  const url = `ws${base.slice('http'.length)}/v1/workspaces/${encodeURIComponent(workspace)}/ssh`
+  const headers: Record<string, string> = token === '' ? {} : { Authorization: `Bearer ${token}` }
+  const { TunnelConnectFailed, TunnelRefused, relaySsh } =
+    await import('@struktoai/mirage-server/ssh/relay')
+  try {
+    await relaySsh(url, headers)
+  } catch (error) {
+    if (error instanceof TunnelRefused) {
+      // A server that carries no SSH of its own is served SSH here, over
+      // its API: the relay read nothing of stdin before it was refused.
+      if (await servesOverHttp(client, workspace, error.status)) {
+        await serveHere(client, workspace, socket)
+        return
+      }
+      fail(`ssh-proxy: ${error.message}`)
+    }
+    if (error instanceof TunnelConnectFailed) throw requestFailed(base, error)
+    throw error
+  }
+}
+
+/**
+ * Serve SSH on stdio here, each line over the server's API, with this
+ * machine's Mirage host key. OpenSSH ends its ProxyCommand with SIGHUP,
+ * which ends the connection, so each channel still stops its line and
+ * deletes its session before the process exits.
+ */
+async function serveHere(
+  client: DaemonClient,
+  workspace: string,
+  socket: Duplex = Duplex.from({ readable: process.stdin, writable: process.stdout }),
+): Promise<void> {
+  const [{ loadHostKey }, { defaultSSHDir }, { HOST_KEY_NAME }] = await Promise.all([
+    import('@struktoai/mirage-server/ssh/keys'),
+    import('@struktoai/mirage-server/ssh/config'),
+    import('@struktoai/mirage-server/ssh/constants'),
+  ])
+  const hostKey = await loadHostKey(join(defaultSSHDir(), HOST_KEY_NAME), ssh2.utils)
+  const hangUp = (): void => {
+    socket.destroy()
+  }
+  process.once('SIGHUP', hangUp)
+  try {
+    await serveSshOverHttp({ client, workspace, socket, hostKey })
+  } finally {
+    process.off('SIGHUP', hangUp)
+  }
 }
