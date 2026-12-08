@@ -2,6 +2,7 @@ pub(crate) mod calendar;
 pub(crate) mod compress;
 pub(crate) mod generated;
 pub(crate) mod glob;
+pub(crate) mod path;
 pub(crate) mod pcre;
 pub(crate) mod quote;
 pub(crate) mod regex;

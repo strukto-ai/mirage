@@ -121,9 +121,9 @@ export const BIN_PREFIX = '/usr/bin'
 
 // Debian's /bin, a link to usr/bin, so `/bin/ls` and a PATH that reaches /bin
 // find what /usr/bin holds. Every namespace starts with it unless something
-// already stands at /bin (`Namespace.ensureLoaded`).
+// already stands at /bin (`Namespace.ensureLoaded`); mirage-rs's node table
+// seeds it with its target.
 export const BIN_LINK = '/bin'
-export const BIN_LINK_TARGET = 'usr/bin'
 
 // The PATH a session starts with: the one Debian's login, Docker images and
 // E2B hand root, so `echo "$PATH"` reads as it does on a machine.

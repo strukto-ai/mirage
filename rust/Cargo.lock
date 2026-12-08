@@ -979,6 +979,7 @@ dependencies = [
  "foldhash",
  "grep-matcher",
  "grep-regex",
+ "hashbrown 0.15.5",
  "imara-diff",
  "jiff-tzdb",
  "libm",

@@ -78,6 +78,32 @@ describe('Namespace symlink table', () => {
     await ws.close()
   })
 
+  // The map is edited in place, or copied first once a caller holds it, and
+  // always matches the links the table holds, in its order.
+  it('the link map follows each link change in table order', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() })
+    const ns = ws.namespace
+    const agrees = (): void => {
+      expect([...ns.symlinkTargets()]).toEqual(ns.nodes.symlinkTargets())
+    }
+    await ns.setAttrs('/data/o', { mode: 0o600 })
+    await ns.symlink('/data/a', '/data/x', 1)
+    const held = ns.symlinkTargets()
+    const before = new Map(held)
+    await ns.symlink('/data/b', '/data/y', 1)
+    agrees()
+    await ns.symlink('/data/a', '/data/z', 1)
+    await ns.symlink('/data/c', '/data/v', 1)
+    agrees()
+    await ns.symlink('/data/o', '/data/w', 1)
+    agrees()
+    await ns.unlink('/data/a')
+    await ns.unlink('/data/c')
+    agrees()
+    expect(held).toEqual(before)
+    await ws.close()
+  })
+
   it('rename moves the link entry', async () => {
     const ws = new Workspace({ '/data': new RAMVFS() })
     await ws.namespace.symlink('/data/a', '/data/hello.txt', 1)
@@ -411,11 +437,13 @@ describe('Namespace + NamespaceStore', () => {
     const store = new RAMNamespaceStore()
     await store.set('/data/link', { target: '/t1', mtime: 1 })
     await store.set('/data/f.txt', { mode: 0o601, uid: 500 })
+    await store.set('/data/far.txt', { uid: 2 ** 60, gid: -(2 ** 63) })
     const ws = new Workspace({ '/data': new RAMVFS() }, { namespaceStore: store })
     expect(ws.namespace.metaFor('/data/f.txt')).toBeNull()
     await ws.namespace.ensureLoaded()
     expect(ws.namespace.readlink('/data/link')).toBe('/t1')
     expect(ws.namespace.metaFor('/data/f.txt')).toEqual({ mode: 0o601, uid: 500 })
+    expect(ws.namespace.metaFor('/data/far.txt')).toEqual({ uid: 2 ** 60, gid: -(2 ** 63) })
     await ws.close()
   })
 

@@ -3393,10 +3393,10 @@ export class Dispatcher {
    * ones a stat of that entry carries. */
   private overlaid(path: PathSpec, tree: Map<string, FileStat>): Map<string, FileStat> {
     const base = rstripSlash(path.virtual)
+    const metas = this.namespace.metaForEach([...tree.keys()].map((rel) => `${base}/${rel}`))
     const merged = new Map<string, FileStat>()
-    for (const [rel, row] of tree) {
-      merged.set(rel, mergeOverlayStat(this.namespace.metaFor(`${base}/${rel}`), row))
-    }
+    let index = 0
+    for (const [rel, row] of tree) merged.set(rel, mergeOverlayStat(metas[index++] ?? null, row))
     return merged
   }
 

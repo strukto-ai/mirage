@@ -82,6 +82,31 @@ async def test_unlink_removes_link(namespace):
 
 
 @pytest.mark.asyncio
+async def test_link_map_follows_each_link_change_in_table_order(namespace):
+    # The map is edited in place, or copied first once a caller holds it,
+    # and always matches the links the table holds, in its order.
+    def agrees() -> bool:
+        held = list(namespace.symlink_targets().items())
+        return held == namespace.nodes.symlink_targets()
+
+    await namespace.set_attrs("/data/o", mode=0o600)
+    await namespace.symlink("/data/a", "/data/x", 1.0)
+    held = namespace.symlink_targets()
+    before = dict(held)
+    await namespace.symlink("/data/b", "/data/y", 1.0)
+    assert agrees()
+    await namespace.symlink("/data/a", "/data/z", 1.0)
+    await namespace.symlink("/data/c", "/data/v", 1.0)
+    assert agrees()
+    await namespace.symlink("/data/o", "/data/w", 1.0)
+    assert agrees()
+    await namespace.unlink("/data/a")
+    await namespace.unlink("/data/c")
+    assert agrees()
+    assert held == before
+
+
+@pytest.mark.asyncio
 async def test_rename_moves_link(namespace):
     await namespace.symlink("/data/a", "/data/hello.txt", 1.0)
     assert await namespace.rename("/data/a", "/data/b") is True
@@ -371,12 +396,15 @@ async def test_ensure_loaded_hydrates_from_store(registry):
     store = RAMNamespaceStore()
     await store.set("/data/link", {"target": "/t1", "mtime": 1.0})
     await store.set("/data/f.txt", {"mode": 0o601, "uid": 500})
+    await store.set("/data/far.txt", {"uid": 2**60, "gid": -(2**63)})
     namespace = Namespace(registry, store=store)
     assert namespace.meta_for("/data/f.txt") is None
     await namespace.ensure_loaded()
     assert namespace.readlink("/data/link") == "/t1"
     assert namespace.meta_for("/data/f.txt").mode == 0o601
     assert namespace.meta_for("/data/f.txt").uid == 500
+    far = namespace.meta_for("/data/far.txt")
+    assert (far.uid, far.gid) == (2**60, -(2**63))
 
 
 @pytest.mark.asyncio

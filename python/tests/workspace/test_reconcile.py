@@ -41,7 +41,6 @@ from mirage.types import (
 from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
-from mirage.workspace.mount.namespace.namespace import NodeMeta
 from mirage.workspace.reconcile import Reconciler
 from tests.e2e.s3_mock import patch_s3_multi
 from tests.fixtures.versioned_vfs import (
@@ -629,14 +628,6 @@ async def test_relist_preserves_nested_mount_subtree(redis, replacement):
         await ws.close()
 
 
-class _CountedNodes(dict[str, NodeMeta]):
-    scans = 0
-
-    def items(self):
-        self.scans += 1
-        return super().items()
-
-
 @pytest.mark.asyncio
 async def test_relist_batches_a_thousand_vanished_children():
     ws = Workspace(
@@ -660,15 +651,21 @@ async def test_relist_batches_a_thousand_vanished_children():
             await ws.namespace.set_attrs(f"/data/{name}", mode=0o600)
         await ws.cache.set("/data/keeper", b"keep")
         await ws.namespace.set_attrs("/data/keeper", mode=0o640)
-        nodes = _CountedNodes(ws.namespace.nodes)
-        ws.namespace._nodes = nodes
+        namespace = ws.namespace
         manager = mount.cache_manager
         assert manager is not None
-        with patch.object(manager, "mutation", wraps=manager.mutation) as lock:
+        with (
+            patch.object(manager, "mutation", wraps=manager.mutation) as lock,
+            patch.object(
+                namespace,
+                "drop_overlays_under",
+                wraps=namespace.drop_overlays_under,
+            ) as scan,
+        ):
             await mount.index.set_dir("/data", [])
         assert lock.call_count == 1
-        assert nodes.scans == 1
-        assert set(nodes) == {"/bin", "/data/keeper"}
+        assert scan.call_count == 1
+        assert set(namespace.nodes) == {"/bin", "/data/keeper"}
         assert await ws.cache.get("/data/keeper") == b"keep"
         assert not await ws.cache.exists("/data/file-0")
         assert not await ws.cache.exists("/data/file-999")
