@@ -25,7 +25,11 @@ from dataclasses import dataclass, field, replace
 from time import monotonic
 from typing import Any
 
-from mirage.context.session_context import effective_path_mode, session_access
+from mirage.context.session_context import (
+    effective_path_mode,
+    readonly_below,
+    session_access,
+)
 from mirage.errors.fs import eacces, ebadf, eexist, efbig, enoent, erofs
 from mirage.machine.sync.upper import run_lower_only
 from mirage.mount.constants import (
@@ -974,12 +978,15 @@ class FsprotoServer:
         epoch, covered = served.upper.changes.bind(
             served.machine, incarnation, h.get("nonempty") is True
         )
-        return {"epoch": epoch, "covered": covered}
+        return {
+            "epoch": epoch,
+            "covered": [p for p in covered if self._may_change(p)],
+        }
 
     def _dirty(self, h: Head) -> Head:
         """Record the paths the client is about to change, before it
-        changes them; one this session may only read is refused as EROFS,
-        as a write there would be.
+        changes them; one this session may not change, with all under it
+        (``_may_change``), is refused as EROFS, as a write there would be.
 
         Args:
             h (Head): ``{epoch, paths}``.
@@ -993,16 +1000,30 @@ class FsprotoServer:
                 errno.EINVAL, "dirty names no epoch or paths", served.prefix
             )
         named = [self._inside(workspace_path(p)) for p in paths]
+        for path in named:
+            if not self._may_change(path):
+                raise erofs(path)
+        covered = served.upper.changes.dirty(served.machine, int(epoch), named)
+        return {"epoch": int(epoch), "covered": covered}
+
+    def _may_change(self, path: str) -> bool:
+        """Whether this session may change ``path`` and everything under
+        it, so that a marker there stands for all of it: the client makes
+        no more ``dirty`` requests under a marker it holds.
+
+        Args:
+            path (str): an absolute path under the never prefix.
+        """
+        served = self._served
+        assert served is not None and served.upper is not None
         changes = served.upper.changes
         access = session_access(self._session)
-        for path in named:
-            mode = effective_path_mode(
-                path, changes.root, changes.mode, access
-            )
-            if mode == MountMode.READ:
-                raise erofs(path)
-        covered = changes.dirty(served.machine, int(epoch), named)
-        return {"epoch": int(epoch), "covered": covered}
+        mode = effective_path_mode(path, changes.root, changes.mode, access)
+        return (
+            mode != MountMode.READ
+            and readonly_below(path, changes.root, changes.mode, access)
+            is None
+        )
 
     async def _setattr(self, path: str, h: Head) -> tuple[Head, bytes]:
         core = self._core

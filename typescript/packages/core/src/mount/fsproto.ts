@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { effectivePathMode, sessionAccess } from '../context/session_context.ts'
+import { effectivePathMode, readonlyBelow, sessionAccess } from '../context/session_context.ts'
 import { classify } from '../errors/classify.ts'
 import { eacces, ebadf, eexist, efbig, enoent, erofs } from '../errors/fs.ts'
 import { runLowerOnly } from '../machine/sync/upper.ts'
@@ -886,13 +886,13 @@ export class FsprotoServer {
       incarnation,
       h.nonempty === true,
     )
-    return { epoch, covered }
+    return { epoch, covered: covered.filter((p) => this.mayChange(p)) }
   }
 
   /**
    * Record the paths the client is about to change, before it changes them;
-   * one this session may only read is refused as EROFS, as a write there
-   * would be. Mirrors Python's `_dirty`.
+   * one this session may not change, with all under it (`mayChange`), is
+   * refused as EROFS, as a write there would be. Mirrors Python's `_dirty`.
    */
   private dirty(h: Head): Head {
     const served = this.served
@@ -904,14 +904,11 @@ export class FsprotoServer {
       })
     }
     const named = (h.paths as unknown[]).map((p) => this.inside(workspacePath(p)))
-    const changes = served.upper.changes
-    const access = sessionAccess(this.session)
     for (const path of named) {
-      if (effectivePathMode(path, changes.root, changes.mode, access) === MountMode.READ)
-        throw erofs(path)
+      if (!this.mayChange(path)) throw erofs(path)
     }
     try {
-      const covered = changes.dirty(served.machine, Math.trunc(epoch), named)
+      const covered = served.upper.changes.dirty(served.machine, Math.trunc(epoch), named)
       return { epoch: Math.trunc(epoch), covered }
     } catch (err) {
       // ESTALE is outside the shared condition vocabulary; the client
@@ -919,6 +916,21 @@ export class FsprotoServer {
       if ((err as { code?: unknown }).code === 'ESTALE') return { errno: 'ESTALE' }
       throw err
     }
+  }
+
+  /**
+   * Whether this session may change `path` and everything under it, so that
+   * a marker there stands for all of it: the client makes no more `dirty`
+   * requests under a marker it holds. Mirrors Python's `_may_change`.
+   */
+  private mayChange(path: string): boolean {
+    const changes = this.served?.upper?.changes
+    if (changes === undefined) return false
+    const access = sessionAccess(this.session)
+    return (
+      effectivePathMode(path, changes.root, changes.mode, access) !== MountMode.READ &&
+      readonlyBelow(path, changes.root, changes.mode, access) === null
+    )
   }
 
   private async exit(): Promise<void> {

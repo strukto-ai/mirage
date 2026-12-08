@@ -16,7 +16,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { type FileStat, MountMode, PathSpec } from '../types.ts'
+import { DEFAULT_VISIBILITY, type FileStat, MountMode, PathSpec } from '../types.ts'
 import { ManualClock } from '../utils/clock.ts'
 import type { Action } from '../policy/types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
@@ -869,7 +869,34 @@ describe('FsprotoServer under sync: never', () => {
     const epoch = await helloBind(end)
     const refused = await end.call({ op: 'dirty', epoch, paths: ['/notes/new.txt'] })
     expect(refused.head.errno).toBe('EROFS')
-    expect(ws.machineChanges('/notes')?.holder('/notes/new.txt')).toBeNull()
+    const changes = ws.machineChanges('/notes')
+    expect(changes?.holder('/notes/new.txt')).toBeNull()
+    const bound = await end.call({ op: 'bind', incarnation: 'layer-2', nonempty: true })
+    expect(bound.head.covered).toEqual([])
+    expect(changes?.holder('/notes/new.txt')).toBe('dev')
+    await close()
+  })
+
+  it('lets no marker stand over a region the session may only read', async () => {
+    const { ws, end, close } = await servedNever()
+    ws.getSession('agent').visibility = {
+      ...DEFAULT_VISIBILITY,
+      shown: {
+        entries: [
+          { path: '/notes', mode: MountMode.WRITE },
+          { path: '/notes/d/locked', mode: MountMode.READ },
+        ],
+      },
+    }
+    const epoch = await helloBind(end)
+    for (const [path, errno] of [
+      ['/notes/d', 'EROFS'],
+      ['/notes/d/locked/x', 'EROFS'],
+      ['/notes/d/free', undefined],
+    ] as const) {
+      const marked = await end.call({ op: 'dirty', epoch, paths: [path] })
+      expect(marked.head.errno, path).toBe(errno)
+    }
     await close()
   })
 

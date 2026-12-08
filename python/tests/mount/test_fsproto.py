@@ -41,7 +41,13 @@ from mirage.mount.fsproto import (
 )
 from mirage.mount.types import MountAttrs, ServedPrefix, UpperServe
 from mirage.policy import Action, Policy, VfsContext
-from mirage.types import FileStat, PathSpec
+from mirage.types import (
+    FileStat,
+    PathSpec,
+    ShowEntry,
+    ShownPaths,
+    Visibility,
+)
 from mirage.utils.clock import ManualClock
 from mirage.vfs.sql import SqlVFS
 from mirage.workspace.mount.spec import Mount
@@ -988,7 +994,40 @@ async def test_a_read_only_never_prefix_lets_its_machine_change_nothing(
         {"op": "dirty", "epoch": epoch, "paths": ["/notes/new.txt"]}
     )
     assert refused.head["errno"] == "EROFS"
-    assert ws._machine_changes("/notes").holder("/notes/new.txt") is None
+    changes = ws._machine_changes("/notes")
+    assert changes.holder("/notes/new.txt") is None
+    bound = await end.call(
+        {"op": "bind", "incarnation": "layer-2", "nonempty": True}
+    )
+    assert bound.head["covered"] == []
+    assert changes.holder("/notes/new.txt") == "dev"
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_no_marker_stands_over_a_region_the_session_may_only_read(
+    tmp_path,
+):
+    ws, server, end, serving = await served_never(tmp_path)
+    ws.get_session("agent").visibility = Visibility(
+        shown=ShownPaths(
+            entries=(
+                ShowEntry("/notes", MountMode.WRITE),
+                ShowEntry("/notes/d/locked", MountMode.READ),
+            )
+        )
+    )
+    epoch = await _hello_bind(end)
+    for path, errno_ in (
+        ("/notes/d", "EROFS"),
+        ("/notes/d/locked/x", "EROFS"),
+        ("/notes/d/free", None),
+    ):
+        marked = await end.call(
+            {"op": "dirty", "epoch": epoch, "paths": [path]}
+        )
+        assert marked.head.get("errno") == errno_, path
     await end.end(serving)
     await ws.close()
 
