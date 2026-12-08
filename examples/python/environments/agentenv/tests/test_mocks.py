@@ -23,6 +23,7 @@ import pytest
 from agentenv_protocol import DataPart, EnvironmentTool
 from clock import GatewayClock
 from mirage_workspace import MirageWorkspace
+from mocks import hubspot as hubspot_module
 from mocks import hubspot_pipelines, roster
 from mocks import linear_wire as wire
 from mocks import service as service_module
@@ -40,6 +41,7 @@ from mocks.airtable import (
     rendered,
     search_tokens,
     sort_key,
+    unless_blank,
     utc,
     window,
 )
@@ -47,7 +49,7 @@ from mocks.errors import Refused
 from mocks.gdocs import GDocs
 from mocks.gdrive import GDrive, indexed, permission_id, text_window
 from mocks.gsheets import GSheets
-from mocks.hubspot import HubSpot, Minter, kind_of, properties
+from mocks.hubspot import HubSpot, Minter, kind_of, minted_ids, properties
 from mocks.linear import Linear, View, matches, patched, search_terms
 from mocks.mock import Mock
 from mocks.service import wire_time
@@ -113,10 +115,28 @@ def test_a_filter_becomes_a_formula():
         ],
     }
     assert formula(asked, {"fldStatus": {"selOpen": "Open"}}) == (
-        "AND({fldStatus} = 'Open', "
-        "NOT(IS_BEFORE({fldDue}, '2026-07-01')), "
-        "OR({fldUnit} = 'it\\'s', {fldUnit} = 3))"
+        "AND(IF(LEN({fldStatus} & ''), {fldStatus} = 'Open', FALSE()), "
+        "IF(LEN({fldDue} & ''), NOT(IS_BEFORE({fldDue}, '2026-07-01')), "
+        "FALSE()), "
+        "IF(LEN({fldUnit} & ''), OR({fldUnit} = 'it\\'s', {fldUnit} = 3), "
+        "FALSE()))"
     )
+
+
+def test_an_empty_airtable_cell_passes_only_a_filter_for_what_it_lacks():
+    due = {"exactDate": "2026-07-03"}
+    empty = {"operator": "isEmpty", "operands": ["fldN"]}
+
+    assert formula(leaf("!=", "fldD", due), {}) == (
+        "IF(LEN({fldD} & ''), NOT(IS_SAME({fldD}, '2026-07-03', 'day')), "
+        "TRUE())"
+    )
+    assert formula(leaf("<", "fldN", 5), {}) == (
+        "IF(LEN({fldN} & ''), {fldN} < 5, FALSE())"
+    )
+    assert formula(empty, {}) == "NOT(LEN({fldN} & ''))"
+    assert formula(leaf("=", "fldC", True), {}) == "{fldC}"
+    assert formula(leaf("=", "fldC", False), {}) == "NOT({fldC})"
 
 
 @pytest.mark.parametrize(
@@ -194,6 +214,60 @@ async def stub_row(
     issue: dict, view: None, detail: bool, life: None = None
 ) -> dict:
     return {"id": issue["id"], "description": ""}
+
+
+async def todo_to_done(operation: str, **variables: str | int) -> dict:
+    await asyncio.sleep(0)
+    moves = [
+        move("todo", "prog", "2026-07-01T11:00:00Z"),
+        move("prog", "done", "2026-07-01T12:00:00Z"),
+    ]
+    return {"issue": {"history": {"nodes": moves}}}
+
+
+async def refusing_a_property(
+    method: str,
+    path: str,
+    body: dict | None = None,
+    params: dict | None = None,
+) -> dict:
+    if path.endswith("/read"):
+        return {"results": [{"id": "1"}]}
+    return {"results": [], "errors": [{"message": "Property invalid"}]}
+
+
+async def making_d1(
+    method: str,
+    path: str,
+    body: dict | None = None,
+    params: dict | None = None,
+) -> dict:
+    return {"documentId": "d1"}
+
+
+async def refusing_a_batch(
+    documentId: str, requests: list[dict], writeControl: dict | None = None
+) -> dict:
+    raise Refused(400, "bad index")
+
+
+async def appending_to_q3(
+    method: str,
+    path: str,
+    body: dict | None = None,
+    params: dict | None = None,
+) -> dict:
+    if method == "GET":
+        return {"sheets": [{"properties": {"sheetId": 7, "title": "Q3"}}]}
+    return {"tableRange": "Q3!A1:B2", "updates": {"updatedRows": 1}}
+
+
+def no_standard_settings() -> str:
+    return '{"settings": []}'
+
+
+async def busy_file(file_id: str) -> dict:
+    raise Refused(503, "busy")
 
 
 def move(source: str, target: str, at: str) -> dict:
@@ -334,6 +408,34 @@ def test_linears_labels_are_the_workspaces_and_its_key_the_peoples_domain():
     assert comment["parentId"] == "c1"
 
 
+async def test_two_overlapping_linear_reads_apply_each_move_once(
+    monkeypatch,
+):
+    linear = Linear(mock=None)
+    monkeypatch.setattr(linear, "ask", todo_to_done)
+    types = {"todo": "unstarted", "prog": "started", "done": "completed"}
+    view = View(types, {}, {}, None, None, "2026-07-01T13:00:00Z")
+    issue = {
+        "id": "u1",
+        "createdAt": "2026-07-01T10:00:00Z",
+        "state": {"id": "todo"},
+    }
+
+    first, second = await asyncio.gather(
+        linear.lifecycle(issue, view), linear.lifecycle(issue, view)
+    )
+
+    assert first is second
+    assert [
+        (s["state"], s["started_at"], s["ended_at"]) for s in first.history
+    ] == [
+        ("todo", "2026-07-01T10:00:00Z", "2026-07-01T11:00:00Z"),
+        ("prog", "2026-07-01T11:00:00Z", "2026-07-01T12:00:00Z"),
+        ("done", "2026-07-01T12:00:00Z", None),
+    ]
+    assert first.stamps["started"] == "2026-07-01T11:00:00Z"
+
+
 async def test_a_linear_issue_moves_through_every_state_the_mock_recorded(
     monkeypatch,
 ):
@@ -392,12 +494,7 @@ async def test_a_linear_row_shows_the_state_its_history_reached(
     monkeypatch,
 ):
     linear = Linear(mock=None)
-
-    async def ask(operation, **variables):
-        moved = move("todo", "done", "2026-07-01T12:00:00Z")
-        return {"issue": {"history": {"nodes": [moved]}}}
-
-    monkeypatch.setattr(linear, "ask", ask)
+    monkeypatch.setattr(linear, "ask", todo_to_done)
     types = {"todo": "unstarted", "done": "completed"}
     states = {"todo": "Todo", "done": "Done"}
     view = View(types, states, {}, None, None, "2026-07-01T13:00:00Z")
@@ -702,11 +799,8 @@ async def test_a_linear_listing_leaves_out_an_archived_issue_unless_asked(
     async def under_teams(kind):
         return issues
 
-    async def view():
-        return None
-
     monkeypatch.setattr(linear, "under_teams", under_teams)
-    monkeypatch.setattr(linear, "view", view)
+    monkeypatch.setattr(linear, "view", nothing)
     monkeypatch.setattr(linear, "row", stub_row)
     kept = await linear.linear_list_issues()
     every = await linear.linear_list_issues(includeArchived=True)
@@ -879,15 +973,43 @@ async def test_a_hubspot_change_to_a_missing_record_writes_nothing(
     assert sent == ["read"]
 
 
+def test_a_loaded_hubspot_association_links_both_records(monkeypatch):
+    monkeypatch.setattr(
+        hubspot_module, "standard_settings", no_standard_settings
+    )
+    stamp = "2026-07-01T10:00:00Z"
+    data = {
+        "objects": [
+            {
+                "id": slug,
+                "object_type": kind,
+                "properties": {},
+                "created_at": stamp,
+                "updated_at": stamp,
+            }
+            for slug, kind in (
+                ("contact_ana", "contacts"),
+                ("deal_q3", "deals"),
+            )
+        ],
+        "associations": [{"from_id": "contact_ana", "to_id": "deal_q3"}],
+    }
+    ids = minted_ids(data)
+    ana, q3 = ids["object:contact_ana"], ids["object:deal_q3"]
+
+    links = HubSpot.fixture(data)["links"]
+
+    assert sorted(
+        (link["fromKind"], link["fromId"], link["toKind"], link["toId"])
+        for link in links
+    ) == sorted(
+        [("contacts", ana, "deals", q3), ("deals", q3, "contacts", ana)]
+    )
+
+
 async def test_a_hubspot_record_the_mock_refuses_is_reported(monkeypatch):
     hubspot = HubSpot(mock=None)
-
-    async def call(method, path, body=None, params=None):
-        if path.endswith("/read"):
-            return {"results": [{"id": "1"}]}
-        return {"results": [], "errors": [{"message": "Property invalid"}]}
-
-    monkeypatch.setattr(hubspot, "call", call)
+    monkeypatch.setattr(hubspot, "call", refusing_a_property)
     change = {
         "objects": [{"objectType": "deals", "objectId": "1", "properties": {}}]
     }
@@ -902,17 +1024,11 @@ async def test_a_document_whose_text_is_refused_is_not_left_empty(
     docs = GDocs(mock=None)
     deleted = []
 
-    async def call(method, path, body=None, params=None):
-        return {"documentId": "d1"}
-
-    async def refuse(documentId, requests, writeControl=None):
-        raise Refused(400, "bad index")
-
     async def request(method, path, headers=None, **sent):
         deleted.append((method, path))
 
-    monkeypatch.setattr(docs, "call", call)
-    monkeypatch.setattr(docs, "gdocs_batch_update", refuse)
+    monkeypatch.setattr(docs, "call", making_d1)
+    monkeypatch.setattr(docs, "gdocs_batch_update", refusing_a_batch)
     monkeypatch.setattr(docs, "request", request)
 
     with pytest.raises(Refused, match="bad index"):
@@ -925,17 +1041,8 @@ async def test_a_sheets_append_that_landed_answers_when_its_time_does_not(
     monkeypatch,
 ):
     sheets = GSheets(mock=None)
-
-    async def call(method, path, body=None, params=None):
-        if method == "GET":
-            return {"sheets": [{"properties": {"sheetId": 7, "title": "Q3"}}]}
-        return {"tableRange": "Q3!A1:B2", "updates": {"updatedRows": 1}}
-
-    async def file(file_id):
-        raise Refused(503, "busy")
-
-    monkeypatch.setattr(sheets, "call", call)
-    monkeypatch.setattr(sheets, "file", file)
+    monkeypatch.setattr(sheets, "call", appending_to_q3)
+    monkeypatch.setattr(sheets, "file", busy_file)
     added = await sheets.gsheets_values_append("s1", "Q3!A1", [["a", "b"]])
 
     assert (added["sheetId"], added["updates"], added["modifiedTime"]) == (
@@ -1001,7 +1108,7 @@ def test_an_airtable_membership_filter_reads_what_each_cell_holds():
         "FALSE()"
     )
     assert formula(leaf("isAnyOf", "fldN", ["a"]), {}, None, cells) == (
-        "OR({fldN} = 'a')"
+        unless_blank("{fldN}", "isAnyOf", "OR({fldN} = 'a')")
     )
 
 
@@ -1032,9 +1139,12 @@ def test_an_airtable_date_window_counts_days_from_the_worlds_today():
     assert window({"mode": "pastWeek"}, today) == (date(2026, 6, 24), today)
     exact = {"mode": "exactDate", "exactDate": "2026-07-03"}
     same = {"operator": "=", "operands": ["fldD", exact]}
-    assert formula(same, {}) == "IS_SAME({fldD}, '2026-07-03', 'day')"
+    assert formula(same, {}) == (
+        "IF(LEN({fldD} & ''), IS_SAME({fldD}, '2026-07-03', 'day'), FALSE())"
+    )
     assert formula(tree, {}, today) == (
-        "AND(NOT(IS_BEFORE({fldD}, '2026-06-24')), NOT(IS_AFTER({fldD}, '2026-07-01')))"
+        "IF(LEN({fldD} & ''), AND(NOT(IS_BEFORE({fldD}, '2026-06-24')), "
+        "NOT(IS_AFTER({fldD}, '2026-07-01'))), FALSE())"
     )
 
 
@@ -1042,7 +1152,7 @@ def test_a_filter_with_no_operator_ands_its_operands():
     tree = {"operands": [{"operator": "=", "operands": ["fldS", "selOpen"]}]}
 
     assert formula(tree, {"fldS": {"selOpen": "Open"}}) == (
-        "AND({fldS} = 'Open')"
+        "AND(IF(LEN({fldS} & ''), {fldS} = 'Open', FALSE()))"
     )
 
 
@@ -1064,10 +1174,10 @@ def test_an_airtable_choice_id_names_an_option_of_its_own_field():
     names = choice_names(fields)
 
     assert formula(leaf("isAnyOf", "fldA", ["sel0"]), names) == (
-        "OR({fldA} = 'Open')"
+        unless_blank("{fldA}", "isAnyOf", "OR({fldA} = 'Open')")
     )
     assert formula(leaf("isAnyOf", "Risk", ["sel0"]), names) == (
-        "OR({Risk} = 'Blocked')"
+        unless_blank("{Risk}", "isAnyOf", "OR({Risk} = 'Blocked')")
     )
     named_like_an_id = [
         *fields,
@@ -1075,7 +1185,7 @@ def test_an_airtable_choice_id_names_an_option_of_its_own_field():
     ]
     assert formula(
         leaf("isAnyOf", "fldA", ["sel0"]), choice_names(named_like_an_id)
-    ) == ("OR({fldA} = 'Open')")
+    ) == unless_blank("{fldA}", "isAnyOf", "OR({fldA} = 'Open')")
 
 
 def test_an_airtable_select_answers_with_its_choice():

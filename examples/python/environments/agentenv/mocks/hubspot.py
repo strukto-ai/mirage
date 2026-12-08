@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import functools
 import json
 from typing import Any
 
@@ -148,6 +149,13 @@ class Minter:
             tried = f"{key}#{suffix}"
 
 
+@functools.cache
+def standard_settings() -> str:
+    """The properties and pipelines every HubSpot account starts with, read
+    once: the mock's start reads them, before it serves any request."""
+    return (MOCKS / "fixtures/hubspot/v1.json").read_text()
+
+
 def minted_ids(data: dict) -> dict[str, str]:
     """The ID the benchmark's HubSpot server gives each owner, owner's
     user and record of the company's data, by the key it mints from:
@@ -258,11 +266,12 @@ class HubSpot(Service):
     def fixture(data: dict) -> dict:
         """The CRM's records with the numeric IDs HubSpot gives them, on
         the properties and pipelines every HubSpot account starts with.
+        Each association is linked both ways, as HubSpot's API links one.
 
         Args:
             data (dict): the data as the benchmark publishes it.
         """
-        standard = json.loads((MOCKS / "fixtures/hubspot/v1.json").read_text())
+        standard = json.loads(standard_settings())
         mine = ("owners", "pipelines/deals", "pipelines/tickets")
         settings = [s for s in standard["settings"] if s["kind"] not in mine]
         settings += pipelines.settings(SETTINGS_STAMP)
@@ -321,11 +330,15 @@ class HubSpot(Service):
                     "options": [],
                 }
                 settings.append({"kind": kind, "id": name, "data": text})
-        links = {
-            (kinds[a["from_id"]], ids[a["from_id"]])
-            + (kinds[a["to_id"]], ids[a["to_id"]])
+        ends = [
+            (
+                (kinds[a["from_id"]], ids[a["from_id"]]),
+                (kinds[a["to_id"]], ids[a["to_id"]]),
+            )
             for a in data.get("associations", [])
-        }
+        ]
+        links = {one + other for one, other in ends}
+        links |= {other + one for one, other in ends}
         return {
             "settings": settings,
             "records": records,

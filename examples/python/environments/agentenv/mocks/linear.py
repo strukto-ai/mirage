@@ -499,15 +499,17 @@ class Linear(Service):
         """The issue's lifecycle, moved through each state it was moved to
         since it was last read, at the time it moved. The mock's history is
         the one record of moves: the issue's own state, read before it, may
-        be older, so it starts a lifecycle and moves none.
+        be older, so it starts a lifecycle and moves none. How many moves
+        were applied is read after the history arrives, so two reads that
+        overlap never apply the same move twice.
 
         Args:
             issue (dict): the issue as Linear's API answers it.
             view (View): the answer's view.
         """
         state = (issue.get("state") or {}).get("id") or ""
-        applied = self.followed.get(issue["id"], 0)
         moves = await self.moves(issue)
+        applied = self.followed.get(issue["id"], 0)
         life = self.lifecycles.get(issue["id"])
         if life is None:
             seeded = self.published.get("issues", {}).get(issue["id"])

@@ -42,6 +42,8 @@ SELECTS = ("singleSelect", "multipleSelects")
 # which of them it holds.
 MULTIPLE = ("multipleSelects", "multipleCollaborators", "multipleRecordLinks")
 MEMBERSHIP = ("isAnyOf", "hasAnyOf", "hasAllOf", "isNoneOf")
+# The filters an empty cell passes, as the benchmark's server decides.
+BLANK_SATISFIES = ("!=", "doesNotContain", "isNoneOf")
 # The fields Airtable holds a number in.
 NUMERIC = ("currency", "number", "percent", "duration", "rating")
 COLLABORATORS = ("singleCollaborator", "multipleCollaborators")
@@ -222,27 +224,69 @@ def formula(
     if operator == "isWithin":
         start, end = window(value, today or datetime.now(UTC).date())
         after = f"NOT(IS_BEFORE({field}, '{start}'))"
-        return f"AND({after}, NOT(IS_AFTER({field}, '{end}')))"
+        within = f"AND({after}, NOT(IS_AFTER({field}, '{end}')))"
+        return unless_blank(field, operator, within)
     if isinstance(value, dict):
         value = value.get("exactDate", "")
+    if isinstance(value, bool):
+        return field if value else f"NOT({field})"
+    if operator in ("isEmpty", "isNotEmpty"):
+        held = filled(field)
+        return held if operator == "isNotEmpty" else f"NOT({held})"
     values = value if isinstance(value, list) else [value]
     chosen = names.get(operands[0], {})
     if operator in MEMBERSHIP and operands[0] in (cells or {}):
         wanted = {str(chosen.get(str(v), v)) for v in values}
         return membership(operator, (cells or {})[operands[0]], wanted)
     spelled = [literal(chosen.get(str(v), v)) for v in values]
-    if operator in DATES and DATE.match(str(value)):
+    test = compared(operator, field, str(value), spelled)
+    return unless_blank(field, operator, test)
+
+
+def compared(operator: str, field: str, value: str, spelled: list[str]) -> str:
+    """The formula a cell that holds something answers a filter by.
+
+    Args:
+        operator (str): the filter's operator.
+        field (str): the field, as a formula names it.
+        value (str): the value asked for, as text.
+        spelled (list[str]): each value asked for, as a formula spells it.
+    """
+    if operator in DATES and DATE.match(value):
         return DATES[operator].format(field, spelled[0])
     if operator in COMPARED:
         return f"{field} {operator} {spelled[0]}"
     if operator == "contains":
         return f"SEARCH(LOWER({spelled[0]}), LOWER({field} & ''))"
-    if operator in ("isEmpty", "isNotEmpty"):
-        return f"{field} {'=' if operator == 'isEmpty' else '!='} BLANK()"
     if operator in ("isAnyOf", "hasAnyOf", "isNoneOf"):
         any_of = f"OR({', '.join(f'{field} = {v}' for v in spelled)})"
         return f"NOT({any_of})" if operator == "isNoneOf" else any_of
     raise ValueError(f"Unknown filter operator: {operator}")
+
+
+def filled(field: str) -> str:
+    """A formula true for a cell that holds something, a 0 included,
+    which Airtable's own ``BLANK()`` equals.
+
+    Args:
+        field (str): the field, as a formula names it.
+    """
+    return f"LEN({field} & '')"
+
+
+def unless_blank(field: str, operator: str, test: str) -> str:
+    """A filter's formula, which an empty cell passes for the operators
+    ``BLANK_SATISFIES`` names alone, as the benchmark's server decides,
+    and never by Airtable's reading of a blank as 0, nor by a date test's
+    error on it, which would fail every ``OR`` it is in.
+
+    Args:
+        field (str): the field, as a formula names it.
+        operator (str): the filter's operator.
+        test (str): the formula a cell that holds something answers.
+    """
+    blank = "TRUE()" if operator in BLANK_SATISFIES else "FALSE()"
+    return f"IF({filled(field)}, {test}, {blank})"
 
 
 def window(value: dict, today: date) -> tuple[date, date]:

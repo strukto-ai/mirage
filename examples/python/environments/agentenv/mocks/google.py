@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any, ClassVar
@@ -23,6 +24,8 @@ from mocks.errors import Refused
 from mocks.mock import Mock
 from mocks.service import Service, wire_time
 from services import MOCK_PORT, key
+
+logger = logging.getLogger(__name__)
 
 DOC = "application/vnd.google-apps.document"
 SHEET = "application/vnd.google-apps.spreadsheet"
@@ -125,6 +128,7 @@ class Google(Service):
         except Refused as exc:
             if exc.status != 401:
                 raise
+            logger.debug("the mock refused %s's sign-in (%r)", user, exc)
         self.signed_in.discard(user)
         await self.sign_in(user)
         return await super().request(method, path, headers, **sent)
