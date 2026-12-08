@@ -303,6 +303,10 @@ it("keeps Mirage's folder private and off every workspace prefix", () => {
     symlinkSync(join(work, 'home'), join(root, 'linked'))
     expect(folderFor(join(root, 'linked'), spare, [work])).toBe(folder)
     expect(existsSync(join(work, 'home', '.mirage'))).toBe(false)
+    symlinkSync(root, join(root, 'alias'))
+    expect(
+      folderFor(join(root, 'alias', 'work', 'home'), spare, [join(root, 'alias', 'work')]),
+    ).toBe(folder)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

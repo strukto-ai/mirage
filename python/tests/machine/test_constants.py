@@ -365,6 +365,11 @@ def test_mirages_folder_is_private_and_off_every_workspace_prefix(tmp_path):
     linked.symlink_to(work / "home")
     assert _folder(linked, spare, [str(work)]) == str(folder)
     assert not (work / "home" / ".mirage").exists()
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path)
+    assert _folder(
+        alias / "work" / "home", spare, [str(alias / "work")]
+    ) == str(folder)
 
 
 def test_a_path_without_sh_still_runs_the_line(tmp_path):
