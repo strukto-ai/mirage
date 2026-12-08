@@ -25,7 +25,7 @@ import { compareCodePoints } from '../utils/sort.ts'
 import { abortable, mergeSignals } from '../utils/abort.ts'
 import { runDetached } from '../utils/async_context.ts'
 import { SERVED_BY } from '../mount/changes.ts'
-import type { ServedPrefix } from '../mount/types.ts'
+import type { ServedPrefix, UpperServe } from '../mount/types.ts'
 import { ruleTable } from '../rs/policy.ts'
 import { FileType } from '../types.ts'
 import { readerOf, type Files } from '../workspace/files.ts'
@@ -297,6 +297,17 @@ export function sizesKnown(files: Files, prefix: string): boolean {
     .shown()
     .filter((m) => base === '' || rstripSlash(m.prefix) === base || m.prefix.startsWith(base + '/'))
     .every((m) => m.sizesAlwaysKnown ?? false)
+}
+
+/**
+ * The upper layer the client of a `sync: never` prefix keeps, in a folder of
+ * its own under Mirage's folder on the machine; null for any other prefix.
+ * Mirrors Python's `MachineMounts._upper`.
+ */
+function upperOf(binding: WorkspaceBinding, prefix: string, folder: string): UpperServe | null {
+  const changes = binding.machineChanges?.(prefix) ?? null
+  if (changes === null) return null
+  return { dir: `${folder}/upper/${escapeName(rstripSlash(prefix) || '/')}`, changes }
 }
 
 /** `text` with each byte of a character outside `[A-Za-z0-9-]` written `_xx`. */
@@ -1205,6 +1216,10 @@ export class MachineMounts {
         throw new Error(`${this.provider}: ${ssh ? SSHFS_HINT : MIRAGE_FUSE_HINT}`)
       }
       const folder = await this.folder(served, signal)
+      const uppers = new Map(fresh.map((p) => [p, upperOf(binding, p, folder)]))
+      if (ssh && [...uppers.values()].some((u) => u !== null)) {
+        throw new Error(`${this.provider}: sync: never needs mirage-fuse, not sshfs`)
+      }
       try {
         for (const prefix of fresh) {
           await this.serve(
@@ -1216,6 +1231,7 @@ export class MachineMounts {
               readAhead: this.readAhead,
               readAheadTotal: this.readAheadTotal,
               readAheadAdapts: this.readAheadAdapts,
+              upper: uppers.get(prefix) ?? null,
             }),
             prefix,
             present,

@@ -73,6 +73,27 @@ export const FSPROTO_WHOLE_BYTES = 8 * 1024 * 1024
 // instead of each waiting for the one before. Mirrors Python's.
 export const FSPROTO_READ_CONCURRENCY = 8
 
+// What a client with an upper layer may ask of a `sync: never` prefix: reads
+// of the store it merges, and the requests that bind its layer and record
+// what it changed. Any other request, and an open that writes, is refused as
+// EROFS. Mirrors Python's.
+export const FSPROTO_LOWER_OPS: ReadonlySet<string> = new Set([
+  'hello',
+  'bind',
+  'dirty',
+  'getattr',
+  'list',
+  'readall',
+  'readlink',
+  'open',
+  'read',
+  'flush',
+  'release',
+  'statfs',
+  'getxattr',
+  'listxattr',
+])
+
 // The fsproto ops that change nothing a later request could see: a server
 // answers them together, and an op that changes something waits for every
 // request before it and holds back every request after it. Mirrors Python's.

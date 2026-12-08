@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { MachineChanges } from '../machine/sync/upper.ts'
 import type { Context } from '../commands/config.ts'
 import type { ProcessTable } from '../execution/process/table.ts'
 import { appendThroughSpool } from '../core/generic/rewrite.ts'
@@ -73,6 +74,8 @@ export class WorkspaceBinding {
    * @param watched whether a policy judges a session's file calls, by its
    *   id; null outside a workspace.
    * @param checkMachineSync checks whether the workspace's replicas are ready for a machine run.
+   * @param machineChanges the paths machines changed under a `sync: never`
+   *   prefix, null for any other; null outside a workspace.
    */
   constructor(
     readonly dispatch: DispatchFn | null,
@@ -87,6 +90,7 @@ export class WorkspaceBinding {
     private readonly localPrefixes: ((machine: string) => string[]) | null = null,
     readonly watched: ((sessionId: string) => Promise<boolean>) | null = null,
     readonly checkMachineSync: (() => void) | null = null,
+    readonly machineChanges: ((prefix: string) => MachineChanges | null) | null = null,
   ) {}
 
   /**

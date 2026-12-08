@@ -950,7 +950,6 @@ describe('servedPrefixes', () => {
   it.each([
     ['mirage', 'lifecycle'],
     ['both', 'command'],
-    ['mirage', 'never'],
   ] as const)(
     'routes mount_type %s with sync %s and refuses machine execution',
     async (mountType, mode) => {
@@ -1032,7 +1031,7 @@ describe('servedPrefixes', () => {
         const binding = admission.mock.calls[0]?.[1]
         if (binding == null) throw new Error('Expected the machine to receive a workspace binding')
         expect(servedPrefixes(binding.resolver.prefixes(), binding.machinePrefixes('e2b'))).toEqual(
-          ['/data', '/gdrive', ...(mode === 'never' ? ['/workspace'] : [])],
+          ['/data', '/gdrive'],
         )
         await expect(ws.vfs.stat('/guest/note')).rejects.toMatchObject(syncError)
         await expect(
@@ -1062,14 +1061,14 @@ describe('servedPrefixes', () => {
       }
       const vfs = new SqlVFS(fileDriver(join(dir, 'work.db')), { ownsDriver: true })
       ws = new Workspace(
-        { '/': '@first', '/work': new Mount(vfs, { sync: 'never' }) },
+        { '/': '@first', '/work': new Mount(vfs, { sync: 'lifecycle' }) },
         { machines: { ...on(first).machines, ...on(second).machines } },
       )
       const refused = ws.shell('custom-tool')
       await expect(refused).rejects.toBeInstanceOf(SyncModeNotImplementedError)
       await expect(refused).rejects.toMatchObject({
         code: 'sync_mode_not_implemented',
-        mode: 'never',
+        mode: 'lifecycle',
         prefix: '/work',
       })
       expect([first.connects, second.connects]).toEqual([0, 0])

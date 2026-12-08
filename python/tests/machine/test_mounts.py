@@ -727,7 +727,7 @@ def test_served_prefixes_leave_out_what_the_machine_holds_itself():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("mount_type", "mode"),
-    [("mirage", "lifecycle"), ("both", "command"), ("mirage", "never")],
+    [("mirage", "lifecycle"), ("both", "command")],
 )
 async def test_sync_modes_route_prefixes_and_guard_machine_execution(
     tmp_path, mount_type, mode, monkeypatch
@@ -763,11 +763,7 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
         binding = ws._runtime_binding
         assert served_prefixes(
             binding.resolver.prefixes(), binding.machine_prefixes("e2b")
-        ) == [
-            "/data",
-            "/gdrive",
-            *(["/workspace"] if mode == "never" else []),
-        ]
+        ) == ["/data", "/gdrive"]
         sync = ws.mount("/workspace").sync
         assert sync is not None and sync.mode == mode
         assert (await ws.shell("echo host")).exit_code == 0
@@ -849,7 +845,7 @@ async def test_sync_guard_refuses_search_before_connecting_to_either_machine(
         {
             "/": "@first",
             "/work": Mount(
-                SqlVFS(path=str(tmp_path / "work.db")), sync="never"
+                SqlVFS(path=str(tmp_path / "work.db")), sync="lifecycle"
             ),
         },
         machines=on(first)["machines"] | on(second)["machines"],
@@ -863,7 +859,7 @@ async def test_sync_guard_refuses_search_before_connecting_to_either_machine(
             captured.value.prefix,
         ) == (
             "sync_mode_not_implemented",
-            "never",
+            "lifecycle",
             "/work",
         )
         assert (first.connects, second.connects) == (0, 0)

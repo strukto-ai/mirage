@@ -15,6 +15,7 @@
 import type { ByteSlice, ByteSpool } from '../io/spool.ts'
 import type { ChunkedHandle, OpenMode } from '../runtime/handles/index.ts'
 import type { FileStat } from '../types.ts'
+import type { MachineChanges } from '../machine/sync/upper.ts'
 import type { RecentChanges } from './changes.ts'
 
 export type WriteBuf = [number, Uint8Array | ByteSlice][]
@@ -123,4 +124,14 @@ export interface ServedPrefix {
    * comes too late to use; absent leaves it to the client.
    */
   readAheadAdapts?: boolean | null
+  /** The upper layer the client keeps for a `sync: never` prefix; absent writes through. */
+  upper?: UpperServe | null
+}
+
+/** The upper layer a `sync: never` prefix's client keeps. Mirrors Python's `UpperServe`. */
+export interface UpperServe {
+  /** The layer's folder on the machine. */
+  dir: string
+  /** The paths machines changed under the mount. */
+  changes: MachineChanges
 }

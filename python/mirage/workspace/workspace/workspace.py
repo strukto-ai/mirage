@@ -108,6 +108,7 @@ from mirage.machine.program import (
     stop_host_run,
 )
 from mirage.machine.sync.errors import SyncModeNotImplementedError
+from mirage.machine.sync.upper import MachineChanges
 from mirage.machine.sync.validation import (
     validate_sync_machine,
     validate_sync_narrowing,
@@ -742,6 +743,7 @@ class Workspace:
             self._local_prefixes,
             self._watched,
             self._check_machine_sync,
+            machine_changes=self._machine_changes,
         )
         self.machine_table = MachineTable(
             handles,
@@ -1644,9 +1646,22 @@ class Workspace:
             )
         ]
 
+    def _machine_changes(self, prefix: str) -> MachineChanges | None:
+        """The paths machines changed under the ``sync: never`` mount at
+        ``prefix``; None for any other mount.
+
+        Args:
+            prefix (str): a mount prefix.
+        """
+        want = prefix.rstrip("/")
+        for entry in self._registry.mounts():
+            if entry.prefix.rstrip("/") == want:
+                return entry.machine_changes
+        return None
+
     def _check_machine_sync(self) -> None:
         for entry in self._registry.mounts():
-            if entry.sync is not None:
+            if entry.sync is not None and entry.sync.mode != "never":
                 raise SyncModeNotImplementedError(
                     mode=entry.sync.mode,
                     prefix=entry.prefix.rstrip("/") or "/",

@@ -67,7 +67,7 @@ from mirage.machine.constants import (
 )
 from mirage.machine.types import MachinePipe, MountType, Transport
 from mirage.mount.changes import SERVED_BY
-from mirage.mount.types import ServedPrefix
+from mirage.mount.types import ServedPrefix, UpperServe
 from mirage.policy.types import Outcome, Scope
 from mirage.rs.policy import rule_table
 from mirage.runtime.binding import (
@@ -414,6 +414,26 @@ def darwin_mountpoint_line(prefix: str, root: str) -> str:
         f'[ -L "$t" ] || exit {DARWIN_ADMIN_STATUS}; '
         'mkdir -p -- "$p" || exit 1; fi; cd -- "$p" && pwd -P'
     )
+
+
+def upper_of(
+    binding: WorkspaceBinding, prefix: str, folder: str
+) -> UpperServe | None:
+    """The upper layer the client of a ``sync: never`` prefix keeps,
+    in a folder of its own under Mirage's folder on the machine; None
+    for any other prefix.
+
+    Args:
+        binding (WorkspaceBinding): the workspace.
+        prefix (str): the served prefix.
+        folder (str): Mirage's folder on the machine.
+    """
+    find = binding.machine_changes
+    changes = find(prefix) if find is not None else None
+    if changes is None:
+        return None
+    name = escape_name(prefix.rstrip("/") or "/")
+    return UpperServe(f"{folder}/upper/{name}", changes)
 
 
 def mirage_fuse_line(source: str, prefix: str, log: str) -> str:
@@ -1391,6 +1411,11 @@ class MachineMounts:
                 hint = SSHFS_HINT if ssh else MIRAGE_FUSE_HINT
                 raise RuntimeError(f"{self._provider}: {hint}")
             folder = await self._folder(served)
+            uppers = {p: upper_of(binding, p, folder) for p in new}
+            if ssh and any(uppers.values()):
+                raise RuntimeError(
+                    f"{self._provider}: sync: never needs mirage-fuse, not sshfs"
+                )
             try:
                 for prefix in new:
                     await self._serve(
@@ -1408,6 +1433,7 @@ class MachineMounts:
                                 self._read_ahead,
                                 self._read_ahead_total,
                                 self._read_ahead_adapts,
+                                uppers[prefix],
                             ),
                         ),
                         prefix,

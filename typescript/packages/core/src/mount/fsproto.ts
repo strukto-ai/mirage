@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { classify } from '../errors/classify.ts'
-import { eacces, ebadf, eexist, efbig, enoent } from '../errors/fs.ts'
+import { eacces, ebadf, eexist, efbig, enoent, erofs } from '../errors/fs.ts'
+import { runLowerOnly } from '../machine/sync/upper.ts'
 import { registerPipeServer } from '../machine/mounts.ts'
 import { PolicyDenied } from '../policy/errors.ts'
 import { READ, type OpenMode } from '../runtime/handles/index.ts'
@@ -26,6 +27,7 @@ import { readerOf, type Files } from '../workspace/files.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import {
   FSPROTO_FRAME_BYTES,
+  FSPROTO_LOWER_OPS,
   FSPROTO_READ_CONCURRENCY,
   FSPROTO_READ_OPS,
   FSPROTO_VERSION,
@@ -41,6 +43,8 @@ const DEC = new TextDecoder()
 const EMPTY = new Uint8Array(0)
 // How long a barrier waits for the machine's answer before the line is refused.
 const BEGIN_WAIT_SECONDS = 15
+// How long a read of the machine's upper layer waits for its answer.
+const READ_UPPER_WAIT_SECONDS = 30
 
 type Head = Record<string, unknown>
 
@@ -199,7 +203,9 @@ export class FsprotoServer {
   private readonly readOnly = new Set<number>()
   private lost = new Map<number, [string, unknown]>()
   private readonly told = new Set<number>()
-  private readonly acks = new Map<number, (confirmed: boolean) => void>()
+  // The host's requests to the client waiting for their replies, by `hid`:
+  // a barrier and every read of the upper layer share them.
+  private readonly pending = new Map<number, (reply: Frame | null) => void>()
   private readonly invalid = new Set<string>()
   private flushing = false
   private hid = 0
@@ -258,8 +264,8 @@ export class FsprotoServer {
     } finally {
       unwatch?.()
       this.ended = true
-      for (const ack of this.acks.values()) ack(false)
-      this.acks.clear()
+      for (const waiting of this.pending.values()) waiting(null)
+      this.pending.clear()
       this.queue = this.queue
         .catch((err: unknown) => {
           console.debug('fsproto: a request failed past its reply', err)
@@ -289,20 +295,60 @@ export class FsprotoServer {
       this.send({ push: 'watch' })
     }
     this.flush()
+    const sent = performance.now()
+    const reply = await this.ask({ op: 'begin' }, BEGIN_WAIT_SECONDS)
+    if (reply === null || 'errno' in reply.head) return false
+    this.trip = (performance.now() - sent) / 1000
+    return true
+  }
+
+  /**
+   * Read the machine's upper layer at `path`: what it holds there (`stat`),
+   * a page of a folder (`list`), or a chunk of a file (`read`). Mirrors
+   * Python's `read_upper`.
+   *
+   * @param args `cursor`, `pin`, `offset`, `size`.
+   * @throws the errno the client answered, ENOTSUP when this prefix keeps no
+   *   upper layer, EIO when the client did not answer or answered without a
+   *   state.
+   */
+  async readUpper(
+    what: 'stat' | 'list' | 'read',
+    path: string,
+    args: Record<string, unknown> = {},
+  ): Promise<Frame> {
+    const fail = (code: string, message: string): Error =>
+      Object.assign(new Error(`${path}: ${message}`), { code })
+    if (this.served?.upper === undefined || this.served.upper === null) {
+      throw fail('ENOTSUP', 'no upper layer')
+    }
+    const reply = await this.ask({ op: 'read_upper', what, path, ...args }, READ_UPPER_WAIT_SECONDS)
+    if (reply === null) throw fail('EIO', 'the machine did not answer')
+    const code = reply.head.errno
+    if (typeof code === 'string') throw fail(code, code)
+    if (typeof reply.head.state !== 'string') throw fail('EIO', 'the machine answered no state')
+    return reply
+  }
+
+  /**
+   * Send the client a request of the host's under the next `hid` and wait up
+   * to `wait` seconds for its reply: null when none came in time or the pipe
+   * ended first. Mirrors Python's `_ask`.
+   */
+  private async ask(head: Head, wait: number): Promise<Frame | null> {
+    if (this.ended || this.writer === null) return null
     this.hid += 1
     const hid = this.hid
     let timer: ReturnType<typeof setTimeout> | undefined
-    const sent = performance.now()
-    const confirmed = await new Promise<boolean>((resolve) => {
-      this.acks.set(hid, resolve)
+    const reply = await new Promise<Frame | null>((resolve) => {
+      this.pending.set(hid, resolve)
       timer = setTimeout(() => {
-        if (this.acks.delete(hid)) resolve(false)
-      }, BEGIN_WAIT_SECONDS * 1000)
-      this.send({ hid, op: 'begin' })
+        if (this.pending.delete(hid)) resolve(null)
+      }, wait * 1000)
+      this.send({ hid, ...head })
     })
     clearTimeout(timer)
-    if (confirmed) this.trip = (performance.now() - sent) / 1000
-    return confirmed
+    return reply
   }
 
   /**
@@ -378,8 +424,9 @@ export class FsprotoServer {
   private take(frame: Frame): void {
     const hid = num(frame.head.hid)
     if (hid !== null) {
-      this.acks.get(hid)?.(true)
-      this.acks.delete(hid)
+      const waiting = Number.isInteger(hid) ? this.pending.get(hid) : undefined
+      this.pending.delete(hid)
+      waiting?.(frame)
       return
     }
     const id = num(frame.head.id)
@@ -472,9 +519,10 @@ export class FsprotoServer {
    */
   private async framed(frame: Frame, id: number): Promise<Uint8Array> {
     let answer: [Head, Uint8Array] = [{}, EMPTY]
+    const upper = this.served?.upper !== undefined && this.served.upper !== null
     try {
       await this.run(async () => {
-        answer = await this.answer(frame)
+        answer = upper ? await runLowerOnly(() => this.answer(frame)) : await this.answer(frame)
       })
       return bounded({ ...answer[0], id }, answer[1])
     } catch (err) {
@@ -502,12 +550,22 @@ export class FsprotoServer {
 
   /**
    * The reply to `hello`: the protocol, that attributes carry `x`
-   * (`wired`), and the read-ahead the served prefix sets. Mirrors Python's
-   * `_hello`.
+   * (`wired`), the read-ahead the served prefix sets, and the upper layer a
+   * `sync: never` prefix's client keeps, refused as ENOTSUP to a client that
+   * cannot keep one. Mirrors Python's `_hello`.
    */
-  private hello(): Head {
+  private hello(h: Head): Head {
     const head: Head = { proto: FSPROTO_VERSION, xattrs: true }
     const served = this.served
+    if (served?.upper !== undefined && served.upper !== null) {
+      if (!Array.isArray(h.caps) || !h.caps.includes('upper')) {
+        throw Object.assign(
+          new Error(`${served.prefix}: sync: never needs a mirage-fuse that keeps an upper layer`),
+          { code: 'ENOTSUP' },
+        )
+      }
+      head.upper = { dir: served.upper.dir }
+    }
     if (served?.readAhead !== undefined && served.readAhead !== null)
       head.read_ahead = served.readAhead
     if (served?.readAheadTotal !== undefined && served.readAheadTotal !== null) {
@@ -600,9 +658,17 @@ export class FsprotoServer {
     const core = this.core
     const path = workspacePath(h.path)
     if ('path' in h) this.inside(path)
+    if (h.op === 'hello') return [this.hello(h), EMPTY]
+    const upper = this.served?.upper ?? null
+    if (upper !== null) {
+      const writes = h.write === true || h.truncate === true || h.append === true
+      if (typeof h.op !== 'string' || !FSPROTO_LOWER_OPS.has(h.op) || (h.op === 'open' && writes)) {
+        throw erofs(path)
+      }
+      if (h.op === 'bind') return [this.bind(h), EMPTY]
+      if (h.op === 'dirty') return [this.dirty(h), EMPTY]
+    }
     switch (h.op) {
-      case 'hello':
-        return [this.hello(), EMPTY]
       case 'getattr': {
         const fd = num(h.fh)
         if (fd === null)
@@ -795,6 +861,50 @@ export class FsprotoServer {
       return true
     } catch (err) {
       if ((classify(err) ?? messageCondition(err)) === 'ENOENT') return false
+      throw err
+    }
+  }
+
+  /**
+   * Bind the client's upper layer: the epoch its markers carry and the paths
+   * already recorded as changed. Mirrors Python's `_bind`.
+   */
+  private bind(h: Head): Head {
+    const served = this.served
+    if (served?.upper === undefined || served.upper === null) throw erofs(served?.prefix ?? '/')
+    const incarnation = h.incarnation
+    if (typeof incarnation !== 'string' || incarnation === '') {
+      throw Object.assign(new Error(`${served.prefix}: bind names no layer`), { code: 'EINVAL' })
+    }
+    const [epoch, covered] = served.upper.changes.bind(
+      served.machine,
+      incarnation,
+      h.nonempty === true,
+    )
+    return { epoch, covered }
+  }
+
+  /**
+   * Record the paths the client is about to change, before it changes them.
+   * Mirrors Python's `_dirty`.
+   */
+  private dirty(h: Head): Head {
+    const served = this.served
+    if (served?.upper === undefined || served.upper === null) throw erofs(served?.prefix ?? '/')
+    const epoch = num(h.epoch)
+    if (epoch === null || !Array.isArray(h.paths)) {
+      throw Object.assign(new Error(`${served.prefix}: dirty names no epoch or paths`), {
+        code: 'EINVAL',
+      })
+    }
+    const named = (h.paths as unknown[]).map((p) => this.inside(workspacePath(p)))
+    try {
+      const covered = served.upper.changes.dirty(served.machine, Math.trunc(epoch), named)
+      return { epoch: Math.trunc(epoch), covered }
+    } catch (err) {
+      // ESTALE is outside the shared condition vocabulary; the client
+      // rebinds on it, so it goes back by name.
+      if ((err as { code?: unknown }).code === 'ESTALE') return { errno: 'ESTALE' }
       throw err
     }
   }

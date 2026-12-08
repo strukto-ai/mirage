@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { MachineChanges } from '../../machine/sync/upper.ts'
 import { shellVoice } from '../../shell/voice.ts'
 import type { Accessor } from '../../accessor/base.ts'
 import { RAMAccessor } from '../../accessor/ram.ts'
@@ -487,6 +488,11 @@ export class MountEntry {
   readonly inheritsIndex: boolean
   readonly vfsRef: string | null
   readonly sync: MountSyncConfig | null
+  /**
+   * The paths machines changed under a `sync: never` mount, which host calls
+   * must not read past or write over.
+   */
+  readonly machineChanges: MachineChanges | null
   readonly activity = new Activity()
   retiring = false
   beforeUse: (() => Promise<void>) | null = null
@@ -592,6 +598,7 @@ export class MountEntry {
     this.inheritsIndex = init.inheritsIndex ?? false
     this.vfsRef = init.vfsRef ?? null
     this.sync = init.sync ?? null
+    this.machineChanges = this.sync?.mode === 'never' ? new MachineChanges(this.prefix) : null
   }
 
   /** Whether this mount answers the op `name`. */

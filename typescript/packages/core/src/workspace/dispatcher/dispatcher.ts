@@ -2244,6 +2244,17 @@ export class Dispatcher {
    * removed under a linked directory lands in the directory the link
    * names. Mirrors Python's Dispatcher._walk.
    */
+  /**
+   * Refuse a host call at a path a machine changed under a `sync: never`
+   * mount, or above or below one: only the machine holds it now. The
+   * machine's own client reading the store is let through.
+   * @param virtual the walked path.
+   * @throws DirtyOnMachineError a machine changed it.
+   */
+  private refuseMachineChanged(virtual: string): void {
+    this.namespace.tryMountFor(virtual)?.machineChanges?.check(virtual)
+  }
+
   private async walk(
     name: string,
     path: PathSpec,
@@ -2303,6 +2314,9 @@ export class Dispatcher {
     const walked = (slots.get(WHICH_PATH) ?? [path])[1] ?? path
     const walkedDst = typedDst === null ? null : ((slots.get(WHICH_DST) ?? [])[1] ?? typedDst)
     if (walkedDst !== null) args = [walkedDst, ...(args ?? []).slice(1)]
+    for (const checked of [walked, walkedDst]) {
+      if (checked !== null) this.refuseMachineChanged(checked.virtual)
+    }
     return {
       name,
       path: walked,

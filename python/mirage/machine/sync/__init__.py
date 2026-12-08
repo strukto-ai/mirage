@@ -17,7 +17,10 @@ from mirage.utils.loader import lazy_exports
 
 if TYPE_CHECKING:
     from mirage.machine.sync.config import check_mount_sync
-    from mirage.machine.sync.errors import SyncModeNotImplementedError
+    from mirage.machine.sync.errors import (
+        DirtyOnMachineError,
+        SyncModeNotImplementedError,
+    )
     from mirage.machine.sync.types import (
         MountSyncConfig,
         MountSyncInput,
@@ -27,7 +30,10 @@ if TYPE_CHECKING:
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.machine.sync.config": ("check_mount_sync",),
-    "mirage.machine.sync.errors": ("SyncModeNotImplementedError",),
+    "mirage.machine.sync.errors": (
+        "DirtyOnMachineError",
+        "SyncModeNotImplementedError",
+    ),
     "mirage.machine.sync.types": (
         "MountSyncConfig",
         "MountSyncInput",
@@ -37,6 +43,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
 }
 
 __all__ = [
+    "DirtyOnMachineError",
     "MountSyncConfig",
     "MountSyncInput",
     "MountSyncMode",
