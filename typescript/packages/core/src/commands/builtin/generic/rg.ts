@@ -547,7 +547,10 @@ export async function rgGeneric(
     }
     const [first = STDIN_OPERAND] = paths
     const mounts = mountsOf(ctx)
-    const rd = mountParentReaddir((p: string) => readdir(toPathspec(p)), mounts, mountRoot(ctx))
+    // Named operands use the dispatcher's listing errors. Only the walk
+    // wrapper can answer empty for a separately searched mount.
+    const operandReaddir = (p: string): Promise<string[]> => readdir(toPathspec(p))
+    const rd = mountParentReaddir(operandReaddir, mounts, mountRoot(ctx))
     const st = mountParentStat((p: string) => stat(toPathspec(p)), mounts)
     if (
       pat !== null &&
@@ -557,7 +560,7 @@ export async function rgGeneric(
       f.searchZip !== true &&
       (f.pre ?? null) === null
     ) {
-      const single = await searchSingle(first, pat, f, st, rd, stream, ctx.signal)
+      const single = await searchSingle(first, pat, f, st, operandReaddir, stream, ctx.signal)
       if (single !== null) return await noted(owned(pat, single), notes, f)
     }
     const warnings: string[] = []
@@ -588,6 +591,7 @@ export async function rgGeneric(
       stopped,
       ignoreReader(ctx.vfs, ctx.scopeRoot),
       notes,
+      operandReaddir,
     )
     if (f.sort !== null && f.sort !== 'none' && !(f.sort === 'path' && !f.sortReverse)) {
       const listed: Haystack[] = []
@@ -901,6 +905,7 @@ export async function* haystacks(
   stopped: ReadonlySet<string>,
   reader: IgnoreReader | null = null,
   notes: string[] | null = null,
+  operandReaddir: (path: string) => Promise<string[]> = rd,
 ): AsyncGenerator<Haystack> {
   // ripgrep holds one path that is not a directory to one thread, as it
   // does -j1 and a sort; every other line runs its parallel walker.
@@ -912,11 +917,13 @@ export async function* haystacks(
   // before the rest (14.1.1).
   const ahead: ([FileStat | null, boolean] | null)[] | null = parallel ? [] : null
   if (ahead !== null) {
-    for (const p of paths) ahead.push(await lookedUp(p, st, rd, warnings, several))
+    for (const p of paths) ahead.push(await lookedUp(p, st, operandReaddir, warnings, several))
   }
   for (const [index, p] of paths.entries()) {
     const entry =
-      ahead === null ? await lookedUp(p, st, rd, warnings, several) : (ahead[index] ?? null)
+      ahead === null
+        ? await lookedUp(p, st, operandReaddir, warnings, several)
+        : (ahead[index] ?? null)
     if (entry === null) continue
     const [s, isDir] = entry
     if (isStdin(p)) {

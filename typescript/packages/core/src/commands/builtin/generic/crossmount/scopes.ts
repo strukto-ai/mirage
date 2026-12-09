@@ -67,18 +67,22 @@ export async function* ownedScopes(
   try {
     const [info] = await dispatch('stat', path, [], { nofollow: true })
     let stat = info as FileStat
-    const spelling = path
+    let target: string | null = null
     if (followLinks && stat.type === FileType.SYMLINK) {
       const links = linkView(vfs)
       if (links !== undefined) {
         const resolver = new LinkResolver(links, dispatch, '/')
-        const target = resolver.target(path.virtual)
+        target = resolver.target(path.virtual)
         stat = await resolver.stat(target)
-        const { virtual, directory, vfsPath } = PathSpec.fromStrPath(target)
-        path = new PathSpec({ virtual, directory, vfsPath, rawPath: path.rawPath })
       }
     }
-    if (walked && !admit(spelling, stat)) return
+    if (walked && !admit(path, stat)) return
+    if (target !== null) {
+      // Rewriting the operand would otherwise drop the link from admission.
+      await dispatch('stat', path, [], { admit_only: true })
+      const { virtual, directory, vfsPath } = PathSpec.fromStrPath(target)
+      path = new PathSpec({ virtual, directory, vfsPath, rawPath: path.rawPath })
+    }
     if (followLinks && stat.type === FileType.DIRECTORY && ancestors.includes(path.virtual)) {
       yield { path, walked, warning: `grep: ${path.rawPath}: warning: recursive directory loop\n` }
       return

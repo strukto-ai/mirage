@@ -728,9 +728,13 @@ async def rg_generic(
         paths = [STDIN_OPERAND]
 
     mounts = mounts_of(ctx)
-    rd = mount_parent_readdir(
-        lambda path: readdir(to_pathspec(path)), mounts, mount_root(ctx)
-    )
+
+    # Named operands use the dispatcher's listing errors. Only the walk
+    # wrapper can answer empty for a separately searched mount.
+    async def operand_readdir(path: str) -> list[str]:
+        return await readdir(to_pathspec(path))
+
+    rd = mount_parent_readdir(operand_readdir, mounts, mount_root(ctx))
     st = mount_parent_stat(lambda path: stat(to_pathspec(path)), mounts)
 
     if (
@@ -738,7 +742,9 @@ async def rg_generic(
         and len(paths) == 1
         and not (f.stats or f.json or f.search_zip or f.pre)
     ):
-        single = await _search_single(paths[0], pat, f, st, rd, operand_stream)
+        single = await _search_single(
+            paths[0], pat, f, st, operand_readdir, operand_stream
+        )
         if single is not None:
             return await _noted(single, notes, f)
 
@@ -774,6 +780,7 @@ async def rg_generic(
         stopped,
         ignore_reader(ctx.vfs, ctx.scope_root),
         notes,
+        operand_readdir=operand_readdir,
     )
     if f.sort not in (None, "none") and not (
         f.sort == "path" and not f.sort_reverse
@@ -1142,6 +1149,8 @@ async def haystacks(
     stopped: set[str],
     reader: IgnoreReader | None = None,
     notes: list[str] | None = None,
+    *,
+    operand_readdir: Callable[[str], Awaitable[list[str]]] | None = None,
 ) -> AsyncIterator[Haystack]:
     """Every input the line searches, in order: a stdin operand, a named
     file as itself whatever the filters say, and a directory walked.
@@ -1165,17 +1174,20 @@ async def haystacks(
             it meets, None to read none.
         notes (list[str] | None): collects a walked directory's
             ignore-file lines that do not compile; None logs them.
+        operand_readdir (Callable | None): the explicit operand probe before
+            the walk applies mount boundaries. None uses ``rd``.
     """
     # ripgrep holds one path that is not a directory to one thread, as it
     # does -j1 and a sort; every other line runs its parallel walker.
     parallel = runs_parallel(f)
     several = parallel and len(paths) > 1
+    probe = operand_readdir if operand_readdir is not None else rd
     # The parallel walker looks every operand up before it searches any, so
     # one that is not there is reported even when the output's reader
     # stops early; the one-thread walker reaches each in turn, and stops at
     # a closed pipe before the rest (14.1.1).
     ahead = (
-        [await _looked_up(p, st, rd, warnings, several) for p in paths]
+        [await _looked_up(p, st, probe, warnings, several) for p in paths]
         if parallel
         else None
     )
@@ -1184,7 +1196,7 @@ async def haystacks(
         entry = (
             ahead[index]
             if ahead is not None
-            else await _looked_up(p, st, rd, warnings, several)
+            else await _looked_up(p, st, probe, warnings, several)
         )
         if entry is None:
             continue

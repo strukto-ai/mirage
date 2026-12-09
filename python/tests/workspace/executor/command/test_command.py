@@ -409,6 +409,32 @@ async def test_a_mounts_own_egrep_runs_ahead_of_the_wrapper():
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_fgrep_composes_recursive_targets_on_visible_mounts():
+    ws = Workspace(
+        {"/scratch": RAMVFS(), "/vault": RAMVFS()}, mode=MountMode.WRITE
+    )
+    try:
+        await ws.shell(
+            "printf 'x.y\\n' > /scratch/secret.txt; "
+            "printf 'xay\\n' > /scratch/wild.txt; "
+            "printf 'x.y\\n' > /vault/match.txt"
+        )
+        ws.create_session(
+            "filtered", profile={"paths": {"hide": ["/scratch/secret.txt"]}}
+        )
+        result = await ws.shell(
+            "fgrep -rl x.y /scratch /vault", session_id="filtered"
+        )
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            0,
+            b"/vault/match.txt\n",
+            b"",
+        )
+    finally:
+        await ws.close()
+
+
 # egrep -r walks as grep -r does, so a child mount's rule on egrep speaks
 # on the ancestor operand.
 @pytest.mark.asyncio

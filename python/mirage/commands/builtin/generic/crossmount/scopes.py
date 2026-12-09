@@ -99,18 +99,21 @@ async def owned_scopes(
     try:
         info, _ = await dispatch("stat", path, nofollow=True)
         info = cast(FileStat, info)
-        spelling = path
+        target = None
         if follow_links and info.type == FileType.SYMLINK:
             links = link_view(vfs)
             if links is not None:
                 resolver = LinkResolver(links, dispatch, "/")
                 target = resolver.target(path.virtual)
                 info = await resolver.stat(target)
-                path = replace(
-                    PathSpec.from_str_path(target), raw_path=path.raw_path
-                )
-        if walked and not admit(spelling, info):
+        if walked and not admit(path, info):
             return
+        if target is not None:
+            # Rewriting the operand would otherwise drop the link from admission.
+            await dispatch("stat", path, admit_only=True)
+            path = replace(
+                PathSpec.from_str_path(target), raw_path=path.raw_path
+            )
         if (
             follow_links
             and info.type == FileType.DIRECTORY

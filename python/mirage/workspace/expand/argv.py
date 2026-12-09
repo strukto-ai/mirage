@@ -256,7 +256,11 @@ async def expand_argv(
     ):
         # A wrapper's words are the program's it runs.
         runs = runs_as(name, registry)
-        flat_search = runs == name and is_search_command(name) and not program
+        flat_search = (
+            consumer is Consumer.MOUNT
+            and is_search_command(runs)
+            and not program
+        )
         grammar = await spec_for_command(
             runs,
             registry,

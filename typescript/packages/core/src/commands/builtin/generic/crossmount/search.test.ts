@@ -18,6 +18,7 @@ import { command as registerCommand } from '../../../config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
+import { SessionProfile } from '../../../../policy/profile.ts'
 import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -221,3 +222,32 @@ it.each([
     }
   },
 )
+
+it('admits a followed grep link by its original path', async () => {
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const setup = await ws.shell(
+      'mkdir /a/dir; echo match > /b/source; ln -s /b/source /a/dir/allowed; ln -s /b/source /a/dir/blocked',
+    )
+    expect(setup.exitCode).toBe(0)
+    const session = await ws.session('restricted', {
+      permissions: SessionProfile({
+        commands: { '*': { decision: 'deny', paths: ['/a/dir/blocked'] } },
+      }),
+    })
+    const refused = await session.shell('grep -R match /a/dir')
+    expect([refused.exitCode, refused.stdoutText, refused.stderrText]).toEqual([
+      2,
+      '/a/dir/allowed:match\n',
+      'grep: /a/dir/blocked: Permission denied\n',
+    ])
+    const excluded = await session.shell('grep -R --exclude=blocked match /a/dir')
+    expect([excluded.exitCode, excluded.stdoutText, excluded.stderrText]).toEqual([
+      0,
+      '/a/dir/allowed:match\n',
+      '',
+    ])
+  } finally {
+    await ws.close()
+  }
+})

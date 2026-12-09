@@ -219,3 +219,42 @@ async def test_composed_search_checks_filetypes_in_a_native_directory(
         assert native == ["/b/dir/a-first"] and not private
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_grep_admits_a_followed_link_by_its_original_path():
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        setup = await ws.shell(
+            "mkdir /a/dir; echo match > /b/source; "
+            "ln -s /b/source /a/dir/allowed; ln -s /b/source /a/dir/blocked"
+        )
+        assert setup.exit_code == 0
+        session = await ws.session(
+            "restricted",
+            permissions={
+                "commands": {
+                    "*": {"decision": "deny", "paths": ["/a/dir/blocked"]}
+                }
+            },
+        )
+        refused = await session.shell("grep -R match /a/dir")
+        assert (refused.exit_code, refused.stdout, refused.stderr) == (
+            2,
+            b"/a/dir/allowed:match\n",
+            b"grep: /a/dir/blocked: Permission denied\n",
+        )
+        excluded = await session.shell(
+            "grep -R --exclude=blocked match /a/dir"
+        )
+        assert (
+            excluded.exit_code,
+            excluded.stdout,
+            excluded.stderr or b"",
+        ) == (
+            0,
+            b"/a/dir/allowed:match\n",
+            b"",
+        )
+    finally:
+        await ws.close()

@@ -629,8 +629,10 @@ async def gate(
             access=session_access(session),
         )
         search_spec = grammar.spec
-    private_search = search_spec is not None and not is_builtin_grammar(
-        name, search_spec
+    private_search = (
+        is_search_command(name)
+        and search_spec is not None
+        and not is_builtin_grammar(name, search_spec)
     )
     reading = read_line(
         registry, name, args, operands, session.cwd, env, search_spec
