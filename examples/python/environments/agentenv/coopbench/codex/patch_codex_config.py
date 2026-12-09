@@ -27,6 +27,8 @@ WRITE = (
                     "startup_timeout_sec": 60,
                     "required": True,
                 }
+            else:
+                Path("/home/agent/env_gateway").write_text(info["url"])
 """,
 )
 ROLE = (
@@ -43,7 +45,9 @@ def patch(path: Path) -> None:
     """Give the benchmark's Codex agent the SDK's ``peer_agents`` tools
     and no other MCP server. The company is reached through the acting
     user's Mirage workspace (``environments.toml``), so the env
-    gateway's MCP server is left out. ``peer_agents`` is written as a
+    gateway's MCP server is left out; its address is kept in
+    ``/home/agent/env_gateway``, which ``netjoin.py`` matches the agent
+    to its own task's vfs env by. ``peer_agents`` is written as a
     streamable HTTP server on the agent's own port: Codex reaches it
     from inside its binary, where an ``mcp-remote`` stdio shim would
     need a local environment, which this agent doesn't have.

@@ -14,7 +14,8 @@
 
 from pathlib import Path
 
-from bundle import HOST_ALIAS, host_key
+import pytest
+from bundle import DRIVE_SERVER, HOST_ALIAS, MAIL_MODULES, host_key, mail
 
 
 def test_the_agent_trusts_the_vfs_envs_host_key_and_no_other(
@@ -32,3 +33,32 @@ def test_the_agent_trusts_the_vfs_envs_host_key_and_no_other(
         f"{HOST_ALIAS} {kind} {body}\n"
     )
     assert kind == "ssh-ed25519"
+
+
+def test_the_drive_env_gets_the_benchmarks_own_delivery_into_gmail(
+    tmp_path: Path,
+) -> None:
+    server = tmp_path / "envs" / DRIVE_SERVER
+    for module in (*MAIL_MODULES, "gdrive/gdrive_service.py"):
+        (server / module).parent.mkdir(parents=True, exist_ok=True)
+        (server / module).write_text(f"# {module}\n")
+    drive = tmp_path / "envs" / "mirage-gdrive"
+
+    mail(tmp_path, drive)
+
+    package = drive / "mocks" / "benchmark"
+    for module in MAIL_MODULES:
+        assert (package / module).read_text() == f"# {module}\n"
+    assert (package / "__init__.py").exists()
+    assert (package / "gsuite" / "__init__.py").exists()
+    assert (package / "BaseService" / "__init__.py").exists()
+    assert not (package / "gdrive").exists()
+
+
+def test_a_drive_server_that_moved_its_delivery_is_refused(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "envs" / DRIVE_SERVER).mkdir(parents=True)
+
+    with pytest.raises(ValueError, match="no longer has gsuite/mail.py"):
+        mail(tmp_path, tmp_path / "envs" / "mirage-gdrive")

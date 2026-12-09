@@ -11,6 +11,7 @@ dependencies = [
   "pydantic-settings",
   "pypdf==7.1.1",
   "python-frontmatter",
+  "sqlalchemy[asyncio]>=2.0",
 ]
 
 [dependency-groups]

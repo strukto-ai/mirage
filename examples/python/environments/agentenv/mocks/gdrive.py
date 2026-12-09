@@ -20,14 +20,26 @@ import json
 import zipfile
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
-from datetime import datetime
+from datetime import datetime, timezone
 
+import anyio
+import httpx
+import uvicorn
 from agentenv_protocol import environment_card, tool
+from constants import LOAD_SECONDS
 from mocks import roster
 from mocks.google import DOC, FILE, SHEET, Google, cells, quoted
 from mocks.mock import Mock
+from mocks.notice import Notices, Share
+from mocks.proxy import Proxy, QuietServer
 from pypdf import PdfReader
+from services import MOCK_PORT
 
+# Where the mock itself listens, on this env's own loopback: every caller
+# reaches it at MOCK_PORT, through the proxy that emails a share.
+PROXIED_PORT = 8091
+# The role the mock grants a share that names none.
+DEFAULT_ROLE = "reader"
 FOLDER = "application/vnd.google-apps.folder"
 PDF = "application/pdf"
 # What the MIME type of a file of Google's own kinds starts with.
@@ -153,6 +165,7 @@ class GDrive(Google):
         self.texts: dict[str, tuple[str, str]] = {}
         self.lengths: dict[str, int] = {}
         self.root: str | None = None
+        self.notices = Notices.opened()
 
     async def ready(self) -> None:
         """Learn the ID the mock gives the top of My Drive, which the
@@ -298,13 +311,23 @@ class GDrive(Google):
             else None,
             "starred": True if file.get("starred") else None,
             "ownedByMe": file.get("ownedByMe"),
-            "webViewLink": seeded.get("web_view_link")
-            if seeded
-            else file.get("webViewLink"),
+            "webViewLink": self.link(file),
             "iconLink": seeded.get("icon_link") if seeded else None,
             "description": file.get("description") or None,
         }
         return {k: v for k, v in row.items() if v is not None}
+
+    def link(self, file: dict) -> str | None:
+        """A file's link: the one the benchmark's data gives a file it
+        holds, else the mock's.
+
+        Args:
+            file (dict): the file as Drive's API answers it.
+        """
+        seeded = self.published.get(file["id"])
+        return (
+            seeded.get("web_view_link") if seeded else file.get("webViewLink")
+        )
 
     @classmethod
     def accounts(cls, data: dict) -> Iterator[str]:
@@ -319,8 +342,100 @@ class GDrive(Google):
 
     @classmethod
     def running(cls) -> AbstractContextManager[Mock]:
-        """The mock that Docs and Sheets use too."""
-        return Mock.spawn("gws", {})
+        """The mock that Docs and Sheets use too, behind the proxy
+        ``serve`` runs at its address."""
+        return Mock.spawn(
+            "gws",
+            {},
+            port=PROXIED_PORT,
+            host="127.0.0.1",
+            via=f"http://127.0.0.1:{MOCK_PORT}",
+        )
+
+    def serve(self, transport: str = "streamable-http") -> None:
+        """Serve the tools, and at the mock's address the proxy every
+        caller of the mock goes through.
+
+        Args:
+            transport (str): the tools' transport; streamable HTTP is
+                the one agent-env serves an env on.
+        """
+        if transport != "streamable-http":
+            raise ValueError(f"the Drive env serves no {transport} transport")
+        if self.mcp is None:
+            self.create_app()
+        anyio.run(self.serving)
+
+    async def serving(self) -> None:
+        """Run the proxy beside the tools' server until that server
+        stops, as it does on SIGTERM."""
+        upstream = httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{PROXIED_PORT}", timeout=LOAD_SECONDS
+        )
+        proxy = QuietServer(
+            uvicorn.Config(
+                Proxy(upstream, self.shared),
+                host="0.0.0.0",
+                port=MOCK_PORT,
+                lifespan="off",
+                log_level="warning",
+            )
+        )
+        async with upstream, anyio.create_task_group() as group:
+            group.start_soon(proxy.serve)
+            await self.mcp.run_streamable_http_async()
+            proxy.should_exit = True
+
+    async def shared(
+        self,
+        authorization: str,
+        file_id: str,
+        permission: dict,
+        params: dict[str, str],
+    ) -> None:
+        """Email the person or group a file was shared with, as Drive
+        does unless the share said not to (``sendNotificationEmail``
+        false). An ownership transfer sends none here, nor does a share
+        with a domain or with anyone, which names no one.
+
+        Args:
+            authorization (str): the share's Authorization, its key
+                naming who shared.
+            file_id (str): the shared file.
+            permission (dict): the permission the share asked for, as
+                the mock made it.
+            params (dict[str, str]): the share's query.
+        """
+        grantee = permission.get("emailAddress")
+        if self.notices is None or not grantee:
+            return
+        if permission.get("type") not in ("user", "group"):
+            return
+        if permission.get("role") == "owner":
+            return
+        if params.get("sendNotificationEmail", "").lower() == "false":
+            return
+        answer = await self.mock.http.get(
+            f"/drive/v3/files/{file_id}",
+            params={"fields": "id,name,mimeType,webViewLink"},
+            headers={"Authorization": authorization},
+        )
+        answer.raise_for_status()
+        file = answer.json()
+        now = await self.clock.now()
+        at = datetime.fromisoformat(now) if now else datetime.now(timezone.utc)
+        share = Share(
+            actor=authorization.removeprefix(self.scheme).partition(":")[2],
+            grantee=grantee,
+            role=permission.get("role", DEFAULT_ROLE),
+            title=file["name"],
+            mime_type=file["mimeType"],
+            link=self.link(file) or file["webViewLink"],
+            note=params.get("emailMessage") or None,
+        )
+        await self.notices.deliver(
+            share, at.astimezone(timezone.utc).replace(microsecond=0)
+        )
 
     @staticmethod
     def parse(file: bytes) -> dict:
@@ -683,17 +798,23 @@ class GDrive(Google):
         sendNotificationEmail: bool | None = None,
     ) -> dict:
         """Share a file with a person (emailAddress), a domain or anyone,
-        as reader, commenter, writer or owner. No email is sent."""
+        as reader, commenter, writer or owner. A person or group shared
+        with gets Drive's email unless sendNotificationEmail is false."""
         body = {
             "role": role,
             "type": type,
             "emailAddress": emailAddress,
             "domain": domain,
         }
+        params = {"fields": "id,type,role,emailAddress,domain"}
+        if sendNotificationEmail is not None:
+            params["sendNotificationEmail"] = str(
+                sendNotificationEmail
+            ).lower()
         shared = await self.call(
             "POST",
             f"/drive/v3/files/{fileId}/permissions",
             {k: v for k, v in body.items() if v},
-            {"fields": "id,type,role,emailAddress,domain"},
+            params,
         )
         return {**shared, "file": await self.file(fileId)}

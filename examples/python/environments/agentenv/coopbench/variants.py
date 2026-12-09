@@ -14,6 +14,7 @@
 
 import copy
 import json
+import tomllib
 from pathlib import Path
 
 PROMPT = (
@@ -35,6 +36,9 @@ DOCUMENTS = (
     "/SKILL.md; the virtual filesystem layout of this workspace is in /VFS.md."
 )
 SUFFIX = "-vfs"
+# The keys an eval carries that its variant keeps; agent-env's ``id``
+# names one eval, so a copy can't share it.
+EVAL_KEYS = ("tasks", "type")
 
 
 def prompt(text: str) -> str:
@@ -101,3 +105,35 @@ def write_variants(tasks: Path) -> list[str]:
         written = json.dumps(variant(steps), indent=1)
         (tasks / f"{name}{SUFFIX}.json").write_text(written)
     return names
+
+
+def write_eval_variants(evals: Path, names: list[str]) -> list[str]:
+    """Write each eval beside it as ``<eval>-vfs.toml``, running the
+    variants of its tasks, so ``--eval public-vfs`` runs them all as
+    ``--eval public`` runs the published ones. An eval naming a task with
+    no variant, or with an ``id`` of its own, is refused.
+
+    Args:
+        evals (Path): the bundle's ``evals`` folder.
+        names (list[str]): the tasks that have variants.
+    """
+    written = []
+    for path in sorted(evals.glob("*.toml")):
+        if path.stem.endswith(SUFFIX):
+            continue
+        config = tomllib.loads(path.read_text())
+        if set(config) - set(EVAL_KEYS):
+            raise ValueError(f"{path} has keys besides {', '.join(EVAL_KEYS)}")
+        missing = [t for t in config["tasks"] if t not in names]
+        if missing:
+            raise ValueError(f"{path} names tasks with no variant: {missing}")
+        lines = [
+            f"tasks = {json.dumps([t + SUFFIX for t in config['tasks']])}"
+        ]
+        if "type" in config:
+            lines.append(f"type = {json.dumps(config['type'])}")
+        (evals / f"{path.stem}{SUFFIX}.toml").write_text(
+            "\n".join(lines) + "\n"
+        )
+        written.append(f"{path.stem}{SUFFIX}")
+    return written

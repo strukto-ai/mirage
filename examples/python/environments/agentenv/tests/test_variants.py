@@ -12,8 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import tomllib
+from pathlib import Path
+
 import pytest
-from coopbench.variants import DOCUMENTS, PROMPT, TOOLS_NOTE, prompt, variant
+from coopbench.variants import (
+    DOCUMENTS,
+    PROMPT,
+    TOOLS_NOTE,
+    prompt,
+    variant,
+    write_eval_variants,
+)
 
 TASK = "task-coopbench-star-pm-rz-x01"
 PUBLISHED = (
@@ -82,3 +92,34 @@ def test_a_prompt_that_no_longer_names_a_tool_is_refused() -> None:
         ValueError, match="no longer names: gsheets_values_get"
     ):
         prompt(PUBLISHED.replace("gsheets_values_get", "gsheets_read"))
+
+
+def test_each_eval_runs_its_tasks_variants_as_eval_vfs(tmp_path: Path) -> None:
+    (tmp_path / "public.toml").write_text(
+        '# The public tasks.\ntasks = ["rz-a01", "rz-b02"]\ntype = "suite"\n'
+    )
+    (tmp_path / "old-vfs.toml").write_text('tasks = ["rz-a01-vfs"]\n')
+
+    written = write_eval_variants(tmp_path, ["rz-a01", "rz-b02"])
+
+    assert written == ["public-vfs"]
+    assert tomllib.loads((tmp_path / "public-vfs.toml").read_text()) == {
+        "tasks": ["rz-a01-vfs", "rz-b02-vfs"],
+        "type": "suite",
+    }
+
+
+@pytest.mark.parametrize(
+    "eval_text, refusal",
+    [
+        ('tasks = ["rz-a01", "rz-c03"]\n', "no variant: \\['rz-c03'\\]"),
+        ('id = "e1"\ntasks = ["rz-a01"]\n', "keys besides tasks, type"),
+    ],
+)
+def test_an_eval_its_variant_cannot_copy_is_refused(
+    tmp_path: Path, eval_text: str, refusal: str
+) -> None:
+    (tmp_path / "public.toml").write_text(eval_text)
+
+    with pytest.raises(ValueError, match=refusal):
+        write_eval_variants(tmp_path, ["rz-a01"])

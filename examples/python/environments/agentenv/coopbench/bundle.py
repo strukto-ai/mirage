@@ -17,7 +17,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from variants import SUFFIX, write_variants
+from variants import SUFFIX, write_eval_variants, write_variants
 
 EXAMPLE = Path(__file__).resolve().parent.parent
 CODEX = Path(__file__).resolve().parent / "codex"
@@ -39,6 +39,19 @@ SSH_PORT = 2222
 HOST_ALIAS = "mirage-vfs"
 REF_ARG = "ARG MIRAGE_REF=main"
 BESIDE = '"coopbench-star-pm-v2-quickbooks-server",'
+# The benchmark's own delivery of a share into Gmail, from its Drive
+# server, which the Drive env's emails run (mocks/notice.py imports it as
+# ``mocks.benchmark``).
+DRIVE_SERVER = "coopbench-star-pm-v2-gdrive-server"
+MAIL_MODULES = (
+    "gsuite/mail.py",
+    "gsuite/accounts.py",
+    "gsuite/identity.py",
+    "gsuite/notifications.py",
+    "BaseService/base_time.py",
+    "BaseService/workspace_link.py",
+    "BaseService/base_database.py",
+)
 
 
 def fresh(path: Path) -> Path:
@@ -146,6 +159,25 @@ def host_key(vfs: Path, agent_dir: Path) -> None:
     (agent_dir / "known_hosts").write_text(f"{HOST_ALIAS} {kind} {body}\n")
 
 
+def mail(bundle: Path, drive: Path) -> None:
+    """Copy the benchmark's delivery of a share into Gmail from its Drive
+    server into the Drive env, as ``mocks.benchmark``.
+
+    Args:
+        bundle (Path): the bundle.
+        drive (Path): the Drive env's folder.
+    """
+    source = bundle / "envs" / DRIVE_SERVER
+    package = drive / "mocks" / "benchmark"
+    for module in MAIL_MODULES:
+        if not (source / module).is_file():
+            raise ValueError(f"{source} no longer has {module}")
+        (package / module).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source / module, package / module)
+    for folder in (package, package / "gsuite", package / "BaseService"):
+        (folder / "__init__.py").touch()
+
+
 def multi(bundle: Path) -> None:
     """Name the mocks' envs and the vfs env in the multi env, in place
     of the benchmark's six servers they answer as.
@@ -171,8 +203,8 @@ def lay(bundle: Path, ref: str) -> list[str]:
     """Lay this example into a copy of Cooperation Bench's bundle: the
     vfs env with its daemon's SSH server, one env per service on
     Mirage's mocks, the multi env naming them, the ``codex-mirage``
-    agent and each published task's variant. The images build Mirage
-    at ``ref``.
+    agent, and each published task's and eval's variant. The images
+    build Mirage at ``ref``.
 
     Args:
         bundle (Path): the bundle, changed in place.
@@ -197,8 +229,12 @@ def lay(bundle: Path, ref: str) -> list[str]:
     for service in OURS.values():
         mock = env(bundle, f"mirage-{service}", service, "mocks/Dockerfile")
         pinned(mock / "mocks" / "Dockerfile", ref)
+        if service == "gdrive":
+            mail(bundle, mock)
     multi(bundle)
-    return write_variants(bundle / "tasks")
+    tasks = write_variants(bundle / "tasks")
+    write_eval_variants(bundle / "evals", tasks)
+    return tasks
 
 
 def head() -> str:
@@ -223,7 +259,10 @@ def main() -> None:
     )
     args = parser.parse_args()
     tasks = lay(args.bundle, args.ref or head())
-    print(f"{len(tasks)} task variants, each run as <task>{SUFFIX}")
+    print(
+        f"{len(tasks)} task variants, each run as <task>{SUFFIX}, "
+        f"and each eval's as <eval>{SUFFIX}"
+    )
 
 
 if __name__ == "__main__":
