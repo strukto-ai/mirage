@@ -1,0 +1,131 @@
+---
+title: "OpenAI Codex with Your Services"
+sidebarTitle: "OpenAI Codex"
+icon: /images/openai-logo.svg
+description: Give Codex your services, first as a folder on disk over FUSE, then with every command it runs in a workspace of its own over SSH.
+---
+
+Connect Codex to your services, first as a folder, then over SSH. The
+[Codex page](/home/agents/codex) has every setting.
+
+<CodeGroup>
+```bash uv
+uv tool install 'mirage-ai[fuse,ssh]'
+```
+```bash npm
+npm install -g @struktoai/mirage-cli
+```
+</CodeGroup>
+
+## Basic: your services as a folder
+
+When a service holds data, such as a drive, a wiki or a mailbox, mount it as a
+[VFS](/home/setup/vfs). With `backend: fuse` and a
+[FUSE driver](/home/setup/fuse), it is a folder Codex reads like any other.
+Here, Notion ([setup](/home/setup/notion)):
+
+```yaml workspace.yaml
+mounts:
+  /notion:
+    vfs: notion
+    mode: read
+    backend: fuse
+    mountpoint: /tmp/mirage-notion
+    config:
+      api_key: ${NOTION_API_KEY}
+```
+
+```bash
+export NOTION_API_KEY=...
+mirage workspace create workspace.yaml --id demo-fuse
+codex -C /tmp/mirage-notion
+```
+
+Codex searches your Notion pages with `grep`, the same way Notion's own
+search finds them:
+
+```bash
+ls pages
+grep -ril "roadmap" pages | head
+cat pages/Engineering_Wiki__*/page.json
+```
+
+Google Drive, Gmail, GitHub and the rest of the [VFS list](/home/setup/vfs)
+mount the same way.
+
+## Deeper: Codex runs in the workspace over SSH
+
+Over SSH, every command and patch Codex runs goes to a workspace of its own,
+and [command logs](/home/infrastructure/command-logs) record every command.
+
+<Steps>
+  <Step title="Give Codex a workspace">
+    A folder for Codex at `/`. The CLIs are `gh`, `git` and DeepWiki's MCP
+    server as a command ([`cli: mcp`](/home/setup/cli/mcp)):
+
+    ```yaml workspace.yaml
+    mounts:
+      /: { vfs: disk, mode: write, config: { root: /Users/me/agent } }
+    clis:
+      gh:
+        cli: gh
+        machine: in_process
+        config:
+          token: ${GITHUB_TOKEN}
+      git:
+        cli: git
+        machine: in_process
+      deepwiki:
+        cli: mcp
+        machine: in_process
+        config:
+          url: https://mcp.deepwiki.com/mcp
+    ```
+  </Step>
+  <Step title="Create the workspace">
+    ```bash
+    export GITHUB_TOKEN=...
+    mirage workspace create workspace.yaml --id demo
+    ```
+  </Step>
+  <Step title="Point Codex at the workspace">
+    Turn on the daemon's [SSH server](/home/access/ssh#set-up), then:
+
+    ```toml ~/.codex/environments.toml
+    default = "mirage"
+    include_local = false
+
+    [[environments]]
+    id = "mirage"
+    program = "ssh"
+    args = ["-T", "-p", "2222", "demo@127.0.0.1", "-s", "codex-exec"]
+    ```
+  </Step>
+  <Step title="Tell Codex what is there">
+    Write [VFS.md](/home/setup/vfs-md) and [SKILL.md](/home/setup/cli/skill-md)
+    after each create or start, and point Codex at them:
+
+    ```bash
+    mirage workspace vfs-md demo --path /VFS.md
+    mirage workspace skill-md demo --path /SKILL.md
+    ```
+
+    ```markdown ~/.codex/AGENTS.md
+    `/VFS.md` lists the mounted services and `/SKILL.md` the commands for
+    them. Read both with `cat` before using a service.
+    ```
+  </Step>
+  <Step title="Start Codex">
+    ```bash
+    codex -C /
+    ```
+
+    Codex then runs commands such as:
+
+    ```bash
+    git clone https://github.com/strukto-ai/mirage && cd mirage
+    gh issue list --repo strukto-ai/mirage --limit 5
+    deepwiki ask-wiki-question '{"repoName": "strukto-ai/mirage", "question": "How does a command reach a mount?"}'
+    ```
+  </Step>
+</Steps>

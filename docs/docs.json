@@ -106,14 +106,15 @@
               },
               "home/examples/multi-machine-terminal",
               "home/examples/secured-terminal",
-              "home/examples/infra-agnostic-terminal"
+              "home/examples/infra-agnostic-terminal",
+              "home/examples/claude-code",
+              "home/examples/codex"
             ]
           },
           {
             "group": "Agents",
             "pages": [
               "home/agents",
-              "home/agents/service-access",
               {
                 "group": "Coding Agents",
                 "icon": "laptop-code",
@@ -1263,6 +1264,10 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/home/agents/service-access",
+      "destination": "/home/examples/claude-code"
+    },
     {
       "source": "/home/setup/cli/office",
       "destination": "/home/setup/cli/officecli"

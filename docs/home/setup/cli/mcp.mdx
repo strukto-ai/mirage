@@ -11,8 +11,8 @@ flag per argument. To connect an agent to Mirage itself over MCP instead, see
 
 Mirage connects to the server's streamable-HTTP URL and sends one fixed header
 to authenticate. An MCP server that runs as a local program (stdio), or that
-needs each user to sign in, stays in the agent's own MCP settings; see
-[Mounts, CLIs or MCP](/home/agents/service-access).
+needs each user to sign in, stays in the agent's own MCP settings, where
+Mirage's profiles, network rules and command logs do not cover it.
 
 ```yaml workspace.yaml
 mounts:
