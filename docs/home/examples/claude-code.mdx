@@ -69,14 +69,6 @@ With `mirage-bash` as Claude's shell, Claude can also run CLIs, and
         machine: in_process
         config:
           token: ${GITHUB_TOKEN}
-      issues:
-        cli: mcp
-        machine: in_process
-        config:
-          url: https://mcp.example.com/mcp
-          auth:
-            type: bearer
-            token: ${ISSUES_TOKEN}
     ```
 
     Other built-in CLIs ([all of them](/home/setup/clis)):
@@ -93,7 +85,7 @@ With `mirage-bash` as Claude's shell, Claude can also run CLIs, and
   </Step>
   <Step title="Create the workspace">
     ```bash
-    export GITHUB_TOKEN=... ISSUES_TOKEN=...
+    export GITHUB_TOKEN=...
     mirage workspace delete demo-fuse
     mirage workspace create workspace.yaml --id demo
     ```
@@ -131,14 +123,37 @@ With `mirage-bash` as Claude's shell, Claude can also run CLIs, and
   </Step>
 </Steps>
 
-## MCP and the workspace
+## A remote MCP server as a CLI
 
-The `issues` CLI above is a remote MCP server turned into a command with
-[`cli: mcp`](/home/setup/cli/mcp), so its output pipes like any command's:
+With [`cli: mcp`](/home/setup/cli/mcp), a remote MCP server's tools become
+subcommands in the workspace shell. Add it under `clis:` in the workspace
+above, then create the workspace again:
+
+```yaml workspace.yaml
+clis:
+  issues:
+    cli: mcp
+    machine: in_process
+    config:
+      url: https://mcp.example.com/mcp
+      auth:
+        type: bearer
+        token: ${ISSUES_TOKEN}
+```
+
+```bash
+export ISSUES_TOKEN=...
+mirage workspace stop demo
+mirage workspace create workspace.yaml --id demo
+```
+
+Claude runs it like any command, so its output pipes and saves to files:
 
 ```bash
 issues search-issues '{"query": "login bug"}' | grep -i open > /tmp/open-login-bugs.txt
 ```
+
+## Mirage as an MCP server
 
 To give Claude Mirage's own tools over MCP instead of changing its shell:
 
