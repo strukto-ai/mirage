@@ -18,8 +18,12 @@ import WebSocket, { WebSocketServer } from 'ws'
 const logger = { debug: debuglog('mirage') }
 
 /** The server would not open the tunnel. */
+/** The server answered the upgrade with no tunnel: `status` is its HTTP status. */
 export class TunnelRefused extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly status: number | null = null,
+  ) {
     super(message)
     this.name = 'TunnelRefused'
   }
@@ -100,6 +104,7 @@ export async function relaySsh(url: string, headers: Record<string, string>): Pr
         fail(
           new TunnelRefused(
             `the server refused: ${String(res.statusCode)} ${refusalMessage(body)}`,
+            res.statusCode ?? null,
           ),
         )
       })

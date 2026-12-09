@@ -65,6 +65,9 @@ export function shellResponse(
       })
   }
   closed.addEventListener('abort', disconnected, { once: true })
+  // A caller can hang up while the route waits for the workspace's lease,
+  // before this listener: its signal has aborted already and fires no more.
+  if (closed.aborted) disconnected()
   let uploadError: unknown
   void failed.then((error) => {
     uploadError = error

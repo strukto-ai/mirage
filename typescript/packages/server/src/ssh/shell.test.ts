@@ -31,7 +31,8 @@ import {
   type Harness,
   type Run,
 } from './harness.ts'
-import { endsShell, handleChannel } from './shell.ts'
+import { handleChannel } from './shell.ts'
+import { endsShell } from './stream.ts'
 
 afterEach(closeHarnesses)
 

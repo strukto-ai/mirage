@@ -13,22 +13,25 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { spawn } from 'node:child_process'
-import { request } from 'node:http'
+import { STATUS_CODES, type Server as HttpServer, createServer, request } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { Duplex } from 'node:stream'
+import { Duplex, PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import type * as Server from '@struktoai/mirage-server'
 import type { MirageApp } from '@struktoai/mirage-server'
-import ssh2 from 'ssh2'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import ssh2, { type ClientChannel } from 'ssh2'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../tests/fixtures/run_cli.ts'
+import { DaemonClient, DaemonUnreachable } from './client.ts'
+import { proxySsh } from './ssh_http.ts'
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'bin', 'mirage.js')
 const RAM = { config: { mounts: { '/': { vfs: 'ram', mode: 'WRITE' } } } }
 const dirs: string[] = []
+const fronts: HttpServer[] = []
 let server: typeof Server
 
 beforeAll(async () => {
@@ -37,9 +40,59 @@ beforeAll(async () => {
 const apps: MirageApp[] = []
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
+  for (const front of fronts.splice(0)) {
+    front.closeAllConnections()
+    front.close()
+  }
   for (const app of apps.splice(0)) await app.close()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
+
+/**
+ * A server in front of `url` that answers the `/ssh` upgrade `status`, as a
+ * hosted API without SSH does, and passes every other request on, but for
+ * those `drop` names, whose connection it drops.
+ */
+async function front(
+  url: string,
+  status: number,
+  drop = (_path: string) => false,
+): Promise<string> {
+  const target = new URL(url)
+  const http = createServer((req, res) => {
+    if (drop(req.url ?? '')) {
+      req.socket.destroy()
+      return
+    }
+    const onward = request(
+      {
+        host: target.hostname,
+        port: target.port,
+        path: req.url,
+        method: req.method,
+        headers: req.headers,
+      },
+      (answer) => {
+        res.writeHead(answer.statusCode ?? 502, answer.headers)
+        answer.pipe(res)
+      },
+    )
+    // A caller that drops its request drops it on the server too, as a proxy does.
+    res.on('close', () => {
+      onward.destroy()
+    })
+    req.pipe(onward)
+  })
+  http.on('upgrade', (_req, socket: Duplex) => {
+    socket.end(
+      `HTTP/1.1 ${String(status)} ${STATUS_CODES[status] ?? ''}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`,
+    )
+  })
+  fronts.push(http)
+  await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+  return `http://127.0.0.1:${String((http.address() as AddressInfo).port)}`
+}
 
 async function serving(): Promise<{ app: MirageApp; url: string; home: string }> {
   const dir = mkdtempSync(join(tmpdir(), 'mirage-ssh-proxy-'))
@@ -111,6 +164,83 @@ describe('mirage ssh-proxy', () => {
     })
     expect(code).toBe(1)
     expect(stderr).toContain('ssh-proxy: the server refused: 404')
+  })
+})
+
+describe('mirage ssh-proxy, where the server carries no SSH', () => {
+  const daemon = (url: string): DaemonClient =>
+    new DaemonClient({ context: 'default', url, authToken: '', idleGraceSeconds: 0 })
+
+  const sessions = async (app: MirageApp): Promise<number> =>
+    (await app.inject({ method: 'GET', url: '/v1/workspaces/w/sessions' })).json<{
+      items: unknown[]
+    }>().items.length
+
+  it('serves SSH itself over the API, and on SIGHUP ends once each line is stopped', async () => {
+    const { app, url, home } = await serving()
+    vi.stubEnv('MIRAGE_HOME', home)
+    await app.inject({ method: 'POST', url: '/v1/workspaces', payload: { ...RAM, id: 'w' } })
+    const before = await sessions(app)
+    const there = new PassThrough()
+    const back = new PassThrough()
+    const proxied = proxySsh(
+      daemon(await front(url, 501)),
+      'w',
+      Duplex.from({ readable: there, writable: back }),
+    )
+    const client = new ssh2.Client()
+    try {
+      await new Promise<void>((resolve, reject) => {
+        client.on('ready', resolve).on('error', reject)
+        client.connect({
+          sock: Duplex.from({ readable: back, writable: there }),
+          username: 'w',
+          hostVerifier: () => true,
+        })
+      })
+      const line = await new Promise<ClientChannel>((resolve, reject) => {
+        client.exec('echo over the api; sleep 30', (err, stream) => {
+          if (err !== undefined) reject(err)
+          else resolve(stream)
+        })
+      })
+      await new Promise<void>((resolve) => {
+        line.on('data', (d: Buffer) => {
+          if (d.toString().includes('over the api')) resolve()
+        })
+      })
+      // As OpenSSH ends its ProxyCommand.
+      process.emit('SIGHUP', 'SIGHUP')
+      await proxied
+      expect(await sessions(app)).toBe(before)
+    } finally {
+      client.end()
+    }
+  }, 20_000)
+
+  it('says a server it cannot reach is unreachable, with or without a login', async () => {
+    const gone = createServer()
+    await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve))
+    const port = (gone.address() as AddressInfo).port
+    await new Promise<void>((resolve) => {
+      gone.close(() => {
+        resolve()
+      })
+    })
+    const signedIn = new DaemonClient({
+      context: 'default',
+      url: `http://127.0.0.1:${String(port)}`,
+      authToken: 'a-token',
+      idleGraceSeconds: 0,
+    })
+    await expect(proxySsh(signedIn, 'w')).rejects.toBeInstanceOf(DaemonUnreachable)
+  })
+
+  it('says a probe that fails on the way failed as a request does', async () => {
+    const { app, url } = await serving()
+    await app.inject({ method: 'POST', url: '/v1/workspaces', payload: { ...RAM, id: 'w' } })
+    const dropping = await front(url, 404, (path) => path === '/v1/workspaces/w')
+    await expect(proxySsh(daemon(dropping), 'w')).rejects.toBeInstanceOf(DaemonUnreachable)
   })
 })
 

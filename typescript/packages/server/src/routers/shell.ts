@@ -228,6 +228,8 @@ async function waitAttended(
     if (error !== undefined) gone()
   })
   closed.addEventListener('abort', gone, { once: true })
+  // One that hung up before this listener fires no more.
+  if (closed.aborted) gone()
   try {
     return await jobs.wait(jobId)
   } finally {

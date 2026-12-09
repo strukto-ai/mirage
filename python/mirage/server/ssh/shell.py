@@ -32,6 +32,8 @@ from mirage.server.ssh.stream import (
     ChannelOutput,
     Mark,
     deliver,
+    ends_shell,
+    prompt,
 )
 from mirage.server.stdin import LoopStdin
 from mirage.server.trace import request_context
@@ -43,24 +45,6 @@ from mirage.workspace.executor.statement import record_status
 logger = logging.getLogger(__name__)
 
 FALLBACK_PROMPT = "mirage$ "
-
-
-def prompt(cwd: str) -> str:
-    return f"mirage:{cwd}$ "
-
-
-def ends_shell(line: str) -> bool:
-    """Whether a typed line asks the interactive shell to leave.
-
-    mirage contains ``exit`` within the line it runs, so the shell reads
-    the words instead: ``exit`` or ``exit N`` leaves, while ``exit 1 2``
-    is bash's "too many arguments" and stays.
-
-    Args:
-        line (str): the line as typed.
-    """
-    words = line.split()
-    return bool(words) and words[0] == "exit" and len(words) <= 2
 
 
 async def stamp_interrupt(ws: Workspace, session_id: str) -> None:
