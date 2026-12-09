@@ -21,7 +21,7 @@ from mirage.machine.sync.types import (
     MountSyncMode,
 )
 
-SCHEMA = frozenset({"mode", "ignore", "include"})
+SCHEMA = frozenset({"mode", "exclude", "include"})
 
 
 def _globs(value: Mapping[str, Any], field: str) -> tuple[str, ...]:
@@ -51,7 +51,7 @@ def check_mount_sync(value: Any) -> MountSyncConfig:
     if isinstance(value, MountSyncConfig):
         value = {
             "mode": value.mode,
-            "ignore": value.ignore,
+            "exclude": value.exclude,
             "include": value.include,
         }
     if isinstance(value, str):
@@ -67,13 +67,13 @@ def check_mount_sync(value: Any) -> MountSyncConfig:
             f"sync.mode must be one of {', '.join(MOUNT_SYNC_MODES)}"
         )
 
-    ignore, include = _globs(value, "ignore"), _globs(value, "include")
-    if mode == "never" and (ignore or include):
+    exclude, include = _globs(value, "exclude"), _globs(value, "include")
+    if mode == "never" and (exclude or include):
         raise ValueError(
-            "sync: never does not accept non-empty ignore or include"
+            "sync: never does not accept non-empty exclude or include"
         )
     return MountSyncConfig(
-        mode=cast(MountSyncMode, mode), ignore=ignore, include=include
+        mode=cast(MountSyncMode, mode), exclude=exclude, include=include
     )
 
 
@@ -85,6 +85,6 @@ def dump_mount_sync(sync: MountSyncConfig) -> MountSyncBlock:
     """
     return {
         "mode": sync.mode,
-        "ignore": list(sync.ignore),
+        "exclude": list(sync.exclude),
         "include": list(sync.include),
     }

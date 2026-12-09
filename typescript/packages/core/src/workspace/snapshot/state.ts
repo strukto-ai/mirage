@@ -616,8 +616,8 @@ export function buildMountArgs(
       const askedSync = checkMountSync(optionSync)
       if (
         askedSync.mode !== sync?.mode ||
-        askedSync.ignore.length !== sync.ignore.length ||
-        askedSync.ignore.some((glob, i) => glob !== sync.ignore[i]) ||
+        askedSync.exclude.length !== sync.exclude.length ||
+        askedSync.exclude.some((glob, i) => glob !== sync.exclude[i]) ||
         askedSync.include.length !== sync.include.length ||
         askedSync.include.some((glob, i) => glob !== sync.include[i])
       ) {

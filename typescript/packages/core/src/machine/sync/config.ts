@@ -24,7 +24,7 @@ const globs = z.array(
 )
 const SCHEMA = z.strictObject({
   mode: z.enum(MOUNT_SYNC_MODES),
-  ignore: globs.default([]),
+  exclude: globs.default([]),
   include: globs.default([]),
 }) satisfies z.ZodType<MountSyncConfig>
 
@@ -41,17 +41,17 @@ export function checkMountSync(value: unknown, where = 'sync'): MountSyncConfig 
       .join(', ')
     throw new Error(`${where}: ${detail}`)
   }
-  const { mode, ignore, include } = parsed.data
-  if (mode === 'never' && (ignore.length > 0 || include.length > 0)) {
-    throw new Error(`${where}: never does not accept non-empty ignore or include`)
+  const { mode, exclude, include } = parsed.data
+  if (mode === 'never' && (exclude.length > 0 || include.length > 0)) {
+    throw new Error(`${where}: never does not accept non-empty exclude or include`)
   }
   return Object.freeze({
     mode,
-    ignore: Object.freeze(ignore),
+    exclude: Object.freeze(exclude),
     include: Object.freeze(include),
   })
 }
 
 export function dumpMountSync(sync: MountSyncConfig): MountSyncConfig {
-  return { mode: sync.mode, ignore: [...sync.ignore], include: [...sync.include] }
+  return { mode: sync.mode, exclude: [...sync.exclude], include: [...sync.include] }
 }

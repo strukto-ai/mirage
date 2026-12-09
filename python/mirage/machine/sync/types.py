@@ -20,7 +20,7 @@ MOUNT_SYNC_MODES = get_args(MountSyncMode)
 
 class MountSyncBlock(TypedDict):
     mode: MountSyncMode
-    ignore: NotRequired[list[str] | tuple[str, ...]]
+    exclude: NotRequired[list[str] | tuple[str, ...]]
     include: NotRequired[list[str] | tuple[str, ...]]
 
 
@@ -29,7 +29,7 @@ MountSyncInput: TypeAlias = MountSyncMode | MountSyncBlock
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ScratchPolicy:
-    ignore: tuple[str, ...]
+    exclude: tuple[str, ...]
     include: tuple[str, ...]
 
 
