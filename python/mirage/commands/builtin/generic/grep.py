@@ -454,7 +454,7 @@ async def grep_generic(
             info = (
                 FileStat(name="-", type=FileType.FIFO)
                 if is_stdin(p)
-                else await (walked_st if walked else st)(p.virtual)
+                else await walked_st(p.virtual)
             )
             if follow is not None and info.type == FileType.DIRECTORY:
                 here = follow.resolve(p.virtual)
@@ -472,7 +472,7 @@ async def grep_generic(
         except WALK_ERRORS as exc:
             warn(f"grep: {p.raw_path}: {_reason(exc)}")
             return
-        if walked and follow is not None and info.type == FileType.SYMLINK:
+        if follow is not None and info.type == FileType.SYMLINK:
             warn(f"grep: {p.raw_path}: {posix_phrase(FsCondition.ENOENT)}")
             return
         if info.type == FileType.DIRECTORY:

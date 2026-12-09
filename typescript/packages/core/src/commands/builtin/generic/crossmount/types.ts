@@ -121,6 +121,7 @@ export interface OwnedScope {
   warning?: string
   error?: Error
   scopeRoot?: string
+  resolveHint?: PathSpec
 }
 
 /**

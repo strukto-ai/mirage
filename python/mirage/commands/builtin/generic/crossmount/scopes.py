@@ -15,7 +15,6 @@
 import logging
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
-from dataclasses import replace
 from typing import cast
 
 from mirage.commands.builtin.generic.crossmount.types import OwnedScope
@@ -99,25 +98,24 @@ async def owned_scopes(
     try:
         info, _ = await dispatch("stat", path, nofollow=True)
         info = cast(FileStat, info)
-        target = None
-        if follow_links and info.type == FileType.SYMLINK:
-            links = link_view(vfs)
-            if links is not None:
-                resolver = LinkResolver(links, dispatch, "/")
-                target = resolver.target(path.virtual)
+        target = path.virtual
+        links = link_view(vfs) if follow_links else None
+        if links is not None:
+            resolver = LinkResolver(links, dispatch, "/")
+            target = resolver.target(path.virtual)
+            if info.type == FileType.SYMLINK:
                 info = await resolver.stat(target)
         if walked and not admit(path, info):
             return
-        if target is not None:
-            # Rewriting the operand would otherwise drop the link from admission.
+        hint = None
+        if target != path.virtual:
+            # Registered handlers can read directly by backend key.
             await dispatch("stat", path, admit_only=True)
-            path = replace(
-                PathSpec.from_str_path(target), raw_path=path.raw_path
-            )
+            hint = PathSpec.from_str_path(target)
         if (
             follow_links
             and info.type == FileType.DIRECTORY
-            and path.virtual in ancestors
+            and target in ancestors
         ):
             yield OwnedScope(
                 path,
@@ -125,24 +123,22 @@ async def owned_scopes(
                 warning=f"grep: {path.raw_path}: warning: recursive directory loop\n",
             )
             return
-        boundaries = (
-            mounts.descendants(path.virtual) if mounts is not None else []
-        )
+        boundaries = mounts.descendants(target) if mounts is not None else []
         if info.type != FileType.DIRECTORY or not (
             boundaries
             or follow_links
-            and links_cross_mount(path.virtual, vfs)
+            and links_cross_mount(target, vfs)
             or split_directory is not None
-            and split_directory(path.virtual)
+            and split_directory(target)
         ):
-            yield OwnedScope(path, walked, info)
+            yield OwnedScope(path, walked, info, resolve_hint=hint)
             return
         entries, _ = await dispatch("readdir", path)
     except FS_ERRORS as exc:
         yield OwnedScope(path, walked, error=exc)
         return
     if follow_links:
-        ancestors = (*ancestors, path.virtual)
+        ancestors = (*ancestors, target)
     for entry in cast(list[str], entries):
         virtual = (
             path.virtual.rstrip("/")

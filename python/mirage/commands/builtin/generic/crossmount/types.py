@@ -122,6 +122,7 @@ class OwnedScope:
     diagnostic: str | None = None
     scope_root: str | None = None
     warning: str | None = None
+    resolve_hint: PathSpec | None = None
 
 
 @dataclass(frozen=True, slots=True)

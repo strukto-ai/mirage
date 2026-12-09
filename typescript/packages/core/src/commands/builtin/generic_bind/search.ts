@@ -297,9 +297,19 @@ export function cappedReads(
   stream: ReadStreamFn,
   operands: readonly PathSpec[],
   mounts: MountView | undefined,
+  links?: LinkView,
 ): [ReadStreamFn, (p: PathSpec) => void] {
   const limits = new Map<string, number>()
-  for (const d of operands) limits.set(d.virtual, mounts?.walkLimit?.(d.virtual) ?? -1)
+  if (mounts?.walkLimit !== undefined) {
+    for (const d of operands) {
+      try {
+        limits.set(d.virtual, mounts.walkLimit(links?.resolve(d.virtual) ?? d.virtual))
+      } catch (error) {
+        if (!(error instanceof CycleError)) throw error
+        console.debug(`Search limit for ${d.virtual}: ${String(error)}`)
+      }
+    }
+  }
   const capped = operands
     .filter((d) => (limits.get(d.virtual) ?? -1) >= 0)
     .sort((a, b) => rstripSlash(b.virtual).length - rstripSlash(a.virtual).length)
@@ -536,11 +546,16 @@ export async function searchReads(
   }
   const walked = grep === null || grep.recursive
   const mounts = mountsOf(ctx)
-  const [stream, charge] = cappedReads(files.read, walked ? paths : [], mounts)
+  const links = linksOf(ctx)
+  const [stream, charge] = cappedReads(
+    files.read,
+    walked ? paths : [],
+    mounts,
+    grep?.dereference === true ? links : undefined,
+  )
   const narrows = files.answers('files_containing') || crossesMounts(ctx)
   const lines = files.answers('lines_containing') ? files.linesContaining : undefined
   if (!narrows && lines === undefined) return stream
-  const links = linksOf(ctx)
   let terms: SearchTerms | null
   let rg: RgFlags | null = null
   try {

@@ -258,3 +258,58 @@ async def test_grep_admits_a_followed_link_by_its_original_path():
         )
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("split_scope", [False, True])
+async def test_grep_applies_path_rules_inside_a_followed_directory(
+    split_scope,
+):
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+    builtin = generic("grep")
+    called = []
+
+    async def canonical(accessor, paths, texts, ctx):
+        called.extend((path.virtual, path.vfs_path) for path in paths)
+        return await builtin.fn(accessor, paths, texts, ctx)
+
+    try:
+        if split_scope:
+            ws.mount("/b").register(
+                Command(
+                    "grep",
+                    spec=builtin.spec,
+                    vfs=None,
+                    filetype=".txt",
+                    fn=canonical,
+                )
+            )
+        setup = await ws.shell(
+            "mkdir /a/dir /b/source; echo match > /b/source/allowed.txt; "
+            "echo match > /b/source/blocked.txt; ln -s /b/source /a/dir/alias"
+        )
+        assert setup.exit_code == 0
+        session = await ws.session(
+            "restricted",
+            permissions={
+                "commands": {
+                    "*": {
+                        "decision": "deny",
+                        "paths": ["/a/dir/alias/blocked.txt"],
+                    }
+                }
+            },
+        )
+        result = await session.shell("grep -R match /a/dir")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            b"/a/dir/alias/allowed.txt:match\n",
+            b"grep: /a/dir/alias/blocked.txt: Permission denied\n",
+        )
+        assert called == (
+            [("/a/dir/alias/allowed.txt", "source/allowed.txt")]
+            if split_scope
+            else []
+        )
+    finally:
+        await ws.close()

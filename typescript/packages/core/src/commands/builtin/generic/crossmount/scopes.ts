@@ -64,39 +64,39 @@ export async function* ownedScopes(
     return
   }
   let entries: string[]
+  let target = path.virtual
   try {
     const [info] = await dispatch('stat', path, [], { nofollow: true })
     let stat = info as FileStat
-    let target: string | null = null
-    if (followLinks && stat.type === FileType.SYMLINK) {
-      const links = linkView(vfs)
-      if (links !== undefined) {
-        const resolver = new LinkResolver(links, dispatch, '/')
-        target = resolver.target(path.virtual)
+    const links = followLinks ? linkView(vfs) : undefined
+    if (links !== undefined) {
+      const resolver = new LinkResolver(links, dispatch, '/')
+      target = resolver.target(path.virtual)
+      if (stat.type === FileType.SYMLINK) {
         stat = await resolver.stat(target)
       }
     }
     if (walked && !admit(path, stat)) return
-    if (target !== null) {
-      // Rewriting the operand would otherwise drop the link from admission.
+    if (target !== path.virtual) {
+      // Registered handlers can read directly by backend key.
       await dispatch('stat', path, [], { admit_only: true })
-      const { virtual, directory, vfsPath } = PathSpec.fromStrPath(target)
-      path = new PathSpec({ virtual, directory, vfsPath, rawPath: path.rawPath })
     }
-    if (followLinks && stat.type === FileType.DIRECTORY && ancestors.includes(path.virtual)) {
+    if (followLinks && stat.type === FileType.DIRECTORY && ancestors.includes(target)) {
       yield { path, walked, warning: `grep: ${path.rawPath}: warning: recursive directory loop\n` }
       return
     }
-    const boundaries = mountView(vfs)?.descendants(path.virtual) ?? []
+    const boundaries = mountView(vfs)?.descendants(target) ?? []
     if (
       stat.type !== FileType.DIRECTORY ||
       !(
         boundaries.length > 0 ||
-        (followLinks && linksCrossMount(path.virtual, vfs)) ||
-        splitDirectory?.(path.virtual) === true
+        (followLinks && linksCrossMount(target, vfs)) ||
+        splitDirectory?.(target) === true
       )
     ) {
-      yield { path, walked, stat }
+      yield target === path.virtual
+        ? { path, walked, stat }
+        : { path, walked, stat, resolveHint: PathSpec.fromStrPath(target) }
       return
     }
     entries = (await dispatch('readdir', path))[0] as string[]
@@ -105,7 +105,7 @@ export async function* ownedScopes(
     yield { path, walked, error: error as Error }
     return
   }
-  if (followLinks) ancestors = [...ancestors, path.virtual]
+  if (followLinks) ancestors = [...ancestors, target]
   for (const entry of entries) {
     const virtual =
       path.virtual.replace(/\/$/, '') + '/' + (entry.replace(/\/$/, '').split('/').at(-1) ?? '')

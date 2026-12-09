@@ -267,11 +267,12 @@ export async function runSearch(
         files,
         admit,
         false,
-        grep?.dereference === true || rg?.follow === true,
+        grep?.dereference === true,
         [],
         grep === null ? undefined : requiresFiles,
       )) {
-        if (scope.stat !== undefined && requiresFiles?.(scope.path.virtual) === true) {
+        const target = scope.resolveHint ?? scope.path
+        if (scope.stat !== undefined && requiresFiles?.(target.virtual) === true) {
           if (rg !== null && scope.stat.type === FileType.DIRECTORY) {
             for await (const file of plannedScopes([scope.path], budget, top)) {
               yield top === undefined ? file : { ...file, scopeRoot: top }
@@ -280,7 +281,7 @@ export async function runSearch(
           }
           if (grep !== null && scope.walked && scope.stat.type === FileType.FILE) {
             const before = budget.stopped.length
-            if (!budget.spend(scope.path.virtual)) {
+            if (!budget.spend(target.virtual)) {
               for (const line of budget.stopped.slice(before)) {
                 yield { path, walked: false, diagnostic: `grep: ${line}\n` }
               }
@@ -341,16 +342,18 @@ export async function runSearch(
         const local = grep === null ? labelFlags(flags) : { ...flags }
         if (grep !== null) flagOccurrences(local).push(...flagOccurrences(flags))
         if (grep !== null && filenameMode(view) === null) {
-          const owner = mountView(files)?.rootOf(scope.path.virtual)
+          const target = scope.resolveHint ?? scope.path
+          const owner = mountView(files)?.rootOf(target.virtual)
           const repeated = owners.filter((o) => o === owner).length > 1
           if (
             scope.stat?.type !== FileType.DIRECTORY ||
             repeated ||
-            (scope.walked && !mountView(files)?.isRoot(scope.path.virtual))
+            (scope.walked && !mountView(files)?.isRoot(target.virtual))
           )
             local.with_filename = true
         }
         const [out, run] = await runNative(name, [scope.path], [...texts], local, {
+          ...(scope.resolveHint === undefined ? {} : { resolveHint: scope.resolveHint }),
           ...(signal === undefined ? {} : { signal }),
           ...(scope.scopeRoot === undefined ? {} : { scopeRoot: scope.scopeRoot }),
         })

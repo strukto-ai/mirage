@@ -2032,10 +2032,11 @@ export class MountEntry {
     flags: Record<string, FlagValue>,
     ctx: Partial<Context> = {},
     builtinSearch = false,
+    resolveHint: PathSpec | null = null,
   ): Promise<[ByteSource | null, IOResult]> {
     return this.use(async (): Promise<[ByteSource | null, IOResult]> => {
       const handlers = builtinSearch
-        ? await this.searchHandlers(cmdName, paths, flags, ctx)
+        ? await this.searchHandlers(cmdName, paths, flags, ctx, resolveHint)
         : await this.pickHandlers(cmdName, paths, ctx)
       if (handlers === null) return [null, new IOResult({ exitCode: 1 })]
       if (handlers.length === 0) {
@@ -2051,7 +2052,9 @@ export class MountEntry {
       return this.inCommandScope(ctx, async (): Promise<[ByteSource | null, IOResult]> => {
         for (const cmd of handlers) {
           const user = this.isUserCommand(cmd)
-          const operands = user ? this.keyedPaths(cmdName, paths) : paths.map(virtualKey)
+          const operands = user
+            ? this.keyedPaths(cmdName, paths, resolveHint)
+            : paths.map(virtualKey)
           const runCtx = user
             ? this.commandCtx(this.keyedFlags(flags), ctx, this.prefix)
             : this.commandCtx(virtualFlags(flags), ctx, '')
@@ -2093,14 +2096,15 @@ export class MountEntry {
     paths: PathSpec[],
     flags: Record<string, FlagValue>,
     ctx: Partial<Context>,
+    resolveHint: PathSpec | null = null,
   ): Promise<Command[] | null> {
     const path = paths[0]
     if (path === undefined) return this.pickHandlers(cmdName, paths, ctx)
-    if (ctx.vfs?.mountOf(path) === null) throw enoent(path)
+    if (ctx.vfs?.mountOf(resolveHint ?? path) === null) throw enoent(path)
     const grep = cmdName === 'grep' ? grepFlags(new FlagView(flags, specOf(cmdName))) : null
     const admit = (entry: FileStat | null): boolean =>
       grep === null || entry === null || searchTargetAdmitted(grep, path, entry)
-    const handlers = await this.pickHandlers(cmdName, paths, ctx, admit)
+    const handlers = await this.pickHandlers(cmdName, paths, ctx, admit, resolveHint)
     if (handlers === null) return null
     for (const cmd of handlers) {
       if (this.commandRefusal(cmdName, cmd, flags, ctx.session?.access()) !== null) break
@@ -2130,10 +2134,11 @@ export class MountEntry {
     paths: PathSpec[],
     ctx: Partial<Context>,
     admit?: (entry: FileStat | null) => boolean,
+    resolveHint: PathSpec | null = null,
   ): Promise<Command[] | null> {
-    let extension =
-      paths.length > 0 && paths[0] !== undefined ? getExtension(paths[0].virtual) : null
     const first = paths[0]
+    const target = resolveHint ?? first
+    let extension = target === undefined ? null : getExtension(target.virtual)
     const statPath = vfsStatPath(ctx.vfs, admit === undefined)
     const needsType =
       extension !== null &&
@@ -2151,13 +2156,13 @@ export class MountEntry {
   }
 
   /** `p` with this mount's backend key stamped on. */
-  private keyed(p: PathSpec): PathSpec {
+  private keyed(p: PathSpec, target = p.virtual): PathSpec {
     return new PathSpec({
       virtual: p.virtual,
       directory: p.directory,
       pattern: p.pattern,
       resolved: p.resolved,
-      vfsPath: mountKey(p.virtual, rstripSlash(this.prefix)),
+      vfsPath: mountKey(target, rstripSlash(this.prefix)),
       rawPath: p.rawPath,
       dotted: p.dotted,
       walkError: p.walkError,
@@ -2173,7 +2178,11 @@ export class MountEntry {
    * beside the operands that chose it. Mirrors Python's
    * MountEntry._keyed_paths.
    */
-  private keyedPaths(cmdName: string, paths: PathSpec[]): PathSpec[] {
+  private keyedPaths(
+    cmdName: string,
+    paths: PathSpec[],
+    resolveHint: PathSpec | null = null,
+  ): PathSpec[] {
     const mountPrefix = rstripSlash(this.prefix)
     const stdinSlots = STDIN_DASH_COMMANDS.has(cmdName)
       ? (STDIN_DASH_LEADING.get(cmdName) ?? paths.length)
@@ -2187,7 +2196,7 @@ export class MountEntry {
             vfsPath: '-',
             rawPath: p.rawPath,
           })
-        : this.keyed(p),
+        : this.keyed(p, index === 0 ? resolveHint?.virtual : undefined),
     )
   }
 

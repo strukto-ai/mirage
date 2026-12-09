@@ -353,6 +353,7 @@ export async function runOnMount(
         ...(opts.scopeRoot !== undefined ? { scopeRoot: opts.scopeRoot } : {}),
       },
       opts.builtinSearch,
+      opts.builtinSearch === true ? hint : null,
     )
   } catch (err) {
     // Command-owned usage errors (extra operands, missing patterns) become

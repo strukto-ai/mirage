@@ -251,3 +251,47 @@ it('admits a followed grep link by its original path', async () => {
     await ws.close()
   }
 })
+
+it.each([false, true])(
+  'applies path rules inside a followed grep directory (split %s)',
+  async (splitScope) => {
+    const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+    const builtin = generic('grep')
+    const called: [string, string][] = []
+    try {
+      if (splitScope) {
+        ws.mount('/b').registerCommands(
+          registerCommand({
+            name: 'grep',
+            vfs: null,
+            spec: builtin.spec,
+            filetype: '.txt',
+            fn: (accessor, paths, texts, ctx) => {
+              called.push(...paths.map((p): [string, string] => [p.virtual, p.vfsPath]))
+              return builtin.fn(accessor, paths, texts, ctx)
+            },
+          }),
+        )
+      }
+      const setup = await ws.shell(
+        'mkdir /a/dir /b/source; echo match > /b/source/allowed.txt; ' +
+          'echo match > /b/source/blocked.txt; ln -s /b/source /a/dir/alias',
+      )
+      expect(setup.exitCode).toBe(0)
+      const session = await ws.session('restricted', {
+        permissions: SessionProfile({
+          commands: { '*': { decision: 'deny', paths: ['/a/dir/alias/blocked.txt'] } },
+        }),
+      })
+      const result = await session.shell('grep -R match /a/dir')
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        2,
+        '/a/dir/alias/allowed.txt:match\n',
+        'grep: /a/dir/alias/blocked.txt: Permission denied\n',
+      ])
+      expect(called).toEqual(splitScope ? [['/a/dir/alias/allowed.txt', 'source/allowed.txt']] : [])
+    } finally {
+      await ws.close()
+    }
+  },
+)

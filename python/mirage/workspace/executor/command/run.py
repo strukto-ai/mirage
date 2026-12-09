@@ -343,7 +343,11 @@ async def run_on_mount(
             )
         assert mount is not None
         run = (
-            functools.partial(mount.run_command, builtin_search=True)
+            functools.partial(
+                mount.run_command,
+                builtin_search=True,
+                resolve_hint=resolve_hint,
+            )
             if builtin_search
             else mount.run_command
         )

@@ -398,7 +398,7 @@ export async function grepGeneric(
       // The probes below go by `virtual`, which cannot carry the walk's
       // verdict on an operand it refused.
       if (p.walkError !== null) throw walkRefusal(p)
-      info = isStdin(p) ? await stat(p) : await (walked ? walkedSt : st)(p.virtual)
+      info = isStdin(p) ? await stat(p) : await walkedSt(p.virtual)
       if (follow !== null && info.type === FileType.DIRECTORY) {
         const here = follow.resolve(p.virtual)
         if (chain.includes(here)) {
@@ -414,7 +414,7 @@ export async function grepGeneric(
       warn(`${name}: ${p.rawPath}: ${reason(error)}`)
       return
     }
-    if (walked && follow !== null && info.type === FileType.SYMLINK) {
+    if (follow !== null && info.type === FileType.SYMLINK) {
       warn(`${name}: ${p.rawPath}: ${posixPhrase('ENOENT')}`)
       return
     }

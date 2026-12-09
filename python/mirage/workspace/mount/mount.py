@@ -1271,6 +1271,7 @@ class MountEntry:
         ctx: Context = Context(),
         *,
         builtin_search: bool = False,
+        resolve_hint: PathSpec | None = None,
     ) -> tuple[ByteSource | None, IOResult]:
         """Execute a command on this mount's VFS.
 
@@ -1290,11 +1291,15 @@ class MountEntry:
                 handler reads the fields it wants, so no list of command
                 names is kept here.
             builtin_search (bool): the compositor prepared the builtin grammar.
+            resolve_hint (PathSpec | None): effective search target for the
+                handler cascade and backend key when the operand is a link.
         """
         async with self.use():
             stat = vfs_stat_path(ctx.vfs, preserve_loop=builtin_search)
             handlers = (
-                await self._search_handlers(cmd_name, paths, flag_kwargs, stat)
+                await self._search_handlers(
+                    cmd_name, paths, flag_kwargs, stat, resolve_hint
+                )
                 if builtin_search
                 else await self._pick_handlers(cmd_name, paths, stat)
             )
@@ -1311,7 +1316,7 @@ class MountEntry:
                 for cmd in handlers:
                     user = self._is_user_command(cmd)
                     operands = (
-                        self._keyed_paths(cmd_name, paths)
+                        self._keyed_paths(cmd_name, paths, resolve_hint)
                         if user
                         else [virtual_key(p) for p in paths]
                     )
@@ -1360,6 +1365,7 @@ class MountEntry:
         paths: list[PathSpec],
         flags: dict[str, FlagValue],
         stat_path: StatPath | None,
+        resolve_hint: PathSpec | None = None,
     ) -> list[Command] | None:
         """Validate the native cascade, returning None for an excluded target.
 
@@ -1368,6 +1374,7 @@ class MountEntry:
             paths (list[PathSpec]): the target passed to native execution.
             flags (dict[str, FlagValue]): flags under the builtin spec.
             stat_path (StatPath | None): the dispatcher's stat.
+            resolve_hint (PathSpec | None): effective target for suffix selection.
         """
         admit = (
             functools.partial(
@@ -1380,7 +1387,12 @@ class MountEntry:
             else None
         )
         handlers = await self._pick_handlers(
-            name, paths, stat_path, probe=True, admit=admit
+            name,
+            paths,
+            stat_path,
+            probe=True,
+            admit=admit,
+            resolve_hint=resolve_hint,
         )
         if handlers is None or not paths:
             return handlers
@@ -1451,6 +1463,7 @@ class MountEntry:
         *,
         probe: bool = False,
         admit: Callable[[PathSpec, FileStat], bool] | None = None,
+        resolve_hint: PathSpec | None = None,
     ) -> list[Command] | None:
         """The handlers to try in order.
 
@@ -1471,8 +1484,13 @@ class MountEntry:
             stat_path (StatPath | None): the dispatcher's stat.
             probe (bool): confirm target metadata under dispatcher policy.
             admit (Callable | None): command filter for a known target.
+            resolve_hint (PathSpec | None): effective target for suffix selection.
         """
-        extension = get_extension(paths[0].virtual) if paths else None
+        extension = (
+            get_extension((resolve_hint or paths[0]).virtual)
+            if paths
+            else None
+        )
         if (
             paths
             and stat_path is not None
@@ -1495,7 +1513,10 @@ class MountEntry:
         )
 
     def _keyed_paths(
-        self, cmd_name: str, paths: list[PathSpec]
+        self,
+        cmd_name: str,
+        paths: list[PathSpec],
+        resolve_hint: PathSpec | None = None,
     ) -> list[PathSpec]:
         """Stamp this mount's backend key onto each path operand, for a
         handler that addresses its backend through the mount's accessor
@@ -1509,6 +1530,8 @@ class MountEntry:
         Args:
             cmd_name (str): command name.
             paths (list[PathSpec]): positional path args.
+            resolve_hint (PathSpec | None): effective location of a search's
+                first operand, whose virtual name remains the original name.
         """
         mount_prefix = self.prefix.rstrip("/")
         stdin_slots = (
@@ -1522,7 +1545,13 @@ class MountEntry:
             and index < stdin_slots
             and p.raw_path == "-"
             else dataclasses.replace(
-                p, vfs_path=mount_key(p.virtual, mount_prefix)
+                p,
+                vfs_path=mount_key(
+                    resolve_hint.virtual
+                    if index == 0 and resolve_hint
+                    else p.virtual,
+                    mount_prefix,
+                ),
             )
             if isinstance(p, PathSpec)
             else p

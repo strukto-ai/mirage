@@ -361,10 +361,11 @@ async def run_search(
             ) as owned:
                 async for scope in owned:
                     info = scope.stat
+                    target = scope.resolve_hint or scope.path
                     if (
                         requires_files is not None
                         and info is not None
-                        and requires_files(scope.path.virtual)
+                        and requires_files(target.virtual)
                     ):
                         if rg is not None and info.type == FileType.DIRECTORY:
                             async with aclosing(
@@ -379,7 +380,7 @@ async def run_search(
                             and info.type == FileType.FILE
                         ):
                             before = len(budget.stopped)
-                            if not budget.spend(scope.path.virtual):
+                            if not budget.spend(target.virtual):
                                 for line in budget.stopped[before:]:
                                     yield OwnedScope(
                                         path, diagnostic=f"grep: {line}\n"
@@ -449,11 +450,8 @@ async def run_search(
                     # A directory run already labels its files. Keep its
                     # native search eligibility; only split file operands
                     # need explicit H.
-                    owner = (
-                        mounts.root_of(scope.path.virtual)
-                        if mounts is not None
-                        else None
-                    )
+                    target = scope.resolve_hint or scope.path
+                    owner = mounts.root_of(target.virtual) if mounts else None
                     repeated = owners.count(owner) > 1
                     if (
                         scope.stat is None
@@ -463,7 +461,7 @@ async def run_search(
                             scope.walked
                             and not (
                                 mounts is not None
-                                and mounts.is_root(scope.path.virtual)
+                                and mounts.is_root(target.virtual)
                             )
                         )
                     ):
@@ -474,6 +472,7 @@ async def run_search(
                     list(texts),
                     local,
                     scope_root=scope.scope_root,
+                    resolve_hint=scope.resolve_hint,
                 )
                 pieces = operand_output(name, scope.path, out, run)
                 try:
