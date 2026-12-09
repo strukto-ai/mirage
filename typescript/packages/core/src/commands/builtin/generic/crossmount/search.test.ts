@@ -22,21 +22,35 @@ import type { RunSingle } from './types.ts'
 const file: DispatchFn = (_op, path) =>
   Promise.resolve([new FileStat({ name: path.virtual, type: FileType.FILE }), new IOResult()])
 
-const reporting: RunSingle = (_cmd, operands) => {
-  const virtual = operands[0]?.virtual ?? ''
-  async function* out(): AsyncGenerator<Uint8Array> {
-    await Promise.resolve()
-    yield new TextEncoder().encode(`${virtual}:x\n`)
-    yield new TextEncoder().encode(`${virtual}:xx\n`)
-  }
-  const io = new IOResult({
-    stderr: new TextEncoder().encode('grep: /m1/c: Permission denied\n'),
-    exitCode: 2,
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined
+  const promise = new Promise<T>((done) => {
+    resolve = done
   })
-  return Promise.resolve([out(), io])
+  return { promise, resolve }
 }
 
 it('keeps what a run reported when its reader stops inside it', async () => {
+  const started: string[] = []
+  let closed = false
+  const reporting: RunSingle = (_cmd, operands) => {
+    const virtual = operands[0]?.virtual ?? ''
+    started.push(virtual)
+    async function* out(): AsyncGenerator<Uint8Array> {
+      try {
+        await Promise.resolve()
+        yield new TextEncoder().encode(`${virtual}:x\n`)
+        yield new TextEncoder().encode(`${virtual}:xx\n`)
+      } finally {
+        closed = true
+      }
+    }
+    const io = new IOResult({
+      stderr: new TextEncoder().encode('grep: /m1/c: Permission denied\n'),
+      exitCode: 2,
+    })
+    return Promise.resolve([out(), io])
+  }
   const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
   const [stream, io] = await runSearch('grep', paths, ['x'], {}, file, reporting, '/')
   const output = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
@@ -46,5 +60,64 @@ it('keeps what a run reported when its reader stops inside it', async () => {
   expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
     'grep: /m1/c: Permission denied\n',
   )
+  expect(io.exitCode).toBe(2)
+  expect(closed).toBe(true)
+  expect(started).toEqual(['/m1/a'])
+})
+
+it('releases a native pull that stalls while rg buffers its footer', async () => {
+  const controller = new AbortController()
+  const pulling = deferred<undefined>()
+  const closed = deferred<undefined>()
+  const pending = deferred<IteratorResult<Uint8Array>>()
+  const started: string[] = []
+  let signal: AbortSignal | undefined
+  const native: RunSingle = (_cmd, operands, _words, _flags, opts) => {
+    started.push(operands[0]?.virtual ?? '')
+    signal = opts?.signal
+    const output: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]() {
+        return {
+          next() {
+            pulling.resolve(undefined)
+            return pending.promise
+          },
+          return() {
+            const done = { done: true, value: undefined } satisfies IteratorResult<Uint8Array>
+            pending.resolve(done)
+            closed.resolve(undefined)
+            return Promise.resolve(done)
+          },
+        }
+      },
+    }
+    return Promise.resolve([
+      output,
+      new IOResult({ exitCode: 2, stderr: new TextEncoder().encode('prior diagnostic\n') }),
+    ])
+  }
+  const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
+  const [stream, io] = await runSearch(
+    'rg',
+    paths,
+    ['x'],
+    { stats: true },
+    file,
+    native,
+    '/',
+    undefined,
+    null,
+    false,
+    controller.signal,
+  )
+  if (stream === null || stream instanceof Uint8Array) throw new Error('expected streaming search')
+  const reading = stream[Symbol.asyncIterator]().next()
+  await pulling.promise
+  controller.abort()
+  await expect(reading).rejects.toMatchObject({ name: 'AbortError' })
+  await closed.promise
+  expect(signal).toBe(controller.signal)
+  expect(started).toEqual(['/m1/a'])
+  expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('prior diagnostic\n')
   expect(io.exitCode).toBe(2)
 })

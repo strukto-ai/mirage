@@ -14,6 +14,7 @@
 
 import { DISPATCH_BUILDERS } from '../../commands/builtin/generic/crossmount/constants.ts'
 import { runDu } from '../../commands/builtin/generic/crossmount/du.ts'
+import { linksCrossMount } from '../../commands/builtin/generic/crossmount/scopes.ts'
 import { runFind } from '../../commands/builtin/generic/crossmount/find.ts'
 import { handleCrossMount } from '../../commands/builtin/generic/crossmount/route.ts'
 import type { RunSingle, DispatchFn } from '../../commands/builtin/generic/crossmount/types.ts'
@@ -103,12 +104,21 @@ export function shouldFanOut(
   words: readonly (string | PathSpec)[],
   cwd: string,
   registry: MountRegistry,
+  vfs?: Files,
 ): boolean {
   // Use the raw mount table: hidden descendants still shadow backend keys.
   // A refused operand names nothing; every valid operand may own a subtree.
-  if (!paths.some((p) => p.walkError === null && registry.descendantMounts(p.virtual).length > 0))
-    return false
-  return COMPOSED.has(cmdName) && lineFacts(cmdName, words, cwd).walks
+  if (!COMPOSED.has(cmdName)) return false
+  const facts = lineFacts(cmdName, words, cwd)
+  return (
+    facts.walks &&
+    paths.some(
+      (path) =>
+        path.walkError === null &&
+        (registry.descendantMounts(path.virtual).length > 0 ||
+          (facts.walksLinks && linksCrossMount(path.virtual, vfs))),
+    )
+  )
 }
 
 /**
@@ -264,7 +274,7 @@ export function runWithFanout(
 ): RunSingle {
   return async (cmdName, paths, texts, flagKwargs, opts) => {
     const stdin = opts?.stdin ?? null
-    if (!shouldFanOut(cmdName, paths, words, cwd, registry)) {
+    if (!shouldFanOut(cmdName, paths, words, cwd, registry, vfs)) {
       const run =
         TRAVERSAL_CMDS.has(cmdName) && dispatch !== undefined
           ? ownPart(runSingle, registry, dispatch, cwd, vfs, follow, find)

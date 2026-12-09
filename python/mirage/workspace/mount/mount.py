@@ -62,6 +62,10 @@ from mirage.cache.types import (
     ReplaceRequest,
     WriteContext,
 )
+from mirage.commands.builtin.generic.grep import (
+    parse_flags as parse_grep_flags,
+)
+from mirage.commands.builtin.generic.grep import search_target_admitted
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -76,12 +80,14 @@ from mirage.commands.config import (
     CommandFnResult,
     Context,
 )
-from mirage.commands.spec import CommandSpec
+from mirage.commands.errors import IncompatibleSearchGrammar
+from mirage.commands.spec import SPECS, CommandSpec
+from mirage.commands.spec.builtins import is_builtin_grammar
 from mirage.commands.spec.constants import (
     STDIN_DASH_COMMANDS,
     STDIN_DASH_LEADING,
 )
-from mirage.commands.spec.flag_view import FlagBag
+from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.standard import (
     has_injected_help,
     has_injected_version,
@@ -1249,6 +1255,8 @@ class MountEntry:
         texts: list[str],
         flag_kwargs: dict[str, FlagValue],
         ctx: Context = Context(),
+        *,
+        builtin_search: bool = False,
     ) -> tuple[ByteSource | None, IOResult]:
         """Execute a command on this mount's VFS.
 
@@ -1267,11 +1275,17 @@ class MountEntry:
                 with the facts only this mount can supply added. A
                 handler reads the fields it wants, so no list of command
                 names is kept here.
+            builtin_search (bool): the compositor prepared the builtin grammar.
         """
         async with self.use():
-            handlers = await self._pick_handlers(
-                cmd_name, paths, vfs_stat_path(ctx.vfs)
+            stat = vfs_stat_path(ctx.vfs, preserve_loop=builtin_search)
+            handlers = (
+                await self._search_handlers(cmd_name, paths, flag_kwargs, stat)
+                if builtin_search
+                else await self._pick_handlers(cmd_name, paths, stat)
             )
+            if handlers is None:
+                return None, IOResult(exit_code=1)
             if not handlers:
                 return None, IOResult(
                     exit_code=NOT_FOUND_STATUS,
@@ -1308,6 +1322,62 @@ class MountEntry:
                     if result is not None:
                         return result
                 return None, IOResult()
+
+    async def validate_search_grammar(
+        self,
+        name: str,
+        target: PathSpec,
+        flags: dict[str, FlagValue],
+        stat_path: StatPath,
+    ) -> None:
+        """Check the native cascade for one explicit search target.
+
+        Args:
+            name (str): builtin command name.
+            target (PathSpec): operand in the session's visible namespace.
+            flags (dict[str, FlagValue]): flags parsed under the builtin spec.
+            stat_path (StatPath): the dispatcher's stat.
+        """
+        await self._search_handlers(name, [target], flags, stat_path)
+
+    async def _search_handlers(
+        self,
+        name: str,
+        paths: list[PathSpec],
+        flags: dict[str, FlagValue],
+        stat_path: StatPath | None,
+    ) -> list[Command] | None:
+        """Validate the native cascade, returning None for an excluded target.
+
+        Args:
+            name (str): builtin command name.
+            paths (list[PathSpec]): the target passed to native execution.
+            flags (dict[str, FlagValue]): flags under the builtin spec.
+            stat_path (StatPath | None): the dispatcher's stat.
+        """
+        admit = (
+            functools.partial(
+                search_target_admitted,
+                parse_grep_flags(
+                    FlagView(flags, spec=SPECS[name]), never_match=False
+                ),
+            )
+            if name == "grep"
+            else None
+        )
+        handlers = await self._pick_handlers(
+            name, paths, stat_path, probe=True, admit=admit
+        )
+        if handlers is None or not paths:
+            return handlers
+        for handler in handlers:
+            if self._command_refusal(name, handler, flags) is not None:
+                break
+            if not is_builtin_grammar(name, handler.spec):
+                raise IncompatibleSearchGrammar(
+                    name, paths[0].raw_path or paths[0].virtual
+                )
+        return handlers
 
     def write_context(
         self, landing: Mapping[str, Measured | None] | None = None
@@ -1364,7 +1434,10 @@ class MountEntry:
         cmd_name: str,
         paths: list[PathSpec],
         stat_path: StatPath | None,
-    ) -> list[Command]:
+        *,
+        probe: bool = False,
+        admit: Callable[[PathSpec, FileStat], bool] | None = None,
+    ) -> list[Command] | None:
         """The handlers to try in order.
 
         A filetype handler is selected from the operand's NAME, and a
@@ -1382,17 +1455,27 @@ class MountEntry:
             cmd_name (str): command name.
             paths (list[PathSpec]): positional path args.
             stat_path (StatPath | None): the dispatcher's stat.
+            probe (bool): confirm target metadata under dispatcher policy.
+            admit (Callable | None): command filter for a known target.
         """
         extension = get_extension(paths[0].virtual) if paths else None
         if (
-            extension is not None
-            and paths
+            paths
             and stat_path is not None
-            and (cmd_name, extension) in self._cmds
+            and (
+                probe
+                or (
+                    extension is not None
+                    and (cmd_name, extension) in self._cmds
+                )
+            )
         ):
-            entry = await stat_path(paths[0].virtual)
-            if entry is not None and entry.type == FileType.DIRECTORY:
-                extension = None
+            entry = await stat_path(paths[0] if probe else paths[0].virtual)
+            if entry is not None:
+                if admit is not None and not admit(paths[0], entry):
+                    return None
+                if entry.type == FileType.DIRECTORY:
+                    extension = None
         return self._resolve_cascade(
             cmd_name, extension, self._cmds, self._general_cmds
         )

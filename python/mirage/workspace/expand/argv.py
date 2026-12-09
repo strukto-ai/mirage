@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, TypeAlias
 
 from mirage.commands.spec.types import CommandSpec, ValueType
+from mirage.context.session_context import session_access
 from mirage.policy.match import scopes_paths
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.call_stack import CallStack
@@ -42,6 +43,8 @@ from mirage.workspace.expand.classify import classify_parts
 from mirage.workspace.expand.globs import glob_options, resolve_globs
 from mirage.workspace.expand.parts import expand_words
 from mirage.workspace.expand.spec_hints import (
+    CommandGrammar,
+    is_search_command,
     spec_for_command,
     spec_word_bases,
     spec_word_kinds,
@@ -98,6 +101,7 @@ class Argv:
             its path would, ``OffPath.MISSING`` for one of Mirage's own
             programs PATH does not reach, None where Mirage's layers
             decide.
+        search_grammar (CommandGrammar | None): the selected flat search grammar.
     """
 
     name: str
@@ -105,6 +109,7 @@ class Argv:
     operands: tuple[str | PathSpec, ...]
     prefix: tuple[str, ...] = ()
     found: FoundFile | OffPath | None = None
+    search_grammar: CommandGrammar | None = None
 
     @property
     def tokens(self) -> tuple[str, ...]:
@@ -230,8 +235,15 @@ async def expand_argv(
     )
     program = native or in_process or tree or runs_file
     spec: CommandSpec | None = None
+    search_grammar: CommandGrammar | None = None
+    target_groups: dict[int, list[str | PathSpec]] | None = None
     word_kinds: list[ValueType | None] | None = None
     word_bases: list[str | None] | None = None
+    glob_opts = glob_options(session)
+    denied = refused or (
+        not runs_file and denies_by_command(name, session, registry)
+    )
+    links = None if namespace is None else namespace.session_links(session)
     # Native captures and interpreters still need the spec's path roles
     # for admission.
     if (
@@ -241,9 +253,22 @@ async def expand_argv(
     ):
         # A wrapper's words are the program's it runs.
         runs = runs_as(name, registry)
-        spec = spec_for_command(
-            runs, registry, session.cwd, expanded[consumed:]
+        flat_search = runs == name and is_search_command(name) and not program
+        grammar = await spec_for_command(
+            runs,
+            registry,
+            session.cwd,
+            expanded[consumed:],
+            reader=links if flat_search else None,
+            glob_options=None if denied else glob_opts,
+            shell_globs=glob_opts.needs_shell
+            or scopes_paths(session.commands, name),
+            access=session_access(session),
         )
+        spec = grammar.spec
+        target_groups = grammar.expanded
+        if flat_search and spec is not None and not spec.subcommands:
+            search_grammar = grammar
         if spec:
             # Before anything reads the line: an option carrying a
             # program hands the words after it to that program, and
@@ -303,14 +328,20 @@ async def expand_argv(
         word_kinds=word_kinds,
         word_bases=word_bases,
     )
+    if target_groups:
+        classified = [
+            match
+            for index, item in enumerate(classified)
+            for match in (
+                target_groups.get(index - consumed, [item])
+                if isinstance(item, PathSpec)
+                else [item]
+            )
+        ]
     # A glob word is resolved by whoever consumes it, exactly once:
     # WordPolicy.SHELL words get matches here; mount commands keep
     # patterns for backend pushdown; unknown names fail without
     # touching backends.
-    glob_opts = glob_options(session)
-    denied = refused or (
-        not runs_file and denies_by_command(name, session, registry)
-    )
     if not denied and (
         policy is WordPolicy.SHELL
         or tree
@@ -331,12 +362,7 @@ async def expand_argv(
         # gate its matches fail. And so does a pattern that walks a `.`
         # or `..`, which no backend key holds.
         words = await resolve_globs(
-            classified,
-            registry,
-            links=(
-                None if namespace is None else namespace.session_links(session)
-            ),
-            options=glob_opts,
+            classified, registry, links=links, options=glob_opts
         )
     else:
         # A pattern still owes its backend a resolution, so it travels
@@ -369,6 +395,7 @@ async def expand_argv(
         operands=tuple(words[consumed:]),
         prefix=tuple(unmark_globs(word) for word in expanded[:consumed]),
         found=found,
+        search_grammar=search_grammar,
     )
 
 

@@ -23,6 +23,7 @@ from mirage.commands.builtin.generic.crossmount.constants import (
 from mirage.commands.builtin.generic.crossmount.du import run_du
 from mirage.commands.builtin.generic.crossmount.find import run_find
 from mirage.commands.builtin.generic.crossmount.route import handle_cross_mount
+from mirage.commands.builtin.generic.crossmount.scopes import links_cross_mount
 from mirage.commands.builtin.generic.crossmount.types import (
     CrossResult,
     RunSingle,
@@ -121,26 +122,24 @@ def _should_fan_out(
     words: Sequence[str | PathSpec],
     cwd: str,
     registry: MountRegistry,
+    vfs: Files | None = None,
 ) -> bool:
-    """Whether `cmd` on this path should run across multiple mounts.
-
-    True for a walk the fan-out composes when the path has at least one
-    descendant mount and the line walks into it (``LineFacts.walks``,
-    read off the line's words, so the facts the admission gate kept for
-    the line answer). False when there is no descendant mount under the
-    path (single-mount dispatch is correct), and for a walk told to keep
-    to its operand's filesystem (``du -x``, ``rg --one-file-system``),
-    since a mount is one.
-    """
+    """Whether the command walks across a nested mount or follows a link to one."""
     # Use the raw mount table: hidden descendants still shadow backend keys.
     # Refused operands name nothing. Every other operand can own nested
     # mounts, regardless of where it appears in the command line.
-    if not any(
-        p.walk_error is None and registry.descendant_mounts(p.virtual)
-        for p in paths
-    ):
+    if cmd_name not in _COMPOSED:
         return False
-    return cmd_name in _COMPOSED and line_facts(cmd_name, words, cwd).walks
+    facts = line_facts(cmd_name, words, cwd)
+    return facts.walks and any(
+        p.walk_error is None
+        and (
+            registry.descendant_mounts(p.virtual)
+            or facts.walks_links
+            and links_cross_mount(p.virtual, vfs)
+        )
+        for p in paths
+    )
 
 
 async def _fan_out_traversal(
@@ -336,7 +335,7 @@ async def run_with_fanout(
             search's operand is on, passed to a run over a mount nested
             in it.
     """
-    if not _should_fan_out(cmd_name, paths, words, cwd, registry):
+    if not _should_fan_out(cmd_name, paths, words, cwd, registry, vfs):
         if cmd_name in _TRAVERSAL_CMDS and dispatch is not None:
             return await _own_part(
                 run_single,

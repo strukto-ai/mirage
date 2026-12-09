@@ -440,6 +440,18 @@ def parse_flags(fl: FlagView) -> RgFlags:
     )
 
 
+def rg_type_listing(f: RgFlags) -> tuple[bytes, IOResult] | None:
+    """Render the builtin type definitions after applying the type options.
+
+    Args:
+        f (RgFlags): effective search flags.
+    """
+    if not f.type_list:
+        return None
+    types = FileTypes(f.type_changes, f.type_selections)
+    return format_records(type_listing(types.definitions)), IOResult()
+
+
 def walk_filter(
     f: RgFlags,
     types: FileTypes | None = None,
@@ -684,9 +696,9 @@ async def rg_generic(
     f = parse_flags(fl)
     if unbounded is not None and f.max_depth is None:
         readdir, stat = unbounded
+    if (listing := rg_type_listing(f)) is not None:
+        return listing
     types = FileTypes(f.type_changes, f.type_selections)
-    if f.type_list:
-        return format_records(type_listing(types.definitions)), IOResult()
     notes: list[str] = []
     walk = walk_filter(
         f, types, await ignore_rules(fl, dispatch_of(ctx), notes)
@@ -1581,7 +1593,11 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
         or _last(fl, "one_file_system", "no_one_file_system")
         == "one_file_system"
     )
-    return LineFacts(walks=walks, reads_subtree=True)
+    return LineFacts(
+        walks=walks,
+        walks_links=walks and _last(fl, "follow", "no_follow") == "follow",
+        reads_subtree=True,
+    )
 
 
 __all__ = ["facts", "rg_generic"]

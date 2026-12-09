@@ -237,6 +237,14 @@ export function parseFlags(fl: FlagView): GrepFlags {
   }
 }
 
+export function searchTargetAdmitted(f: GrepFlags, path: PathSpec, info: FileStat): boolean {
+  if (info.type === FileType.DIRECTORY) return f.skipDirectories !== true
+  return (
+    (f.skipDevices !== true || !DEVICE_TYPES.has(info.type) || isStdin(path)) &&
+    fileAdmitted(path.virtual, f.filters)
+  )
+}
+
 export async function grepGeneric(
   name: string,
   paths: PathSpec[],
@@ -444,9 +452,8 @@ export async function grepGeneric(
       return
     }
     if (walked && info.type !== FileType.FILE) return
-    if (f.skipDevices === true && DEVICE_TYPES.has(info.type) && !isStdin(p)) return
+    if (!searchTargetAdmitted(f, p, info)) return
     if (walked && !f.filters.text && BINARY_EXTENSIONS.has(getExtension(p.virtual) ?? '')) return
-    if (!fileAdmitted(p.virtual, f.filters)) return
     if (guarded && writes(p)) {
       warn(`grep: ${p.rawPath}: input file is also the output`)
       return
@@ -509,5 +516,9 @@ export async function grepGeneric(
  */
 export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): LineFacts {
   const walks = recurses(fl)
-  return new LineFacts({ walks, readsSubtree: walks })
+  return new LineFacts({
+    walks,
+    walksLinks: walks && fl.asBool('dereference_recursive'),
+    readsSubtree: walks,
+  })
 }

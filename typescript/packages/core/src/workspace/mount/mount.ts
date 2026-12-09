@@ -28,6 +28,10 @@ import type { ReplaceRequest } from '../../cache/types.ts'
 import { type Measured, type WriteContext } from '../../cache/types.ts'
 import { linkView } from '../../commands/builtin/utils/links.ts'
 import {
+  parseFlags as grepFlags,
+  searchTargetAdmitted,
+} from '../../commands/builtin/generic/grep.ts'
+import {
   dispatchStat,
   linkFollow,
   vfsStatPath,
@@ -37,8 +41,10 @@ import {
 import { CLI, type CLIHandler, noopAccessor } from '../../commands/cli/types.ts'
 import { Command, type CommandFnResult, type Context } from '../../commands/config.ts'
 import { ROOT_CWD } from '../../commands/constants.ts'
+import { IncompatibleSearchGrammar } from '../../commands/errors.ts'
+import { isBuiltinGrammar, specOf } from '../../commands/spec/builtins.ts'
 import { STDIN_DASH_COMMANDS, STDIN_DASH_LEADING } from '../../commands/spec/constants.ts'
-import { flagOccurrences } from '../../commands/spec/flag_view.ts'
+import { FlagView, flagOccurrences } from '../../commands/spec/flag_view.ts'
 import { hasInjectedHelp, hasInjectedVersion } from '../../commands/spec/standard.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue } from '../../commands/spec/types.ts'
 import {
@@ -62,7 +68,7 @@ import {
   refuseTaken,
   truncateByRewrite,
 } from '../../core/generic/rewrite.ts'
-import { ebusy, enotdir, enotsup, isEnoent } from '../../errors/fs.ts'
+import { ebusy, enoent, enotdir, enotsup, isEnoent, isWalkError } from '../../errors/fs.ts'
 import { type Egress, withEgress } from '../../io/gateway.ts'
 import { checkMemory, memoryRoom } from '../../io/memory.ts'
 import type { ByteSpool } from '../../io/spool.ts'
@@ -2011,9 +2017,13 @@ export class MountEntry {
     texts: string[],
     flags: Record<string, FlagValue>,
     ctx: Partial<Context> = {},
+    builtinSearch = false,
   ): Promise<[ByteSource | null, IOResult]> {
     return this.use(async (): Promise<[ByteSource | null, IOResult]> => {
-      const handlers = await this.pickHandlers(cmdName, paths, ctx)
+      const handlers = builtinSearch
+        ? await this.searchHandlers(cmdName, paths, flags, ctx)
+        : await this.pickHandlers(cmdName, paths, ctx)
+      if (handlers === null) return [null, new IOResult({ exitCode: 1 })]
       if (handlers.length === 0) {
         return [
           null,
@@ -2049,6 +2059,44 @@ export class MountEntry {
     })
   }
 
+  /** Preflight a visible search operand, deferring ordinary metadata errors. */
+  async validateSearchGrammar(
+    cmdName: string,
+    path: PathSpec,
+    flags: Record<string, FlagValue>,
+    ctx: Pick<Context, 'vfs' | 'session'>,
+  ): Promise<void> {
+    try {
+      await this.searchHandlers(cmdName, [path], flags, ctx)
+    } catch (err) {
+      if (!isWalkError(err)) throw err
+      console.debug(`Search metadata probe for ${path.rawPath}: ${String(err)}`)
+    }
+  }
+
+  private async searchHandlers(
+    cmdName: string,
+    paths: PathSpec[],
+    flags: Record<string, FlagValue>,
+    ctx: Partial<Context>,
+  ): Promise<Command[] | null> {
+    const path = paths[0]
+    if (path === undefined) return this.pickHandlers(cmdName, paths, ctx)
+    if (ctx.vfs?.mountOf(path) === null) throw enoent(path)
+    const grep = cmdName === 'grep' ? grepFlags(new FlagView(flags, specOf(cmdName))) : null
+    const admit = (entry: FileStat | null): boolean =>
+      grep === null || entry === null || searchTargetAdmitted(grep, path, entry)
+    const handlers = await this.pickHandlers(cmdName, paths, ctx, admit)
+    if (handlers === null) return null
+    for (const cmd of handlers) {
+      if (this.commandRefusal(cmdName, cmd, flags, ctx.session?.access()) !== null) break
+      if (!isBuiltinGrammar(cmdName, cmd.spec)) {
+        throw new IncompatibleSearchGrammar(cmdName, path.rawPath || path.virtual)
+      }
+    }
+    return handlers
+  }
+
   /**
    * The handlers to try in order.
    *
@@ -2067,21 +2115,24 @@ export class MountEntry {
     cmdName: string,
     paths: PathSpec[],
     ctx: Partial<Context>,
-  ): Promise<Command[]> {
+    admit?: (entry: FileStat | null) => boolean,
+  ): Promise<Command[] | null> {
     let extension =
       paths.length > 0 && paths[0] !== undefined ? getExtension(paths[0].virtual) : null
     const first = paths[0]
-    const statPath = vfsStatPath(ctx.vfs)
-    if (
+    const statPath = vfsStatPath(ctx.vfs, admit === undefined)
+    const needsType =
       extension !== null &&
       extension !== '' &&
       first !== undefined &&
       statPath !== undefined &&
       this.cmds.has(cmdKey(cmdName, extension))
-    ) {
-      const entry = await statPath(first)
-      if (entry !== null && entry.type === FileType.DIRECTORY) extension = null
-    }
+    const entry =
+      first !== undefined && statPath !== undefined && (admit !== undefined || needsType)
+        ? await statPath(first)
+        : null
+    if (admit !== undefined && !admit(entry)) return null
+    if (entry?.type === FileType.DIRECTORY) extension = null
     return this.resolveCascade(cmdName, extension, this.cmds, this.generalCmds)
   }
 

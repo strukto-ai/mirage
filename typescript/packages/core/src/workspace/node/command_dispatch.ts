@@ -937,7 +937,7 @@ async function runArgv(
     expandedWords.length !== typedWords.length ||
     expandedWords.some((w, i) => w !== typedWords[i])
   ) {
-    argv = new Argv(argv.name, expandedWords, boundary, argv.prefix, argv.found)
+    argv = new Argv(argv.name, expandedWords, boundary, argv.prefix, argv.found, argv.searchGrammar)
   }
   // Ahead of every admission of the command: the gate walks a mount's tree
   // under the managed values its run reads. A first fetch changes how the
@@ -997,6 +997,7 @@ async function runArgv(
         new Set(),
         false,
         context.frame.takeDryGate([name, ...argv.args], claimant),
+        argv.searchGrammar?.spec,
       )
       if (!(verdict instanceof Admitted)) return refused([name, ...argv.args].join(' '), verdict)
       admitted = verdict

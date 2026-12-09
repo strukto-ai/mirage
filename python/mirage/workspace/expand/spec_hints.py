@@ -13,22 +13,75 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from typing import NamedTuple
 
+from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.cli.walk import walk
 from mirage.commands.spec import SPECS, constants
+from mirage.commands.spec.builtins import registered_spec
 from mirage.commands.spec.parser import parse_command
-from mirage.commands.spec.types import CommandSpec, ValueType
+from mirage.commands.spec.types import CommandSpec, ValueType, WordKind
 from mirage.rs.find import find_layout
+from mirage.types import PathSpec
 from mirage.utils.glob_walk import unmark_globs
-from mirage.workspace.mount import MountRegistry
+from mirage.utils.path import CycleError
+from mirage.view.types import SessionAccess
+from mirage.workspace.dispatcher.reader import NamespaceReader
+from mirage.workspace.expand.classify.path import classify_bare_path
+from mirage.workspace.expand.globs import (
+    GlobOptions,
+    expand_boundary_globs,
+    resolve_globs,
+)
+from mirage.workspace.mount import MountEntry, MountRegistry
 
 
-def spec_for_command(
+class CommandGrammar(NamedTuple):
+    spec: CommandSpec | None
+    search_mount: MountEntry | None = None
+    mixed_search: bool = False
+    expanded: dict[int, list[str | PathSpec]] | None = None
+
+
+def is_search_command(name: str) -> bool:
+    return name in ("grep", "rg")
+
+
+def search_targets(
+    name: str,
+    spec: CommandSpec,
+    registry: MountRegistry,
+    cwd: str,
+    argv: Sequence[str],
+) -> dict[int, PathSpec]:
+    """Classify builtin positional targets by their original argument slot."""
+    literal = [unmark_globs(word) for word in argv]
+    parsed = parse_command(spec, literal, cwd, name)
+    targets: dict[int, PathSpec] = {}
+    for slot, word in enumerate(argv):
+        if (
+            parsed.word_roles[slot] is not WordKind.OPERAND
+            or parsed.word_kinds[slot] != "path"
+            or not word
+        ):
+            continue
+        path = classify_bare_path(word, registry, cwd)
+        if isinstance(path, PathSpec) and not is_stdin(path):
+            targets[slot] = path
+    return targets
+
+
+async def spec_for_command(
     name: str,
     registry: MountRegistry,
     cwd: str,
     argv: Sequence[str] | None = None,
-) -> CommandSpec | None:
+    reader: NamespaceReader | None = None,
+    glob_options: GlobOptions | None = None,
+    shell_globs: bool = False,
+    access: SessionAccess | None = None,
+) -> CommandGrammar:
     """Find the spec that classifies a mount command's words.
 
     Installed CLIs own their grammar. A mount command uses the selected
@@ -42,15 +95,78 @@ def spec_for_command(
         registry (MountRegistry): mount registry.
         cwd (str): current working directory.
         argv (Sequence[str] | None): actual invocation words, None for discovery.
+        reader (NamespaceReader | None): session-visible owners and links.
+        glob_options (GlobOptions | None): when given, expand target globs
+            that the shell would expand before admission.
+        shell_globs (bool): all path globs need shell expansion.
+        access (SessionAccess | None): owner of the command selection.
     """
     install = registry.clis.get(name)
     if install is not None:
-        return install.cli.spec
+        return CommandGrammar(install.cli.spec)
+    literal = None if argv is None else [unmark_globs(word) for word in argv]
     mount = (
-        registry.command_mount(name, [], cwd)
-        if argv is None
-        else registry.invocation_mount(name, [], cwd, argv)
+        registry.command_mount(name, [], cwd, access)
+        if literal is None
+        else registry.invocation_mount(name, [], cwd, literal, access)
     )
+    local = _local_spec(name, registry, cwd, mount)
+    if (
+        not is_search_command(name)
+        or reader is None
+        or argv is None
+        or literal is None
+        or (mount is not None and mount.cli_for(name) is not None)
+    ):
+        return CommandGrammar(local)
+
+    spec = registered_spec(name, SPECS[name])
+    kinds = (
+        spec_word_kinds(local, list(argv), name) if local is not None else []
+    )
+    owners: set[str] = set()
+    operands: list[PathSpec] = []
+    expanded: dict[int, list[str | PathSpec]] = {}
+    for slot, path in search_targets(name, spec, registry, cwd, argv).items():
+        group: list[str | PathSpec] = [path]
+        if path.pattern and glob_options is not None:
+            if shell_globs or path.dotted:
+                group = await resolve_globs(
+                    group, registry, links=reader, options=glob_options
+                )
+            else:
+                group = await expand_boundary_globs(group, registry, reader)
+            if group != [path]:
+                expanded[slot] = group
+        for target in group:
+            if not isinstance(target, PathSpec):
+                continue
+            virtual = unmark_globs(target.virtual)
+            if not reader.visible(virtual):
+                continue
+            try:
+                effective = reader.follow(virtual)
+            except CycleError:
+                continue
+            owner = reader.mount_of(effective)
+            if owner is not None:
+                owners.add(owner)
+                if slot < len(kinds) and kinds[slot] == "path":
+                    operands.append(replace(target, virtual=effective))
+    if len(owners) > 1:
+        return CommandGrammar(spec, mixed_search=True, expanded=expanded)
+    selected = registry.invocation_mount(name, operands, cwd, literal, access)
+    selected_spec = selected.spec_for(name) if selected is not None else None
+    return CommandGrammar(
+        selected_spec or local,
+        selected if operands else None,
+        expanded=expanded,
+    )
+
+
+def _local_spec(
+    name: str, registry: MountRegistry, cwd: str, mount: MountEntry | None
+) -> CommandSpec | None:
     if mount is not None:
         spec = mount.spec_for(name)
         if spec is not None and (

@@ -695,7 +695,12 @@ async def _judge_words(
     name = head.value
     args = [w.value for w in words[1:]]
     classified = await classified_words(
-        name, args, session, registry, [word_literal(w) for w in words[1:]]
+        name,
+        args,
+        session,
+        registry,
+        [word_literal(w) for w in words[1:]],
+        namespace,
     )
     read_words = [*words[1:], *redirect_words]
     kinds = [

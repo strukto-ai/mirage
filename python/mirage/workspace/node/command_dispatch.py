@@ -1154,6 +1154,11 @@ async def _run_argv(
                 gated=context.frame.take_dry_gate(
                     (name, *argv.args), claimant
                 ),
+                search_spec=(
+                    argv.search_grammar.spec
+                    if argv.search_grammar is not None
+                    else None
+                ),
             )
             if isinstance(verdict, Refused):
                 return _refused(" ".join([name, *argv.args]), verdict)
@@ -2179,6 +2184,7 @@ async def _wrapped_verdict(
             view,
             registry,
             [word_literal(w) for w in inner.argv[1:]],
+            namespace,
         )
         verdict = await admit(
             name,

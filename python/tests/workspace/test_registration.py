@@ -12,13 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import AsyncIterator, Awaitable
+
 import pytest
+import pytest_asyncio
 
 from mirage import MountMode, Workspace
+from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command, command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.types import Argument, CommandSpec
-from mirage.io.types import IOResult
+from mirage.io.types import ByteSource, IOResult
+from mirage.policy.base import Policy
+from mirage.policy.types import CommandContext, Deny
+from mirage.types import FileStat, PathSpec
 from mirage.vfs.ram import RAMVFS
 
 
@@ -36,6 +43,83 @@ def ws_two_mounts():
         },
         mode=MountMode.WRITE,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, follow, skip", [("grep", "-R", "-r"), ("rg", "-L", "--no-follow")]
+)
+async def test_search_checks_the_owner_of_a_followed_link(
+    ws_two_mounts, name, follow, skip
+):
+    ws = ws_two_mounts
+    calls = []
+
+    async def private(accessor, paths, texts, ctx):
+        calls.append(paths)
+        return b"private\n", IOResult()
+
+    ws.mount("/b/").register(
+        Command(
+            name,
+            spec=CommandSpec(arguments=(Argument("rest", nargs="*"),)),
+            vfs=None,
+            filetype=None,
+            fn=private,
+        )
+    )
+    setup = await ws.shell(
+        "mkdir /a/tree && echo match > /b/data && ln -s /b/data /a/tree/alias"
+    )
+    assert setup.exit_code == 0
+    skipped = await ws.shell(f"cd /a && {name} {skip} match tree")
+    assert (skipped.exit_code, skipped.stdout, skipped.stderr or b"") == (
+        1,
+        b"",
+        b"",
+    )
+    followed = await ws.shell(f"cd /a && {name} {follow} match tree")
+    assert (followed.exit_code, followed.stdout, followed.stderr) == (
+        2,
+        b"",
+        f"{name}: incompatible command grammar for tree/alias\n".encode(),
+    )
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_search_rechecks_registration_at_the_native_call(ws_two_mounts):
+    ws = ws_two_mounts
+    calls = []
+    await ws.shell("touch /a/file /b/file")
+
+    async def replacement(accessor, paths, texts, ctx):
+        calls.append("replacement")
+        return b"private\n", IOResult()
+
+    async def first(accessor, paths, texts, ctx):
+        calls.append("first")
+        ws.mount("/b/").register(
+            Command(
+                "grep",
+                spec=CommandSpec(),
+                vfs=None,
+                filetype=None,
+                fn=replacement,
+            )
+        )
+        return b"/a/file:hit\n", IOResult()
+
+    ws.mount("/a/").register(
+        Command("grep", spec=SPECS["grep"], vfs=None, filetype=None, fn=first)
+    )
+    result = await ws.shell("grep hit /a/file /b/file")
+    assert (result.exit_code, result.stdout, result.stderr) == (
+        2,
+        b"/a/file:hit\n",
+        b"grep: incompatible command grammar for /b/file\n",
+    )
+    assert calls == ["first"]
 
 
 def test_ws_mounts_returns_all(ws):
@@ -234,15 +318,9 @@ async def test_a_borrowed_builtin_name_routes_like_a_custom_command(
     )
 
 
-# The mount a line runs on is picked by the words in operand slots that
-# were classified as paths, read by position: never a file an option
-# reads, even one an operand repeats, nor a word the cwd's spec left as
-# text. /a borrows grep (text operands), find and rg (path operands);
-# the builtin rg reads `/a/patterns` and a lone `/b/input` as its pattern,
-# a text slot, so those lines run on /a, where a path on /b is refused
-# rather than handed to /a's rg. Only the paths the borrowed spec reads
-# count, its option values included: grep's `-f` takes text, so
-# `/b/input` there is no path, and rg's takes a path.
+# Builtin search operands choose composition when they span mounts. The
+# repeated `/a/patterns` counts as a target only at its operand occurrence.
+# Single-mount invocations keep the selected registration's operand roles.
 SPAN = (
     b"rg: paths span multiple mounts (/a/, /b/), cross-mount not supported\n"
 )
@@ -255,9 +333,9 @@ SPAN = (
         ("cd /b && grep -f /a/patterns /b/input", 0, b"hi\n", b""),
         (
             "cd /b && grep -f /a/patterns /b/input /a/patterns",
-            0,
-            b"/b/input:hi\n['/a/patterns'] []\n",
+            2,
             b"",
+            b"grep: incompatible command grammar for /a/patterns\n",
         ),
         ("cd /a && grep hi /b/input", 0, b"[] ['hi', '/b/input']\n", b""),
         ("cd /b && grep -f /b/input /a/x", 0, b"[] ['/a/x']\n", b""),
@@ -295,3 +373,405 @@ async def test_a_borrowed_name_and_the_builtin_keep_their_own_lines(
         result.stdout or b"",
         result.stderr or b"",
     ) == (code, stdout, stderr)
+
+
+class SearchInputsRAM(RAMVFS):
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads: list[str] = []
+
+    def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
+        self.reads.append(path.virtual)
+        return super().read(path, offset, size)
+
+
+class SearchAdmission(Policy):
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.paths: list[list[str]] = []
+        self.denied_path: str | None = None
+
+    async def pre_command(self, ctx: CommandContext) -> Deny | None:
+        if ctx.command != self.name:
+            return None
+        paths = [path.virtual for path in ctx.paths]
+        self.paths.append(paths)
+        if self.denied_path in paths:
+            return Deny("search is denied at this target")
+        return None
+
+
+@pytest_asyncio.fixture
+async def search_inputs(name):
+    canonical, private = SearchInputsRAM(), SearchInputsRAM()
+    admission = SearchAdmission(name)
+    ws = Workspace(
+        {"/a": canonical, "/b": private},
+        mode=MountMode.WRITE,
+        policies=[admission],
+    )
+    calls = []
+    default = generic(name)
+
+    async def search(accessor, paths, texts, ctx):
+        calls.extend(p.virtual for p in paths)
+        return await default.fn(accessor, paths, texts, ctx)
+
+    ws.mount("/a/").register(
+        Command(name, spec=default.spec, vfs=None, filetype=None, fn=search)
+    )
+    ws.mount("/b/").register(
+        Command(
+            name,
+            spec=CommandSpec(arguments=(Argument("-i"),)),
+            vfs=None,
+            filetype=None,
+            fn=search,
+        )
+    )
+    try:
+        setup = await ws.shell(
+            "printf 'miss\\nmatch\\n' > /a/keep.txt; "
+            "printf 'match\\n' > /b/skip.txt; "
+            "printf 'match\\n' > /b/patterns; "
+            "printf 'skip.txt\\n' > /b/exclude"
+        )
+        assert setup.exit_code == 0
+        yield ws, canonical, private, calls, admission
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, program",
+    [
+        ("grep", "-f -"),
+        ("rg", "-f -"),
+        ("grep", "--exclude-from=/b/exclude match"),
+        ("rg", "--ignore-file=/b/exclude match"),
+    ],
+)
+async def test_mixed_search_refuses_before_reading_inputs(
+    name, program, search_inputs
+):
+    ws, canonical, private, calls, _ = search_inputs
+    pulls = []
+
+    async def patterns():
+        pulls.append("pattern")
+        yield b"match\n"
+
+    result = await ws.shell(
+        f"{name} {program} /a/keep.txt /b/skip.txt", stdin=patterns()
+    )
+    assert (result.exit_code, result.stdout or b"", result.stderr) == (
+        2,
+        b"",
+        f"{name}: incompatible command grammar for /b/skip.txt\n".encode(),
+    )
+    assert (pulls, canonical.reads, private.reads, calls) == ([], [], [], [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["grep", "rg"])
+async def test_pattern_file_on_a_private_mount_is_just_data(
+    name, search_inputs
+):
+    ws, _, private, calls, _ = search_inputs
+    result = await ws.shell(f"{name} -f /b/patterns /a/keep.txt", cwd="/a")
+    assert (result.exit_code, result.stdout, result.stderr or b"") == (
+        0,
+        b"match\n",
+        b"",
+    )
+    assert private.reads == ["/b/patterns"]
+    assert calls == ["/a/keep.txt"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["grep", "rg"])
+async def test_admission_uses_the_builtin_search_operands(name, search_inputs):
+    ws, _, _, calls, admission = search_inputs
+    for targets in ("skip.txt /a/keep.txt", "/a/keep.txt skip.txt"):
+        line = f"{name} -i match {targets}"
+        admission.denied_path = None
+        permitted = await ws.shell(line, cwd="/b")
+        assert (
+            permitted.exit_code,
+            permitted.stdout or b"",
+            permitted.stderr,
+        ) == (
+            2,
+            b"",
+            f"{name}: incompatible command grammar for skip.txt\n".encode(),
+        )
+        admission.denied_path = "/a/keep.txt"
+        denied = await ws.shell(line, cwd="/b")
+        assert (denied.exit_code, denied.stdout or b"", denied.stderr) == (
+            126,
+            b"",
+            f"{name}: Permission denied\n".encode(),
+        )
+    assert admission.paths == [
+        ["/b/skip.txt", "/a/keep.txt"],
+        ["/b/skip.txt", "/a/keep.txt"],
+        ["/a/keep.txt", "/b/skip.txt"],
+        ["/a/keep.txt", "/b/skip.txt"],
+    ]
+    assert not calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, option",
+    [
+        ("grep", "--help"),
+        ("grep", "--version"),
+        ("rg", "--help"),
+        ("rg", "--version"),
+        ("rg", "--type-list --type-add probe:*.probe"),
+    ],
+)
+async def test_mixed_search_uses_builtin_information(
+    name, option, search_inputs
+):
+    ws, _, _, calls, _ = search_inputs
+    control = await ws.shell(f"{name} {option} match /a/keep.txt")
+    assert control.exit_code == 0 and control.stdout
+    calls.clear()
+    result = await ws.shell(
+        f"{name} {option} match skip.txt /a/keep.txt", cwd="/b"
+    )
+    assert (result.exit_code, result.stdout, result.stderr) == (
+        control.exit_code,
+        control.stdout,
+        control.stderr,
+    )
+    assert not calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["grep", "rg"])
+async def test_expanded_search_targets_choose_composition(name, search_inputs):
+    ws, _, _, calls, admission = search_inputs
+    explicit = await ws.shell(f"{name} match /a/keep.txt /b/skip.txt")
+    assert (explicit.exit_code, explicit.stdout or b"", explicit.stderr) == (
+        2,
+        b"",
+        f"{name}: incompatible command grammar for /b/skip.txt\n".encode(),
+    )
+    expanded = await ws.shell(f"{name} match /[ab]/*.txt")
+    assert (expanded.exit_code, expanded.stdout, expanded.stderr) == (
+        explicit.exit_code,
+        explicit.stdout,
+        explicit.stderr,
+    )
+    assert not calls
+    assert admission.paths == [["/a/keep.txt", "/b/skip.txt"]] * 2
+    literal = await ws.shell(f"{name} match '/[ab]/*.txt'")
+    assert literal.exit_code == 2
+    assert literal.stderr and b"/[ab]/*.txt" in literal.stderr
+    assert b"incompatible command grammar" not in literal.stderr
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, recursive", [("grep", "-r"), ("rg", "")])
+async def test_search_checks_the_full_filetype_cascade(
+    ws_two_mounts, name, recursive
+):
+    ws = ws_two_mounts
+    selected = []
+
+    async def match(accessor, paths, texts, ctx):
+        selected.extend(p.virtual for p in paths)
+        return b"matched\n", IOResult()
+
+    builtin = generic(name)
+    private = CommandSpec(arguments=(Argument("-i"),))
+    mount = ws.mount("/b/")
+    mount.register(
+        Command(name, spec=builtin.spec, vfs=None, filetype=".txt", fn=match)
+    )
+    mount.register(
+        Command(name, spec=private, vfs=None, filetype=None, fn=match)
+    )
+    setup = await ws.shell(
+        "mkdir /b/dir.txt; echo match > /a/first; echo match > /b/second.txt; "
+        "echo match > /b/dir.txt/inside"
+    )
+    assert setup.exit_code == 0
+    refused = await ws.shell(f"{name} match /a/first /b/second.txt")
+    assert (refused.exit_code, refused.stdout or b"", refused.stderr) == (
+        2,
+        b"",
+        f"{name}: incompatible command grammar for /b/second.txt\n".encode(),
+    )
+    assert not selected
+
+    if name == "grep":
+        skipped = await ws.shell("grep -d skip match /a/first /b/dir.txt")
+        assert (skipped.exit_code, skipped.stdout, skipped.stderr or b"") == (
+            0,
+            b"/a/first:match\n",
+            b"",
+        )
+        assert not selected
+
+    mount.register(builtin)
+    mount.register(
+        Command(name, spec=private, vfs=None, filetype=".txt", fn=match)
+    )
+    missing = await ws.shell(f"{name} -q match /a/first /b/missing.txt")
+    assert (missing.exit_code, missing.stdout or b"", missing.stderr) == (
+        2,
+        b"",
+        f"{name}: incompatible command grammar for /b/missing.txt\n".encode(),
+    )
+    directory = await ws.shell(f"{name} {recursive} match /a/first /b/dir.txt")
+    assert (
+        directory.exit_code,
+        directory.stdout,
+        directory.stderr or b"",
+    ) == (
+        0,
+        b"/a/first:match\n/b/dir.txt/inside:match\n",
+        b"",
+    )
+    assert not selected
+
+
+class DeniedSearchStatRAM(RAMVFS):
+    async def stat(self, path: PathSpec) -> FileStat:
+        if path.virtual == "/b/denied.txt":
+            raise PermissionError(13, "Permission denied", path.virtual)
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, recursive", [("grep", "-r"), ("rg", "")])
+async def test_denied_metadata_does_not_select_private_filetype(
+    name, recursive
+):
+    ws = Workspace(
+        {"/a": RAMVFS(), "/b": DeniedSearchStatRAM()}, mode=MountMode.WRITE
+    )
+    calls = []
+
+    async def private(accessor, paths, texts, ctx):
+        calls.extend(p.virtual for p in paths)
+        return b"private\n", IOResult()
+
+    try:
+        setup = await ws.shell(
+            "echo match > /a/keep; echo match > /b/denied.txt"
+        )
+        assert setup.exit_code == 0
+        ws.mount("/b/").register(
+            Command(
+                name,
+                spec=CommandSpec(arguments=(Argument("-i"),)),
+                vfs=None,
+                filetype=".txt",
+                fn=private,
+            )
+        )
+        io = await ws.shell(f"{name} {recursive} match /a/keep /b/denied.txt")
+        errno = b" (os error 13)" if name == "rg" else b""
+        assert (io.exit_code, io.stdout, io.stderr) == (
+            2,
+            b"/a/keep:match\n",
+            f"{name}: /b/denied.txt: Permission denied".encode()
+            + errno
+            + b"\n",
+        )
+        assert not calls
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, recursive, exclude",
+    [
+        ("grep", "-r", "--exclude-dir=10-private"),
+        ("rg", "", "-g '!**/10-private/**'"),
+    ],
+)
+async def test_search_only_reads_the_scopes_it_reaches(
+    name, recursive, exclude
+):
+    parent, child, later = (
+        SearchInputsRAM(),
+        SearchInputsRAM(),
+        SearchInputsRAM(),
+    )
+    ws = Workspace(
+        {"/tree": parent, "/tree/10-private": child, "/later": later},
+        mode=MountMode.WRITE,
+    )
+    calls = []
+    builtin = generic(name)
+
+    async def search(accessor, paths, texts, ctx):
+        calls.extend(p.virtual for p in paths)
+        return await builtin.fn(accessor, paths, texts, ctx)
+
+    try:
+        for mount in ("/tree/", "/later/"):
+            ws.mount(mount).register(
+                Command(
+                    name, spec=builtin.spec, vfs=None, filetype=None, fn=search
+                )
+            )
+        ws.mount("/tree/10-private/").register(
+            Command(
+                name,
+                spec=CommandSpec(arguments=(Argument("-i"),)),
+                vfs=None,
+                filetype=None,
+                fn=search,
+            )
+        )
+        setup = await ws.shell(
+            "echo match > /tree/00-first.txt; echo match > /tree/10-private/input.txt; "
+            "echo match > /later/input.txt"
+        )
+        assert setup.exit_code == 0
+        for targets in ("/tree", "/tree /later/input.txt"):
+            result = await ws.shell(f"{name} {recursive} -q match {targets}")
+            assert (
+                result.exit_code,
+                result.stdout or b"",
+                result.stderr or b"",
+            ) == (
+                0,
+                b"",
+                b"",
+            )
+            assert calls == ["/tree/00-first.txt"]
+            assert parent.reads == ["/tree/00-first.txt"]
+            assert child.reads == later.reads == []
+            calls.clear()
+            parent.reads.clear()
+
+        ws.create_session(
+            "hidden", profile={"paths": {"hide": ["/tree/10-private"]}}
+        )
+        line = f"{name} {recursive} match /tree /later/input.txt"
+        filtered = await ws.shell(
+            f"{name} {recursive} {exclude} match /tree /later/input.txt"
+        )
+        hidden = await ws.shell(line, session_id="hidden")
+        for result in (filtered, hidden):
+            assert (result.exit_code, result.stdout, result.stderr or b"") == (
+                0,
+                b"/tree/00-first.txt:match\n/later/input.txt:match\n",
+                b"",
+            )
+        assert not child.reads
+        assert all(not path.startswith("/tree/10-private") for path in calls)
+    finally:
+        await ws.close()

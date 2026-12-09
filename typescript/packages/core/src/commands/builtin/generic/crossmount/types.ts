@@ -118,6 +118,7 @@ export interface OwnedScope {
   walked: boolean
   stat?: FileStat
   diagnostic?: string
+  warning?: string
   error?: Error
   scopeRoot?: string
 }

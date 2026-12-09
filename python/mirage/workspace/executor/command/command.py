@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import functools
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, assert_never
@@ -34,18 +35,19 @@ from mirage.commands.builtin.generic.program import (
     value_refusal,
 )
 from mirage.commands.builtin.utils.identity import find_ids, identity_from
-from mirage.commands.builtin.utils.paths import dispatch_stat
+from mirage.commands.builtin.utils.paths import dispatch_stat, vfs_stat_path
+from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.cli.types import CLI
 from mirage.commands.cli.walk import invoked_env_names, supplied_env_names
 from mirage.commands.config import Context
-from mirage.commands.errors import UsageError
+from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.builtins import is_builtin_grammar, registered_spec
 from mirage.commands.spec.constants import (
     BZIP2_FAMILY,
     STANDARD_AFTER_SCAN,
 )
-from mirage.commands.spec.flag_view import spread_operands
+from mirage.commands.spec.flag_view import FlagView, spread_operands
 from mirage.commands.spec.standard import standard_request
 from mirage.commands.spec.types import CommandSpec
 from mirage.context import current_caller
@@ -154,7 +156,7 @@ from mirage.workspace.executor.find_refs import (
 from mirage.workspace.expand.argv import Argv
 from mirage.workspace.expand.globs import glob_options, resolve_globs
 from mirage.workspace.expand.types import ExecuteFn
-from mirage.workspace.files import Files
+from mirage.workspace.files import Files, reader_of
 from mirage.workspace.lookup import (
     Consumer,
     line_facts,
@@ -727,17 +729,21 @@ async def _run_cross_mount(
         if dispatch is not None
         else None
     )
-    run_operand = functools.partial(
-        run_with_fanout,
-        run_single,
-        registry,
-        session.cwd,
-        files,
-        view,
-        dispatch=dispatch,
-        follow=follow,
-        find=find_expr,
-        words=parts,
+    run_operand = (
+        functools.partial(run_single, builtin_search=True)
+        if cmd_name in ("grep", "rg")
+        else functools.partial(
+            run_with_fanout,
+            run_single,
+            registry,
+            session.cwd,
+            files,
+            view,
+            dispatch=dispatch,
+            follow=follow,
+            find=find_expr,
+            words=parts,
+        )
     )
     # What fails outside every mount's own run (a relay generic outgrowing
     # the workspace's memory) is this command's, in the voice one mount's
@@ -907,7 +913,7 @@ async def _run_single_mount(
         else None
     )
     if not borrowed and _should_fan_out(
-        cmd_name, paths, parts, session.cwd, registry
+        cmd_name, paths, parts, session.cwd, registry, vfs=files
     ):
         # The name plane's facts plus the dispatcher-backed start-point
         # stat. A start point only the namespace serves (a nested
@@ -935,6 +941,7 @@ async def _run_single_mount(
                 argv=spelled_words(parts[1:]),
                 execute_fn=execute_fn,
                 find=find_expr,
+                builtin_search=cmd_name in ("grep", "rg"),
             ),
             follow=follow,
             find=find_expr,
@@ -1155,6 +1162,44 @@ def _spanning(
     )
 
 
+async def _validate_search_grammar(
+    name: str, parsed: ParsedCommand, registry: MountRegistry, files: Files
+) -> None:
+    """Probe explicit targets under the admission and VFS policies.
+
+    Args:
+        name (str): search command.
+        parsed (ParsedCommand): invocation parsed with the builtin grammar.
+        registry (MountRegistry): registrations for the visible owners.
+        files (Files): session-filtered namespace and dispatcher.
+    """
+    reader = reader_of(files)
+    stat = vfs_stat_path(files, preserve_loop=True)
+    assert stat is not None
+    for target in parsed.paths:
+        if (
+            target.walk_error is not None
+            or (target.pattern and not target.resolved)
+            or is_stdin(target)
+            or not reader.visible(target)
+        ):
+            continue
+        owner = reader.mount_of(target)
+        mount = (
+            registry.try_mount_for_prefix(owner) if owner is not None else None
+        )
+        if mount is None:
+            continue
+        try:
+            await mount.validate_search_grammar(
+                name, target, parsed.flag_kwargs, stat
+            )
+        except OSError:
+            logging.getLogger(__name__).debug(
+                "%s target metadata unavailable", name, exc_info=True
+            )
+
+
 async def handle_command(
     deps: ExecuteNodeDeps,
     execute_node: ExecuteNodeFn,
@@ -1362,21 +1407,37 @@ async def handle_command(
     # classified as a path in a path operand slot picks one: not a file an
     # option reads (`grep -f`), a pattern, or a word the cwd's spec left
     # as text.
+    search_grammar = command.argv.search_grammar
+    mixed_search = search_grammar is not None and search_grammar.mixed_search
+    reader = reader_of(files)
     operands = [
         s
         for s in operand_paths(cmd_name, parts[1:], session.cwd)
         if s.walk_error != "ENOENT"
+        and (search_grammar is None or reader.visible(s))
     ]
-    own_mount = registry.invocation_mount(
-        cmd_name,
-        operands,
-        session.cwd,
-        spelled_words(parts[1:]),
-        session_access(session),
+    own_mount = (
+        search_grammar.search_mount
+        if search_grammar is not None
+        and search_grammar.search_mount is not None
+        else registry.invocation_mount(
+            cmd_name,
+            operands,
+            session.cwd,
+            spelled_words(parts[1:]),
+            session_access(session),
+        )
     )
-    own_spec = own_mount.spec_for(cmd_name) if own_mount is not None else None
+    own_spec = (
+        search_grammar.spec
+        if search_grammar is not None
+        else own_mount.spec_for(cmd_name)
+        if own_mount is not None
+        else None
+    )
     borrowed = (
-        cmd_name in SPECS
+        not mixed_search
+        and cmd_name in SPECS
         and own_spec is not None
         and not is_builtin_grammar(cmd_name, own_spec)
     )
@@ -1407,7 +1468,13 @@ async def handle_command(
     # relay, which bypasses the registered wrapper that answers help and
     # MOVED THE FILE instead of printing the page.
     cmd_mount = own_mount or registry.mount_for_command(cmd_name)
-    cmd_spec = cmd_mount.spec_for(cmd_name) if cmd_mount else None
+    cmd_spec = (
+        search_grammar.spec
+        if search_grammar is not None
+        else cmd_mount.spec_for(cmd_name)
+        if cmd_mount
+        else None
+    )
     standard_out = standard_request(cmd_name, cmd_spec, raw_argv)
     if standard_out is not None:
         return await _standard_answer(
@@ -1418,16 +1485,57 @@ async def handle_command(
     if not borrowed and cmd_name in PROGRAM_FILE_COMMANDS:
         candidate = parse_flags(
             parts[1:],
-            registered_spec(cmd_name, SPECS[cmd_name]),
+            cmd_spec
+            if mixed_search
+            else registered_spec(cmd_name, SPECS[cmd_name]),
             cmd_name,
             session.cwd,
         )
-        if program_files(cmd_name, candidate.flag_kwargs):
+        composed_search = mixed_search or (
+            cmd_name in ("grep", "rg")
+            and _should_fan_out(
+                cmd_name,
+                candidate.paths,
+                parts,
+                session.cwd,
+                registry,
+                vfs=files,
+            )
+        )
+        type_list = (
+            mixed_search
+            and cmd_name == "rg"
+            and FlagView(candidate.flag_kwargs, spec=SPECS[cmd_name]).as_bool(
+                "type_list"
+            )
+        )
+        has_program_files = not type_list and bool(
+            program_files(cmd_name, candidate.flag_kwargs)
+        )
+        if composed_search or has_program_files:
             prepared = candidate
             refusal = option_error(cmd_name, prepared)
             if refusal is not None:
                 program_msg, code = refusal
                 return _failed(cmd_str, code, program_msg)
+            path_scopes = prepared.paths
+        if composed_search and not type_list:
+            if (
+                invalid := value_refusal(cmd_name, candidate.flag_kwargs)
+            ) is not None:
+                return (
+                    None,
+                    invalid,
+                    await exec_node(cmd_str, invalid, path_scopes),
+                )
+            try:
+                await _validate_search_grammar(
+                    cmd_name, candidate, registry, files
+                )
+            except IncompatibleSearchGrammar as exc:
+                return _failed(cmd_str, 2, encode_text(f"{exc}\n"))
+        if has_program_files:
+            assert prepared is not None
             result = await prepare_program(
                 cmd_name,
                 prepared.texts,
@@ -1446,7 +1554,6 @@ async def handle_command(
             prepared = prepared._replace(
                 texts=program_texts, flag_kwargs=program_flags
             )
-            path_scopes = prepared.paths
 
     routing_scopes, flag_scopes = (
         (operands, [])
@@ -1461,6 +1568,8 @@ async def handle_command(
             session,
         )
     )
+    if search_grammar is not None:
+        routing_scopes = [p for p in routing_scopes if reader.visible(p)]
 
     find_expr: FindExpr | None = None
     if not borrowed and cmd_name == "find":
@@ -1482,10 +1591,14 @@ async def handle_command(
 
     # Path-valued flags count: `cp -t /other/mount/dir src` spans mounts
     # exactly like a positional destination would.
-    if not borrowed and is_cross_mount(
-        cmd_name,
-        _operand_mounts(registry, cmd_name, routing_scopes),
-        flag_scopes,
+    if mixed_search or (
+        cmd_name not in ("grep", "rg")
+        and not borrowed
+        and is_cross_mount(
+            cmd_name,
+            _operand_mounts(registry, cmd_name, routing_scopes),
+            flag_scopes,
+        )
     ):
         return await _run_cross_mount(
             cmd_name,
@@ -1516,20 +1629,34 @@ async def handle_command(
         routing_scopes,
         own_mount if borrowed else None,
         own_spec,
-        parts,
+        [
+            word
+            for word in parts
+            if not isinstance(word, PathSpec) or reader.visible(word)
+        ]
+        if search_grammar is not None and borrowed
+        else parts,
         session,
     )
     if spanning is not None:
         return spanning
 
+    mount: MountEntry | None
     try:
-        mount = await registry.resolve_mount(
-            cmd_name,
-            routing_scopes,
-            session.cwd,
-            spelled_words(parts[1:]),
-            session_access(session),
-        )
+        if (
+            search_grammar is not None
+            and search_grammar.search_mount is not None
+        ):
+            mount = search_grammar.search_mount
+            await mount.ensure_ready()
+        else:
+            mount = await registry.resolve_mount(
+                cmd_name,
+                routing_scopes,
+                session.cwd,
+                spelled_words(parts[1:]),
+                session_access(session),
+            )
     except (MountCommandUnsupported, MountCommandAmbiguous) as exc:
         err = encode_text(f"{exc}\n")
         return _failed(cmd_str, 1, err)

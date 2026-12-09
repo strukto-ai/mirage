@@ -710,6 +710,7 @@ export type Follow = (typeof Follow)[keyof typeof Follow]
 export class LineFacts {
   readonly follows: Follow
   readonly walks: boolean
+  readonly walksLinks: boolean
   readonly readsSubtree: boolean
   readonly writes: boolean
   readonly subtree: boolean
@@ -718,6 +719,7 @@ export class LineFacts {
   constructor(init: Partial<Omit<LineFacts, 'with'>> = {}) {
     this.follows = init.follows ?? Follow.LAST
     this.walks = init.walks ?? false
+    this.walksLinks = init.walksLinks ?? false
     this.readsSubtree = init.readsSubtree ?? false
     this.writes = init.writes ?? true
     this.subtree = init.subtree ?? false
@@ -730,6 +732,7 @@ export class LineFacts {
     return new LineFacts({
       follows: this.follows,
       walks: this.walks,
+      walksLinks: this.walksLinks,
       readsSubtree: this.readsSubtree,
       writes: this.writes,
       subtree: this.subtree,

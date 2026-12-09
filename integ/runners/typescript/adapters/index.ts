@@ -480,9 +480,13 @@ function permissionOptions(target: Target): {
 async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
   const mounts: Record<string, RAMVFS | [RAMVFS, MountMode]> = {}
   for (const m of target.mounts) {
-    const vfs = ['command-service', 'metadata-service'].includes(m.backend ?? '')
-      ? new CommandService(m.backend === 'metadata-service')
-      : new RAMVFS({ capacity: options?.capacity?.[m.path] ?? null })
+    const backend = m.backend
+    const vfs =
+      backend === 'command-service' ||
+      backend === 'metadata-service' ||
+      backend === 'private-search-service'
+        ? new CommandService(backend)
+        : new RAMVFS({ capacity: options?.capacity?.[m.path] ?? null })
     if (m.caches_reads === true) (vfs as unknown as { cachesReads: boolean }).cachesReads = true
     for (const [relative, text] of Object.entries(m.files ?? {})) {
       const path = PathSpec.fromStrPath('/' + relative)

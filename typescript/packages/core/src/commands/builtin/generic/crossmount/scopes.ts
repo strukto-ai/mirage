@@ -16,14 +16,38 @@ import type { OwnedScope } from './types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
 import { isFsError } from '../../../../errors/fs.ts'
-import { respellOne } from '../../../../utils/path.ts'
+import { CycleError, respellOne } from '../../../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
 import { isStdin } from '../../utils/stream.ts'
 import type { Files } from '../../../../workspace/files.ts'
-import { mountView } from '../../utils/links.ts'
+import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
+
+/** Whether the namespace links below an operand can take its walk to another mount. */
+export function linksCrossMount(virtual: string, vfs: Files | undefined): boolean {
+  const links = linkView(vfs)
+  const mounts = mountView(vfs)
+  if (links === undefined || mounts === undefined) return false
+  const owner = mounts.rootOf(virtual)
+  const below = rstripSlash(virtual) + '/'
+  const directories = new Set([virtual])
+  for (const directory of directories) {
+    for (const [link] of links.subtree(directory)) {
+      let target: string
+      try {
+        target = links.resolve(link)
+      } catch (error) {
+        if (error instanceof CycleError) continue
+        throw error
+      }
+      if (mounts.rootOf(target) !== owner || mounts.descendants(target).length > 0) return true
+      if (!target.startsWith(below)) directories.add(target)
+    }
+  }
+  return false
+}
 
 /** Lazily partition an operand into maximal scopes with one owner.
- * Only directories containing mount boundaries are expanded. Listings
+ * Only directories that can reach mount boundaries are expanded. Listings
  * come through the dispatcher so hidden and shadowed entries stay hidden. */
 export async function* ownedScopes(
   path: PathSpec,
@@ -31,6 +55,8 @@ export async function* ownedScopes(
   vfs: Files | undefined,
   admit: (path: PathSpec, stat: FileStat) => boolean,
   walked = false,
+  followLinks = false,
+  ancestors: readonly string[] = [],
 ): AsyncIterable<OwnedScope> {
   if (path.walkError !== null || isStdin(path)) {
     yield { path, walked }
@@ -39,10 +65,28 @@ export async function* ownedScopes(
   let entries: string[]
   try {
     const [info] = await dispatch('stat', path, [], { nofollow: true })
-    const stat = info as FileStat
-    if (walked && !admit(path, stat)) return
+    let stat = info as FileStat
+    const spelling = path
+    if (followLinks && stat.type === FileType.SYMLINK) {
+      const links = linkView(vfs)
+      if (links !== undefined) {
+        const resolver = new LinkResolver(links, dispatch, '/')
+        const target = resolver.target(path.virtual)
+        stat = await resolver.stat(target)
+        const { virtual, directory, vfsPath } = PathSpec.fromStrPath(target)
+        path = new PathSpec({ virtual, directory, vfsPath, rawPath: path.rawPath })
+      }
+    }
+    if (walked && !admit(spelling, stat)) return
+    if (followLinks && stat.type === FileType.DIRECTORY && ancestors.includes(path.virtual)) {
+      yield { path, walked, warning: `grep: ${path.rawPath}: warning: recursive directory loop\n` }
+      return
+    }
     const boundaries = mountView(vfs)?.descendants(path.virtual) ?? []
-    if (stat.type !== FileType.DIRECTORY || boundaries.length === 0) {
+    if (
+      stat.type !== FileType.DIRECTORY ||
+      !(boundaries.length > 0 || (followLinks && linksCrossMount(path.virtual, vfs)))
+    ) {
       yield { path, walked, stat }
       return
     }
@@ -52,6 +96,7 @@ export async function* ownedScopes(
     yield { path, walked, error: error as Error }
     return
   }
+  if (followLinks) ancestors = [...ancestors, path.virtual]
   for (const entry of entries) {
     const virtual =
       path.virtual.replace(/\/$/, '') + '/' + (entry.replace(/\/$/, '').split('/').at(-1) ?? '')
@@ -61,7 +106,7 @@ export async function* ownedScopes(
       vfsPath: stripSlash(virtual),
       rawPath: respellOne(virtual, path.virtual, path.rawPath),
     })
-    yield* ownedScopes(child, dispatch, vfs, admit, true)
+    yield* ownedScopes(child, dispatch, vfs, admit, true, followLinks, ancestors)
   }
 }
 

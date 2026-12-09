@@ -22,6 +22,8 @@ import {
 } from '../../../commands/builtin/generic/crossmount/index.ts'
 import type { OperandMount } from '../../../commands/builtin/generic/crossmount/types.ts'
 import { execdirRefusal } from '../../../commands/builtin/generic/find.ts'
+import { parseFlags as rgFlags, rgTypeListing } from '../../../commands/builtin/generic/rg.ts'
+import { isStdin } from '../../../commands/builtin/utils/stream.ts'
 import {
   prepareProgram,
   PROGRAM_FILE_COMMANDS,
@@ -31,10 +33,10 @@ import {
 import { findIds, identityFrom } from '../../../commands/builtin/utils/identity.ts'
 import type { CLI } from '../../../commands/cli/types.ts'
 import { invokedEnvNames, suppliedEnvNames } from '../../../commands/cli/walk.ts'
-import { UsageError } from '../../../commands/errors.ts'
+import { IncompatibleSearchGrammar, UsageError } from '../../../commands/errors.ts'
 import { isBuiltinGrammar, registeredSpec } from '../../../commands/spec/builtins.ts'
 import { BZIP2_FAMILY, STANDARD_AFTER_SCAN } from '../../../commands/spec/constants.ts'
-import { spreadOperands } from '../../../commands/spec/flag_view.ts'
+import { FlagView, spreadOperands } from '../../../commands/spec/flag_view.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { standardRequest } from '../../../commands/spec/standard.ts'
 import type { CommandSpec } from '../../../commands/spec/types.ts'
@@ -64,11 +66,12 @@ import { compareCodePoints } from '../../../utils/sort.ts'
 import type { FollowOperands, SessionView, StatPath } from '../../../view/types.ts'
 import type { EvaluationContext } from '../../evaluation.ts'
 import { globOptions, resolveGlobs } from '../../expand/globs.ts'
+import { isSearchCommand } from '../../expand/spec_hints.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
 import type { ExecuteFn } from '../../expand/types.ts'
 import type { ExecuteNodeDeps } from '../deps.ts'
 import type { CommandWorker, HandlerTarget, ResolvedCommand } from './resolved.ts'
-import { Files } from '../../files.ts'
+import { Files, readerOf } from '../../files.ts'
 import type { Argv } from '../../expand/argv.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import { picksMachine, runsPrograms } from '../../lookup/lookup.ts'
@@ -453,6 +456,31 @@ async function expandOperand(
   return expanded.filter((p): p is PathSpec => typeof p !== 'string')
 }
 
+async function validateSearchGrammar(
+  cmdName: string,
+  candidate: ParsedCommand,
+  registry: MountRegistry,
+  files: Files,
+  view: SessionView,
+): Promise<void> {
+  const reader = readerOf(files)
+  for (const path of candidate.paths) {
+    if (
+      path.walkError !== null ||
+      (path.pattern !== null && !path.resolved) ||
+      isStdin(path) ||
+      !reader.visible(path)
+    )
+      continue
+    const prefix = reader.mountOf(path)
+    const owner = prefix === null ? null : registry.tryMountForPrefix(prefix, true)
+    await owner?.validateSearchGrammar(cmdName, path, candidate.flagKwargs, {
+      vfs: files,
+      session: view,
+    })
+  }
+}
+
 /** Run a line whose operands span mounts. Mirrors Python's `_run_cross_mount`. */
 async function runCrossMount(
   runCtx: RunOnMountCtx,
@@ -531,6 +559,7 @@ async function runCrossMount(
     runOnMount(runCtx, name, ps, ts, fk, {
       ...(findExpr !== null ? { find: findExpr } : {}),
       ...opts,
+      builtinSearch: isSearchCommand(cmdName),
     })
   // A per-operand native run is single-mount by construction, so a
   // traversal operand holding nested mounts has to fan out inside it,
@@ -561,7 +590,7 @@ async function runCrossMount(
       csTexts,
       csFlags,
       dispatch,
-      runOperand,
+      isSearchCommand(cmdName) ? runSingle : runOperand,
       stdin,
       makeStorageKey(registry),
       files,
@@ -699,7 +728,7 @@ async function runSingleMount(
       : null
 
   const singleStat: StatPath = (path) => pathStat(dispatch, path)
-  if (!borrowed && shouldFanOut(cmdName, paths, parts, session.cwd, registry)) {
+  if (!borrowed && shouldFanOut(cmdName, paths, parts, session.cwd, registry, files)) {
     const [fanOut0, fanIo, fanNode] = await fanOutTraversal(
       cmdName,
       paths,
@@ -719,6 +748,7 @@ async function runSingleMount(
           ...(findExpr !== null ? { find: findExpr } : {}),
           ...opts,
           argv: spelledWords(parts.slice(1)),
+          builtinSearch: isSearchCommand(cmdName),
         }),
       follow,
       findExpr ?? undefined,
@@ -1121,14 +1151,19 @@ export async function handleCommand(
   const operands = operandPaths(cmdName, parts.slice(1), session.cwd).filter(
     (s) => s.walkError !== 'ENOENT',
   )
-  const ownMount = registry.invocationMount(
-    cmdName,
-    operands,
-    session.cwd,
-    spelledWords(parts).slice(1),
-    sessionAccess(session),
-  )
-  const ownSpec = ownMount?.specFor(cmdName) ?? null
+  const searchGrammar = argv.searchGrammar
+  const mixedSearch = searchGrammar?.kind === 'mixed-search'
+  const ownMount =
+    searchGrammar?.kind === 'local-search'
+      ? searchGrammar.mount
+      : registry.invocationMount(
+          cmdName,
+          operands,
+          session.cwd,
+          spelledWords(parts).slice(1),
+          sessionAccess(session),
+        )
+  const ownSpec = searchGrammar === null ? (ownMount?.specFor(cmdName) ?? null) : searchGrammar.spec
   const borrowed =
     SPECS[cmdName] !== undefined && ownSpec !== null && !isBuiltinGrammar(cmdName, ownSpec)
   if (!borrowed && cmdName in CWD_DEFAULT_RAW) {
@@ -1161,22 +1196,47 @@ export async function handleCommand(
   // the registered wrapper that answers help and MOVED THE FILE instead of
   // printing the page.
   const cmdMount = ownMount ?? registry.mountForCommand(cmdName)
-  const cmdSpec = cmdMount?.specFor(cmdName) ?? null
+  const cmdSpec = searchGrammar === null ? (cmdMount?.specFor(cmdName) ?? null) : searchGrammar.spec
   const standardOut = standardRequest(cmdName, cmdSpec, rawArgv)
   if (standardOut !== null) {
     return standardAnswer(cmdName, cmdStr, cmdSpec, standardOut, parts, session)
   }
 
   let prepared: ParsedCommand | null = null
+  if (!borrowed && isSearchCommand(cmdName) && cmdSpec !== null) {
+    const candidate = parseFlags(parts.slice(1), cmdSpec, cmdName, session.cwd)
+    if (
+      mixedSearch ||
+      shouldFanOut(cmdName, candidate.paths, parts, session.cwd, registry, files)
+    ) {
+      prepared = candidate
+      const refusal = optionError(cmdName, prepared)
+      if (refusal !== null) return failed(cmdStr, refusal[1], refusal[0])
+      const invalid = valueRefusal(cmdName, prepared.flagKwargs)
+      if (invalid !== null) return [null, invalid, await execNode(cmdStr, invalid)]
+      try {
+        if (cmdName === 'rg') {
+          const listing = rgTypeListing(rgFlags(new FlagView(prepared.flagKwargs, cmdSpec)))
+          if (listing !== null) return [listing[0], listing[1], await execNode(cmdStr, listing[1])]
+        }
+        await validateSearchGrammar(cmdName, prepared, registry, files, view)
+      } catch (err) {
+        if (err instanceof IncompatibleSearchGrammar)
+          return failed(cmdStr, 2, encodeText(`${err.message}\n`))
+        if (err instanceof UsageError)
+          return failed(cmdStr, err.exitCode, encodeText(`${err.message}\n`))
+        throw err
+      }
+    }
+  } else if (borrowed && searchGrammar?.kind === 'local-search') {
+    prepared = parseFlags(parts.slice(1), searchGrammar.spec, cmdName, session.cwd)
+  }
   if (!borrowed && PROGRAM_FILE_COMMANDS.has(cmdName)) {
     const programSpec = SPECS[cmdName]
     if (programSpec !== undefined) {
-      const candidate = parseFlags(
-        parts.slice(1),
-        registeredSpec(cmdName, programSpec),
-        cmdName,
-        session.cwd,
-      )
+      const candidate =
+        prepared ??
+        parseFlags(parts.slice(1), registeredSpec(cmdName, programSpec), cmdName, session.cwd)
       if (programFiles(cmdName, candidate.flagKwargs).length > 0) {
         prepared = candidate
         const refusal = optionError(cmdName, prepared)
@@ -1236,7 +1296,9 @@ export async function handleCommand(
   // exactly like a positional destination would.
   if (
     !borrowed &&
-    isCrossMount(cmdName, operandMounts(registry, cmdName, routingScopes), flagScopes)
+    (mixedSearch ||
+      (searchGrammar === null &&
+        isCrossMount(cmdName, operandMounts(registry, cmdName, routingScopes), flagScopes)))
   ) {
     return runCrossMount(
       runCtx,
@@ -1258,7 +1320,9 @@ export async function handleCommand(
     cmdName,
     cmdStr,
     registry,
-    routingScopes,
+    searchGrammar?.kind === 'local-search' && !borrowed
+      ? routingScopes.filter((path) => files.mountOf(path) !== null)
+      : routingScopes,
     borrowed ? ownMount : null,
     ownSpec,
     parts,
@@ -1268,13 +1332,17 @@ export async function handleCommand(
 
   let mount: MountEntry | null
   try {
-    mount = await registry.resolveMount(
-      cmdName,
-      routingScopes,
-      session.cwd,
-      rawArgv,
-      sessionAccess(session),
-    )
+    if (borrowed && searchGrammar?.kind === 'local-search' && searchGrammar.mount !== null) {
+      mount = searchGrammar.mount
+      await mount.ensureReady()
+    } else
+      mount = await registry.resolveMount(
+        cmdName,
+        routingScopes,
+        session.cwd,
+        rawArgv,
+        sessionAccess(session),
+      )
   } catch (err) {
     if (err instanceof MountCommandUnsupported || err instanceof MountCommandAmbiguous) {
       const errBytes = encodeText(`${err.message}\n`)

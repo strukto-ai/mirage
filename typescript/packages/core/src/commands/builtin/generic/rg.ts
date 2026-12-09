@@ -482,6 +482,12 @@ function usage(message: string, exitCode = 2): CommandFnResult {
   return [null, new IOResult({ exitCode, stderr: ENC.encode(`${message}\n`) })]
 }
 
+export function rgTypeListing(f: RgFlags): CommandFnResult | null {
+  if (!f.typeList) return null
+  const types = new FileTypes(f.typeChanges, f.typeSelections)
+  return [formatRecords(typeListing(types.definitions)), new IOResult()]
+}
+
 /**
  * Run ripgrep-style search over backend paths or stdin. Interprets the flags
  * itself (Python `rg` parity), so backend wrappers only wire paths, texts,
@@ -508,8 +514,9 @@ export async function rgGeneric(
   const fl = new FlagView(ctx.flags, specOf('rg'))
   const f = parseFlags(fl)
   if (unbounded !== undefined && f.maxDepth === null) [readdir, stat] = unbounded
+  const listing = rgTypeListing(f)
+  if (listing !== null) return listing
   const types = new FileTypes(f.typeChanges, f.typeSelections)
-  if (f.typeList) return [formatRecords(typeListing(types.definitions)), new IOResult()]
   const notes: string[] = []
   const walk = walkFilter(f, types, await ignoreRules(fl, dispatchOf(ctx), notes))
   let pat: RgProgram | null = null
@@ -1284,5 +1291,9 @@ export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): 
     fl.asBool('type_list') ||
     last(fl, 'one_file_system', 'no_one_file_system') === 'one_file_system'
   )
-  return new LineFacts({ walks, readsSubtree: true })
+  return new LineFacts({
+    walks,
+    walksLinks: walks && last(fl, 'follow', 'no_follow') === 'follow',
+    readsSubtree: true,
+  })
 }

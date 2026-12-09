@@ -683,7 +683,7 @@ async def resolve_globs(
     budget = YieldBudget()
     for item in classified:
         await budget.run()
-        if isinstance(item, PathSpec) and item.pattern:
+        if isinstance(item, PathSpec) and item.pattern and not item.resolved:
             pattern = item.pattern
             # A pattern word no mount owns cannot match anything, so it
             # stays the literal word like a zero-match glob.

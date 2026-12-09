@@ -292,7 +292,7 @@ async def prepare_program(
             stdin,
             IOResult(exit_code=2, stderr=RG_STDIN_SEARCHED.encode()),
         )
-    out = dict(flags)
+    out = FlagBag(flags) if name in ("grep", "rg") else dict(flags)
     out.pop(key)
     if name in ("grep", "rg", "zgrep"):
         inline = fl.as_list("regexp")

@@ -14,13 +14,23 @@
 
 import functools
 import logging
+from dataclasses import replace
 from typing import Any
 
+from mirage.commands.builtin.generic.crossmount.constants import (
+    DISPATCH_BUILDERS,
+)
+from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
+from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.config import Context
-from mirage.commands.errors import UsageError
+from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec.types import CommandSpec, FlagValue
-from mirage.commands.spec.usage import read_fail_exit_code
+from mirage.commands.spec.usage import (
+    input_fail_exit_code,
+    read_fail_exit_code,
+)
 from mirage.context.session_context import session_access
+from mirage.errors.fs import enoent, walk_refusal
 from mirage.errors.render import format_fs_error
 from mirage.errors.types import CommandTimeoutError
 from mirage.io import IOResult
@@ -217,6 +227,7 @@ async def run_on_mount(
     follow: FollowOperands | None = None,
     find: FindExpr | None = None,
     scope_root: str | None = None,
+    builtin_search: bool = False,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run one already-parsed command on the mount that owns its paths.
 
@@ -254,9 +265,28 @@ async def run_on_mount(
         scope_root (str | None): the root of the mount a cross-mount
             search's operand is on, which a run over a mount nested in
             it looks for parent ignore files up to.
+        builtin_search (bool): the compositor prepared the builtin grammar.
     """
     session = context.session
-    if mount is None:
+    stdin_search = builtin_search and bool(paths) and is_stdin(paths[0])
+    silent = builtin_search and flag_kwargs.get("no_messages") is True
+    if builtin_search and paths and not stdin_search:
+        target = paths[0]
+        failure: OSError | None = None
+        if target.walk_error is not None:
+            failure = walk_refusal(target)
+        elif namespace is not None and not namespace.session_links(
+            session
+        ).visible(target):
+            failure = enoent(target)
+        if failure is not None:
+            return None, IOResult(
+                exit_code=input_fail_exit_code(cmd_name, failure),
+                stderr=None
+                if silent
+                else format_fs_error(cmd_name, failure, paths),
+            )
+    if mount is None and not stdin_search:
         resolve_paths = [resolve_hint] if resolve_hint else paths
         try:
             mount = await registry.resolve_mount(
@@ -284,8 +314,40 @@ async def run_on_mount(
     if denial is not None:
         return None, denial
 
+    vfs = Files(
+        dispatch,
+        namespace.readers(lambda _session: session.visibility)
+        if namespace is not None
+        else None,
+        follow=follow,
+        log_ops=False,
+    )
+    shell = (
+        nested_shell(execute_fn, session.session_id)
+        if execute_fn is not None
+        else None
+    )
     try:
-        return await mount.run_command(
+        if stdin_search:
+            return await run_dispatch(
+                replace(DISPATCH_BUILDERS[cmd_name], streams=True),
+                paths,
+                texts,
+                flag_kwargs,
+                dispatch,
+                session.cwd,
+                vfs,
+                stdin=stdin,
+                env=env_snapshot(session),
+                shell=shell,
+            )
+        assert mount is not None
+        run = (
+            functools.partial(mount.run_command, builtin_search=True)
+            if builtin_search
+            else mount.run_command
+        )
+        return await run(
             cmd_name,
             paths,
             texts,
@@ -295,16 +357,7 @@ async def run_on_mount(
                 ids=registry.ids,
                 stdin=stdin,
                 cwd=PathSpec.from_str_path(session.cwd),
-                vfs=Files(
-                    dispatch,
-                    (
-                        namespace.readers(lambda _session: session.visibility)
-                        if namespace is not None
-                        else None
-                    ),
-                    follow=follow,
-                    log_ops=False,
-                ),
+                vfs=vfs,
                 env=env_snapshot(session),
                 session=session_view(
                     session,
@@ -323,11 +376,7 @@ async def run_on_mount(
                         else None
                     ),
                 ),
-                shell=(
-                    nested_shell(execute_fn, session.session_id)
-                    if execute_fn is not None
-                    else None
-                ),
+                shell=shell,
                 argv=argv,
                 find=find,
                 scope_root=scope_root,
@@ -345,6 +394,7 @@ async def run_on_mount(
         MirageAbortError,
         PipeClosed,
         SyncModeNotImplementedError,
+        IncompatibleSearchGrammar,
     ):
         # A limit timeout is answered by the workspace-level handler
         # (exit 124), an abort ends the line, and a write into a pipe
@@ -357,7 +407,10 @@ async def run_on_mount(
         # IOResult, prefixed with the command name like GNU (prog: message)
         # and the TypeScript executor.
         logger.debug("%s failed", cmd_name, exc_info=True)
+        exit_code = (
+            input_fail_exit_code if builtin_search else read_fail_exit_code
+        )
         return None, IOResult(
-            exit_code=read_fail_exit_code(cmd_name, exc),
-            stderr=format_fs_error(cmd_name, exc, paths),
+            exit_code=exit_code(cmd_name, exc),
+            stderr=None if silent else format_fs_error(cmd_name, exc, paths),
         )

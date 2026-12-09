@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from contextlib import aclosing
 from typing import Any
 
@@ -29,23 +30,72 @@ async def _file(
     return FileStat(name=name, type=FileType.FILE), IOResult()
 
 
-async def _reporting_run(cmd, operands, words, bag, stdin=None, **_):
-    async def out():
-        yield f"{operands[0].virtual}:x\n".encode()
-        yield f"{operands[0].virtual}:xx\n".encode()
-
-    return out(), IOResult(
-        stderr=b"grep: /m1/c: Permission denied\n", exit_code=2
-    )
-
-
 @pytest.mark.asyncio
 async def test_a_reader_that_stops_inside_a_run_keeps_what_it_reported():
     paths = [PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b")]
+    started = []
+    closed = []
+
+    async def run(cmd, operands, words, bag, **_):
+        target = operands[0].virtual
+        started.append(target)
+        result = IOResult()
+
+        async def out():
+            try:
+                yield f"{target}:x\n".encode()
+                yield f"{target}:xx\n".encode()
+            finally:
+                closed.append(target)
+                result.stderr = b"grep: /m1/c: Permission denied\n"
+                result.exit_code = 2
+
+        return out(), result
+
     stream, io = await run_search(
-        "grep", paths, ["x"], {}, _file, _reporting_run, "/"
+        "grep", paths, ["x"], {"recursive": True}, _file, run, "/"
     )
     async with aclosing(stream) as output:
         assert await anext(output) == b"/m1/a:x\n"
+    assert started == closed == ["/m1/a"]
     assert io.stderr == b"grep: /m1/c: Permission denied\n"
+    assert io.exit_code == 2
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_footer_buffering_closes_the_active_run():
+    paths = [PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b")]
+    waiting = asyncio.Event()
+    blocked = asyncio.Event()
+    started = []
+    closed = []
+
+    async def run(cmd, operands, words, bag, **_):
+        target = operands[0].virtual
+        started.append(target)
+        result = IOResult()
+
+        async def out():
+            try:
+                yield f"{target}:x\n".encode()
+                waiting.set()
+                await blocked.wait()
+            finally:
+                closed.append(target)
+                result.stderr = b"rg: /m1/c: Permission denied\n"
+                result.exit_code = 2
+
+        return out(), result
+
+    stream, io = await run_search(
+        "rg", paths, ["x"], {"stats": True}, _file, run, "/"
+    )
+    async with aclosing(stream) as output:
+        pull = asyncio.create_task(anext(output))
+        await waiting.wait()
+        pull.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pull
+    assert started == closed == ["/m1/a"]
+    assert io.stderr == b"rg: /m1/c: Permission denied\n"
     assert io.exit_code == 2

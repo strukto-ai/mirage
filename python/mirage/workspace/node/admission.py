@@ -20,7 +20,8 @@ from typing import Any
 
 from mirage.commands.cli.types import CLI
 from mirage.commands.cli.walk import leaf_options, walk
-from mirage.commands.spec.types import ValueType
+from mirage.commands.spec.builtins import is_builtin_grammar
+from mirage.commands.spec.types import CommandSpec, ValueType
 from mirage.context.session_context import (
     current_caller,
     is_program_invocation,
@@ -77,6 +78,7 @@ from mirage.utils import glob_walk
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import path_visible
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.condition.errors import CondRefused
 from mirage.workspace.executor.builtins.condition.operands import (
     TEST_NAMES,
@@ -552,6 +554,7 @@ async def gate(
     rules_only: bool = False,
     line: str = "",
     unwatched: bool = False,
+    search_spec: CommandSpec | None = None,
 ) -> tuple[CommandContext, Deny | Ask | None, tuple[Deny | Ask | Route, ...]]:
     """Everything the gate decides about one command before anything is
     spent on it: the classified context, and the policy chain's answer
@@ -592,6 +595,7 @@ async def gate(
         unwatched (bool): no policy can see the command (``_unwatched``):
             the context holds what its run reads, the paths and words its
             line names, and no policy is asked.
+        search_spec (CommandSpec | None): the expanded flat search grammar.
 
     Returns:
         The context, the chain's answer (the first Deny, else the first
@@ -599,12 +603,31 @@ async def gate(
     """
     tool = intrinsic or is_tool(name, session, registry)
     env = env_snapshot(session)
-    reading = read_line(registry, name, args, operands, session.cwd, env)
+    if (
+        search_spec is None
+        and name in ("grep", "rg")
+        and lookup(name, session, registry) is Consumer.MOUNT
+    ):
+        grammar = await spec_for_command(
+            name,
+            registry,
+            session.cwd,
+            args,
+            reader=None
+            if namespace is None
+            else namespace.session_links(session),
+            access=session_access(session),
+        )
+        search_spec = grammar.spec
+    reading = read_line(
+        registry, name, args, operands, session.cwd, env, search_spec
+    )
     implied = (
         default_cwd_operand(
             [name, *operands], name, registry, session.cwd, stdin
         )
         if name in CWD_DEFAULT_RAW
+        and (search_spec is None or is_builtin_grammar(name, search_spec))
         else None
     )
     # The methods read the session this command is judged in, which for a
@@ -812,6 +835,7 @@ async def admit(
         ]
         | None
     ) = None,
+    search_spec: CommandSpec | None = None,
 ) -> Refused | Admitted:
     """The command plane's admission of one command: the policy chain,
     then the decisions.
@@ -863,6 +887,7 @@ async def admit(
             asked dry by a construct that evaluated the command itself
             and handed it over, which is read in place of asking again;
             None asks it.
+        search_spec (CommandSpec | None): the expanded flat search grammar.
     """
     if gated is None:
         gated = await gate(
@@ -879,6 +904,7 @@ async def admit(
             rules_only=rules_only,
             line=claimant.occurrence.source if claimant is not None else "",
             unwatched=await _unwatched(name, session, registry),
+            search_spec=search_spec,
         )
     ctx, asked, answers = gated
     action = await resolved(ctx, asked, registry, cancel, claimant)
@@ -1283,7 +1309,7 @@ async def loop_command_gate(
             outside a line.
     """
     classified = await classified_words(
-        name, words, session, registry, [True] * len(words)
+        name, words, session, registry, [True] * len(words), namespace
     )
     return await gate(
         name,
@@ -1296,8 +1322,11 @@ async def loop_command_gate(
     )
 
 
-def _word_hints(
-    line: list[str], session: SessionState, registry: MountRegistry
+async def _word_hints(
+    line: list[str],
+    session: SessionState,
+    registry: MountRegistry,
+    namespace: Namespace | None,
 ) -> tuple[list[ValueType | None] | None, list[str | None] | None]:
     """The spec's per-position classification hints for a literal line,
     the way ``expand_argv`` computes them for an expanded one.
@@ -1321,6 +1350,7 @@ def _word_hints(
         line (list[str]): the literal words, name first.
         session (SessionState): the session running the line.
         registry (MountRegistry): registry holding the specs.
+        namespace (Namespace | None): the session's visible mounts and links.
     """
     consumed = registry.match_command_prefix(line)
     joined = " ".join(line[:consumed])
@@ -1335,7 +1365,31 @@ def _word_hints(
         return None, None
     # A wrapper's words are the program's it runs.
     runs = runs_as(joined, registry)
-    spec = spec_for_command(runs, registry, session.cwd, line[consumed:])
+    reader = None
+    if (
+        joined == runs
+        and consumer is Consumer.MOUNT
+        and runs in ("grep", "rg")
+    ):
+        reader = (
+            namespace.session_links(session)
+            if namespace is not None
+            else NamespaceReader(
+                None,
+                registry.mount_rows,
+                session.session_id,
+                lambda: session.visibility,
+            )
+        )
+    grammar = await spec_for_command(
+        runs,
+        registry,
+        session.cwd,
+        line[consumed:],
+        reader=reader,
+        access=session_access(session),
+    )
+    spec = grammar.spec
     if not spec:
         return None, None
     extra: list[ValueType | None] = ["str"] * (consumed - 1)
@@ -1356,6 +1410,7 @@ async def classified_words(
     session: SessionState,
     registry: MountRegistry,
     literal: Sequence[bool] = (),
+    namespace: Namespace | None = None,
 ) -> list[str | PathSpec]:
     """One command's literal words, classified the way the runtime would
     classify them, so the gate and the run name the same paths.
@@ -1374,9 +1429,8 @@ async def classified_words(
         literal (Sequence[bool]): which of ``args`` hold no live glob
             character (a quoted word, an assignment, a word expansion
             already resolved); a word past its end may hold one.
+        namespace (Namespace | None): the session's visible mounts and links.
     """
-    line = [name, *args]
-    word_kinds, word_bases = _word_hints(line, session, registry)
     spelled = [
         name,
         *(
@@ -1386,6 +1440,9 @@ async def classified_words(
             for at, arg in enumerate(args)
         ),
     ]
+    word_kinds, word_bases = await _word_hints(
+        spelled, session, registry, namespace
+    )
     classified = await classify_parts(
         spelled,
         registry,

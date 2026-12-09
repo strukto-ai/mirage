@@ -29,17 +29,28 @@ import {
   jsonSummary,
   runsParallel,
   sortHaystacks,
+  rgTypeListing,
 } from '../rg.ts'
 import type { GrepFlags } from '../../grep_binary.ts'
 import { patternArg, compilePattern } from '../../grep_pattern.ts'
 import type { LineRegex } from '../../../../rs/regex.ts'
 import { dirAdmitted, fileAdmitted } from '../../grep_select.ts'
-import { isStdin, resolveSource } from '../../utils/stream.ts'
+import { isStdin } from '../../utils/stream.ts'
+import { SharedInput } from '../../../../io/async_line_iterator.ts'
+import { IncompatibleSearchGrammar } from '../../../errors.ts'
 import { BINARY_EXTENSIONS, getExtension } from '../../../../utils/filetype.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
-import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'
+import {
+  DeviceInput,
+  DirectoryInput,
+  IOResult,
+  materialize,
+  SizedInput,
+  UnreadableInput,
+  type ByteSource,
+} from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
 import { WalkBudget } from '../../utils/tree.ts'
@@ -49,6 +60,7 @@ import { Totals, splitFooter, type RgFlags } from '../../rg_search.ts'
 import { formatTotals, openRg } from '../../rg_stream.ts'
 import { formatRecords } from '../../utils/output.ts'
 import { concat } from '../../../../utils/bytes.ts'
+import { makeAbortError } from '../../../../utils/abort.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { currentCaller, withCaller } from '../../../../context/session_context.ts'
 import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
@@ -85,6 +97,8 @@ export async function runSearch(
   const view = new FlagView(bag, specOf(name))
   const grep = name === 'grep' ? parseFlags(view) : null
   const rg = name === 'rg' ? parseRgFlags(view) : null
+  const listing = rg === null ? null : rgTypeListing(rg)
+  if (listing !== null) return listing
   // --ignore-file's rules judge every walked file, the ones a nested mount
   // turns into operands of their own runs too; each run reads them again, so
   // a file that could not be read is noted once, here.
@@ -102,7 +116,6 @@ export async function runSearch(
           rg.oneFileSystem ||
           filtersFiles(rg) ||
           ignores?.empty === false)))
-  if (rg?.typeList) return runSingle(name, paths.slice(0, 1), [...texts], bag)
   let matcher: LineRegex | null = null
   if (grep !== null) {
     const pattern = patternArg(texts, view)
@@ -127,7 +140,16 @@ export async function runSearch(
   const quiet = grep?.quiet ?? rg?.quiet ?? false
   // -q stops at the first match, but --stats and --json count every file.
   const stops = quiet && !(rg !== null && (rg.stats === true || rg.json === true))
-  const input = resolveSource(stdin)
+  const input =
+    stdin === null ||
+    stdin instanceof SharedInput ||
+    stdin instanceof DeviceInput ||
+    stdin instanceof DirectoryInput ||
+    stdin instanceof UnreadableInput
+      ? stdin
+      : stdin instanceof SizedInput
+        ? new SharedInput(stdin, null, true, stdin.fstat, null, stdin.path)
+        : new SharedInput(stdin)
   const execute = (
     cmd: string,
     operands: PathSpec[],
@@ -137,6 +159,7 @@ export async function runSearch(
   ): Promise<CrossResult> =>
     runSingle(cmd, operands, words, bag, {
       stdin: operands.some((p) => isStdin(p)) ? input : null,
+      ...(signal === undefined ? {} : { signal }),
       ...(scopeRoot !== undefined ? { scopeRoot } : {}),
     })
   const owners = paths.map((p) => mountView(vfs)?.rootOf(p.virtual))
@@ -164,12 +187,12 @@ export async function runSearch(
       const mounts = mountView(vfs) ?? null
       const budgets = new Map(paths.map((p) => [p.virtual, new WalkBudget(p, mounts)]))
       const reported = new Set<string>()
-      const listing = rg.listFiles
+      const listingFiles = rg.listFiles
       // The plan hands each file over alone, which no search narrows, so
       // each file counts here against the mount serving it; a listing reads
       // none.
       const charged = (h: Haystack): boolean => {
-        if (h.spec !== null || listing) return true
+        if (h.spec !== null || listingFiles) return true
         const top = paths.find((p) => h.virtual.startsWith(`${rstripSlash(p.virtual)}/`))
         const budget = top === undefined ? undefined : budgets.get(top.virtual)
         if (top === undefined || budget === undefined || budget.spend(h.virtual)) return true
@@ -242,9 +265,16 @@ export async function runSearch(
       return
     }
     for (const path of paths) {
-      if (rg !== null || grep?.recursive) {
+      if ((rg !== null || grep?.recursive) && !isStdin(path)) {
         const top = vfs?.mountOf(path) ?? undefined
-        for await (const scope of ownedScopes(path, dispatch, vfs, admit)) {
+        for await (const scope of ownedScopes(
+          path,
+          dispatch,
+          vfs,
+          admit,
+          false,
+          grep?.dereference === true || rg?.follow === true,
+        )) {
           yield top === undefined ? scope : { ...scope, scopeRoot: top }
         }
       } else yield { path, walked: false }
@@ -270,9 +300,14 @@ export async function runSearch(
     const totals = new Totals()
     let footers = false
     let printed = false
+    let refusal = false
     try {
       for await (const scope of scopes()) {
-        signal?.throwIfAborted()
+        if (signal?.aborted === true) throw makeAbortError(signal)
+        if (scope.warning !== undefined) {
+          if (grep?.noMessages !== true) said.push(encodeText(scope.warning))
+          continue
+        }
         if (scope.error !== undefined || scope.diagnostic !== undefined) {
           const message =
             scope.diagnostic ??
@@ -286,7 +321,7 @@ export async function runSearch(
                     rg.threads !== 1 && (paths.length > 1 || scope.walked),
                   ) + '\n')
           codes.push(2)
-          const quietly = rg?.noMessages === true
+          const quietly = grep?.noMessages === true || rg?.noMessages === true
           errored.push(!quietly)
           if (!quietly) said.push(encodeText(message))
           continue
@@ -304,17 +339,17 @@ export async function runSearch(
             local.with_filename = true
         }
         const [out, run] = await execute(name, [scope.path], [...texts], local, scope.scopeRoot)
-        let pieces: AsyncIterable<Uint8Array> = operandOutput(name, scope.path, out, run, signal)
-        if (footed) {
-          const parts: Uint8Array[] = []
-          for await (const piece of pieces) parts.push(piece)
-          const walked = scope.stat?.type === FileType.DIRECTORY
-          const [head, cut] = cutFooter(concat(parts), rg, walked, totals)
-          footers ||= cut
-          pieces = chunks(head, signal)
-        }
-        let first = true
         try {
+          let pieces: AsyncIterable<Uint8Array> = operandOutput(name, scope.path, out, run, signal)
+          if (footed) {
+            const parts: Uint8Array[] = []
+            for await (const piece of pieces) parts.push(piece)
+            const walked = scope.stat?.type === FileType.DIRECTORY
+            const [head, cut] = cutFooter(concat(parts), rg, walked, totals)
+            footers ||= cut
+            pieces = chunks(head, signal)
+          }
+          let first = true
           for await (const data of pieces) {
             if (data.byteLength === 0) continue
             if (first && printed && separator !== '') yield encodeText(separator)
@@ -342,10 +377,14 @@ export async function runSearch(
         if (stops && run.exitCode === 0) break
       }
       if (footers && rg !== null) yield await totalFooter(rg, totals, printed, started)
+    } catch (err) {
+      if (!(err instanceof IncompatibleSearchGrammar)) throw err
+      refusal = true
+      said.push(encodeText(`${err.message}\n`))
     } finally {
       const stderr = concat(said)
       io.stderr = stderr.length > 0 ? stderr : null
-      io.exitCode = combinedExit(name, codes, errored, quiet)
+      io.exitCode = refusal ? 2 : combinedExit(name, codes, errored, quiet)
     }
   }
   return [withCaller(body(), currentCaller()), io]

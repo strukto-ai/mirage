@@ -241,6 +241,7 @@ export async function prepareProgram(
     ]
   }
   const out = Object.fromEntries(Object.entries(bag).filter(([name]) => name !== key))
+  if (name === 'grep' || name === 'rg') flagOccurrences(out).push(...flagOccurrences(bag))
   if (name === 'grep' || name === 'rg' || name === 'zgrep') {
     const expressions = fl.asList('regexp')
     let pattern = expressions.length > 0 ? expressions.join('\n') : null

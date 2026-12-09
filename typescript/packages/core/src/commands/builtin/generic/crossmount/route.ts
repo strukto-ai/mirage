@@ -104,23 +104,8 @@ export async function handleCrossMount(
   // commands of its own (rg --pre).
   shell?: ShellFn,
 ): Promise<CrossResult> {
-  const native = runSingle
-  const input = resolveSource(stdin)
-  runSingle = (name, paths, texts, flags, options) =>
-    native(name, paths, texts, flags, {
-      ...options,
-      stdin: paths.some((p) => isStdin(p)) ? input : (options?.stdin ?? null),
-    })
   try {
-    if (aggregate !== null) {
-      const results = await runOperands(runSingle, cmdName, scopes, textArgs, flagKwargs)
-      const body = aggregate(results.map((r) => [r.scope.virtual, r.data]))
-      return [
-        body,
-        await mergeOperandIos(results, Math.max(0, ...results.map((r) => r.io.exitCode))),
-      ]
-    }
-    if (cmdName === 'grep' || cmdName === 'rg') {
+    if (aggregate === null && (cmdName === 'grep' || cmdName === 'rg')) {
       return await runSearch(
         cmdName,
         scopes,
@@ -130,9 +115,25 @@ export async function handleCrossMount(
         runSingle,
         cwd,
         vfs,
-        input,
+        stdin,
         utf8Locale(sessionView?.snapshot()),
+        signal,
       )
+    }
+    const native = runSingle
+    const input = resolveSource(stdin)
+    runSingle = (name, paths, texts, flags, options) =>
+      native(name, paths, texts, flags, {
+        ...options,
+        stdin: paths.some((p) => isStdin(p)) ? input : (options?.stdin ?? null),
+      })
+    if (aggregate !== null) {
+      const results = await runOperands(runSingle, cmdName, scopes, textArgs, flagKwargs)
+      const body = aggregate(results.map((r) => [r.scope.virtual, r.data]))
+      return [
+        body,
+        await mergeOperandIos(results, Math.max(0, ...results.map((r) => r.io.exitCode))),
+      ]
     }
     if (cmdName === 'du') {
       return await runDu(
