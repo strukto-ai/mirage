@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { RedirectResult } from '../../../context/session_context.ts'
+import type { OperandOrigin } from '../../../commands/builtin/generic/crossmount/types.ts'
 import type { JobTable } from '../../../execution/job/index.ts'
 import type { JobConsole } from '../../../shell/console/index.ts'
 import type { SessionView } from '../../../view/types.ts'
@@ -92,4 +93,5 @@ export type ExecutionTarget =
 export type ResolvedCommand<T extends ExecutionTarget = ExecutionTarget> = Readonly<{
   argv: Argv
   target: T
+  operandOrigin?: OperandOrigin
 }>

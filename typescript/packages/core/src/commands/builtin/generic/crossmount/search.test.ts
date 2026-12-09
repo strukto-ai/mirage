@@ -23,6 +23,7 @@ import type { VfsContext } from '../../../../policy/types.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
 import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { NamespaceReader } from '../../../../workspace/dispatcher/reader.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { runSearch } from './search.ts'
@@ -139,6 +140,63 @@ it('releases a native pull that stalls while rg buffers its footer', async () =>
   expect(io.exitCode).toBe(2)
 })
 
+it('keeps directory ignore notes when rg splits a directory into files', async () => {
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+  const builtin = generic('rg')
+  const calls: string[] = []
+  const bad = "error parsing glob '[': unclosed character class; missing ']'\n"
+  const note = `rg: /b/dir/.ignore: line 1: ${bad}`
+  const explicit = 'rg: /a/absent: No such file or directory (os error 2)\n'
+  const early = '/a/early:hit\n'
+  const keep = '/b/dir/keep.txt:hit\n'
+  const cases = [
+    ['--ignore-file /a/absent hit', '', 0, early + keep, explicit + note],
+    ['--no-ignore-messages --ignore-file /a/absent hit', '', 0, early + keep, ''],
+    ['--no-messages hit', '', 0, early + keep, ''],
+    ['miss', '', 1, '', note],
+    ['hit', ' /b/dir', 0, early + keep.repeat(2), note.repeat(2)],
+  ] as const
+  try {
+    const setup = await ws.shell(
+      'mkdir /b/dir && echo hit > /a/early && echo hit > /b/dir/keep.txt ' +
+        "&& echo hit > /b/dir/drop.txt && printf '[\\ndrop.txt\\n' > /b/dir/.ignore",
+    )
+    expect(setup.exitCode).toBe(0)
+    for (const split of [false, true]) {
+      if (split) {
+        ws.mount('/b').registerCommands(
+          registerCommand({
+            name: 'rg',
+            spec: builtin.spec,
+            vfs: null,
+            filetype: '.txt',
+            fn: (accessor, paths, texts, ctx) => {
+              calls.push(...paths.map((path) => path.virtual))
+              return builtin.fn(accessor, paths, texts, ctx)
+            },
+          }),
+        )
+      }
+      for (const [args, extra, code, stdout, stderr] of cases) {
+        const result = await ws.shell(`rg ${args} /a/early /b/dir${extra}`)
+        expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+          code,
+          stdout,
+          stderr,
+        ])
+        if (split) {
+          expect(calls).toEqual(
+            extra === '' ? ['/b/dir/keep.txt'] : ['/b/dir/keep.txt', '/b/dir/keep.txt'],
+          )
+          calls.length = 0
+        }
+      }
+    }
+  } finally {
+    await ws.close()
+  }
+})
+
 it.each([
   ['grep', '-r'],
   ['rg', ''],
@@ -225,6 +283,77 @@ it.each([
     }
   },
 )
+
+it.each([false, true])(
+  'charges grep’s directory and file scopes together (native first: %s)',
+  async (nativeFirst) => {
+    const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+    const builtin = generic('grep')
+    const [folder, single] = nativeFirst ? ['00-dir', '10-file'] : ['10-dir', '00-file']
+    const first = nativeFirst ? `${folder}/match.txt` : single
+    try {
+      ws.mount('/a').registerCommands(
+        registerCommand({
+          name: 'grep',
+          spec: builtin.spec,
+          vfs: null,
+          limit: new Limit({ walkLimit: 1 }),
+          fn: builtin.fn,
+        }),
+      )
+      const setup = await ws.shell(
+        `mkdir -p /a/dir/${folder}; echo match > /a/dir/${folder}/match.txt; ` +
+          `echo match > /a/dir/${single}; echo match > /b/file; ln -s /b/file /a/dir/20-link`,
+      )
+      expect(setup.exitCode).toBe(0)
+      const result = await ws.shell('grep -R match /a/dir')
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        2,
+        `/a/dir/${first}:match\n/a/dir/20-link:match\n`,
+        'grep: /a/dir: stopped after 1 files (walk_limit); narrow the path\n',
+      ])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it('stops native grep at the backend limit before a later branch', async () => {
+  const listed: string[] = []
+  const ram = new RAMVFS()
+  ram.walkLimit = 1
+  const ws = new Workspace(
+    { '/a': ram },
+    {
+      mode: MountMode.WRITE,
+      policies: [
+        {
+          preVfs(ctx: VfsContext) {
+            if (ctx.call.name === 'readdir') listed.push(ctx.path.virtual)
+            return null
+          },
+        },
+      ],
+    },
+  )
+  try {
+    const setup = await ws.shell(
+      'mkdir -p /a/dir/sub; echo match > /a/dir/00.txt; ' +
+        'echo match > /a/dir/01.txt; echo match > /a/dir/sub/later.txt',
+    )
+    expect(setup.exitCode).toBe(0)
+    listed.length = 0
+    const result = await ws.shell('grep -r match /a/dir')
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      2,
+      '/a/dir/00.txt:match\n',
+      'grep: /a/dir: stopped after 1 files (walk_limit); narrow the path\n',
+    ])
+    expect(listed).not.toContain('/a/dir/sub')
+  } finally {
+    await ws.close()
+  }
+})
 
 it('admits a followed grep link by its original path', async () => {
   const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
@@ -372,6 +501,7 @@ it.each([
   ['rg', '-L --sort path'],
 ] as const)('prunes exhausted %s branches while reaching another mount', async (name, follow) => {
   const listed: string[] = []
+  const scans = vi.spyOn(NamespaceReader.prototype, 'linkStatsBelow')
   const ws = new Workspace(
     {
       '/a': new Mount(new RAMVFS(), { commandLimits: { [name]: new Limit({ walkLimit: 1 }) } }),
@@ -406,13 +536,16 @@ it.each([
       )
     }
     const setup = await ws.shell(
-      'mkdir -p /a/dir/{10-sub,20-pruned,30-exit} /b/source; ' +
+      'mkdir -p /a/dir/{10-sub,20-pruned,30-exit} /a/unused /b/source; ' +
         'echo match > /a/dir/00-first.txt; echo match > /a/dir/10-sub/first.txt; ' +
         'echo match > /a/dir/20-pruned/leaf.txt; echo match > /b/source/first.txt; ' +
-        'ln -s /b/source /a/dir/30-exit/alias',
+        'ln -s /b/source /a/unused/target; ln -s /a/unused/target /a/dir/30-exit/alias; ' +
+        'for i in {0..31}; do touch /a/dir/21-file-$i; ' +
+        'ln -s /a/dir/00-first.txt /a/unused/link-$i; done',
     )
     expect(setup.exitCode).toBe(0)
     listed.length = 0
+    scans.mockClear()
     const result = await ws.shell(`${name} ${follow} match /a/dir /a/dir/10-sub/first.txt`)
     expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
       2,
@@ -422,8 +555,80 @@ it.each([
     ])
     expect(listed).toContain('/a/dir/10-sub')
     expect(listed).not.toContain('/a/dir/20-pruned')
+    expect(scans.mock.calls.length).toBeGreaterThan(0)
+    expect(scans.mock.calls.length).toBeLessThanOrEqual(6)
+    expect(scans.mock.calls.every(([path]) => path === '/a/dir' || path === '/')).toBe(true)
     if (name === 'grep') expect(native).toEqual(['/a/dir/30-exit/alias'])
   } finally {
+    scans.mockRestore()
     await ws.close()
   }
 })
+
+it.each([
+  ['grep', '-r'],
+  ['rg', '--sort path'],
+] as const)(
+  'charges walked %s files under the selected handler’s effective limit',
+  async (name, options) => {
+    const cases = [
+      { configured: 'handler', status: 2, chosen: ['00.txt', '02.js', '01.txt'], limit: 1 },
+      { configured: 'workspace', status: 2, chosen: ['00.txt', '01.txt', '01.txt'], limit: 2 },
+      {
+        configured: 'mount',
+        status: 0,
+        chosen: ['00.txt', '01.txt', '02.js', '01.txt'],
+        limit: null,
+      },
+    ]
+    for (const { configured, status, chosen, limit } of cases) {
+      const ws = new Workspace(
+        {
+          '/a': new RAMVFS(),
+          '/b': new Mount(new RAMVFS(), {
+            commandLimits: configured === 'mount' ? { [name]: new Limit({ walkLimit: -1 }) } : {},
+          }),
+        },
+        {
+          mode: MountMode.WRITE,
+          commandLimits: configured === 'handler' ? {} : { [name]: new Limit({ walkLimit: 2 }) },
+        },
+      )
+      const builtin = generic(name)
+      const native: string[] = []
+      const fn: typeof builtin.fn = (accessor, paths, texts, ctx) => {
+        native.push(...paths.map((p) => p.rawPath))
+        return builtin.fn(accessor, paths, texts, ctx)
+      }
+      try {
+        ws.mount('/b').registerCommands([
+          ...registerCommand({
+            name,
+            spec: builtin.spec,
+            vfs: null,
+            limit: new Limit({ walkLimit: 1 }),
+            fn,
+          }),
+          ...registerCommand({ name, spec: builtin.spec, vfs: null, filetype: '.js', fn }),
+        ])
+        const setup = await ws.shell(
+          'mkdir /b/dir; echo match > /a/early; ' +
+            'echo match > /b/dir/00.txt; echo match > /b/dir/01.txt; echo match > /b/dir/02.js',
+        )
+        expect(setup.exitCode).toBe(0)
+        const result = await ws.shell(`${name} ${options} match /a/early /b/dir /b/dir/01.txt`)
+        const expected = chosen.map((file) => `/b/dir/${file}`)
+        expect(native).toEqual(expected)
+        expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+          status,
+          ['/a/early', ...expected].map((path) => `${path}:match\n`).join(''),
+          limit === null
+            ? ''
+            : `${name}: /b/dir: stopped after ${String(limit)} files (walk_limit); narrow the path\n`,
+        ])
+      } finally {
+        await ws.close()
+      }
+    }
+  },
+)

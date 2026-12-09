@@ -70,6 +70,12 @@ export async function beforeFullWalk(
   }
 }
 
+/** The allowance of one walked file across candidate handlers. */
+export interface WalkFileCharge {
+  checkOwner: (limit: number) => boolean
+  chargeHandler: (limit: number) => boolean
+}
+
 /**
  * The entries one walk of an operand may still list.
  *
@@ -85,6 +91,7 @@ export class WalkBudget {
   readonly spent = new Map<string, number>()
   readonly stopped: string[] = []
   private readonly stoppedOwners = new Set<string>()
+  private readonly reportedLimits = new Map<string, Set<number>>()
   private last: [string, number, string] | null = null
 
   constructor(
@@ -97,25 +104,33 @@ export class WalkBudget {
    * The last directory asked is kept: a listing charges each of its entries
    * to the same one.
    */
-  private counted(directory: string): [number, string] {
+  private counted(directory: string, countUnlimited = false): [number, string] {
     const last = this.last
-    if (last !== null && last[0] === directory) return [last[1], last[2]]
+    if (last !== null && last[0] === directory && (last[2] !== '' || !countUnlimited))
+      return [last[1], last[2]]
     const limit = this.mounts?.walkLimit?.(directory) ?? -1
-    const owner = limit >= 0 ? rstripSlash(this.mounts?.rootOf(directory) ?? '/') || '/' : ''
+    const owner =
+      limit >= 0 || countUnlimited ? rstripSlash(this.mounts?.rootOf(directory) ?? '/') || '/' : ''
     this.last = [directory, limit, owner]
     return [limit, owner]
   }
 
-  private limitError(owner: string, limit: number): WalkLimitError {
+  private limitScope(owner: string): PathSpec {
     const below = `${rstripSlash(this.operand.virtual)}/`
-    const at = owner !== '/' && owner.startsWith(below) ? PathSpec.fromStrPath(owner) : this.operand
-    return new WalkLimitError(at, limit)
+    return owner !== '/' && owner.startsWith(below) ? PathSpec.fromStrPath(owner) : this.operand
   }
 
-  private stop(owner: string, limit: number): void {
-    this.stoppedOwners.add(owner)
-    const line = this.limitError(owner, limit).message
-    if (!this.stopped.includes(line)) this.stopped.push(line)
+  private stop(owner: string, limit: number, stopsOwner = true): WalkLimitError | null {
+    if (stopsOwner) this.stoppedOwners.add(owner)
+    const scope = this.limitScope(owner)
+    const key = scope.rawPath || '.'
+    const reported = this.reportedLimits.get(key) ?? new Set<number>()
+    if (reported.has(limit)) return null
+    reported.add(limit)
+    this.reportedLimits.set(key, reported)
+    const error = new WalkLimitError(scope, limit)
+    this.stopped.push(error.message)
+    return error
   }
 
   /**
@@ -140,19 +155,45 @@ export class WalkBudget {
     return this.stoppedOwners.size > 0 && this.stoppedOwners.has(this.counted(directory)[1])
   }
 
-  /** Whether the effective path shares a finite allowance on its mount. */
-  isLimited(directory: string): boolean {
-    return this.counted(directory)[0] >= 0
+  /** Charge a native directory read against this walk and its own cap. */
+  chargeRead(
+    directory: string,
+    scope: PathSpec,
+    localLimit: number,
+    read: number,
+    stopsOwner = false,
+  ): void {
+    const [, owner] = this.counted(directory, true)
+    const used = this.spent.get(owner) ?? 0
+    if (localLimit >= 0 && localLimit <= used) {
+      if (!stopsOwner && used === read) throw new WalkLimitError(scope, localLimit)
+      throw (
+        this.stop(owner, localLimit, stopsOwner) ??
+        new WalkLimitError(this.limitScope(owner), localLimit)
+      )
+    }
+    this.spent.set(owner, used + 1)
   }
 
-  /** Charge a native directory read against this walk and its own cap. */
-  chargeRead(directory: string, scope: PathSpec, localLimit: number, read: number): void {
-    if (localLimit >= 0 && localLimit <= read && this.opens(directory)) {
-      throw new WalkLimitError(scope, localLimit)
+  /** Charge a walked file before its handler runs. Fallbacks reuse its position. */
+  fileCharge(virtual: string): WalkFileCharge {
+    const [, owner] = this.counted(virtual, true)
+    const position = this.spent.get(owner) ?? 0
+    const withinLimit = (limit: number, stopsOwner: boolean): boolean => {
+      if (limit >= 0 && limit <= position) {
+        const failure = this.stop(owner, limit, stopsOwner)
+        if (failure !== null) throw failure
+        return false
+      }
+      return true
     }
-    if (!this.spend(directory)) {
-      const [limit, owner] = this.counted(directory)
-      throw this.limitError(owner, limit)
+    return {
+      checkOwner: (limit) => withinLimit(limit, true),
+      chargeHandler: (limit) => {
+        if (!withinLimit(limit, false)) return false
+        this.spent.set(owner, position + 1)
+        return true
+      },
     }
   }
 

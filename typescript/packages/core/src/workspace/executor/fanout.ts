@@ -17,7 +17,11 @@ import { runDu } from '../../commands/builtin/generic/crossmount/du.ts'
 import { linksCrossMount } from '../../commands/builtin/generic/crossmount/scopes.ts'
 import { runFind } from '../../commands/builtin/generic/crossmount/find.ts'
 import { handleCrossMount } from '../../commands/builtin/generic/crossmount/route.ts'
-import type { RunSingle, DispatchFn } from '../../commands/builtin/generic/crossmount/types.ts'
+import type {
+  RunSingle,
+  DispatchFn,
+  OperandOrigin,
+} from '../../commands/builtin/generic/crossmount/types.ts'
 import type { FindExpr } from '../../rs/find.ts'
 import { runDispatch } from '../../commands/builtin/generic_bind/dispatch.ts'
 import { UsageError } from '../../commands/errors.ts'
@@ -161,6 +165,7 @@ export async function fanOutTraversal(
   follow?: FollowOperands,
   // find's expression, parsed once for the line.
   find?: FindExpr,
+  operandOrigin?: OperandOrigin,
 ): Promise<[ByteSource | null, IOResult, ExecutionNode]> {
   signal?.throwIfAborted()
   if (dispatch === undefined || native === undefined)
@@ -220,6 +225,7 @@ export async function fanOutTraversal(
         signal,
         undefined,
         (virtual) => requiresFileScopes(registry, vfs, cmdName, virtual),
+        operandOrigin,
       )
     }
   } catch (err) {

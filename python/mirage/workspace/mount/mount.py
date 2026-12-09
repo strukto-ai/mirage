@@ -1272,6 +1272,7 @@ class MountEntry:
         *,
         builtin_search: bool = False,
         resolve_hint: PathSpec | None = None,
+        charge_walk_file: Callable[[Limit | None], bool] | None = None,
     ) -> tuple[ByteSource | None, IOResult]:
         """Execute a command on this mount's VFS.
 
@@ -1293,6 +1294,8 @@ class MountEntry:
             builtin_search (bool): the compositor prepared the builtin grammar.
             resolve_hint (PathSpec | None): effective search target for the
                 handler cascade and backend key when the operand is a link.
+            charge_walk_file (Callable | None): charge a walked file against
+                the admitted handler's declared limit before dispatch.
         """
         async with self.use():
             stat = vfs_stat_path(ctx.vfs, preserve_loop=builtin_search)
@@ -1328,6 +1331,10 @@ class MountEntry:
                     refusal = self._command_refusal(cmd_name, cmd, flags)
                     if refusal is not None:
                         return None, refusal
+                    if charge_walk_file is not None and not charge_walk_file(
+                        cmd.limit
+                    ):
+                        return None, IOResult(exit_code=2)
                     result = await self._run_one(
                         cmd_name,
                         cmd,

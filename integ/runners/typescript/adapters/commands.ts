@@ -17,7 +17,7 @@ import { concatAggregate } from '@struktoai/mirage-core/commands/builtin/aggrega
 import { CLI as CLIProgram, CLIHandler } from '@struktoai/mirage-core/commands/cli/types'
 import { Argument, CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
 import { generic } from '@struktoai/mirage-core/commands/builtin/generic_bind/index'
-import type { FileStat, PathSpec } from '@struktoai/mirage-core/types'
+import { type FileStat, Limit, type PathSpec } from '@struktoai/mirage-core/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
@@ -42,7 +42,11 @@ export class CommandService extends RAMVFS {
   private readonly dropped: readonly string[]
 
   constructor(
-    private readonly backend: 'command-service' | 'metadata-service' | 'private-search-service',
+    private readonly backend:
+      | 'command-service'
+      | 'metadata-service'
+      | 'private-search-service'
+      | 'limited-search-service',
   ) {
     super()
     const metadataOnly = backend === 'metadata-service'
@@ -61,7 +65,10 @@ export class CommandService extends RAMVFS {
       .filter((name) => !this.dropped.includes(name))
       .map((name) => generic(name))
     const handlers = wrapped.flatMap((original) => {
-      const privateSearch = this.backend === 'private-search-service' && original.name !== 'rev'
+      const isSearch = original.name === 'grep' || original.name === 'rg'
+      const privateSearch = this.backend === 'private-search-service' && isSearch
+      const limit =
+        this.backend === 'limited-search-service' && isSearch ? new Limit({ walkLimit: 1 }) : null
       const spec = privateSearch
         ? new CommandSpec({
             name: original.name,
@@ -72,6 +79,7 @@ export class CommandService extends RAMVFS {
         name: original.name,
         vfs: 'ram',
         spec,
+        limit,
         fn: async (accessor, paths, texts, ctx) => {
           this.calls.push(...paths.map((p) => original.name + ' ' + p.virtual))
           if (privateSearch) {

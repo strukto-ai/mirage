@@ -16,7 +16,9 @@ import { shellVoice } from '../../../shell/voice.ts'
 import type { JobConsole } from '../../../shell/console/index.ts'
 import { DISPATCH_BUILDERS } from '../../../commands/builtin/generic/crossmount/constants.ts'
 import { messagesSilenced } from '../../../commands/builtin/generic/rg.ts'
-import type { WalkCharge } from '../../../commands/config.ts'
+import type { WalkScopeCharge } from '../../../commands/config.ts'
+import type { WalkFileCharge } from '../../../commands/builtin/utils/tree.ts'
+import type { OperandOrigin } from '../../../commands/builtin/generic/crossmount/types.ts'
 import { runDispatch } from '../../../commands/builtin/generic_bind/dispatch.ts'
 import { IncompatibleSearchGrammar, UsageError } from '../../../commands/errors.ts'
 import { isStdin } from '../../../commands/builtin/utils/stream.ts'
@@ -27,19 +29,20 @@ import { inputFailExitCode, readFailExitCode } from '../../../commands/spec/usag
 import { sessionAccess } from '../../../context/session_context.ts'
 import { enoent, isWalkError, walkRefusal } from '../../../errors/fs.ts'
 import { formatFsError } from '../../../errors/render.ts'
-import { CommandTimeoutError } from '../../../errors/types.ts'
+import { CommandTimeoutError, WalkLimitError } from '../../../errors/types.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import type { ProcessTable } from '../../../execution/process/table.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import type { EntryGate } from '../../../policy/types.ts'
+import { configuredWalkBound, walkBound } from '../../../policy/builtin/output_cap.ts'
 import type { FindExpr } from '../../../rs/find.ts'
 import type { Runtime } from '../../../runtime/base.ts'
 import type { DispatchFn, RouteDecision, ShellFn } from '../../../runtime/types.ts'
 import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS } from '../../../shell/constants.ts'
-import { PathSpec } from '../../../types.ts'
+import { type Limit, PathSpec } from '../../../types.ts'
 import { makeAbortError, mergeSignals } from '../../../utils/abort.ts'
 import type { FollowOperands } from '../../../view/types.ts'
 import type { EvaluationContext } from '../../evaluation.ts'
@@ -64,6 +67,7 @@ export interface RunOnMountCtx {
   executeFn?: ExecuteFn
   // The line's operand resolution, for the command's globs.
   follow?: FollowOperands
+  operandOrigin?: OperandOrigin
   // Where the command's statement writes; an `-exec` run's stderr goes there in order.
   sink?: JobConsole
   // The workspace's processes, which each `-exec` run of a find joins.
@@ -225,7 +229,8 @@ export async function runOnMount(
     // The root of the mount a cross-mount search's operand is on, which a run
     // over a mount nested in it looks for parent ignore files up to.
     scopeRoot?: string
-    chargeWalkRead?: WalkCharge
+    chargeWalkRead?: WalkScopeCharge
+    chargeWalkFile?: WalkFileCharge
     builtinSearch?: boolean
   } = {},
 ): Promise<[ByteSource | null, IOResult]> {
@@ -326,6 +331,17 @@ export async function runOnMount(
       )
     }
     if (mount === null) throw new Error(`Missing mount for ${cmdName}`)
+    const target = mount
+    const charge = opts.chargeWalkFile
+    const chargeRead = opts.chargeWalkRead
+    const limit = (declared: Limit | null): number =>
+      walkBound(target, cmdName, declared, registry.commandLimits, session.commandLimits)
+    const ownerLimit =
+      charge === undefined && chargeRead === undefined
+        ? -1
+        : configuredWalkBound(target, cmdName, registry.commandLimits, session.commandLimits)
+    if (ownerLimit >= 0 && charge?.checkOwner(ownerLimit) === false)
+      return [null, new IOResult({ exitCode: 2 })]
     return await mount.runCommand(
       cmdName,
       paths,
@@ -357,12 +373,30 @@ export async function runOnMount(
         ...(opts.argv !== undefined ? { argv: opts.argv } : {}),
         ...(opts.find !== undefined ? { find: opts.find } : {}),
         ...(opts.scopeRoot !== undefined ? { scopeRoot: opts.scopeRoot } : {}),
-        ...(opts.chargeWalkRead !== undefined ? { chargeWalkRead: opts.chargeWalkRead } : {}),
+        ...(chargeRead === undefined
+          ? {}
+          : {
+              chargeWalkRead: (scope, limit, read) => {
+                chargeRead(scope, limit, read, ownerLimit >= 0)
+              },
+            }),
       },
       opts.builtinSearch,
       opts.builtinSearch === true ? hint : null,
+      charge === undefined
+        ? undefined
+        : (declared) => charge.chargeHandler(ownerLimit >= 0 ? ownerLimit : limit(declared)),
     )
   } catch (err) {
+    if (opts.builtinSearch === true && err instanceof WalkLimitError) {
+      return [
+        null,
+        new IOResult({
+          exitCode: 2,
+          stderr: noMessages ? null : encodeText(`${cmdName}: ${err.message}\n`),
+        }),
+      ]
+    }
     // Command-owned usage errors (extra operands, missing patterns) become
     // this command's IOResult so the rest of the line keeps running, like a
     // real shell (#452).

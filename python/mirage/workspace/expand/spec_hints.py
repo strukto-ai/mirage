@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import NamedTuple
@@ -36,6 +37,8 @@ from mirage.workspace.expand.globs import (
     resolve_globs,
 )
 from mirage.workspace.mount import MountEntry, MountRegistry
+
+logger = logging.getLogger(__name__)
 
 
 class CommandGrammar(NamedTuple):
@@ -150,7 +153,10 @@ async def spec_for_command(
                 continue
             try:
                 effective = reader.follow(virtual)
-            except CycleError:
+            except CycleError as exc:
+                logger.debug(
+                    "cannot determine search owner for %s: %s", virtual, exc
+                )
                 continue
             owner = reader.mount_of(effective)
             if owner is not None:

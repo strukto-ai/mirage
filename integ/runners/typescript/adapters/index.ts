@@ -484,7 +484,8 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
     const vfs =
       backend === 'command-service' ||
       backend === 'metadata-service' ||
-      backend === 'private-search-service'
+      backend === 'private-search-service' ||
+      backend === 'limited-search-service'
         ? new CommandService(backend)
         : new RAMVFS({ capacity: options?.capacity?.[m.path] ?? null })
     if (m.caches_reads === true) (vfs as unknown as { cachesReads: boolean }).cachesReads = true

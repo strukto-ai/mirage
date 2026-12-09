@@ -44,6 +44,7 @@ from mirage.io.types import (
 from mirage.rs.find import find_layout
 from mirage.shell.constants import STDIN_ENTRY, STDIN_PATHS
 from mirage.types import Follow, PathSpec, StatFn
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.expand.classify.path import classify_bare_path
 from mirage.workspace.mount import MountRegistry
 
@@ -415,6 +416,22 @@ def routable_scopes(cmd_name: str, scopes: list[PathSpec]) -> list[PathSpec]:
     if cmd_name != "awk":
         return scopes
     return [s for s in scopes if not is_assignment(s.raw_path)]
+
+
+def followed_search_spans_mounts(
+    cmd_name: str, operands: list[PathSpec], reader: NamespaceReader
+) -> bool:
+    """Whether the already followed, visible search operands span owners."""
+    first_owner = None
+    for path in routable_scopes(cmd_name, operands):
+        owner = reader.mount_of(path)
+        if owner is None:
+            continue
+        if first_owner is None:
+            first_owner = owner
+        elif first_owner != owner:
+            return True
+    return False
 
 
 def merge_scopes(

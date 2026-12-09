@@ -31,6 +31,7 @@ from mirage.cache.staged.stage import Stage
 from mirage.commands.builtin.utils.limit import (
     guard_io,
 )
+from mirage.commands.spec.builtins import is_search_command
 from mirage.context import (
     Caller,
     RedirectRunner,
@@ -2457,7 +2458,9 @@ async def run_resolved(
     #    syscall, not inside it. An operand a link loop stands in comes
     #    back refused (`walk_error`) rather than failing the line: the
     #    command meets ELOOP at its op and words it per operand.
+    origins: dict[int, PathSpec] | None = None
     if namespace.nodes and operands:
+        original = operands
         operands = await operand_follow(
             namespace.session_links(session),
             dispatch,
@@ -2465,7 +2468,20 @@ async def run_resolved(
             argv.words,
             session.cwd,
         )(operands)
+        if is_search_command(name):
+            # The classified names still own policy even when dispatch
+            # selects a handler through the followed paths.
+            origins = {
+                id(effective): before
+                for before, effective in zip(original, operands, strict=True)
+                if isinstance(before, PathSpec)
+                and isinstance(effective, PathSpec)
+                and before.virtual != effective.virtual
+            }
         argv = argv.with_operands(operands)
+
+    def operand_origin(path: PathSpec) -> PathSpec | None:
+        return None if origins is None else origins.get(id(path))
 
     # The programs below run here rather than on a mount, and every op
     # one issues is the program's, as a mount command's is: a rule scoped
@@ -2553,7 +2569,7 @@ async def run_resolved(
     stdout, io, exec_node = await handle_command(
         deps,
         recurse,
-        ResolvedCommand(argv, target),
+        ResolvedCommand(argv, target, operand_origin if origins else None),
         context,
         stdin,
         call_stack,

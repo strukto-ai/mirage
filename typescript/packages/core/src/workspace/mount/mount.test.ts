@@ -33,6 +33,7 @@ import type { DispatchFn } from '../../runtime/types.ts'
 import { Files } from '../files.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
+import { SessionProfile } from '../../policy/profile.ts'
 
 class StubVFS extends BaseVFS {
   override readonly name = 'ram'
@@ -809,9 +810,13 @@ it('keeps a private search option free of builtin traversal policy', async () =>
   }
 })
 
-it.each([false, true])(
-  'uses the search target followed after admission, with private destination %s',
-  async (privateDestination) => {
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+])(
+  'uses search targets followed after admission (private %s, spans %s)',
+  async (privateDestination, spans) => {
     let admit!: () => void
     let retarget!: () => void
     const admitted = new Promise<void>((resolve) => {
@@ -839,26 +844,32 @@ it.each([false, true])(
     )
     try {
       ws.createSession('retarget')
-      const setup = await ws.shell('touch /a/file /b/file && ln -s /a/file /a/alias')
+      const setup = await ws.shell(
+        "echo 'needle local' > /a/file && echo 'needle remote' > /b/file " +
+          '&& ln -s /a/file /a/alias && ln -s /a/file /a/other',
+      )
       expect(setup.exitCode).toBe(0)
       const native: CommandFn = (_accessor, paths) => [
         new TextEncoder().encode(`${paths[0]?.virtual ?? ''}\n`),
         new IOResult(),
       ]
-      ws.mount('/a/').registerCommands(
-        command({ name: 'grep', spec: specOf('grep'), vfs: null, fn: ECHO_CMD }),
-      )
-      ws.mount('/b/').registerCommands(
-        command({
-          name: 'grep',
-          spec: privateDestination
-            ? new CommandSpec({ arguments: [new Argument('rest', { nargs: '*' })] })
-            : specOf('grep'),
-          vfs: null,
-          fn: privateDestination ? ECHO_CMD : native,
-        }),
-      )
-      const search = ws.shell('grep needle /a/alias')
+      if (!spans) {
+        ws.mount('/a/').registerCommands(
+          command({ name: 'grep', spec: specOf('grep'), vfs: null, fn: ECHO_CMD }),
+        )
+        ws.mount('/b/').registerCommands(
+          command({
+            name: 'grep',
+            spec: privateDestination
+              ? new CommandSpec({ arguments: [new Argument('rest', { nargs: '*' })] })
+              : specOf('grep'),
+            vfs: null,
+            fn: privateDestination ? ECHO_CMD : native,
+          }),
+        )
+      }
+      const operands = spans ? '/a/other /a/alias' : '/a/alias'
+      const search = ws.shell(`grep needle ${operands}`)
       try {
         await Promise.race([admitted, search])
         const result = await ws.shell('ln -sfn /b/file /a/alias', { sessionId: 'retarget' })
@@ -868,16 +879,91 @@ it.each([false, true])(
         await search
       }
       const result = await search
-      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual(
-        privateDestination
-          ? [2, '', 'grep: incompatible command grammar for /a/alias\n']
-          : [0, '/b/file\n', ''],
-      )
+      let expected: [number, string, string] = [0, '/b/file\n', '']
+      if (privateDestination) {
+        expected = [2, '', 'grep: incompatible command grammar for /a/alias\n']
+      }
+      if (spans) expected = [0, '/a/other:needle local\n/a/alias:needle remote\n', '']
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual(expected)
     } finally {
       await ws.close()
     }
   },
 )
+
+it('admits the walked search name before native dispatch', async () => {
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+  const alias = '/a/dir/link/leaf.txt'
+  const localAlias = '/a/local/link/leaf.txt'
+  const calls: string[][] = []
+  try {
+    for (const name of ['rg', 'grep']) {
+      ws.mount('/b/').registerCommands(
+        command({
+          name,
+          spec: specOf(name),
+          filetype: '.txt',
+          vfs: null,
+          fn: (_accessor, paths) => {
+            calls.push(...paths.map((path) => [path.virtual, path.vfsPath]))
+            return [new TextEncoder().encode('hit\n'), new IOResult()]
+          },
+        }),
+      )
+    }
+    const setup = await ws.shell(
+      'mkdir /a/dir /a/local /a/target /b/target ' +
+        '&& touch /b/target/leaf.txt && echo hit > /a/target/leaf.txt && echo hit > /a/other.txt ' +
+        '&& ln -s /b/target /a/dir/link && ln -s /a/target /a/local/link',
+    )
+    expect(setup.exitCode).toBe(0)
+    ws.createSession('limited', {
+      profile: SessionProfile({
+        commands: {
+          rg: { decision: 'deny', reason: 'restricted alias', paths: [alias, localAlias] },
+          grep: { decision: 'deny', reason: 'restricted alias', paths: [alias] },
+        },
+      }),
+    })
+    const allowed = await ws.shell('rg -L hit /a/dir')
+    expect([allowed.exitCode, allowed.stdoutText, allowed.stderrText]).toEqual([0, 'hit\n', ''])
+    expect(calls).toEqual([[alias, 'target/leaf.txt']])
+    calls.length = 0
+    const denied = await ws.shell('rg -L hit /a/dir', { sessionId: 'limited' })
+    expect([denied.exitCode, denied.stdoutText]).toEqual([2, ''])
+    expect(denied.stderrText).toContain(alias)
+    expect(denied.stderrText).toContain('Permission denied')
+    expect(calls).toEqual([])
+    for (const cmd of ['rg -L', 'grep -r', 'grep -R']) {
+      const line = `cd /a && ${cmd} hit ./dir/link ./other.txt`
+      const explicitAllowed = await ws.shell(line)
+      expect([
+        explicitAllowed.exitCode,
+        explicitAllowed.stdoutText,
+        explicitAllowed.stderrText,
+      ]).toEqual([0, 'hit\n./other.txt:hit\n', ''])
+      expect(calls).toEqual([[alias, 'target/leaf.txt']])
+      calls.length = 0
+      const explicitDenied = await ws.shell(line, { sessionId: 'limited' })
+      expect([explicitDenied.exitCode, explicitDenied.stdoutText]).toEqual([2, './other.txt:hit\n'])
+      expect(explicitDenied.stderrText).toContain('./dir/link/leaf.txt')
+      expect(explicitDenied.stderrText).toContain('Permission denied')
+      expect(calls).toEqual([])
+    }
+    const nativeAllowed = await ws.shell('rg -L hit /a/local')
+    expect([nativeAllowed.exitCode, nativeAllowed.stdoutText, nativeAllowed.stderrText]).toEqual([
+      0,
+      `${localAlias}:hit\n`,
+      '',
+    ])
+    const nativeDenied = await ws.shell('rg -L hit /a/local', { sessionId: 'limited' })
+    expect([nativeDenied.exitCode, nativeDenied.stdoutText]).toEqual([2, ''])
+    expect(nativeDenied.stderrText).toContain(localAlias)
+    expect(nativeDenied.stderrText).toContain('Permission denied')
+  } finally {
+    await ws.close()
+  }
+})
 
 it('expands private search targets under their operand base', async () => {
   const ws = new Workspace({ '/private': new RAMVFS() }, { mode: MountMode.WRITE })

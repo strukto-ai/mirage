@@ -33,6 +33,7 @@ from mirage.policy.base import Policy
 from mirage.policy.types import VfsContext
 from mirage.types import FileStat, FileType, Limit, PathSpec
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.mount.spec import Mount
 
 
@@ -135,6 +136,65 @@ async def test_cancellation_during_footer_buffering_closes_the_active_run():
     assert started == closed == ["/m1/a"]
     assert io.stderr == b"rg: /m1/c: Permission denied\n"
     assert io.exit_code == 2
+
+
+@pytest.mark.asyncio
+async def test_split_rg_keeps_directory_ignore_notes():
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+    builtin = generic("rg")
+    calls = []
+
+    async def match_text(accessor, paths, texts, ctx):
+        calls.extend(path.virtual for path in paths)
+        return await builtin.fn(accessor, paths, texts, ctx)
+
+    bad = "error parsing glob '[': unclosed character class; missing ']'\n"
+    note = f"rg: /b/dir/.ignore: line 1: {bad}"
+    explicit = "rg: /a/absent: No such file or directory (os error 2)\n"
+    early = "/a/early:hit\n"
+    keep = "/b/dir/keep.txt:hit\n"
+    cases = [
+        ("--ignore-file /a/absent hit", "", 0, early + keep, explicit + note),
+        (
+            "--no-ignore-messages --ignore-file /a/absent hit",
+            "",
+            0,
+            early + keep,
+            "",
+        ),
+        ("--no-messages hit", "", 0, early + keep, ""),
+        ("miss", "", 1, "", note),
+        ("hit", " /b/dir", 0, early + keep * 2, note * 2),
+    ]
+    try:
+        setup = await ws.shell(
+            "mkdir /b/dir && echo hit > /a/early && echo hit > /b/dir/keep.txt "
+            "&& echo hit > /b/dir/drop.txt && printf '[\\ndrop.txt\\n' > /b/dir/.ignore"
+        )
+        assert setup.exit_code == 0
+        for split in (False, True):
+            if split:
+                ws.mount("/b").register(
+                    Command(
+                        "rg",
+                        spec=builtin.spec,
+                        vfs=None,
+                        filetype=".txt",
+                        fn=match_text,
+                    )
+                )
+            for args, extra, code, stdout, stderr in cases:
+                result = await ws.shell(f"rg {args} /a/early /b/dir{extra}")
+                assert (
+                    result.exit_code,
+                    result.stdout or b"",
+                    result.stderr or b"",
+                ) == (code, stdout.encode(), stderr.encode())
+                if split:
+                    assert calls == ["/b/dir/keep.txt"] * (2 if extra else 1)
+                    calls.clear()
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
@@ -424,9 +484,15 @@ async def test_search_charges_each_followed_mount_under_its_operand(
     ("name", "follow"), [("grep", "-R"), ("rg", "-L --sort path")]
 )
 async def test_search_prunes_exhausted_branches_but_reaches_another_mount(
-    name, follow
+    monkeypatch, name, follow
 ):
     listed = []
+    scans = []
+    read_links = NamespaceReader.link_stats_below
+
+    def count_links(reader: NamespaceReader, directory: str):
+        scans.append(directory)
+        return read_links(reader, directory)
 
     class Listings(Policy):
         async def pre_vfs(self, ctx: VfsContext) -> None:
@@ -460,13 +526,17 @@ async def test_search_prunes_exhausted_branches_but_reaches_another_mount(
                 )
             )
         setup = await ws.shell(
-            "mkdir -p /a/dir/{10-sub,20-pruned,30-exit} /b/source; "
+            "mkdir -p /a/dir/{10-sub,20-pruned,30-exit} /a/unused /b/source; "
             "echo match > /a/dir/00-first.txt; echo match > /a/dir/10-sub/first.txt; "
             "echo match > /a/dir/20-pruned/leaf.txt; echo match > /b/source/first.txt; "
-            "ln -s /b/source /a/dir/30-exit/alias"
+            "ln -s /b/source /a/unused/target; "
+            "ln -s /a/unused/target /a/dir/30-exit/alias; "
+            "for i in {0..31}; do touch /a/dir/21-file-$i; "
+            "ln -s /a/dir/00-first.txt /a/unused/link-$i; done"
         )
         assert setup.exit_code == 0
         listed.clear()
+        monkeypatch.setattr(NamespaceReader, "link_stats_below", count_links)
         result = await ws.shell(
             f"{name} {follow} match /a/dir /a/dir/10-sub/first.txt"
         )
@@ -481,7 +551,158 @@ async def test_search_prunes_exhausted_branches_but_reaches_another_mount(
         )
         assert "/a/dir/10-sub" in listed
         assert "/a/dir/20-pruned" not in listed
+        assert 0 < len(scans) <= 6, scans
+        assert set(scans) <= {"/a/dir", "/"}
         if name == "grep":
             assert native == ["/a/dir/30-exit/alias"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "options"), [("grep", "-r"), ("rg", "--sort path")]
+)
+@pytest.mark.parametrize("configured", ["handler", "workspace", "mount"])
+async def test_walked_search_uses_the_selected_handlers_effective_limit(
+    name, options, configured
+):
+    limits = {name: Limit(walk_limit=2)} if configured != "handler" else {}
+    ws = Workspace(
+        {
+            "/a": RAMVFS(),
+            "/b": Mount(
+                RAMVFS(),
+                command_limits={name: Limit(walk_limit=-1)}
+                if configured == "mount"
+                else {},
+            ),
+        },
+        mode=MountMode.WRITE,
+        command_limits=limits,
+    )
+    builtin = generic(name)
+    native = []
+
+    async def canonical(accessor, paths, texts, ctx):
+        native.extend(p.raw_path for p in paths)
+        return await builtin.fn(accessor, paths, texts, ctx)
+
+    try:
+        ws.mount("/b").register(
+            Command(
+                name,
+                spec=builtin.spec,
+                vfs=None,
+                filetype=None,
+                limit=Limit(walk_limit=1),
+                fn=canonical,
+            )
+        )
+        ws.mount("/b").register(
+            Command(
+                name, spec=builtin.spec, vfs=None, filetype=".js", fn=canonical
+            )
+        )
+        setup = await ws.shell(
+            "mkdir /b/dir; echo match > /a/early; "
+            "echo match > /b/dir/00.txt; echo match > /b/dir/01.txt; "
+            "echo match > /b/dir/02.js"
+        )
+        assert setup.exit_code == 0
+        result = await ws.shell(
+            f"{name} {options} match /a/early /b/dir /b/dir/01.txt"
+        )
+        by_policy = {
+            "handler": (2, ["00.txt", "02.js", "01.txt"], 1),
+            "workspace": (2, ["00.txt", "01.txt", "01.txt"], 2),
+            "mount": (0, ["00.txt", "01.txt", "02.js", "01.txt"], None),
+        }
+        status, chosen, limit = by_policy[configured]
+        expected = [f"/b/dir/{file}" for file in chosen]
+        assert result.exit_code == status
+        assert native == expected
+        assert (
+            result.stdout
+            == "".join(
+                f"{p}:match\n" for p in ["/a/early", *expected]
+            ).encode()
+        )
+        assert result.stderr == (
+            (
+                f"{name}: /b/dir: stopped after {limit} files (walk_limit); "
+                "narrow the path\n"
+            ).encode()
+            if limit is not None
+            else None
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("native_first", [False, True])
+async def test_handler_limit_counts_grep_native_directories_and_split_files(
+    native_first,
+):
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+    builtin = generic("grep")
+    folder, single = (
+        ("00-dir", "10-file") if native_first else ("10-dir", "00-file")
+    )
+    first = f"{folder}/match.txt" if native_first else single
+    try:
+        ws.mount("/a").register(
+            Command(
+                "grep",
+                spec=builtin.spec,
+                vfs=None,
+                filetype=None,
+                limit=Limit(walk_limit=1),
+                fn=builtin.fn,
+            )
+        )
+        setup = await ws.shell(
+            f"mkdir -p /a/dir/{folder}; echo match > /a/dir/{folder}/match.txt; "
+            f"echo match > /a/dir/{single}; echo match > /b/file; "
+            "ln -s /b/file /a/dir/20-link"
+        )
+        assert setup.exit_code == 0
+        result = await ws.shell("grep -R match /a/dir")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            f"/a/dir/{first}:match\n/a/dir/20-link:match\n".encode(),
+            b"grep: /a/dir: stopped after 1 files (walk_limit); narrow the path\n",
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_native_grep_with_only_a_backend_limit_stops_before_later_branches():
+    listed = []
+
+    class Listings(Policy):
+        async def pre_vfs(self, ctx: VfsContext) -> None:
+            if ctx.call.name == "readdir":
+                listed.append(ctx.path.virtual)
+
+    ram = RAMVFS()
+    ram.walk_limit = 1
+    ws = Workspace({"/a": ram}, mode=MountMode.WRITE, policies=[Listings()])
+    try:
+        setup = await ws.shell(
+            "mkdir -p /a/dir/sub; echo match > /a/dir/00.txt; "
+            "echo match > /a/dir/01.txt; echo match > /a/dir/sub/later.txt"
+        )
+        assert setup.exit_code == 0
+        listed.clear()
+        result = await ws.shell("grep -r match /a/dir")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            b"/a/dir/00.txt:match\n",
+            b"grep: /a/dir: stopped after 1 files (walk_limit); narrow the path\n",
+        )
+        assert "/a/dir/sub" not in listed
     finally:
         await ws.close()

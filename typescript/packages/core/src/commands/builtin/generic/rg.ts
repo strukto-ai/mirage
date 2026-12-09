@@ -917,9 +917,10 @@ export async function* haystacks(
   options: {
     operandReaddir?: (path: string) => Promise<string[]>
     visit?: (operandIndex: number, path: string) => boolean
+    operandOrigin?: (path: PathSpec) => PathSpec | undefined
   } = {},
 ): AsyncGenerator<Haystack> {
-  const { operandReaddir = rd, visit } = options
+  const { operandReaddir = rd, visit, operandOrigin } = options
   // ripgrep holds one path that is not a directory to one thread, as it
   // does -j1 and a sort; every other line runs its parallel walker.
   const parallel = runsParallel(f)
@@ -958,6 +959,7 @@ export async function* haystacks(
       const home = boundary.rootOf(p.virtual)
       crosses = (path) => onOtherMount((q) => boundary.rootOf(q), home, path)
     }
+    const original = operandOrigin?.(p)
     for await (const hit of walkHaystacks(
       rd,
       st,
@@ -975,6 +977,7 @@ export async function* haystacks(
       notes,
       index,
       visit === undefined ? undefined : (path) => visit(index, path),
+      original?.dotted ?? original?.virtual,
     )) {
       yield hit
       if (stopped.has(p.virtual)) break
@@ -1137,7 +1140,7 @@ async function* searchAll(
       try {
         const opened =
           h.spec === null && h.resolver !== null
-            ? h.resolver.read(h.virtual)
+            ? h.resolver.read(h.logical ?? h.virtual)
             : stream(h.spec ?? toPathspec(h.virtual))
         const pipe = h.spec !== null && isStdin(h.spec)
         let source = opened

@@ -30,6 +30,12 @@ import { helpPage, versionLine } from './spec/standard.ts'
 import type { CommandSpec, FlagValue } from './spec/types.ts'
 
 export type WalkCharge = (scope: PathSpec, limit: number, read: number) => void
+export type WalkScopeCharge = (
+  scope: PathSpec,
+  limit: number,
+  read: number,
+  stopsOwner: boolean,
+) => void
 
 /**
  * Everything a handler gets besides its handle and its operands.

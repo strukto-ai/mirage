@@ -422,9 +422,12 @@ async def test_private_search_option_has_no_builtin_traversal_policy():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("private_destination", [False, True])
+@pytest.mark.parametrize(
+    "private_destination, spans",
+    [(False, False), (True, False), (False, True)],
+)
 async def test_search_uses_target_followed_after_admission(
-    private_destination,
+    private_destination, spans
 ):
     admitted = asyncio.Event()
     retargeted = asyncio.Event()
@@ -443,36 +446,39 @@ async def test_search_uses_target_followed_after_admission(
     try:
         ws.create_session("retarget")
         result = await ws.shell(
-            "touch /a/file /b/file && ln -s /a/file /a/alias"
+            "echo 'needle local' > /a/file && echo 'needle remote' > /b/file "
+            "&& ln -s /a/file /a/alias && ln -s /a/file /a/other"
         )
         assert result.exit_code == 0
 
         async def native(accessor, paths, texts, ctx):
             return f"{paths[0].virtual}\n".encode(), IOResult()
 
-        ws.mount("/a/").register(
-            Command(
-                "grep",
-                spec=SPECS["grep"],
-                vfs=None,
-                filetype=None,
-                fn=echo_command,
+        if not spans:
+            ws.mount("/a/").register(
+                Command(
+                    "grep",
+                    spec=SPECS["grep"],
+                    vfs=None,
+                    filetype=None,
+                    fn=echo_command,
+                )
             )
-        )
-        ws.mount("/b/").register(
-            Command(
-                "grep",
-                spec=(
-                    CommandSpec(arguments=(Argument("rest", nargs="*"),))
-                    if private_destination
-                    else SPECS["grep"]
-                ),
-                vfs=None,
-                filetype=None,
-                fn=echo_command if private_destination else native,
+            ws.mount("/b/").register(
+                Command(
+                    "grep",
+                    spec=(
+                        CommandSpec(arguments=(Argument("rest", nargs="*"),))
+                        if private_destination
+                        else SPECS["grep"]
+                    ),
+                    vfs=None,
+                    filetype=None,
+                    fn=echo_command if private_destination else native,
+                )
             )
-        )
-        search = asyncio.create_task(ws.shell("grep needle /a/alias"))
+        operands = "/a/other /a/alias" if spans else "/a/alias"
+        search = asyncio.create_task(ws.shell(f"grep needle {operands}"))
         try:
             await asyncio.wait_for(admitted.wait(), timeout=2)
             result = await ws.shell(
@@ -482,17 +488,112 @@ async def test_search_uses_target_followed_after_admission(
         finally:
             retargeted.set()
             result = await search
+        expected = (0, b"/b/file\n", b"")
+        if private_destination:
+            expected = (
+                2,
+                b"",
+                b"grep: incompatible command grammar for /a/alias\n",
+            )
+        if spans:
+            expected = (
+                0,
+                b"/a/other:needle local\n/a/alias:needle remote\n",
+                b"",
+            )
         assert (
             result.exit_code,
             result.stdout or b"",
             result.stderr or b"",
-        ) == (
-            (2, b"", b"grep: incompatible command grammar for /a/alias\n")
-            if private_destination
-            else (0, b"/b/file\n", b"")
-        )
+        ) == expected
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_search_admits_the_walked_name_before_dispatch(
+    ws_two_mounts,
+):
+    ws = ws_two_mounts
+    alias = "/a/dir/link/leaf.txt"
+    local_alias = "/a/local/link/leaf.txt"
+    calls = []
+
+    async def native(_accessor, paths, _texts, _ctx):
+        calls.extend((path.virtual, path.vfs_path) for path in paths)
+        return b"hit\n", IOResult()
+
+    for name in ("rg", "grep"):
+        ws.mount("/b/").register(
+            Command(
+                name, spec=SPECS[name], vfs=None, filetype=".txt", fn=native
+            )
+        )
+    setup = await ws.shell(
+        "mkdir /a/dir /a/local /a/target /b/target "
+        "&& touch /b/target/leaf.txt && echo hit > /a/target/leaf.txt "
+        "&& echo hit > /a/other.txt "
+        "&& ln -s /b/target /a/dir/link && ln -s /a/target /a/local/link"
+    )
+    assert setup.exit_code == 0
+    ws.create_session(
+        "limited",
+        profile={
+            "commands": {
+                "rg": {
+                    "decision": "deny",
+                    "reason": "restricted alias",
+                    "paths": [alias, local_alias],
+                },
+                "grep": {
+                    "decision": "deny",
+                    "reason": "restricted alias",
+                    "paths": [alias],
+                },
+            }
+        },
+    )
+    allowed = await ws.shell("rg -L hit /a/dir")
+    assert (allowed.exit_code, allowed.stdout, allowed.stderr or b"") == (
+        0,
+        b"hit\n",
+        b"",
+    )
+    assert calls == [(alias, "target/leaf.txt")]
+    calls.clear()
+    denied = await ws.shell("rg -L hit /a/dir", session_id="limited")
+    assert (denied.exit_code, denied.stdout or b"") == (2, b"")
+    assert alias.encode() in (denied.stderr or b"")
+    assert b"Permission denied" in (denied.stderr or b"")
+    assert not calls
+    for cmd in ("rg -L", "grep -r", "grep -R"):
+        line = f"cd /a && {cmd} hit ./dir/link ./other.txt"
+        explicit_allowed = await ws.shell(line)
+        assert (
+            explicit_allowed.exit_code,
+            explicit_allowed.stdout,
+            explicit_allowed.stderr or b"",
+        ) == (0, b"hit\n./other.txt:hit\n", b"")
+        assert calls == [(alias, "target/leaf.txt")]
+        calls.clear()
+        explicit_denied = await ws.shell(line, session_id="limited")
+        assert (explicit_denied.exit_code, explicit_denied.stdout) == (
+            2,
+            b"./other.txt:hit\n",
+        )
+        assert b"./dir/link/leaf.txt" in (explicit_denied.stderr or b"")
+        assert b"Permission denied" in (explicit_denied.stderr or b"")
+        assert not calls
+    native_allowed = await ws.shell("rg -L hit /a/local")
+    assert (
+        native_allowed.exit_code,
+        native_allowed.stdout,
+        native_allowed.stderr or b"",
+    ) == (0, f"{local_alias}:hit\n".encode(), b"")
+    native_denied = await ws.shell("rg -L hit /a/local", session_id="limited")
+    assert (native_denied.exit_code, native_denied.stdout or b"") == (2, b"")
+    assert local_alias.encode() in (native_denied.stderr or b"")
+    assert b"Permission denied" in (native_denied.stderr or b"")
 
 
 @pytest.mark.asyncio

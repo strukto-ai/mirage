@@ -12,10 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from dataclasses import replace
 
 import pytest
 
+from mirage import Workspace
 from mirage.commands.builtin.generic.crossmount.scopes import (
     mount_starts,
     owned_scopes,
@@ -24,13 +26,40 @@ from mirage.commands.builtin.generic.crossmount.scopes import (
 from mirage.commands.builtin.utils.links import mount_view
 from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.errors.fs import eacces
+from mirage.errors.types import WalkLimitError
 from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
 from mirage.workspace.files import Files
 from mirage.workspace.types import MountRow
 from tests.fixtures.readers import readers
 
 _DIRS = {"/a": ["/a/d", "/a/f", "/a/m"], "/a/d": ["/a/d/g"], "/a/m": []}
 _ROOTS = ["/a", "/a/m"]
+
+
+@pytest.mark.asyncio
+async def test_search_logs_a_cycle_during_owner_discovery(caplog):
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        setup = await ws.shell(
+            "mkdir /a/dir; echo hit > /b/ok; ln -s self /a/dir/self"
+        )
+        assert setup.exit_code == 0
+        with caplog.at_level(logging.DEBUG):
+            result = await ws.shell("grep -R hit /a/dir/self /a/dir /b/ok")
+        assert result.exit_code == 2
+        assert result.stdout == b"/b/ok:hit\n"
+        assert {
+            record.name
+            for record in caplog.records
+            if "cannot determine search owner for /a/dir/self"
+            in record.getMessage()
+        } == {
+            "mirage.workspace.expand.spec_hints",
+            "mirage.commands.builtin.generic.crossmount.scopes",
+        }
+    finally:
+        await ws.close()
 
 
 async def _nothing(op: str, path: PathSpec, **_):
@@ -121,17 +150,22 @@ async def test_search_scope_stop_skips_owner_metadata_and_keeps_child_mount():
     mounts = mount_view(files)
     assert mounts is not None
     budget = WalkBudget(path, replace(mounts, walk_limit=lambda _: 1))
-    scopes = [
-        scope
-        async for scope in owned_scopes(
-            path, dispatch, files, lambda _p, _s: True, budget=budget
-        )
-    ]
-    assert [
-        scope.path.virtual for scope in scopes if scope.diagnostic is None
-    ] == ["/a/first", "/a/m"]
-    assert [scope.diagnostic for scope in scopes if scope.diagnostic] == [
-        "grep: /a: stopped after 1 files (walk_limit); narrow the path\n"
+    searched = []
+    errors = []
+    async for scope in owned_scopes(
+        path, dispatch, files, lambda _p, _s: True, budget=budget
+    ):
+        try:
+            charge = scope.charge_walk_file
+            if charge is None or (
+                charge.check_owner(1) and charge.charge_handler(1)
+            ):
+                searched.append(scope.path.virtual)
+        except WalkLimitError as exc:
+            errors.append(str(exc))
+    assert searched == ["/a/first", "/a/m"]
+    assert errors == [
+        "/a: stopped after 1 files (walk_limit); narrow the path"
     ]
     assert calls == [
         ("stat", "/a"),

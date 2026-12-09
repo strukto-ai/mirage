@@ -359,7 +359,7 @@ describe('WalkBudget', () => {
     }).toThrow(`/m/d/native: ${stop(1)}`)
     expect(budget.spend('/m/d/split')).toBe(true)
     expect(() => {
-      budget.chargeRead(scope.virtual, scope, 1, 0)
+      budget.chargeRead(scope.virtual, scope, 2, 0, true)
     }).toThrow(`/m/d: ${stop(2)}`)
   })
 

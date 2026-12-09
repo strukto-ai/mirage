@@ -34,6 +34,7 @@ import { dotRefusal } from '../../../commands/builtin/utils/paths.ts'
 import { attachedStat, stdinTarget } from '../../../commands/builtin/utils/stream.ts'
 import { classify } from '../../../errors/classify.ts'
 import { Follow, PathSpec, type StatFn } from '../../../types.ts'
+import type { NamespaceReader } from '../../dispatcher/reader.ts'
 import { type MountRegistry } from '../../mount/registry.ts'
 import type { SessionAccess } from '../../../view/types.ts'
 import { classifyBarePath } from '../../expand/classify/index.ts'
@@ -336,6 +337,22 @@ export function routableScopes(cmdName: string, scopes: PathSpec[]): PathSpec[] 
     : scopes
   if (cmdName !== 'awk') return routed
   return routed.filter((s) => !isAssignment(s.rawPath))
+}
+
+/** Whether the already followed, visible search operands span owners. */
+export function followedSearchSpansMounts(
+  cmdName: string,
+  operands: PathSpec[],
+  reader: NamespaceReader,
+): boolean {
+  let firstOwner: string | null = null
+  for (const path of routableScopes(cmdName, operands)) {
+    const owner = reader.mountOf(path)
+    if (owner === null) continue
+    if (firstOwner === null) firstOwner = owner
+    else if (firstOwner !== owner) return true
+  }
+  return false
 }
 
 /** Combine positional and path-flag scopes, keeping operand order. */

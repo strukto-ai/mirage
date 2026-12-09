@@ -23,7 +23,8 @@ from mirage.commands.builtin.generic.crossmount.constants import (
 from mirage.commands.builtin.generic.rg import messages_silenced
 from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
 from mirage.commands.builtin.utils.stream import is_stdin
-from mirage.commands.config import Context, WalkCharge
+from mirage.commands.builtin.utils.tree import WalkFileCharge
+from mirage.commands.config import Context, WalkScopeCharge
 from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec import SPECS, FlagView
 from mirage.commands.spec.types import CommandSpec, FlagValue
@@ -34,11 +35,16 @@ from mirage.commands.spec.usage import (
 from mirage.context.session_context import session_access
 from mirage.errors.fs import enoent, fs_strerror, walk_refusal
 from mirage.errors.render import format_fs_error
-from mirage.errors.types import CommandTimeoutError, NoMountError
+from mirage.errors.types import (
+    CommandTimeoutError,
+    NoMountError,
+    WalkLimitError,
+)
 from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
 from mirage.io.types import ByteSource
 from mirage.machine.sync.errors import SyncModeNotImplementedError
+from mirage.policy.builtin.output_cap import configured_walk_bound, walk_bound
 from mirage.rs.find import FindExpr
 from mirage.runtime.base import Runtime
 from mirage.runtime.types import (
@@ -52,7 +58,7 @@ from mirage.runtime.workspace import WorkspaceRuntime
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS
 from mirage.shell.voice import shell_voice
-from mirage.types import PathSpec
+from mirage.types import Limit, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.view.types import FollowOperands
 from mirage.workspace.evaluation import EvaluationContext
@@ -229,7 +235,8 @@ async def run_on_mount(
     follow: FollowOperands | None = None,
     find: FindExpr | None = None,
     scope_root: str | None = None,
-    charge_walk_read: WalkCharge | None = None,
+    charge_walk_read: WalkScopeCharge | None = None,
+    charge_walk_file: WalkFileCharge | None = None,
     builtin_search: bool = False,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run one already-parsed command on the mount that owns its paths.
@@ -268,8 +275,10 @@ async def run_on_mount(
         scope_root (str | None): the root of the mount a cross-mount
             search's operand is on, which a run over a mount nested in
             it looks for parent ignore files up to.
-        charge_walk_read (WalkCharge | None): native directory reads count
+        charge_walk_read (WalkScopeCharge | None): native directory reads count
             against a walk the compositor already started.
+        charge_walk_file (WalkFileCharge | None): account for a walked file
+            once its native handler is known.
         builtin_search (bool): the compositor prepared the builtin grammar.
     """
     session = context.session
@@ -354,11 +363,45 @@ async def run_on_mount(
                 shell=shell,
             )
         assert mount is not None
+        owner_limit = (
+            configured_walk_bound(
+                mount,
+                cmd_name,
+                registry.command_limits,
+                session.command_limits,
+            )
+            if charge_walk_file is not None or charge_walk_read is not None
+            else -1
+        )
+        charge_file = None
+        if charge_walk_file is not None:
+            if owner_limit >= 0 and not charge_walk_file.check_owner(
+                owner_limit
+            ):
+                return None, IOResult(exit_code=2)
+            limits = functools.partial(
+                walk_bound,
+                mount,
+                cmd_name,
+                workspace_limits=registry.command_limits,
+                profile_limits=session.command_limits,
+            )
+
+            def charge_file(declared: Limit | None) -> bool:
+                return charge_walk_file.charge_handler(
+                    owner_limit if owner_limit >= 0 else limits(declared),
+                )
+
+        def charge_read(scope: PathSpec, limit: int, read: int) -> None:
+            if charge_walk_read is not None:
+                charge_walk_read(scope, limit, read, owner_limit >= 0)
+
         run = (
             functools.partial(
                 mount.run_command,
                 builtin_search=True,
                 resolve_hint=resolve_hint,
+                charge_walk_file=charge_file,
             )
             if builtin_search
             else mount.run_command
@@ -396,7 +439,9 @@ async def run_on_mount(
                 argv=argv,
                 find=find,
                 scope_root=scope_root,
-                charge_walk_read=charge_walk_read,
+                charge_walk_read=charge_read
+                if charge_walk_read is not None
+                else None,
             ),
         )
     except UsageError as exc:
@@ -424,6 +469,11 @@ async def run_on_mount(
         # IOResult, prefixed with the command name like GNU (prog: message)
         # and the TypeScript executor.
         logger.debug("%s failed", cmd_name, exc_info=True)
+        if builtin_search and isinstance(exc, WalkLimitError):
+            return None, IOResult(
+                exit_code=2,
+                stderr=None if silent else encode_text(f"{cmd_name}: {exc}\n"),
+            )
         exit_code = (
             input_fail_exit_code if builtin_search else read_fail_exit_code
         )

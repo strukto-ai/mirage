@@ -28,6 +28,7 @@ from mirage.commands.builtin.generic.crossmount.stream import run_stream
 from mirage.commands.builtin.generic.crossmount.types import (
     Cmd,
     CrossResult,
+    OperandOrigin,
     RunSingle,
     Strategy,
 )
@@ -104,6 +105,7 @@ async def handle_cross_mount(
     ids: IdSource | None = None,
     shell: ShellFn | None = None,
     requires_file_scopes: Callable[[str], bool] | None = None,
+    operand_origin: OperandOrigin | None = None,
 ) -> CrossResult:
     """Run a command whose path operands span mounts.
 
@@ -148,6 +150,8 @@ async def handle_cross_mount(
             the RELAY generic that runs commands of its own (rg --pre).
         requires_file_scopes (Callable | None): whether a directory's owner
             can select a different search handler by filetype.
+        operand_origin (OperandOrigin | None): search's classified operands
+            before link resolution.
     """
     native = run_single
     search_name = (
@@ -197,6 +201,7 @@ async def handle_cross_mount(
                     files=vfs,
                     cwd=cwd,
                     requires_file_scopes=requires_file_scopes,
+                    operand_origin=operand_origin,
                     utf8=utf8_locale(
                         None
                         if session_view is None

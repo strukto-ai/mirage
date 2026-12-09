@@ -12,13 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { IOResult } from '../../../../io/types.ts'
 import { Files } from '../../../../workspace/files.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
-import { FileStat, FileType, PathSpec } from '../../../../types.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { logger as grammarLogger } from '../../../../workspace/expand/spec_hints.ts'
 import { eacces } from '../../../../errors/fs.ts'
-import { mountStarts, ownedScopes, reached } from './scopes.ts'
+import { logger as scopeLogger, mountStarts, ownedScopes, reached } from './scopes.ts'
 import type { OwnedScope } from './types.ts'
 import { readers } from '../../../../test-utils.ts'
 import { mountView } from '../../utils/links.ts'
@@ -30,6 +33,27 @@ const DIRS: Record<string, string[]> = {
   '/a/m': [],
 }
 const ROOTS = ['/a', '/a/m']
+
+it('logs a cycle during search owner discovery', async () => {
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+  grammarLogger.debug = vi.fn()
+  scopeLogger.debug = vi.fn()
+  try {
+    const setup = await ws.shell('mkdir /a/dir; echo hit > /b/ok; ln -s self /a/dir/self')
+    expect(setup.exitCode).toBe(0)
+    const result = await ws.shell('grep -R hit /a/dir/self /a/dir /b/ok')
+    expect([result.exitCode, result.stdoutText]).toEqual([2, '/b/ok:hit\n'])
+    for (const logger of [grammarLogger, scopeLogger]) {
+      expect(logger.debug).toHaveBeenCalledWith(
+        expect.stringContaining('cannot determine search owner for /a/dir/self'),
+      )
+    }
+  } finally {
+    delete scopeLogger.debug
+    delete grammarLogger.debug
+    await ws.close()
+  }
+})
 
 function files(): Files {
   const nothing: DispatchFn = () => Promise.resolve([null, new IOResult()])
@@ -106,7 +130,8 @@ it('skips metadata on a stopped search owner and keeps the child mount', async (
   const mounts = mountView(visible)
   if (mounts === undefined) throw new Error('Missing test mounts')
   const budget = new WalkBudget(path, { ...mounts, walkLimit: () => 1 })
-  const scopes: OwnedScope[] = []
+  const searched: string[] = []
+  const errors: string[] = []
   for await (const scope of ownedScopes(
     path,
     dispatch,
@@ -118,15 +143,17 @@ it('skips metadata on a stopped search owner and keeps the child mount', async (
     undefined,
     budget,
   )) {
-    scopes.push(scope)
+    try {
+      const charge = scope.chargeWalkFile
+      if (charge === undefined || (charge.checkOwner(1) && charge.chargeHandler(1)))
+        searched.push(scope.path.virtual)
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      errors.push(error.message)
+    }
   }
-  expect(scopes.filter((s) => s.diagnostic === undefined).map((s) => s.path.virtual)).toEqual([
-    '/a/first',
-    '/a/m',
-  ])
-  expect(scopes.flatMap((s) => s.diagnostic ?? [])).toEqual([
-    'grep: /a: stopped after 1 files (walk_limit); narrow the path\n',
-  ])
+  expect(searched).toEqual(['/a/first', '/a/m'])
+  expect(errors).toEqual(['/a: stopped after 1 files (walk_limit); narrow the path'])
   expect(calls).toEqual([
     ['stat', '/a'],
     ['readdir', '/a'],

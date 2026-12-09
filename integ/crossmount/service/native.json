@@ -923,6 +923,16 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "xm_native_rg_relative_link_keeps_the_handler_walk_cap",
+      "seq": 961230,
+      "command": "mkdir /plain/capped-root && ln -s /limited/tree /plain/capped-root/linked && (cd /plain && rg -L --sort path hit ./capped-root)",
+      "expect": {
+        "exit": 2,
+        "stdout": "./capped-root/linked/00-first.txt:hit first\n",
+        "stderr": "rg: ./capped-root: stopped after 1 files (walk_limit); narrow the path\n"
+      }
     }
   ]
 }

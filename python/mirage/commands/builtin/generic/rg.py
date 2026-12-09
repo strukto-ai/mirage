@@ -1165,6 +1165,7 @@ async def haystacks(
     *,
     operand_readdir: Callable[[str], Awaitable[list[str]]] | None = None,
     visit: Callable[[int, str], bool] | None = None,
+    operand_origin: Callable[[PathSpec], PathSpec | None] | None = None,
 ) -> AsyncIterator[Haystack]:
     """Every input the line searches, in order: a stdin operand, a named
     file as itself whatever the filters say, and a directory walked.
@@ -1191,6 +1192,7 @@ async def haystacks(
         operand_readdir (Callable | None): the explicit operand probe before
             the walk applies mount boundaries. None uses ``rd``.
         visit (Callable | None): whether this operand's walk may enter a path.
+        operand_origin (Callable | None): the operand before link resolution.
     """
     # ripgrep holds one path that is not a directory to one thread, as it
     # does -j1 and a sort; every other line runs its parallel walker.
@@ -1231,6 +1233,7 @@ async def haystacks(
                 on_other_mount, boundary.root_of, boundary.root_of(p.virtual)
             )
         )
+        original = operand_origin(p) if operand_origin is not None else None
         walked = walk_haystacks(
             rd,
             st,
@@ -1248,6 +1251,9 @@ async def haystacks(
             notes=notes,
             operand_index=index,
             visit=partial(visit, index) if visit is not None else None,
+            logical_root=None
+            if original is None
+            else original.dotted or original.virtual,
         )
         try:
             async for hit in walked:
@@ -1432,7 +1438,7 @@ async def _search_all(
             size = None if stdin or h.stat is None else h.stat.size
             try:
                 source = (
-                    h.resolver.read(h.virtual)
+                    h.resolver.read(h.logical or h.virtual)
                     if h.resolver is not None
                     else operand_stream(
                         to_pathspec(h.virtual) if h.spec is None else h.spec

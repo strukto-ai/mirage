@@ -32,7 +32,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.io.types import IOResult, materialize
-from mirage.types import FileStat, PathSpec
+from mirage.types import FileStat, Limit, PathSpec
 from mirage.vfs.ram import RAMVFS
 
 # Set while one of the service's own handlers runs: the reads it makes
@@ -61,8 +61,7 @@ class CommandService(RAMVFS):
         # answer while they own it; every other read reaches the refusal
         # below. One with no search of its own lets any read through.
         for name in sorted({"grep", "rg", "rev"} - dropped):
-            private = backend == "private-search-service" and name != "rev"
-            handlers.extend(self._search(generic(name), calls, private))
+            handlers.extend(self._search(generic(name), calls, backend))
         # Without its own search it has no walk of its own either
         # (``supports``): find and du list through readdir, which refuses
         # what it hides.
@@ -100,8 +99,15 @@ class CommandService(RAMVFS):
         )
 
     def _search(
-        self, original: Command, calls: list[str], private: bool
+        self, original: Command, calls: list[str], backend: str
     ) -> list[Command]:
+        is_search = original.name in {"grep", "rg"}
+        private = backend == "private-search-service" and is_search
+        limit = (
+            Limit(walk_limit=1)
+            if backend == "limited-search-service" and is_search
+            else None
+        )
         spec = SPECS[original.name]
         if private:
             spec = CommandSpec(
@@ -112,7 +118,7 @@ class CommandService(RAMVFS):
                 ),
             )
 
-        @command(original.name, vfs="ram", spec=spec)
+        @command(original.name, vfs="ram", spec=spec, limit=limit)
         async def search(accessor, paths, texts, ctx):
             calls.extend(original.name + " " + p.virtual for p in paths)
             if private:

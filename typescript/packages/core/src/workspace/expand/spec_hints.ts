@@ -28,6 +28,8 @@ import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionAccess } from '../../view/types.ts'
 import { classifyBarePath, classifyWord } from './classify/index.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 export type CommandGrammar =
   | { kind: 'ordinary'; spec: CommandSpec | null }
   | { kind: 'local-search'; spec: CommandSpec | null; mount: MountEntry | null }
@@ -90,8 +92,9 @@ export function specForCommand(
         const target = posixNormpath(reader.follow(virtual))
         return reader.mountOf(target) === null ? null : target
       } catch (err) {
-        if (err instanceof CycleError) return null
-        throw err
+        if (!(err instanceof CycleError)) throw err
+        logger.debug?.(`cannot determine search owner for ${virtual}: ${err.message}`)
+        return null
       }
     }
     const builtin = searchTargets(name, shared, argv, registry, cwd, access)

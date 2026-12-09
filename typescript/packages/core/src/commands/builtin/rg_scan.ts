@@ -100,6 +100,8 @@ export class WalkFilter {
  */
 export interface Haystack {
   operandIndex?: number | undefined
+  /** The absolute name reached through namespace links. */
+  logical?: string | undefined
   virtual: string
   shown: string
   stat: FileStat | null
@@ -311,6 +313,7 @@ export async function* walkHaystacks(
   notes: string[] | null = null,
   operandIndex?: number,
   visit?: (path: string) => boolean,
+  logicalRoot?: string,
 ): AsyncGenerator<Haystack> {
   if (visit?.(root) === false) return
   const walker = new Walker(
@@ -337,7 +340,16 @@ export async function* walkHaystacks(
       if (said !== '' && !(warnings ?? []).includes(`rg: ${said}`)) walker.warn(`rg: ${said}`)
     }
   }
-  yield* walker.below(root, root, shownRoot, 0, [[root, walker.named(shownRoot)]], false, stack)
+  yield* walker.below(
+    root,
+    root,
+    shownRoot,
+    0,
+    [[root, walker.named(shownRoot)]],
+    false,
+    stack,
+    logicalRoot,
+  )
 }
 
 // What one operand's walk reads with and keeps, for every level. Mirrors
@@ -483,6 +495,7 @@ class Walker {
           spec: null,
           resolver,
           operandIndex: this.operandIndex,
+          logical: logical === null ? undefined : ruled,
         }
       }
     }
@@ -548,6 +561,7 @@ class Walker {
         spec: null,
         resolver,
         operandIndex: this.operandIndex,
+        logical: ruled,
       }
     }
   }

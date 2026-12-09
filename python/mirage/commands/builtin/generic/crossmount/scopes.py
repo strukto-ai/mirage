@@ -30,13 +30,41 @@ from mirage.runtime.types import DispatchFn
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import sorted_prefix
 from mirage.utils.path import CycleError, respell_one
+from mirage.view.types import LinkView
 from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)
 
+LinkNames = Callable[[str], Iterable[str]]
+
+
+def indexed_link_names(links: LinkView) -> LinkNames:
+    """Reuse visible link names across prefix lookups in a search walk.
+
+    Args:
+        links (LinkView): Filtered namespace links. Only names are indexed;
+            the walker still resolves each candidate against the live view.
+    """
+    probed = False
+    names: list[str] | None = None
+
+    def below(virtual: str) -> Iterable[str]:
+        nonlocal names, probed
+        if not probed:
+            probed = True
+            return (path for path, _ in links.subtree(virtual))
+        if names is None:
+            names = sorted(path for path, _ in links.subtree("/"))
+        return sorted_prefix(names, virtual.rstrip("/") + "/")
+
+    return below
+
 
 def links_cross_mount(
-    virtual: str, vfs: Files | None, budget: WalkBudget | None = None
+    virtual: str,
+    vfs: Files | None,
+    budget: WalkBudget | None = None,
+    link_names: LinkNames | None = None,
 ) -> bool:
     """Whether following namespace links below the operand can enter another mount.
 
@@ -44,41 +72,31 @@ def links_cross_mount(
         virtual (str): Absolute path of the search operand.
         vfs (Files | None): Filtered namespace for the current invocation.
         budget (WalkBudget | None): Ignore destinations the walk already stopped on.
+        link_names (LinkNames | None): The invocation's link prefix lookup.
     """
     links = link_view(vfs)
     mounts = mount_view(vfs)
     if links is None or mounts is None:
         return False
+    if link_names is None:
+        link_names = indexed_link_names(links)
     owner = mounts.root_of(virtual)
     below = virtual.rstrip("/") + "/"
     pending = [virtual]
     seen = {virtual}
     processed_links: set[str] = set()
-    owner_links: dict[str, list[str]] = {}
     while pending:
         directory = pending.pop()
-        candidates: Iterable[str]
-        if directory == virtual:
-            candidates = (link for link, _ in links.subtree(directory))
-        else:
-            directory_owner = (
-                owner if budget is None else mounts.root_of(directory)
-            )
-            if directory_owner not in owner_links:
-                owner_links[directory_owner] = sorted(
-                    link for link, _ in links.subtree(directory_owner)
-                )
-            candidates = sorted_prefix(
-                owner_links[directory_owner], directory.rstrip("/") + "/"
-            )
-        for link in candidates:
+        for link in link_names(directory):
             if link in processed_links:
                 continue
             processed_links.add(link)
             try:
                 target = links.resolve(link)
-            except CycleError:
-                # A link cycle reaches no other owner.
+            except CycleError as exc:
+                logger.debug(
+                    "cannot determine search owner for %s: %s", link, exc
+                )
                 continue
             if (
                 mounts.root_of(target) != owner
@@ -99,6 +117,7 @@ def crosses_owners(
     vfs: Files | None,
     follow_links: bool,
     budget: WalkBudget | None = None,
+    link_names: LinkNames | None = None,
 ) -> bool:
     """Whether walking this path can reach another owner.
 
@@ -107,6 +126,7 @@ def crosses_owners(
         vfs (Files | None): Filtered namespace of the invocation.
         follow_links (bool): Whether to follow encountered links.
         budget (WalkBudget | None): Ignore destinations the walk already stopped on.
+        link_names (LinkNames | None): The invocation's link prefix lookup.
     """
     mounts = mount_view(vfs)
     return bool(
@@ -115,7 +135,7 @@ def crosses_owners(
             budget is None or not budget.stopped_at(root)
             for root in mounts.descendants(virtual)
         )
-    ) or (follow_links and links_cross_mount(virtual, vfs, budget))
+    ) or (follow_links and links_cross_mount(virtual, vfs, budget, link_names))
 
 
 async def owned_scopes(
@@ -129,6 +149,8 @@ async def owned_scopes(
     *,
     split_directory: Callable[[str], bool] | None = None,
     budget: WalkBudget | None = None,
+    link_names: LinkNames | None = None,
+    followed_root: str | None = None,
 ) -> AsyncGenerator[OwnedScope, None]:
     """Yield maximal scopes with one owner, without reading file contents.
 
@@ -147,24 +169,30 @@ async def owned_scopes(
         split_directory (Callable | None): Whether this directory needs
             its files dispatched separately.
         budget (WalkBudget | None): Budget for grep files dispatched separately.
+        link_names (LinkNames | None): The invocation's link prefix lookup.
+        followed_root (str | None): Effective path under an explicit operand alias.
     """
     if path.walk_error is not None or is_stdin(path):
         yield OwnedScope(path, walked)
         return
     try:
         links = link_view(vfs) if follow_links else None
+        if links is not None and link_names is None:
+            link_names = indexed_link_names(links)
         resolver = (
             LinkResolver(links, dispatch, "/") if links is not None else None
         )
-        target = (
-            resolver.target(path.virtual)
-            if resolver is not None
-            else path.virtual
-        )
+        target = followed_root or path.virtual
+        if resolver is not None:
+            target = resolver.target(target)
         stopped = budget is not None and budget.stopped_at(target)
-        if stopped and not crosses_owners(target, vfs, follow_links, budget):
+        if stopped and not crosses_owners(
+            target, vfs, follow_links, budget, link_names
+        ):
             return
-        info, _ = await dispatch("stat", path, nofollow=True)
+        info, _ = await dispatch(
+            "stat", path, nofollow=walked or followed_root is None
+        )
         info = cast(FileStat, info)
         if resolver is not None and info.type == FileType.SYMLINK:
             info = await resolver.stat(target)
@@ -188,17 +216,23 @@ async def owned_scopes(
             return
         if info.type != FileType.DIRECTORY or not (
             stopped
-            or crosses_owners(target, vfs, follow_links)
+            or followed_root is not None
+            or crosses_owners(target, vfs, follow_links, link_names=link_names)
             or split_directory is not None
             and split_directory(target)
         ):
-            if budget is not None and walked and info.type == FileType.FILE:
-                before = len(budget.stopped)
-                if not budget.spend(target):
-                    for line in budget.stopped[before:]:
-                        yield OwnedScope(path, diagnostic=f"grep: {line}\n")
-                    return
-            yield OwnedScope(path, walked, info, resolve_hint=hint)
+            charge_file = (
+                budget.file_charge(target)
+                if budget is not None and walked and info.type == FileType.FILE
+                else None
+            )
+            yield OwnedScope(
+                path,
+                walked,
+                info,
+                resolve_hint=hint,
+                charge_walk_file=charge_file,
+            )
             return
         entries, _ = await dispatch("readdir", path)
     except FS_ERRORS as exc:
@@ -207,16 +241,16 @@ async def owned_scopes(
     if follow_links:
         ancestors = (*ancestors, target)
     for entry in cast(list[str], entries):
-        virtual = (
-            path.virtual.rstrip("/")
-            + "/"
-            + entry.rstrip("/").rsplit("/", 1)[-1]
-        )
+        name = entry.rstrip("/").rsplit("/", 1)[-1]
+        virtual = path.child(name)
         child = PathSpec(
             virtual=virtual,
             directory=virtual,
             vfs_path=virtual.strip("/"),
             raw_path=respell_one(virtual, path.virtual, path.raw_path),
+            dotted=path.dotted.rstrip("/") + "/" + name
+            if followed_root is not None and path.dotted is not None
+            else None,
         )
         async with aclosing(
             owned_scopes(
@@ -229,6 +263,10 @@ async def owned_scopes(
                 ancestors,
                 split_directory=split_directory,
                 budget=budget,
+                link_names=link_names,
+                followed_root=target.rstrip("/") + "/" + name
+                if followed_root is not None
+                else None,
             )
         ) as subtree:
             async for scope in subtree:

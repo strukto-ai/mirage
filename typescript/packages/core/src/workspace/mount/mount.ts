@@ -2033,6 +2033,7 @@ export class MountEntry {
     ctx: Partial<Context> = {},
     builtinSearch = false,
     resolveHint: PathSpec | null = null,
+    chargeWalkFile?: (declared: Limit | null) => boolean,
   ): Promise<[ByteSource | null, IOResult]> {
     return this.use(async (): Promise<[ByteSource | null, IOResult]> => {
       const handlers = builtinSearch
@@ -2060,6 +2061,7 @@ export class MountEntry {
             : this.commandCtx(virtualFlags(flags), ctx, '')
           const refusal = this.commandRefusal(cmdName, cmd, flags, access)
           if (refusal !== null) return [null, refusal]
+          if (chargeWalkFile?.(cmd.limit) === false) return [null, new IOResult({ exitCode: 2 })]
           const result = await this.runOne(
             cmdName,
             cmd,

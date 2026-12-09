@@ -26,6 +26,7 @@ from mirage.commands.builtin.generic.crossmount.route import handle_cross_mount
 from mirage.commands.builtin.generic.crossmount.scopes import links_cross_mount
 from mirage.commands.builtin.generic.crossmount.types import (
     CrossResult,
+    OperandOrigin,
     RunSingle,
 )
 from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
@@ -172,6 +173,7 @@ async def _fan_out_traversal(
     native: RunSingle | None = None,
     follow: FollowOperands | None = None,
     find: FindExpr | None = None,
+    operand_origin: OperandOrigin | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Compose a traversal over the mounts inside its operands.
 
@@ -250,6 +252,7 @@ async def _fan_out_traversal(
                 requires_file_scopes=functools.partial(
                     requires_file_scopes, registry, vfs, cmd_name
                 ),
+                operand_origin=operand_origin,
             )
     except UsageError as exc:
         stdout, io = (

@@ -16,6 +16,7 @@ import { crossingReason } from '../../core/machine/place.ts'
 import type { PipeWriter } from '../frame.ts'
 import { shellVoice } from '../../shell/voice.ts'
 import { guardIO } from '../../commands/builtin/utils/limit.ts'
+import { isSearchCommand } from '../../commands/spec/builtins.ts'
 import { missingProgram, type RedirectResult } from '../../context/session_context.ts'
 import type { Stage } from '../../cache/staged/stage.ts'
 import { isAborting, isFsError, strerrorOf } from '../../errors/fs.ts'
@@ -2020,7 +2021,9 @@ async function runResolved(
   // it. An operand a link loop stands in comes back refused (`walkError`)
   // rather than failing the line: the command meets ELOOP at its op and
   // words it per operand.
+  let operandOrigin: ((path: PathSpec) => PathSpec | undefined) | undefined
   if (namespace.nodes.size > 0 && operands.length > 0) {
+    const original = operands
     operands = await operandFollow(
       namespace.sessionLinks(session),
       dispatch,
@@ -2028,6 +2031,21 @@ async function runResolved(
       argv.words,
       session.cwd,
     )(operands)
+    if (isSearchCommand(name)) {
+      // The classified names still own policy when dispatch selects a
+      // handler through the followed paths.
+      const origins = new Map<PathSpec, PathSpec>()
+      for (const [index, effective] of operands.entries()) {
+        const before = original[index]
+        if (
+          before instanceof PathSpec &&
+          effective instanceof PathSpec &&
+          before.virtual !== effective.virtual
+        )
+          origins.set(effective, before)
+      }
+      if (origins.size > 0) operandOrigin = (path) => origins.get(path)
+    }
     argv = argv.withOperands(operands)
   }
 
@@ -2111,7 +2129,7 @@ async function runResolved(
   const [source, io, execNode] = await handleCommand(
     deps,
     recurse,
-    { argv, target },
+    { argv, target, ...(operandOrigin === undefined ? {} : { operandOrigin }) },
     context,
     stdin,
     callStack,

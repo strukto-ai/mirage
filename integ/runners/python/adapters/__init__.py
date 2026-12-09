@@ -3040,7 +3040,12 @@ async def build_ram(
     vfs = (
         CommandService(backend)
         if backend
-        in ("command-service", "metadata-service", "private-search-service")
+        in (
+            "command-service",
+            "metadata-service",
+            "private-search-service",
+            "limited-search-service",
+        )
         else _ram(mount)
     )
     # Before mounting, so a file can sit under a child mount's root.

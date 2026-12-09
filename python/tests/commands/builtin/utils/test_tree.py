@@ -386,7 +386,7 @@ def test_a_native_walk_keeps_a_stricter_scope_limit():
     assert str(local.value) == f"/m/d/native: {STOP.format(1)}"
     assert budget.spend("/m/d/split")
     with pytest.raises(WalkLimitError) as shared:
-        budget.charge_read(scope.virtual, scope, 1, 0)
+        budget.charge_read(scope.virtual, scope, 2, 0, True)
     assert str(shared.value) == f"/m/d: {STOP.format(2)}"
 
 

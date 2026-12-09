@@ -27,7 +27,14 @@ import { strategyFor } from './detect.ts'
 import { runFanout } from './fanout/index.ts'
 import type { AggregateFn } from '../../../config.ts'
 import { runOperands, mergeOperandIos } from './utils.ts'
-import { Strategy, type Cmd, type CrossResult, type DispatchFn, type RunSingle } from './types.ts'
+import {
+  Strategy,
+  type Cmd,
+  type CrossResult,
+  type DispatchFn,
+  type RunSingle,
+  type OperandOrigin,
+} from './types.ts'
 import type { ShellFn } from '../../../../runtime/types.ts'
 import { runRelay } from './relay/index.ts'
 import { runStream } from './stream/index.ts'
@@ -106,6 +113,7 @@ export async function handleCrossMount(
   // commands of its own (rg --pre).
   shell?: ShellFn,
   requiresFileScopes?: (virtual: string) => boolean,
+  operandOrigin?: OperandOrigin,
 ): Promise<CrossResult> {
   try {
     const searchName = aggregate === null && isSearchCommand(cmdName) ? cmdName : null
@@ -131,6 +139,7 @@ export async function handleCrossMount(
           utf8: utf8Locale(sessionView?.snapshot()),
           signal,
           requiresFileScopes,
+          operandOrigin,
         },
       )
     }

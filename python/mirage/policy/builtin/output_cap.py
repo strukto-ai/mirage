@@ -18,6 +18,7 @@ from typing import Protocol
 from mirage.types import JsonValue, Limit, Producer
 
 _DEFAULT_MAX_LINES = 2000
+_UNLIMITED_WALK_DEFAULT = Limit(walk_limit=-1)
 
 DEFAULT_COMMAND_LIMITS: dict[str, Limit] = {
     name: Limit(max_lines=_DEFAULT_MAX_LINES)
@@ -135,6 +136,29 @@ def walk_bound(
     if found is None or found.walk_limit is None:
         return -1
     return found.walk_limit
+
+
+def configured_walk_bound(
+    mount: LimitMount,
+    command: str,
+    workspace_limits: Mapping[str, Limit],
+    profile_limits: Mapping[str, Limit],
+) -> int:
+    """The owner-wide walk bound, above every handler and backend default.
+
+    Args:
+        mount (LimitMount): mount serving the walk.
+        command (str): search command name.
+        workspace_limits (Mapping[str, Limit]): workspace's configured limits.
+        profile_limits (Mapping[str, Limit]): session's configured limits.
+    """
+    return walk_bound(
+        mount,
+        command,
+        _UNLIMITED_WALK_DEFAULT,
+        workspace_limits,
+        profile_limits,
+    )
 
 
 MountLookup = Callable[[str], LimitMount | None]

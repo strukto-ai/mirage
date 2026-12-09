@@ -26,7 +26,10 @@ from mirage.commands.builtin.generic.crossmount.constants import (
     RELAY_COMMANDS,
 )
 from mirage.commands.builtin.generic.crossmount.detect import aggregate_for
-from mirage.commands.builtin.generic.crossmount.types import OperandMount
+from mirage.commands.builtin.generic.crossmount.types import (
+    OperandMount,
+    OperandOrigin,
+)
 from mirage.commands.builtin.generic.find import execdir_refusal
 from mirage.commands.builtin.generic.program import (
     PROGRAM_FILE_COMMANDS,
@@ -122,6 +125,7 @@ from mirage.workspace.executor.command.routing import (
     CWD_DEFAULT_RAW,
     STDIN_FOLLOWERS,
     default_cwd_operand,
+    followed_search_spans_mounts,
     followed_stdin,
     merge_scopes,
     operand_paths,
@@ -629,6 +633,7 @@ async def _run_cross_mount(
     processes: ProcessTable | None = None,
     *,
     builtin_search: bool,
+    operand_origin: OperandOrigin | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a line whose operands span mounts.
 
@@ -788,6 +793,7 @@ async def _run_cross_mount(
             )
             if builtin_search
             else None,
+            operand_origin=operand_origin,
         )
     except voice.passes:
         raise
@@ -854,6 +860,7 @@ async def _run_single_mount(
     stdin: ByteSource | None,
     sink: JobConsole | None = None,
     processes: ProcessTable | None = None,
+    operand_origin: OperandOrigin | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a line on the one mount it resolved to.
 
@@ -961,6 +968,7 @@ async def _run_single_mount(
             ),
             follow=follow,
             find=find_expr,
+            operand_origin=operand_origin,
         )
         if find_expr is not None:
             stdout = await _finish_find(
@@ -1430,7 +1438,6 @@ async def handle_command(
     # option reads (`grep -f`), a pattern, or a word the cwd's spec left
     # as text.
     search_grammar = command.argv.search_grammar
-    mixed_search = search_grammar is not None and search_grammar.mixed_search
     reader = reader_of(files)
     operands = [
         s
@@ -1438,6 +1445,15 @@ async def handle_command(
         if s.walk_error != "ENOENT"
         and (search_grammar is None or reader.visible(s))
     ]
+    # Admission fixes the grammar, but the followed operands choose where
+    # a builtin search runs.
+    mixed_search = search_grammar is not None and (
+        search_grammar.mixed_search
+        or (
+            is_builtin_grammar(cmd_name, search_grammar.spec)
+            and followed_search_spans_mounts(cmd_name, operands, reader)
+        )
+    )
     own_mount = (
         search_grammar.search_mount
         if search_grammar is not None
@@ -1508,6 +1524,7 @@ async def handle_command(
     if (
         search_grammar is not None
         and search_grammar.search_mount is not None
+        and not mixed_search
         and not overrides_builtin_grammar
     ):
         for operand in operands:
@@ -1666,6 +1683,7 @@ async def handle_command(
             sink,
             job_table.processes if job_table is not None else None,
             builtin_search=mixed_search,
+            operand_origin=command.operand_origin,
         )
 
     span_reader = (
@@ -1751,4 +1769,5 @@ async def handle_command(
         stdin,
         sink,
         job_table.processes if job_table is not None else None,
+        operand_origin=command.operand_origin,
     )

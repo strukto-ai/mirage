@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal, TypeAlias
 
+from mirage.commands.builtin.generic.crossmount.types import OperandOrigin
 from mirage.execution.job import JobTable
 from mirage.view.types import SessionView
 from mirage.workspace.executor.builtins.types import BuiltinFn, Result
@@ -106,3 +107,4 @@ class ResolvedCommand[T: ExecutionTarget]:
 
     argv: Argv
     target: T
+    operand_origin: OperandOrigin | None = None

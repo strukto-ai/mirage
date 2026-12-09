@@ -5089,6 +5089,15 @@
           "files": {
             "input.txt": "hit child\n"
           }
+        },
+        {
+          "path": "/limited",
+          "vfs": "ram",
+          "backend": "limited-search-service",
+          "files": {
+            "tree/00-first.txt": "hit first\n",
+            "tree/10-second.txt": "hit second\n"
+          }
         }
       ],
       "sessions": {

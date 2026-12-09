@@ -124,6 +124,7 @@ import { runShellFunction } from './functions.ts'
 import {
   CWD_DEFAULT_RAW,
   defaultCwdOperand,
+  followedSearchSpansMounts,
   followedStdin,
   STDIN_FOLLOWERS,
   mergeScopes,
@@ -617,6 +618,7 @@ async function runCrossMount(
       builtinSearch
         ? (virtual) => requiresFileScopes(registry, files, cmdName, virtual)
         : undefined,
+      runCtx.operandOrigin,
     )
   } catch (err) {
     if (voice.passes(err)) throw err
@@ -767,6 +769,7 @@ async function runSingleMount(
         }),
       follow,
       findExpr ?? undefined,
+      runCtx.operandOrigin,
     )
     let fanOut = fanOut0
     if (findExpr !== null) {
@@ -1098,6 +1101,7 @@ export async function handleCommand(
     admission,
     ...(signal !== undefined ? { signal } : {}),
     follow,
+    ...(command.operandOrigin === undefined ? {} : { operandOrigin: command.operandOrigin }),
     registry,
     context,
     dispatch,
@@ -1168,11 +1172,19 @@ export async function handleCommand(
   // the line routes by those operands alone. Only a word classified as a path
   // in a path operand slot picks one: not a file an option reads (`grep -f`),
   // a pattern, or a word the cwd's spec left as text.
-  const operands = operandPaths(cmdName, parts.slice(1), session.cwd).filter(
-    (s) => s.walkError !== 'ENOENT',
-  )
   const searchGrammar = argv.searchGrammar
-  const mixedSearch = searchGrammar?.kind === 'mixed-search'
+  const searchReader = searchGrammar === null ? null : readerOf(files)
+  const operands = operandPaths(cmdName, parts.slice(1), session.cwd).filter(
+    (path) => path.walkError !== 'ENOENT' && (searchReader === null || searchReader.visible(path)),
+  )
+  // Admission fixes the grammar, but the followed operands choose where
+  // a builtin search runs.
+  const mixedSearch =
+    searchGrammar?.kind === 'mixed-search' ||
+    (searchGrammar?.kind === 'local-search' &&
+      searchReader !== null &&
+      isBuiltinGrammar(cmdName, searchGrammar.spec) &&
+      followedSearchSpansMounts(cmdName, operands, searchReader))
   const ownMount =
     searchGrammar?.kind === 'local-search'
       ? searchGrammar.mount
@@ -1224,12 +1236,12 @@ export async function handleCommand(
   if (
     searchGrammar?.kind === 'local-search' &&
     searchGrammar.mount !== null &&
+    !mixedSearch &&
     !overridesBuiltinGrammar
   ) {
-    const reader = readerOf(files)
     for (const target of operands) {
-      if (target.walkError !== null || isStdin(target) || !reader.visible(target)) continue
-      const prefix = reader.mountOf(target)
+      if (target.walkError !== null || isStdin(target)) continue
+      const prefix = searchReader?.mountOf(target) ?? null
       const owner = prefix === null ? null : registry.tryMountForPrefix(prefix, true)
       if (owner === null || owner === searchGrammar.mount) continue
       const spec = owner.specFor(cmdName)
@@ -1356,7 +1368,7 @@ export async function handleCommand(
     )
   }
 
-  const spanReader = searchGrammar?.kind === 'local-search' ? readerOf(files) : null
+  const spanReader = searchReader
   const visibleRouting =
     spanReader === null
       ? routingScopes

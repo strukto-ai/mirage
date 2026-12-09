@@ -224,6 +224,7 @@ class Haystack:
             through a link is read through, since the link may lead onto a
             mount the operand's backend cannot read.
         operand_index (int | None): index of the operand whose walk found the file.
+        logical (str | None): the absolute name reached through namespace links.
     """
 
     virtual: str
@@ -232,6 +233,7 @@ class Haystack:
     spec: PathSpec | None = None
     resolver: LinkResolver | None = None
     operand_index: int | None = None
+    logical: str | None = None
 
 
 def _entry_name(entry: str) -> str:
@@ -417,6 +419,7 @@ async def walk_haystacks(
     *,
     operand_index: int | None = None,
     visit: Callable[[str], bool] | None = None,
+    logical_root: str | None = None,
 ) -> AsyncIterator[Haystack]:
     """The files a walk of one directory operand searches, in walk order.
 
@@ -456,6 +459,7 @@ async def walk_haystacks(
             the operand reports its own into ``warnings``, an error.
         operand_index (int | None): index of this walk's operand.
         visit (Callable | None): whether to enter an effective path in this walk.
+        logical_root (str | None): the root's spelling before link resolution.
     """
     if visit is not None and not visit(root):
         return
@@ -484,7 +488,7 @@ async def walk_haystacks(
                 walker.warn(f"rg: {said}")
     top = walker.named(shown_root)
     async for found in walker.below(
-        root, root, shown_root, 0, ((root, top),), False, stack
+        root, root, shown_root, 0, ((root, top),), False, stack, logical_root
     ):
         yield found
 
@@ -698,6 +702,7 @@ class _Walker:
                     s,
                     resolver=resolver,
                     operand_index=self.operand_index,
+                    logical=ruled if logical is not None else None,
                 )
 
     async def through(
@@ -769,4 +774,5 @@ class _Walker:
                 s,
                 resolver=resolver,
                 operand_index=self.operand_index,
+                logical=ruled,
             )
