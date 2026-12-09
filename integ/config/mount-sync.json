@@ -40,7 +40,7 @@
           },
           "sync": {
             "mode": "command",
-            "ignore": [
+            "exclude": [
               "cache/**"
             ],
             "include": [
@@ -88,7 +88,7 @@
           },
           "sync": {
             "mode": "never",
-            "ignore": [],
+            "exclude": [],
             "include": []
           }
         }
@@ -444,7 +444,7 @@
     "refused": "use sync: never"
   },
   {
-    "id": "never_refuses_ignore",
+    "id": "never_refuses_exclude",
     "document": {
       "mounts": {
         "/work": {
@@ -454,7 +454,7 @@
           },
           "sync": {
             "mode": "never",
-            "ignore": [
+            "exclude": [
               "cache/**"
             ]
           }
@@ -484,7 +484,7 @@
     "refused": "never"
   },
   {
-    "id": "ignore_refuses_negation",
+    "id": "exclude_refuses_negation",
     "document": {
       "mounts": {
         "/work": {
@@ -494,7 +494,7 @@
           },
           "sync": {
             "mode": "command",
-            "ignore": [
+            "exclude": [
               "!cache/**"
             ]
           }
@@ -524,7 +524,7 @@
     "refused": "must not start"
   },
   {
-    "id": "ignore_refuses_empty_glob",
+    "id": "exclude_refuses_empty_glob",
     "document": {
       "mounts": {
         "/work": {
@@ -534,7 +534,7 @@
           },
           "sync": {
             "mode": "command",
-            "ignore": [
+            "exclude": [
               ""
             ]
           }

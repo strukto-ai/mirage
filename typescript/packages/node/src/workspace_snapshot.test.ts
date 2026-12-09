@@ -212,8 +212,8 @@ describe('snapshot rebuild through the registry', () => {
     [undefined, 'command'],
     ['lifecycle', 'command'],
     [
-      { mode: 'command', ignore: ['one', 'two'] },
-      { mode: 'command', ignore: ['two', 'one'] },
+      { mode: 'command', exclude: ['one', 'two'] },
+      { mode: 'command', exclude: ['two', 'one'] },
     ],
     [
       { mode: 'command', include: ['one'] },

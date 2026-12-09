@@ -148,7 +148,7 @@ describe('loadWorkspaceConfig', () => {
         '/work': { vfs: 'sql', config: { path: 'work.db' }, sync: 'never' },
       })
       const cfg = loadWorkspaceConfigFile(file, { SYNC_MODE: 'never' })
-      expect(cfg.mounts['/work']?.sync).toEqual({ mode: 'never', ignore: [], include: [] })
+      expect(cfg.mounts['/work']?.sync).toEqual({ mode: 'never', exclude: [], include: [] })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

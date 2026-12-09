@@ -242,7 +242,7 @@ class NoGuestConnection extends E2BMachine {
 
 async function checkSyncConfig(): Promise<void> {
   const mode: MountSyncMode = 'never'
-  const filters: ScratchPolicy = { ignore: [], include: [] }
+  const filters: ScratchPolicy = { exclude: [], include: [] }
   const input: MountSyncInput = { mode, ...filters }
   const sync: MountSyncConfig = checkMountSync(input)
   const dir = await mkdtemp(join(tmpdir(), 'mirage-sync-config-'))
