@@ -26,6 +26,7 @@ import { decodeBase64, encodeBase64 } from '../../../utils/base64.ts'
 import { epochToIso } from '../../../utils/dates.ts'
 import { resolveSymlinks } from '../../../utils/path.ts'
 import * as rsNamespace from '../../../rs/namespace.ts'
+import { visibilityConfig } from '../../../rs/policy.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import type { MountEntry } from '../mount.ts'
 import { RAMNamespaceStore } from './ram.ts'
@@ -189,11 +190,53 @@ export class Namespace {
   private linksLent = false
   private loaded = false
   private loading: Promise<void> | null = null
+  // The registry's version the node table last took its mounts at.
+  private mountsAt = -1
 
   constructor(registry: MountRegistry, resolveFn: ResolveFn, store?: NamespaceStore) {
     this.registry = registry
     this.resolveFn = resolveFn
     this.store = store ?? new RAMNamespaceStore()
+  }
+
+  // Bring the node table's mounts up to the registry's, and name the ones a
+  // callback keeps from the current session (`MountRegistry.hiddenViews`).
+  private hiddenViews(): number[] {
+    const registry = this.registry
+    if (this.mountsAt !== registry.version) {
+      this.nodeTable.setMounts(registry.allMounts().map((m) => m.prefix))
+      this.mountsAt = registry.version
+    }
+    return registry.hiddenViews()
+  }
+
+  /** The device `path` is on: its serving mount's, or where none serves it the namespace's own, the one a root mount would have. Mirrors Python's `device`. */
+  device(path: string): number {
+    return this.nodeTable.device(path, this.hiddenViews())
+  }
+
+  /** The name and link count of the directory `path` stats as where it exists only as namespace structure (a mount or a link below it), null where the namespace holds nothing below it. Mirrors Python's `namespace_stat`. */
+  namespaceStat(path: string, vis: Visibility | null): [string, number] | null {
+    return this.nodeTable.namespaceStat(path, visibilityConfig(vis), this.hiddenViews())
+  }
+
+  /** How the dispatcher answers a stat of `path` its store answered with `held` (null for a miss), the store having held `checked` at each folder asked so far (`Checked` codes). Mirrors Python's `stat_answer`. */
+  statAnswer(
+    path: string,
+    vis: string | null,
+    held: rsNamespace.HeldRow | null,
+    checked: readonly number[],
+  ): rsNamespace.StatAnswerRow {
+    return this.nodeTable.statAnswer(path, vis, this.hiddenViews(), held, checked)
+  }
+
+  /** The fields the dispatcher sets on each row of a subtree read of `path`, in order. Mirrors Python's `tree_answer`. */
+  treeAnswer(
+    path: string,
+    vis: string | null,
+    entries: readonly rsNamespace.TreeEntry[],
+  ): rsNamespace.StatFields[] {
+    return this.nodeTable.treeAnswer(path, vis, this.hiddenViews(), entries)
   }
 
   /** The node table: its size, and its paths in table order. */

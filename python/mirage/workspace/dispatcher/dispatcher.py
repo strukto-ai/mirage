@@ -133,7 +133,9 @@ from mirage.policy.types import EntryGate
 from mirage.rs.namespace import (
     WHICH_DST,
     WHICH_PATH,
+    Checked,
     Spelling,
+    StatFields,
     Subject,
     SubjectKind,
     WalkEvent,
@@ -162,7 +164,7 @@ from mirage.types import (
 )
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import run_with_system_clock, system_now
-from mirage.utils.dates import Made, now_iso
+from mirage.utils.dates import Made, epoch_to_iso, now_iso
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import (
     hidden_under,
@@ -180,17 +182,11 @@ from mirage.utils.path import (
 )
 from mirage.utils.ranges import slice_window
 from mirage.utils.remnants import remove_remnants, visible_below
-from mirage.utils.stat_view import ident
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import declared
 from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.types import Effect, Target, VfsCall
-from mirage.view.namespace_view import (
-    merge_readdir,
-    namespace_folders,
-    namespace_listing,
-    namespace_stat,
-)
+from mirage.view.namespace_view import merge_readdir, namespace_listing
 from mirage.workspace.dispatcher.constants import (
     CALLS,
     COPY_OPS,
@@ -233,7 +229,6 @@ from mirage.workspace.dispatcher.stream import (
 )
 from mirage.workspace.mount import MountEntry
 from mirage.workspace.mount.namespace import Namespace
-from mirage.workspace.mount.namespace.overlay import merge_overlay_stat
 from mirage.workspace.mount.write_policy import keeps_versions
 from mirage.workspace.reconcile import Reconciler
 from mirage.workspace.snapshot.drift import DriftQueue
@@ -625,6 +620,45 @@ async def _collected(data: ByteSource, limit: int, path: PathSpec) -> bytes:
     finally:
         await close_quietly(data)
     return b"".join(chunks)
+
+
+async def _folder_held(mount: MountEntry, path: str, name: str) -> Checked:
+    """What ``mount``'s store holds at the folder ``name`` the namespace
+    adds below ``path``: nothing there says the folder is the
+    namespace's, and a folder the store cannot be asked about is left to
+    the store's count.
+
+    Args:
+        mount (MountEntry): the mount whose store answered the stat.
+        path (str): the directory statted.
+        name (str): the folder below it.
+    """
+    base = path.rstrip("/")
+    try:
+        held = await mount.call("stat", f"{base}/{name}")
+    except MISS_ERRORS as exc:
+        logger.debug("%s/%s is the namespace's: %s", base, name, exc)
+        return Checked.MISSING
+    except FS_ERRORS as exc:
+        logger.debug("%s/%s not checked: %s", base, name, exc)
+        return Checked.UNCHECKED
+    if held.type == FileType.DIRECTORY:
+        return Checked.DIRECTORY
+    return Checked.OTHER
+
+
+def _patched(row: FileStat, fields: StatFields) -> FileStat:
+    """``row`` with the fields the namespace sets on it, its modified time
+    written as the stamp a row carries.
+
+    Args:
+        row (FileStat): the row.
+        fields (StatFields): the namespace's fields.
+    """
+    modified = fields.get("modified")
+    if modified is not None:
+        fields["modified"] = epoch_to_iso(float(modified))
+    return replace(row, **fields)
 
 
 def _unfollowed(call: "_Call", result: Any) -> Any:
@@ -1351,14 +1385,21 @@ class Dispatcher:
             virtual (str): the virtual path being answered.
             vis (Visibility | None): the session's view.
         """
-        prefixes = [
-            m.prefix for m in self._namespace.registry.visible_mounts()
-        ]
         if name == "readdir":
+            prefixes = [
+                m.prefix for m in self._namespace.registry.visible_mounts()
+            ]
             return namespace_listing(vis, prefixes, self._namespace, virtual)
         if name == "stat":
-            return namespace_stat(
-                vis, prefixes, self._namespace, virtual, self._made.iso()
+            made = self._namespace.namespace_stat(virtual, vis)
+            if made is None:
+                return None
+            named, nlink = made
+            return FileStat(
+                name=named,
+                type=FileType.DIRECTORY,
+                modified=self._made.iso(),
+                nlink=nlink,
             )
         return None
 
@@ -3338,14 +3379,18 @@ class Dispatcher:
                         mount, call.path.virtual, result
                     )
                 if call.name == "stat":
-                    result = await self._with_folders(
+                    result = await self._stat_row(
                         call, mount, await _sized(mount, call.path, result)
                     )
                 elif call.name == "read_tree" and isinstance(result, dict):
                     result = await _sized_tree(mount, call.path, result)
         except (FileNotFoundError, NotADirectoryError):
-            result = self._namespace_result(
-                call.name, call.path.virtual, call.vis
+            result = (
+                await self._stat_row(call, mount, None)
+                if call.name == "stat"
+                else self._namespace_result(
+                    call.name, call.path.virtual, call.vis
+                )
             )
             if result is None:
                 if call.fresh:
@@ -3851,8 +3896,8 @@ class Dispatcher:
                 mark,
                 call.path,
                 call.write,
-                self._filter(
-                    call, held_stat(call.path, size, stored, now_iso())
+                await self._stat_row(
+                    call, mount, held_stat(call.path, size, stored, now_iso())
                 ),
             )
         if call.name in HELD_DECLINED_OPS:
@@ -4712,8 +4757,9 @@ class Dispatcher:
         """Merge the namespace into a backend answer and drop hidden names.
 
         A listing gains the child mounts and links the namespace holds
-        below it and loses every name the session hides; a stat gains the
-        attribute overlay recorded at its path.
+        below it and loses every name the session hides; a subtree read
+        gains its links and what the namespace sets on each row. A stat
+        is the namespace's already (``_stat_row``).
 
         Args:
             call (_Call): the op that ran.
@@ -4737,31 +4783,9 @@ class Dispatcher:
                     call.vis,
                 ),
             )
-        if call.name == "stat" and isinstance(result, FileStat):
-            name = call.path.virtual.rstrip("/").rsplit("/", 1)[-1]
-            if result.name == "/" and name:
-                # A mount's root answers as the backend's own root; in
-                # the namespace it is the name it is mounted at.
-                result = replace(result, name=name)
-            return self._on_device(
-                call.name,
-                call.path.virtual,
-                merge_overlay_stat(
-                    self._namespace.meta_for(call.path.virtual), result
-                ),
-            )
         if call.name == "read_tree" and isinstance(result, dict):
-            result = self._on_device(
-                call.name,
-                call.path.virtual,
-                self._overlaid(
-                    call.path,
-                    self._tree_folders(
-                        call.path,
-                        self._with_links(call.path, result, call.vis),
-                        call.vis,
-                    ),
-                ),
+            result = self._tree_rows(
+                call, self._with_links(call.path, result, call.vis)
             )
         # A tree read keys its entries below the path; a search names each
         # hit itself, and a store can rank a hit from outside the scope (a
@@ -4807,32 +4831,20 @@ class Dispatcher:
         return result
 
     def _on_device(self, name: str, virtual: str, result: Any) -> Any:
-        """A stat, or a subtree's stats, on the device of the mount
-        serving ``virtual``.
-
-        The device is the id a runtime reports as a guest's st_dev, so
-        ``stat %d`` and ``os.stat`` name one device, and a walk tells a
-        mount boundary by it. A path no mount serves is on the
-        namespace's own, the one a root mount would have.
+        """A stat the namespace answers itself (a link's own row, a
+        directory no mount serves) on the device ``virtual`` is on
+        (``Namespace.device``), as the stats of a backend are
+        (``_stat_row``).
 
         Args:
             name (str): the op that answered.
             virtual (str): the path the answer is for.
-            result (Any): the answer; anything but a stat or a subtree's
-                stats passes unchanged.
+            result (Any): the answer; anything but a stat passes
+                unchanged.
         """
-        if name not in ("stat", "read_tree") or not isinstance(
-            result, (FileStat, dict)
-        ):
+        if name != "stat" or not isinstance(result, FileStat):
             return result
-        mount = self._namespace.try_mount_for(virtual)
-        dev = ident("/" if mount is None else mount.prefix)
-        if isinstance(result, FileStat):
-            return replace(result, dev=dev)
-        return {
-            key: (replace(row, dev=dev) if isinstance(row, FileStat) else row)
-            for key, row in result.items()
-        }
+        return replace(result, dev=self._namespace.device(virtual))
 
     def _with_links(
         self,
@@ -4881,103 +4893,73 @@ class Dispatcher:
             merged[rel] = row
         return merged
 
-    async def _with_folders(
-        self, call: _Call, mount: MountEntry, row: Any
-    ) -> Any:
-        """A directory's stat with a link for each folder the namespace
-        adds to it that its own store holds none of: a mount point is a
-        folder of the directory it sits in, as on Linux, and so is a
-        folder above a deeper link. A store that counts no links keeps
-        its count unknown, and a folder its store cannot be asked about
-        is left to the store's count.
+    async def _stat_row(self, call: _Call, mount: MountEntry, row: Any) -> Any:
+        """A stat its store answered (``row``, None for a miss) as the
+        dispatcher answers it: the fields the namespace sets laid over the
+        row (``Namespace.stat_answer``), or the directory it makes where
+        the store holds nothing; None where the miss stands. A folder the
+        namespace adds to a directory is asked of the store, as the answer
+        asks for it.
 
         Args:
-            call (_Call): the stat that ran.
+            call (_Call): the stat.
             mount (MountEntry): the mount whose store answered it.
             row (Any): its answer.
         """
-        if (
-            not isinstance(row, FileStat)
-            or row.type != FileType.DIRECTORY
-            or row.nlink is None
-        ):
+        if row is not None and not isinstance(row, FileStat):
             return row
-        folders = namespace_folders(
-            call.vis,
-            [m.prefix for m in self._namespace.registry.visible_mounts()],
-            self._namespace,
-            call.path.virtual,
+        held = (
+            None
+            if row is None
+            else (
+                row.type == FileType.DIRECTORY,
+                row.name == "/",
+                row.modified is not None,
+                row.nlink,
+            )
         )
-        base = call.path.virtual.rstrip("/")
-        added = 0
-        for name in sorted(folders):
-            try:
-                held = await mount.call("stat", f"{base}/{name}")
-            except MISS_ERRORS as exc:
-                logger.debug("%s/%s is the namespace's: %s", base, name, exc)
-                added += 1
-                continue
-            except FS_ERRORS as exc:
-                logger.debug("%s/%s not checked: %s", base, name, exc)
-                continue
-            added += int(held.type != FileType.DIRECTORY)
-        return replace(row, nlink=row.nlink + added) if added else row
+        checked: list[int] = []
+        while True:
+            _, answer = self._namespace.stat_answer(
+                call.path.virtual, call.vis_config, held, checked
+            )
+            if not isinstance(answer, list):
+                break
+            checked = [
+                await _folder_held(mount, call.path.virtual, name)
+                for name in answer
+            ]
+        if answer is None:
+            return None
+        if row is None:
+            row = FileStat(
+                name="", type=FileType.DIRECTORY, modified=self._made.iso()
+            )
+        return _patched(row, answer)
 
-    def _tree_folders(
-        self,
-        path: PathSpec,
-        tree: dict[str, FileStat],
-        vis: Visibility | None,
+    def _tree_rows(
+        self, call: _Call, tree: dict[str, FileStat]
     ) -> dict[str, FileStat]:
-        """A subtree read with a link for each mount point a directory in
-        it holds that the read does not, as ``_with_folders`` counts one
-        for a stat.
+        """A subtree read with the fields the namespace sets on each row
+        (``Namespace.tree_answer``): a link for each mount point a
+        directory in it holds that the read does not, as a stat counts
+        one, the overlay, and the device.
 
         Args:
-            path (PathSpec): the directory the read answered for.
-            tree (dict[str, FileStat]): the answer, keyed below ``path``.
-            vis (Visibility | None): the session's view.
+            call (_Call): the read.
+            tree (dict[str, FileStat]): its answer, keyed below its path.
         """
-        base = path.virtual.rstrip("/")
-        points = [
-            m.prefix.rstrip("/")[len(base) + 1 :]
-            for m in self._namespace.registry.visible_mounts()
-            if m.prefix.rstrip("/").startswith(base + "/")
-            and path_visible(vis, m.prefix)
-        ]
-        folders = {
-            "/".join(parts[: depth + 1])
-            for parts in (point.split("/") for point in points)
-            for depth in range(1, len(parts))
-        }
-        added: dict[str, int] = {}
-        for folder in folders - tree.keys():
-            parent = folder.rsplit("/", 1)[0]
-            added[parent] = added.get(parent, 0) + 1
-        merged = dict(tree)
-        for rel, count in added.items():
-            row = merged.get(rel)
-            if row is not None and row.nlink is not None:
-                merged[rel] = replace(row, nlink=row.nlink + count)
-        return merged
-
-    def _overlaid(
-        self, path: PathSpec, tree: dict[str, FileStat]
-    ) -> dict[str, FileStat]:
-        """A subtree read with the attributes the overlay holds for each
-        entry, the ones a stat of that entry carries.
-
-        Args:
-            path (PathSpec): the directory the read answered for.
-            tree (dict[str, FileStat]): the answer, keyed below ``path``.
-        """
-        base = path.virtual.rstrip("/")
-        metas = self._namespace.meta_for_each(
-            [f"{base}/{rel}" for rel in tree]
+        fields = self._namespace.tree_answer(
+            call.path.virtual,
+            call.vis_config,
+            [
+                (rel, row.modified is not None, row.nlink)
+                for rel, row in tree.items()
+            ],
         )
         return {
-            rel: merge_overlay_stat(meta, row)
-            for (rel, row), meta in zip(tree.items(), metas, strict=True)
+            rel: _patched(row, held)
+            for (rel, row), held in zip(tree.items(), fields, strict=True)
         }
 
     async def _settle_write(
@@ -5578,13 +5560,8 @@ class Dispatcher:
         """
         if self._namespace.is_link(path.virtual):
             return True, None, None
-        prefixes = [
-            m.prefix for m in self._namespace.registry.visible_mounts()
-        ]
         if (
-            namespace_stat(
-                caller.visibility, prefixes, self._namespace, path.virtual
-            )
+            self._namespace.namespace_stat(path.virtual, caller.visibility)
             is not None
         ):
             return True, None, None
@@ -5691,13 +5668,8 @@ class Dispatcher:
         """
         if virtual == "/":
             return FileType.DIRECTORY
-        prefixes = [
-            m.prefix for m in self._namespace.registry.visible_mounts()
-        ]
         if (
-            namespace_stat(
-                caller.visibility, prefixes, self._namespace, virtual
-            )
+            self._namespace.namespace_stat(virtual, caller.visibility)
             is not None
         ):
             return FileType.DIRECTORY

@@ -23,6 +23,7 @@ from functools import partial
 from mirage.concurrency.limiter import owned_task, settle
 from mirage.context.session_context import get_current_session
 from mirage.rs import namespace as rs_namespace
+from mirage.rs.policy import visibility_config
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import BIN_LINK
 from mirage.types import (
@@ -244,10 +245,86 @@ class Namespace:
         self._loaded = False
         self._load_lock = asyncio.Lock()
         self._node_writes: dict[str | None, asyncio.Future[None]] = {}
+        # The registry's version the node table last took its mounts at.
+        self._mounts_at = -1
 
     @property
     def registry(self) -> MountRegistry:
         return self._registry
+
+    def _hidden_views(self) -> list[int]:
+        """Bring the node table's mounts up to the registry's, and name
+        the ones a callback keeps from the current session
+        (``MountRegistry.hidden_views``)."""
+        registry = self._registry
+        if self._mounts_at != registry.version:
+            self._nodes.set_mounts([m.prefix for m in registry.mounts()])
+            self._mounts_at = registry.version
+        return registry.hidden_views()
+
+    def device(self, path: str) -> int:
+        """The device ``path`` is on: its serving mount's, or where none
+        serves it the namespace's own, the one a root mount would have.
+
+        Args:
+            path (str): absolute virtual path.
+        """
+        return self._nodes.device(path, self._hidden_views())
+
+    def namespace_stat(
+        self, path: str, vis: Visibility | None
+    ) -> tuple[str, int] | None:
+        """The name and link count of the directory ``path`` stats as
+        where it exists only as namespace structure (a mount or a link
+        below it), None where the namespace holds nothing below it.
+
+        Args:
+            path (str): absolute virtual path.
+            vis (Visibility | None): the session's visibility.
+        """
+        return self._nodes.namespace_stat(
+            path, visibility_config(vis), self._hidden_views()
+        )
+
+    def stat_answer(
+        self,
+        path: str,
+        vis: bytes | None,
+        held: rs_namespace.HeldRow | None,
+        checked: list[int],
+    ) -> rs_namespace.StatAnswerRow:
+        """How the dispatcher answers a stat of ``path`` its store
+        answered with ``held`` (None for a miss), the store having held
+        ``checked`` at each folder asked so far (``rs_namespace.Checked``):
+        a ``rs_namespace.StatAnswer`` and the names to ask or the fields.
+
+        Args:
+            path (str): absolute virtual path.
+            vis (bytes | None): the session's visibility config.
+            held (HeldRow | None): the store's row as the answer reads it.
+            checked (list[int]): what the store held at each folder.
+        """
+        return self._nodes.stat_answer(
+            path, vis, self._hidden_views(), held, checked
+        )
+
+    def tree_answer(
+        self,
+        path: str,
+        vis: bytes | None,
+        entries: list[rs_namespace.TreeEntry],
+    ) -> list[rs_namespace.StatFields]:
+        """The fields the dispatcher sets on each row of a subtree read
+        of ``path``, in order.
+
+        Args:
+            path (str): the directory read, as a virtual path.
+            vis (bytes | None): the session's visibility config.
+            entries (list[TreeEntry]): each row as the answer reads it.
+        """
+        return self._nodes.tree_answer(
+            path, vis, self._hidden_views(), entries
+        )
 
     @property
     def clock(self) -> Clock:
@@ -661,8 +738,8 @@ class Namespace:
         otherwise shadow the backend's fresh one forever. Permission and
         ownership survive writes; a symlink entry keeps its own times.
         Content writes (not removals) also record the observed write
-        time, the fallback merge_overlay_stat surfaces when the backend
-        reports no mtime of its own. Under a ``system_time`` the write's
+        time, the fallback a stat (``stat_answer``) surfaces when the
+        backend reports no mtime of its own. Under a ``system_time`` the write's
         time is the file's mtime, over the backend's, which the host's
         clock stamped.
 

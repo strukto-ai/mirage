@@ -346,6 +346,7 @@ def _structure_only(dispatcher) -> None:
     deep.prefix = "/data/locked/inner/deep/"
     namespace.registry.visible_mounts = MagicMock(return_value=[deep])
     namespace.symlink_targets = MagicMock(return_value={})
+    namespace.namespace_stat = MagicMock(return_value=("inner", 3))
 
 
 @pytest.mark.asyncio

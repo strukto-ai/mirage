@@ -12,6 +12,7 @@ pub mod shell;
 mod stream;
 mod task;
 mod utils;
+pub mod view;
 pub mod workspace;
 
 use commands::builtin::general::{bc, colrm, date, envsubst, expr, seq};

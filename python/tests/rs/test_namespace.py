@@ -14,7 +14,8 @@
 
 import pytest
 
-from mirage.rs.namespace import Namespace
+from mirage.rs.namespace import Checked, Namespace, StatAnswer
+from mirage.utils.stat_view import ident
 
 
 def test_lone_surrogates_and_astral_characters_come_back_as_they_went_in():
@@ -120,3 +121,127 @@ def test_a_walk_names_what_the_host_does_in_order():
     moved = [("/y", True, True)]
     later = table.follow_later(0, plain, None, [dotted], None, None, moved)
     assert later[-1] == (0, "/x", 0)
+
+
+# A session that hides /other and /top/secret: hiding is how a role puts a
+# mount out of reach, so only a hide keeps a name out of the namespace.
+SCOPED = (
+    b'{"visibility": {"hidden": {"paths": '
+    b"[[47,111,116,104,101,114],[47,116,111,112,47,115,101,99,114,101,116]]}}}"
+)
+PREFIXES = ["/base/", "/base/inner/", "/base/inner/deep/", "/other/", "/"]
+
+
+def _mounted(prefixes: list[str]) -> Namespace:
+    table = Namespace()
+    table.set_mounts(prefixes)
+    return table
+
+
+def test_a_path_is_on_the_device_of_its_longest_visible_mount():
+    # The device is a mount's, so a walk tells a boundary by it; a path no
+    # mount serves is on the namespace's own, a root mount's.
+    table = _mounted(["/base/inner/", "/base/"])
+    assert table.device("/base/inner/f", []) == ident("/base/inner/")
+    assert table.device("/base/f", []) == ident("/base/")
+    assert table.device("/base/inner/f", [0]) == ident("/base/")
+    assert table.device("/etc", []) == ident("/")
+
+
+def test_structure_stats_as_a_directory_that_agrees_with_the_listing():
+    # ln permits a link below a chain no backend serves; every ancestor of
+    # the link stats as a directory, or the link is reachable by its path
+    # yet invisible to a walk from above. The link itself is no structure:
+    # its stat is the lstat surface's.
+    linked = Namespace()
+    linked.symlink("/ghost/deep/lnk", "/base", 1.0)
+    assert linked.namespace_stat("/ghost", None, []) == ("ghost", 3)
+    assert linked.namespace_stat("/ghost/deep/lnk", None, []) is None
+    table = _mounted(PREFIXES)
+    assert table.namespace_stat("/base", None, []) == ("base", 3)
+    assert table.namespace_stat("/", None, []) == ("/", 4)
+    assert table.namespace_stat("/base/ghost", None, []) is None
+
+
+def test_structure_hides_a_hidden_mount():
+    # /top exists only because a hidden mount sits below it: the namespace
+    # must deny knowing anything there, or /top hands back the name below.
+    table = _mounted(["/top/secret/", *PREFIXES])
+    assert table.namespace_stat("/top", SCOPED, []) is None
+    assert table.namespace_stat("/top", None, []) == ("top", 3)
+    assert table.namespace_stat("/", SCOPED, []) == ("/", 3)
+
+
+def test_a_directory_counts_the_folders_its_store_holds_no_directory_at():
+    # A mount point is a folder of the directory it sits in, and so is a
+    # folder above a deeper link; a link of its own is no folder. Each one
+    # the store holds nothing (or no directory) at adds a link; one the
+    # store cannot be asked about is left to the store's count.
+    table = _mounted(PREFIXES)
+    table.symlink("/base/lnk", "/other", 1.0)
+    table.symlink("/base/up/deep/l", "/other", 1.0)
+    held = (True, False, True, 2)
+    assert table.stat_answer("/base", None, [], held, []) == (
+        StatAnswer.CHECK,
+        ["inner", "up"],
+    )
+    checked = [Checked.DIRECTORY, Checked.MISSING]
+    tag, fields = table.stat_answer("/base", None, [], held, checked)
+    assert (tag, fields) == (
+        StatAnswer.ROW,
+        {"dev": ident("/base/"), "nlink": 3},
+    )
+    unknown = (True, False, True, None)
+    assert table.stat_answer("/base", None, [], unknown, [])[0] == (
+        StatAnswer.ROW
+    )
+    assert table.stat_answer("/base/ghost", None, [], None, []) == (
+        StatAnswer.MISSING,
+        None,
+    )
+
+
+def test_a_mount_root_is_named_as_it_is_mounted():
+    # A mount's root answers as its backend's own root, "/".
+    table = _mounted(PREFIXES)
+    root = (True, True, True, None)
+    _, fields = table.stat_answer("/base/inner/", None, [], root, [])
+    assert fields == {"dev": ident("/base/inner/"), "name": "inner"}
+    _, fields = table.stat_answer("/", None, [], root, [])
+    assert fields == {"dev": ident("/")}
+
+
+def test_the_overlay_wins_per_field_and_an_observed_time_fills_a_gap():
+    # A backend with no slot for an attribute keeps it in the node table;
+    # the time mirage last wrote a file shows only where its backend keeps
+    # none, and a time set on purpose beats it.
+    table = _mounted(["/"])
+    table.set_attrs("/f", 0o640, 7, 8, None, None)
+    file = (False, False, True, 1)
+    _, fields = table.stat_answer("/f", None, [], file, [])
+    assert fields == {"dev": ident("/"), "mode": 0o640, "uid": 7, "gid": 8}
+    table.clear_times("/o", 1767312000.0, False)
+    assert "modified" not in table.stat_answer("/o", None, [], file, [])[1]
+    bare = (False, False, False, 1)
+    _, fields = table.stat_answer("/o", None, [], bare, [])
+    assert fields["modified"] == 1767312000.0
+    table.set_attrs("/o", None, None, None, None, 1767398400.0)
+    _, fields = table.stat_answer("/o", None, [], bare, [])
+    assert fields["modified"] == 1767398400.0
+    table.symlink("/l", "/f", 1767312000.0)
+    _, fields = table.stat_answer("/l", None, [], bare, [])
+    assert "modified" not in fields
+
+
+def test_a_tree_read_gains_a_link_per_deeper_mount_point_and_each_overlay():
+    # A subtree read meets a mount point a directory in it holds where the
+    # read holds nothing, as a stat of that directory counts one.
+    table = _mounted(["/base/", "/base/a/m/"])
+    table.set_attrs("/base/a/f", 0o600, None, None, None, None)
+    entries = [("a", True, 2), ("a/f", True, 1), ("b", True, None)]
+    dev = ident("/base/")
+    assert table.tree_answer("/base", None, [], entries) == [
+        {"dev": dev, "nlink": 3},
+        {"dev": dev, "mode": 0o600},
+        {"dev": dev},
+    ]
