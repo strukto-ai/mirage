@@ -123,31 +123,35 @@ record every command. No mount needs FUSE here.
 ## A remote MCP server as a CLI
 
 With [`cli: mcp`](/home/setup/cli/mcp), a remote MCP server's tools become
-subcommands in the workspace shell. Add it under `clis:` in the workspace
-above, then create the workspace again:
+subcommands in the workspace shell. To add Jina's search server, put it under
+`clis:` in the workspace above:
 
 ```yaml workspace.yaml
 clis:
-  issues:
+  jina:
     cli: mcp
     machine: in_process
     config:
-      url: https://mcp.example.com/mcp
+      url: https://mcp.jina.ai/v1
       auth:
         type: bearer
-        token: ${ISSUES_TOKEN}
+        token: ${JINA_API_KEY}
 ```
 
+Create the workspace again:
+
 ```bash
-export ISSUES_TOKEN=...
+export JINA_API_KEY=...
 mirage workspace stop demo
 mirage workspace create workspace.yaml --id demo
 ```
 
-Codex runs it like any command, so its output pipes and saves to files:
+Then run the two commands from *Tell Codex what is there* again, so
+`/SKILL.md` lists `jina`. The `AGENTS.md` line already sends Codex there:
 
 ```bash
-issues search-issues '{"query": "login bug"}' | grep -i open > /open-login-bugs.txt
+jina search-web '{"query": "mirage fuse"}' > /mirage-fuse.txt
+jina read-url '{"url": "https://docs.mirage.strukto.ai"}' | head -50
 ```
 
 ## Mirage as an MCP server

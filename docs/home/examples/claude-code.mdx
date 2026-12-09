@@ -126,31 +126,35 @@ With `mirage-bash` as Claude's shell, Claude can also run CLIs, and
 ## A remote MCP server as a CLI
 
 With [`cli: mcp`](/home/setup/cli/mcp), a remote MCP server's tools become
-subcommands in the workspace shell. Add it under `clis:` in the workspace
-above, then create the workspace again:
+subcommands in the workspace shell. To add Jina's search server, put it under
+`clis:` in the workspace above:
 
 ```yaml workspace.yaml
 clis:
-  issues:
+  jina:
     cli: mcp
     machine: in_process
     config:
-      url: https://mcp.example.com/mcp
+      url: https://mcp.jina.ai/v1
       auth:
         type: bearer
-        token: ${ISSUES_TOKEN}
+        token: ${JINA_API_KEY}
 ```
 
+Create the workspace again:
+
 ```bash
-export ISSUES_TOKEN=...
+export JINA_API_KEY=...
 mirage workspace stop demo
 mirage workspace create workspace.yaml --id demo
 ```
 
-Claude runs it like any command, so its output pipes and saves to files:
+Then run the two commands from *Tell Claude what is there* again, so
+`/SKILL.md` lists `jina`. The `CLAUDE.md` line already sends Claude there:
 
 ```bash
-issues search-issues '{"query": "login bug"}' | grep -i open > /tmp/open-login-bugs.txt
+jina search-web '{"query": "mirage fuse"}' > /tmp/mirage-fuse.txt
+jina read-url '{"url": "https://docs.mirage.strukto.ai"}' | head -50
 ```
 
 ## Mirage as an MCP server
