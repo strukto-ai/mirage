@@ -570,7 +570,7 @@ flowchart LR
     RT["python/** and typescript/**<br/>minus the runtime drop list<br/>integ/runtime, integ/fixtures/runtime,<br/>integ/server/monty_remote"] --> runtime
     ts --> J2["integ-ts"]
     battery --> J3["integ-shared-py (3) · integ-shared-ts (2)<br/>integ-shared-parity · integ-shell-coverage"]
-    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, then the facets"]
+    battery & runtime --> SELF["integ-selftests and integ-facets with wandb<br/>one job: the self-tests, then the facets<br/>and the wasm TurboFan compile memory check"]
     hosting & database --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy<br/>database: mongodb · postgres · chroma · qdrant on both hosts"]
     cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery

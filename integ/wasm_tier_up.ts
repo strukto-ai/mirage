@@ -1,0 +1,91 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { spawnSync } from 'node:child_process'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const GENERATED = fileURLToPath(
+  new URL('../typescript/packages/core/dist/generated/', import.meta.url),
+)
+const MB = 2 ** 20
+// Set on CI's Linux x64 Node 24, where TurboFan peaks run higher than on arm64 (#2677).
+const BUDGET = 96 * MB
+// The Office help catalog is data only.
+const NO_CODE = new Set(['mirage_office_catalog.wasm'])
+// Compile every function with TurboFan up front, so the check does not depend on which get hot.
+const FLAGS = [
+  '--no-liftoff',
+  '--no-wasm-lazy-compilation',
+  '--single-threaded',
+  '--trace-wasm-compilation-times',
+]
+const TRACE = /#(\d+) using TurboFan, took .+? and (\d+) \/ \d+ max\/total bytes; bodysize (\d+)/g
+
+interface Compile {
+  index: number
+  peak: number
+  body: number
+}
+
+/** Compile `path` with TurboFan in a fresh Node and return each function's peak compile memory. */
+function compile(path: string): Compile[] {
+  const run = spawnSync(
+    process.execPath,
+    [...FLAGS, '-e', 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))', path],
+    { encoding: 'utf8', maxBuffer: 256 * MB },
+  )
+  if (run.status !== 0) {
+    throw new Error(`compiling ${path} failed: ${run.error ?? run.signal}\n${run.stderr}`)
+  }
+  return [...run.stdout.matchAll(TRACE)].map((m) => ({
+    index: Number(m[1]),
+    peak: Number(m[2]),
+    body: Number(m[3]),
+  }))
+}
+
+const mb = (bytes: number): string => `${(bytes / MB).toFixed(1)} MB`
+let seen = 0
+for (const name of readdirSync(GENERATED)
+  .filter((file) => file.endsWith('.wasm'))
+  .sort()) {
+  const compiles = compile(join(GENERATED, name))
+  seen += compiles.length
+  const worst = compiles.reduce<Compile | undefined>(
+    (a, b) => (a && a.peak >= b.peak ? a : b),
+    undefined,
+  )
+  if (worst === undefined) {
+    if (NO_CODE.has(name)) {
+      console.log(`${name}: no functions`)
+    } else {
+      console.error(`FAIL ${name}: no TurboFan compile traced`)
+      process.exitCode = 1
+    }
+    continue
+  }
+  const line = `${name}: worst function #${worst.index} peaks at ${mb(worst.peak)} (body ${(worst.body / 1024).toFixed(0)} KB), budget ${mb(BUDGET)}`
+  if (worst.peak > BUDGET) {
+    console.error(`FAIL ${line}`)
+    process.exitCode = 1
+  } else {
+    console.log(`ok   ${line}`)
+  }
+}
+if (seen === 0) {
+  console.error(`FAIL no TurboFan compile traced under ${GENERATED}`)
+  process.exitCode = 1
+}

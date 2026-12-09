@@ -3236,6 +3236,12 @@ jobs:
         working-directory: integ
         run: pnpm run wandb:conformance
 
+      # On the platform the budgets were set on: Linux x64, Node 24.
+      - name: Wasm TurboFan compile memory
+        if: ${{ !cancelled() }}
+        working-directory: integ
+        run: pnpm run wasm:tier-up
+
   integ-shell-coverage:
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
