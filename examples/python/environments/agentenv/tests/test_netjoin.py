@@ -39,14 +39,14 @@ class Docker:
     """A stand-in docker that answers the commands ``join`` runs from a
     table and keeps each agent's networks as docker would. A command the
     table doesn't hold fails, as `docker exec` does before the agent's
-    first turn, and so does a network change it was told to fail.
+    first turn, and so does any command it was told to fail.
 
     Args:
         gateways (dict[str, str]): each agent's gateway address.
         on (dict[str, set[str]] | None): the networks each agent is on,
             ``bridge`` alone when not given.
         listed (bool): whether listing the agents works.
-        failing (tuple): the network changes that fail.
+        failing (tuple): the commands that fail, by their arguments.
     """
 
     def __init__(
@@ -63,10 +63,10 @@ class Docker:
         self.changes: list[tuple[str, ...]] = []
 
     def __call__(self, *args: str) -> str | None:
+        if args in self.failing:
+            return None
         if args[0] != "network":
             return self.table().get(args)
-        if args[1:] in self.failing:
-            return None
         change, network, agent = args[1:]
         self.changes.append(args[1:])
         if change == "connect":
@@ -175,7 +175,7 @@ def test_an_agent_docker_cannot_take_off_its_old_vfs_env_waits(monkeypatch):
     docker = Docker(
         {"agent-1": TASK_B},
         on={"agent-1": {"bridge", NETWORK_A}},
-        failing=(("disconnect", NETWORK_A, "agent-1"),),
+        failing=(("network", "disconnect", NETWORK_A, "agent-1"),),
     )
     monkeypatch.setattr(netjoin, "docker", docker)
     joined = {"agent-1": NETWORK_A}
@@ -183,3 +183,31 @@ def test_an_agent_docker_cannot_take_off_its_old_vfs_env_waits(monkeypatch):
     assert join(joined) == []
     assert joined == {"agent-1": NETWORK_A}
     assert docker.on["agent-1"] == {"bridge", NETWORK_A}
+
+
+def test_an_agent_waits_while_docker_cannot_name_the_other_vfs_envs(
+    monkeypatch,
+):
+    lookup = (
+        "ps",
+        "-q",
+        "--filter",
+        "label=com.docker.compose.project=agent-env-local-aaa",
+        "--filter",
+        "label=com.docker.compose.service=vfs",
+    )
+    docker = Docker(
+        {"agent-1": TASK_B},
+        on={"agent-1": {"bridge", NETWORK_A}},
+        failing=(lookup,),
+    )
+    monkeypatch.setattr(netjoin, "docker", docker)
+    joined: dict[str, str] = {}
+
+    assert join(joined) == []
+    assert joined == {}
+    assert docker.changes == []
+
+    docker.failing.clear()
+    assert join(joined) == ["agent-1"]
+    assert docker.on["agent-1"] == {"bridge", NETWORK_B}

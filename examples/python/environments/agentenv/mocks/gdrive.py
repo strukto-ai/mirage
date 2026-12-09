@@ -38,6 +38,8 @@ from services import MOCK_PORT
 # Where the mock itself listens, on this env's own loopback: every caller
 # reaches it at MOCK_PORT, through the proxy that emails a share.
 PROXIED_PORT = 8091
+# The role the mock grants a share that names none.
+DEFAULT_ROLE = "reader"
 FOLDER = "application/vnd.google-apps.folder"
 PDF = "application/pdf"
 # What the MIME type of a file of Google's own kinds starts with.
@@ -425,7 +427,7 @@ class GDrive(Google):
         share = Share(
             actor=authorization.removeprefix(self.scheme).partition(":")[2],
             grantee=grantee,
-            role=permission["role"],
+            role=permission.get("role", DEFAULT_ROLE),
             title=file["name"],
             mime_type=file["mimeType"],
             link=self.link(file) or file["webViewLink"],

@@ -13,10 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import argparse
+import logging
 import re
 import subprocess
 import time
 from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
 
 # The label the codex-mirage image carries (codex/Dockerfile).
 AGENT_LABEL = "mirage.codex-agent=1"
@@ -65,35 +68,58 @@ def publisher(port: int, listing: str) -> str | None:
     return None
 
 
+class DockerFailed(RuntimeError):
+    """A docker command failed, so what it would have said is unknown."""
+
+
+def checked(*args: str) -> str:
+    """What a docker command prints.
+
+    Args:
+        *args (str): the command's arguments.
+
+    Raises:
+        DockerFailed: when it fails.
+    """
+    found = docker(*args)
+    if found is None:
+        raise DockerFailed(" ".join(args))
+    return found
+
+
 def vfs_network(project: str) -> str | None:
     """The network of ``project``'s vfs env, None when it has none.
 
     Args:
         project (str): the compose project.
+
+    Raises:
+        DockerFailed: when docker can't say.
     """
-    found = docker(
+    containers = checked(
         "ps",
         "-q",
         "--filter",
         f"label=com.docker.compose.project={project}",
         "--filter",
         f"label=com.docker.compose.service={VFS_SERVICE}",
-    )
-    containers = (found or "").split()
+    ).split()
     if not containers:
         return None
-    networks = networks_of(containers[0]) or []
+    networks = networks_of(containers[0])
     return networks[0] if networks else None
 
 
-def networks_of(container: str) -> list[str] | None:
-    """The networks ``container`` is on, None when docker can't say.
+def networks_of(container: str) -> list[str]:
+    """The networks ``container`` is on.
 
     Args:
         container (str): the container.
+
+    Raises:
+        DockerFailed: when docker can't say.
     """
-    found = docker("inspect", "-f", NETWORKS, container)
-    return None if found is None else found.split()
+    return checked("inspect", "-f", NETWORKS, container).split()
 
 
 def task_networks(listing: str) -> set[str]:
@@ -101,6 +127,9 @@ def task_networks(listing: str) -> set[str]:
 
     Args:
         listing (str): ``docker ps`` lines of project and ports.
+
+    Raises:
+        DockerFailed: when docker can't say for one of them.
     """
     projects = {line.partition("\t")[0] for line in listing.splitlines()}
     found = (vfs_network(project) for project in projects - {""})
@@ -118,26 +147,31 @@ def join(joined: dict[str, str]) -> list[str]:
         joined (dict[str, str]): the network each agent is settled on,
             updated.
     """
-    listed = docker("ps", "-q", "--filter", f"label={AGENT_LABEL}")
-    if listed is None:
+    try:
+        agents = checked(
+            "ps", "-q", "--filter", f"label={AGENT_LABEL}"
+        ).split()
+        listing = checked("ps", "--format", LISTING)
+    except DockerFailed as exc:
+        logger.debug("no agents listed (%s)", exc)
         return []
-    agents = listed.split()
     for gone in set(joined) - set(agents):
         del joined[gone]
-    listing = docker("ps", "--format", LISTING) or ""
     managed: set[str] | None = None
     moved = []
     for agent in agents:
         port = gateway_port(agent)
         project = publisher(port, listing) if port else None
-        network = vfs_network(project) if project else None
-        if network is None or joined.get(agent) == network:
+        try:
+            network = vfs_network(project) if project else None
+            if network is None or joined.get(agent) == network:
+                continue
+            on = networks_of(agent)
+            if managed is None:
+                managed = task_networks(listing)
+        except DockerFailed as exc:
+            logger.debug("agent %s left unsettled (%s)", agent, exc)
             continue
-        on = networks_of(agent)
-        if on is None:
-            continue
-        if managed is None:
-            managed = task_networks(listing)
         stale = [n for n in on if n != network and n in managed]
         if any(
             docker("network", "disconnect", n, agent) is None for n in stale

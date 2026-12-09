@@ -853,6 +853,17 @@ async def test_a_drive_share_that_names_no_one_to_email_sends_none(
     assert drive.notices.shares == []
 
 
+async def test_a_drive_share_naming_no_role_emails_as_the_mocks_reader():
+    drive = drive_with_tracker()
+
+    await drive.shared(
+        BROOKE, "f1", {"type": "user", "emailAddress": "a@x"}, {}
+    )
+
+    [(share, _)] = drive.notices.shares
+    assert share.role == "reader"
+
+
 async def bare_file(file_id: str) -> dict:
     return {"id": file_id}
 
