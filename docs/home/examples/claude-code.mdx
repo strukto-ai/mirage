@@ -2,7 +2,7 @@
 title: "Claude Code with Your Services"
 sidebarTitle: "Claude Code"
 icon: /images/claude-logo.svg
-description: Give Claude Code your buckets, drives and service CLIs, first as a folder on disk over FUSE, then with its Bash tool running in a Mirage workspace.
+description: Give Claude Code your services, first as a folder on disk over FUSE, then with its Bash tool running in a workspace of its own.
 ---
 
 Connect Claude Code to your services, first as a folder, then through its
@@ -10,7 +10,7 @@ shell. The [Claude Code page](/home/agents/claude-code) has every setting.
 
 <CodeGroup>
 ```bash uv
-uv tool install 'mirage-ai[fuse,s3]'
+uv tool install 'mirage-ai[fuse]'
 ```
 ```bash npm
 npm install -g @struktoai/mirage-cli
@@ -19,69 +19,70 @@ npm install -g @struktoai/mirage-cli
 
 ## Basic: your services as a folder
 
-When a service holds data, such as a bucket, a drive or a mailbox, mount it as
-a [VFS](/home/setup/vfs). With `backend: fuse` and a
-[FUSE driver](/home/setup/fuse), it is a folder Claude reads like any other:
+When a service holds data, such as a drive, a wiki or a mailbox, mount it as a
+[VFS](/home/setup/vfs). With `backend: fuse` and a
+[FUSE driver](/home/setup/fuse), it is a folder Claude reads like any other.
+Here, Notion ([setup](/home/setup/notion)):
 
 ```yaml workspace.yaml
 mounts:
-  /Users/me/s3:
-    vfs: s3
+  /notion:
+    vfs: notion
     mode: read
     backend: fuse
-    mountpoint: /Users/me/s3
+    mountpoint: /tmp/mirage-notion
     config:
-      bucket: my-bucket
-      region: us-east-1
+      api_key: ${NOTION_API_KEY}
 ```
 
 ```bash
+export NOTION_API_KEY=...
 mirage workspace create workspace.yaml --id demo-fuse
-(cd /Users/me/s3 && claude)
+(cd /tmp/mirage-notion && claude)
 ```
 
-Google Drive, Gmail, Notion, GitHub and the rest of the
-[VFS list](/home/setup/vfs) mount the same way.
+Claude then runs commands such as:
+
+```bash
+ls pages
+grep -ril "roadmap" pages | head
+cat pages/Engineering_Wiki__*/page.json
+```
+
+Google Drive, Gmail, GitHub and the rest of the [VFS list](/home/setup/vfs)
+mount the same way.
 
 ## Deeper: Claude's Bash tool runs in the workspace
 
-With `mirage-bash` as Claude's shell, Claude can also run CLIs, and
-[command logs](/home/infrastructure/command-logs) record every command.
+With `mirage-bash` as Claude's shell, Claude runs CLIs in a workspace of its
+own, and [command logs](/home/infrastructure/command-logs) record every
+command.
 
 <Steps>
-  <Step title="Add the project, your services and their CLIs">
-    Mount the project and `/tmp` at their own paths, so Claude's Read and
-    Edit tools see the same files:
+  <Step title="Give Claude a workspace">
+    An empty folder for Claude, at its own path, and `/tmp`, which Claude's
+    shell uses. The CLIs are `gh`, `git` and DeepWiki's MCP server as a
+    command ([`cli: mcp`](/home/setup/cli/mcp)):
 
     ```yaml workspace.yaml
     mounts:
-      /Users/me/project: { vfs: disk, mode: write, config: { root: /Users/me/project } }
+      /Users/me/agent: { vfs: disk, mode: write, config: { root: /Users/me/agent } }
       /tmp: { vfs: disk, mode: write, config: { root: /tmp } }
-      /Users/me/s3:
-        vfs: s3
-        mode: read
-        backend: fuse
-        mountpoint: /Users/me/s3
-        config: { bucket: my-bucket, region: us-east-1 }
     clis:
       gh:
         cli: gh
         machine: in_process
         config:
           token: ${GITHUB_TOKEN}
+      git:
+        cli: git
+        machine: in_process
+      deepwiki:
+        cli: mcp
+        machine: in_process
+        config:
+          url: https://mcp.deepwiki.com/mcp
     ```
-
-    Other built-in CLIs ([all of them](/home/setup/clis)):
-
-    | Service | CLI |
-    | --- | --- |
-    | GitHub | [`gh`](/home/setup/cli/gh), [`git`](/home/setup/cli/git) |
-    | Email | [`himalaya`](/home/setup/cli/himalaya) |
-    | Gmail, Drive, Calendar and the rest of Google Workspace | [`gws`](/home/setup/cli/gws) |
-    | Slack, Discord | [`slack`](/home/setup/cli/slack), [`discord`](/home/setup/cli/discord) |
-    | Notion, Linear, Airtable, Trello, HubSpot | [`ntn`](/home/setup/cli/ntn), [`linear`](/home/setup/cli/linear), [`airtable`](/home/setup/cli/airtable), [`trello`](/home/setup/cli/trello), [`hubspot`](/home/setup/cli/hubspot) |
-    | Hugging Face, web search | [`hf`](/home/setup/cli/hf), [`tvly`](/home/setup/cli/tvly) |
-    | Office files, PDFs | [`officecli`](/home/setup/cli/officecli), [`pdftotext`](/home/setup/cli/pdftotext) |
   </Step>
   <Step title="Create the workspace">
     ```bash
@@ -93,7 +94,7 @@ With `mirage-bash` as Claude's shell, Claude can also run CLIs, and
   <Step title="Set Claude's shell">
     Use the path `command -v mirage-bash` prints:
 
-    ```json /Users/me/project/.claude/settings.json
+    ```json /Users/me/agent/.claude/settings.json
     {
       "env": {
         "CLAUDE_CODE_SHELL": "/Users/me/.local/bin/mirage-bash",
@@ -107,60 +108,26 @@ With `mirage-bash` as Claude's shell, Claude can also run CLIs, and
     after each create or start, and point Claude at them:
 
     ```bash
-    mirage workspace vfs-md demo --path /VFS.md
-    mirage workspace skill-md demo --path /SKILL.md
+    mirage workspace vfs-md demo --path /Users/me/agent/VFS.md
+    mirage workspace skill-md demo --path /Users/me/agent/SKILL.md
     ```
 
-    ```markdown /Users/me/project/CLAUDE.md
-    `/VFS.md` lists the mounted services and `/SKILL.md` the commands for
-    them. Read both with `cat` before using a service.
+    ```markdown /Users/me/agent/CLAUDE.md
+    `VFS.md` lists the mounted services and `SKILL.md` the commands for them.
+    Read both with `cat` before using a service.
     ```
   </Step>
   <Step title="Start Claude">
     ```bash
-    cd /Users/me/project && claude
+    cd /Users/me/agent && claude
+    ```
+
+    Claude then runs commands such as:
+
+    ```bash
+    git clone https://github.com/strukto-ai/mirage && cd mirage
+    gh issue list --repo strukto-ai/mirage --limit 5
+    deepwiki ask-wiki-question '{"repoName": "strukto-ai/mirage", "question": "How does a command reach a mount?"}'
     ```
   </Step>
 </Steps>
-
-## A remote MCP server as a CLI
-
-With [`cli: mcp`](/home/setup/cli/mcp), a remote MCP server's tools become
-subcommands in the workspace shell. To add Jina's search server, put it under
-`clis:` in the workspace above:
-
-```yaml workspace.yaml
-clis:
-  jina:
-    cli: mcp
-    machine: in_process
-    config:
-      url: https://mcp.jina.ai/v1
-      auth:
-        type: bearer
-        token: ${JINA_API_KEY}
-```
-
-Create the workspace again:
-
-```bash
-export JINA_API_KEY=...
-mirage workspace stop demo
-mirage workspace create workspace.yaml --id demo
-```
-
-Then run the two commands from *Tell Claude what is there* again, so
-`/SKILL.md` lists `jina`. The `CLAUDE.md` line already sends Claude there:
-
-```bash
-jina search-web '{"query": "mirage fuse"}' > /tmp/mirage-fuse.txt
-jina read-url '{"url": "https://docs.mirage.strukto.ai"}' | head -50
-```
-
-## Mirage as an MCP server
-
-To give Claude Mirage's own tools over MCP instead of changing its shell:
-
-```bash
-claude mcp add mirage -- mirage mcp -w demo
-```

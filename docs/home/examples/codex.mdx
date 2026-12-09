@@ -2,7 +2,7 @@
 title: "OpenAI Codex with Your Services"
 sidebarTitle: "OpenAI Codex"
 icon: /images/openai-logo.svg
-description: Give Codex your buckets, drives and service CLIs, first as a folder on disk over FUSE, then with every command it runs in a Mirage workspace over SSH.
+description: Give Codex your services, first as a folder on disk over FUSE, then with every command it runs in a workspace of its own over SSH.
 ---
 
 Connect Codex to your services, first as a folder, then over SSH. The
@@ -10,7 +10,7 @@ Connect Codex to your services, first as a folder, then over SSH. The
 
 <CodeGroup>
 ```bash uv
-uv tool install 'mirage-ai[fuse,s3,ssh]'
+uv tool install 'mirage-ai[fuse,ssh]'
 ```
 ```bash npm
 npm install -g @struktoai/mirage-cli
@@ -19,64 +19,67 @@ npm install -g @struktoai/mirage-cli
 
 ## Basic: your services as a folder
 
-When a service holds data, such as a bucket, a drive or a mailbox, mount it as
-a [VFS](/home/setup/vfs). With `backend: fuse` and a
-[FUSE driver](/home/setup/fuse), it is a folder Codex reads like any other:
+When a service holds data, such as a drive, a wiki or a mailbox, mount it as a
+[VFS](/home/setup/vfs). With `backend: fuse` and a
+[FUSE driver](/home/setup/fuse), it is a folder Codex reads like any other.
+Here, Notion ([setup](/home/setup/notion)):
 
 ```yaml workspace.yaml
 mounts:
-  /Users/me/s3:
-    vfs: s3
+  /notion:
+    vfs: notion
     mode: read
     backend: fuse
-    mountpoint: /Users/me/s3
+    mountpoint: /tmp/mirage-notion
     config:
-      bucket: my-bucket
-      region: us-east-1
+      api_key: ${NOTION_API_KEY}
 ```
 
 ```bash
+export NOTION_API_KEY=...
 mirage workspace create workspace.yaml --id demo-fuse
-codex -C /Users/me/s3
+codex -C /tmp/mirage-notion
 ```
 
-Google Drive, Gmail, Notion, GitHub and the rest of the
-[VFS list](/home/setup/vfs) mount the same way.
+Codex then runs commands such as:
+
+```bash
+ls pages
+grep -ril "roadmap" pages | head
+cat pages/Engineering_Wiki__*/page.json
+```
+
+Google Drive, Gmail, GitHub and the rest of the [VFS list](/home/setup/vfs)
+mount the same way.
 
 ## Deeper: Codex runs in the workspace over SSH
 
-Over SSH, every command and patch Codex runs goes to the workspace, so Codex
-can also run CLIs, and [command logs](/home/infrastructure/command-logs)
-record every command. No mount needs FUSE here.
+Over SSH, every command and patch Codex runs goes to a workspace of its own,
+and [command logs](/home/infrastructure/command-logs) record every command.
 
 <Steps>
-  <Step title="Add your services and their CLIs">
+  <Step title="Give Codex a workspace">
+    A folder for Codex at `/`. The CLIs are `gh`, `git` and DeepWiki's MCP
+    server as a command ([`cli: mcp`](/home/setup/cli/mcp)):
+
     ```yaml workspace.yaml
     mounts:
-      /: { vfs: disk, mode: write, config: { root: /Users/me/work } }
-      /s3:
-        vfs: s3
-        mode: read
-        config: { bucket: my-bucket, region: us-east-1 }
+      /: { vfs: disk, mode: write, config: { root: /Users/me/agent } }
     clis:
       gh:
         cli: gh
         machine: in_process
         config:
           token: ${GITHUB_TOKEN}
+      git:
+        cli: git
+        machine: in_process
+      deepwiki:
+        cli: mcp
+        machine: in_process
+        config:
+          url: https://mcp.deepwiki.com/mcp
     ```
-
-    Other built-in CLIs ([all of them](/home/setup/clis)):
-
-    | Service | CLI |
-    | --- | --- |
-    | GitHub | [`gh`](/home/setup/cli/gh), [`git`](/home/setup/cli/git) |
-    | Email | [`himalaya`](/home/setup/cli/himalaya) |
-    | Gmail, Drive, Calendar and the rest of Google Workspace | [`gws`](/home/setup/cli/gws) |
-    | Slack, Discord | [`slack`](/home/setup/cli/slack), [`discord`](/home/setup/cli/discord) |
-    | Notion, Linear, Airtable, Trello, HubSpot | [`ntn`](/home/setup/cli/ntn), [`linear`](/home/setup/cli/linear), [`airtable`](/home/setup/cli/airtable), [`trello`](/home/setup/cli/trello), [`hubspot`](/home/setup/cli/hubspot) |
-    | Hugging Face, web search | [`hf`](/home/setup/cli/hf), [`tvly`](/home/setup/cli/tvly) |
-    | Office files, PDFs | [`officecli`](/home/setup/cli/officecli), [`pdftotext`](/home/setup/cli/pdftotext) |
   </Step>
   <Step title="Create the workspace">
     ```bash
@@ -115,47 +118,13 @@ record every command. No mount needs FUSE here.
     ```bash
     codex -C /
     ```
+
+    Codex then runs commands such as:
+
+    ```bash
+    git clone https://github.com/strukto-ai/mirage && cd mirage
+    gh issue list --repo strukto-ai/mirage --limit 5
+    deepwiki ask-wiki-question '{"repoName": "strukto-ai/mirage", "question": "How does a command reach a mount?"}'
+    ```
   </Step>
 </Steps>
-
-## A remote MCP server as a CLI
-
-With [`cli: mcp`](/home/setup/cli/mcp), a remote MCP server's tools become
-subcommands in the workspace shell. To add Jina's search server, put it under
-`clis:` in the workspace above:
-
-```yaml workspace.yaml
-clis:
-  jina:
-    cli: mcp
-    machine: in_process
-    config:
-      url: https://mcp.jina.ai/v1
-      auth:
-        type: bearer
-        token: ${JINA_API_KEY}
-```
-
-Create the workspace again:
-
-```bash
-export JINA_API_KEY=...
-mirage workspace stop demo
-mirage workspace create workspace.yaml --id demo
-```
-
-Then run the two commands from *Tell Codex what is there* again, so
-`/SKILL.md` lists `jina`. The `AGENTS.md` line already sends Codex there:
-
-```bash
-jina search-web '{"query": "mirage fuse"}' > /mirage-fuse.txt
-jina read-url '{"url": "https://docs.mirage.strukto.ai"}' | head -50
-```
-
-## Mirage as an MCP server
-
-To give Codex Mirage's own tools over MCP instead of the SSH environment:
-
-```bash
-codex mcp add mirage -- mirage mcp -w demo
-```
