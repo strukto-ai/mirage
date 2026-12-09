@@ -61,7 +61,7 @@
     "dotenv": "^16.0.0",
     "imapflow": "^1.3.2",
     "mailparser": "^3.12.4",
-    "mongodb": "^7.2.0",
+    "mongodb": "^7.8.0",
     "mongodb-memory-server": "^11.1.0",
     "nodemailer": "^10.1.4",
     "pyodide": "^314.0.5",
