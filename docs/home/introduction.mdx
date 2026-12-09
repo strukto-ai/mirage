@@ -10,12 +10,12 @@ structuredData:
       name: "How is Mirage different from MCP?"
       acceptedAnswer:
         "@type": Answer
-        text: "With MCP, an agent calls one tool per action and gets each result back in its context. Mirage gives it one shell instead: services appear as files it reads with ls, cat and grep, and actions run as commands whose output can go through a pipe or into a file. The two work together, since Mirage turns a remote MCP server into a CLI and serves each workspace over MCP. See Mounts, CLIs and MCP for which to use."
+        text: "With MCP, an agent calls one tool per action and gets each result back in its context. Mirage gives it one shell instead: services appear as files it reads with ls, cat and grep, and actions run as commands whose output can go through a pipe or into a file. The two work together, since Mirage turns a remote MCP server into a CLI and serves each workspace over MCP."
     - "@type": Question
       name: "Can I use my existing MCP servers?"
       acceptedAnswer:
         "@type": Answer
-        text: "Yes, if the server has a streamable-HTTP URL and accepts one fixed header, such as a bearer token, to authenticate. MCP to CLI turns its tools into one CLI, each tool a subcommand that takes its arguments as one JSON object, under the same profiles and network rules as any other command. A server that runs as a local program (stdio) or needs each user to sign in stays in the agent's own MCP settings."
+        text: "Yes, if the server has a streamable-HTTP URL and accepts one fixed header, such as a bearer token, to authenticate. MCP to CLI turns its tools into one CLI, each tool a subcommand that takes one flag per argument, under the same profiles and network rules as any other command. A server that runs as a local program (stdio) or needs each user to sign in stays in the agent's own MCP settings."
     - "@type": Question
       name: "How is it different from a sandbox such as E2B or Daytona?"
       acceptedAnswer:
@@ -189,10 +189,10 @@ See the [examples](/home/examples/in-process-terminal).
 
 <AccordionGroup>
   <Accordion title="How is Mirage different from MCP?">
-    With MCP, an agent calls one tool per action and gets each result back in its context. Mirage gives it one shell instead: services appear as files it reads with ls, cat and grep, and actions run as commands whose output can go through a pipe or into a file. The two work together, since Mirage turns a remote MCP server into a CLI and serves each workspace over MCP. See <a href="/home/agents/service-access">Mounts, CLIs and MCP</a> for which to use.
+    With MCP, an agent calls one tool per action and gets each result back in its context. Mirage gives it one shell instead: services appear as files it reads with ls, cat and grep, and actions run as commands whose output can go through a pipe or into a file. The two work together, since Mirage <a href="/home/setup/cli/mcp">turns a remote MCP server into a CLI</a> and <a href="/home/access/mcp">serves each workspace over MCP</a>.
   </Accordion>
   <Accordion title="Can I use my existing MCP servers?">
-    Yes, if the server has a streamable-HTTP URL and accepts one fixed header, such as a bearer token, to authenticate. <a href="/home/setup/cli/mcp">MCP to CLI</a> turns its tools into one CLI, each tool a subcommand that takes its arguments as one JSON object, under the same profiles and network rules as any other command. A server that runs as a local program (stdio) or needs each user to sign in stays in the agent's own MCP settings.
+    Yes, if the server has a streamable-HTTP URL and accepts one fixed header, such as a bearer token, to authenticate. <a href="/home/setup/cli/mcp">MCP to CLI</a> turns its tools into one CLI, each tool a subcommand that takes one flag per argument, under the same profiles and network rules as any other command. A server that runs as a local program (stdio) or needs each user to sign in stays in the agent's own MCP settings.
   </Accordion>
   <Accordion title="How is it different from a sandbox such as E2B or Daytona?">
     A sandbox gives each agent a machine with fixed CPU, memory and disk. Mirage gives the agent a terminal over your data inside your application, and sends a program that needs a real machine to one, including an E2B or Daytona sandbox. See the <a href="/home/examples/in-process-terminal">in-process terminal</a> comparison and <a href="/home/setup/machine/overview">machines</a>.
