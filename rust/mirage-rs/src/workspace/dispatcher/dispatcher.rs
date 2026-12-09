@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::StreamError;
@@ -604,15 +604,15 @@ pub fn tree_answer(
     }
     folders.sort_unstable();
     folders.dedup();
-    let mut added: Vec<(&[u8], u64)> = Vec::new();
-    for folder in folders {
-        if entries.iter().any(|entry| entry.rel == folder) {
-            continue;
-        }
-        let parent = &folder[..folder.iter().rposition(|c| *c == b'/').unwrap_or(0)];
-        match added.iter_mut().find(|(held, _)| *held == parent) {
-            Some((_, count)) => *count += 1,
-            None => added.push((parent, 1)),
+    let mut added: HashMap<&[u8], u64> = HashMap::new();
+    if !folders.is_empty() {
+        let held: HashSet<&[u8]> = entries.iter().map(|entry| entry.rel).collect();
+        for folder in folders {
+            if held.contains(folder) {
+                continue;
+            }
+            let parent = &folder[..folder.iter().rposition(|c| *c == b'/').unwrap_or(0)];
+            *added.entry(parent).or_default() += 1;
         }
     }
     let mut key = under;
@@ -625,7 +625,7 @@ pub fn tree_answer(
                 ..Patch::default()
             };
             if let Some(nlink) = entry.nlink
-                && let Some((_, count)) = added.iter().find(|(held, _)| *held == entry.rel)
+                && let Some(count) = added.get(entry.rel)
             {
                 patch.nlink = Some(nlink + count);
             }
