@@ -1274,7 +1274,7 @@ async function* searchAll(
 }
 
 // The flags with -H added, unless -I is the line's last word on it.
-export function labelFlags(bag: Record<string, FlagValue>): Record<string, FlagValue> {
+export function labelFlags(bag: Readonly<Record<string, FlagValue>>): Record<string, FlagValue> {
   const flags = { ...bag }
   flagOccurrences(flags).push(...flagOccurrences(bag))
   if (filenameFlag(new FlagView(bag, specOf('rg'))) !== 'no_filename') flags.with_filename = true

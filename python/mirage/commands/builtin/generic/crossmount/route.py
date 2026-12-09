@@ -13,13 +13,17 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import functools
-from typing import Any, Callable
+from typing import Any, Callable, Literal, cast
 
 from mirage.commands.builtin.generic.crossmount.detect import strategy_for
 from mirage.commands.builtin.generic.crossmount.du import run_du
 from mirage.commands.builtin.generic.crossmount.fanout import run_fanout
 from mirage.commands.builtin.generic.crossmount.relay import run_relay
-from mirage.commands.builtin.generic.crossmount.search import run_search
+from mirage.commands.builtin.generic.crossmount.search import (
+    SearchContext,
+    SearchRequest,
+    run_search,
+)
 from mirage.commands.builtin.generic.crossmount.stream import run_stream
 from mirage.commands.builtin.generic.crossmount.types import (
     Cmd,
@@ -42,7 +46,7 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import format_fs_error
 from mirage.io import IOResult
 from mirage.io.stream import OutputStream, close_quietly
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, DeviceInput
 from mirage.rs.diff_types import DiffComputer
 from mirage.runtime.types import DispatchFn, ShellFn
 from mirage.shell.bytes import encode_text, utf8_locale
@@ -142,7 +146,13 @@ async def handle_cross_mount(
             the RELAY generic that runs commands of its own (rg --pre).
     """
     native = run_single
-    input_source = resolve_source(stdin)
+    search = aggregate is None and cmd_name in ("grep", "rg")
+    input_source = (
+        resolve_source(stdin)
+        if not search
+        or (isinstance(stdin, bytes) and not isinstance(stdin, DeviceInput))
+        else stdin
+    )
 
     async def run_input(
         name: str,
@@ -167,19 +177,24 @@ async def handle_cross_mount(
             return body, await merge_operand_ios(
                 results, max((r.io.exit_code for r in results), default=0)
             )
-        if cmd_name in ("grep", "rg"):
+        if search:
             return await run_search(
-                cmd_name,
-                scopes,
-                text_args,
-                flag_kwargs,
-                dispatch,
-                run_single,
-                cwd,
-                vfs,
-                input_source,
-                utf8_locale(
-                    None if session_view is None else session_view.snapshot()
+                SearchRequest(
+                    name=cast(Literal["grep", "rg"], cmd_name),
+                    paths=scopes,
+                    texts=text_args,
+                    flags=flag_kwargs,
+                ),
+                SearchContext(
+                    dispatch=dispatch,
+                    run_native=run_single,
+                    files=vfs,
+                    cwd=cwd,
+                    utf8=utf8_locale(
+                        None
+                        if session_view is None
+                        else session_view.snapshot()
+                    ),
                 ),
             )
         if cmd_name == Cmd.DU:

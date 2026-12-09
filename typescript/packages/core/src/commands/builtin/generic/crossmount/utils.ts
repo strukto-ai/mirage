@@ -65,7 +65,10 @@ export function parentFollowed(reader: NamespaceReader, virtual: string): string
   }
 }
 
-export function runSeparator(cmdName: string, flagKwargs: Record<string, FlagValue>): string {
+export function runSeparator(
+  cmdName: string,
+  flagKwargs: Readonly<Record<string, FlagValue>>,
+): string {
   if (cmdName === 'rg') {
     return rgBetweenFiles(parseRgFlags(new FlagView(flagKwargs, specOf('rg'))))
   }

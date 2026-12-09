@@ -1130,7 +1130,7 @@ def _lead(
 
 
 async def haystacks(
-    paths: list[PathSpec],
+    paths: Sequence[PathSpec],
     rd: Callable[[str], Awaitable[list[str]]],
     st: Callable[[str], Awaitable[FileStat]],
     cwd: str,
@@ -1147,7 +1147,7 @@ async def haystacks(
     file as itself whatever the filters say, and a directory walked.
 
     Args:
-        paths (list[PathSpec]): the operands.
+        paths (Sequence[PathSpec]): the operands.
         rd (Callable): the wrapped readdir.
         st (Callable): the wrapped stat.
         cwd (str): the session's working directory.

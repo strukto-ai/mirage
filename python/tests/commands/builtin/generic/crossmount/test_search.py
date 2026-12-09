@@ -18,7 +18,11 @@ from typing import Any
 
 import pytest
 
-from mirage.commands.builtin.generic.crossmount.search import run_search
+from mirage.commands.builtin.generic.crossmount.search import (
+    SearchContext,
+    SearchRequest,
+    run_search,
+)
 from mirage.io.types import IOResult
 from mirage.types import FileStat, FileType, PathSpec
 
@@ -32,7 +36,7 @@ async def _file(
 
 @pytest.mark.asyncio
 async def test_a_reader_that_stops_inside_a_run_keeps_what_it_reported():
-    paths = [PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b")]
+    paths = (PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b"))
     started = []
     closed = []
 
@@ -53,7 +57,12 @@ async def test_a_reader_that_stops_inside_a_run_keeps_what_it_reported():
         return out(), result
 
     stream, io = await run_search(
-        "grep", paths, ["x"], {"recursive": True}, _file, run, "/"
+        SearchRequest(
+            name="grep", paths=paths, texts=("x",), flags={"recursive": True}
+        ),
+        SearchContext(
+            dispatch=_file, run_native=run, files=None, cwd="/", utf8=False
+        ),
     )
     async with aclosing(stream) as output:
         assert await anext(output) == b"/m1/a:x\n"
@@ -64,7 +73,7 @@ async def test_a_reader_that_stops_inside_a_run_keeps_what_it_reported():
 
 @pytest.mark.asyncio
 async def test_cancellation_during_footer_buffering_closes_the_active_run():
-    paths = [PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b")]
+    paths = (PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b"))
     waiting = asyncio.Event()
     blocked = asyncio.Event()
     started = []
@@ -88,7 +97,12 @@ async def test_cancellation_during_footer_buffering_closes_the_active_run():
         return out(), result
 
     stream, io = await run_search(
-        "rg", paths, ["x"], {"stats": True}, _file, run, "/"
+        SearchRequest(
+            name="rg", paths=paths, texts=("x",), flags={"stats": True}
+        ),
+        SearchContext(
+            dispatch=_file, run_native=run, files=None, cwd="/", utf8=False
+        ),
     )
     async with aclosing(stream) as output:
         pull = asyncio.create_task(anext(output))

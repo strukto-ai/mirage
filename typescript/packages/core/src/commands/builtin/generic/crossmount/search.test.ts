@@ -52,7 +52,17 @@ it('keeps what a run reported when its reader stops inside it', async () => {
     return Promise.resolve([out(), io])
   }
   const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
-  const [stream, io] = await runSearch('grep', paths, ['x'], {}, file, reporting, '/')
+  const [stream, io] = await runSearch(
+    { name: 'grep', paths, texts: ['x'], flags: {} },
+    {
+      dispatch: file,
+      runNative: reporting,
+      files: undefined,
+      cwd: '/',
+      utf8: false,
+      signal: undefined,
+    },
+  )
   const output = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
   const first = await output.next()
   expect(new TextDecoder().decode(first.value as Uint8Array)).toBe('/m1/a:x\n')
@@ -98,17 +108,15 @@ it('releases a native pull that stalls while rg buffers its footer', async () =>
   }
   const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
   const [stream, io] = await runSearch(
-    'rg',
-    paths,
-    ['x'],
-    { stats: true },
-    file,
-    native,
-    '/',
-    undefined,
-    null,
-    false,
-    controller.signal,
+    { name: 'rg', paths, texts: ['x'], flags: { stats: true } },
+    {
+      dispatch: file,
+      runNative: native,
+      files: undefined,
+      cwd: '/',
+      utf8: false,
+      signal: controller.signal,
+    },
   )
   if (stream === null || stream instanceof Uint8Array) throw new Error('expected streaming search')
   const reading = stream[Symbol.asyncIterator]().next()

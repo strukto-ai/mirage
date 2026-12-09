@@ -15,7 +15,8 @@ import type { IdSource } from '../../../../utils/ids.ts'
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { isStdin, resolveSource } from '../../utils/stream.ts'
-import { IOResult, type ByteSource } from '../../../../io/types.ts'
+import { SharedInput, share } from '../../../../io/async_line_iterator.ts'
+import { IOResult, SizedInput, type ByteSource } from '../../../../io/types.ts'
 import { closeQuietly, OutputStream } from '../../../../io/stream.ts'
 import { awaitsAs, currentCaller, withCaller } from '../../../../context/session_context.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -105,30 +106,25 @@ export async function handleCrossMount(
   shell?: ShellFn,
 ): Promise<CrossResult> {
   try {
-    if (aggregate === null && (cmdName === 'grep' || cmdName === 'rg')) {
-      return await runSearch(
-        cmdName,
-        scopes,
-        textArgs,
-        flagKwargs,
-        dispatch,
-        runSingle,
-        cwd,
-        vfs,
-        stdin,
-        utf8Locale(sessionView?.snapshot()),
-        signal,
-      )
-    }
-    const native = runSingle
-    const input = resolveSource(stdin)
-    runSingle = (name, paths, texts, flags, options) =>
-      native(name, paths, texts, flags, {
+    const search = aggregate === null && (cmdName === 'grep' || cmdName === 'rg')
+    const input = !search
+      ? resolveSource(stdin)
+      : stdin instanceof SizedInput
+        ? new SharedInput(stdin, null, true, stdin.fstat, null, stdin.path)
+        : share(stdin)
+    const runNative: RunSingle = (name, paths, texts, flags, options) =>
+      runSingle(name, paths, texts, flags, {
         ...options,
         stdin: paths.some((p) => isStdin(p)) ? input : (options?.stdin ?? null),
       })
+    if (search) {
+      return await runSearch(
+        { name: cmdName, paths: scopes, texts: textArgs, flags: flagKwargs },
+        { dispatch, runNative, files: vfs, cwd, utf8: utf8Locale(sessionView?.snapshot()), signal },
+      )
+    }
     if (aggregate !== null) {
-      const results = await runOperands(runSingle, cmdName, scopes, textArgs, flagKwargs)
+      const results = await runOperands(runNative, cmdName, scopes, textArgs, flagKwargs)
       const body = aggregate(results.map((r) => [r.scope.virtual, r.data]))
       return [
         body,
@@ -141,7 +137,7 @@ export async function handleCrossMount(
         textArgs,
         flagKwargs,
         dispatch,
-        runSingle,
+        runNative,
         cwd,
         vfs,
         input,
@@ -161,7 +157,7 @@ export async function handleCrossMount(
           textArgs,
           flagKwargs,
           dispatch,
-          runSingle,
+          runNative,
           storageKey,
           vfs,
           sessionView,
@@ -177,9 +173,9 @@ export async function handleCrossMount(
       )
     }
     if (strategy === Strategy.STREAM) {
-      return await runStream(cmd, scopes, textArgs, flagKwargs, runSingle)
+      return await runStream(cmd, scopes, textArgs, flagKwargs, runNative)
     }
-    return await runFanout(cmd, scopes, textArgs, flagKwargs, runSingle)
+    return await runFanout(cmd, scopes, textArgs, flagKwargs, runNative)
   } catch (err) {
     // The command's own usage refusal (cmp's bad skip, an extra operand) is
     // its result, and the rest of the line runs, as the single-mount path

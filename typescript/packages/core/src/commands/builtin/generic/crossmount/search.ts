@@ -36,21 +36,12 @@ import { patternArg, compilePattern } from '../../grep_pattern.ts'
 import type { LineRegex } from '../../../../rs/regex.ts'
 import { dirAdmitted, fileAdmitted } from '../../grep_select.ts'
 import { isStdin } from '../../utils/stream.ts'
-import { SharedInput } from '../../../../io/async_line_iterator.ts'
 import { IncompatibleSearchGrammar } from '../../../errors.ts'
 import { BINARY_EXTENSIONS, getExtension } from '../../../../utils/filetype.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
-import {
-  DeviceInput,
-  DirectoryInput,
-  IOResult,
-  materialize,
-  SizedInput,
-  UnreadableInput,
-  type ByteSource,
-} from '../../../../io/types.ts'
+import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
 import { WalkBudget } from '../../utils/tree.ts'
@@ -68,6 +59,22 @@ import { fsErrorLine } from '../../../../errors/render.ts'
 import { byteView, encodeText } from '../../../../shell/bytes.ts'
 import type { Files } from '../../../../workspace/files.ts'
 
+export interface SearchRequest {
+  readonly name: 'grep' | 'rg'
+  readonly paths: readonly PathSpec[]
+  readonly texts: readonly string[]
+  readonly flags: Readonly<Record<string, FlagValue>>
+}
+
+export interface SearchContext {
+  readonly dispatch: DispatchFn
+  readonly runNative: RunSingle
+  readonly files: Files | undefined
+  readonly cwd: string
+  readonly utf8: boolean
+  readonly signal: AbortSignal | undefined
+}
+
 function admitGrep(flags: GrepFlags, path: PathSpec, stat: FileStat): boolean {
   if (stat.type === FileType.DIRECTORY) return dirAdmitted(path.virtual, flags.filters)
   return (
@@ -81,20 +88,13 @@ function admitGrep(flags: GrepFlags, path: PathSpec, stat: FileStat): boolean {
  * use its metadata walker, then delegate each selected file. Content
  * always stays with the registered handler. */
 export async function runSearch(
-  name: string,
-  paths: readonly PathSpec[],
-  texts: readonly string[],
-  bag: Record<string, FlagValue>,
-  dispatch: DispatchFn,
-  runSingle: RunSingle,
-  cwd: string,
-  vfs?: Files,
-  stdin: ByteSource | null = null,
-  utf8 = false,
-  signal?: AbortSignal,
+  request: SearchRequest,
+  context: SearchContext,
 ): Promise<CrossResult> {
+  const { name, paths, texts, flags } = request
+  const { dispatch, runNative, files, cwd, utf8, signal } = context
   const started = performance.now()
-  const view = new FlagView(bag, specOf(name))
+  const view = new FlagView(flags, specOf(name))
   const grep = name === 'grep' ? parseFlags(view) : null
   const rg = name === 'rg' ? parseRgFlags(view) : null
   const listing = rg === null ? null : rgTypeListing(rg)
@@ -104,8 +104,8 @@ export async function runSearch(
   // a file that could not be read is noted once, here.
   const notes: string[] = []
   const ignores = rg === null ? null : await ignoreRules(view, dispatch, notes)
-  const nested = paths.some((p) => (mountView(vfs)?.descendants(p.virtual).length ?? 0) > 0)
-  const linked = paths.some((p) => (linkView(vfs)?.subtree(p.virtual).length ?? 0) > 0)
+  const nested = paths.some((p) => (mountView(files)?.descendants(p.virtual).length ?? 0) > 0)
+  const linked = paths.some((p) => (linkView(files)?.subtree(p.virtual).length ?? 0) > 0)
   const planned =
     rg !== null &&
     (linked ||
@@ -140,29 +140,7 @@ export async function runSearch(
   const quiet = grep?.quiet ?? rg?.quiet ?? false
   // -q stops at the first match, but --stats and --json count every file.
   const stops = quiet && !(rg !== null && (rg.stats === true || rg.json === true))
-  const input =
-    stdin === null ||
-    stdin instanceof SharedInput ||
-    stdin instanceof DeviceInput ||
-    stdin instanceof DirectoryInput ||
-    stdin instanceof UnreadableInput
-      ? stdin
-      : stdin instanceof SizedInput
-        ? new SharedInput(stdin, null, true, stdin.fstat, null, stdin.path)
-        : new SharedInput(stdin)
-  const execute = (
-    cmd: string,
-    operands: PathSpec[],
-    words: string[],
-    bag: Record<string, FlagValue>,
-    scopeRoot: string | undefined,
-  ): Promise<CrossResult> =>
-    runSingle(cmd, operands, words, bag, {
-      stdin: operands.some((p) => isStdin(p)) ? input : null,
-      ...(signal === undefined ? {} : { signal }),
-      ...(scopeRoot !== undefined ? { scopeRoot } : {}),
-    })
-  const owners = paths.map((p) => mountView(vfs)?.rootOf(p.virtual))
+  const owners = paths.map((p) => mountView(files)?.rootOf(p.virtual))
   const walk = rg === null ? null : walkFilter(rg, undefined, ignores ?? undefined)
   const admit = (path: PathSpec, stat: FileStat): boolean => {
     if (grep !== null) return admitGrep(grep, path, stat)
@@ -184,7 +162,7 @@ export async function runSearch(
     if (planned && walk !== null) {
       const warnings: string[] = []
       const stopped = new Set<string>()
-      const mounts = mountView(vfs) ?? null
+      const mounts = mountView(files) ?? null
       const budgets = new Map(paths.map((p) => [p.virtual, new WalkBudget(p, mounts)]))
       const reported = new Set<string>()
       const listingFiles = rg.listFiles
@@ -204,7 +182,7 @@ export async function runSearch(
         }
         return false
       }
-      const links = linkView(vfs)
+      const links = linkView(files)
       const resolver = links === undefined ? null : new LinkResolver(links, dispatch, cwd)
       const found = haystacks(
         paths,
@@ -217,7 +195,7 @@ export async function runSearch(
         rg.oneFileSystem ? (mounts ?? null) : null,
         resolver,
         stopped,
-        ignoreReader(vfs),
+        ignoreReader(files),
       )
       if (rg.sort !== null && rg.sort !== 'none' && !(rg.sort === 'path' && !rg.sortReverse)) {
         const listed = []
@@ -266,11 +244,11 @@ export async function runSearch(
     }
     for (const path of paths) {
       if ((rg !== null || grep?.recursive) && !isStdin(path)) {
-        const top = vfs?.mountOf(path) ?? undefined
+        const top = files?.mountOf(path) ?? undefined
         for await (const scope of ownedScopes(
           path,
           dispatch,
-          vfs,
+          files,
           admit,
           false,
           grep?.dereference === true || rg?.follow === true,
@@ -281,7 +259,7 @@ export async function runSearch(
     }
   }
   const footed = rg !== null && (rg.stats === true || rg.json === true)
-  const separator = runSeparator(name, bag)
+  const separator = runSeparator(name, flags)
   // Each run says what the line says once, grep's warnings or rg's notes of
   // the ignore files it could not read; the line keeps one.
   const noted =
@@ -326,19 +304,22 @@ export async function runSearch(
           if (!quietly) said.push(encodeText(message))
           continue
         }
-        const local = grep === null ? labelFlags(bag) : { ...bag }
-        if (grep !== null) flagOccurrences(local).push(...flagOccurrences(bag))
+        const local = grep === null ? labelFlags(flags) : { ...flags }
+        if (grep !== null) flagOccurrences(local).push(...flagOccurrences(flags))
         if (grep !== null && filenameMode(view) === null) {
-          const owner = mountView(vfs)?.rootOf(scope.path.virtual)
+          const owner = mountView(files)?.rootOf(scope.path.virtual)
           const repeated = owners.filter((o) => o === owner).length > 1
           if (
             scope.stat?.type !== FileType.DIRECTORY ||
             repeated ||
-            (scope.walked && !mountView(vfs)?.isRoot(scope.path.virtual))
+            (scope.walked && !mountView(files)?.isRoot(scope.path.virtual))
           )
             local.with_filename = true
         }
-        const [out, run] = await execute(name, [scope.path], [...texts], local, scope.scopeRoot)
+        const [out, run] = await runNative(name, [scope.path], [...texts], local, {
+          ...(signal === undefined ? {} : { signal }),
+          ...(scope.scopeRoot === undefined ? {} : { scopeRoot: scope.scopeRoot }),
+        })
         try {
           let pieces: AsyncIterable<Uint8Array> = operandOutput(name, scope.path, out, run, signal)
           if (footed) {

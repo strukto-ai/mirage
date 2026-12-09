@@ -13,10 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import time
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
 from contextlib import aclosing
-from dataclasses import replace
-from typing import cast
+from dataclasses import dataclass, replace
+from typing import Literal, cast
 
 from mirage.commands.builtin.generic.crossmount.fanout.exit import (
     combined_exit,
@@ -77,13 +77,34 @@ from mirage.errors.render import fs_error_line
 from mirage.io import IOResult
 from mirage.io.cooperative import chunks as byte_chunks
 from mirage.io.stream import close_quietly
-from mirage.io.types import ByteSource, materialize
+from mirage.io.types import materialize
 from mirage.rs.regex import LineRegex
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.filetype import BINARY_EXTENSIONS, get_extension
 from mirage.workspace.files import Files
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SearchRequest:
+    """Prepared operands and occurrence-aware options for one search."""
+
+    name: Literal["grep", "rg"]
+    paths: Sequence[PathSpec]
+    texts: Sequence[str]
+    flags: Mapping[str, FlagValue]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SearchContext:
+    """Session files and native execution with standard input bound."""
+
+    dispatch: DispatchFn
+    run_native: RunSingle
+    files: Files | None
+    cwd: str
+    utf8: bool
 
 
 def _admit_grep(flags: GrepFlags, path: PathSpec, info: FileStat) -> bool:
@@ -100,16 +121,7 @@ def _admit_grep(flags: GrepFlags, path: PathSpec, info: FileStat) -> bool:
 
 
 async def run_search(
-    name: str,
-    paths: list[PathSpec],
-    texts: list[str],
-    flags: dict[str, FlagValue],
-    dispatch: DispatchFn,
-    run_single: RunSingle,
-    cwd: str,
-    vfs: Files | None = None,
-    stdin: ByteSource | None = None,
-    utf8: bool = False,
+    request: SearchRequest, context: SearchContext
 ) -> CrossResult:
     """Compose the registered search handlers, preserving operand order.
 
@@ -119,17 +131,17 @@ async def run_search(
     Content always stays with the registered handler.
 
     Args:
-        name (str): grep or rg.
-        paths (list[PathSpec]): Original operands, including repetitions.
-        texts (list[str]): Prepared pattern operands.
-        flags (dict[str, FlagValue]): Parsed options.
-        dispatch (DispatchFn): Workspace operations.
-        run_single (RunSingle): Full native command execution boundary.
-        cwd (str): Working directory.
-        vfs (Files | None): Namespace ownership and link facts.
-        stdin (ByteSource | None): Shared standard input, bound by the router.
-        utf8 (bool): the session runs under a UTF-8 locale.
+        request (SearchRequest): prepared search inputs, borrowed until the
+            output stream closes.
+        context (SearchContext): session-specific operations and settings.
     """
+    name = request.name
+    paths = request.paths
+    texts = request.texts
+    flags = request.flags
+    dispatch = context.dispatch
+    vfs = context.files
+    cwd = context.cwd
     links = link_view(vfs)
     mounts = mount_view(vfs)
     started = time.perf_counter()
@@ -172,12 +184,12 @@ async def run_search(
         pattern = pattern_arg(texts, view)
         if pattern is not None:
             matcher = compile_pattern(
-                byte_view(pattern, utf8),
+                byte_view(pattern, context.utf8),
                 grep.ignore_case,
                 grep.fixed_string,
                 grep.whole_word,
                 grep.syntax,
-                utf8,
+                context.utf8,
                 grep.line_regexp,
             )
     if rg is not None and not rg.list_files:
@@ -410,10 +422,10 @@ async def run_search(
                         )
                     ):
                         local["with_filename"] = True
-                out, run = await run_single(
+                out, run = await context.run_native(
                     name,
                     [scope.path],
-                    texts,
+                    list(texts),
                     local,
                     scope_root=scope.scope_root,
                 )
