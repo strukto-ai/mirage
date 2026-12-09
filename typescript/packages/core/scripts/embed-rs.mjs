@@ -96,9 +96,14 @@ async function compile(crate, name, build, small) {
   return shrink(path)
 }
 
-// After linking, so a Worker carrying every module stays within 64 MiB.
+// After linking, so a Worker carrying every module stays within 64 MiB. Uncapped,
+// one-caller inlining built a 612 KB function whose TurboFan tier-up took 270 MB (#2677).
 function shrink(source) {
-  return optimizeWasm(source, ['-Oz', '--enable-simd'])
+  return optimizeWasm(source, [
+    '-Oz',
+    '--enable-simd',
+    '--one-caller-inline-max-function-size=1000',
+  ])
 }
 
 // Write the files a module's `#mirage-*-wasm` import names.
