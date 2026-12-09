@@ -53,9 +53,7 @@ record every command. No mount needs FUSE here.
   <Step title="Add your services and their CLIs">
     ```yaml workspace.yaml
     mounts:
-      /:
-        vfs: ram
-        mode: write
+      /: { vfs: disk, mode: write, config: { root: /Users/me/work } }
       /s3:
         vfs: s3
         mode: read
