@@ -5,12 +5,8 @@ icon: /images/openai-logo.svg
 description: Give Codex your buckets, drives and service CLIs, first as a folder on disk over FUSE, then with every command it runs in a Mirage workspace over SSH.
 ---
 
-This guide connects Codex to your services in two steps. Start with a folder
-on disk that Codex reads like any other. Move to the workspace over SSH when
-Codex should also run service CLIs, under the workspace's profiles and
-command logs. The [Codex page](/home/agents/codex) has each setting in full.
-
-Install Mirage and [Codex](https://github.com/openai/codex):
+Connect Codex to your services, first as a folder, then over SSH. The
+[Codex page](/home/agents/codex) has every setting.
 
 <CodeGroup>
 ```bash uv
@@ -23,11 +19,9 @@ npm install -g @struktoai/mirage-cli
 
 ## Basic: your services as a folder
 
-When a service holds data, such as a bucket, a drive, a repository or a
-mailbox, mount it as a [VFS](/home/setup/vfs). Codex then reads it with the
-`ls`, `cat`, `grep` and `rg` it already knows. With `backend: fuse`, the
-mount is also a real folder on this computer. This needs a
-[FUSE driver](/home/setup/fuse):
+When a service holds data, such as a bucket, a drive or a mailbox, mount it as
+a [VFS](/home/setup/vfs). With `backend: fuse` and a
+[FUSE driver](/home/setup/fuse), it is a folder Codex reads like any other:
 
 ```yaml workspace.yaml
 mounts:
@@ -37,35 +31,23 @@ mounts:
     backend: fuse
     mountpoint: /Users/me/s3
     config:
-      bucket: ${AWS_S3_BUCKET}
-      region: ${AWS_DEFAULT_REGION}
-      aws_access_key_id: ${AWS_ACCESS_KEY_ID}
-      aws_secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+      bucket: my-bucket
+      region: us-east-1
 ```
-
-Export `AWS_S3_BUCKET`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY` first; [S3](/home/setup/s3#setup) shows how to get
-the keys.
 
 ```bash
 mirage workspace create workspace.yaml --id demo-fuse
 codex -C /Users/me/s3
 ```
 
-Codex reads the bucket like any folder. The folder keeps the mount's mode,
-so a `read` mount cannot be written. Other services mount the same way:
-Google Drive, Gmail, Notion, GitHub, Slack, Postgres and the rest of the
-[VFS list](/home/setup/vfs).
-
-A folder alone runs no service CLIs, and session profiles do not apply to it.
+Google Drive, Gmail, Notion, GitHub and the rest of the
+[VFS list](/home/setup/vfs) mount the same way.
 
 ## Deeper: Codex runs in the workspace over SSH
 
-With the workspace as Codex's exec-server environment, every command and
-patch Codex runs goes to the workspace. So Codex can run the workspace's
-CLIs, and profiles and [command logs](/home/infrastructure/command-logs)
-cover each command. No mount needs a FUSE folder, since nothing runs on this
-computer.
+Over SSH, every command and patch Codex runs goes to the workspace, so Codex
+can also run CLIs, and [command logs](/home/infrastructure/command-logs)
+record every command. No mount needs FUSE here.
 
 <Steps>
   <Step title="Add your services and their CLIs">
@@ -77,21 +59,24 @@ computer.
       /s3:
         vfs: s3
         mode: read
-        config:
-          bucket: ${AWS_S3_BUCKET}
-          region: ${AWS_DEFAULT_REGION}
-          aws_access_key_id: ${AWS_ACCESS_KEY_ID}
-          aws_secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+        config: { bucket: my-bucket, region: us-east-1 }
     clis:
       gh:
         cli: gh
         machine: in_process
         config:
           token: ${GITHUB_TOKEN}
+      issues:
+        cli: mcp
+        machine: in_process
+        config:
+          url: https://mcp.example.com/mcp
+          auth:
+            type: bearer
+            token: ${ISSUES_TOKEN}
     ```
 
-    Mirage has built-in CLIs for many services. Add each one under `clis:`
-    with its credentials:
+    Other built-in CLIs ([all of them](/home/setup/clis)):
 
     | Service | CLI |
     | --- | --- |
@@ -102,22 +87,12 @@ computer.
     | Notion, Linear, Airtable, Trello, HubSpot | [`ntn`](/home/setup/cli/ntn), [`linear`](/home/setup/cli/linear), [`airtable`](/home/setup/cli/airtable), [`trello`](/home/setup/cli/trello), [`hubspot`](/home/setup/cli/hubspot) |
     | Hugging Face, web search | [`hf`](/home/setup/cli/hf), [`tvly`](/home/setup/cli/tvly) |
     | Office files, PDFs | [`officecli`](/home/setup/cli/officecli), [`pdftotext`](/home/setup/cli/pdftotext) |
-
-    [CLIs](/home/setup/clis) lists them all. A service can have both a mount
-    and a CLI: read through the mount, and act (send, comment, open a pull
-    request) through the CLI.
   </Step>
   <Step title="Create the workspace">
-    Export `GITHUB_TOKEN` (see [gh](/home/setup/cli/gh)) and the AWS
-    variables, then:
-
     ```bash
+    export GITHUB_TOKEN=... ISSUES_TOKEN=...
     mirage workspace create workspace.yaml --id demo
     ```
-
-    To add a CLI later, stop the workspace (`mirage workspace stop demo`)
-    and create it again. Its `ram` mounts start empty, so copy out what you
-    need first.
   </Step>
   <Step title="Point Codex at the workspace">
     Turn on the daemon's [SSH server](/home/access/ssh#set-up), then:
@@ -131,15 +106,10 @@ computer.
     program = "ssh"
     args = ["-T", "-p", "2222", "demo@127.0.0.1", "-s", "codex-exec"]
     ```
-
-    ```bash
-    codex -C /
-    ```
   </Step>
   <Step title="Tell Codex what is there">
-    Write [VFS.md](/home/setup/vfs-md) (what each mount holds) and
-    [SKILL.md](/home/setup/cli/skill-md) (how to call each CLI) into the
-    workspace. Run these again after each create or start:
+    Write [VFS.md](/home/setup/vfs-md) and [SKILL.md](/home/setup/cli/skill-md)
+    after each create or start, and point Codex at them:
 
     ```bash
     mirage workspace vfs-md demo --path /VFS.md
@@ -147,51 +117,28 @@ computer.
     ```
 
     ```markdown ~/.codex/AGENTS.md
-    The services this task reaches are folders and shell commands in your
-    workspace. `/VFS.md` lists the folders and what each holds; `/SKILL.md` lists
-    each command and how to call it. Read them with `cat` before using a service.
+    `/VFS.md` lists the mounted services and `/SKILL.md` the commands for
+    them. Read both with `cat` before using a service.
+    ```
+  </Step>
+  <Step title="Start Codex">
+    ```bash
+    codex -C /
     ```
   </Step>
 </Steps>
 
 ## MCP and the workspace
 
-**A remote MCP server as a command.** With [`cli: mcp`](/home/setup/cli/mcp),
-a server's tools become subcommands in the workspace shell, which Codex runs
-over SSH. Their output can be piped or saved to a file, like any command's:
-
-```yaml workspace.yaml
-clis:
-  issues:
-    cli: mcp
-    machine: in_process
-    config:
-      url: https://mcp.example.com/mcp
-      auth:
-        type: bearer
-        token: ${ISSUES_TOKEN}
-```
-
-Add `issues` next to `gh` under `clis:`, export `ISSUES_TOKEN`, then stop
-and create the workspace again so it picks up the new CLI:
-
-```bash
-mirage workspace stop demo
-mirage workspace create workspace.yaml --id demo
-```
-
-Then, in the agent's shell:
+The `issues` CLI above is a remote MCP server turned into a command with
+[`cli: mcp`](/home/setup/cli/mcp), so its output pipes like any command's:
 
 ```bash
 issues search-issues '{"query": "login bug"}' | grep -i open > /open-login-bugs.txt
 ```
 
-**Mirage as Codex's MCP server.** To give Codex Mirage's tools without the
-SSH environment:
+To give Codex Mirage's own tools over MCP instead of the SSH environment:
 
 ```bash
 codex mcp add mirage -- mirage mcp -w demo
 ```
-
-An MCP server that runs as a local program stays in Codex's own MCP
-settings. Mirage's profiles, network rules and command logs do not cover it.

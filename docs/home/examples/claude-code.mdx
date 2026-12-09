@@ -5,13 +5,8 @@ icon: /images/claude-logo.svg
 description: Give Claude Code your buckets, drives and service CLIs, first as a folder on disk over FUSE, then with its Bash tool running in a Mirage workspace.
 ---
 
-This guide connects Claude Code to your services in two steps. Start with a
-folder on disk that Claude reads like any other. Move to the workspace shell
-when Claude should also run service CLIs, under the workspace's profiles and
-command logs. The [Claude Code page](/home/agents/claude-code) has each
-setting in full.
-
-Install Mirage and [Claude Code](https://docs.claude.com/en/docs/claude-code/setup):
+Connect Claude Code to your services, first as a folder, then through its
+shell. The [Claude Code page](/home/agents/claude-code) has every setting.
 
 <CodeGroup>
 ```bash uv
@@ -24,11 +19,9 @@ npm install -g @struktoai/mirage-cli
 
 ## Basic: your services as a folder
 
-When a service holds data, such as a bucket, a drive, a repository or a
-mailbox, mount it as a [VFS](/home/setup/vfs). Claude then reads it with the
-`ls`, `cat` and `grep` it already knows, and with its own Read and Grep tools.
-With `backend: fuse`, the mount is also a real folder on this computer. This
-needs a [FUSE driver](/home/setup/fuse):
+When a service holds data, such as a bucket, a drive or a mailbox, mount it as
+a [VFS](/home/setup/vfs). With `backend: fuse` and a
+[FUSE driver](/home/setup/fuse), it is a folder Claude reads like any other:
 
 ```yaml workspace.yaml
 mounts:
@@ -38,38 +31,27 @@ mounts:
     backend: fuse
     mountpoint: /Users/me/s3
     config:
-      bucket: ${AWS_S3_BUCKET}
-      region: ${AWS_DEFAULT_REGION}
-      aws_access_key_id: ${AWS_ACCESS_KEY_ID}
-      aws_secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+      bucket: my-bucket
+      region: us-east-1
 ```
-
-Export `AWS_S3_BUCKET`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY` first; [S3](/home/setup/s3#setup) shows how to get
-the keys.
 
 ```bash
 mirage workspace create workspace.yaml --id demo-fuse
 (cd /Users/me/s3 && claude)
 ```
 
-Claude reads the bucket with every tool it has. The folder
-keeps the mount's mode, so a `read` mount cannot be written. Other services
-mount the same way: Google Drive, Gmail, Notion, GitHub, Slack, Postgres and
-the rest of the [VFS list](/home/setup/vfs).
-
-A folder alone runs no service CLIs, and session profiles do not apply to it.
+Google Drive, Gmail, Notion, GitHub and the rest of the
+[VFS list](/home/setup/vfs) mount the same way.
 
 ## Deeper: Claude's Bash tool runs in the workspace
 
-With `mirage-bash` as Claude's shell, every command its Bash tool runs goes
-to the workspace. So Claude can run the workspace's CLIs, and profiles and
-[command logs](/home/infrastructure/command-logs) cover each command.
+With `mirage-bash` as Claude's shell, Claude can also run CLIs, and
+[command logs](/home/infrastructure/command-logs) record every command.
 
 <Steps>
   <Step title="Add the project, your services and their CLIs">
-    Claude's Read and Edit tools still work on this computer, so mount the
-    project and `/tmp` at their own paths:
+    Mount the project and `/tmp` at their own paths, so Claude's Read and
+    Edit tools see the same files:
 
     ```yaml workspace.yaml
     mounts:
@@ -80,21 +62,24 @@ to the workspace. So Claude can run the workspace's CLIs, and profiles and
         mode: read
         backend: fuse
         mountpoint: /Users/me/s3
-        config:
-          bucket: ${AWS_S3_BUCKET}
-          region: ${AWS_DEFAULT_REGION}
-          aws_access_key_id: ${AWS_ACCESS_KEY_ID}
-          aws_secret_access_key: ${AWS_SECRET_ACCESS_KEY}
+        config: { bucket: my-bucket, region: us-east-1 }
     clis:
       gh:
         cli: gh
         machine: in_process
         config:
           token: ${GITHUB_TOKEN}
+      issues:
+        cli: mcp
+        machine: in_process
+        config:
+          url: https://mcp.example.com/mcp
+          auth:
+            type: bearer
+            token: ${ISSUES_TOKEN}
     ```
 
-    Mirage has built-in CLIs for many services. Add each one under `clis:`
-    with its credentials:
+    Other built-in CLIs ([all of them](/home/setup/clis)):
 
     | Service | CLI |
     | --- | --- |
@@ -105,27 +90,18 @@ to the workspace. So Claude can run the workspace's CLIs, and profiles and
     | Notion, Linear, Airtable, Trello, HubSpot | [`ntn`](/home/setup/cli/ntn), [`linear`](/home/setup/cli/linear), [`airtable`](/home/setup/cli/airtable), [`trello`](/home/setup/cli/trello), [`hubspot`](/home/setup/cli/hubspot) |
     | Hugging Face, web search | [`hf`](/home/setup/cli/hf), [`tvly`](/home/setup/cli/tvly) |
     | Office files, PDFs | [`officecli`](/home/setup/cli/officecli), [`pdftotext`](/home/setup/cli/pdftotext) |
-
-    [CLIs](/home/setup/clis) lists them all. A service can have both a mount
-    and a CLI: read through the mount, and act (send, comment, open a pull
-    request) through the CLI.
   </Step>
   <Step title="Create the workspace">
-    Delete the basic workspace first, which unmounts `/Users/me/s3`, and
-    export `GITHUB_TOKEN` (see [gh](/home/setup/cli/gh)):
-
     ```bash
+    export GITHUB_TOKEN=... ISSUES_TOKEN=...
     mirage workspace delete demo-fuse
     mirage workspace create workspace.yaml --id demo
     ```
-
-    To add a CLI later, stop the workspace (`mirage workspace stop demo`)
-    and create it again.
   </Step>
   <Step title="Set Claude's shell">
-    In the project, `/Users/me/project`:
+    Use the path `command -v mirage-bash` prints:
 
-    ```json .claude/settings.json
+    ```json /Users/me/project/.claude/settings.json
     {
       "env": {
         "CLAUDE_CODE_SHELL": "/Users/me/.local/bin/mirage-bash",
@@ -133,28 +109,22 @@ to the workspace. So Claude can run the workspace's CLIs, and profiles and
       }
     }
     ```
-
-    Use the path `command -v mirage-bash` prints.
   </Step>
   <Step title="Tell Claude what is there">
-    Write [VFS.md](/home/setup/vfs-md) (what each mount holds) and
-    [SKILL.md](/home/setup/cli/skill-md) (how to call each CLI) into the
-    workspace. Run these again after each create or start:
+    Write [VFS.md](/home/setup/vfs-md) and [SKILL.md](/home/setup/cli/skill-md)
+    after each create or start, and point Claude at them:
 
     ```bash
     mirage workspace vfs-md demo --path /VFS.md
     mirage workspace skill-md demo --path /SKILL.md
     ```
 
-    ```markdown CLAUDE.md
-    The services this project reaches are folders and shell commands in the
-    Mirage workspace. `/VFS.md` lists the folders and what each holds; `/SKILL.md`
-    lists each command and how to call it. Read them with `cat` in Bash before
-    using a service.
+    ```markdown /Users/me/project/CLAUDE.md
+    `/VFS.md` lists the mounted services and `/SKILL.md` the commands for
+    them. Read both with `cat` before using a service.
     ```
-
-    Then start Claude in the project:
-
+  </Step>
+  <Step title="Start Claude">
     ```bash
     cd /Users/me/project && claude
     ```
@@ -163,42 +133,15 @@ to the workspace. So Claude can run the workspace's CLIs, and profiles and
 
 ## MCP and the workspace
 
-**A remote MCP server as a command.** With [`cli: mcp`](/home/setup/cli/mcp),
-a server's tools become subcommands in the workspace shell. Their output can
-be piped or saved to a file, like any command's:
-
-```yaml workspace.yaml
-clis:
-  issues:
-    cli: mcp
-    machine: in_process
-    config:
-      url: https://mcp.example.com/mcp
-      auth:
-        type: bearer
-        token: ${ISSUES_TOKEN}
-```
-
-Add `issues` next to `gh` under `clis:`, export `ISSUES_TOKEN`, then stop
-and create the workspace again so it picks up the new CLI:
-
-```bash
-mirage workspace stop demo
-mirage workspace create workspace.yaml --id demo
-```
-
-Then, in the agent's shell:
+The `issues` CLI above is a remote MCP server turned into a command with
+[`cli: mcp`](/home/setup/cli/mcp), so its output pipes like any command's:
 
 ```bash
 issues search-issues '{"query": "login bug"}' | grep -i open > /tmp/open-login-bugs.txt
 ```
 
-**Mirage as Claude's MCP server.** To give Claude Mirage's tools without
-changing its shell:
+To give Claude Mirage's own tools over MCP instead of changing its shell:
 
 ```bash
 claude mcp add mirage -- mirage mcp -w demo
 ```
-
-An MCP server that runs as a local program stays in Claude's own MCP
-settings. Mirage's profiles, network rules and command logs do not cover it.
