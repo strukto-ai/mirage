@@ -92,8 +92,8 @@ class OpenAPIConfig(BaseModel):
             the same name.
         auth (OpenAPIAuth | None): how requests authenticate; none for a
             public API.
-        flags (bool): each subcommand takes one option per argument
-            instead of one JSON object.
+        flags (bool): each subcommand takes one option per argument;
+            false takes one JSON object instead.
         unsupported (Literal["skip", "refuse"]): what a selected
             operation that cannot become a command does: ``skip`` leaves
             it out, ``refuse`` refuses the whole spec.
@@ -109,7 +109,7 @@ class OpenAPIConfig(BaseModel):
     operations: list[str] | None = None
     headers: dict[str, SecretStr] | None = None
     auth: OpenAPIAuth | None = None
-    flags: bool = False
+    flags: bool = True
     unsupported: Literal["skip", "refuse"] = "skip"
 
     @field_validator("headers")

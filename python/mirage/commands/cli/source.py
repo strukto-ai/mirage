@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 
 from mirage.commands.cli.constants import (
@@ -261,9 +262,10 @@ def _options_of(keys: Sequence[str], taken: set[str]) -> list[str]:
     """
     dashed = [f"--{slug(key)}" for key in keys]
     dests = [flag_kwarg_name(option) for option in dashed]
+    counts = Counter(dests)
     options = [
         option
-        if dest and dest not in taken and dests.count(dest) == 1
+        if dest and dest not in taken and counts[dest] == 1
         else f"--{key}"
         for key, option, dest in zip(keys, dashed, dests)
     ]

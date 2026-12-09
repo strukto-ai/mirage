@@ -15,7 +15,7 @@
 import json
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal
 from urllib.parse import unquote
 
@@ -100,6 +100,7 @@ def build_source(
     operations: Sequence[str] | None = None,
     base_url: str | None = None,
     unsupported: Literal["skip", "refuse"] = "skip",
+    check: Callable[[OpenAPIOperation], str | None] | None = None,
 ) -> OpenAPISource:
     """The operations of an OpenAPI 3 document as commands.
 
@@ -116,8 +117,12 @@ def build_source(
             own servers include it is not left out for naming them.
         unsupported (Literal["skip", "refuse"]): ``skip`` leaves out an
             operation that cannot become a command (no description,
-            servers of its own, a body or parameter the CLI cannot send)
-            and logs why; ``refuse`` refuses the spec over it.
+            servers of its own, a body or parameter the CLI cannot send,
+            or one ``check`` turns down) and logs why; ``refuse`` refuses
+            the spec over it.
+        check (Callable[[OpenAPIOperation], str | None] | None): why an
+            operation still cannot become a command, such as an input
+            with no option name of its own; None takes every one.
 
     Raises:
         OpenAPISpecError: not an OpenAPI 3 document, a selection that is
@@ -153,6 +158,8 @@ def build_source(
             document, base_url, name, path, method, item, op, budget
         )
         spent += MAX_SCHEMA_NODES - budget[0]
+        if isinstance(made, OpenAPIOperation) and check is not None:
+            made = check(made) or made
         if spent > MAX_SPEC_NODES:
             raise OpenAPISpecError(
                 f"the selected operations' schemas expand past "

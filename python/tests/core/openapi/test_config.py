@@ -129,8 +129,8 @@ def test_credentials_over_plain_http_to_a_local_host_are_kept(base_url):
     assert config.base_url == base_url
 
 
-def test_flags_is_off_unless_set_and_takes_only_a_boolean():
-    assert OpenAPIConfig(**BASE).flags is False
-    assert OpenAPIConfig(**BASE, flags=True).flags is True
+def test_flags_is_on_unless_set_and_takes_only_a_boolean():
+    assert OpenAPIConfig(**BASE).flags is True
+    assert OpenAPIConfig(**BASE, flags=False).flags is False
     with pytest.raises(ValidationError):
         OpenAPIConfig(**BASE, flags="maybe")

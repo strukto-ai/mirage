@@ -358,7 +358,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
   },
   mcp: (target) => {
     const url = env('MCP_URL')
-    const flags = target.cli_flags === true ? { flags: true } : {}
+    const flags = target.cli_flags === undefined ? {} : { flags: target.cli_flags }
     const auth =
       target.cli_door === 'yaml'
         ? { type: 'header', name: 'X-Api-Key', token: 'integ-token' }

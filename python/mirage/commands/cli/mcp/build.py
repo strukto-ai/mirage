@@ -57,16 +57,16 @@ def check_names(tools: Sequence[MCPTool]) -> None:
 
 
 def leaf(
-    tool: MCPTool, flags: bool = False
+    tool: MCPTool, flags: bool = True
 ) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
     """One tool's subcommand: its first line, the rest and its schema,
-    taking one JSON object, or with ``flags`` one option per argument
-    unless its schema is composed; and its options, None for the JSON
+    taking one option per argument unless its schema is composed, or
+    without ``flags`` one JSON object; and its options, None for the JSON
     object.
 
     Args:
         tool (MCPTool): the tool.
-        flags (bool): take options instead of one JSON object.
+        flags (bool): take options; false takes one JSON object.
 
     Raises:
         MCPToolsError: an argument has no usable option name.

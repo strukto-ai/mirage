@@ -2209,7 +2209,7 @@ async def test_an_openapi_entry_builds_from_its_url():
             **cfg.to_workspace_kwargs(source_clis=await build_source_clis(cfg))
         )
         try:
-            result = await ws.shell("""items list-items '{"limit": 1}'""")
+            result = await ws.shell("items list-items --limit 1")
         finally:
             await ws.close()
     assert result.exit_code == 0

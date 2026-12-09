@@ -40,13 +40,26 @@ async function refusal(run: () => Promise<unknown>): Promise<string> {
 }
 
 describe('buildCli', () => {
-  it('makes each operation a leaf with its schema', () => {
+  it('makes each operation a leaf taking its options', () => {
     const cli = buildCli(buildSource(SPEC))
     expect(cli.spec.name).toBe('openapi')
     expect(cli.spec.description).toBe(TITLE)
     const leaves = new Map(cli.spec.subcommands.map((leaf) => [leaf.name, leaf]))
     expect([...leaves.keys()]).toEqual(['list-items', 'create-item', 'replace-item'])
     expect(leaves.get('create-item')?.description).toBe('Create an item.')
+    expect(
+      [...leaves.values()].every((leaf) =>
+        leaf.arguments.every((argument) => argument.names[0]?.startsWith('--') === true),
+      ),
+    ).toBe(true)
+    expect(cli.spec.epilog).toBe(
+      'Each subcommand takes its arguments as flags; its --help lists them.',
+    )
+  })
+
+  it('makes each operation a leaf taking one JSON object with its schema without flags', () => {
+    const cli = buildCli({ ...buildSource(SPEC), flags: false })
+    const leaves = new Map(cli.spec.subcommands.map((leaf) => [leaf.name, leaf]))
     expect(
       leaves.get('create-item')?.epilog?.startsWith('Stores it.\n\nJSON arguments (schema):\n'),
     ).toBe(true)
@@ -115,6 +128,36 @@ describe('openapiCli', () => {
     expect(await refusal(() => openapiCli(config, document))).toBe(message)
   })
 
+  it.each([
+    [{}, ['list-items']],
+    [{ flags: false }, ['list-items', 'search-items']],
+    [
+      { unsupported: 'refuse' },
+      "operations that cannot become commands: search-items (property 'help' has no option name of its own)",
+    ],
+  ])(
+    'takes an input with no option name as unsupported under flags (%j)',
+    async (setting, outcome) => {
+      const helpQuery = { name: 'help', in: 'query', schema: { type: 'string' } }
+      const document = {
+        openapi: '3.0.0',
+        paths: {
+          '/items': { get: { operationId: 'listItems', description: 'l' } },
+          '/search': {
+            get: { operationId: 'searchItems', description: 's', parameters: [helpQuery] },
+          },
+        },
+      }
+      const config = { spec: './m.json', base_url: 'http://x', ...setting }
+      if (Array.isArray(outcome)) {
+        const cli = await openapiCli(config, document)
+        expect(cli.spec.subcommands.map((leaf) => leaf.name)).toEqual(outcome)
+        return
+      }
+      expect(await refusal(() => openapiCli(config, document))).toBe(outcome)
+    },
+  )
+
   it('uses a given document as is', async () => {
     const cli = await openapiCli(
       { spec: './items.yaml', base_url: 'http://x', operations: ['listItems'] },
@@ -154,7 +197,9 @@ describe('openapiCli', () => {
       type: 'string',
       description: 'n'.repeat(20000),
     }
-    const leaf = buildCli(buildSource(spec)).spec.subcommands.find((l) => l.name === 'create-item')
+    const leaf = buildCli({ ...buildSource(spec), flags: false }).spec.subcommands.find(
+      (l) => l.name === 'create-item',
+    )
     expect(leaf?.epilog?.includes('JSON arguments (schema, cut at 16384 of ')).toBe(true)
     expect((leaf?.epilog?.length ?? 0) < 16384 + 200).toBe(true)
   })

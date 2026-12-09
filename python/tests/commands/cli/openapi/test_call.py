@@ -207,9 +207,7 @@ async def test_a_query_auth_key_never_reaches_stderr_or_the_log(path, caplog):
         ws = Workspace({"/data": RAMVFS()})
         ws.register_cli("items", await openapi_cli(config), config)
         try:
-            result = await ws.shell(
-                f"""items replace-item '{{"id__path": "{path}"}}'"""
-            )
+            result = await ws.shell(f"items replace-item --id-path {path}")
         finally:
             await ws.close()
     assert [seen["query"] for seen in fake.requests] == [f"api_key={SECRET}"]

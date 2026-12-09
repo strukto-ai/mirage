@@ -349,7 +349,7 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
                     )
                     for tool in source[MCPKey.TOOLS]
                 ),
-                flags=source.get(MCPKey.FLAGS) is True,
+                flags=source.get(MCPKey.FLAGS) is not False,
             )
         )
     described = entry.get(CLIKey.OPENAPI)
@@ -373,7 +373,7 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
                     )
                     for op in described[OpenAPIKey.OPERATIONS]
                 ),
-                flags=described.get(OpenAPIKey.FLAGS) is True,
+                flags=described.get(OpenAPIKey.FLAGS) is not False,
             )
         )
     script = entry.get(CLIKey.SCRIPT)

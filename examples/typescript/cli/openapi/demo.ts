@@ -43,11 +43,11 @@ const CONFIG = {
 const LINES = [
   'github --help',
   'github licenses-get --help',
-  `github licenses-get '{"license": "mit"}' | jq -c "{key, name, spdx_id}"`,
-  `github licenses-get-all-commonly-used '{"per_page": 3}' | jq -r '.[].key'`,
+  'github licenses-get --license mit | jq -c "{key, name, spdx_id}"',
+  "github licenses-get-all-commonly-used --per-page 3 | jq -r '.[].key'",
   'github meta-get-zen',
-  `github licenses-get '{"license": "no-such-license"}'`,
-  `github licenses-get '{"nope": 1}'`,
+  'github licenses-get --license no-such-license',
+  'github licenses-get --nope 1',
 ]
 
 async function run(ws: Workspace, line: string): Promise<void> {
