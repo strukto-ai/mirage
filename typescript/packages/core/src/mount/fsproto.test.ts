@@ -927,6 +927,26 @@ describe('FsprotoServer under sync: never', () => {
     await close()
   })
 
+  it('lets a marker stand in a subtree a show reopens', async () => {
+    const { ws, end, close } = await servedNever()
+    ws.getSession('agent').visibility = {
+      ...DEFAULT_VISIBILITY,
+      paths: { paths: ['/notes/private'] },
+      shown: { entries: [{ path: '/notes/private/public', mode: MountMode.WRITE }] },
+    }
+    const epoch = await helloBind(end)
+    for (const [path, errno] of [
+      ['/notes/private/public/f.txt', undefined],
+      ['/notes/private/public', undefined],
+      ['/notes/private/other.txt', 'EROFS'],
+      ['/notes/private', 'EROFS'],
+    ] as const) {
+      const marked = await end.call({ op: 'dirty', epoch, paths: [path] })
+      expect(marked.head.errno, path).toBe(errno)
+    }
+    await close()
+  })
+
   it('counts a layer the host never heard of as changed at its root', async () => {
     const { ws, end, close } = await servedNever()
     const epoch = await helloBind(end, true)

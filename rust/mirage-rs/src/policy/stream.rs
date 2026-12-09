@@ -35,6 +35,9 @@ enum Request {
     HidesIntersect {
         path: Text,
     },
+    HiddenWithin {
+        path: Text,
+    },
     VarHidden {
         name: Text,
     },
@@ -180,6 +183,7 @@ impl Policy {
             Request::PathVisible { path } => reply(out, vis.path_visible(&path)),
             Request::MoveReveals { src, dst } => reply(out, vis.move_reveals(&src, &dst)),
             Request::HidesIntersect { path } => reply(out, vis.hides_intersect(&path)),
+            Request::HiddenWithin { path } => reply(out, vis.hidden_within(&path)),
             Request::VarHidden { name } => reply(out, vis.var_hidden(&name)),
             Request::LinkTraceHidden { trace } => reply(out, vis.link_trace_hidden(&trace)),
             Request::VisibleLinks { candidates } => reply(out, vis.visible_links(&candidates)),

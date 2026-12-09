@@ -1067,6 +1067,30 @@ async def test_no_marker_stands_over_a_path_the_session_cannot_see(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_marker_stands_in_a_subtree_a_show_reopens(tmp_path):
+    ws, server, end, serving = await served_never(tmp_path)
+    ws.get_session("agent").visibility = Visibility(
+        paths=HiddenPaths(paths=("/notes/private",)),
+        shown=ShownPaths(
+            entries=(ShowEntry("/notes/private/public", MountMode.WRITE),)
+        ),
+    )
+    epoch = await _hello_bind(end)
+    for path, errno_ in (
+        ("/notes/private/public/f.txt", None),
+        ("/notes/private/public", None),
+        ("/notes/private/other.txt", "EROFS"),
+        ("/notes/private", "EROFS"),
+    ):
+        marked = await end.call(
+            {"op": "dirty", "epoch": epoch, "paths": [path]}
+        )
+        assert marked.head.get("errno") == errno_, path
+    await end.end(serving)
+    await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_layer_the_host_never_heard_of_counts_as_changed_at_its_root(
     tmp_path,
 ):
