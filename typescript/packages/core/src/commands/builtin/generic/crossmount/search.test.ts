@@ -253,6 +253,49 @@ it('admits a followed grep link by its original path', async () => {
   }
 })
 
+it.each([
+  ['grep', '-R'],
+  ['rg', '-L --sort path'],
+] as const)('charges each followed mount under its %s operand', async (name, follow) => {
+  const ws = new Workspace(
+    { '/a': new RAMVFS(), '/b': new RAMVFS(), '/c': new RAMVFS() },
+    { mode: MountMode.WRITE, commandLimits: { [name]: new Limit({ walkLimit: 1 }) } },
+  )
+  const builtin = generic(name)
+  try {
+    if (name === 'grep') {
+      for (const mount of ['/b', '/c']) {
+        ws.mount(mount).registerCommands(
+          registerCommand({
+            name,
+            spec: builtin.spec,
+            vfs: null,
+            filetype: '.txt',
+            fn: builtin.fn,
+          }),
+        )
+      }
+    }
+    const setup = await ws.shell(
+      'mkdir /a/dir /b/source /c/source; ' +
+        'echo match > /a/dir/00-first.txt; echo match > /a/dir/01-over.txt; ' +
+        'echo match > /b/source/first.txt; echo match > /b/source/over.txt; ' +
+        'echo match > /c/source/first.txt; ' +
+        'ln -s /b/source /a/dir/b; ln -s /c/source /a/dir/c',
+    )
+    expect(setup.exitCode).toBe(0)
+    const result = await ws.shell(`${name} ${follow} match /a/dir /a/dir/01-over.txt`)
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      2,
+      '/a/dir/00-first.txt:match\n/a/dir/b/first.txt:match\n' +
+        '/a/dir/c/first.txt:match\n/a/dir/01-over.txt:match\n',
+      `${name}: /a/dir: stopped after 1 files (walk_limit); narrow the path\n`,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
 it.each([false, true])(
   'applies path rules inside a followed grep directory (split %s)',
   async (splitScope) => {

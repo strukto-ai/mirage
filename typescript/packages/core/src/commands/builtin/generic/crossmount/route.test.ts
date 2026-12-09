@@ -43,7 +43,9 @@ it('binds repeated search stdin operands to one cursor and keeps descriptor meta
     '/source',
   )
   const given: Uint8Array[] = []
+  const delegated: string[] = []
   const native: RunSingle = async (_name, paths, _texts, _flags, opts) => {
+    delegated.push(...paths.map((path) => path.rawPath))
     const stdin = opts?.stdin ?? null
     const path = paths[0]
     if (path !== undefined && isStdin(path)) {
@@ -66,6 +68,7 @@ it('binds repeated search stdin operands to one cursor and keeps descriptor meta
     input,
   )
   await materialize(out)
+  expect(delegated).toEqual(['-', '/ram/log', '-'])
   expect(readers).toBe(1)
   expect(given.map(decode)).toEqual(['hit\n', ''])
 })

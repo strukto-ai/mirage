@@ -99,6 +99,7 @@ export class WalkFilter {
  * cannot read.
  */
 export interface Haystack {
+  operandIndex?: number | undefined
   virtual: string
   shown: string
   stat: FileStat | null
@@ -308,6 +309,7 @@ export async function* walkHaystacks(
   parallel = false,
   ignore: { readonly sources: IgnoreSources; readonly reader: IgnoreReader } | null = null,
   notes: string[] | null = null,
+  operandIndex?: number,
 ): AsyncGenerator<Haystack> {
   const walker = new Walker(
     readdirFn,
@@ -323,6 +325,7 @@ export async function* walkHaystacks(
     parallel,
     ignore?.reader ?? null,
     notes,
+    operandIndex,
   )
   const stack = ignore === null ? null : await rootStack(root, ignore.sources, ignore.reader)
   if (stack !== null) {
@@ -352,6 +355,7 @@ class Walker {
     readonly reader: IgnoreReader | null = null,
     // Collects a walked directory's ignore-file lines that do not compile.
     readonly notes: string[] | null = null,
+    readonly operandIndex?: number,
   ) {}
 
   // `stack` with `here`'s own ignore files on top, read when its listing
@@ -467,7 +471,14 @@ class Walker {
           )
         }
       } else if (s.type === FileType.FILE && this.walk.admitsFile(candidate, name, s, files)) {
-        yield { virtual: child, shown, stat: s, spec: null, resolver }
+        yield {
+          virtual: child,
+          shown,
+          stat: s,
+          spec: null,
+          resolver,
+          operandIndex: this.operandIndex,
+        }
       }
     }
   }
@@ -524,7 +535,14 @@ class Walker {
         )
       }
     } else if (s.type === FileType.FILE && this.walk.admitsFile(candidate, name, s, files)) {
-      yield { virtual: target, shown, stat: s, spec: null, resolver }
+      yield {
+        virtual: target,
+        shown,
+        stat: s,
+        spec: null,
+        resolver,
+        operandIndex: this.operandIndex,
+      }
     }
   }
 }

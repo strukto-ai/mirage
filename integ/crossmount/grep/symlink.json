@@ -38,7 +38,7 @@
     {
       "id": "xm_grep_followed_link_filters",
       "seq": 70601,
-      "command": "mkdir /data/grep-link-filters && printf 'hit txt alias\n' > /data2/grep-filter-target.dat && printf 'hit dat alias\n' > /data2/grep-filter-target.txt && ln -s /data2/grep-filter-target.dat /data/grep-link-filters/alias.txt && ln -s /data2/grep-filter-target.txt /data/grep-link-filters/alias.dat && grep -RH --include='*.txt' hit /data/grep-link-filters && grep -RH --exclude='*.txt' hit /data/grep-link-filters && rm -r /data/grep-link-filters && rm /data2/grep-filter-target.{dat,txt}",
+      "command": "mkdir /data/grep-link-filters && printf 'seed\n' > /data/grep-link-filters/seed.txt && printf 'hit txt alias\n' > /data2/grep-filter-target.dat && printf 'hit dat alias\n' > /data2/grep-filter-target.txt && ln -s /data2/grep-filter-target.dat /data/grep-link-filters/alias.txt && ln -s /data2/grep-filter-target.txt /data/grep-link-filters/alias.dat && grep -RH --include='*.txt' hit /data/grep-link-filters && grep -RH --exclude='*.txt' hit /data/grep-link-filters && rm -r /data/grep-link-filters && rm /data2/grep-filter-target.{dat,txt}",
       "expect": {
         "exit": 0,
         "stdout": "/data/grep-link-filters/alias.txt:hit txt alias\n/data/grep-link-filters/alias.dat:hit dat alias\n",

@@ -1187,7 +1187,7 @@
       "targets": [
         "ram-nested"
       ],
-      "command": "mkdir -p /data/rgn /data/inner/rgn && printf 'rgnest a\\n' > /data/rgn/a.txt && printf 'rgnest b\\n' > /data/inner/rgn/b.log && printf 'rgnest top\\n' > /data/rgnest.txt && printf '*.txt\\n' > /data/rgn/rules && rg --ignore-file /data/rgn/rules rgnest /data; rg --ignore-file /data/rgn/missing rgnest /data/rgn /data/inner/rgn; rm -rf /data/rgn /data/inner/rgn /data/rgnest.txt",
+      "command": "mkdir -p /data/rgn /data/inner/rgn && printf 'rgnest a\\n' > /data/rgn/a.txt && printf 'rgnest b\\n' > /data/inner/rgn/b.log && printf 'rgnest top\\n' > /data/rgnest.txt && printf '*.txt\\n' > /ghost/deep/rgn-rules && rg --ignore-file /ghost/deep/rgn-rules rgnest /data; rg --ignore-file /data/rgn/missing rgnest /data/rgn /data/inner/rgn; rm -rf /data/rgn /data/inner/rgn /data/rgnest.txt /ghost/deep/rgn-rules",
       "expect": {
         "exit": 0,
         "stdout": "/data/inner/rgn/b.log:rgnest b\n/data/rgn/a.txt:rgnest a\n/data/inner/rgn/b.log:rgnest b\n",

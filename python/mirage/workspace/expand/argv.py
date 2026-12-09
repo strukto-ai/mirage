@@ -339,9 +339,15 @@ async def expand_argv(
     if target_groups:
         confirmed: list[str | PathSpec] = []
         for index, item in enumerate(classified):
+            base = (
+                word_bases[index - 1]
+                if word_bases is not None and 0 < index <= len(word_bases)
+                else None
+            )
             group = (
                 target_groups.get(index - consumed)
                 if isinstance(item, PathSpec)
+                and (base is None or base == session.cwd)
                 else None
             )
             if isinstance(group, DiscardSignal):

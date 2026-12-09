@@ -28,6 +28,7 @@ from mirage.commands.builtin.generic.crossmount.fanout.exit import (
     combined_exit,
 )
 from mirage.commands.builtin.generic.crossmount.scopes import (
+    crosses_owners,
     owned_scopes,
 )
 from mirage.commands.builtin.generic.crossmount.types import (
@@ -244,33 +245,28 @@ async def run_search(
         assert rg is not None and walk is not None
         warnings: list[str] = []
         stopped: set[str] = set()
-        budgets = {
-            p.virtual: shared_budget or WalkBudget(p, mounts) for p in roots
-        }
+        budgets = [shared_budget or WalkBudget(p, mounts) for p in roots]
         reported: set[str] = set()
 
         def charged(h: Haystack) -> bool:
             # The plan hands each file over alone, which no search
             # narrows, so each file counts here against the mount
             # serving it; a listing reads none.
-            if h.spec is not None or rg.list_files:
+            if h.operand_index is None or rg.list_files:
                 return True
-            root = next(
-                (
-                    p
-                    for p in roots
-                    if h.virtual.startswith(p.virtual.rstrip("/") + "/")
-                ),
-                None,
-            )
-            if root is None:
-                return True
-            budget = budgets[root.virtual]
+            root = roots[h.operand_index]
+            budget = budgets[h.operand_index]
+            before = len(budget.stopped)
             if budget.spend(h.virtual):
                 return True
-            if not budget.opens(root.virtual):
+            if len(budget.stopped) == before:
+                return False
+            if (
+                not crosses_owners(root.virtual, vfs, rg.follow)
+                and sum(p.virtual == root.virtual for p in roots) == 1
+            ):
                 stopped.add(root.virtual)
-            for line in budget.stopped:
+            for line in budget.stopped[before:]:
                 if line not in reported:
                     reported.add(line)
                     warnings.append(f"rg: {line}")
@@ -357,35 +353,25 @@ async def run_search(
                     split_directory=requires_files
                     if grep is not None
                     else None,
+                    budget=budget if grep is not None else None,
                 )
             ) as owned:
                 async for scope in owned:
                     info = scope.stat
                     target = scope.resolve_hint or scope.path
                     if (
-                        requires_files is not None
+                        rg is not None
                         and info is not None
+                        and info.type == FileType.DIRECTORY
+                        and requires_files is not None
                         and requires_files(target.virtual)
                     ):
-                        if rg is not None and info.type == FileType.DIRECTORY:
-                            async with aclosing(
-                                planned_scopes((scope.path,), budget, top)
-                            ) as discovered:
-                                async for file in discovered:
-                                    yield replace(file, scope_root=top)
-                            continue
-                        if (
-                            grep is not None
-                            and scope.walked
-                            and info.type == FileType.FILE
-                        ):
-                            before = len(budget.stopped)
-                            if not budget.spend(target.virtual):
-                                for line in budget.stopped[before:]:
-                                    yield OwnedScope(
-                                        path, diagnostic=f"grep: {line}\n"
-                                    )
-                                continue
+                        async with aclosing(
+                            planned_scopes((scope.path,), budget, top)
+                        ) as discovered:
+                            async for file in discovered:
+                                yield replace(file, scope_root=top)
+                        continue
                     yield replace(scope, scope_root=top)
 
     footed = rg is not None and (rg.stats or rg.json)

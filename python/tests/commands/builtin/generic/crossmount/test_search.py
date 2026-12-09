@@ -112,10 +112,23 @@ async def test_cancellation_during_footer_buffering_closes_the_active_run():
     )
     async with aclosing(stream) as output:
         pull = asyncio.create_task(anext(output))
-        await waiting.wait()
-        pull.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await pull
+        gate = asyncio.create_task(waiting.wait())
+        try:
+            done, _ = await asyncio.wait(
+                (pull, gate), timeout=5, return_when=asyncio.FIRST_COMPLETED
+            )
+            assert done, "search did not reach the footer buffering gate"
+            if pull in done:
+                await pull
+                pytest.fail("search yielded before buffering its footer")
+            pull.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pull
+        finally:
+            for task in (pull, gate):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(pull, gate, return_exceptions=True)
     assert started == closed == ["/m1/a"]
     assert io.stderr == b"rg: /m1/c: Permission denied\n"
     assert io.exit_code == 2
@@ -349,6 +362,55 @@ async def test_rg_message_flags_for_native_errors(
             status,
             b"/b/file:match\n",
             message,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "follow"), [("grep", "-R"), ("rg", "-L --sort path")]
+)
+async def test_search_charges_each_followed_mount_under_its_operand(
+    name, follow
+):
+    ws = Workspace(
+        {"/a": RAMVFS(), "/b": RAMVFS(), "/c": RAMVFS()},
+        mode=MountMode.WRITE,
+        command_limits={name: Limit(walk_limit=1)},
+    )
+    builtin = generic(name)
+    try:
+        if name == "grep":
+            for mount in ("/b", "/c"):
+                ws.mount(mount).register(
+                    Command(
+                        name,
+                        spec=builtin.spec,
+                        vfs=None,
+                        filetype=".txt",
+                        fn=builtin.fn,
+                    )
+                )
+        setup = await ws.shell(
+            "mkdir /a/dir /b/source /c/source; "
+            "echo match > /a/dir/00-first.txt; echo match > /a/dir/01-over.txt; "
+            "echo match > /b/source/first.txt; echo match > /b/source/over.txt; "
+            "echo match > /c/source/first.txt; "
+            "ln -s /b/source /a/dir/b; ln -s /c/source /a/dir/c"
+        )
+        assert setup.exit_code == 0
+        result = await ws.shell(
+            f"{name} {follow} match /a/dir /a/dir/01-over.txt"
+        )
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            b"/a/dir/00-first.txt:match\n/a/dir/b/first.txt:match\n"
+            b"/a/dir/c/first.txt:match\n/a/dir/01-over.txt:match\n",
+            (
+                f"{name}: /a/dir: stopped after 1 files (walk_limit); "
+                "narrow the path\n"
+            ).encode(),
         )
     finally:
         await ws.close()

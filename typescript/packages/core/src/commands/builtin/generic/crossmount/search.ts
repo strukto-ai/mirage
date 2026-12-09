@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { combinedExit } from './fanout/exit.ts'
-import { ownedScopes } from './scopes.ts'
+import { crossesOwners, ownedScopes } from './scopes.ts'
 import type { CrossResult, RunSingle, OwnedScope } from './types.ts'
 import { operandOutput, runSeparator } from './utils.ts'
 import { filenameMode, lineWarnings, parseFlags } from '../grep.ts'
@@ -45,7 +45,6 @@ import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
 import { WalkBudget } from '../../utils/tree.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
 import { walkErrorLine, type Haystack } from '../../rg_scan.ts'
 import { Totals, splitFooter, type RgFlags } from '../../rg_search.ts'
 import { formatTotals, openRg } from '../../rg_stream.ts'
@@ -168,21 +167,26 @@ export async function runSearch(
     const warnings: string[] = []
     const stopped = new Set<string>()
     const mounts = mountView(files) ?? null
-    const budgets = new Map(
-      roots.map((p) => [p.virtual, sharedBudget ?? new WalkBudget(p, mounts)]),
-    )
+    const budgets = roots.map((p) => sharedBudget ?? new WalkBudget(p, mounts))
     const reported = new Set<string>()
     const listingFiles = rg.listFiles
     // The plan hands each file over alone, which no search narrows, so
     // each file counts here against the mount serving it; a listing reads
     // none.
     const charged = (h: Haystack): boolean => {
-      if (h.spec !== null || listingFiles) return true
-      const top = roots.find((p) => h.virtual.startsWith(`${rstripSlash(p.virtual)}/`))
-      const budget = top === undefined ? undefined : budgets.get(top.virtual)
-      if (top === undefined || budget === undefined || budget.spend(h.virtual)) return true
-      if (!budget.opens(top.virtual)) stopped.add(top.virtual)
-      for (const line of budget.stopped) {
+      if (h.operandIndex === undefined || listingFiles) return true
+      const top = roots[h.operandIndex]
+      const budget = budgets[h.operandIndex]
+      if (top === undefined || budget === undefined) return true
+      const before = budget.stopped.length
+      if (budget.spend(h.virtual)) return true
+      if (budget.stopped.length === before) return false
+      if (
+        !crossesOwners(top.virtual, files, rg.follow) &&
+        roots.filter((p) => p.virtual === top.virtual).length === 1
+      )
+        stopped.add(top.virtual)
+      for (const line of budget.stopped.slice(before)) {
         if (reported.has(line)) continue
         reported.add(line)
         warnings.push(`rg: ${line}`)
@@ -270,24 +274,18 @@ export async function runSearch(
         grep?.dereference === true,
         [],
         grep === null ? undefined : requiresFiles,
+        grep === null ? undefined : budget,
       )) {
         const target = scope.resolveHint ?? scope.path
-        if (scope.stat !== undefined && requiresFiles?.(target.virtual) === true) {
-          if (rg !== null && scope.stat.type === FileType.DIRECTORY) {
-            for await (const file of plannedScopes([scope.path], budget, top)) {
-              yield top === undefined ? file : { ...file, scopeRoot: top }
-            }
-            continue
+        if (
+          rg !== null &&
+          scope.stat?.type === FileType.DIRECTORY &&
+          requiresFiles?.(target.virtual) === true
+        ) {
+          for await (const file of plannedScopes([scope.path], budget, top)) {
+            yield top === undefined ? file : { ...file, scopeRoot: top }
           }
-          if (grep !== null && scope.walked && scope.stat.type === FileType.FILE) {
-            const before = budget.stopped.length
-            if (!budget.spend(target.virtual)) {
-              for (const line of budget.stopped.slice(before)) {
-                yield { path, walked: false, diagnostic: `grep: ${line}\n` }
-              }
-              continue
-            }
-          }
+          continue
         }
         yield top === undefined ? scope : { ...scope, scopeRoot: top }
       }

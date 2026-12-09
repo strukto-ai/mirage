@@ -1240,6 +1240,7 @@ async def haystacks(
             parallel,
             ignore,
             notes=notes,
+            operand_index=index,
         )
         try:
             async for hit in walked:

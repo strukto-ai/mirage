@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable
 
 import pytest
@@ -421,6 +422,117 @@ async def test_private_search_option_has_no_builtin_traversal_policy():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("private_destination", [False, True])
+async def test_search_uses_target_followed_after_admission(
+    private_destination,
+):
+    admitted = asyncio.Event()
+    retargeted = asyncio.Event()
+
+    class Retarget(Policy):
+        async def pre_command(self, ctx: CommandContext) -> None:
+            if ctx.command == "grep":
+                admitted.set()
+                await retargeted.wait()
+
+    ws = Workspace(
+        {"/a": RAMVFS(), "/b": RAMVFS()},
+        mode=MountMode.WRITE,
+        policies=[Retarget()],
+    )
+    try:
+        ws.create_session("retarget")
+        result = await ws.shell(
+            "touch /a/file /b/file && ln -s /a/file /a/alias"
+        )
+        assert result.exit_code == 0
+
+        async def native(accessor, paths, texts, ctx):
+            return f"{paths[0].virtual}\n".encode(), IOResult()
+
+        ws.mount("/a/").register(
+            Command(
+                "grep",
+                spec=SPECS["grep"],
+                vfs=None,
+                filetype=None,
+                fn=echo_command,
+            )
+        )
+        ws.mount("/b/").register(
+            Command(
+                "grep",
+                spec=(
+                    CommandSpec(arguments=(Argument("rest", nargs="*"),))
+                    if private_destination
+                    else SPECS["grep"]
+                ),
+                vfs=None,
+                filetype=None,
+                fn=echo_command if private_destination else native,
+            )
+        )
+        search = asyncio.create_task(ws.shell("grep needle /a/alias"))
+        try:
+            await asyncio.wait_for(admitted.wait(), timeout=2)
+            result = await ws.shell(
+                "ln -sfn /b/file /a/alias", session_id="retarget"
+            )
+            assert result.exit_code == 0, result.stderr
+        finally:
+            retargeted.set()
+            result = await search
+        assert (
+            result.exit_code,
+            result.stdout or b"",
+            result.stderr or b"",
+        ) == (
+            (2, b"", b"grep: incompatible command grammar for /a/alias\n")
+            if private_destination
+            else (0, b"/b/file\n", b"")
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_private_search_expands_targets_under_its_operand_base():
+    ws = Workspace({"/private": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        ws.mount("/private/").register(
+            Command(
+                "grep",
+                spec=CommandSpec(
+                    arguments=(
+                        Argument("-e", type="path"),
+                        Argument("paths", type="path", nargs="*"),
+                    ),
+                    operand_base="-e",
+                ),
+                vfs=None,
+                filetype=None,
+                fn=echo_command,
+            )
+        )
+        setup = await ws.shell(
+            "mkdir /private/sub && touch /private/root.txt /private/sub/leaf.txt"
+        )
+        assert setup.exit_code == 0
+        for line in (
+            "shopt -s nullglob && grep -e sub *.txt",
+            "rm root.txt && shopt -s failglob && grep -e sub *.txt",
+        ):
+            result = await ws.shell(f"cd /private && {line}")
+            assert (result.exit_code, result.stdout, result.stderr or b"") == (
+                0,
+                b"['/private/sub/leaf.txt'] []\n",
+                b"",
+            )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_private_search_spans_use_the_session_visible_namespace():
     for hidden in (False, True):
         mounts = {"/private": RAMVFS(), "/visible": RAMVFS()}
@@ -603,31 +715,35 @@ async def search_inputs(name):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "name, program",
+    "name, program, target",
     [
-        ("grep", "-f -"),
-        ("rg", "-f -"),
-        ("grep", "--exclude-from=/b/exclude match"),
-        ("rg", "--ignore-file=/b/exclude match"),
+        ("grep", "-f -", "/b/skip.txt"),
+        ("rg", "-f -", "/b/skip.txt"),
+        ("grep", "--exclude-from=/b/exclude match", "/b/skip.txt"),
+        ("rg", "--ignore-file=/b/exclude match", "/b/skip.txt"),
+        ("grep", "-f -", "/a/alias"),
+        ("rg", "-f -", "/a/alias"),
     ],
 )
 async def test_mixed_search_refuses_before_reading_inputs(
-    name, program, search_inputs
+    name, program, target, search_inputs
 ):
     ws, canonical, private, calls, _ = search_inputs
     pulls = []
+    if target == "/a/alias":
+        assert (await ws.shell("ln -s /b/skip.txt /a/alias")).exit_code == 0
 
     async def patterns():
         pulls.append("pattern")
         yield b"match\n"
 
     result = await ws.shell(
-        f"{name} {program} /a/keep.txt /b/skip.txt", stdin=patterns()
+        f"{name} {program} /a/keep.txt {target}", stdin=patterns()
     )
     assert (result.exit_code, result.stdout or b"", result.stderr) == (
         2,
         b"",
-        f"{name}: incompatible command grammar for /b/skip.txt\n".encode(),
+        f"{name}: incompatible command grammar for {target}\n".encode(),
     )
     assert (pulls, canonical.reads, private.reads, calls) == ([], [], [], [])
 

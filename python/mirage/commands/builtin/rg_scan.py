@@ -223,6 +223,7 @@ class Haystack:
         resolver (LinkResolver | None): the dispatcher a file the walk reached
             through a link is read through, since the link may lead onto a
             mount the operand's backend cannot read.
+        operand_index (int | None): index of the operand whose walk found the file.
     """
 
     virtual: str
@@ -230,6 +231,7 @@ class Haystack:
     stat: FileStat | None = None
     spec: PathSpec | None = None
     resolver: LinkResolver | None = None
+    operand_index: int | None = None
 
 
 def _entry_name(entry: str) -> str:
@@ -412,6 +414,8 @@ async def walk_haystacks(
     parallel: bool = False,
     ignore: tuple[IgnoreSources, IgnoreReader] | None = None,
     notes: list[str] | None = None,
+    *,
+    operand_index: int | None = None,
 ) -> AsyncIterator[Haystack]:
     """The files a walk of one directory operand searches, in walk order.
 
@@ -449,6 +453,7 @@ async def walk_haystacks(
             directory's ignore-file line that does not compile, which
             leaves the exit status alone; None logs it. A directory above
             the operand reports its own into ``warnings``, an error.
+        operand_index (int | None): index of this walk's operand.
     """
     walker = _Walker(
         readdir_fn,
@@ -464,6 +469,7 @@ async def walk_haystacks(
         parallel,
         None if ignore is None else ignore[1],
         notes,
+        operand_index,
     )
     stack = None if ignore is None else await root_stack(root, *ignore)
     if stack is not None:
@@ -498,6 +504,7 @@ class _Walker:
         reader (IgnoreReader | None): how ignore files are read.
         notes (list[str] | None): collects a walked directory's
             ignore-file lines that do not compile; None logs them.
+        operand_index (int | None): index of this walk's operand.
     """
 
     readdir_fn: AsyncReaddirFn
@@ -513,6 +520,7 @@ class _Walker:
     parallel: bool
     reader: IgnoreReader | None = None
     notes: list[str] | None = None
+    operand_index: int | None = None
 
     async def rules(
         self,
@@ -675,7 +683,13 @@ class _Walker:
             elif s.type is FileType.FILE and self.walk.admits_file(
                 candidate, name, s, files
             ):
-                yield Haystack(child, shown, s, resolver=resolver)
+                yield Haystack(
+                    child,
+                    shown,
+                    s,
+                    resolver=resolver,
+                    operand_index=self.operand_index,
+                )
 
     async def through(
         self,
@@ -738,4 +752,10 @@ class _Walker:
         elif s.type is FileType.FILE and self.walk.admits_file(
             candidate, name, s, files
         ):
-            yield Haystack(target, shown, s, resolver=resolver)
+            yield Haystack(
+                target,
+                shown,
+                s,
+                resolver=resolver,
+                operand_index=self.operand_index,
+            )

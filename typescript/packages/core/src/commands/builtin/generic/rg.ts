@@ -965,6 +965,7 @@ export async function* haystacks(
       parallel,
       reader === null ? null : { sources: f.ignoreSources, reader },
       notes,
+      index,
     )) {
       yield hit
       if (stopped.has(p.virtual)) break

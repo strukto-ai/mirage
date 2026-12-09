@@ -1219,6 +1219,27 @@ export async function handleCommand(
     return standardAnswer(cmdName, cmdStr, cmdSpec, standardOut, parts, session)
   }
 
+  // Operand following runs after admission. A retargeted link can
+  // move a canonical search to a different mount with a private spec.
+  if (
+    searchGrammar?.kind === 'local-search' &&
+    searchGrammar.mount !== null &&
+    !overridesBuiltinGrammar
+  ) {
+    const reader = readerOf(files)
+    for (const target of operands) {
+      if (target.walkError !== null || isStdin(target) || !reader.visible(target)) continue
+      const prefix = reader.mountOf(target)
+      const owner = prefix === null ? null : registry.tryMountForPrefix(prefix, true)
+      if (owner === null || owner === searchGrammar.mount) continue
+      const spec = owner.specFor(cmdName)
+      if (spec !== null && !isBuiltinGrammar(cmdName, spec)) {
+        const error = new IncompatibleSearchGrammar(cmdName, target.rawPath)
+        return failed(cmdStr, 2, encodeText(`${error.message}\n`))
+      }
+    }
+  }
+
   let prepared: ParsedCommand | null = null
   if (!overridesBuiltinGrammar && isSearchCommand(cmdName) && cmdSpec !== null) {
     const candidate = parseFlags(parts.slice(1), cmdSpec, cmdName, session.cwd)
@@ -1229,6 +1250,7 @@ export async function handleCommand(
       prepared = candidate
       const refusal = optionError(cmdName, prepared)
       if (refusal !== null) return failed(cmdStr, refusal[1], refusal[0])
+      pathScopes.splice(0, pathScopes.length, ...prepared.paths)
       const invalid = valueRefusal(cmdName, prepared.flagKwargs)
       if (invalid !== null) return [null, invalid, await execNode(cmdStr, invalid)]
       try {

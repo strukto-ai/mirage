@@ -1503,6 +1503,29 @@ async def handle_command(
             cmd_name, cmd_str, cmd_spec, standard_out, parts, session
         )
 
+    # Operand following runs after admission. A retargeted link can
+    # move a canonical search to a different mount with a private spec.
+    if (
+        search_grammar is not None
+        and search_grammar.search_mount is not None
+        and not overrides_builtin_grammar
+    ):
+        for operand in operands:
+            if operand.walk_error is not None or is_stdin(operand):
+                continue
+            prefix = reader.mount_of(operand)
+            if prefix is None:
+                continue
+            owner = registry.try_mount_for_prefix(prefix)
+            if owner is None or owner is search_grammar.search_mount:
+                continue
+            spec = owner.spec_for(cmd_name)
+            if spec is not None and not is_builtin_grammar(cmd_name, spec):
+                error = IncompatibleSearchGrammar(
+                    cmd_name, operand.raw_path or operand.virtual
+                )
+                return _failed(cmd_str, 2, encode_text(f"{error}\n"))
+
     prepared: ParsedCommand | None = None
     if not overrides_builtin_grammar and cmd_name in PROGRAM_FILE_COMMANDS:
         candidate = parse_flags(
@@ -1675,7 +1698,8 @@ async def handle_command(
     mount: MountEntry | None
     try:
         if (
-            search_grammar is not None
+            overrides_builtin_grammar
+            and search_grammar is not None
             and search_grammar.search_mount is not None
         ):
             mount = search_grammar.search_mount

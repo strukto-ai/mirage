@@ -364,7 +364,9 @@ export async function expandArgv(
   } else {
     for (const [index, word] of classified.entries()) {
       const slot = index - consumed
-      const prior = word instanceof PathSpec ? searchGlobs.get(slot) : undefined
+      const base = wordBases?.[index - 1] ?? session.cwd
+      const prior =
+        word instanceof PathSpec && base === session.cwd ? searchGlobs.get(slot) : undefined
       if (prior === undefined) {
         words.push(...(await finish([word])))
         continue

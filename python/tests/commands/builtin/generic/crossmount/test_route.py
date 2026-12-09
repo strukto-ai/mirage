@@ -97,7 +97,10 @@ async def test_search_binds_one_stdin_cursor_with_descriptor_metadata(
     else:
         source = contents
 
+    delegated = []
+
     async def run_native(_name, paths, _texts, _flags, *, stdin=None, **_):
+        delegated.extend(path.raw_path for path in paths)
         if is_stdin(paths[0]):
             if input_kind == "bytes":
                 assert (await stdin_fstat(stdin)).type == FileType.FIFO
@@ -126,6 +129,7 @@ async def test_search_binds_one_stdin_cursor_with_descriptor_metadata(
     )
     assert await materialize(out) == b""
     assert result.exit_code == 0
+    assert delegated == ["-", "/ram/log", "-"]
     expected = contents if input_kind in ("file", "bytes") else b""
     assert captured == [expected, b""]
     assert reads == (["read"] if input_kind == "file" else [])

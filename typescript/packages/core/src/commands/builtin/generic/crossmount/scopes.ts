@@ -16,9 +16,12 @@ import type { OwnedScope } from './types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
 import { isFsError } from '../../../../errors/fs.ts'
+import { sortedPrefix } from '../../../../utils/key_prefix.ts'
 import { CycleError, respellOne } from '../../../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
+import { compareCodePoints } from '../../../../utils/sort.ts'
 import { isStdin } from '../../utils/stream.ts'
+import type { WalkBudget } from '../../utils/tree.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
 
@@ -30,8 +33,19 @@ export function linksCrossMount(virtual: string, vfs: Files | undefined): boolea
   const owner = mounts.rootOf(virtual)
   const below = rstripSlash(virtual) + '/'
   const directories = new Set([virtual])
+  let ownerLinks: string[] | undefined
   for (const directory of directories) {
-    for (const [link] of links.subtree(directory)) {
+    let candidates: Iterable<string>
+    if (directory === virtual) {
+      candidates = links.subtree(directory).map(([link]) => link)
+    } else {
+      ownerLinks ??= links
+        .subtree(owner)
+        .map(([link]) => link)
+        .sort(compareCodePoints)
+      candidates = sortedPrefix(ownerLinks, rstripSlash(directory) + '/')
+    }
+    for (const link of candidates) {
       let target: string
       try {
         target = links.resolve(link)
@@ -46,6 +60,18 @@ export function linksCrossMount(virtual: string, vfs: Files | undefined): boolea
   return false
 }
 
+/** Whether walking this effective path can reach another owner. */
+export function crossesOwners(
+  virtual: string,
+  vfs: Files | undefined,
+  followLinks: boolean,
+): boolean {
+  return (
+    (mountView(vfs)?.descendants(virtual).length ?? 0) > 0 ||
+    (followLinks && linksCrossMount(virtual, vfs))
+  )
+}
+
 /** Lazily partition an operand into maximal scopes with one owner.
  * Expand directories that reach mount boundaries or need per-file routing.
  * Listings come through the dispatcher so shadowed entries stay hidden. */
@@ -58,6 +84,7 @@ export async function* ownedScopes(
   followLinks = false,
   ancestors: readonly string[] = [],
   splitDirectory?: (virtual: string) => boolean,
+  budget?: WalkBudget,
 ): AsyncIterable<OwnedScope> {
   if (path.walkError !== null || isStdin(path)) {
     yield { path, walked }
@@ -66,16 +93,14 @@ export async function* ownedScopes(
   let entries: string[]
   let target = path.virtual
   try {
+    const links = followLinks ? linkView(vfs) : undefined
+    const resolver = links === undefined ? null : new LinkResolver(links, dispatch, '/')
+    target = resolver?.target(path.virtual) ?? path.virtual
+    const stopped = budget?.stoppedAt(target) === true
+    if (stopped && !crossesOwners(target, vfs, followLinks)) return
     const [info] = await dispatch('stat', path, [], { nofollow: true })
     let stat = info as FileStat
-    const links = followLinks ? linkView(vfs) : undefined
-    if (links !== undefined) {
-      const resolver = new LinkResolver(links, dispatch, '/')
-      target = resolver.target(path.virtual)
-      if (stat.type === FileType.SYMLINK) {
-        stat = await resolver.stat(target)
-      }
-    }
+    if (resolver !== null && stat.type === FileType.SYMLINK) stat = await resolver.stat(target)
     if (walked && !admit(path, stat)) return
     if (target !== path.virtual) {
       // Registered handlers can read directly by backend key.
@@ -85,15 +110,19 @@ export async function* ownedScopes(
       yield { path, walked, warning: `grep: ${path.rawPath}: warning: recursive directory loop\n` }
       return
     }
-    const boundaries = mountView(vfs)?.descendants(target) ?? []
     if (
       stat.type !== FileType.DIRECTORY ||
-      !(
-        boundaries.length > 0 ||
-        (followLinks && linksCrossMount(target, vfs)) ||
-        splitDirectory?.(target) === true
-      )
+      !(stopped || crossesOwners(target, vfs, followLinks) || splitDirectory?.(target) === true)
     ) {
+      if (budget !== undefined && walked && stat.type === FileType.FILE) {
+        const before = budget.stopped.length
+        if (!budget.spend(target)) {
+          for (const line of budget.stopped.slice(before)) {
+            yield { path, walked, diagnostic: `grep: ${line}\n` }
+          }
+          return
+        }
+      }
       yield target === path.virtual
         ? { path, walked, stat }
         : { path, walked, stat, resolveHint: PathSpec.fromStrPath(target) }
@@ -115,7 +144,17 @@ export async function* ownedScopes(
       vfsPath: stripSlash(virtual),
       rawPath: respellOne(virtual, path.virtual, path.rawPath),
     })
-    yield* ownedScopes(child, dispatch, vfs, admit, true, followLinks, ancestors, splitDirectory)
+    yield* ownedScopes(
+      child,
+      dispatch,
+      vfs,
+      admit,
+      true,
+      followLinks,
+      ancestors,
+      splitDirectory,
+      budget,
+    )
   }
 }
 

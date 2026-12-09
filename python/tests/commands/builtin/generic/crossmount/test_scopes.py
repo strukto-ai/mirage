@@ -21,6 +21,8 @@ from mirage.commands.builtin.generic.crossmount.scopes import (
     owned_scopes,
     reached,
 )
+from mirage.commands.builtin.utils.links import mount_view
+from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.errors.fs import eacces
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.workspace.files import Files
@@ -100,6 +102,44 @@ async def test_admit_drops_walked_entries_and_a_refusal_is_its_own_scope():
         (s.path.virtual, type(s.error).__name__ if s.error else None)
         for s in scopes
     ] == [("/a/d", None), ("/a/f", "PermissionError"), ("/a/m", None)]
+
+
+@pytest.mark.asyncio
+async def test_search_scope_stop_skips_owner_metadata_and_keeps_child_mount():
+    paths = {"/a": ["/a/first", "/a/over", "/a/unvisited", "/a/m"], "/a/m": []}
+    calls = []
+
+    async def dispatch(op: str, path: PathSpec, **_):
+        calls.append((op, path.virtual))
+        if op == "readdir":
+            return paths[path.virtual], None
+        kind = FileType.DIRECTORY if path.virtual in paths else FileType.FILE
+        return FileStat(name=path.virtual, type=kind), None
+
+    path = PathSpec.from_str_path("/a")
+    files = _files()
+    mounts = mount_view(files)
+    assert mounts is not None
+    budget = WalkBudget(path, replace(mounts, walk_limit=lambda _: 1))
+    scopes = [
+        scope
+        async for scope in owned_scopes(
+            path, dispatch, files, lambda _p, _s: True, budget=budget
+        )
+    ]
+    assert [
+        scope.path.virtual for scope in scopes if scope.diagnostic is None
+    ] == ["/a/first", "/a/m"]
+    assert [scope.diagnostic for scope in scopes if scope.diagnostic] == [
+        "grep: /a: stopped after 1 files (walk_limit); narrow the path\n"
+    ]
+    assert calls == [
+        ("stat", "/a"),
+        ("readdir", "/a"),
+        ("stat", "/a/first"),
+        ("stat", "/a/over"),
+        ("stat", "/a/m"),
+    ]
 
 
 def test_mount_starts_are_the_operand_then_each_mount_below_it():

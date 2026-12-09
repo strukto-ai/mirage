@@ -809,6 +809,113 @@ it('keeps a private search option free of builtin traversal policy', async () =>
   }
 })
 
+it.each([false, true])(
+  'uses the search target followed after admission, with private destination %s',
+  async (privateDestination) => {
+    let admit!: () => void
+    let retarget!: () => void
+    const admitted = new Promise<void>((resolve) => {
+      admit = resolve
+    })
+    const retargeted = new Promise<void>((resolve) => {
+      retarget = resolve
+    })
+    const ws = new Workspace(
+      { '/a': new RAMVFS(), '/b': new RAMVFS() },
+      {
+        mode: MountMode.WRITE,
+        policies: [
+          {
+            async preCommand(ctx): Promise<null> {
+              if (ctx.command === 'grep') {
+                admit()
+                await retargeted
+              }
+              return null
+            },
+          },
+        ],
+      },
+    )
+    try {
+      ws.createSession('retarget')
+      const setup = await ws.shell('touch /a/file /b/file && ln -s /a/file /a/alias')
+      expect(setup.exitCode).toBe(0)
+      const native: CommandFn = (_accessor, paths) => [
+        new TextEncoder().encode(`${paths[0]?.virtual ?? ''}\n`),
+        new IOResult(),
+      ]
+      ws.mount('/a/').registerCommands(
+        command({ name: 'grep', spec: specOf('grep'), vfs: null, fn: ECHO_CMD }),
+      )
+      ws.mount('/b/').registerCommands(
+        command({
+          name: 'grep',
+          spec: privateDestination
+            ? new CommandSpec({ arguments: [new Argument('rest', { nargs: '*' })] })
+            : specOf('grep'),
+          vfs: null,
+          fn: privateDestination ? ECHO_CMD : native,
+        }),
+      )
+      const search = ws.shell('grep needle /a/alias')
+      try {
+        await Promise.race([admitted, search])
+        const result = await ws.shell('ln -sfn /b/file /a/alias', { sessionId: 'retarget' })
+        expect(result.exitCode, result.stderrText).toBe(0)
+      } finally {
+        retarget()
+        await search
+      }
+      const result = await search
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual(
+        privateDestination
+          ? [2, '', 'grep: incompatible command grammar for /a/alias\n']
+          : [0, '/b/file\n', ''],
+      )
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it('expands private search targets under their operand base', async () => {
+  const ws = new Workspace({ '/private': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    ws.mount('/private/').registerCommands(
+      command({
+        name: 'grep',
+        spec: new CommandSpec({
+          arguments: [
+            new Argument('-e', { type: 'path' }),
+            new Argument('paths', { type: 'path', nargs: '*' }),
+          ],
+          operandBase: '-e',
+        }),
+        vfs: null,
+        fn: ECHO_CMD,
+      }),
+    )
+    const setup = await ws.shell(
+      'mkdir /private/sub && touch /private/root.txt /private/sub/leaf.txt',
+    )
+    expect(setup.exitCode).toBe(0)
+    for (const line of [
+      'shopt -s nullglob && grep -e sub *.txt',
+      'rm root.txt && shopt -s failglob && grep -e sub *.txt',
+    ]) {
+      const result = await ws.shell(`cd /private && ${line}`)
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        0,
+        '[["/private/sub/leaf.txt"],[]]',
+        '',
+      ])
+    }
+  } finally {
+    await ws.close()
+  }
+})
+
 it('checks private search spans against the session-visible namespace', async () => {
   for (const hidden of [false, true]) {
     const ws = new Workspace(
@@ -1090,14 +1197,14 @@ it('uses the concrete glob targets for both admission and grammar preflight', as
       expanded.stdoutText,
       expanded.stderrText,
     ])
-    expect(paths[1]).toEqual(paths[0])
     const globstar = await ws.shell('shopt -s globstar && grep hit /logs/**/x')
     expect([globstar.exitCode, globstar.stdoutText, globstar.stderrText]).toEqual([
       expanded.exitCode,
       expanded.stdoutText,
       expanded.stderrText,
     ])
-    expect(paths[2]).toEqual(paths[0])
+    const concretePaths = ['/logs/private/x', '/logs/public/x']
+    expect(paths).toEqual([concretePaths, concretePaths, concretePaths])
     const literal = await ws.shell("grep hit '/logs/*/x'")
     expect(literal.stderrText).toContain('/logs/*/x')
     expect(literal.stderrText).not.toContain('incompatible command grammar')
@@ -1764,14 +1871,19 @@ const seedSearchInputs =
   "printf 'skip.txt\\n' > /b/exclude"
 
 it.each([
-  ['grep', '-f -'],
-  ['rg', '-f -'],
-  ['grep', '--exclude-from=/b/exclude match'],
-  ['rg', '--ignore-file=/b/exclude match'],
-])('refuses mixed %s %s before reading inputs', async (name, program) => {
+  ['grep', '-f -', '/b/skip.txt'],
+  ['rg', '-f -', '/b/skip.txt'],
+  ['grep', '--exclude-from=/b/exclude match', '/b/skip.txt'],
+  ['rg', '--ignore-file=/b/exclude match', '/b/skip.txt'],
+  ['grep', '-f -', '/a/alias'],
+  ['rg', '-f -', '/a/alias'],
+])('refuses mixed %s %s on %s before reading inputs', async (name, program, target) => {
   const { ws, canonical, privateMount, calls } = searchInputs(name)
   try {
     expect((await ws.shell(seedSearchInputs)).exitCode).toBe(0)
+    if (target === '/a/alias') {
+      expect((await ws.shell('ln -s /b/skip.txt /a/alias')).exitCode).toBe(0)
+    }
     const pulls: string[] = []
     const patternChunks = [new TextEncoder().encode('match\n')][Symbol.iterator]()
     const patterns: AsyncIterable<Uint8Array> = {
@@ -1784,11 +1896,11 @@ it.each([
         }
       },
     }
-    const io = await ws.shell(`${name} ${program} /a/keep.txt /b/skip.txt`, { stdin: patterns })
+    const io = await ws.shell(`${name} ${program} /a/keep.txt ${target}`, { stdin: patterns })
     expect([io.exitCode, io.stdoutText, io.stderrText]).toEqual([
       2,
       '',
-      `${name}: incompatible command grammar for /b/skip.txt\n`,
+      `${name}: incompatible command grammar for ${target}\n`,
     ])
     expect([pulls, canonical.reads, privateMount.reads, calls]).toEqual([[], [], [], []])
   } finally {

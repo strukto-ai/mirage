@@ -21,6 +21,8 @@ import { eacces } from '../../../../errors/fs.ts'
 import { mountStarts, ownedScopes, reached } from './scopes.ts'
 import type { OwnedScope } from './types.ts'
 import { readers } from '../../../../test-utils.ts'
+import { mountView } from '../../utils/links.ts'
+import { WalkBudget } from '../../utils/tree.ts'
 
 const DIRS: Record<string, string[]> = {
   '/a': ['/a/d', '/a/f', '/a/m'],
@@ -84,6 +86,53 @@ it('drops walked entries admit refuses and keeps a refusal as its own scope', as
     ['/a/d', null],
     ['/a/f', 'EACCES'],
     ['/a/m', null],
+  ])
+})
+
+it('skips metadata on a stopped search owner and keeps the child mount', async () => {
+  const paths = new Map([
+    ['/a', ['/a/first', '/a/over', '/a/unvisited', '/a/m']],
+    ['/a/m', []],
+  ])
+  const calls: [string, string][] = []
+  const dispatch: DispatchFn = (op, path) => {
+    calls.push([op, path.virtual])
+    if (op === 'readdir') return Promise.resolve([paths.get(path.virtual) ?? [], new IOResult()])
+    const type = paths.has(path.virtual) ? FileType.DIRECTORY : FileType.FILE
+    return Promise.resolve([new FileStat({ name: path.virtual, type }), new IOResult()])
+  }
+  const path = PathSpec.fromStrPath('/a')
+  const visible = files()
+  const mounts = mountView(visible)
+  if (mounts === undefined) throw new Error('Missing test mounts')
+  const budget = new WalkBudget(path, { ...mounts, walkLimit: () => 1 })
+  const scopes: OwnedScope[] = []
+  for await (const scope of ownedScopes(
+    path,
+    dispatch,
+    visible,
+    () => true,
+    false,
+    false,
+    [],
+    undefined,
+    budget,
+  )) {
+    scopes.push(scope)
+  }
+  expect(scopes.filter((s) => s.diagnostic === undefined).map((s) => s.path.virtual)).toEqual([
+    '/a/first',
+    '/a/m',
+  ])
+  expect(scopes.flatMap((s) => s.diagnostic ?? [])).toEqual([
+    'grep: /a: stopped after 1 files (walk_limit); narrow the path\n',
+  ])
+  expect(calls).toEqual([
+    ['stat', '/a'],
+    ['readdir', '/a'],
+    ['stat', '/a/first'],
+    ['stat', '/a/over'],
+    ['stat', '/a/m'],
   ])
 })
 
